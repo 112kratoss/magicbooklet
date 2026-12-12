@@ -35,15 +35,23 @@
  * so neither a slow file, a quota used up by refused starts nor a 33rd picture
  * gets one through.
  *
+ * A picture goes to OpenAI as a small copy the server makes of it
+ * (`moderation-image-copy`), not by its URL: OpenAI could not download a
+ * creator's own 2K PNGs (2026-12-12). Without a copy the URL goes, as before.
+ *
  * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
  * 250 requests a minute and 5,000 a day on the free tier. A start makes one text
  * request and one per picture, at most `MAX_MODERATED_IMAGES`.
  */
 
+import { moderationImageCopy } from '@/lib/moderation-image-copy';
+
 export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
 export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
 export const MAX_MODERATED_IMAGES = 32;
+/** Copies made at once: each holds a picture of up to an upload's size while it is shrunk. */
+export const MODERATION_IMAGE_COPY_CONCURRENCY = 4;
 
 export type GenerationContentModerationVerdict =
   | { outcome: 'allowed' }
@@ -69,6 +77,8 @@ type ModerationDependencies = {
   apiKey?: string | null;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** The inline copy sent in a picture's place, or null to send its URL. */
+  imageCopy?: (url: string) => Promise<string | null>;
 };
 
 // Keys that carry a picture for the model; video and audio keys never do.
@@ -143,6 +153,22 @@ export function providerBodyHasMediaInputs(body: unknown, key = '', depth = 0): 
 
 type ModerationResult = { categories?: Record<string, boolean> };
 
+/** Runs `task` on each item, at most `limit` at a time, answering in the items' order. */
+function mapAtMost<T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T) => Promise<R>): Array<Promise<R>> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return items.map(async (item) => {
+    if (running >= limit) await new Promise<void>((resolve) => { waiting.push(resolve); });
+    running += 1;
+    try {
+      return await task(item);
+    } finally {
+      running -= 1;
+      waiting.shift()?.();
+    }
+  });
+}
+
 async function requestModeration(
   input: unknown,
   deps: Required<Pick<ModerationDependencies, 'fetchImpl' | 'timeoutMs'>> & { apiKey: string },
@@ -168,8 +194,9 @@ async function requestModeration(
 
 /**
  * Asks OpenAI about the prompts (one request, one result each) and each picture
- * (one request each), all at once. Any refusal wins; otherwise a part that could
- * not be checked makes the verdict `unchecked`, which the caller lets through.
+ * (one request each, its small copy where one could be made), all at once. Any
+ * refusal wins; otherwise a part that could not be checked makes the verdict
+ * `unchecked`, which the caller lets through.
  */
 export async function moderateGenerationContent(
   content: {
@@ -194,9 +221,13 @@ export async function moderateGenerationContent(
     fetchImpl: deps.fetchImpl ?? fetch,
     timeoutMs: deps.timeoutMs ?? GENERATION_CONTENT_MODERATION_TIMEOUT_MS,
   };
+  const makeCopy = deps.imageCopy ?? moderationImageCopy;
+  const imageCopy = (url: string) => makeCopy(url).catch(() => null);
   const [textPart, ...imageParts] = await Promise.allSettled([
     prompts.length > 0 ? requestModeration(prompts, request) : Promise.resolve([] as ModerationResult[]),
-    ...checkedImageUrls.map((url) => requestModeration([{ type: 'image_url', image_url: { url } }], request)),
+    ...mapAtMost(checkedImageUrls, MODERATION_IMAGE_COPY_CONCURRENCY, imageCopy).map(async (copy, index) => (
+      requestModeration([{ type: 'image_url', image_url: { url: (await copy) ?? checkedImageUrls[index] } }], request)
+    )),
   ]);
 
   if (textPart.status === 'fulfilled') {

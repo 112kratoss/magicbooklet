@@ -136,6 +136,50 @@ describe('moderateGenerationContent', () => {
       .resolves.toEqual({ outcome: 'refused', category: 'sexual', input: 'text' });
   });
 
+  // 2026-12-12: OpenAI answered "Failed to download image." for 7.5-9.7 MB PNG inputs
+  // (a creator's own 2K creations), and the start was refused as a picture it could not check.
+  it('sends a picture as the small copy made of it, and by its URL when none could be made', async () => {
+    const fetchImpl = vi.fn<FetchImpl>(async (_url, init) => (
+      String(init?.body).includes('https://') ? new Response('{"error":{"message":"Failed to download image."}}', { status: 400 }) : answer([clean])
+    ));
+    const imageCopy = vi.fn(async (url: string) => (url.endsWith('big.png') ? 'data:image/jpeg;base64,c21hbGw=' : null));
+    await expect(moderateGenerationContent(
+      { prompts: [], imageUrls: ['https://storage.example.com/big.png'] },
+      { apiKey: 'sk', fetchImpl, imageCopy },
+    )).resolves.toEqual({ outcome: 'allowed' });
+    expect(imageCopy).toHaveBeenCalledWith('https://storage.example.com/big.png');
+    expect(requestBody(fetchImpl, 0)).toEqual({
+      model: OPENAI_MODERATION_MODEL,
+      input: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,c21hbGw=' } }],
+    });
+
+    await expect(moderateGenerationContent(
+      { prompts: [], imageUrls: ['https://storage.example.com/other.png'] },
+      { apiKey: 'sk', fetchImpl, imageCopy },
+    )).resolves.toMatchObject({ outcome: 'unchecked', reason: 'picture check failed' });
+    expect(requestBody(fetchImpl, 1)).toEqual({
+      model: OPENAI_MODERATION_MODEL,
+      input: [{ type: 'image_url', image_url: { url: 'https://storage.example.com/other.png' } }],
+    });
+  });
+
+  it('makes at most four copies at once', async () => {
+    let running = 0;
+    let most = 0;
+    const imageCopy = vi.fn(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return 'data:image/jpeg;base64,eA==';
+    });
+    const imageUrls = Array.from({ length: 10 }, (_, index) => `https://storage.example.com/${index}.png`);
+    await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl: vi.fn<FetchImpl>(async () => answer([clean])), imageCopy }))
+      .resolves.toEqual({ outcome: 'allowed' });
+    expect(imageCopy).toHaveBeenCalledTimes(10);
+    expect(most).toBe(4);
+  });
+
   it(`checks at most ${MAX_MODERATED_IMAGES} pictures and says the rest went unchecked`, async () => {
     const fetchImpl = vi.fn<FetchImpl>(async () => answer([clean]));
     const imageUrls = Array.from({ length: MAX_MODERATED_IMAGES + 2 }, (_, index) => `https://cdn.example.com/${index}.png`);
