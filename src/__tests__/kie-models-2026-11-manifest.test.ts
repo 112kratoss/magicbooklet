@@ -135,7 +135,11 @@ describe('kie-models-20261105 release', () => {
     const entry = entryFor(modelId);
     const { schemaVersion, ...publicDescriptor } = entry.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(descriptor(modelId));
+    // Vidu Q4 shipped web-only in this release; release ltx-vidu-mobile-20261213 turned mobile
+    // on once the apps named ShengShu, so the code build differs there and only there.
+    expect(publicDescriptor).toEqual(modelId === 'vidu-q4'
+      ? { ...descriptor(modelId), availability: { web: true, mobile: false } }
+      : descriptor(modelId));
     const operation = operations.get(modelId)!;
     expect(entry.kind).toBe(IMAGES.includes(modelId) ? 'image' : 'video');
     expect(entry.adapterKey).toBe(operation.adapterKey);
@@ -185,11 +189,11 @@ describe('kie-models-20261105 release', () => {
     }
   });
 
-  it('keeps Vidu Q4 off mobile until an app update names ShengShu, and the rest on both', () => {
-    // The installed apps name each maker in the AI-data question; ShengShu is new there.
+  it('kept Vidu Q4 off mobile until an app update named ShengShu, and the rest on both', () => {
+    // The installed apps name each maker in the AI-data question; ShengShu was new there.
+    // ltx-vidu-mobile-manifest.test.ts pins the release that turned mobile on.
     expect(entryFor('vidu-q4').mobileEnabled).toBe(false);
     expect(entryFor('vidu-q4').publicDescriptor.availability).toEqual({ web: true, mobile: false });
-    expect(mobileCatalog.models.map((model) => model.id)).not.toContain('vidu-q4');
     for (const modelId of ADDED.filter((id) => id !== 'vidu-q4')) {
       expect(entryFor(modelId).mobileEnabled, modelId).toBe(true);
       expect(mobileCatalog.models.map((model) => model.id), modelId).toContain(modelId);

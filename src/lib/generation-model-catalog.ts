@@ -460,10 +460,11 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * Video models offered on the web only: the installed apps' AI-data question
  * (ugc-mobile/lib/ai-data-consent.ts) does not yet name their maker, so the published release
  * keeps them off mobile until an app update that names it is in people's hands on both
- * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 is ShengShu's, and LTX 2.5
- * Lightricks' (2026-12-12).
+ * platforms, as PixVerse V6 was kept in October 2026. None today: Vidu Q4 (ShengShu) and LTX 2.5
+ * (Lightricks) were kept here from 2026-11-05 and 2026-12-12 until the apps named both makers
+ * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turns mobile on for them.
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set(['vidu-q4', 'ltx-2.5-fast', 'ltx-2.5-pro']);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>([]);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor

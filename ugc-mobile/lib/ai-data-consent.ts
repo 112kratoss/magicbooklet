@@ -31,7 +31,8 @@ import { showConfirmDialog } from '@/lib/dialog';
  * answer from another version is ignored, so everyone is asked again.
  */
 // 2: PixVerse joined the makers (PixVerse V6, 2026-10-08).
-export const AI_DATA_CONSENT_VERSION = 2;
+// 3: ShengShu (Vidu Q4) and Lightricks (LTX 2.5) joined them (2026-12-13).
+export const AI_DATA_CONSENT_VERSION = 3;
 
 export const AI_DATA_CONSENT_STORAGE_KEY = 'magicbooklet.ai-data-consent.v1';
 
@@ -51,6 +52,8 @@ export const AI_MODEL_MAKERS = [
   'Ideogram',
   'Black Forest Labs',
   'PixVerse',
+  'ShengShu',
+  'Lightricks',
 ] as const;
 
 export function formatAiModelMakers(conjunction: 'or' | 'and' = 'or') {

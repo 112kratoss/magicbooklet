@@ -100,14 +100,12 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'kling-4.0': 'Kuaishou',
   'kling-4.0-flash': 'Kuaishou',
   'gemini-omni-1.2-flash': 'Google',
-  // ShengShu Technology makes Vidu. Web only until an app update names it in the AI-data
-  // question (WEB_ONLY_VIDEO_MODEL_IDS in generation-model-catalog.ts).
+  // ShengShu Technology makes Vidu.
   'vidu-q4': 'ShengShu',
   // HappyWan is Alibaba's (docs/model-api-references/happywan.md).
   'happywan': 'Alibaba',
   'happywan-prime': 'Alibaba',
-  // Lightricks makes LTX. Web only, as Vidu Q4 is, until an app update names it in the AI-data
-  // question (docs/model-api-references/ltx-2-5.md).
+  // Lightricks makes LTX (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': 'Lightricks',
   'ltx-2.5-pro': 'Lightricks',
   // Voice and sound effects, in web workflows only
@@ -132,7 +130,7 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'Ideogram', models: 'Ideogram' },
   { maker: 'Black Forest Labs', models: 'FLUX' },
   { maker: 'PixVerse', models: 'PixVerse' },
-  { maker: 'ShengShu', models: 'Vidu, on the web' },
-  { maker: 'Lightricks', models: 'LTX, on the web' },
+  { maker: 'ShengShu', models: 'Vidu' },
+  { maker: 'Lightricks', models: 'LTX' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
 ];
