@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { GENERATION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { getVideoInputLimits } from '@/lib/generation-model-catalog';
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS, type VideoModelId } from '@/lib/models';
 import {
@@ -12,8 +12,9 @@ import {
 } from '@/lib/provider-input-limits';
 
 // Kie's documented prompt caps, read 2026-10-20 for the model check-up
-// (archive/model-checkup-2026-10-20/evidence/prompt-limits.txt). A model missing here
-// takes at least the shared 10,000 characters.
+// (archive/model-checkup-2026-10-20/evidence/prompt-limits.txt) and every model's page again on
+// 2026-12-13 (archive/prompt-caps-per-model-2026-12-13). A model missing here documents no cap
+// and keeps the shared 10,000 characters.
 const KIE_PROMPT_CAPS: Record<string, number> = {
   'z-image': 1000,
   'seedream-5-lite': 2995,
@@ -26,7 +27,7 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'flux-3-klein': 5000,
   'grok-imagine-image': 5000,
   'grok-imagine-video': 5000,
-  'hailuo-2.3': 5000,
+  'hailuo-2.3': 3000,
   'happyhorse-1.1': 5000,
   'ideogram-character': 5000,
   'ideogram-v3': 5000,
@@ -48,6 +49,33 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'kling-4.0-flash': 8000,
   'ltx-2.5-fast': 5000,
   'ltx-2.5-pro': 5000,
+  // Switched off in the catalog; their pages say 5,000.
+  'imagen-4': 5000,
+  'imagen-4-fast': 5000,
+  'imagen-4-ultra': 5000,
+  // More than the shared 10,000, which held them until 2026-12-13.
+  'nano-banana-2-lite': 20000,
+  'nano-banana-2': 20000,
+  'nano-banana-pro': 20000,
+  'nano-banana-2.1': 20000,
+  'nano-banana-3': 20000,
+  'gpt-image-2': 20000,
+  'gpt-image-2.5-flare': 20000,
+  'gpt-image-2.5-sunburst': 20000,
+  'gpt-image-2.6': 20000,
+  'kling-4.0-image': 20000,
+  'seedance-2': 20000,
+  'seedance-2-fast': 20000,
+  'seedance-2-mini': 20000,
+  'seedance-2-5': 20480,
+  'wan-3.0': 20000,
+  'wan-3.0-prime': 20000,
+  'happywan': 20000,
+  'happywan-prime': 20000,
+  'gemini-omni-video': 20000,
+  'gemini-omni-1.1-flash': 20000,
+  'gemini-omni-1.2-flash': 20000,
+  'vidu-q4': 20000,
 };
 
 const ALL_MODEL_IDS = [
@@ -64,7 +92,9 @@ describe('provider input limits', () => {
     }));
 
     expect(capped).toEqual(KIE_PROMPT_CAPS);
-    for (const cap of Object.values(capped)) expect(cap).toBeLessThan(GENERATION_PROMPT_MAX_LENGTH);
+    // Above the shared limit or below it, never past the ceiling.
+    for (const cap of Object.values(capped)) expect(cap).toBeLessThanOrEqual(GENERATION_PROMPT_CEILING);
+    expect(Object.values(capped).some((cap) => cap > GENERATION_PROMPT_MAX_LENGTH)).toBe(true);
   });
 
   it('names every model it holds by the name the creators show', () => {
@@ -77,7 +107,8 @@ describe('provider input limits', () => {
 
   it('holds Grok Imagine’s text-to-image cap only when no picture is sent', () => {
     expect(providerPromptMaxLength('grok-imagine-image')).toBe(5000);
-    expect(providerPromptMaxLength('grok-imagine-image', { hasReferenceImages: true })).toBeNull();
+    // Its image-to-image endpoint takes 390,000, held to the ceiling.
+    expect(providerPromptMaxLength('grok-imagine-image', { hasReferenceImages: true })).toBe(GENERATION_PROMPT_CEILING);
     expect(providerPromptViolation('grok-imagine-image', { prompt: 'a'.repeat(5001), hasReferenceImages: true })).toBeNull();
   });
 

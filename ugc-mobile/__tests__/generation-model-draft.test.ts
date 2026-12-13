@@ -1589,7 +1589,8 @@ describe('a prompt is held to its model’s own limit', () => {
     const prompt = 'y'.repeat(4000);
     const onRoomy = imageDraftOn(roomy, prompt);
     expect(validateCatalogCreationDraft(onRoomy, roomy, ready).errors).toEqual([]);
-    expect(catalogPromptMeters(onRoomy, roomy).prompt).toMatchObject({ label: '4,000 / 10,000', state: 'within' });
+    // Nano Banana 2.0 takes 20,000 (read 2026-12-13).
+    expect(catalogPromptMeters(onRoomy, roomy).prompt).toMatchObject({ label: '4,000 / 20,000', state: 'within' });
 
     const onZImage = applyCatalogModelDefaults(onRoomy, zImage) as ImageCreationDraft;
     expect(onZImage.prompt).toBe(prompt);
@@ -1617,7 +1618,8 @@ describe('a prompt is held to its model’s own limit', () => {
 
     const edit = imageDraftOn(grok, 'g'.repeat(5001), { references: [upload('hero.png', 'image')] });
     expect(validateCatalogCreationDraft(edit, grok, ready).errors).toEqual([]);
-    expect(catalogPromptMeters(edit, grok).prompt.limit).toBe(10000);
+    // Its image-to-image endpoint takes 390,000, held to the ceiling, the most any run may send.
+    expect(catalogPromptMeters(edit, grok).prompt.limit).toBe(20480);
   });
 
   it('holds each shot to its model’s shot limit, names the shot, and leaves the prompt kept behind a Kling 3.0 story alone', () => {

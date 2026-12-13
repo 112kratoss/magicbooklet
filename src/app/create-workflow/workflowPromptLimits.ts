@@ -86,8 +86,9 @@ export function workflowGeneratorPromptLimits(
   const providerViolation = hasText
     ? creatorPromptViolation(modelId, modelName, { prompt, isMultiShot, shots, hasReferenceImages, elementHandles })
     : null;
-  // A prompt node's box has no maxLength of its own, so the route's limit (10,000, or
-  // 2,500 for motion) is said here too, in the same words, where the model sets none.
+  // A prompt node's box has no maxLength of its own, so the route's limit (the shared
+  // 10,000, or 2,500 for motion) is said here too, in the same words, where the model
+  // sets none.
   const routeViolation = !isMultiShot && meter.state === 'over'
     ? `${modelName} prompts support up to ${groupPromptDigits(limit.maxLength)} characters.`
     : null;

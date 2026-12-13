@@ -131,7 +131,7 @@ async function readMentionLines(prompt: Locator): Promise<MentionLines | null> {
       };
 
       // The line under the prompt: the character count, then the message. The count reads
-      // "12 / 10,000" (PromptLengthCounter: digits grouped in threes, a space either side
+      // "12 / 20,000" (PromptLengthCounter: digits grouped in threes, a space either side
       // of the slash), with " characters" after it on the image creator.
       const unknown = Array.from(document.querySelectorAll<HTMLElement>('p, span')).find((candidate) => (
         /^Unknown element mention/.test((candidate.textContent ?? '').trim())

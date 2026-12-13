@@ -1,13 +1,14 @@
-import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from './protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from './protocol';
 
 /**
  * What Kie refuses in a run's prompt, for each app model, as its model pages documented
  * them on 2026-10-20 (the provider's market pages, cited below as <page>:<lines>, read
  * for the model check-up recorded in archive/model-checkup-2026-10-20; the app carries
- * no provider address, which ugc-mobile/__tests__/backend-boundary.test.ts holds it to).
+ * no provider address, which ugc-mobile/__tests__/backend-boundary.test.ts holds it to),
+ * every model's page read again on 2026-12-13 (archive/prompt-caps-per-model-2026-12-13).
  * Kie answers a createTask it refuses with an error inside HTTP 200, after the start has
  * held the run's credits, so the starts ask these first, before any hold
- * (src/lib/provider-input-limits.ts). Zero-cost probes that day found the prompt caps
+ * (src/lib/provider-input-limits.ts). Zero-cost probes on 2026-10-20 found the prompt caps
  * enforced at the limit + 1 for Z-Image, FLUX.2 Pro, Seedream 5 Lite, Kling 3 Turbo and
  * Ideogram Character ("The text length cannot exceed the maximum limit").
  *
@@ -16,8 +17,10 @@ import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from './protoc
  * through its draft validation. Like protocol.ts beside it, it holds no React Native, Expo
  * or Node import (this folder's tsconfig.json says why).
  *
- * A model with no entry keeps the shared GENERATION_PROMPT_MAX_LENGTH, which the starts
- * check on the prompt as written: its provider takes at least that much.
+ * A model's limit is its own, above the shared GENERATION_PROMPT_MAX_LENGTH or below it, up
+ * to GENERATION_PROMPT_CEILING. A model with no entry, or no `maxLength`, keeps the shared
+ * GENERATION_PROMPT_MAX_LENGTH, which the starts check on the prompt as written: its
+ * provider documents no limit, and has taken that much.
  */
 export type ProviderPromptRule = {
   /** The most characters the provider takes in the prompt it is sent. */
@@ -26,8 +29,11 @@ export type ProviderPromptRule = {
   readonly minLength?: number;
   /** The most it takes in each shot of a multi-shot run. */
   readonly shotMaxLength?: number;
-  /** The cap holds only for a run without reference pictures: the reference endpoint takes more. */
-  readonly textOnly?: boolean;
+  /**
+   * The most it takes from a run with reference pictures, where those go to an endpoint
+   * of their own with another limit; `maxLength` then holds only a run without them.
+   */
+  readonly referenceMaxLength?: number;
   /** The characters each mention of a named element counts as, however long its handle. */
   readonly elementMentionLength?: number;
 };
@@ -41,8 +47,24 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'seedream-5.5': { maxLength: 5000, minLength: 5 }, // seedream/5-5-text-to-image:106-115, -image-to-image:113-125 (read 2026-11-14)
   'flux-3-klein': { maxLength: 5000 }, // flux3/klein-text-to-image:83-89; klein-edit-image:83-89 (read 2026-11-05)
   'flux-2-pro': { maxLength: 5000, minLength: 3 }, // flux2/pro-text-to-image:106,117; pro-image-to-image:124-126
-  // grok-imagine/text-to-image:113; its image-to-image endpoint takes 390,000 (:148).
-  'grok-imagine-image': { maxLength: 5000, textOnly: true },
+  // grok-imagine/text-to-image:113; its image-to-image endpoint takes 390,000 (:148), held to the ceiling.
+  'grok-imagine-image': { maxLength: 5000, referenceMaxLength: 390000 },
+  // Read 2026-12-13: Kie takes 20,000 characters for these, where the app had held them to the
+  // shared 10,000 since 2026-10-20.
+  'nano-banana-2-lite': { maxLength: 20000 }, // google/nano-banana-2-lite:121-124
+  'nano-banana-2': { maxLength: 20000 }, // google/nanobanana2:111-112
+  'nano-banana-pro': { maxLength: 20000 }, // google/pro-image-to-image:104,115
+  'nano-banana-2.1': { maxLength: 20000 }, // google/nanobanana-2-1:115-116
+  'nano-banana-3': { maxLength: 20000 }, // google/nano-banana-3:178,184
+  'gpt-image-2': { maxLength: 20000 }, // gpt/gpt-image-2-text-to-image:89-95; -image-to-image:85
+  'gpt-image-2.5-flare': { maxLength: 20000 }, // gpt/gpt-image-2-5-flare-text-to-image:89-95; -image-to-image:85
+  'gpt-image-2.5-sunburst': { maxLength: 20000 }, // gpt/gpt-image-2-5-sunburst-text-to-image:89-95; -image-to-image:85
+  'gpt-image-2.6': { maxLength: 20000 }, // gpt/gpt-image-2-6-economy-text-to-image:138-144; -image-to-image:139-145
+  'kling-4.0-image': { maxLength: 20000 }, // kling-4-0/image:94,104
+  // Switched off in the catalog since 2026-10-20; google/imagen4, -fast, -ultra:108-112 say 5,000.
+  'imagen-4': { maxLength: 5000 },
+  'imagen-4-fast': { maxLength: 5000 },
+  'imagen-4-ultra': { maxLength: 5000 },
   'grok-imagine-image-2': { maxLength: 8000 }, // grok-imagine-image-2-0/text-to-image:100
   'ideogram-character': { maxLength: 5000 }, // ideogram/character:121
   'ideogram-v3': { maxLength: 5000 }, // ideogram/v3-text-to-image:107; v3-remix:94
@@ -60,13 +82,25 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'kling-o3': { maxLength: 3072, shotMaxLength: 512 },
   // Delisted; its archived page (docs/model-api-references/bytedance/seedance-1.5-pro.md) says 3-2500.
   'seedance-1.5-pro': { maxLength: 2500, minLength: 3 },
-  // bytedance/seedance-2, -fast, -mini: "Min length: 3, Max length: 20000" (:161-163). 2.5 sets no minimum.
-  'seedance-2': { minLength: 3 },
-  'seedance-2-fast': { minLength: 3 },
-  'seedance-2-mini': { minLength: 3 },
+  // bytedance/seedance-2, -fast, -mini: "Min length: 3, Max length: 20000" (:161-163). 2.5 sets no
+  // minimum and takes 20,480 (seedance-2-5:159-160), the most of any model the app runs.
+  'seedance-2': { maxLength: 20000, minLength: 3 },
+  'seedance-2-fast': { maxLength: 20000, minLength: 3 },
+  'seedance-2-mini': { maxLength: 20000, minLength: 3 },
+  'seedance-2-5': { maxLength: 20480 },
+  // Read 2026-12-13: Kie takes 20,000 characters for these too.
+  'wan-3.0': { maxLength: 20000 }, // wan/3-0-video:99-102
+  'wan-3.0-prime': { maxLength: 20000 }, // wan/3-0-video-prime:99-102
+  'happywan': { maxLength: 20000 }, // happywan/video:140-142
+  'happywan-prime': { maxLength: 20000 }, // happywan/video-prime:141-143
+  'gemini-omni-video': { maxLength: 20000 }, // gemini-omni-video:131
+  'gemini-omni-1.1-flash': { maxLength: 20000 }, // google/gemini-omni-flash-1-1:135
+  'gemini-omni-1.2-flash': { maxLength: 20000 }, // google/gemini-omni-flash-1-2:166
+  'vidu-q4': { maxLength: 20000 }, // vidu-q4/image-to-video:83-86; reference-to-video:84-88
   'grok-imagine-video-1.5': { maxLength: 4096 }, // grok-imagine/1-5-preview:108 (re-read 2026-10-29; :105 on 10-20)
   'grok-imagine-video': { maxLength: 5000 }, // grok-imagine/text-to-video:121; image-to-video:178
-  'hailuo-2.3': { maxLength: 5000 }, // hailuo/2-3-image-to-video-pro:111; -standard:113
+  // 3,000 since Kie lowered it from the 5,000 read on 2026-10-20 (re-read 2026-12-13).
+  'hailuo-2.3': { maxLength: 3000 }, // hailuo/2-3-image-to-video-standard:111-113; -pro:109-111
   'happyhorse-1.1': { maxLength: 5000 }, // happyhorse-1-1/text-to-video:102; image-to-video:102; reference-to-video:106
   'pixverse-v6': { maxLength: 5000, minLength: 3 }, // pixverse/text-to-video:113-114 (and its three siblings)
   // Read 2026-11-05 (docs/model-api-references/*): Max asks 1–5,000, Kling 4.0 1–8,000 on both
@@ -88,14 +122,39 @@ export function providerPromptRule(modelId: string): ProviderPromptRule | null {
     : null;
 }
 
-/** The most characters a model's provider takes in its prompt, or null where only the shared limit applies. */
+/**
+ * The most characters a model's provider takes in its prompt, held to the ceiling, or null
+ * where only the shared limit applies. A run with reference pictures is held to the
+ * provider's reference limit where it has one of its own.
+ */
 export function providerPromptMaxLength(
   modelId: string,
   { hasReferenceImages = false }: { hasReferenceImages?: boolean } = {},
 ): number | null {
   const rule = providerPromptRule(modelId);
-  if (!rule || rule.maxLength === undefined || (rule.textOnly && hasReferenceImages)) return null;
-  return rule.maxLength;
+  const maxLength = hasReferenceImages && rule?.referenceMaxLength !== undefined
+    ? rule.referenceMaxLength
+    : rule?.maxLength;
+  return maxLength === undefined ? null : Math.min(maxLength, GENERATION_PROMPT_CEILING);
+}
+
+/**
+ * The longest prompt, or shot, a start takes as written, before it knows what the run sends
+ * and asks the model's own rule (promptLimitViolation): the shared limit, or the ceiling for
+ * a model whose provider takes more than that in any run, whose rule then holds the prompt to
+ * its own figure in words that name the model. A motion prompt keeps the motion limit, the
+ * provider's own.
+ */
+export function startPromptMaxLength(
+  modelId: string,
+  { kind = 'image' }: { kind?: 'image' | 'video' | 'motion' } = {},
+): number {
+  if (kind === 'motion') return MOTION_PROMPT_MAX_LENGTH;
+  const mostTaken = Math.max(
+    providerPromptMaxLength(modelId) ?? 0,
+    providerPromptMaxLength(modelId, { hasReferenceImages: true }) ?? 0,
+  );
+  return mostTaken > GENERATION_PROMPT_MAX_LENGTH ? GENERATION_PROMPT_CEILING : GENERATION_PROMPT_MAX_LENGTH;
 }
 
 /** image-elements' HANDLE_PATTERN: an @handle with no word character on either side. */
@@ -197,7 +256,7 @@ export function promptLimitViolation(modelId: string, modelName: string, run: Pr
 
 /** What a creator holds a model's prompt and its shots to. */
 export type PromptLimit = {
-  /** The most the prompt may hold: its provider's limit where it has one, else the route's own. */
+  /** The most the prompt may hold: its provider's limit where it has one (up to the ceiling), else the route's own. */
   maxLength: number;
   /** The fewest it may hold, where its provider asks for more than one; null otherwise. */
   minLength: number | null;
@@ -209,20 +268,22 @@ export type PromptLimit = {
 
 /**
  * The limits a creator holds a prompt to on this model, as the starts hold it: the
- * provider's own where it sets one (a text-only cap only while the run sends no picture),
- * and otherwise the route's limit for the kind, which a motion prompt keeps at Kie's 2,500.
+ * provider's own where it sets one, above the route's limit or below it (its reference
+ * limit while the run sends pictures, where it has one), and otherwise the route's limit
+ * for the kind. A motion prompt keeps Kie's 2,500 whatever the rule says.
  */
 export function promptLimitFor(
   modelId: string,
   { hasReferenceImages = false, kind = 'image' }: { hasReferenceImages?: boolean; kind?: 'image' | 'video' | 'motion' } = {},
 ): PromptLimit {
   const routeMax = kind === 'motion' ? MOTION_PROMPT_MAX_LENGTH : GENERATION_PROMPT_MAX_LENGTH;
+  const ceiling = kind === 'motion' ? MOTION_PROMPT_MAX_LENGTH : GENERATION_PROMPT_CEILING;
   const rule = providerPromptRule(modelId);
-  const maxLength = Math.min(providerPromptMaxLength(modelId, { hasReferenceImages }) ?? routeMax, routeMax);
+  const maxLength = Math.min(providerPromptMaxLength(modelId, { hasReferenceImages }) ?? routeMax, ceiling);
   return {
     maxLength,
     minLength: rule?.minLength ?? null,
-    shotMaxLength: Math.min(rule?.shotMaxLength ?? maxLength, routeMax),
+    shotMaxLength: Math.min(rule?.shotMaxLength ?? maxLength, ceiling),
     elementMentionLength: rule?.elementMentionLength ?? null,
   };
 }

@@ -57,7 +57,8 @@ describe('workflow prompt limits', () => {
 
     const states = workflowPromptNodeLimits(graph, 'scene');
     expect(states.map((state) => [state.nodeId, state.meter.label])).toEqual([
-      ['roomy', '900 / 10,000'],
+      // Nano Banana 2 takes 20,000 (read 2026-12-13).
+      ['roomy', '900 / 20,000'],
       // Both prompt nodes' text, joined as the step sends it.
       ['tight', '952 / 1,000'],
     ]);

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import {
   catalogRunInputFacts,
+  GENERATION_PROMPT_CEILING,
   GENERATION_PROMPT_MAX_LENGTH,
   MOTION_PROMPT_MAX_LENGTH,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
@@ -1381,7 +1382,7 @@ describe('a catalog image run', () => {
     return { outcome, startCatalog };
   }
 
-  it('refuses a blank prompt and one over the shared limit before anything is held', async () => {
+  it('refuses a blank prompt and one past the most its model takes before anything is held', async () => {
     const blank = dispatchImage('   ');
     await expect(blank.outcome).rejects.toMatchObject({
       status: 400,
@@ -1389,12 +1390,19 @@ describe('a catalog image run', () => {
     });
     expect(blank.startCatalog).not.toHaveBeenCalled();
 
-    const long = dispatchImage('a'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1));
+    // No model takes more than the ceiling.
+    const long = dispatchImage('a'.repeat(GENERATION_PROMPT_CEILING + 1));
     await expect(long.outcome).rejects.toMatchObject({
       status: 400,
-      message: `Prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`,
+      message: `Prompts support up to ${GENERATION_PROMPT_CEILING} characters.`,
     });
     expect(long.startCatalog).not.toHaveBeenCalled();
+
+    // Nano Banana 2 takes 20,000, so a prompt past the shared 10,000 goes on to the catalog
+    // start, which holds it to that figure in the model's own words.
+    const roomy = dispatchImage('a'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1));
+    await roomy.outcome;
+    expect(roomy.startCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a mention that no picture is named for', async () => {

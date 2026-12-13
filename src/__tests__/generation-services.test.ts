@@ -5,7 +5,7 @@ import {
   createMobileNotificationHistory,
   withMobileNotificationHistory,
 } from '@/__tests__/fixtures/mobile-notification-history';
-import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
 import type { BackendLogRecord } from '@/lib/backend-logger';
 import { sanitizeWorkflowSettingsForRemix } from '@/lib/generation-input-media';
 import { referenceTrackLinkExtension } from '@/lib/provider-input-limits';
@@ -7874,8 +7874,9 @@ describe('generation services', () => {
     expect(overQuoted.generations[0].cost).toBe(150);
   });
 
-  // 05-9: the shared limit held image and single-shot video prompts only.
-  it('holds every shot prompt and a multi-shot run’s own prompt to the shared limit', async () => {
+  // 05-9: the shared limit held image and single-shot video prompts only. Since 2026-12-13 a
+  // multi-shot run's own prompt, unseen behind its shots, is held to the ceiling instead.
+  it('holds every shot prompt to its model’s start limit and a multi-shot run’s own prompt to the ceiling', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const tooLong = 'a'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1);
     const { supabase, rpcCalls } = createSupabaseMock();
@@ -7895,12 +7896,38 @@ describe('generation services', () => {
       status: 400,
       message: `Shot 2: prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`,
     });
-    await expect(multiShot(tooLong, ['Open on the harbour at dusk.'])).rejects.toMatchObject({
+    await expect(multiShot('a'.repeat(GENERATION_PROMPT_CEILING + 1), ['Open on the harbour at dusk.'])).rejects.toMatchObject({
       status: 400,
-      message: `Prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`,
+      message: `Prompts support up to ${GENERATION_PROMPT_CEILING} characters.`,
     });
     expect(rpcCalls).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // Review of #1071: a prompt typed on a model that takes 20,000 stays behind the shots when
+  // the creator moves to Kling 3.0's multi-shot, which sends the provider none of it.
+  it('starts a Kling 3.0 multi-shot run whatever its unseen prompt holds, up to the ceiling, and sends none of it', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    let providerBody: { input?: Record<string, unknown> } | null = null;
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      providerBody = JSON.parse(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-kling-hidden-prompt' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+    await startVideoGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'a'.repeat(12000),
+      model: 'kling-3.0-video',
+      isMultiShot: true,
+      mode: 'std',
+      aspectRatio: '16:9',
+      multiPrompts: [{ id: 'shot-1', prompt: 'Open on the harbour at dusk.', duration: 5 }],
+    });
+    const sent = providerBody as { input?: Record<string, unknown> } | null;
+    expect(sent?.input?.multi_shots).toBe(true);
+    expect(sent?.input?.prompt ?? '').not.toContain('aaaa');
   });
 
   // Product decision 20 (2026-10-17): both motion-control models document a 2,500-character
@@ -8524,6 +8551,9 @@ describe('generation services', () => {
         { model: 'seedream-5-lite', limit: 2995, message: 'Seedream 5 Lite prompts support up to 2,995 characters.', resolution: '2K' },
         { model: 'ideogram-v3', limit: 5000, message: 'Ideogram V3 prompts support up to 5,000 characters.', qualityMode: 'balanced' },
         { model: 'wan-2.7-image-pro', limit: 5000, message: 'Wan 2.7 Image Pro prompts support up to 5,000 characters.' },
+        // Past the shared 10,000, which held them until 2026-12-13.
+        { model: 'gpt-image-2', limit: 20000, message: 'GPT Image 2 prompts support up to 20,000 characters.' },
+        { model: 'nano-banana-2', limit: 20000, message: 'Nano Banana 2.0 prompts support up to 20,000 characters.' },
       ] as const)('$model is refused past $limit characters and started at it', async (rule) => {
         const { startImageGeneration } = await import('@/lib/generation-services');
         const run = (supabase: SupabaseClient, prompt: string) => startImageGeneration({
@@ -8580,7 +8610,7 @@ describe('generation services', () => {
         expect(sent[0]).toMatchObject({ model: 'grok-imagine/image-to-image', input: { prompt: long } });
       });
 
-      it('leaves a model whose cap is above the shared limit at the shared limit', async () => {
+      it('sends a legend past the shared limit to a model that takes more', async () => {
         const { startImageGeneration } = await import('@/lib/generation-services');
         const { supabase } = createSupabaseMock();
         // GPT Image 2 takes 20,000; a legend past 10,000 is still sent.
@@ -8595,6 +8625,13 @@ describe('generation services', () => {
           elements: [{ id: 'element-1', displayName: 'Hero bottle', handle: '@hero', storagePath: null, sourceGenerationId: null }],
         });
         expect(String(sent[0]?.input?.prompt).length).toBeGreaterThan(GENERATION_PROMPT_MAX_LENGTH);
+      });
+
+      it('holds a prompt past the ceiling in the shared words, where no model takes it', async () => {
+        const { startImageGeneration } = await import('@/lib/generation-services');
+        await expectRefusedBeforeHold((supabase) => startImageGeneration({
+          supabase, creditSupabase: supabase, userId: 'user-1', prompt: 'a'.repeat(GENERATION_PROMPT_CEILING + 1), model: 'gpt-image-2',
+        }), `Prompts support up to ${GENERATION_PROMPT_CEILING} characters.`);
       });
 
       it('refuses a template step the same way, before its template hold', async () => {
@@ -8633,6 +8670,31 @@ describe('generation services', () => {
           (supabase) => catalogRun(supabase, 'a'.repeat(900), `legend\n${'a'.repeat(995)}`),
           'Z-Image prompts support up to 1,000 characters, including the 102 characters that name your references. Shorten the prompt by 2 characters.',
         );
+      });
+
+      // 2026-12-13: every model's own limit, read again on Kie's pages.
+      it('holds a catalog video run to its model’s own figure, above the shared limit or below it', async () => {
+        const { startCatalogGeneration } = await import('@/lib/generation-services');
+        const { buildCodeGenerationModelOperations } = await import('@/lib/generation-model-runtime');
+        const operations = buildCodeGenerationModelOperations();
+        const catalogRun = (modelId: string, prompt: string) => (supabase: SupabaseClient) => startCatalogGeneration({
+          supabase,
+          creditSupabase: supabase,
+          userId: 'user-1',
+          operation: operations.find((entry) => entry.modelId === modelId)!,
+          catalogRevision: 'rev-1',
+          prompt,
+          settings: {},
+          quotedCostCredits: 1,
+        });
+
+        // HappyWan takes 20,000, where the shared limit held it to 10,000.
+        await expectRefusedBeforeHold(catalogRun('happywan', 'a'.repeat(20001)), 'HappyWan prompts support up to 20,000 characters.');
+        await expectRefusedBeforeHold(catalogRun('happywan', 'a'.repeat(GENERATION_PROMPT_CEILING + 1)), `Prompts support up to ${GENERATION_PROMPT_CEILING} characters.`);
+        // Hailuo 2.3 takes 3,000 now, where it took 5,000 on 2026-10-20.
+        await expectRefusedBeforeHold(catalogRun('hailuo-2.3', 'a'.repeat(3001)), 'Hailuo 2.3 prompts support up to 3,000 characters.');
+        // Veo 3.1 documents no limit and keeps the shared one.
+        await expectRefusedBeforeHold(catalogRun('veo-3.1', 'a'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1)), `Prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`);
       });
     });
 

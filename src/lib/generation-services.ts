@@ -69,7 +69,7 @@ import {
   type RecipeCopyReads,
 } from '@/lib/generation-reference-copy-import';
 // Shared with both composers' inputs, so the three limits cannot drift.
-import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { buildCatalogInputMediaCandidates } from '@/lib/catalog-input-media-candidates';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
 import { checkSeedanceAssetsUsable } from '@/lib/seedance-asset-provenance';
@@ -162,7 +162,6 @@ import {
   getVideoInputLimits,
   isRetiredGenerationModel,
   type CatalogPrimitive,
-  type GenerationModelKind,
 } from '@/lib/generation-model-catalog';
 import {
   providerPromptViolation,
@@ -170,6 +169,7 @@ import {
   referenceMediaLengthViolation,
   referenceMediaRole,
   referenceTrackLinkExtension,
+  startPromptMaxLength,
   type ProviderPromptRun,
   type ReferenceMediaLength,
 } from '@/lib/provider-input-limits';
@@ -1047,13 +1047,15 @@ export async function settleGenerationStartFailureQuietly(params: {
 }
 
 /**
- * GENERATION_PROMPT_MAX_LENGTH is a generous ceiling above every supported
- * image and video model's accepted prompt size; it only exists to stop unbounded
- * payloads from reaching the provider and database. Motion is held to
- * MOTION_PROMPT_MAX_LENGTH, the provider's own cap, which it would otherwise
- * refuse only after the credits were held. A prompt that may be blank (a motion
- * prompt, the single-shot prompt a multi-shot run still carries) is held to its
- * limit here; `shotIndex` names the shot whose prompt is over it.
+ * Holds a prompt as written to the most a start takes before it asks the model's own
+ * rule (`startPromptMaxLength`): GENERATION_PROMPT_MAX_LENGTH, which every model whose
+ * provider documents no limit has taken, or GENERATION_PROMPT_CEILING for a model whose
+ * provider takes more, whose rule then holds the prompt as sent to its own figure
+ * (assertProviderPromptAccepted). It stops unbounded payloads reaching the provider and
+ * the database. Motion is held to MOTION_PROMPT_MAX_LENGTH, the provider's own cap,
+ * which it would otherwise refuse only after the credits were held. A prompt that may be
+ * blank (a motion prompt, the single-shot prompt a multi-shot run still carries) is held
+ * to its limit here; `shotIndex` names the shot whose prompt is over it.
  */
 function assertPromptWithinLimit(
   prompt: string,
@@ -1065,10 +1067,6 @@ function assertPromptWithinLimit(
     shotIndex === undefined ? `Prompts ${limit}` : `Shot ${shotIndex + 1}: prompts ${limit}`,
     400
   );
-}
-
-function promptMaxLengthForKind(kind: GenerationModelKind): number {
-  return kind === 'motion' ? MOTION_PROMPT_MAX_LENGTH : GENERATION_PROMPT_MAX_LENGTH;
 }
 
 /**
@@ -1233,13 +1231,21 @@ async function storeProviderTrackCopies(params: {
   if (audioUrls) params.input.reference_audio_urls = audioUrls;
 }
 
-export function trimPrompt(prompt: string, errorMessage: string): string {
+/**
+ * The prompt trimmed, refused when it is empty or longer than `maxLength`: the shared
+ * limit unless the start passes its model's (`startPromptMaxLength`).
+ */
+export function trimPrompt(
+  prompt: string,
+  errorMessage: string,
+  { maxLength = GENERATION_PROMPT_MAX_LENGTH }: { maxLength?: number } = {},
+): string {
   const trimmed = prompt.trim();
   if (!trimmed) {
     throw new GenerationServiceError(errorMessage, 400);
   }
 
-  assertPromptWithinLimit(trimmed);
+  assertPromptWithinLimit(trimmed, { maxLength });
   return trimmed;
 }
 
@@ -2432,7 +2438,9 @@ export async function startImageGeneration(params: {
     throw new GenerationServiceError('Template generations must keep their recipe private.', 500);
   }
 
-  const trimmedPrompt = trimPrompt(prompt, 'A prompt is required to generate an image.');
+  const trimmedPrompt = trimPrompt(prompt, 'A prompt is required to generate an image.', {
+    maxLength: startPromptMaxLength(model, { kind: 'image' }),
+  });
   assertGenerationPromptsAllowed([trimmedPrompt], { userId, model });
   const modelConfig = IMAGE_MODELS[model];
   if (!modelConfig) {
@@ -3074,6 +3082,9 @@ export async function startVideoGeneration(params: {
 
   const rawPrompt = typeof prompt === 'string' ? prompt : '';
   const trimmedPrompt = rawPrompt.trim();
+  // The shared limit, or the ceiling where the model's provider takes more; its own rule
+  // holds the prompt as sent below (assertProviderPromptAccepted).
+  const promptMaxLength = startPromptMaxLength(model, { kind: 'video' });
   const normalizedReferences = normalizeReferenceImageInputs(references);
   const normalizedKlingSubjects = normalizeKlingSubjectInputs(klingSubjects);
   const normalizedElements = normalizedReferences.length > 0
@@ -3131,10 +3142,13 @@ export async function startVideoGeneration(params: {
       normalizedMultiPrompts.every((shot) => shot.prompt.length > 0),
       'All multi-shot entries need a text prompt.'
     );
-    normalizedMultiPrompts.forEach((shot, index) => assertPromptWithinLimit(shot.prompt, { shotIndex: index }));
-    assertPromptWithinLimit(trimmedPrompt);
+    normalizedMultiPrompts.forEach((shot, index) => assertPromptWithinLimit(shot.prompt, { shotIndex: index, maxLength: promptMaxLength }));
+    // The run's own prompt rides along unseen: both creators hide it behind the shots and
+    // Kling 3.0 is sent none of it, so it is held only to the most a prompt box takes. Where
+    // the provider is sent it (Kling O3), its rule below holds it to the model's figure.
+    assertPromptWithinLimit(trimmedPrompt, { maxLength: GENERATION_PROMPT_CEILING });
   } else {
-    trimPrompt(prompt, 'A prompt is required to generate a video.');
+    trimPrompt(prompt, 'A prompt is required to generate a video.', { maxLength: promptMaxLength });
   }
   assertGenerationPromptsAllowed(
     [prompt, ...normalizedMultiPrompts.map((shot) => shot.prompt)],
@@ -4838,8 +4852,11 @@ export async function startCatalogGeneration(params: {
     : creatorPrompt;
   // What the creator wrote, each shot included, is held to its kind's limit, as the
   // image, video and motion starts hold theirs; this adapter held none.
-  const maxLength = promptMaxLengthForKind(operation.kind);
-  assertPromptWithinLimit(creatorPrompt, { maxLength });
+  const maxLength = startPromptMaxLength(operation.modelId, { kind: operation.kind });
+  // A multi-shot run's own prompt rides along unseen behind its shots, as in the video
+  // start: held only to the most a prompt box takes, and by the provider's rule below
+  // where the provider is sent it.
+  assertPromptWithinLimit(creatorPrompt, { maxLength: shots.length > 0 ? GENERATION_PROMPT_CEILING : maxLength });
   shots.forEach((shot, index) => assertPromptWithinLimit(
     typeof shot.prompt === 'string' ? shot.prompt : '',
     { shotIndex: index, maxLength },

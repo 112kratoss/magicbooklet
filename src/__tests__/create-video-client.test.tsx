@@ -7608,7 +7608,8 @@ describe('CreateVideoClient Kling video elements', () => {
     it('holds the prompt and each shot to the model’s own limits, keeping every word', async () => {
       render(<CreateVideoClient prefill={{}} />);
       const counter = () => promptBox().nextElementSibling?.firstElementChild;
-      expect(promptBox()).toHaveAttribute('maxlength', '10000');
+      // The box keeps the ceiling, the most any model takes; the model's own figure is the counter's.
+      expect(promptBox()).toHaveAttribute('maxlength', '20480');
 
       fireEvent.change(promptBox(), { target: { value: 'x'.repeat(2400) } });
       expect(counter()?.textContent).toBe('2,400 / 2,500');
@@ -7628,7 +7629,7 @@ describe('CreateVideoClient Kling video elements', () => {
       // A multi-shot Kling 3.0 run sends its shots and no prompt of its own: the shots are held.
       chooseMultiShot();
       const shot = await screen.findByPlaceholderText('Describe shot 1...');
-      expect(shot).toHaveAttribute('maxlength', '10000');
+      expect(shot).toHaveAttribute('maxlength', '20480');
       expect(screen.queryByText(/prompts support up to/)).not.toBeInTheDocument();
       fireEvent.change(shot, { target: { value: 'y'.repeat(501) } });
       expect(shot).toHaveValue('y'.repeat(501));
@@ -7654,8 +7655,8 @@ describe('CreateVideoClient Kling video elements', () => {
       const counter = () => promptBox().nextElementSibling?.firstElementChild;
       const prompt = 'x'.repeat(4000);
       fireEvent.change(promptBox(), { target: { value: prompt } });
-      // Seedance 2.5 sets no limit of its own: the route's 10,000 stands.
-      expect(counter()?.textContent).toBe('4,000 / 10,000');
+      // Seedance 2.5 takes 20,480, the most of any model the app runs.
+      expect(counter()?.textContent).toBe('4,000 / 20,480');
 
       chooseModel(view.container, 'Kling 3.0 Cinematic');
       await waitFor(() => expect(counter()?.textContent).toBe('4,000 / 2,500'));

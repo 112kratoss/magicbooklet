@@ -3333,8 +3333,8 @@ describe('CreateImageClient prompt limits', () => {
     render(<CreateImageClient prefill={{ model: 'z-image' }} />);
     await screen.findByText('0 / 1,000 characters');
 
-    // A paste past the limit: the box keeps the route's own 10,000, so nothing is cut.
-    expect(promptBox()).toHaveAttribute('maxlength', '10000');
+    // A paste past the limit: the box keeps the ceiling, the most any model takes, so nothing is cut.
+    expect(promptBox()).toHaveAttribute('maxlength', '20480');
     typePrompt('x'.repeat(1001));
     expect(promptBox()).toHaveValue('x'.repeat(1001));
     expect(counter()).toHaveTextContent('1,001 / 1,000 characters');
@@ -3359,7 +3359,8 @@ describe('CreateImageClient prompt limits', () => {
     const prompt = `A harbour at dusk. ${'Lamps along the quay. '.repeat(70)}`.trim();
     expect(prompt.length).toBeGreaterThan(1000);
     typePrompt(prompt);
-    expect(counter()).toHaveTextContent(`${prompt.length.toLocaleString('en-US')} / 10,000 characters`);
+    // Nano Banana 2.0, the page's first model, takes 20,000.
+    expect(counter()).toHaveTextContent(`${prompt.length.toLocaleString('en-US')} / 20,000 characters`);
     expect(counter()).toHaveAttribute('data-state', 'within');
 
     chooseModel(view.container, 'Z-Image');
