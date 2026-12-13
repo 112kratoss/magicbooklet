@@ -69,7 +69,7 @@ import {
   type RecipeCopyReads,
 } from '@/lib/generation-reference-copy-import';
 // Shared with both composers' inputs, so the three limits cannot drift.
-import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { buildCatalogInputMediaCandidates } from '@/lib/catalog-input-media-candidates';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
 import { checkSeedanceAssetsUsable } from '@/lib/seedance-asset-provenance';
@@ -3143,7 +3143,10 @@ export async function startVideoGeneration(params: {
       'All multi-shot entries need a text prompt.'
     );
     normalizedMultiPrompts.forEach((shot, index) => assertPromptWithinLimit(shot.prompt, { shotIndex: index, maxLength: promptMaxLength }));
-    assertPromptWithinLimit(trimmedPrompt, { maxLength: promptMaxLength });
+    // The run's own prompt rides along unseen: both creators hide it behind the shots and
+    // Kling 3.0 is sent none of it, so it is held only to the most a prompt box takes. Where
+    // the provider is sent it (Kling O3), its rule below holds it to the model's figure.
+    assertPromptWithinLimit(trimmedPrompt, { maxLength: GENERATION_PROMPT_CEILING });
   } else {
     trimPrompt(prompt, 'A prompt is required to generate a video.', { maxLength: promptMaxLength });
   }
@@ -4850,7 +4853,10 @@ export async function startCatalogGeneration(params: {
   // What the creator wrote, each shot included, is held to its kind's limit, as the
   // image, video and motion starts hold theirs; this adapter held none.
   const maxLength = startPromptMaxLength(operation.modelId, { kind: operation.kind });
-  assertPromptWithinLimit(creatorPrompt, { maxLength });
+  // A multi-shot run's own prompt rides along unseen behind its shots, as in the video
+  // start: held only to the most a prompt box takes, and by the provider's rule below
+  // where the provider is sent it.
+  assertPromptWithinLimit(creatorPrompt, { maxLength: shots.length > 0 ? GENERATION_PROMPT_CEILING : maxLength });
   shots.forEach((shot, index) => assertPromptWithinLimit(
     typeof shot.prompt === 'string' ? shot.prompt : '',
     { shotIndex: index, maxLength },

@@ -7874,8 +7874,9 @@ describe('generation services', () => {
     expect(overQuoted.generations[0].cost).toBe(150);
   });
 
-  // 05-9: the shared limit held image and single-shot video prompts only.
-  it('holds every shot prompt and a multi-shot run’s own prompt to the shared limit', async () => {
+  // 05-9: the shared limit held image and single-shot video prompts only. Since 2026-12-13 a
+  // multi-shot run's own prompt, unseen behind its shots, is held to the ceiling instead.
+  it('holds every shot prompt to its model’s start limit and a multi-shot run’s own prompt to the ceiling', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const tooLong = 'a'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1);
     const { supabase, rpcCalls } = createSupabaseMock();
@@ -7895,12 +7896,38 @@ describe('generation services', () => {
       status: 400,
       message: `Shot 2: prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`,
     });
-    await expect(multiShot(tooLong, ['Open on the harbour at dusk.'])).rejects.toMatchObject({
+    await expect(multiShot('a'.repeat(GENERATION_PROMPT_CEILING + 1), ['Open on the harbour at dusk.'])).rejects.toMatchObject({
       status: 400,
-      message: `Prompts support up to ${GENERATION_PROMPT_MAX_LENGTH} characters.`,
+      message: `Prompts support up to ${GENERATION_PROMPT_CEILING} characters.`,
     });
     expect(rpcCalls).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // Review of #1071: a prompt typed on a model that takes 20,000 stays behind the shots when
+  // the creator moves to Kling 3.0's multi-shot, which sends the provider none of it.
+  it('starts a Kling 3.0 multi-shot run whatever its unseen prompt holds, up to the ceiling, and sends none of it', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    let providerBody: { input?: Record<string, unknown> } | null = null;
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      providerBody = JSON.parse(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-kling-hidden-prompt' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+    await startVideoGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'a'.repeat(12000),
+      model: 'kling-3.0-video',
+      isMultiShot: true,
+      mode: 'std',
+      aspectRatio: '16:9',
+      multiPrompts: [{ id: 'shot-1', prompt: 'Open on the harbour at dusk.', duration: 5 }],
+    });
+    const sent = providerBody as { input?: Record<string, unknown> } | null;
+    expect(sent?.input?.multi_shots).toBe(true);
+    expect(sent?.input?.prompt ?? '').not.toContain('aaaa');
   });
 
   // Product decision 20 (2026-10-17): both motion-control models document a 2,500-character
