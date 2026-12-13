@@ -605,12 +605,23 @@ export function parseModelCatalogPage(
 }
 
 /**
- * The longest prompt the generation route accepts; the route and both
- * composers' inputs read this one value. The web image composer allowed
- * 20,000 and the app's inputs had no limit, so the server refused after the
- * references had already uploaded.
+ * The longest image or video prompt the generation route accepts for a model
+ * whose provider documents no limit of its own (Veo 3.1 and any model the code
+ * does not know). A model whose provider documents one is held to that instead,
+ * above this or below it (provider-prompt-limits.ts). The web image composer
+ * once allowed 20,000 and the app's inputs had no limit, so the server refused
+ * after the references had already uploaded.
  */
 export const GENERATION_PROMPT_MAX_LENGTH = 10000;
+
+/**
+ * The longest image or video prompt any run may send: the most any model the
+ * app runs documents (Seedance 2.5's 20,480 characters, re-read on Kie's model
+ * pages on 2026-12-13). A model's documented limit is held up to this and no
+ * further, and the creators' prompt boxes stop taking text here, so a box never
+ * cuts a prompt its model would take.
+ */
+export const GENERATION_PROMPT_CEILING = 20480;
 
 /**
  * The longest motion prompt: Kie documents 2,500 characters for both motion-control

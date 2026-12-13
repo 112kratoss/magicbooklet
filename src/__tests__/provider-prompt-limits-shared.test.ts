@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { GENERATION_PROMPT_CEILING, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH } from '../../ugc-mobile/lib/model-catalog/protocol';
 import {
   creatorPromptViolation,
   PROVIDER_PROMPT_RULES,
@@ -10,6 +10,7 @@ import {
   promptLengthState,
   promptLimitFor,
   promptLimitViolation,
+  startPromptMaxLength,
   type ProviderPromptRule,
 } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
@@ -65,12 +66,48 @@ const RULES_ADDED_SINCE = {
   'ltx-2.5-pro': { maxLength: 5000 },
 };
 
+/**
+ * Every model's page read again on 2026-12-13 (archive/prompt-caps-per-model-2026-12-13): the models
+ * Kie lets take more than the shared 10,000, which held them to it until then, Hailuo 2.3 lowered from
+ * 5,000 to 3,000, the Imagen models (switched off) at 5,000, and Grok Imagine's reference endpoint
+ * named by its own figure.
+ */
+const RULES_READ_2026_12_13 = {
+  'grok-imagine-image': { maxLength: 5000, referenceMaxLength: 390000 },
+  'nano-banana-2-lite': { maxLength: 20000 },
+  'nano-banana-2': { maxLength: 20000 },
+  'nano-banana-pro': { maxLength: 20000 },
+  'nano-banana-2.1': { maxLength: 20000 },
+  'nano-banana-3': { maxLength: 20000 },
+  'gpt-image-2': { maxLength: 20000 },
+  'gpt-image-2.5-flare': { maxLength: 20000 },
+  'gpt-image-2.5-sunburst': { maxLength: 20000 },
+  'gpt-image-2.6': { maxLength: 20000 },
+  'kling-4.0-image': { maxLength: 20000 },
+  'imagen-4': { maxLength: 5000 },
+  'imagen-4-fast': { maxLength: 5000 },
+  'imagen-4-ultra': { maxLength: 5000 },
+  'seedance-2': { maxLength: 20000, minLength: 3 },
+  'seedance-2-fast': { maxLength: 20000, minLength: 3 },
+  'seedance-2-mini': { maxLength: 20000, minLength: 3 },
+  'seedance-2-5': { maxLength: 20480 },
+  'wan-3.0': { maxLength: 20000 },
+  'wan-3.0-prime': { maxLength: 20000 },
+  'happywan': { maxLength: 20000 },
+  'happywan-prime': { maxLength: 20000 },
+  'gemini-omni-video': { maxLength: 20000 },
+  'gemini-omni-1.1-flash': { maxLength: 20000 },
+  'gemini-omni-1.2-flash': { maxLength: 20000 },
+  'vidu-q4': { maxLength: 20000 },
+  'hailuo-2.3': { maxLength: 3000 },
+};
+
 const MODELS = { ...IMAGE_MODELS, ...VIDEO_MODELS, ...MOTION_MODELS } as Record<string, { displayName: string }>;
 const ALL_MODEL_IDS = Object.keys(MODELS);
 
 describe('shared provider prompt limits', () => {
-  it('holds every model to the numbers the server held it to before they were shared', () => {
-    expect(PROVIDER_PROMPT_RULES).toEqual({ ...RULES_BEFORE_THE_MOVE, ...RULES_ADDED_SINCE });
+  it('holds every model to the numbers its provider documented, as each was read', () => {
+    expect(PROVIDER_PROMPT_RULES).toEqual({ ...RULES_BEFORE_THE_MOVE, ...RULES_ADDED_SINCE, ...RULES_READ_2026_12_13 });
     // Every rule names a model the app runs.
     for (const modelId of Object.keys(PROVIDER_PROMPT_RULES)) expect(ALL_MODEL_IDS, modelId).toContain(modelId);
   });
@@ -102,9 +139,53 @@ describe('shared provider prompt limits', () => {
       expect(limit.shotMaxLength, modelId).toBe(rule?.shotMaxLength ?? rule?.maxLength ?? routeMax);
     }
     expect(promptLimitFor('kling-3.0-video')).toEqual({ maxLength: 2500, minLength: null, shotMaxLength: 500, elementMentionLength: 37 });
-    // Grok Imagine's text-to-image cap goes with the pictures: its edit endpoint takes the route's 10,000.
+    // Grok Imagine's text-to-image cap goes with the pictures: its edit endpoint takes 390,000, held to the ceiling.
     expect(promptLimitFor('grok-imagine-image').maxLength).toBe(5000);
-    expect(promptLimitFor('grok-imagine-image', { hasReferenceImages: true }).maxLength).toBe(GENERATION_PROMPT_MAX_LENGTH);
+    expect(promptLimitFor('grok-imagine-image', { hasReferenceImages: true }).maxLength).toBe(GENERATION_PROMPT_CEILING);
+    // A model whose provider takes more than the shared limit keeps its own figure; one that documents none keeps the shared one.
+    expect(promptLimitFor('happywan', { kind: 'video' }).maxLength).toBe(20000);
+    expect(promptLimitFor('seedance-2-5', { kind: 'video' }).maxLength).toBe(20480);
+    expect(promptLimitFor('nano-banana-2').maxLength).toBe(20000);
+    expect(promptLimitFor('veo-3.1', { kind: 'video' }).maxLength).toBe(GENERATION_PROMPT_MAX_LENGTH);
+    expect(promptLimitFor('hailuo-2.3', { kind: 'video' }).maxLength).toBe(3000);
+    // A motion prompt keeps Kie's 2,500 whatever the model.
+    expect(promptLimitFor('happywan', { kind: 'motion' }).maxLength).toBe(MOTION_PROMPT_MAX_LENGTH);
+  });
+
+  it('makes the ceiling the most any model takes in a run without pictures', () => {
+    const documented = Object.values(PROVIDER_PROMPT_RULES as Record<string, ProviderPromptRule>).map((rule) => rule.maxLength ?? 0);
+    expect(Math.max(...documented)).toBe(GENERATION_PROMPT_CEILING);
+    expect(GENERATION_PROMPT_CEILING).toBeGreaterThan(GENERATION_PROMPT_MAX_LENGTH);
+  });
+
+  it('lets a start take a prompt as written up to the most its model takes in any run, and no further', () => {
+    for (const modelId of ALL_MODEL_IDS) {
+      const kind = Object.hasOwn(MOTION_MODELS, modelId) ? 'motion' : Object.hasOwn(VIDEO_MODELS, modelId) ? 'video' : 'image';
+      const startMax = startPromptMaxLength(modelId, { kind });
+      const most = Math.max(
+        promptLimitFor(modelId, { kind }).maxLength,
+        promptLimitFor(modelId, { kind, hasReferenceImages: true }).maxLength,
+      );
+      // Never below what the model takes, so the model's own rule, in its own words, is what refuses.
+      expect(startMax, modelId).toBeGreaterThanOrEqual(most);
+      expect(startMax, modelId).toBe(kind === 'motion' ? MOTION_PROMPT_MAX_LENGTH : most > GENERATION_PROMPT_MAX_LENGTH ? GENERATION_PROMPT_CEILING : GENERATION_PROMPT_MAX_LENGTH);
+    }
+    expect(startPromptMaxLength('grok-imagine-image')).toBe(GENERATION_PROMPT_CEILING);
+    expect(startPromptMaxLength('z-image')).toBe(GENERATION_PROMPT_MAX_LENGTH);
+    expect(startPromptMaxLength('an-unknown-model', { kind: 'video' })).toBe(GENERATION_PROMPT_MAX_LENGTH);
+  });
+
+  it('refuses past each model’s own figure in words that name it, and takes it up to that figure', () => {
+    expect(providerPromptViolation('happywan', { prompt: 'h'.repeat(20000) })).toBeNull();
+    expect(providerPromptViolation('happywan', { prompt: 'h'.repeat(20001) })).toBe('HappyWan prompts support up to 20,000 characters.');
+    expect(providerPromptViolation('seedance-2-5', { prompt: 's'.repeat(20480) })).toBeNull();
+    expect(providerPromptViolation('seedance-2-5', { prompt: 's'.repeat(20481) })).toMatch(/prompts support up to 20,480 characters\.$/);
+    expect(providerPromptViolation('hailuo-2.3', { prompt: 'h'.repeat(3000) })).toBeNull();
+    expect(providerPromptViolation('hailuo-2.3', { prompt: 'h'.repeat(3001) })).toMatch(/prompts support up to 3,000 characters\.$/);
+    // Grok Imagine's reference endpoint is held to the ceiling, its text endpoint to its own 5,000.
+    expect(providerPromptViolation('grok-imagine-image', { prompt: 'g'.repeat(20480), hasReferenceImages: true })).toBeNull();
+    expect(providerPromptViolation('grok-imagine-image', { prompt: 'g'.repeat(20481), hasReferenceImages: true })).toMatch(/up to 20,480 characters\.$/);
+    expect(providerPromptViolation('grok-imagine-image', { prompt: 'g'.repeat(5001) })).toMatch(/up to 5,000 characters\.$/);
   });
 
   it('reads a counter quiet with room, near in the limit’s last tenth, and over past it', () => {

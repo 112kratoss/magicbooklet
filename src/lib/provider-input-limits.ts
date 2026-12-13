@@ -3,24 +3,26 @@ import { MOTION_CLIP_NAME, mediaTooShortMessage } from '../../ugc-mobile/lib/mod
 import {
   promptLimitViolation,
   providerPromptMaxLength,
+  startPromptMaxLength,
   type ProviderPromptRun,
 } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
 /**
  * What Kie refuses in a run's prompt and reference media, for each app model, as its
  * model pages documented them on 2026-10-20 (docs.kie.ai/market/…, read for the model
- * check-up recorded in archive/model-checkup-2026-10-20). Kie answers a createTask it
- * refuses with an error inside HTTP 200, after the start has held the run's credits,
- * so the run fails and is refunded. The start services ask these first, before any
- * hold.
+ * check-up recorded in archive/model-checkup-2026-10-20; the prompt limits read again on
+ * 2026-12-13). Kie answers a createTask it refuses with an error inside HTTP 200, after
+ * the start has held the run's credits, so the run fails and is refunded. The start
+ * services ask these first, before any hold.
  *
  * The prompt rules live in ugc-mobile/lib/model-catalog/provider-prompt-limits.ts, which
  * both creators read too, so a creator meets a model's limit while typing: this module
- * holds the starts to them, naming each model as the creators do. A model with no entry
- * keeps the shared GENERATION_PROMPT_MAX_LENGTH, which the starts check on the prompt as
- * written: its provider takes at least that much.
+ * holds the starts to them, naming each model as the creators do. A start first holds the
+ * prompt as written to `startPromptMaxLength`: the shared GENERATION_PROMPT_MAX_LENGTH, or
+ * GENERATION_PROMPT_CEILING for a model whose provider takes more, whose rule then holds
+ * the prompt as sent to its own figure.
  */
-export { providerPromptMaxLength };
+export { providerPromptMaxLength, startPromptMaxLength };
 export type { ProviderPromptRun };
 
 function hasRule<T>(rules: Readonly<Record<string, T>>, modelId: string): boolean {

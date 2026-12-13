@@ -7778,7 +7778,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const prompt = `A harbour at dusk. ${'Lamps along the quay. '.repeat(70)}`.trim();
         memory.set(ordinaryKey, savedDrafts({ image: { model: 'nano-banana-2', catalogRevision: 'parity-rev', prompt } }));
         const tree = await open(<MediaCreationScreen initialTool="image" />);
-        expect(counterText(tree).text).toBe('1,558 / 10,000');
+        expect(counterText(tree).text).toBe('1,558 / 20,000');
         expect(generateButton(tree).props.disabled).toBe(false);
 
         await pickModel(tree, 'Z-Image');
@@ -7793,7 +7793,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await pickModel(tree, 'Nano Banana 2.0');
         await settle();
         expect(promptValue(tree)).toBe(prompt);
-        expect(counterText(tree).text).toBe('1,558 / 10,000');
+        expect(counterText(tree).text).toBe('1,558 / 20,000');
         expect(generateButton(tree).props.disabled).toBe(false);
       });
     });
@@ -10725,12 +10725,12 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
     describe('the prompt and the parameter sheet', () => {
       // Each prompt counts against its model's own limit (provider-prompt-limits): Nano Banana 2.0
-      // sets none, so the route's 10,000 stands; Kling 3.0 Cinematic takes 2,500; motion keeps Kie's
-      // 2,500 (product decision 20). The box itself stops only at the route's limit, so a switch to
-      // a model with a lower one never cuts what was typed.
+      // takes 20,000 (read 2026-12-13); Kling 3.0 Cinematic takes 2,500; motion keeps Kie's 2,500
+      // (product decision 20). The box itself stops only at the ceiling, the most any model takes,
+      // so a switch to a model with a lower limit never cuts what was typed.
       it.each([
-        ['image', 'Generation prompt', 10000, '10,000'],
-        ['video', 'Generation prompt', 10000, '2,500'],
+        ['image', 'Generation prompt', 20480, '20,000'],
+        ['video', 'Generation prompt', 20480, '2,500'],
         ['motion', 'Optional motion prompt', 2500, '2,500'],
       ] as const)('count the %s prompt against its model’s limit', async (tool, promptLabel, maxLength, limitLabel) => {
         const tree = await open(<MediaCreationScreen initialTool={tool} />);
@@ -10743,8 +10743,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         expect(counter.props.accessibilityLabel).toBe(`1,234 of ${limitLabel} characters`);
       });
 
-      // The server holds every shot to the video limit, and the web's shot boxes stop there.
-      it('holds each shot of a multi-shot run to the video limit', async () => {
+      // No model takes a longer shot than the ceiling, and the web's shot boxes stop there too.
+      it('holds each shot of a multi-shot run to the ceiling', async () => {
         catalogState.catalog = parityCatalog([parityKlingVideo()]);
         memory.set(ordinaryKey, savedDrafts({ video: {
           model: 'kling-3.0-video',
@@ -10753,7 +10753,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           multiPrompts: [{ id: 's1', prompt: 'A door opens', duration: 5 }],
         } }));
         const tree = await open(<MediaCreationScreen initialTool="video" />);
-        expect(tree.root.findByProps({ testID: 'selected-shot-prompt' }).props.maxLength).toBe(10000);
+        expect(tree.root.findByProps({ testID: 'selected-shot-prompt' }).props.maxLength).toBe(20480);
       });
 
       it('offers Get credits in the sheet when the balance is short, closing the sheet on the way', async () => {

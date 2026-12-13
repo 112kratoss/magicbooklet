@@ -68,6 +68,7 @@ import {
   type SeedanceAssetCollections,
   type SeedanceAssetKind,
 } from '@/lib/seedance-assets';
+import { startPromptMaxLength } from '@/lib/provider-input-limits';
 import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
 import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
@@ -609,16 +610,19 @@ function referenceMediaDescriptor(asset: CatalogGenerationInputAsset): Reference
 
 /**
  * The checks the legacy image start makes before it hands its prompt to the same
- * adapter (startImageGeneration): a prompt that is there and within the shared
- * limit, no @mention without a picture of that name, and a legend telling the
- * provider which attached picture each mention means, since the adapter sends
- * the pictures as a bare list. A picture without a name keeps its place, so each
- * legend line numbers its picture as the provider receives it.
+ * adapter (startImageGeneration): a prompt that is there and within the most its
+ * model takes (startPromptMaxLength), no @mention without a picture of that name,
+ * and a legend telling the provider which attached picture each mention means,
+ * since the adapter sends the pictures as a bare list. A picture without a name
+ * keeps its place, so each legend line numbers its picture as the provider
+ * receives it.
  */
 function compileCatalogImagePrompt(
   request: UnifiedGenerationRequest,
 ): { prompt: string; compiledPrompt?: string } {
-  const prompt = trimPrompt(request.prompt, 'A prompt is required to generate an image.');
+  const prompt = trimPrompt(request.prompt, 'A prompt is required to generate an image.', {
+    maxLength: startPromptMaxLength(request.modelId, { kind: 'image' }),
+  });
   const elements: ImageElementDescriptor[] = request.inputs
     .filter((asset) => asset.kind === 'image')
     .map((asset, index) => ({

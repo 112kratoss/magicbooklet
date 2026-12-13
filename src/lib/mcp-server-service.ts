@@ -107,6 +107,7 @@ import {
   REMIX_RECIPE_MUST_BE_PAID_CODE,
   REMIX_RECIPE_STAYS_FREE_CODE,
 } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import { GENERATION_PROMPT_CEILING } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-policy/post-publish-policy';
 
 /**
@@ -821,10 +822,10 @@ const createMediaTool = defineTool({
     kind: KIND,
     model_id: z.string().min(1).max(200).describe('A model_id from list_models.'),
     catalog_revision: z.string().min(1).max(200).describe('The catalog_revision the quote named.'),
-    prompt: z.string().max(20_000).optional().describe('The prompt. Required by most models; a motion run may take only inputs.'),
+    prompt: z.string().max(GENERATION_PROMPT_CEILING).optional().describe('The prompt. Required by most models; a motion run may take only inputs. Each model takes its own most: a longer prompt is refused with that figure, before anything is charged.'),
     settings: SETTINGS.optional(),
     shots: z.array(z.object({
-      prompt: z.string().min(1).max(20_000),
+      prompt: z.string().min(1).max(GENERATION_PROMPT_CEILING),
       duration: z.number().positive().optional().describe('Seconds.'),
       settings: SETTINGS.optional(),
     })).max(20).optional().describe('A multi-shot story on models that support it; settings.duration must equal the shots\' total.'),

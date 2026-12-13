@@ -134,7 +134,7 @@ import {
     type PendingWebStart,
     type WebGenerationStartResponse,
 } from '@/lib/generation-model-client';
-import { catalogInputTooShort, catalogRunQuoteInput, catalogSettingsAtControlDefaults, GENERATION_PROMPT_MAX_LENGTH } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { catalogInputTooShort, catalogRunQuoteInput, catalogSettingsAtControlDefaults, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -498,7 +498,7 @@ function readVideoCreatorDraft(value: unknown): Partial<VideoCreatorDraft> {
     const duration = typeof stored.duration === 'number' && Number.isFinite(stored.duration) ? stored.duration : undefined;
     const drawn = stored.drawn && typeof stored.drawn === 'object' ? savedVideoFormValues(readVideoCreatorDraft(stored.drawn)) : undefined;
     return {
-        prompt: text('prompt')?.slice(0, GENERATION_PROMPT_MAX_LENGTH),
+        prompt: text('prompt')?.slice(0, GENERATION_PROMPT_CEILING),
         modelId: modelId && modelId in VIDEO_MODELS ? modelId : undefined,
         mode: text('mode'),
         aspectRatio: text('aspectRatio'),
@@ -6223,7 +6223,7 @@ function VideoCreator({
                                         onChange={(event) => handlePromptChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
                                         {...mentionMenu.field({ onCaretMove: syncPromptCaretState })}
                                         placeholder={`Describe the ${videoModel.displayName} scene in rich cinematic detail...`}
-                                        maxLength={GENERATION_PROMPT_MAX_LENGTH}
+                                        maxLength={GENERATION_PROMPT_CEILING}
                                         aria-invalid={promptMeter.state === 'over' || undefined}
                                         className="block min-h-[176px] w-full resize-y bg-transparent px-4 pb-2 pt-2 text-sm leading-6 text-[var(--ui-text-primary)] outline-none placeholder:text-[var(--ui-text-faint)]"
                                     />
@@ -6334,7 +6334,7 @@ function VideoCreator({
                                                 owns: activeShotMentionQuery?.shotId === shot.id,
                                             })}
                                             placeholder={`Describe shot ${index + 1}...`}
-                                            maxLength={GENERATION_PROMPT_MAX_LENGTH}
+                                            maxLength={GENERATION_PROMPT_CEILING}
                                             aria-label={`Shot ${index + 1} prompt`}
                                             aria-invalid={shotMeter(shot.prompt).state === 'over' || undefined}
                                             className={`mb-3 block min-h-[100px] w-full resize-y rounded-ui-lg border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-inset)] p-3 text-sm leading-6 text-[var(--ui-text-primary)] outline-none transition-colors placeholder:text-[var(--ui-text-faint)] ${videoAccent.fieldFocus}`}

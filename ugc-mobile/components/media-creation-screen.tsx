@@ -207,7 +207,7 @@ import {
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
-import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
+import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
 import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limits';
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
@@ -4528,7 +4528,7 @@ function ImagePromptComposer({
         </View>
         <View testID="prompt-scroll-viewport" onLayout={mentionAnchor.onFieldLayout} style={{ height: 190, overflow: 'hidden' }}>
           <TextInput
-            maxLength={GENERATION_PROMPT_MAX_LENGTH}
+            maxLength={GENERATION_PROMPT_CEILING}
             ref={promptInputRef}
             accessibilityLabel="Generation prompt"
             value={draft.prompt}
@@ -4882,7 +4882,7 @@ function CompactShotEditor({
       {selectedShot ? (
         <View style={{ borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.image, 0.2), backgroundColor: theme.colors.panel, overflow: 'hidden' }}>
           <TextInput
-            maxLength={GENERATION_PROMPT_MAX_LENGTH}
+            maxLength={GENERATION_PROMPT_CEILING}
             testID="selected-shot-prompt"
             accessibilityLabel="Selected shot prompt"
             value={selectedShot.prompt}
@@ -5323,7 +5323,7 @@ function VideoCreatorComposer({
             <Text style={{ color: theme.colors.video, fontSize: 11, fontWeight: '900', letterSpacing: 1, textTransform: 'uppercase' }}>Prompt</Text>
           </View>
           <TextInput
-            maxLength={GENERATION_PROMPT_MAX_LENGTH}
+            maxLength={GENERATION_PROMPT_CEILING}
             ref={promptInputRef}
             testID="video-prompt-input"
             accessibilityLabel="Generation prompt"

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2, Download, Image as ImageIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '@/lib/supabase';
-import { catalogRunQuoteInput, GENERATION_PROMPT_MAX_LENGTH } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -2398,7 +2398,7 @@ function ImageCreator({
                                 onChange={(e) => handlePromptChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                                 {...mentionMenu.field({ onCaretMove: syncPromptCaretState })}
                                 placeholder="Describe the image you want to create..."
-                                maxLength={GENERATION_PROMPT_MAX_LENGTH}
+                                maxLength={GENERATION_PROMPT_CEILING}
                                 aria-invalid={promptMeter.state === 'over' || undefined}
                                 className="block min-h-[176px] w-full resize-y bg-transparent px-4 pb-2 pt-2 text-sm leading-6 text-[var(--ui-text-primary)] outline-none placeholder:text-[var(--ui-text-faint)]"
                             />
