@@ -317,7 +317,7 @@ end
     const productionPodfile = setIosBuildProfileAutolinking(podfile);
 
     expect(packageJson.dependencies['expo-dev-client']).toBeUndefined();
-    expect(packageJson.devDependencies['expo-dev-client']).toBe('~58.0.22');
+    expect(packageJson.devDependencies['expo-dev-client']).toBe('~58.0.23');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
     expect(packageJson.dependencies.expo).toMatch(/^[~^]58\./);
     expect(appJson.expo.plugins).toContain('./plugins/withBuildProfileAutolinking');

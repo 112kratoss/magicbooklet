@@ -14,7 +14,7 @@ describe('mobile startup performance contracts', () => {
     const layoutSource = readProjectFile('app/_layout.tsx');
     const packageJson = JSON.parse(readProjectFile('package.json'));
 
-    expect(packageJson.dependencies['expo-observe']).toBe('~58.1.1');
+    expect(packageJson.dependencies['expo-observe']).toBe('~58.1.2');
     expect(layoutSource).toContain('ObserveRoot.wrap(RootLayout)');
     expect(layoutSource).toContain('STARTUP_VERSION_CHECK_FALLBACK_MS');
     expect(layoutSource).not.toContain('AppMetrics.markInteractive');
