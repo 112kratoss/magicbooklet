@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+// The real copy maker fetches the picture; no test here may reach the network.
+vi.mock('@/lib/moderation-image-copy', () => ({ moderationImageCopy: vi.fn(async () => null) }));
+
 import {
   MAX_MODERATED_IMAGES,
   OPENAI_MODERATION_ENDPOINT,
@@ -142,12 +145,12 @@ describe('moderateGenerationContent', () => {
     const fetchImpl = vi.fn<FetchImpl>(async (_url, init) => (
       String(init?.body).includes('https://') ? new Response('{"error":{"message":"Failed to download image."}}', { status: 400 }) : answer([clean])
     ));
-    const imageCopy = vi.fn(async (url: string) => (url.endsWith('big.png') ? 'data:image/jpeg;base64,c21hbGw=' : null));
+    const imageCopy = vi.fn(async (url: string) => (url.endsWith('big.png') ? ['data:image/jpeg;base64,c21hbGw='] : null));
     await expect(moderateGenerationContent(
       { prompts: [], imageUrls: ['https://storage.example.com/big.png'] },
       { apiKey: 'sk', fetchImpl, imageCopy },
     )).resolves.toEqual({ outcome: 'allowed' });
-    expect(imageCopy).toHaveBeenCalledWith('https://storage.example.com/big.png');
+    expect(imageCopy).toHaveBeenCalledWith('https://storage.example.com/big.png', expect.any(AbortSignal));
     expect(requestBody(fetchImpl, 0)).toEqual({
       model: OPENAI_MODERATION_MODEL,
       input: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,c21hbGw=' } }],
@@ -163,6 +166,40 @@ describe('moderateGenerationContent', () => {
     });
   });
 
+  it('asks about every copy of a picture, and refuses on the copy that shows what transparency hid', async () => {
+    const fetchImpl = vi.fn<FetchImpl>(async (_url, init) => (
+      String(init?.body).includes('aGlkZGVu') ? answer([{ sexual: true }]) : answer([clean])
+    ));
+    const imageCopy = vi.fn(async () => ['data:image/jpeg;base64,b24td2hpdGU=', 'data:image/jpeg;base64,aGlkZGVu']);
+    await expect(moderateGenerationContent(
+      { prompts: [], imageUrls: ['https://storage.example.com/cutout.png'] },
+      { apiKey: 'sk', fetchImpl, imageCopy },
+    )).resolves.toEqual({ outcome: 'refused', category: 'sexual', input: 'image' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    // A copy OpenAI cannot answer about leaves the picture unchecked.
+    const oneFails = vi.fn<FetchImpl>(async (_url, init) => (
+      String(init?.body).includes('aGlkZGVu') ? new Response('{}', { status: 500 }) : answer([clean])
+    ));
+    await expect(moderateGenerationContent(
+      { prompts: [], imageUrls: ['https://storage.example.com/cutout.png'] },
+      { apiKey: 'sk', fetchImpl: oneFails, imageCopy },
+    )).resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1 });
+  });
+
+  it('gives every copy of a start one deadline, not one each', async () => {
+    const deadlines: AbortSignal[] = [];
+    const imageCopy = vi.fn(async (_url: string, deadline: AbortSignal) => {
+      deadlines.push(deadline);
+      return null;
+    });
+    const imageUrls = Array.from({ length: 6 }, (_, index) => `https://storage.example.com/${index}.png`);
+    await moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl: vi.fn<FetchImpl>(async () => answer([clean])), imageCopy });
+    expect(deadlines).toHaveLength(6);
+    expect(new Set(deadlines).size).toBe(1);
+    expect(deadlines[0].aborted).toBe(false);
+  });
+
   it('makes at most four copies at once', async () => {
     let running = 0;
     let most = 0;
@@ -171,7 +208,7 @@ describe('moderateGenerationContent', () => {
       most = Math.max(most, running);
       await new Promise((resolve) => setTimeout(resolve, 5));
       running -= 1;
-      return 'data:image/jpeg;base64,eA==';
+      return ['data:image/jpeg;base64,eA=='];
     });
     const imageUrls = Array.from({ length: 10 }, (_, index) => `https://storage.example.com/${index}.png`);
     await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl: vi.fn<FetchImpl>(async () => answer([clean])), imageCopy }))
