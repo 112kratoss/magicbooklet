@@ -9,6 +9,9 @@ import { describe, expect, it } from 'vitest';
 // default tab button this app never draws. On the SDK 58 dev client the dock's
 // Explore did nothing, and every link to `/pricing` or `/(tabs)/showcase` (Top
 // Up, See all, a creator's posts, an invite) would have landed on Home.
+// Expo Router 58.1.0 (expo/expo#55369, taken with store build 0.2.1) made
+// `href: null` hide only the button again (`tabBarButton: () => null`), but
+// `hidden: true` still leaves a tab out and redirects; the layout uses neither.
 const read = (path: string) => readFileSync(join(__dirname, '..', path), 'utf8');
 const layout = read('app/(tabs)/_layout.tsx');
 const tabsClient = read('node_modules/expo-router/build/layouts/TabsClient.js');
@@ -17,7 +20,7 @@ const tabBar = read('components/magic-tab-bar.tsx');
 
 describe('the tab routes the app navigates to', () => {
   it('would be unreachable if hidden, in the installed Expo Router', () => {
-    expect(tabsClient).toMatch(/href === null\)[\s\S]{0,400}hidden: true/);
+    expect(tabsClient).toMatch(/href === null\)[\s\S]{0,400}tabBarButton: \(\)=>null/);
     expect(visibleTabs).toMatch(/options\?\.hidden !== true/);
   });
 

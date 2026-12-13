@@ -50,7 +50,7 @@ jobs:
           remote_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
           test "$release_sha" = "$remote_sha"
           app_version="$(node -p "require('./ugc-mobile/app.json').expo.version")"
-          test "$app_version" = "0.2.0"
+          test "$app_version" = "0.2.1"
           # No native change under a version whose binary is in users' hands, built without it
           # (the native iPad app, Android's large-screen activity): bump the version first.
           node ugc-mobile/scripts/verify-store-version.mjs
