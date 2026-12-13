@@ -61,7 +61,12 @@ same figures.
 
 - App ids `ltx-2.5-fast` and `ltx-2.5-pro`, provider `ltx`, maker Lightricks: **web only**
   (`WEB_ONLY_VIDEO_MODEL_IDS`) until an app update names Lightricks in the AI-data question, as
-  Vidu Q4 was kept for ShengShu. The privacy policy names it "LTX, on the web".
+  Vidu Q4 was kept for ShengShu. The privacy policy named it "LTX, on the web".
+- **On the apps from release `ltx-vidu-mobile-20261213`** (`2026-12-13-ltx-vidu-mobile.json`,
+  pinned by `ltx-vidu-mobile-manifest.test.ts`): the apps name Lightricks from consent version 3
+  (`AI_MODEL_MAKERS` and `AI_DATA_CONSENT_VERSION` in `ugc-mobile/lib/ai-data-consent.ts`,
+  2026-12-13), the code's `WEB_ONLY_VIDEO_MODEL_IDS` is empty, and the policy says "LTX". The
+  release is published only once that app update is in users' hands on both platforms.
 - Text, or one start frame (which sets the shape, so the ratio control applies to text runs only).
 - Fast: 720p and 1080p, 6–20 s in steps of 2. Pro: 720p and 1080p, 6, 8 or 10 s. Fast's 1440p
   is left out: it caps the length at 10 s, a per-resolution limit the duration control cannot show.

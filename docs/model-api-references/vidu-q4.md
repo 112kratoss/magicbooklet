@@ -70,6 +70,11 @@ update that names it (and raises `AI_DATA_CONSENT_VERSION`) is in people's hands
 went in October. A start frame (required in Frames) or 1–15 reference pictures; aspect ratio
 sent only with references. Its own enhancer playbook.
 
+**On the apps from release `ltx-vidu-mobile-20261213`** (2026-12-13, with LTX 2.5): the apps name
+ShengShu from consent version 3 (`ugc-mobile/lib/ai-data-consent.ts`), the policy says "Vidu",
+and the release turns `mobile` on; it is published only once that app update is in users' hands
+on both platforms (`ltx-vidu-mobile-manifest.test.ts`).
+
 ## Paid runs (2026-11-05)
 
 The app's bodies at 540p, 3 s, ran once per id; each charged 21.6 credits (`creditsConsumed`,

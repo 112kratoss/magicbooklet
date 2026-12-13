@@ -56,7 +56,8 @@ const base = read('2026-11-14-kie-models.json');
 const ADDED = ['nano-banana-3', 'kling-4.0-image', 'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro'];
 const IMAGES = ['nano-banana-3', 'kling-4.0-image'];
 const VIDEOS = ['happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro'];
-// Lightricks is a maker the apps' AI-data question does not name yet (ugc-mobile/lib/ai-data-consent.ts).
+// Web only in this release: Lightricks was a maker the apps' AI-data question did not name yet
+// (ugc-mobile/lib/ai-data-consent.ts names it from consent version 3).
 const WEB_ONLY = ['ltx-2.5-fast', 'ltx-2.5-pro'];
 
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
@@ -164,7 +165,11 @@ describe('kie-models-20261212 release', () => {
     const entry = entryFor(modelId);
     const { schemaVersion, ...publicDescriptor } = entry.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(descriptor(modelId));
+    // LTX 2.5 shipped web-only in this release; release ltx-vidu-mobile-20261213 turned mobile
+    // on once the apps named Lightricks, so the code build differs there and only there.
+    expect(publicDescriptor).toEqual(WEB_ONLY.includes(modelId)
+      ? { ...descriptor(modelId), availability: { web: true, mobile: false } }
+      : descriptor(modelId));
     const operation = operations.get(modelId)!;
     expect(entry.kind).toBe(IMAGES.includes(modelId) ? 'image' : 'video');
     expect(entry.adapterKey).toBe(operation.adapterKey);
@@ -213,15 +218,16 @@ describe('kie-models-20261212 release', () => {
     }
   });
 
-  it('keeps LTX 2.5 on the web until an app names Lightricks, and turns the rest on for mobile', () => {
+  it('kept LTX 2.5 on the web until an app named Lightricks, and turned the rest on for mobile', () => {
+    // ltx-vidu-mobile-manifest.test.ts pins the release that turned LTX on for mobile, so the
+    // code's mobile build now lists all six.
     const mobileIds = mobileCatalog.models.map((model) => model.id);
     for (const modelId of ADDED) {
       const webOnly = WEB_ONLY.includes(modelId);
       expect(entryFor(modelId).mobileEnabled, modelId).toBe(!webOnly);
       expect((entryFor(modelId).publicDescriptor as { availability: unknown }).availability, modelId)
         .toEqual({ web: true, mobile: !webOnly });
-      if (webOnly) expect(mobileIds, modelId).not.toContain(modelId);
-      else expect(mobileIds, modelId).toContain(modelId);
+      expect(mobileIds, modelId).toContain(modelId);
     }
   });
 

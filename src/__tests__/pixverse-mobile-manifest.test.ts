@@ -124,7 +124,9 @@ describe('pixverse-mobile release', () => {
     // raising the version makes every phone ask again. Both OTAs must be in users' hands
     // before this release is published, so the reviewer and every user see the maker named.
     expect(mobileMakers()).toContain('PixVerse');
+    // PixVerse joined at version 2; later makers raise it again (3: ShengShu and Lightricks).
     const source = fs.readFileSync(path.resolve(process.cwd(), 'ugc-mobile/lib/ai-data-consent.ts'), 'utf8');
-    expect(source).toMatch(/export const AI_DATA_CONSENT_VERSION = 2;/);
+    const version = Number(source.match(/export const AI_DATA_CONSENT_VERSION = (\d+);/)?.[1]);
+    expect(version).toBeGreaterThanOrEqual(2);
   });
 });
