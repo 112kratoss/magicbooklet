@@ -789,3 +789,166 @@ describe('a cue that speaks the line and then names no sound', () => {
   });
 });
 
+
+/**
+ * From the fifth pass (2026-12-14). A verb of speech near the speaker's name is not the speaker
+ * speaking: a caption can sit in the speaker's sentence ("The barista pours as bold captions
+ * appear saying …"), a thing can stand beside the speaker ("The sign behind the barista says
+ * …"), and a label can merely hold the speaker's name ("Barista's apron: …"). Speech is proven
+ * by the speaker being the verb's own subject, or the whole of a label, in a sentence that
+ * names nothing words are written on before the verb. Everything else writes the line twice.
+ */
+describe('a verb of speech beside the speaker that is not the speaker speaking', () => {
+  const plan = (actionBeat: string, dialogue = 'Barista says: "Fresh today"') => ({
+    ...SPOKEN_PLAN,
+    dialogue,
+    shots: [{ ...SPOKEN_PLAN.shots[0], startState: '', endState: '', actionBeat }],
+  });
+
+  it.each([
+    // A caption in the speaker's sentence, its verb joined on.
+    'The barista pours as bold captions appear saying "Fresh today"',
+    'The barista smiles while a banner unfurls saying "Fresh today"',
+    'The barista pours as a caption fades in saying "Fresh today"',
+    'The barista looks up while on-screen text pops up saying "Fresh today"',
+    'The barista points to the wall where big letters appear, saying "Fresh today"',
+    'The barista smiles, and the caption underneath then says "Fresh today"',
+    'The barista pours while a title animates in and says "Fresh today"',
+    'Captions pop up beside the barista and they say "Fresh today"',
+    'She pours the milk as captions pop up and they say "Fresh today"',
+    'Subtitles appear. They say "Fresh today"',
+    'The barista stands under a neon that glows, saying "Fresh today"',
+    // A clause or a label that only holds the speaker's name, or a voice word.
+    'Behind the barista hangs a chalkboard: "Fresh today"',
+    'The barista stands under a banner: "Fresh today"',
+    'Next to the barista, the sign: "Fresh today"',
+    'Barista\'s shirt: "Fresh today"',
+    'Barista\'s apron: "Fresh today"',
+    'Barista apron text: "Fresh today"',
+    'Text on the barista\'s apron: "Fresh today"',
+    'Narration text: "Fresh today"',
+    'Announcer board: "Fresh today"',
+    'VO caption: "Fresh today"',
+    'Voiceover subtitle: "Fresh today"',
+    // A thing whose last word before the verb is the speaker.
+    'The sign behind the barista says "Fresh today"',
+    'The mug held by the barista says "Fresh today"',
+    'A mug sits beside the barista and says "Fresh today"',
+    'The barista smiles, and the mug beside her then says "Fresh today"',
+    'The barista holds a mug in her hand saying "Fresh today"',
+    'The barista\'s mug sits on the counter, saying "Fresh today"',
+    // A thing no list names: the rule asks who the subject is, not what a noun is.
+    'A napkin beside the barista says "Fresh today"',
+    'A napkin flutters beside the barista and says "Fresh today"',
+    'The barista wears an apron saying "Fresh today"',
+    'The barista\'s napkin sits on the counter, saying "Fresh today"',
+    'The barista ties on an apron that glitters and says "Fresh today"',
+    'The barista flips the napkin over and it says "Fresh today"',
+    'The barista smiles and the apron then says "Fresh today"',
+    'The barista pours as the apron says "Fresh today"',
+    'The barista waits until the napkin flutters and says "Fresh today"',
+    'A napkin near the narrator says "Fresh today"',
+    'The barista pours the milk. Apron: "Fresh today"',
+    'The barista pours the milk. Barista apron: "Fresh today"',
+    // Another person's clause takes the verb.
+    'The barista pours as the customer smiles and says "Fresh today"',
+    'The barista pours the milk, and the customer smiles and says "Fresh today"',
+    'The barista asks the customer, who says "Fresh today"',
+    'The barista greets the customer and the customer says "Fresh today"',
+    'The barista sings along as the radio says "Fresh today"',
+    'The barista says hello as "Fresh today" appears on screen',
+    'The barista holds up a card and says the words "Fresh today"',
+    // Speech, then writing, in one sentence.
+    'She says hi, onscreen: "Fresh today"',
+    'She says it reads "Fresh today"',
+    'She says and holds up "Fresh today"',
+    'She says hello with "Fresh today" on her cup',
+  ])('%s: the spoken line is still written', (actionBeat) => {
+    const veo = compile('veo-3.1', plan(actionBeat));
+
+    expect(veo).toContain('"Fresh today"');
+    expect(veo).toContain('Barista says: Fresh today');
+  });
+
+  it.each([
+    ['Woman holding a sign says: "Fresh today"', 'Sign: "Fresh today"'],
+    ['Woman holding the product box says: "Fresh today"', 'Text on the box: "Fresh today"'],
+    ['Woman holding the product box says: "Fresh today"', 'Product: "Fresh today"'],
+  ])('with the dialogue %s, the label %s is the thing she holds', (dialogue, label) => {
+    const veo = compile('veo-3.1', plan(`The woman turns to the lens. ${label}`, dialogue));
+
+    expect(veo).toContain(`${label.split(':')[0]}: "Fresh today"`);
+    expect(veo).toContain(`${dialogue.split(':')[0]}: Fresh today`);
+  });
+
+  it.each([
+    'She says: \'Fresh today\' and slides the cup forward',
+    'The barista softly says "Fresh today"',
+    'The barista lifts a mug, saying "Fresh today"',
+    'Smiling, the barista lifts the cup and says "Fresh today"',
+    'Behind the counter, the barista smiles and says "Fresh today"',
+    'The barista, who smiles, says "Fresh today"',
+    'Behind the counter, the barista, who smiles, says "Fresh today"',
+    'The barista\'s shirt reads "Sale" and she says "Fresh today"',
+    'The barista pours as she smiles and says "Fresh today"',
+    'The barista warmly says to the lens, "Fresh today"',
+    'The barista says in Spanish "Fresh today"',
+    'Her hand slides the cup forward while saying "Fresh today"',
+    'The barista lifts the mug and then says "Fresh today"',
+    'The barista says to the customer, "Fresh today"',
+    'The barista pours the milk. Barista says: "Fresh today"',
+    'The barista pours the milk. The barista: "Fresh today"',
+    'The barista pours the milk. Narrator: "Fresh today"',
+  ])('%s: the speaker says it, so it is written once', (actionBeat) => {
+    const seedance = compile('seedance-2', plan(actionBeat));
+
+    expect(count(seedance, 'Fresh today')).toBe(1);
+    expect(seedance).toContain('"Fresh today"');
+  });
+
+  it('a participle that nothing joins on is not proven, so the line is written twice, never lost', () => {
+    const seedance = compile('seedance-2', plan('The barista leans in saying "Fresh today"'));
+
+    expect(seedance).toContain('Barista says: "Fresh today"');
+  });
+
+  it('"they" is the speakers only where the dialogue names more than one', () => {
+    const seedance = compile('seedance-2', plan('The two friends raise their cups and they say "Fresh today"', 'Anna and Ben say: "Fresh today"'));
+
+    expect(count(seedance, 'Fresh today')).toBe(1);
+  });
+});
+
+describe('a copy of the line with another quotation after it', () => {
+  it('ends at its own closing mark', () => {
+    const seedance = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista slides the cup forward and says “Here you go, enjoy.” — “Thank you!” the customer replies' }],
+    });
+
+    expect(seedance).toContain(`and says "${LINE}" — “Thank you!” the customer replies`);
+    expect(count(seedance, 'Here you go')).toBe(1);
+  });
+});
+
+describe('a length of time before a colon that is not a stamp', () => {
+  const beat = (actionBeat: string) => compile('seedance-2-5', {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
+  }, { duration: 10, sound: true });
+
+  it.each([
+    'Over the next 2-3s: The light sweeps across the bottle',
+    'A slow turn lasting 2-3s: The label comes into view',
+    'The cafe is busiest 1:00-1:30: A queue forms at the door',
+  ])('"%s" stays as written', (actionBeat) => {
+    expect(beat(actionBeat)).toContain(`0-10s: ${actionBeat}.`);
+  });
+
+  it('a clip clock on a line of its own is still a stamp', () => {
+    const prompt = beat('0:00-0:03: A bottle lies in silk\n0:03-0:07: A hand lifts it');
+
+    expect(prompt).toContain('0-10s: A bottle lies in silk. A hand lifts it.');
+  });
+});
