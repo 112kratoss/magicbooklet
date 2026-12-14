@@ -191,6 +191,7 @@ import {
 import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions';
 import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns';
 import { SOUND_EFFECT_DEFAULT_DURATION_SECONDS, soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
+import { buildVoiceoverProviderInput } from '@/lib/voiceover-provider-input';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -5099,31 +5100,19 @@ export async function startVoiceoverGeneration(params: {
   let predictionId: string | null = null;
 
   try {
-    let input: Record<string, unknown>;
-    if (model === 'text-to-dialogue-v3') {
-      input = {
-        dialogue: normalizedDialogueTurns,
-        stability,
-      };
-
-      if (languageCode.trim()) {
-        input.language_code = languageCode.trim();
-      }
-    } else {
-      input = {
-        text: trimmedText,
-        voice: voice.trim() || 'Rachel',
-        stability,
-        similarity_boost: similarityBoost,
-        style,
-        speed,
-        timestamps,
-      };
-
-      if (languageCode.trim()) {
-        input.language_code = languageCode.trim();
-      }
-    }
+    // The fields each model takes, by Kie's page for it: a dialogue's stability is one of three
+    // values, and Multilingual v2 takes no language code (voiceover-provider-input.ts).
+    const input = buildVoiceoverProviderInput(model, {
+      text: trimmedText,
+      voice,
+      languageCode,
+      stability,
+      similarityBoost,
+      style,
+      speed,
+      timestamps,
+      dialogueTurns: normalizedDialogueTurns,
+    });
 
     const reservation = await startGenerationRecord(creditSupabase, {
       user_id: userId,
