@@ -77,3 +77,48 @@ export function readStudioReturnedPost(): string | null {
 export function forgetStudioReturnedPost(): void {
   returnedPostId = null;
 }
+
+/*
+ * Studio's place: how far the window was scrolled when Studio was left, and at which address, so
+ * Back or Forward to it puts the reader where they were (owner, 2026-12-14: Back from a post's View
+ * live came back at the end of a shorter list). The browser restores an entry's scroll itself, but
+ * at the popstate, before Studio has drawn its list from its snapshot, so the place was cut short
+ * to the height of the page then. In memory, as the returned post above: only a return within this
+ * document reads it, never a reload or another tab.
+ */
+let leftPlace: { address: string; scrollY: number } | null = null;
+
+const currentAddress = () => `${window.location.pathname}${window.location.search}`;
+
+// The address the last Back or Forward landed on, until Studio has read it. Noted in the capture
+// phase, so before Next's own popstate listener starts drawing the entry. The module is loaded with
+// Studio's first visit, which any return to it within this document follows.
+let traversalAddress: string | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => { traversalAddress = currentAddress(); }, { capture: true });
+}
+
+/** Notes how far Studio, at `address`, is scrolled: the place a return to it puts back. */
+export function rememberStudioPlace(address: string, scrollY: number): void {
+  leftPlace = { address, scrollY };
+}
+
+/**
+ * The place to put back when Back or Forward has just brought Studio to the address it was left
+ * at; null on the server and for every other mount (a link, a reload: those open at the top). It
+ * only reads, so React may call it more than once for one mount; `forgetStudioTraversal` spends it.
+ */
+export function readStudioReturnPlace(): number | null {
+  if (typeof window === 'undefined' || !isStudioPath(currentAddress())) return null;
+  const address = currentAddress();
+  if (traversalAddress !== address || leftPlace?.address !== address) return null;
+  return leftPlace.scrollY;
+}
+
+/**
+ * Studio has mounted, or its own entries were traversed while it stayed (a preview's Back): the
+ * traversal is spent, so a later link to the same address opens at the top.
+ */
+export function forgetStudioTraversal(): void {
+  traversalAddress = null;
+}

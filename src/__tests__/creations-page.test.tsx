@@ -1801,9 +1801,12 @@ describe('CreationsPage', () => {
 
     // Review of #860: a page that landed after a refresh had reread the first page was added to
     // that page, after a gap: the pages loaded before were gone, none was asked for again, and with
-    // the last page in Load more went. The 30-second check that refreshes Studio when a running
-    // creation finishes is what lands so; Refresh now stands in for it here.
-    it('drops a page that lands after a refresh reread the first page, and goes on from the refreshed one', async () => {
+    // the last page in Load more went. Since 2026-12-14 a refresh keeps the pages loaded after the
+    // first, as Creations' does (owner: Back from View live drew the first page alone, with Load
+    // more under it), so there is no gap, and the page on its way lands after them. The 30-second
+    // check that refreshes Studio when a running creation finishes is what lands so; Refresh now
+    // stands in for it here.
+    it('keeps the pages loaded before a refresh, and a page on its way lands after them', async () => {
       navigationState.searchParams = new URLSearchParams('view=posts');
       let answerThirdPage!: () => void;
       const thirdPageAnswered = new Promise<void>((resolve) => {
@@ -1854,20 +1857,131 @@ describe('CreationsPage', () => {
       navigationState.searchParams = new URLSearchParams('view=posts');
       rerender(page());
 
-      // The refreshed first page, and no page after a gap: Load more goes on from it.
+      // The refreshed first page, the second page as it was, and the third after it: the whole
+      // library, so Load more is gone, and no page was asked for twice.
       expect(await screen.findByText('Post a')).toBeInTheDocument();
-      expect(screen.queryByText('Post h')).not.toBeInTheDocument();
-      expect(screen.queryByText('Post e')).not.toBeInTheDocument();
-      await waitFor(() => expect(loadMore()).toBeEnabled());
-      fireEvent.click(loadMore());
-      expect(await screen.findByText('Post e')).toBeInTheDocument();
+      expect(screen.getByText('Post e')).toBeInTheDocument();
+      expect(await screen.findByText('Post h')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Load more posts' })).not.toBeInTheDocument();
       expect(postsPageReads(fetchMock)).toEqual([
         POSTS_PAGE_URL,
         NEXT_POSTS_PAGE_URL,
         postsPageUrl(72),
         POSTS_PAGE_URL,
-        NEXT_POSTS_PAGE_URL,
       ]);
+    });
+
+    // The owner's report (2026-12-14): Back from a post's View live drew Studio from its snapshot
+    // with every page loaded, then its refresh put the first page alone in the list's place, with
+    // Load more under it. tests/e2e/studio-back-keeps-loaded-posts.spec.ts draws it in a browser.
+    describe('drawn again from its snapshot with later pages loaded', () => {
+      const snapshotWithBothPages = (extra: Record<string, unknown> = {}) => JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [],
+        posts: [...FIRST_POSTS_PAGE, ...SECOND_POSTS_PAGE],
+        profile: null,
+        generationsComplete: true,
+        postsComplete: false,
+        postsNextOffset: 72,
+        postsPagesLoaded: 2,
+        ...extra,
+      });
+
+      it('keeps them through the refresh, and Load more goes on after them', async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', snapshotWithBothPages());
+        const fetchMock = stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({ posts: FIRST_POSTS_PAGE, pageInfo: { hasMore: true, nextOffset: 36 } }));
+          }
+          if (url === postsPageUrl(72)) {
+            return Promise.resolve(jsonResponse({ posts: [makePost('h', 'public')], pageInfo: { hasMore: false, nextOffset: null } }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+
+        expect(await screen.findByText('Post e')).toBeInTheDocument();
+        await waitFor(() => expect(postsPageReads(fetchMock)).toEqual([POSTS_PAGE_URL]));
+        await act(flushPromises);
+        expect(screen.getByText('Post a')).toBeInTheDocument();
+        expect(screen.getByText('Post f')).toBeInTheDocument();
+
+        fireEvent.click(loadMore());
+        expect(await screen.findByText('Post h')).toBeInTheDocument();
+        expect(postsPageReads(fetchMock)).toEqual([POSTS_PAGE_URL, postsPageUrl(72)]);
+        expect(screen.queryByRole('button', { name: 'Load more posts' })).not.toBeInTheDocument();
+      });
+
+      it('keeps a whole library whole, with no Load more', async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.sessionStorage.setItem(
+          'magicbooklet:creations-cache:v1:user-1',
+          snapshotWithBothPages({ postsComplete: true, postsNextOffset: null }),
+        );
+        const fetchMock = stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({ posts: FIRST_POSTS_PAGE, pageInfo: { hasMore: true, nextOffset: 36 } }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+
+        expect(await screen.findByText('Post f')).toBeInTheDocument();
+        await waitFor(() => expect(postsPageReads(fetchMock)).toEqual([POSTS_PAGE_URL]));
+        await act(flushPromises);
+        expect(screen.getByText('Post e')).toBeInTheDocument();
+        expect(screen.getByText('Post f')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Load more posts' })).not.toBeInTheDocument();
+      });
+
+      it('drops a post deleted elsewhere from the first page, and keeps the later ones', async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', snapshotWithBothPages());
+        stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({
+              posts: FIRST_POSTS_PAGE.filter((post) => post.id !== 'b'),
+              pageInfo: { hasMore: true, nextOffset: 35 },
+            }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+
+        expect(await screen.findByText('Post e')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByText('Post b')).not.toBeInTheDocument());
+        expect(screen.getByText('Post a')).toBeInTheDocument();
+        expect(screen.getByText('Post e')).toBeInTheDocument();
+        expect(screen.getByText('Post f')).toBeInTheDocument();
+      });
+
+      it('replaces the list from a snapshot that names no pages, as before', async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.sessionStorage.setItem(
+          'magicbooklet:creations-cache:v1:user-1',
+          snapshotWithBothPages({ postsNextOffset: undefined, postsPagesLoaded: undefined }),
+        );
+        stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({ posts: FIRST_POSTS_PAGE, pageInfo: { hasMore: true, nextOffset: 36 } }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+
+        await waitFor(() => expect(screen.queryByText('Post e')).not.toBeInTheDocument());
+        expect(screen.getByText('Post a')).toBeInTheDocument();
+        await waitFor(() => expect(loadMore()).toBeEnabled());
+      });
     });
 
     it('holds Load more while a delete is under way', async () => {
