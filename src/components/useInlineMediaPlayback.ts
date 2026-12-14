@@ -2,15 +2,8 @@
 
 import { useCallback, type RefObject } from 'react';
 
-/**
- * Every attached preview: whether it is on screen right now, whether at least
- * half of its picture is, and whether it gives way (`ambient`).
- */
-const mountedPreviews = new Map<HTMLMediaElement, {
-  onScreen: () => boolean;
-  halfOnScreen: () => boolean;
-  ambient: boolean;
-}>();
+/** Every attached preview, with whether it is on screen right now and whether it gives way (`ambient`). */
+const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; ambient: boolean }>();
 /**
  * Previews another's start paused while they were playing, and ambient ones
  * that gave way as they started, the one paused last at the end. Once nothing
@@ -36,20 +29,15 @@ function handBackAfterFullscreen() {
   if (!document.fullscreenElement && waiting.length) handBackSoon();
 }
 
-/** Whether at least half of a picture's area is inside the window. */
-function halfInWindow(rect: DOMRect) {
-  const shownWidth = Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0);
-  const shownHeight = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
-  return shownWidth > 0 && shownHeight > 0 && shownWidth * shownHeight * 2 >= rect.width * rect.height;
-}
-
 /**
  * Whether an ambient preview starting now gives way: to a preview that is not
- * ambient, playing, and at least half on screen, such as the feed's clip.
+ * ambient and plays on screen. How much of it must be in view is that
+ * preview's own rule (the feed's carousel plays its clip from 45 %, and a clip
+ * the viewer started plays wherever it is), so the two never disagree.
  */
 function givesWay(media: HTMLMediaElement) {
   for (const [other, preview] of mountedPreviews) {
-    if (other !== media && !other.paused && !preview.ambient && preview.halfOnScreen()) return true;
+    if (other !== media && !other.paused && !preview.ambient && preview.onScreen()) return true;
   }
   return false;
 }
@@ -96,9 +84,8 @@ function handBackSoon() {
  * again (`waiting`).
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
- * every step of the row) gives way instead to a preview that is not ambient,
- * playing and at least half on screen: it waits behind that one and plays once
- * it stops. Without that, a window tall enough to show the shelf and the
+ * every step of the row) gives way instead to a preview that is not ambient
+ * and plays on screen: it waits behind that one and plays once it stops. Without that, a window tall enough to show the shelf and the
  * feed's clip together saw the feed's clip paused at each step of the shelf,
  * and given back for a moment between two of its clips (owner, 2026-12-14).
  */
@@ -127,16 +114,16 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         && rect.bottom > 0 && rect.right > 0
         && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
-    mountedPreviews.set(media, {
-      onScreen: visible,
-      halfOnScreen: () => visible() && halfInWindow(media.getBoundingClientRect()),
-      ambient,
-    });
+    mountedPreviews.set(media, { onScreen: visible, ambient });
     const pauseIfAway = () => {
       // A viewer who explicitly enters picture-in-picture chose background viewing.
       if (!inPictureInPicture() && (document.hidden || !visible())) pause();
     };
     const claimPlayback = () => {
+      // A play event dispatched after its clip was paused: clips started in
+      // one go hear theirs only once all have started, and the first one's
+      // pauses the rest. Acting on it would pause the one that plays.
+      if (media.paused) return;
       if (!inPictureInPicture() && (document.hidden || !visible())) {
         pause();
         return;

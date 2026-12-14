@@ -131,14 +131,39 @@ it('plays the shelf clip that waited once the feed clip stops', () => {
   expect(play).toHaveBeenCalledOnce();
   expect(shelf.paused).toBe(false);
 });
-it('lets a shelf clip take the page from a feed clip less than half on screen, and the feed clip take it back by starting', () => {
+// Review of #1084: the feed's carousel plays its clip from 45 % in view, and the shelf first waited only
+// behind a clip at least half on screen, so between 45 % and 50 % the stutter went on.
+it('keeps a feed clip playing however little of it is on screen: the shelf waits behind any clip that plays', () => {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><AmbientPreview src="/shelf.mp4" /></>);
   const [feed, shelf] = [...container.querySelectorAll('video')];
-  // 68 of its 200 px rows above the fold: jsdom's window is 768 px tall.
-  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue({ top: 700, bottom: 900, left: 0, right: 300, width: 300, height: 200 } as DOMRect);
+  // 94 of its 200 px rows above the fold, 47 %: jsdom's window is 768 px tall.
+  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue({ top: 674, bottom: 874, left: 0, right: 300, width: 300, height: 200 } as DOMRect);
   start(feed); start(shelf);
-  expect(feed.paused).toBe(true);
+  expect(feed.paused).toBe(false);
+  expect(shelf.paused).toBe(true);
+});
+// Review of #1084: two clips started in one go both have their play events dispatched after both
+// started, so the second's came after the first's had paused it, and then paused the first.
+it('lets the first of two clips started together go on playing: the second’s late play event changes nothing', () => {
+  vi.useFakeTimers();
+  answerPlay();
+  const { container } = render(<><InlineMediaVideo src="/first.mp4" autoPlay /><InlineMediaVideo src="/second.mp4" autoPlay /></>);
+  const [first, second] = [...container.querySelectorAll('video')];
+  Object.defineProperty(first, 'paused', { configurable: true, value: false });
+  Object.defineProperty(second, 'paused', { configurable: true, value: false });
+  fireEvent.play(first);
+  fireEvent.play(second);
+  waitOutHandBack();
+  expect(first.paused).toBe(false);
+  expect(second.paused).toBe(true);
+});
+it('lets a shelf clip play while no clip that is not ambient plays on screen, and a feed clip that starts take the page', () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><AmbientPreview src="/shelf.mp4" /></>);
+  const [feed, shelf] = [...container.querySelectorAll('video')];
+  // The feed's clip is paused, as its carousel leaves it under 45 % in view.
+  start(shelf);
   expect(shelf.paused).toBe(false);
   start(feed);
   expect(shelf.paused).toBe(true);

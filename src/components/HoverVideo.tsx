@@ -36,7 +36,7 @@ export function HoverVideo({
   className?: string;
   autoPlay?: boolean;
   /**
-   * Gives way to a clip that is playing and at least half on screen, and plays
+   * Gives way to a clip that is not ambient and plays on screen, and plays
    * once it stops (`useInlineMediaPlayback`): the Home shelf's clips.
    */
   ambient?: boolean;
