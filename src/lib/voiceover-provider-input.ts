@@ -2,8 +2,9 @@ import type { VoiceoverModelId } from '@/lib/models';
 
 /**
  * The `input` a voiceover run sends Kie, by model, held to Kie's pages for each
- * (docs/model-api-references/elevenlabs/). The start (`startVoiceoverGeneration`) builds its
- * request here and nowhere else.
+ * (docs/model-api-references/elevenlabs/): the fields each page lists, its numbers within the
+ * page's ranges, and a language code only where and as the page takes one. The start
+ * (`startVoiceoverGeneration`) builds its request here and nowhere else.
  */
 
 export interface VoiceoverProviderSettings {
@@ -29,6 +30,33 @@ export function dialogueStability(asked: number): 0 | 0.5 | 1 {
   return asked < 0.75 ? 0.5 : 1;
 }
 
+/** A number held to the range Kie's page gives for it; one that is no number becomes Kie's default. */
+function within(value: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** The language codes the dialogue page lists as allowed (text-to-dialogue-v3.md). */
+const DIALOGUE_LANGUAGE_CODES: ReadonlySet<string> = new Set([
+  'af', 'ar', 'hy', 'as', 'az', 'be', 'bn', 'bs', 'bg', 'ca', 'ceb', 'ny', 'hr', 'cs', 'da', 'nl', 'en', 'et',
+  'fil', 'fi', 'fr', 'gl', 'ka', 'de', 'el', 'gu', 'ha', 'he', 'hi', 'hu', 'is', 'id', 'ga', 'it', 'ja', 'jv',
+  'kn', 'kk', 'ky', 'ko', 'lv', 'ln', 'lt', 'lb', 'mk', 'ms', 'ml', 'zh', 'mr', 'ne', 'no', 'ps', 'fa', 'pl',
+  'pt', 'pa', 'ro', 'ru', 'sr', 'sd', 'sk', 'sl', 'so', 'es', 'sw', 'sv', 'ta', 'te', 'th', 'tr', 'uk', 'ur',
+  'vi', 'cy',
+]);
+
+/**
+ * The language code a run sends, from what the creator typed in a free-text field: lowercase,
+ * the language alone ("en-US" is "en"), and none where the model would not take it. Sent none,
+ * Kie detects the language from the text.
+ */
+export function voiceoverLanguageCode(model: VoiceoverModelId, typed: string): string {
+  if (!voiceoverTakesLanguageCode(model)) return '';
+  const code = typed.trim().toLowerCase().split(/[-_]/)[0];
+  if (model === 'text-to-dialogue-v3') return DIALOGUE_LANGUAGE_CODES.has(code) ? code : '';
+  // ISO 639-1 is two letters; a few languages have only a three-letter code.
+  return /^[a-z]{2,3}$/.test(code) ? code : '';
+}
+
 /**
  * Whether a model takes a language code. Multilingual v2 does not: Kie's page for it says only
  * Turbo v2.5 and Flash v2.5 enforce a language and that "for other models, an error will be
@@ -42,7 +70,7 @@ export function buildVoiceoverProviderInput(
   model: VoiceoverModelId,
   settings: VoiceoverProviderSettings,
 ): Record<string, unknown> {
-  const languageCode = voiceoverTakesLanguageCode(model) ? settings.languageCode.trim() : '';
+  const languageCode = voiceoverLanguageCode(model, settings.languageCode);
   const language = languageCode ? { language_code: languageCode } : {};
 
   if (model === 'text-to-dialogue-v3') {
@@ -53,13 +81,15 @@ export function buildVoiceoverProviderInput(
     };
   }
 
+  // The ranges of both speech pages: stability, similarity_boost and style 0 to 1, speed 0.7 to
+  // 1.2. The workflow node's fields allow more (its speed runs to 2) and take any typed number.
   return {
     text: settings.text,
     voice: settings.voice.trim() || 'Rachel',
-    stability: settings.stability,
-    similarity_boost: settings.similarityBoost,
-    style: settings.style,
-    speed: settings.speed,
+    stability: within(settings.stability, 0, 1, 0.5),
+    similarity_boost: within(settings.similarityBoost, 0, 1, 0.75),
+    style: within(settings.style, 0, 1, 0),
+    speed: within(settings.speed, 0.7, 1.2, 1),
     timestamps: settings.timestamps,
     ...language,
   };

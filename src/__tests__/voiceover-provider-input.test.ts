@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildVoiceoverProviderInput, dialogueStability } from '@/lib/voiceover-provider-input';
+import { buildVoiceoverProviderInput, dialogueStability, voiceoverLanguageCode } from '@/lib/voiceover-provider-input';
 
 /**
  * What a voiceover run sends Kie, held to Kie's own pages for the three models
@@ -105,3 +105,53 @@ describe('a Turbo 2.5 run', () => {
     expect(input).not.toHaveProperty('language_code');
   });
 });
+
+describe('numbers a creator typed past what Kie takes', () => {
+  it.each(['text-to-speech-turbo-2-5', 'text-to-speech-multilingual-v2'] as const)('%s is sent them at the range\'s edge', (model) => {
+    const high = buildVoiceoverProviderInput(model, { ...SPEECH, stability: 5, similarityBoost: 3, style: 2, speed: 2 });
+    const low = buildVoiceoverProviderInput(model, { ...SPEECH, stability: -1, similarityBoost: -0.2, style: -3, speed: 0.5 });
+
+    expect(high).toMatchObject({ stability: 1, similarity_boost: 1, style: 1, speed: 1.2 });
+    expect(low).toMatchObject({ stability: 0, similarity_boost: 0, style: 0, speed: 0.7 });
+  });
+
+  it('a value that is no number becomes Kie\'s default', () => {
+    const input = buildVoiceoverProviderInput('text-to-speech-turbo-2-5', {
+      ...SPEECH, stability: Number.NaN, similarityBoost: Number.NaN, style: Number.NaN, speed: Number.NaN,
+    });
+
+    expect(input).toMatchObject({ stability: 0.5, similarity_boost: 0.75, style: 0, speed: 1 });
+  });
+
+  it('values inside the range go as typed', () => {
+    expect(buildVoiceoverProviderInput('text-to-speech-turbo-2-5', { ...SPEECH, stability: 0.33, speed: 1.15 }))
+      .toMatchObject({ stability: 0.33, speed: 1.15 });
+  });
+});
+
+describe('the language code a creator typed', () => {
+  it.each([
+    ['text-to-dialogue-v3', 'en', 'en'],
+    ['text-to-dialogue-v3', ' EN ', 'en'],
+    ['text-to-dialogue-v3', 'en-US', 'en'],
+    ['text-to-dialogue-v3', 'pt_BR', 'pt'],
+    ['text-to-dialogue-v3', 'fil', 'fil'],
+    // Not on the dialogue page's list: left to Kie's detection.
+    ['text-to-dialogue-v3', 'tl', ''],
+    ['text-to-dialogue-v3', 'english', ''],
+    ['text-to-speech-turbo-2-5', 'EN-gb', 'en'],
+    ['text-to-speech-turbo-2-5', 'hi', 'hi'],
+    ['text-to-speech-turbo-2-5', 'english', ''],
+    ['text-to-speech-turbo-2-5', '', ''],
+    ['text-to-speech-multilingual-v2', 'en', ''],
+  ] as const)('%s, "%s" is sent as "%s"', (model, typed, sent) => {
+    expect(voiceoverLanguageCode(model, typed)).toBe(sent);
+  });
+
+  it('a code the model would not take is left out of the request', () => {
+    const input = buildVoiceoverProviderInput('text-to-dialogue-v3', { ...SPEECH, languageCode: 'tl', dialogueTurns: TURNS });
+
+    expect(input).not.toHaveProperty('language_code');
+  });
+});
+

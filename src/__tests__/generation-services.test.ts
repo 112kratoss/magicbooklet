@@ -898,7 +898,7 @@ describe('generation services', () => {
   const VOICE_FIELD_CASES: Array<[
     string,
     'text-to-dialogue-v3' | 'text-to-speech-multilingual-v2' | 'text-to-speech-turbo-2-5',
-    { text?: string; dialogueTurns?: Array<{ text: string; voice: string }> },
+    { text?: string; dialogueTurns?: Array<{ text: string; voice: string }>; stability?: number; speed?: number; languageCode?: string },
     Record<string, unknown>,
     string[],
   ]> = [
@@ -907,6 +907,9 @@ describe('generation services', () => {
     ['Text-to-Dialogue v3', 'text-to-dialogue-v3', { dialogueTurns: [{ text: 'Hello there.', voice: 'Adam' }] }, { stability: 0.5, language_code: 'en' }, []],
     ['Multilingual v2', 'text-to-speech-multilingual-v2', { text: 'Narrate this.' }, { stability: 0.4 }, ['language_code']],
     ['Turbo 2.5', 'text-to-speech-turbo-2-5', { text: 'Narrate this.' }, { stability: 0.4, language_code: 'en' }, []],
+    // Values the creator set: a dialogue's 0.8 is sent as 1, and a speed of 2 at the range's edge.
+    ['a set dialogue stability', 'text-to-dialogue-v3', { dialogueTurns: [{ text: 'Hello there.', voice: 'Adam' }], stability: 0.8, languageCode: 'en-US' }, { stability: 1, language_code: 'en' }, []],
+    ['a speed past the range', 'text-to-speech-turbo-2-5', { text: 'Narrate this.', speed: 2 }, { speed: 1.2 }, []],
   ];
 
   it.each(VOICE_FIELD_CASES)('sends %s the stability and language Kie takes for it, on the defaults', async (_label, model, content, sent, absent) => {
