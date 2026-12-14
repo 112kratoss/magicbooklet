@@ -931,6 +931,8 @@ describe('last look: which leads put words on the picture', () => {
     'The email on her laptop reads "You got the job"',
     'A speech bubble says "Hi"',
     'Caption below the baker: "Fresh daily"',
+    'Storefront lettering: "Boulangerie"',
+    'Chalk writing on the wall: "Fresh daily"',
   ])('words on a thing are not spoken: %s', (field) => {
     const prompt = enhanced('wan-3.0', planOf({}, twoShots({ dialogue: field })), TALK, 'a shop scene');
 

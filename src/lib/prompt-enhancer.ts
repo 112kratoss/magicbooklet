@@ -3449,7 +3449,10 @@ function leadShowsWords(lead: string): boolean {
   const words = beforeTheVerb.split(AFTER_THE_SUBJECT)[0].trim().split(' ').filter((word) => word.length > 0);
   // A participle after the first word that names something ends the subject.
   const firstNamed = words.findIndex((word) => !/^(?:an?|the|two|three|some)$/i.test(word));
-  const participleAt = words.findIndex((word, index) => index > firstNamed && /\p{L}{3,}ing$/iu.test(word));
+  // "Storefront lettering" and "chalk writing" are things written, not something being done.
+  const participleAt = words.findIndex((word, index) => (
+    index > firstNamed && /\p{L}{3,}ing$/iu.test(word) && !WRITTEN_THING.test(word)
+  ));
   const subject = participleAt > 0 ? words.slice(0, participleAt) : words;
   const head = (subject[subject.length - 1] ?? '').replace(/[^\p{L}\p{N}-]/gu, '');
   if (head.length > 0 && (WRITTEN_THING.test(head) || ALSO_WRITTEN_ON.test(head))) {
