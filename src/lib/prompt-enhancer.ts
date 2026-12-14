@@ -812,7 +812,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     'Use 1-based shot indexes when you fill the shots array.',
     'Field rules:',
     '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
-    '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter, or leave it empty. durationBudget is the clip\'s length and nothing more.',
+    '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter (or on the @handle or bracket command the model\'s own rules ask for), or leave it empty. durationBudget is the clip\'s length and nothing more.',
     ...(context?.isMultiShot || readsTimeline
       ? []
       : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
@@ -1089,7 +1089,8 @@ function proseFromParts(parts: Array<string | null | undefined>): string {
 
 /** Text as it is compared: lowercase words and numbers, nothing else. */
 function comparableWords(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Marks stay with their letters: without them a Hindi or Thai word splits at each vowel sign.
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 }
 
 /**
@@ -1103,48 +1104,112 @@ function spokenLine(dialogue: string): string {
   return quoted[0] ?? dialogue.slice(dialogue.lastIndexOf(':') + 1).trim();
 }
 
-const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|narrates?|narrating|voiceover)\b/i;
-const WRITTEN_WORD = /\b(?:read|reads|reading|sign|signs|caption|captions|label|labels|text|title|titled|written|printed|chalkboard|poster|banner|screen|subtitle|subtitles|headline|logo)\b/i;
+const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|narrates?|narrating|voiceover)\b/gi;
+const WRITTEN_WORD = /\b(?:read|reads|reading|sign|signs|caption|captions|label|labels|text|title|titled|written|printed|chalkboard|poster|banner|screen|subtitle|subtitles|headline|logo)\b/gi;
+
+function lastMatchEnd(pattern: RegExp, text: string): number {
+  let end = -1;
+  for (const match of text.matchAll(pattern)) {
+    end = match.index + match[0].length;
+  }
+  return end;
+}
+
+const OPENING_QUOTES = new Set(["'", '‘', '"', '“']);
+const CLOSING_QUOTES = new Set(["'", '’', '"', '”']);
+const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 /**
- * Where a text speaks the line: its words in order, whatever punctuation and quotes the planner
- * gave them, after a verb of speech, or in quotes that nothing calls writing. "She waves hello"
- * does not speak "Hello!", and a chalkboard that reads the line does not either.
+ * Where a text quotes the line whole and as speech: a quoted stretch whose words are the line's
+ * words and nothing more, whatever quote marks, capitals and punctuation the planner gave it.
+ *
+ * Only a quoted copy counts. The line's words met loose in the text ("she waves hello", "nods a
+ * quick thank you") are not someone saying it, and a search for them rewrote innocent words and
+ * left a line's own edge character beside the new copy ("says '¡"¡Hola, amigos!" with a wave").
+ * A quoted copy that the words just before it call writing ("the chalkboard reads …") is the
+ * picture's text, not speech.
+ *
+ * A quote mark opens only after a non-word character and closes only before one, so the
+ * apostrophes of "the barista's" and "can't" are neither.
  */
-function findSpokenLine(text: string, line: string): { start: number; end: number; ending: string } | null {
-  const tokens = comparableWords(line).split(' ').filter((token) => token.length > 0);
-  if (tokens.join('').length < 3) {
-    return null;
+function quotedCopiesOfLine(text: string, line: string): Array<{ start: number; end: number; inner: string }> {
+  const words = comparableWords(line);
+  if (words.replace(/ /g, '').length < 3) {
+    return [];
   }
 
-  const words = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
-  const pattern = new RegExp(`(['‘"“]?)(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])([.!?,…]*)(['’"”]?)`, 'giu');
-  for (const match of text.matchAll(pattern)) {
-    const before = text.slice(Math.max(0, match.index - 48), match.index);
-    const afterSpeechVerb = SPEECH_VERB.test(before);
-    const inQuotes = Boolean(match[1]) && Boolean(match[3]);
-    if (afterSpeechVerb || (inQuotes && !WRITTEN_WORD.test(before))) {
-      return { start: match.index, end: match.index + match[0].length, ending: match[2] };
+  const copies: Array<{ start: number; end: number; inner: string }> = [];
+  for (let start = 0; start < text.length; start += 1) {
+    if (!OPENING_QUOTES.has(text[start]) || (start > 0 && WORD_CHARACTER.test(text[start - 1]))) {
+      continue;
+    }
+    const furthest = Math.min(text.length - 1, start + line.length * 2 + 24);
+    for (let close = start + 1; close <= furthest; close += 1) {
+      if (!CLOSING_QUOTES.has(text[close]) || (close + 1 < text.length && WORD_CHARACTER.test(text[close + 1]))) {
+        continue;
+      }
+      const inner = text.slice(start + 1, close);
+      const said = comparableWords(inner);
+      if (said === words) {
+        const before = text.slice(Math.max(0, start - 60), start);
+        // The nearer of the two kinds of word decides; with neither, a quoted copy is speech.
+        if (lastMatchEnd(WRITTEN_WORD, before) <= lastMatchEnd(SPEECH_VERB, before)) {
+          copies.push({ start, end: close + 1, inner });
+        }
+        start = close;
+        break;
+      }
+      if (!words.startsWith(said)) {
+        break;
+      }
     }
   }
-  return null;
+  return copies;
 }
 
 /**
- * A narrative with the line it speaks written as the dialogue field has it, in double quotes,
- * which the video models read as speech, or in none (Veo draws quoted speech as subtitles). The
- * planner often gives the line other quotes, capitals or punctuation in the action than in
- * `dialogue`; the creator's quoted words are held to the letter, so the field's wording wins.
+ * A narrative with each quoted copy of the spoken line written as the dialogue field has it, in
+ * double quotes, which the video models read as speech, or in none (Veo draws quoted speech as
+ * subtitles). The planner often gives the line other quotes, capitals or punctuation in the
+ * action than in `dialogue`; the creator's quoted words are held to the letter, so the field's
+ * wording wins.
  */
 function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | ''): string {
   const line = spokenLine(normalizeText(dialogue));
-  const found = line ? findSpokenLine(narrative, line) : null;
-  if (!found) {
+  if (!line) {
     return narrative;
   }
 
-  const ending = /[.!?…]$/.test(line) ? found.ending.replace(/[.!?…]+/, '') : found.ending;
-  return `${narrative.slice(0, found.start)}${quote}${line}${ending}${quote}${narrative.slice(found.end)}`;
+  let rewritten = narrative;
+  for (const copy of quotedCopiesOfLine(narrative, line).reverse()) {
+    // The sentence may have closed inside the quotes: keep its full stop where the line has none.
+    const closing = /[.!?…]$/.test(line) ? '' : (/[.!?…]$/.exec(copy.inner.trim())?.[0] ?? '');
+    rewritten = `${rewritten.slice(0, copy.start)}${quote}${line}${closing}${quote}${rewritten.slice(copy.end)}`;
+  }
+  return rewritten;
+}
+
+/** What a cue sentence says of the sound, without the clause that speaks the line. */
+function cueWithoutLine(sentence: string, copy: { start: number; end: number }): string {
+  let before = sentence.slice(0, copy.start);
+  const verbEnd = lastMatchEnd(SPEECH_VERB, before);
+  if (verbEnd >= 0) {
+    // The clause that speaks the line runs back to its connector ("…murmur while the barista
+    // says"); with none, the whole of what came before is that clause ("The barista says").
+    const clause = before.slice(0, verbEnd);
+    const connector = Math.max(
+      clause.lastIndexOf(','),
+      clause.lastIndexOf(';'),
+      ...[' while ', ' as ', ' and ', ' when ', ' with '].map((word) => clause.lastIndexOf(word)),
+    );
+    before = connector >= 0 ? clause.slice(0, connector) : '';
+  }
+
+  return [before, sentence.slice(copy.end)]
+    .map((part) => part.replace(/^[\s,;:.]+|[\s,;:]+$/g, ''))
+    .filter((part) => part.split(/\s+/).length >= 2 && part.length > 0)
+    .map((part) => capitalizeFirst(part))
+    .join('. ');
 }
 
 /**
@@ -1160,26 +1225,25 @@ function soundStillToWrite(plan: VideoScenePlan, written: string): { dialogue: s
     return { dialogue, audioCue };
   }
 
-  // A cue sentence that speaks the line keeps what it says of the sound after it ("…over a
-  // gentle cafe murmur"), and goes where it says nothing more. What then leads the cue opens on
-  // a capital, since the words before it are gone.
+  // A cue sentence that speaks the line keeps what it says of the sound beside it ("Soft cafe
+  // murmur while the barista says …", "… over a gentle cafe murmur"), and goes where it says
+  // nothing more. What then leads the cue opens on a capital, since the words before it are gone.
   let lineTaken = false;
   const cue = audioCue
     .split(/(?<=[.!?]["”']?)\s+/)
     .map((sentence) => {
-      const found = findSpokenLine(sentence, line);
-      if (!found) {
+      const [copy] = quotedCopiesOfLine(sentence, line);
+      if (!copy) {
         return lineTaken ? capitalizeFirst(sentence) : sentence;
       }
       lineTaken = true;
-      const rest = sentence.slice(found.end).replace(/^[\s,;:.]+/, '');
-      return rest.split(/\s+/).length >= 3 ? capitalizeFirst(rest) : '';
+      return cueWithoutLine(sentence, copy);
     })
     .filter((sentence) => sentence.length > 0)
     .join(' ');
 
   return {
-    dialogue: findSpokenLine(written, line) ? '' : dialogue,
+    dialogue: quotedCopiesOfLine(written, line).length > 0 ? '' : dialogue,
     audioCue: cue,
   };
 }
@@ -1818,13 +1882,16 @@ function compileSingleClipPrompt(
   playbook?: EnhancerPlaybook
 ): string {
   const shot = resolveVideoShot(plan, context);
+  // No playbook of this profile is a silent route today (Kling 3.0 Turbo was, until Kie's page
+  // was read). Should one be, it gets no speech and no sound.
+  const silent = playbook?.audioBehavior === 'none';
   const narrative = buildShotNarrative(plan, shot);
   const sound = soundStillToWrite(plan, narrative);
-  const dialogueSentence = sound.dialogue ? ensureSentence(sound.dialogue) : '';
+  const dialogueSentence = !silent && sound.dialogue ? ensureSentence(sound.dialogue) : '';
   // A model that always makes audio is always scripted; one with a switch, when the run has it on.
   const audioSentence = playbook?.audioBehavior === 'always'
     ? buildAlwaysOnAudioSentence(sound.audioCue)
-    : (!runHasSoundOff(playbook, context) && context?.sound === true && sound.audioCue
+    : (!silent && !runHasSoundOff(playbook, context) && context?.sound === true && sound.audioCue
       ? ensureSentence(`Audio: ${sound.audioCue}`)
       : '');
 
@@ -1859,13 +1926,16 @@ function parseSecondsBudget(plan: VideoScenePlan, context?: EnhancerContext): nu
  * each beat's window itself, and a second one inside it reads as a timeline within a timeline.
  */
 function withoutOwnTimeStamp(text: string): string {
-  const window = '\\d+(?:\\.\\d+)?\\s*s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*s(?:ec(?:onds?)?)?';
+  // "0-3s", "5s-10s", "0-3 seconds", or a clock, "0:00-0:03". The unit is a whole word: the "s"
+  // of "2-3 steps" is not one.
+  const seconds = '\\d+(?:\\.\\d+)?\\s*s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*(?:s|secs?|seconds?)\\b';
+  const clock = '\\d+:\\d{2}\\s*[-–]\\s*\\d+:\\d{2}';
+  const window = `(?:${seconds}|${clock})`;
+  // Only where it is plainly a stamp: in brackets, or closed by a colon. "3-5 seconds of
+  // stillness" and "over 3-5 seconds" are the planner's prose and stay.
   return normalizeText(text)
-    // At the head of the field, bracketed or not, with or without its colon: "3-7s:", "[0-5s]", "5s-10s:".
-    .replace(new RegExp(`^\\[?${window}\\]?\\s*:?\\s*`, 'i'), '')
-    // Further in, only where it is plainly a stamp: bracketed, or closed by a colon. "over 3-5
-    // seconds" is the planner's prose and stays.
-    .replace(new RegExp(`\\[${window}\\]\\s*:?\\s*|\\b${window}\\s*:\\s*`, 'gi'), '');
+    .replace(new RegExp(`[\\[(]\\s*${window}\\s*[\\])]\\s*:?\\s*|(?<![\\p{L}\\p{N}])${window}\\s*:\\s*`, 'giu'), '')
+    .trim();
 }
 
 function compileTimelinePrompt(

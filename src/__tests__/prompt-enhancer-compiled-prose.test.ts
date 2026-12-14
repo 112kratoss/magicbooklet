@@ -452,3 +452,125 @@ describe('capitals and closing punctuation', () => {
   });
 });
 
+/**
+ * From the re-check of the review fixes (2026-12-14). The line is now taken as already said only
+ * where the narrative quotes it whole, and that quoted copy is what is rewritten: a search for
+ * its words rewrote innocent words after another clause's verb, and left a line's own edge
+ * character beside the new copy ("says '¡"¡Hola, amigos!" with a wave").
+ */
+describe('a line that opens or ends on something other than a letter', () => {
+  it.each([
+    '¡Hola, amigos!',
+    '¿Qué tal?',
+    'नमस्ते',
+    'വളരെ നന്ദി',
+    'Love it 😍',
+    'Only five dollars (really)',
+    '$5 only!',
+    'Now 50%',
+  ])('%s is written once, whole, in the quotes the model reads', (line) => {
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: `Barista says: "${line}"`,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista slides the cup across the counter and says '${line}' with a wave` }],
+    };
+
+    const seedance = compile('seedance-2', plan);
+    expect(seedance).toContain(`and says "${line}" with a wave`);
+    expect(count(seedance, line)).toBe(1);
+
+    const veo = compile('veo-3.1', plan);
+    expect(veo).toContain(`and says ${line} with a wave`);
+    expect(count(veo, line)).toBe(1);
+  });
+});
+
+describe('words of the line that the narrative does not quote', () => {
+  it('after another clause\'s verb of speech are left alone, and the line is still written', () => {
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: 'Customer says: "Thank you!"',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The customer asks for the bill and nods a quick thank you to the barista' }],
+    };
+
+    for (const model of ['veo-3.1', 'seedance-2', 'kling-3.0-turbo']) {
+      const prompt = compile(model, plan);
+      expect(prompt, model).toContain('asks for the bill and nods a quick thank you to the barista');
+      expect(prompt, model).toMatch(/Customer says: "?Thank you!/);
+    }
+  });
+
+  it('a chalkboard that reads the line, in a sentence where someone "says nothing", is not the line', () => {
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: 'Barista says: "Fresh today"',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista says nothing while the chalkboard behind reads "Fresh today" in pink chalk' }],
+    };
+
+    const veo = compile('veo-3.1', plan);
+    expect(veo).toContain('reads "Fresh today" in pink chalk');
+    expect(veo).toContain('Barista says: Fresh today');
+  });
+});
+
+describe('a line the narrative quotes twice', () => {
+  it('is rewritten in both places', () => {
+    const veo = compile('veo-3.1', {
+      ...SPOKEN_PLAN,
+      shots: [{
+        ...SPOKEN_PLAN.shots[0],
+        actionBeat: `The barista glides the cup forward while saying '${LINE}'`,
+        endState: `The barista smiles after saying '${LINE}'`,
+      }],
+    });
+
+    expect(veo).not.toMatch(/['"]Here you go/);
+    expect(count(veo, 'Here you go, enjoy')).toBe(2);
+  });
+});
+
+describe('a cue that names its sound before the line', () => {
+  it('keeps the sound', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      audioCue: `Soft cafe murmur while the barista says "${LINE}"`,
+    });
+
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+    expect(prompt).toContain('Audio cues: Soft cafe murmur.');
+  });
+});
+
+describe('a beat that opens on a number range of its own', () => {
+  const beat = (actionBeat: string) => compile('seedance-2-5', {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
+  }, { duration: 10, sound: true });
+
+  it.each([
+    '2-3 steps forward bring the hand to the bottle',
+    '1-2 sips later the cup is empty on the counter',
+    '3-5 seconds of stillness, then a hand lifts the bottle',
+  ])('"%s" keeps its head', (actionBeat) => {
+    expect(beat(actionBeat)).toContain(`0-10s: ${actionBeat}.`);
+  });
+
+  it.each([
+    '(0-3s) A bottle lies half hidden in burgundy silk',
+    '0:00-0:03: A bottle lies half hidden in burgundy silk',
+    '[0:00-0:03] A bottle lies half hidden in burgundy silk',
+    '0-3 seconds: A bottle lies half hidden in burgundy silk',
+  ])('"%s" loses its stamp', (actionBeat) => {
+    expect(beat(actionBeat)).toContain('0-10s: A bottle lies half hidden in burgundy silk.');
+  });
+});
+
+describe('the sentence rule beside a model\'s own openers', () => {
+  it('says a bracket command or an @handle may open a field', () => {
+    const system = buildEnhancerSystemPrompt('video', 'hailuo-2.3', { duration: 6, hasStartImage: true }, 'she smiles');
+
+    expect(system).toContain('or on the @handle or bracket command');
+  });
+});
+
