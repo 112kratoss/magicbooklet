@@ -428,14 +428,14 @@ const CASES: EvalCase[] = [
     ],
   },
   {
-    name: 'wan 3.0: one take with sound and nobody speaking',
+    name: 'wan 3.0: one take with sound, the creator wants no speech',
     medium: 'video',
     selectedModel: 'wan-3.0',
-    prompt: 'a lone knight stands on a windswept cliff at sunset, one continuous shot',
+    prompt: 'a lone knight stands on a windswept cliff at sunset, one continuous shot, no dialogue',
     context: { duration: 5, sound: true },
     checks: [
       { label: 'opens on Generate single shot', severity: 'fail', test: (prompt) => prompt.startsWith('Generate single shot.') },
-      { label: 'rules dialogue out', severity: 'fail', test: (prompt) => /No dialogue/.test(prompt) },
+      { label: 'rules dialogue out, once', severity: 'fail', test: (prompt) => (prompt.match(/no dialogue/gi) ?? []).length === 1 },
     ],
   },
   {
@@ -519,7 +519,8 @@ async function main() {
     const safeguarded = applyPromptEnhancementSafeguardsWithMetadata(
       evalCase.prompt,
       artifacts.compiledPrompt,
-      evalCase.context
+      evalCase.context,
+      evalCase.selectedModel
     );
     const finalPrompt = safeguarded.enhancedPrompt;
 

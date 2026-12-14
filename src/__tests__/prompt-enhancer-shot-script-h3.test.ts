@@ -21,7 +21,7 @@ import { providerPromptRule } from '../../ugc-mobile/lib/model-catalog/provider-
 function enhanced(model: string, plan: Record<string, unknown>, context: EnhancerContext, userPrompt: string): string {
   const compiled = buildPromptEnhancementArtifacts('video', model, JSON.stringify(plan), context, userPrompt)
     .compiledPrompt;
-  return applyPromptEnhancementSafeguardsWithMetadata(userPrompt, compiled, context).enhancedPrompt;
+  return applyPromptEnhancementSafeguardsWithMetadata(userPrompt, compiled, context, model).enhancedPrompt;
 }
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
@@ -68,9 +68,9 @@ describe('a HappyWan clip of more than one beat', () => {
   const prompt = enhanced('happywan', BAKER_PLAN, { duration: 10, sound: true }, BAKER_REQUEST);
   const lines = prompt.split('\n');
 
-  it('opens on what holds for the whole clip: the overview, the place and the look', () => {
+  it('opens on what holds for the whole clip: the overview, the place, the look and the pace', () => {
     expect(lines[0]).toBe(
-      'A warm, quiet slice-of-life short: a baker opens her shop at dawn. A narrow cobbled street in pale blue light, the shop shutters half up. Soft dawn light with a warm glow from inside the shop.',
+      'A warm, quiet slice-of-life short: a baker opens her shop at dawn. A narrow cobbled street in pale blue light, the shop shutters half up. Soft dawn light with a warm glow from inside the shop. Unhurried.',
     );
   });
 
@@ -115,6 +115,7 @@ describe('a HappyWan clip of more than one beat', () => {
 describe('a HappyWan clip of one beat', () => {
   const plan = {
     ...BAKER_PLAN,
+    sceneGoal: 'An epic hand-painted fantasy short of a lone knight at sunset.',
     dialogue: '',
     audioCue: '',
     exclusions: [],
@@ -130,14 +131,16 @@ describe('a HappyWan clip of one beat', () => {
   };
   const prompt = enhanced('happywan', plan, { duration: 5, sound: false }, 'a knight on a cliff at sunset, epic');
 
-  it('is one paragraph with no shot label and no overview in front of the action', () => {
+  it('is one paragraph with no shot label, the overview and then the action', () => {
     expect(prompt).not.toContain('\n');
     expect(prompt).not.toMatch(/Shot \d/);
-    expect(prompt).toMatch(/^A lone knight in worn steel armour stands on a windswept cliff\./);
+    // The kind of video is in the overview and nowhere else, so it is written.
+    expect(prompt).toMatch(/^An epic hand-painted fantasy short of a lone knight at sunset\. A lone knight in worn steel armour stands on a windswept cliff\./);
   });
 
-  it('closes on the two exclusions its guide lists, where the creator wants no words on screen', () => {
-    expect(prompt).toMatch(/No subtitles, no watermark\.$/);
+  it('closes on the watermark alone where nobody speaks', () => {
+    expect(prompt).toMatch(/No watermark\.$/);
+    expect(prompt).not.toMatch(/subtitles/i);
   });
 });
 
@@ -239,6 +242,7 @@ describe('a Wan 3.0 clip of more than one beat', () => {
 describe('a Wan 3.0 clip of one take', () => {
   const plan = {
     ...CAFE_PLAN,
+    sceneGoal: 'A brooding fantasy scene at sunset.',
     dialogue: '',
     audioCue: 'Wind and distant surf.',
     shots: [{
@@ -254,18 +258,31 @@ describe('a Wan 3.0 clip of one take', () => {
   const request = 'a lone knight stands on a windswept cliff at sunset, one continuous shot';
 
   it('says so on its first line', () => {
-    expect(enhanced('wan-3.0', plan, { duration: 5, sound: true }, request)).toMatch(/^Generate single shot\. A lone knight/);
-  });
-
-  it('with sound on and nobody speaking, rules dialogue out, as the guide says to', () => {
     expect(enhanced('wan-3.0', plan, { duration: 5, sound: true }, request))
-      .toMatch(/Wind and distant surf\. .*No dialogue, no subtitles, no watermark\.$/);
+      .toMatch(/^Generate single shot\. A brooding fantasy scene at sunset\. A lone knight/);
   });
 
-  it('does not rule dialogue out with sound off, nor where the creator has people talk', () => {
-    expect(enhanced('wan-3.0', plan, { duration: 5, sound: false }, request)).not.toMatch(/no dialogue/i);
-    expect(enhanced('wan-3.0', plan, { duration: 5, sound: true }, 'two knights talk on a cliff at sunset'))
-      .not.toMatch(/no dialogue/i);
+  it('rules dialogue out where the creator asked for none, with sound on', () => {
+    expect(enhanced('wan-3.0', plan, { duration: 5, sound: true }, `${request}, no dialogue`))
+      .toMatch(/Wind and distant surf\. .*No dialogue, no watermark\.$/);
+    expect(enhanced('wan-3.0', plan, { duration: 5, sound: false }, `${request}, no dialogue`).match(/no dialogue/gi) ?? [])
+      .toHaveLength(0);
+  });
+
+  it.each([
+    'a lone knight stands on a windswept cliff at sunset, one continuous shot',
+    'Two friends catch up over coffee and laugh',
+    'A teacher explains fractions to her class',
+    'A podcast host greets the audience and introduces the guest',
+    'A news anchor reads the headlines to camera',
+    'A couple argues in the kitchen',
+    'A vlogger reviews the new phone to camera',
+    'A UGC ad: a woman recommends the serum',
+    'A comedian does stand-up',
+    'Voice over about the history of the lighthouse',
+    'Una mujer le dice hola a la cámara',
+  ])('does not judge a clip silent by itself: %s', (creatorsPrompt) => {
+    expect(enhanced('wan-3.0', plan, { duration: 5, sound: true }, creatorsPrompt)).not.toMatch(/no dialogue/i);
   });
 });
 
@@ -436,5 +453,285 @@ describe('what each planner is told', () => {
       expect(schema.properties.shots.items.required).not.toContain('dialogue');
     }
     expect(buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 10 }, 'a dog runs')).not.toContain('has 1.');
+  });
+});
+
+/**
+ * From the review of this change (2026-12-15, one reviewer, hand-made plans beside the base).
+ * Each block is one of its findings, on the inputs it was shown with.
+ */
+const TALK_MODELS = ['happywan', 'wan-3.0', 'minimax-h3'] as const;
+const LINE = 'Fresh bread, every morning.';
+const shotOf = (overrides: Record<string, unknown>) => ({
+  index: 1, title: '', startState: '', actionBeat: 'The baker lifts the shutter of her shop.', endState: '', camera: 'Slow push-in.', transition: '', dialogue: '', ...overrides,
+});
+const planOf = (overrides: Record<string, unknown>, shots: Array<Record<string, unknown>>) => ({
+  sceneGoal: 'A warm slice-of-life short.', subjectAction: 'A baker opens her shop.', environment: 'A cobbled street at dawn.',
+  cameraMovement: 'Slow push-in.', continuityAnchors: [], ambience: 'Warm tungsten light.', audioCue: 'A metal shutter rattles.',
+  pacing: 'Unhurried.', dialogue: '', durationBudget: '8s', exclusions: [], music: '', dialogueLanguage: '',
+  ...overrides,
+  shots: shots.map((shot, index) => ({ ...shot, index: index + 1 })),
+});
+const twoShots = (second: Record<string, unknown>, first: Record<string, unknown> = {}) => [
+  shotOf(first),
+  shotOf({ actionBeat: 'She sets a tray of loaves in the window.', startState: 'a close-up of the tray', ...second }),
+];
+const TALK: EnhancerContext = { duration: 8, sound: true };
+
+describe('review: a dialogue field with no line in it is not put in speech marks', () => {
+  it.each(TALK_MODELS)('%s: "nobody speaks" in a shot is no line', (model) => {
+    for (const field of ['No dialogue.', '(no speech)', 'Silent.', 'None', 'Dialogue: none']) {
+      const prompt = enhanced(model, planOf({}, twoShots({ dialogue: field })), TALK, 'a baker opens her shop');
+
+      expect(prompt).not.toMatch(/「|<d>|Lip sync/);
+      expect(prompt).not.toMatch(/"(?:No dialogue|\(no speech\)|Silent|None)/i);
+      expect(prompt).not.toMatch(/no dialogue|no speech|silent/i);
+    }
+  });
+
+  it.each(TALK_MODELS)('%s: a sentence with no quotes and no speaker is written as the sentence it is', (model) => {
+    const prompt = enhanced(model, planOf({}, twoShots({ dialogue: 'The baker greets the first customer warmly' })), TALK, 'a baker opens her shop');
+
+    expect(prompt).toContain('The baker greets the first customer warmly.');
+    expect(prompt).not.toMatch(/[「"]The baker greets|<d>|Lip sync/);
+  });
+
+  it('wan-3.0: such a field does not count as someone speaking', () => {
+    const prompt = enhanced('wan-3.0', planOf({ dialogue: 'Silent.' }, twoShots({})), TALK, 'a baker opens her shop, no dialogue');
+
+    expect(prompt).not.toContain('Lip sync.');
+    expect(prompt).toMatch(/No dialogue, no watermark\.$/);
+  });
+});
+
+describe('review: words for the picture are not written as speech', () => {
+  const request = 'A baker opens her shop, the sign on the door reads "OPEN TODAY"';
+
+  it.each(TALK_MODELS)('%s: a sign the planner put in dialogue stays a sentence in straight quotes', (model) => {
+    for (const field of ['The sign on the door reads "OPEN TODAY"', 'On-screen text: "OPEN TODAY"']) {
+      const prompt = enhanced(model, planOf({ dialogue: field }, twoShots({})), TALK, request);
+
+      expect(prompt).toContain('"OPEN TODAY"');
+      expect(prompt).not.toMatch(/「OPEN TODAY」|<d>[^<]*OPEN TODAY|Lip sync/);
+      expect(prompt).not.toContain('Include the exact text');
+    }
+  });
+
+  it('a speaker who stands by something written still speaks', () => {
+    const prompt = enhanced('happywan', planOf({}, twoShots({ dialogue: `The baker at the window says: "${LINE}"` })), TALK, `a baker says "${LINE}"`);
+
+    expect(prompt).toContain(`「${LINE}」`);
+  });
+});
+
+describe('review: a line narrated at the head of a labelled shot is written once', () => {
+  it.each([
+    [`Maya says "${LINE}" and laughs.`],
+    [`The baker says "${LINE}"`],
+    [`Maya smiles and says "${LINE}"`],
+    [`Maya: "${LINE}"`],
+    [`Maya leans in, saying "${LINE}"`],
+  ])('%s', (action) => {
+    const speaker = action.startsWith('The baker') ? 'Baker' : 'Maya';
+    for (const model of TALK_MODELS) {
+      for (const shots of [
+        [shotOf({ actionBeat: action, dialogue: `${speaker}: "${LINE}"` }), shotOf({ actionBeat: 'She sets a tray in the window.' })],
+        [shotOf({}), shotOf({ actionBeat: action, dialogue: `${speaker}: "${LINE}"` })],
+      ]) {
+        const prompt = enhanced(model, planOf({ dialogue: `${speaker}: "${LINE}"` }, shots), TALK, `she says "${LINE}"`);
+
+        expect(count(prompt, 'Fresh bread, every morning')).toBe(1);
+        if (model === 'happywan') expect(prompt).toContain(`「${LINE}」`);
+        if (model === 'minimax-h3') expect(prompt).toContain(`<d>[English] ${LINE}</d>`);
+      }
+    }
+  });
+});
+
+describe('review: a line in its own language\'s marks is marked once, without its speaker inside', () => {
+  it.each([
+    ['店主: 「いらっしゃいませ」', '店主: 「いらっしゃいませ」', '店主: <d>[Japanese] いらっしゃいませ</d>'],
+    ['店主：「いらっしゃいませ」', '店主: 「いらっしゃいませ」', '店主: <d>[Japanese] いらっしゃいませ</d>'],
+    ['老板说：「欢迎光临」', '老板说: 「欢迎光临」', '老板说: <d>[Chinese] 欢迎光临</d>'],
+    ['老板：“欢迎光临”', '老板: 「欢迎光临」', '老板: <d>[Chinese] 欢迎光临</d>'],
+    ['Le boulanger : « Du pain frais »', 'Le boulanger: 「Du pain frais」', 'Le boulanger: <d>[English] Du pain frais</d>'],
+    ['Bäcker: „Frisches Brot“', 'Bäcker: 「Frisches Brot」', 'Bäcker: <d>[English] Frisches Brot</d>'],
+    ["Baker: 'Fresh bread.'", 'Baker: 「Fresh bread.」', 'Baker: <d>[English] Fresh bread.</d>'],
+    ['The baker (S1) says: <d>[English] Fresh bread.</d>', 'The baker (S1) says: 「Fresh bread.」', 'The baker (S1) says: <d>[English] Fresh bread.</d>'],
+    ['Baker: "Fresh bread', 'Baker: 「Fresh bread」', 'Baker: <d>[English] Fresh bread</d>'],
+  ])('%s', (field, happywan, h3) => {
+    const plan = planOf({}, twoShots({ dialogue: field }));
+
+    expect(enhanced('happywan', plan, TALK, 'a shopkeeper greets a customer')).toContain(happywan);
+    expect(enhanced('happywan', plan, TALK, 'a shopkeeper greets a customer')).not.toMatch(/「「|」」/);
+    expect(enhanced('minimax-h3', plan, TALK, 'a shopkeeper greets a customer')).toContain(h3);
+    expect(enhanced('minimax-h3', plan, TALK, 'a shopkeeper greets a customer')).not.toMatch(/<d>[^<]*<d>|<d>\[[^\]]*\] [「«„'"]/);
+  });
+
+  it('the planner\'s own language tag is the one written, and an unlisted tag of a sentence is not', () => {
+    const tagged = (dialogueLanguage: string, line = 'Buen provecho.') => enhanced(
+      'minimax-h3', planOf({ dialogueLanguage }, twoShots({ dialogue: `Chef: "${line}"` })), TALK, 'a chef serves a plate',
+    );
+
+    expect(tagged('spanish')).toContain('<d>[Spanish] Buen provecho.</d>');
+    expect(tagged('The line is in Spanish')).toContain('<d>[Spanish] Buen provecho.</d>');
+    expect(tagged('', 'いただきます')).toContain('<d>[Japanese] いただきます</d>');
+    expect(tagged('', 'Dinner is served.')).toContain('<d>[English] Dinner is served.</d>');
+  });
+});
+
+describe('review: a MiniMax H3 run the three fields are not written for', () => {
+  const plan = planOf({
+    audioCue: 'A metal shutter rattles.',
+    music: 'A slow solo piano, sparse and quiet.',
+  }, twoShots({}, { dialogue: `The baker, a calm woman with a slightly raspy voice (S1), says: "${LINE}"` }));
+  const request = `a baker opens her shop and says "${LINE}", with a slow solo piano`;
+
+  it.each([
+    ['a start frame', { duration: 8, hasStartImage: true }],
+    ['reference pictures', { duration: 8, referenceImageCount: 2 }],
+    ['no stated length', {}],
+  ] as Array<[string, EnhancerContext]>)('with %s: the timeline, with the score, the line and no voice id', (_what, context) => {
+    const prompt = enhanced('minimax-h3', { ...plan, durationBudget: '' }, context, request);
+
+    expect(prompt).not.toContain('integrated_multimodal_description');
+    expect(prompt).toMatch(/Music: a slow solo piano, sparse and quiet\./);
+    expect(count(prompt, LINE)).toBe(1);
+    expect(prompt).not.toContain('Include the exact text');
+    expect(prompt).not.toMatch(/\(S1\)/);
+  });
+
+  it('more shots than seconds: the timeline, since two cuts cannot share a second', () => {
+    const shots = [1, 2, 3, 4, 5].map((n) => shotOf({ actionBeat: `Beat ${n} of the morning.` }));
+    const prompt = enhanced('minimax-h3', planOf({}, shots), { duration: 4 }, 'a baker opens her shop');
+
+    expect(prompt).not.toContain('integrated_multimodal_description');
+  });
+});
+
+describe('review: fields the planner is asked for reach the prompt', () => {
+  it('MiniMax H3 from text writes the light and the look in its first shot', () => {
+    const prompt = enhanced('minimax-h3', planOf({}, twoShots({})), TALK, 'a baker opens her shop');
+
+    expect(prompt).toMatch(/\[Shot 1\] A warm slice-of-life short\. A cobbled street at dawn\. Warm tungsten light\./);
+  });
+
+  it('MiniMax H3 is told which fields its prompt does not read', () => {
+    const system = buildEnhancerSystemPrompt('video', 'minimax-h3', { duration: 8 }, 'a baker opens her shop');
+
+    expect(system).toMatch(/pacing and continuityAnchors are not written/);
+    expect(system).toMatch(/startState may be a framing with no verb/);
+    expect(system).not.toContain('or explicitly write "no music"');
+  });
+
+  it.each(['happywan', 'wan-3.0'])('%s: a clip of more than one shot writes its pace with the overview', (model) => {
+    expect(enhanced(model, planOf({}, twoShots({})), TALK, 'a baker opens her shop').split('\n')[0]).toMatch(/Unhurried\.$/);
+  });
+});
+
+describe('review: a start state is a framing only where the framing ends the phrase', () => {
+  const cut = (startState: string) => enhanced('minimax-h3', planOf({}, twoShots({ startState })), TALK, 'a baker opens her shop');
+
+  it.each([
+    'A close-up shows the baker\'s hands kneading dough',
+    'A wide shot reveals the whole street as the lights come on',
+    'The view from the window is grey and wet',
+    'A shot of espresso sits on the counter',
+    'The shot holds on her face',
+    'A detail of the crust cracks as it cools',
+  ])('a sentence follows the cut as a sentence: %s', (startState) => {
+    expect(cut(startState)).toContain(`the camera cuts to a new shot. ${startState}`);
+  });
+
+  it.each([
+    ['a close-up of the steaming loaf', 'the camera cuts to a close-up of the steaming loaf.'],
+    ['A wide shot', 'the camera cuts to a wide shot.'],
+    ['An overhead view, the counter filling the frame', 'the camera cuts to an overhead view, the counter filling the frame.'],
+  ])('a framing completes the cut: %s', (startState, expected) => {
+    expect(cut(startState)).toContain(expected);
+  });
+});
+
+describe('review: seconds and cut times are written only where the plan can support them', () => {
+  it.each([
+    ['happywan', /^Shot 1: /m, /^Shot 2: /m],
+    ['wan-3.0', /^Shot 1: /m, /^Shot 2: /m],
+  ] as Array<[string, RegExp, RegExp]>)('%s: with no stated length the shots are numbered and given no seconds', (model, first, second) => {
+    const prompt = enhanced(model, planOf({ durationBudget: '' }, twoShots({})), { sound: true }, 'a baker opens her shop');
+
+    expect(prompt).toMatch(first);
+    expect(prompt).toMatch(second);
+    expect(prompt).not.toMatch(/\d-\d+s/);
+  });
+
+  it('the plan\'s own length is read where the run states none', () => {
+    const prompt = enhanced('happywan', planOf({ durationBudget: '6 sec' }, twoShots({})), { sound: true }, 'a baker opens her shop');
+
+    expect(prompt).toContain('Shot 1 (0-3s):');
+    expect(prompt).toContain('Shot 2 (3-6s):');
+  });
+
+  it('more shots than seconds get no seconds', () => {
+    const shots = [1, 2, 3, 4, 5, 6].map((n) => shotOf({ actionBeat: `Beat ${n} of the morning.` }));
+    const prompt = enhanced('happywan', planOf({}, shots), { duration: 5, sound: true }, 'a baker opens her shop');
+
+    expect(prompt).toContain('Shot 6: Beat 6');
+    expect(prompt).not.toMatch(/\(\d+-\d+s\)/);
+  });
+
+  it.each(TALK_MODELS)('%s: a shot the planner left empty gets no label and no cut', (model) => {
+    const shots = [shotOf({}), shotOf({ actionBeat: '', camera: '' }), shotOf({ actionBeat: 'She sets a tray in the window.' })];
+    const prompt = enhanced(model, planOf({}, shots), { duration: 9, sound: true }, 'a baker opens her shop');
+
+    expect(prompt).not.toMatch(/Shot 3|\[Shot 3\]/);
+    expect(prompt).toMatch(/Shot 2[^\n]*She sets a tray in the window/);
+  });
+});
+
+describe('review: what follows the compile stays inside the fields, and smaller things', () => {
+  it('MiniMax H3: a quoted string the plan lost is asked for in the description, not after the score', () => {
+    const prompt = enhanced('minimax-h3', planOf({}, twoShots({})), TALK, 'a baker opens her shop under a sign reading "OPEN TODAY"');
+    const [description, , music] = prompt.split('\n\n');
+
+    expect(description).toMatch(/Include the exact text "OPEN TODAY" verbatim\.$/);
+    expect(music).toBe('non_diegetic_music: N/A');
+  });
+
+  it.each([
+    'A silent street at dawn, a baker opens her shop',
+    'The crowd falls silent as the baker opens her shop',
+    'a baker opens her shop, muted colours',
+  ])('MiniMax H3: no soundscape is refused for a prompt that only has the word: %s', (creatorsPrompt) => {
+    expect(enhanced('minimax-h3', planOf({ audioCue: '' }, twoShots({})), TALK, creatorsPrompt))
+      .toContain('overall_soundscape: Natural ambient sound of the scene.');
+  });
+
+  it('MiniMax H3: a creator who asks for no sound gets none, whatever cue the planner wrote', () => {
+    expect(enhanced('minimax-h3', planOf({}, twoShots({})), TALK, 'a baker opens her shop, no sound'))
+      .toContain('overall_soundscape: N/A');
+  });
+
+  it('a line held only in its shot still brings the subtitle ban and takes the line out of the cue', () => {
+    const plan = planOf({ audioCue: `A metal shutter rattles. The baker says "${LINE}"` }, twoShots({ dialogue: `Baker: "${LINE}"` }));
+    const prompt = enhanced('happywan', plan, TALK, `a baker says "${LINE}"`);
+
+    expect(prompt).toMatch(/No subtitles, no watermark\.$/);
+    expect(count(prompt, 'Fresh bread, every morning')).toBe(1);
+  });
+
+  it('a line cannot hold the mark that closes it', () => {
+    const prompt = enhanced('happywan', planOf({}, twoShots({ dialogue: 'Baker: "Fresh」 bread."' })), TALK, 'a baker opens her shop');
+
+    expect(prompt).toContain('Baker: 「Fresh bread.」');
+  });
+
+  it('a shot script whose model takes no exclusions would still have each shot\'s line in its plan', () => {
+    // Both shot scripts take exclusions today; the plan's shape does not depend on that.
+    const shot = (schema: Record<string, unknown> | null) => (
+      ((schema?.properties as Record<string, { items: { properties: Record<string, unknown> } }>).shots.items.properties)
+    );
+
+    expect(shot(getPlannerResponseSchema('happywan'))).toHaveProperty('dialogue');
+    expect(shot(getPlannerResponseSchema('wan-3.0'))).toHaveProperty('dialogue');
   });
 });

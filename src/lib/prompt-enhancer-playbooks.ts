@@ -94,6 +94,12 @@ export interface EnhancerPlaybook {
    * positives.
    */
   inlineExclusions?: boolean;
+  /**
+   * The compiler writes every shot label this model reads, so the planner is told to write none
+   * and one at the head of a field is dropped. Not for a model whose own rules ask for labels in
+   * the text (Kling O3, Seedance 1.5 Pro, LTX 2.5).
+   */
+  ownsShotLabels?: boolean;
   strategyRules: string[];
   workflowRules: string[];
   plannerNotes: string[];
@@ -768,6 +774,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 200], maxChars: 2500, maxShotChars: 500, elementMentionChars: 37 },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       'Treat Kling 3.0 like a cinematic shot engine: prose direction that opens on the subject — who, with two or three visible traits — then the visible action in order, the scene, the camera, the lighting and the mood. Only a multi-shot sequence opens on its setting.',
       'One camera move per shot (a house rule), named with framing, direction, and speed ("slow push-in from a medium shot") — say what the viewer sees, since the bare word "cinematic" names nothing.',
@@ -839,7 +846,8 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 220], maxChars: 3000 },
+    // kling/v3-omni-*: each shot of `multi_prompt` 512 characters (provider-prompt-limits.ts).
+    budget: { targetWords: [60, 220], maxChars: 3000, maxShotChars: 512 },
     audioBehavior: 'optional',
     strategyRules: [
       'Treat Kling O3 as the omni shot-list engine: prefix shots as "Shot 1 (2s):" with "Cut to" transitions, and give each shot one beat and one camera instruction.',
@@ -990,6 +998,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 250] },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       'Treat Seedance 2 like a reference-driven video model: plain instructions in the order things happen — who, what they do, where, the light, the camera — not ad copy.',
       'Do not rely on time stamps on this generation: exact timing is unreliable, so the order of the sentences carries the order of events.',
@@ -1006,7 +1015,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 works best when the plan stays tied to the connected reference assets and the final action beat remains easy to follow.',
-      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-reference-director',
@@ -1031,6 +1040,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [40, 150] },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       // ByteDance documents one prompt grammar for the three Seedance 2.0 tiers (Fast and Mini
       // differ in resolution, speed and price), so the rules are Seedance 2's, written tighter.
@@ -1049,7 +1059,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 Fast prefers compact instructions with just enough detail to preserve the reference assets and the intended motion.',
-      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-fast-reference-director',
@@ -1184,6 +1194,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Write the camera as an action inside the shot: the move, then its size and speed where they are not ordinary ("The camera pushes in with small amplitude at slow speed.", "The camera holds a static shot.").',
       'Anyone who speaks gets an id in order of speaking, (S1), (S2). A line goes in the dialogue of the shot it is said in, as the speaker with a few words on the voice the first time and their id, "says", and the line in quotes — The baker, a calm woman with a slightly raspy voice (S1), says: "line" — word for word and never translated, one speaker at a time, about thirty spoken words a clip at most. dialogueLanguage is the language the line is in, as one English word ("English", "Spanish").',
       'audioCue is the soundscape: one to four sentences of ambience and physical sounds, with no speech and no music. music is a score from outside the scene: instruments, tempo and dynamics in one to three sentences, no mood words, or empty for none. The clip always has sound.',
+      'ambience is the light and the look, written in the first shot. pacing and continuityAnchors are not written for this model: leave them empty and put what matters in the shots.',
       'In reference mode write one "controls" sentence per asset in array order — "Image 1 controls Character A’s identity. Video 1 controls body movement and timing only." — and forbid cross-transfer explicitly.',
       'One visual style per generation; never mix photoreal and anime. Say what a viewer sees and hears in place of "cinematic" or "dynamic".',
       'Write every field in English, whatever language the creator wrote in; only a spoken line and words shown on the picture stay in their own language.',

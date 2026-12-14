@@ -215,24 +215,42 @@ What changed:
   published tests in which a four-beat brief was squeezed at 5 seconds. Seedance 2 and its Fast
   tier no longer say time stamps "break the output"; the guide says only that exact timing is
   unreliable.
-- **No "Shot 1:" in a single clip.** The planner is told to write no shot label, and one at the
-  head of a field is dropped: a sequence's labels are the compiler's.
-- **A start frame is not described back.** With a frame attached, every video planner is told to
-  leave `startState` and `environment` empty: the frame is the start and the place.
+- **No "Shot 1:" in a single clip**, for the playbooks whose compiler owns the labels
+  (`ownsShotLabels`: Seedance 2, its Fast and Mini tiers, Kling 3.0 Video). Their planner is told
+  to write no shot label at the head of a field, and one there is dropped. Only a label goes
+  ("Shot 1:", "Shot 1 (5s):", "Shot 1 - "): "Shot 50-200mm zoom" stays, and so does a field that
+  holds a sequence of its own (a second "Shot 2:" later in it). Kling O3, Seedance 1.5 Pro and
+  LTX, whose own rules ask for labels in the text, are as they were.
+- **A start frame is not described back.** With a frame attached, the planner of the shot that
+  frame starts is told to leave `startState` and `environment` empty unless the creator asked
+  for the place to change. A later shot of a multi-shot run is not told so.
 - **The creator's exclusions are kept**, for the models whose vendor takes an exclusion in the
   prompt (`inlineExclusions`: Seedance 2, its Fast and Mini tiers, Kling 3.0 Video). Their plan
   has an `exclusions` list, compiled as a closing sentence ("No on-screen text, no logos."). An
-  exclusion is kept only where the creator's prompt rules something out and names one of its
-  words, so the planner cannot add its own. Every other model's plan is as it was.
-- **A Seedance 2 prompt closes on "No subtitles, no watermark."** The subtitle half is added only
-  where nothing says the creator wants words on the picture (no word such as caption, text, sign
-  or logo in their prompt, and every string they quote is the spoken line).
+  exclusion is kept only where every thing it names follows one negation of the creator's
+  prompt, in that negation's own clause and outside quotation marks. So "a woman without makeup"
+  keeps "no makeup" and not the planner's "no camera shake"; a negation inside a spoken line
+  rules nothing out; "no more than three people" excludes nobody. Six at most, a repeat once,
+  a shouted list in lower case. Every other model's plan is as it was.
+- **How a Seedance 2 prompt closes.** A ban the creator wrote on subtitles, captions, on-screen
+  text or a watermark is always written, whatever the planner listed. The app's own "No
+  subtitles" is the guide's ban for a talking clip, so it is added only where someone speaks,
+  the creator's prompt has no word that may ask for words on the picture (caption, subs, text,
+  sign, poster, price, credits, hashtag and the like, read outside quotation marks), the prompt
+  is in Latin script, and every string they quote is the spoken line. "No watermark" closes the
+  prompt unless the prompt speaks of a watermark. What the planner wrote in a field does not
+  decide either half, except that a ban already written there is not written twice.
 - **Kling 3.0 Video**: the playbook opens on the subject and calls no order official; the
   multi-shot rule gives Kie's limits in place of "2 to 4 seconds"; dialogue is
   `Speaker (delivery): "line"`; the unsourced "Immediately" for turn-taking is gone. The compiled
-  prompt is held to 2,500 characters, and one shot of a multi-shot run to 500, by what each
-  sentence is worth: the action, the creator's line and their exclusions stay, and the planner's
-  dressing goes first. A shot sent on its own no longer ends "Cut to shot 3.".
+  prompt is held to 2,500 characters, and one shot of a multi-shot run to 500 (512 on Kling O3),
+  by what each sentence is worth: the creator's line, their exclusions, a sentence that names
+  one of their `@handles` and the first sentence of the action stay; the action's later
+  sentences go before the camera's, and the planner's dressing first. What a safeguard will
+  append (a handle no kept sentence names, a quoted string none holds) is given its room inside
+  that fit, and the safeguarded prompt is held to the cap once more for the model it was
+  compiled for (`applyPromptEnhancementSafeguardsWithMetadata` takes the model). A shot sent on
+  its own no longer ends "Cut to shot 3.".
 - **A Kling clip that makes sound is written its sound.** The shot compiler wrote no `audioCue`,
   so a clip with sound on got none of the planned ambience. It is written where the run has
   sound on, and for Kling 4.0, whose clips always have audio.
@@ -241,6 +259,12 @@ Not done here, each needing a paid run to settle: Seedance's `{line}` against qu
 its `<effect>` and `(music)` marks, "Shot N:" beats for a longer Seedance clip, and compiling the
 app's `@handle` legend to "Image 1" at the start. Kling O3's and Kling 4.0's own playbook rules
 are untouched.
+
+Known and left as on main: a whole Kling sequence compiled as one prompt (multi-shot with no shot
+index) writes neither the spoken line nor the sound, since the plan does not say which shot
+speaks, so the safeguard still appends the line as exact text; the gate on exclusions reads
+English negations only; and a line narrated after a list of verbs ("turns off the valve, looks up
+and says, …") can be written twice.
 
 ### HappyWan, Wan 3.0 and MiniMax H3: their own grammars, the same day
 
@@ -274,19 +298,36 @@ Sources, each read 2026-12-14 and given here in our own words:
 
 What changed:
 
-- **Two compiler profiles.** `shot-script` (HappyWan, Wan 3.0): what holds for the whole clip,
-  then one numbered shot per beat with its seconds, the sound, and the closing exclusions; a clip
-  of one beat is one paragraph with no label. `h3-fields` (MiniMax H3): the three fields. The
-  planner writes the sentences. The labels, the seconds or cut times, the field names and the
-  marks around a spoken line are written by the compiler, in each model's own dialect.
+- **Two compiler profiles.** `shot-script` (HappyWan, Wan 3.0): what holds for the whole clip
+  (the overview, the place, the look, the pace), then one numbered shot per beat with its
+  seconds, the sound, and the closing exclusions; a clip of one beat is one paragraph with no
+  label, opened by its overview. `h3-fields` (MiniMax H3): the three fields, the light and the
+  look in the first shot. The planner writes the sentences. The labels, the seconds or cut
+  times, the field names and the marks around a spoken line are written by the compiler, in
+  each model's own dialect.
+- **Seconds only where they are known.** A shot's seconds are written where the run or the plan
+  states the clip's length and every shot gets a second or more; otherwise the shots are
+  numbered and given none. A shot the planner left empty gets no label. H3's cut times need the
+  length, so an H3 clip of unstated length, or with more shots than seconds, is the timeline.
 - **Each shot has its own `dialogue`** in these plans, and the compiler writes the line after
   the shot's action: HappyWan's in corner brackets, Wan 3.0's in quotes with "Lip sync." after,
-  H3's in its dialogue mark with the language the planner names. A line the shot's text already
-  speaks, by the proof the other compilers use, is marked there and not written again; a form
-  that proof does not know leaves the line written twice at worst, never lost.
-- **Exclusions**: both Alibaba models keep the creator's own (`inlineExclusions`), close on "No
-  subtitles, no watermark." under the same narrow rule as Seedance, and Wan 3.0 adds "No
-  dialogue" where the run makes sound, nobody speaks and the creator's prompt has nobody talking.
+  H3's in its dialogue mark with its language (the planner's tag where it names one, else read
+  from the line's script, else English). A line the shot's text already speaks, by the proof
+  the other compilers use, is marked there and not written again, and the text is read before
+  its label is put in front, since behind "Shot 2 (4-8s):" none of the proof's shapes held. A
+  form that proof does not know leaves the line written twice at worst, never lost.
+- **What is a line.** Only a `dialogue` with a quoted line or the shape `Speaker: line`. A field
+  that says nobody speaks ("No dialogue.", "(no speech)", "Silent.") is dropped; any other
+  field with neither is written as the sentence it is; and words for the picture, which the
+  planner's own rule sends to `dialogue` when the creator quoted them ('The sign on the door
+  reads "OPEN TODAY"'), stay a sentence in straight quotes. None of the three counts as someone
+  speaking. A line written in its own language's marks (「…」, «…», „…“, single quotes, a
+  full-width colon, or the planner's own `<d>` mark) is read as the line and marked once.
+- **Exclusions**: both Alibaba models keep the creator's own (`inlineExclusions`) and close as
+  Seedance does (the creator's own bans, "No subtitles" for a talking clip under the narrow
+  rule, "No watermark"). Wan 3.0 adds "No dialogue" only where the creator ruled speech out
+  and the run makes sound: the app does not judge a clip silent by itself, since most prompts in
+  which people talk give no line and name no verb of speech.
 - **Budgets**: the word target follows the clip's length (`wordsBySeconds`; the figures are
   ours, the guides give none), and each prompt is held inside Kie's limit (HappyWan and Wan 3.0
   19,000 of 20,000 characters, H3 6,500 of 7,000).
@@ -299,7 +340,15 @@ Kept as it was, each for want of a paid run: how an attached file is named (`Ima
 guide says `@Image1`, which the start would refuse as an unknown mention, and Wan 3.0's says
 `Image 1`); and an H3 run from a frame or from reference files, which has more grammar in
 MiniMax's guide (an alignment line, subject definitions) that nothing has shown Kie's endpoints
-to read. Those H3 runs compile to the timeline they had.
+to read. Those H3 runs compile to the timeline they had, from a plan made ready for it
+(`h3PlanForTimeline`): the score joins the audio line, a line held only in a shot is written,
+and the `(S1)` voice ids are taken out.
+
+Known and left: H3 has no place for a creator's exclusions (MiniMax's guide gives none, and the
+timeline before it wrote none); a prompt cut at its character cap is cut from the end, which
+for these three is the sound and the exclusions (it takes a plan several times the word target);
+two speakers' lines repeated in the sound cue are written in both places, as before; and a
+quotation inside a spoken line is read as a second line.
 
 ## Per-model quick reference
 
