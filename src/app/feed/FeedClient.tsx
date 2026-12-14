@@ -43,13 +43,13 @@ import {
     type FeedRemoval,
     type ShowcaseFeedbackAction,
 } from '@/app/showcase/ShowcaseFeedInteraction';
+import { useMostVisibleVideoTile } from '@/app/showcase/use-most-visible-video-tile';
 import { feedNewestCategoryFor, newestCreatedAtOf, useNewPostsProbe, type NewPostsProbeLane } from '@/lib/feed-newest-probe';
 import { onHomeFeedRefresh } from '@/lib/home-feed-refresh';
 import { checkMediaAvailability } from '@/lib/media-availability-client';
 import { removeFromHomeShelf } from '@/lib/home-shelf-removals';
 import { buildShowcaseDetailPath, getCurrentInternalPath } from '@/lib/share';
 import { REMIX_UNLOCK_REQUIRED_CODE, requestShowcaseRemix, ShowcaseRemixRequestError } from '@/lib/showcase-remix-client';
-import { useMediaQuery } from '@/lib/use-media-query';
 import type { ShowcaseFeedItem, ShowcaseFeedPage, ShowcaseMediaItem } from '@/lib/showcase';
 import {
     buildShowcaseClientCacheKey,
@@ -332,15 +332,19 @@ export default function FeedClient({
     const undoneRemovalIdsRef = useRef(new Set<number>());
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [remixingId, setRemixingId] = useState<string | null>(null);
-    // Autoplay the in-view clip where there is no pointer to hover with: a
-    // phone's feed used to show posters until a clip was tapped open.
-    const touchAutoplay = useMediaQuery('(hover: none)');
     const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
     const [commentsOpenIds, setCommentsOpenIds] = useState<Set<string>>(() => new Set());
     // One lightbox for the whole feed, not one per card: a paginated feed
     // accumulates 50+ cards, and each would otherwise carry its own Escape
     // listener, scroll lock and focus trap.
     const [lightbox, setLightbox] = useState<FeedLightboxState>(null);
+    // The clip most in view plays by itself, muted, one at a time, on every
+    // device, as Reddit's feed does: a mouse no longer has to hover a card to
+    // start it, and a phone no longer shows posters until one is tapped open.
+    // None while the lightbox is open over the feed, as Explore plays none
+    // under its reel: a card under it would stream unseen.
+    const [mostVisibleVideoCardId, observeVideoTile] = useMostVisibleVideoTile(true);
+    const playingCardId = lightbox ? null : mostVisibleVideoCardId;
     // Hovering the same card repeatedly must not re-issue the prefetch. Keyed
     // by address: the post's way back names the lane it is opened from.
     const prefetchedHrefsRef = useRef<Set<string>>(new Set());
@@ -1326,7 +1330,8 @@ export default function FeedClient({
                                     viewerIsOwner={Boolean(user && card.item.creator.id === user.id)}
                                     signedIn={Boolean(user)}
                                     remixing={remixingId === card.id}
-                                    autoPlayMedia={touchAutoplay}
+                                    autoPlayMedia={card.id === playingCardId}
+                                    observeVideoTile={observeVideoTile}
                                     cardIndex={cardIndex}
                                     laidOutInFull={drawnBefore}
                                     onToggleExpanded={toggleExpanded}
