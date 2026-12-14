@@ -1134,9 +1134,10 @@ const NOT_A_VERB_IN_S = /^(?:towards|afterwards|upwards|downwards|forwards|backw
 const BEFORE_A_PLURAL = /^(?:the|a|an|her|his|their|its|my|our|your|two|three|four|five|six|some|both|these|those|several|many|few)$/i;
 /**
  * What a person is called before their name: "the young barista", "a smiling barista". Only
- * words for a person, since "the new model" and "the printed guide" are things.
+ * words for a person, since "the new model", "the old guide" and "the tall coach" may be
+ * things, and none that picks out a second person ("the other barista", "the older barista").
  */
-const DESCRIBES_A_PERSON = /^(?:smiling|grinning|laughing|beaming|cheerful|friendly|young|younger|old|older|elderly|tired|happy|excited|nervous|calm|confident|tall|short|female|male|same|other)$/i;
+const DESCRIBES_A_PERSON = /^(?:smiling|grinning|laughing|beaming|cheerful|friendly|young|elderly|tired|happy|excited|nervous|calm|confident|female|male)$/i;
 /** A gesture made while speaking: "with a smile", "with a warm grin". */
 const GESTURE = /^(?:smile|grin|nod|wink|laugh|wave|chuckle)$/i;
 /** What may close a clause that ", saying" follows: "leans in", "smiles warmly". With an object, the object may be what says it. */
@@ -1404,9 +1405,11 @@ function leadsIntoSpeech(text: string, start: number, end: number, spoken: Spoke
   if (/,$/.test(joiner) && !afterVerb.every((word) => CLOSES_A_BARE_CLAUSE.test(word))) {
     return false;
   }
-  // A second word in -s that no "the" or "her" makes a plural is a second verb: "notices the
-  // tablet lights up and says".
+  // A second word in -s that no "the" or "her" makes a plural is a second verb ("notices the
+  // tablet lights up and says"), and so is an "is" or "are" ("reveals the tablet is glowing and
+  // says"): the speaker's one clause holds neither.
   return !afterVerb.some((word, index) => SECOND_CLAUSE.test(bare(word))
+    || /^(?:is|are|was|were|isnt|arent|wasnt|werent)$/.test(bare(word))
     || (isVerb(word) && !BEFORE_A_PLURAL.test(afterVerb[index - 1] ?? rest[verbAt])));
 }
 

@@ -1087,6 +1087,9 @@ describe('the three shapes, at their edges', () => {
     'The barista checks the display wakes and says "Fresh today"',
     'The barista notices the tablet is glowing and says "Fresh today"',
     'The barista sees the robot wakes and says "Fresh today"',
+    'The barista reveals the tablet is glowing and says "Fresh today"',
+    'The barista proves the mug is alive and says "Fresh today"',
+    'The barista shows the robots are awake and says "Fresh today"',
     // ", saying" after a thing the speaker holds.
     'The barista holds up a napkin, saying "Fresh today"',
     'The barista unrolls a paper scroll, saying "Fresh today"',
@@ -1100,6 +1103,10 @@ describe('the three shapes, at their edges', () => {
     'A napkin for the young barista says "Fresh today"',
     'The mug barista slides forward and says "Fresh today"',
     'The big robot barista arm slides the cup forward and says "Fresh today"',
+    // "the other barista" is a second person.
+    'The other barista slides a cup over and says "Fresh today"',
+    'The older barista slides a cup over and says "Fresh today"',
+    'The same barista doll slides forward and says "Fresh today"',
   ])('%s: the spoken line is still written', (actionBeat) => {
     for (const model of ['veo-3.1', 'seedance-2-5']) {
       expect(compile(model, plan(actionBeat), { duration: 10, sound: true }), model).toMatch(/Barista says: "?Fresh today/);
@@ -1121,5 +1128,21 @@ describe('the three shapes, at their edges', () => {
 
     expect(count(seedance, 'Fresh today')).toBe(1);
     expect(seedance).toContain('"Fresh today"');
+  });
+});
+
+describe('a describing word before a speaker whose name is also a thing\'s', () => {
+  it.each([
+    ['Model says: "Fresh today"', 'The old model says "Fresh today" on its box'],
+    ['Guide says: "Fresh today"', 'The old guide says "Fresh today"'],
+    ['Coach says: "Fresh today"', 'The tall coach says "Fresh today" on its side'],
+  ])('with the dialogue %s, "%s" is the thing', (dialogue, actionBeat) => {
+    const veo = compile('veo-3.1', {
+      ...SPOKEN_PLAN,
+      dialogue,
+      shots: [{ ...SPOKEN_PLAN.shots[0], startState: '', endState: '', actionBeat }],
+    });
+
+    expect(veo).toContain(`${dialogue.split(' says:')[0]} says: Fresh today`);
   });
 });
