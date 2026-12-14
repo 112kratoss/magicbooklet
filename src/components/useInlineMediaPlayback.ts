@@ -2,15 +2,17 @@
 
 import { useCallback, type RefObject } from 'react';
 
-/** Every attached preview, with whether it is on screen right now. */
-const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean }>();
+/** Every attached preview, with whether it is on screen right now and whether it gives way (`ambient`). */
+const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; ambient: boolean }>();
 /**
- * Previews another's start paused while they were playing, the one paused last
- * at the end. Once nothing plays, the last of them still on screen and still
- * set to autoplay plays again: a Home shelf clip that started over the feed's
- * first clip hands the page back to it once the shelf has scrolled away. One
- * that has left the view meanwhile is dropped (returning never resumes), and
- * so is one its owner no longer autoplays, or one the viewer started by hand.
+ * Previews another's start paused while they were playing, and ambient ones
+ * that gave way as they started, the one paused last at the end. Once nothing
+ * plays, the last of them still on screen and still set to autoplay plays
+ * again: a Home shelf clip that waited behind the feed's clip plays once that
+ * one stops, and the feed's clip a shelf clip took over hands the page back to
+ * it once the shelf has scrolled away. One that has left the view meanwhile is
+ * dropped (returning never resumes), and so is one its owner no longer
+ * autoplays, or one the viewer started by hand.
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -25,6 +27,21 @@ let watchingFullscreen = false;
 /** Once full screen ends, a clip that waited behind it may play again. */
 function handBackAfterFullscreen() {
   if (!document.fullscreenElement && waiting.length) handBackSoon();
+}
+
+/**
+ * Whether an ambient preview starting now gives way: to a preview that is not
+ * ambient and plays on screen, or in picture-in-picture, where the viewer sent
+ * it. How much of it must be in view is that preview's own rule (the feed's
+ * carousel plays its clip from 45 %, and a clip the viewer started plays
+ * wherever it is), so the two never disagree.
+ */
+function givesWay(media: HTMLMediaElement) {
+  for (const [other, preview] of mountedPreviews) {
+    if (other === media || other.paused || preview.ambient) continue;
+    if (preview.onScreen() || document.pictureInPictureElement === other) return true;
+  }
+  return false;
 }
 
 function forget(media: HTMLMediaElement) {
@@ -50,6 +67,14 @@ function handBackSoon() {
     // Full screen hides the page: the clip waiting there keeps its place until
     // it ends (`fullscreenchange` hands back again).
     if (document.fullscreenElement) return;
+    // A preview that is not ambient gets the page back before an ambient one,
+    // as the shelf's clips wait behind the feed's; within each, the one paused
+    // last goes first.
+    const ambientOnes = waiting.filter((media) => mountedPreviews.get(media)?.ambient);
+    if (ambientOnes.length) {
+      const others = waiting.filter((media) => !mountedPreviews.get(media)?.ambient);
+      waiting.splice(0, waiting.length, ...ambientOnes, ...others);
+    }
     for (let media = waiting.pop(); media; media = waiting.pop()) {
       if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
       try {
@@ -67,8 +92,17 @@ function handBackSoon() {
  * resumes. One preview plays at a time: the one that starts pauses the
  * others, and once it stops the last autoplaying one it paused in view plays
  * again (`waiting`).
+ *
+ * An `ambient` preview (the Home shelf's clips, which start by themselves at
+ * every step of the row) gives way instead to a preview that is not ambient
+ * and plays on screen: it waits behind that one and plays once it stops. Without that, a window tall enough to show the shelf and the
+ * feed's clip together saw the feed's clip paused at each step of the shelf,
+ * and given back for a moment between two of its clips (owner, 2026-12-14).
  */
-export function useInlineMediaPlayback<T extends HTMLMediaElement>(elementRef?: RefObject<T | null>) {
+export function useInlineMediaPlayback<T extends HTMLMediaElement>(
+  elementRef?: RefObject<T | null>,
+  { ambient = false }: { ambient?: boolean } = {},
+) {
   const attach = useCallback((media: T | null) => {
     if (elementRef) elementRef.current = media;
     if (!media) return;
@@ -90,17 +124,27 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(elementRef?: 
         && rect.bottom > 0 && rect.right > 0
         && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
-    mountedPreviews.set(media, { onScreen: visible });
+    mountedPreviews.set(media, { onScreen: visible, ambient });
     const pauseIfAway = () => {
       // A viewer who explicitly enters picture-in-picture chose background viewing.
       if (!inPictureInPicture() && (document.hidden || !visible())) pause();
     };
     const claimPlayback = () => {
+      // A play event dispatched after its clip was paused: clips started in
+      // one go hear theirs only once all have started, and the first one's
+      // pauses the rest. Acting on it would pause the one that plays.
+      if (media.paused) return;
       if (!inPictureInPicture() && (document.hidden || !visible())) {
         pause();
         return;
       }
       forget(media);
+      if (ambient && givesWay(media)) {
+        // In the queue before its pause is heard, so that pause hands nothing back.
+        waiting.push(media);
+        media.pause();
+        return;
+      }
       for (const other of mountedPreviews.keys()) {
         if (other === media || other.paused) continue;
         forget(other);
@@ -138,6 +182,6 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(elementRef?: 
       // dropped in the same moment says so only after this listener has gone.
       if (waiting.length) handBackSoon();
     };
-  }, [elementRef]);
+  }, [ambient, elementRef]);
   return attach;
 }

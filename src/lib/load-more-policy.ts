@@ -1,7 +1,10 @@
 /**
  * When a list asks for its next page by itself, for the lists that load more as the reader nears
- * their end: Home's feed (`FeedClient`) and Marketplace's recipes (`MarketplaceBrowser`, and the
- * first-paint shell that hands it over, `MarketplaceBootstrap`).
+ * their end: Home's feed (`FeedClient`), Marketplace's recipes (`MarketplaceBrowser`, and the
+ * first-paint shell that hands it over, `MarketplaceBootstrap`), and the lists that share
+ * `useLoadMoreOnScroll` (`use-load-more-on-scroll.ts`: Studio's Creations, Post Library and
+ * Unlocked recipes, the profile's Posts and Saved, Templates, Search, Help & Support's Updates and
+ * a post's remixes, since 2026-12-14).
  */
 
 /** How near the list's end comes to the window, above or below it, before the next page is asked for. */

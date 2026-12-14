@@ -55,6 +55,7 @@ import {
   whenBrowserSessionCookie,
 } from '@/lib/browser-session';
 import { hasSupabaseAuthCookie } from '@/lib/supabase-auth-cookie';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import {
   SEARCH_CORRECTED_AGAIN_LABEL,
@@ -1449,6 +1450,23 @@ export default function SearchClient({
         : activeType === 'recipes'
           ? currentAnswer.result.recipes.nextCursor
           : null;
+  const showMore = () => {
+    // One page at a time: another request of the same search would give this one up.
+    if (loadingMore || !nextCursor) return;
+    void requestSearch({ append: true, cursor: nextCursor, blend: currentAnswer?.blendAsked === true });
+  };
+  // The next page comes by itself as the reader scrolls near the list's end (owner, 2026-12-14),
+  // never while Show more could not be pressed either; the button stays for a failed page and for
+  // keyboard users. Another search, tab, order or filter starts unscrolled.
+  const listEnd = useLoadMoreOnScroll({
+    list: `search:${activeType}:${activeSort}:${narrowing}:${normalizedQuery}`,
+    hasMore: nextCursor !== null,
+    loading: loadingMore,
+    failed: currentFailure !== null,
+    held: pending || retryBlocked || followUpDelay !== null,
+    onLoadMore: showMore,
+    cursor: nextCursor,
+  });
 
   // Before a search, and for half a word that found no creator: ideas to
   // start from (the starter), under any recent searches, or the invitation it
@@ -1813,16 +1831,19 @@ export default function SearchClient({
               ) : null}
 
               {nextCursor ? (
-                <div className="flex justify-center pt-2">
+                <div ref={listEnd} className="flex justify-center pt-2">
                   <button
                     type="button"
                     // Not while the search in front is asked again (a follow-up, for related posts
                     // or the blended order): a page would give that request up, and nothing else asks
                     // it, so the page would stay "Searching…" (review of #828, S3). Show more is the
                     // only other request of the same search, so a follow-up is never given up otherwise.
-                    disabled={loadingMore || retryBlocked || followUpDelay !== null}
-                    onClick={() => void requestSearch({ append: true, cursor: nextCursor, blend: currentAnswer?.blendAsked === true })}
-                    className="ui-focus-ring inline-flex min-h-12 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-6 text-sm font-semibold text-white transition hover:bg-white/[0.09] disabled:opacity-50"
+                    disabled={retryBlocked || followUpDelay !== null}
+                    // A page being read says so with aria-disabled, not disabled: one asked for by
+                    // itself never takes keyboard focus off the button.
+                    aria-disabled={loadingMore || undefined}
+                    onClick={showMore}
+                    className="ui-focus-ring inline-flex min-h-12 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-6 text-sm font-semibold text-white transition hover:bg-white/[0.09] disabled:opacity-50 aria-disabled:opacity-50"
                   >
                     {loadingMore ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
                     {loadingMore ? SEARCH_LOADING_MORE_LABEL : SEARCH_SHOW_MORE_LABEL}

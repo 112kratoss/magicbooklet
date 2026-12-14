@@ -7,7 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Pill, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import SkeletonLoader from '@/components/SkeletonLoader';
+import { keepListPages, listReturnViewerHint, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { markSupportUpdatesSeen, noteSupportUpdatesLatest } from '@/lib/support-updates-unread';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import {
   SUPPORT_HUB_WORDS,
@@ -35,6 +38,11 @@ type UpdatesState =
   };
 
 const SIGN_IN_HREF = supportHubSignInHref('updates');
+
+type ReadyUpdates = Extract<UpdatesState, { status: 'ready' }>;
+
+const UPDATES_LIST_KEY = 'support:updates';
+const updateIdOf = (update: SupportUpdate) => update.id;
 
 /** The post an update is: its page holds the comments. */
 function updatePath(update: Pick<SupportUpdate, 'id'>) {
@@ -145,7 +153,9 @@ export default function SupportUpdatesPanel({
   }, [accessToken]);
   const getAccessToken = useCallback(() => tokenRef.current, []);
 
-  const [state, setState] = useState<UpdatesState>({ status: 'loading' });
+  // Back or Forward to Updates draws every update it had loaded (owner, 2026-12-14: Back came to the
+  // first page, the place cut short; `list-return.ts`). The first page is read again behind it.
+  const [state, setState] = useState<UpdatesState>(() => readReturnPages<ReadyUpdates>(UPDATES_LIST_KEY) ?? { status: 'loading' });
   // Each Try again reads the first page anew.
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<'idle' | 'loading' | 'failed'>('idle');
@@ -154,17 +164,27 @@ export default function SupportUpdatesPanel({
     const controller = new AbortController();
     fetchSupportUpdatesPage({ accessToken: tokenRef.current, signal: controller.signal })
       .then((page) => {
-        setState({
-          status: 'ready',
-          updates: page.updates,
-          nextCursor: page.nextCursor,
-          latestAt: page.latestAt,
-          readAt: Date.now(),
+        const readAt = Date.now();
+        setState((current) => {
+          // The pages drawn after the first (Back drew them) stay after it, and Show more goes on after them.
+          const updates = current.status === 'ready'
+            ? withLaterPages(current.updates, page.updates, updateIdOf, page.nextCursor !== null)
+            : page.updates;
+          return {
+            status: 'ready',
+            updates,
+            nextCursor: current.status === 'ready' && updates.length > page.updates.length ? current.nextCursor : page.nextCursor,
+            latestAt: page.latestAt,
+            readAt,
+          };
         });
         noteSupportUpdatesLatest(page.latestAt);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ status: 'failed' });
+        if (controller.signal.aborted) return;
+        // Updates Back drew stay when the first page read again behind them fails, as Unlocked
+        // recipes' do (review of #1075: the error card took their place); with none drawn, it says so.
+        setState((current) => (current.status === 'ready' ? current : { status: 'failed' }));
       });
     return () => controller.abort();
   }, [attempt]);
@@ -190,6 +210,14 @@ export default function SupportUpdatesPanel({
   }, []);
   const { react, pending } = useSupportHubReaction({ kind: 'update', getAccessToken, patch });
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
+  // Kept for Back or Forward to Updates, for the account that read them (their reactions are theirs).
+  useEffect(() => {
+    if (state.status === 'ready') keepListPages<ReadyUpdates>(UPDATES_LIST_KEY, listReturnViewerHint(), state);
+  }, [keptListForgets, state]);
+  usePlaceOnReturn(state.status === 'ready');
+
   const retry = () => {
     setState({ status: 'loading' });
     setMore('idle');
@@ -209,6 +237,17 @@ export default function SupportUpdatesPanel({
       setMore('failed');
     }
   };
+  // The next updates come by themselves as the reader scrolls near the list's end (owner,
+  // 2026-12-14), while the tab is open; the button stays for a failed page and for keyboard users.
+  const listEnd = useLoadMoreOnScroll({
+    list: 'support-updates',
+    hasMore: state.status === 'ready' && Boolean(state.nextCursor),
+    loading: more === 'loading',
+    failed: more === 'failed',
+    held: !active,
+    onLoadMore: () => void showMore(),
+    cursor: state.status === 'ready' ? state.nextCursor : null,
+  });
 
   if (state.status === 'loading') return <UpdatesSkeleton />;
 
@@ -253,11 +292,13 @@ export default function SupportUpdatesPanel({
       </ul>
 
       {state.nextCursor ? (
-        <div className="mt-6 flex flex-col items-center gap-3">
+        <div ref={listEnd} className="mt-6 flex flex-col items-center gap-3">
+          {/* aria-disabled while a page is read, not disabled: a page asked for by itself never
+              takes keyboard focus off the button. */}
           <button
             type="button"
             onClick={() => void showMore()}
-            disabled={more === 'loading'}
+            aria-disabled={more === 'loading' || undefined}
             aria-busy={more === 'loading' || undefined}
             className={clsx('ui-button ui-button-secondary ui-focus-ring', more === 'loading' && 'cursor-wait opacity-60')}
           >

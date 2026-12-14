@@ -17,12 +17,16 @@ import StudioOverflowMenu, { type StudioOverflowMenuItem } from '@/components/St
 import {
     forgetStudioReturnedPost,
     getCreationsWorkspaceCacheKey,
+    isStudioPath,
     parseCreationMediaFilter,
     parseStudioPostFilter,
     parseStudioWorkspaceView,
     readStudioReturnedPost,
     type StudioWorkspaceView,
 } from '@/lib/creations-workspace-cache';
+import { spendReturn, withLaterPages } from '@/lib/list-return';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import SkeletonLoader from '@/components/SkeletonLoader';
 import {
     usePostLifecycle,
@@ -214,6 +218,22 @@ interface CreationsWorkspaceCache {
     generationsComplete: boolean;
     /** Whether `posts` held every post, the list's last page loaded, as `generationsComplete`. */
     postsComplete: boolean;
+    /**
+     * Where each list's Load more goes on from, and how many of its pages it holds: Studio drawn
+     * again (Back from a post's View live) keeps every page it had, and its refresh, which reads
+     * the first page only, keeps the later ones (owner, 2026-12-14: Back drew the first page alone,
+     * with Load more under it). A snapshot written before these says one page and no cursor, and
+     * its refresh replaces the list, as before.
+     */
+    generationsNextCursor: string | null;
+    generationsPagesLoaded: number;
+    postsNextOffset: number | null;
+    postsPagesLoaded: number;
+}
+
+/** A count of pages a snapshot holds, read back: one when it names none. */
+function readPagesLoaded(value: unknown): number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 1 ? value : 1;
 }
 
 interface GenerationsApiResponse {
@@ -314,6 +334,16 @@ function readCreationsWorkspaceCache(userId: string | null): CreationsWorkspaceC
             // A snapshot written before the flag, or by a list with pages still to load, says no.
             generationsComplete: parsed.generationsComplete === true,
             postsComplete: parsed.postsComplete === true,
+            generationsNextCursor: typeof parsed.generationsNextCursor === 'string' && parsed.generationsNextCursor
+                ? parsed.generationsNextCursor
+                : null,
+            generationsPagesLoaded: readPagesLoaded(parsed.generationsPagesLoaded),
+            postsNextOffset: typeof parsed.postsNextOffset === 'number'
+                && Number.isInteger(parsed.postsNextOffset)
+                && parsed.postsNextOffset >= 0
+                ? parsed.postsNextOffset
+                : null,
+            postsPagesLoaded: readPagesLoaded(parsed.postsPagesLoaded),
         };
     } catch {
         return null;
@@ -773,7 +803,15 @@ export default function CreationsPage() {
     const [profile, setProfile] = useState<ProfileApiResponse | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [generationsNextCursor, setGenerationsNextCursor] = useState<string | null>(null);
+    // Kept in a ref too, as the flags below, for the snapshot's writers: a change and the snapshot
+    // written after it in the same handler agree.
+    const [generationsNextCursor, setGenerationsNextCursorState] = useState<string | null>(null);
+    const generationsNextCursorRef = useRef<string | null>(null);
+    const setGenerationsNextCursor = useCallback((next: string | null | ((current: string | null) => string | null)) => {
+        const cursor = typeof next === 'function' ? next(generationsNextCursorRef.current) : next;
+        generationsNextCursorRef.current = cursor;
+        setGenerationsNextCursorState(cursor);
+    }, []);
     // Whether the list has answered at all, from the server or from the snapshot of an earlier
     // visit: until then Studio knows no count, and says none.
     const [generationsAnswered, setGenerationsAnswered] = useState(false);
@@ -796,7 +834,15 @@ export default function CreationsPage() {
     const [deletesInFlight, setDeletesInFlight] = useState(0);
     const deletesInFlightRef = useRef(0);
     const [generationsLoadMoreError, setGenerationsLoadMoreError] = useState<string | null>(null);
-    const [postsNextOffset, setPostsNextOffset] = useState<number | null>(null);
+    const [postsNextOffset, setPostsNextOffsetState] = useState<number | null>(null);
+    const postsNextOffsetRef = useRef<number | null>(null);
+    const setPostsNextOffset = useCallback((next: number | null | ((current: number | null) => number | null)) => {
+        const offset = typeof next === 'function' ? next(postsNextOffsetRef.current) : next;
+        postsNextOffsetRef.current = offset;
+        setPostsNextOffsetState(offset);
+    }, []);
+    // Pages of the posts list loaded since its last full first-page load, as the creations' below.
+    const loadedPostPagesRef = useRef(0);
     // The Post Library's list, as the creations' above: whether it has answered at all, and
     // whether the loaded posts are every post (its last page loaded). Kept in a ref too, for the
     // snapshot's writers.
@@ -854,6 +900,20 @@ export default function CreationsPage() {
     useEffect(() => {
         profileRef.current = profile;
     }, [profile]);
+    // The snapshot of what this page holds, with each list's flags and place as they stand now.
+    const writeWorkspaceSnapshot = useCallback((
+        lists: Pick<CreationsWorkspaceCache, 'generations' | 'posts' | 'profile'>,
+    ) => {
+        writeCreationsWorkspaceCache(userId, {
+            ...lists,
+            generationsComplete: generationsCompleteRef.current,
+            postsComplete: postsCompleteRef.current,
+            generationsNextCursor: generationsNextCursorRef.current,
+            generationsPagesLoaded: loadedGenerationPagesRef.current,
+            postsNextOffset: postsNextOffsetRef.current,
+            postsPagesLoaded: loadedPostPagesRef.current,
+        });
+    }, [userId]);
     const creationsReturnPath = searchParams.toString()
         ? `${pathname}?${searchParams.toString()}`
         : pathname;
@@ -951,14 +1011,12 @@ export default function CreationsPage() {
         generationsRef.current = nextGenerations;
         setPosts(nextPosts);
         setGenerations(nextGenerations);
-        writeCreationsWorkspaceCache(userId, {
+        writeWorkspaceSnapshot({
             generations: nextGenerations,
             posts: nextPosts,
             profile: profileRef.current,
-            generationsComplete: generationsCompleteRef.current,
-            postsComplete: postsCompleteRef.current,
         });
-    }, [moveHeldPostTotals, userId]);
+    }, [moveHeldPostTotals, writeWorkspaceSnapshot]);
 
     const removePost = useCallback((postId: string, removal?: PostLifecycleRemoval) => {
         // Deleted: out of its total. A post with buyers is kept on the server, archived, and comes
@@ -991,14 +1049,12 @@ export default function CreationsPage() {
         generationsRef.current = nextGenerations;
         setPosts(nextPosts);
         setGenerations(nextGenerations);
-        writeCreationsWorkspaceCache(userId, {
+        writeWorkspaceSnapshot({
             generations: nextGenerations,
             posts: nextPosts,
             profile: profileRef.current,
-            generationsComplete: generationsCompleteRef.current,
-            postsComplete: postsCompleteRef.current,
         });
-    }, [moveHeldPostTotals, userId]);
+    }, [moveHeldPostTotals, setPostsNextOffset, writeWorkspaceSnapshot]);
 
     // The server's library total this page holds, moved by a change made here to a finished
     // creation, so the loaded list and it still agree, and the refresh after only confirms them:
@@ -1022,14 +1078,12 @@ export default function CreationsPage() {
         const nextGenerations = generationsRef.current.filter((generation) => generation.id !== generationId);
         generationsRef.current = nextGenerations;
         setGenerations(nextGenerations);
-        writeCreationsWorkspaceCache(userId, {
+        writeWorkspaceSnapshot({
             generations: nextGenerations,
             posts: postsRef.current,
             profile: profileRef.current,
-            generationsComplete: generationsCompleteRef.current,
-            postsComplete: postsCompleteRef.current,
         });
-    }, [moveHeldCreationsTotal, userId]);
+    }, [moveHeldCreationsTotal, writeWorkspaceSnapshot]);
 
     // Archived or restored on the server, so here too: the refresh that follows rereads only the
     // first page, and keeps a later page's rows as they were (mergeGenerationRefresh), so a row
@@ -1044,14 +1098,12 @@ export default function CreationsPage() {
         ));
         generationsRef.current = nextGenerations;
         setGenerations(nextGenerations);
-        writeCreationsWorkspaceCache(userId, {
+        writeWorkspaceSnapshot({
             generations: nextGenerations,
             posts: postsRef.current,
             profile: profileRef.current,
-            generationsComplete: generationsCompleteRef.current,
-            postsComplete: postsCompleteRef.current,
         });
-    }, [moveHeldCreationsTotal, userId]);
+    }, [moveHeldCreationsTotal, writeWorkspaceSnapshot]);
 
     // A name and handle given on the way to making a post public: the
     // profile this page holds shows them from then on.
@@ -1059,12 +1111,24 @@ export default function CreationsPage() {
         setProfile((current) => (current ? { ...current, ...saved } : saved));
     }, []);
 
+    // Every post change the server takes forgets Studio's copy of its library
+    // (`post-lifecycle-client.ts`: one made on another page leaves the copy stale). One made here is
+    // already in these lists, so the copy is written again (review of #1075).
+    const keepWorkspaceSnapshot = useCallback(() => {
+        writeWorkspaceSnapshot({
+            generations: generationsRef.current,
+            posts: postsRef.current,
+            profile: profileRef.current,
+        });
+    }, [writeWorkspaceSnapshot]);
+
     const postLifecycle = usePostLifecycle({
         accessToken,
         signedInUser: session?.user ?? null,
         onAuthRequired: redirectToSignIn,
         onPatch: patchPost,
         onRemoved: removePost,
+        onSettled: keepWorkspaceSnapshot,
         onPublicIdentitySaved: applySavedPublicIdentity,
     });
 
@@ -1116,14 +1180,21 @@ export default function CreationsPage() {
         // Hydrate the last user-scoped workspace snapshot before the network refresh completes.
         setGenerations(cachedWorkspace.generations);
         postsListGenerationRef.current += 1;
+        // In the ref at once: the refresh merges its first page into this list.
+        postsRef.current = cachedWorkspace.posts;
         setPosts(cachedWorkspace.posts);
         setProfile(cachedWorkspace.profile);
         setGenerationsComplete(cachedWorkspace.generationsComplete);
         setGenerationsAnswered(true);
         setPostsComplete(cachedWorkspace.postsComplete);
         setPostsAnswered(true);
+        // Every page the snapshot holds, and Load more going on after them.
+        loadedGenerationPagesRef.current = cachedWorkspace.generationsPagesLoaded;
+        setGenerationsNextCursor(cachedWorkspace.generationsNextCursor);
+        loadedPostPagesRef.current = cachedWorkspace.postsPagesLoaded;
+        setPostsNextOffset(cachedWorkspace.postsNextOffset);
         setIsLoading(false);
-    }, [setGenerationsComplete, setPostsComplete, userId]);
+    }, [setGenerationsComplete, setGenerationsNextCursor, setPostsComplete, setPostsNextOffset, userId]);
 
     const fetchCreations = useCallback(async () => {
         if (!accessToken || !userId) {
@@ -1186,14 +1257,31 @@ export default function CreationsPage() {
                 const freshPostsOffset = postsData.pageInfo?.hasMore
                     ? postsData.pageInfo.nextOffset ?? null
                     : null;
-                nextPosts = loadedPosts;
+                // With later pages loaded, they stay, and Load more goes on after them, as the
+                // creations' above: replacing the list drew the first page alone, with Load more under
+                // it, after Back from View live and after every refresh (owner, 2026-12-14). A page
+                // on its way still lands after them, at the place it was asked from.
+                const keepsLaterPages = loadedPostPagesRef.current > 1 && freshPostsOffset !== null;
+                // The fresh page in place of the posts it reaches, and the posts loaded after it as they
+                // were (`withLaterPages`); a post gone from inside its reach stays gone.
+                nextPosts = keepsLaterPages
+                    ? withLaterPages(postsRef.current, loadedPosts, (post) => post.id, true)
+                    : loadedPosts;
+                // A fresh page that holds none of the posts kept (the library moved past joining), or
+                // reaches every one, is the whole list now: Load more goes on from it, not from the
+                // pages it replaced (review of #1075: that skipped every post between).
+                const keptLaterPosts = nextPosts.length > loadedPosts.length;
                 // In the ref at once, as the profile below: a post's change that lands before the
                 // next render moves the totals from this list, not from the one it replaced.
-                postsRef.current = loadedPosts;
-                postsListGenerationRef.current += 1;
-                setPosts(loadedPosts);
-                setPostsNextOffset(freshPostsOffset);
-                setPostsComplete(freshPostsOffset === null);
+                postsRef.current = nextPosts;
+                setPosts(nextPosts);
+                if (!keptLaterPosts) {
+                    // Replaced whole: a page on its way followed the pages that are gone.
+                    postsListGenerationRef.current += 1;
+                    loadedPostPagesRef.current = 1;
+                    setPostsNextOffset(freshPostsOffset);
+                    setPostsComplete(freshPostsOffset === null);
+                }
                 setPostsAnswered(true);
                 setPostsLoadMoreError(null);
             }
@@ -1206,12 +1294,10 @@ export default function CreationsPage() {
             setProfile(nextProfile);
 
             if (nextGenerations && nextPosts) {
-                writeCreationsWorkspaceCache(userId, {
+                writeWorkspaceSnapshot({
                     generations: nextGenerations,
                     posts: nextPosts,
                     profile: nextProfile,
-                    generationsComplete: generationsCompleteRef.current,
-                    postsComplete: postsCompleteRef.current,
                 });
             }
         } catch (err) {
@@ -1221,7 +1307,7 @@ export default function CreationsPage() {
         } finally {
             setIsLoading(false);
         }
-    }, [accessToken, redirectToSignIn, setGenerationsComplete, setPostsComplete, userId]);
+    }, [accessToken, redirectToSignIn, setGenerationsComplete, setGenerationsNextCursor, setPostsComplete, setPostsNextOffset, userId, writeWorkspaceSnapshot]);
 
     const loadMoreGenerations = useCallback(async () => {
         if (!accessToken || !userId) {
@@ -1257,12 +1343,10 @@ export default function CreationsPage() {
                 setGenerations(nextGenerations);
                 setGenerationsNextCursor(nextCursor);
                 setGenerationsComplete(nextCursor === null);
-                writeCreationsWorkspaceCache(userId, {
+                writeWorkspaceSnapshot({
                     generations: nextGenerations,
                     posts: postsRef.current,
                     profile: profileRef.current,
-                    generationsComplete: generationsCompleteRef.current,
-                    postsComplete: postsCompleteRef.current,
                 });
             } catch (error) {
                 console.error('Failed to load more creations:', error);
@@ -1277,7 +1361,7 @@ export default function CreationsPage() {
         } finally {
             if (loadMoreInFlightRef.current === load) loadMoreInFlightRef.current = null;
         }
-    }, [accessToken, generationsNextCursor, isLoadingMoreGenerations, redirectToSignIn, setGenerationsComplete, userId]);
+    }, [accessToken, generationsNextCursor, isLoadingMoreGenerations, redirectToSignIn, setGenerationsComplete, setGenerationsNextCursor, userId, writeWorkspaceSnapshot]);
 
     const refreshProcessingGenerationStatuses = useCallback(async () => {
         if (!accessToken || generationStatusRefreshInFlightRef.current) return;
@@ -1364,15 +1448,14 @@ export default function CreationsPage() {
                 );
                 const nextOffset = data.pageInfo?.hasMore ? data.pageInfo.nextOffset ?? null : null;
                 postsRef.current = nextPosts;
+                loadedPostPagesRef.current += 1;
                 setPosts(nextPosts);
                 setPostsNextOffset(nextOffset);
                 setPostsComplete(nextOffset === null);
-                writeCreationsWorkspaceCache(userId, {
+                writeWorkspaceSnapshot({
                     generations: generationsRef.current,
                     posts: nextPosts,
                     profile: profileRef.current,
-                    generationsComplete: generationsCompleteRef.current,
-                    postsComplete: postsCompleteRef.current,
                 });
             } catch (error) {
                 console.error('Failed to load more posts:', error);
@@ -1389,7 +1472,30 @@ export default function CreationsPage() {
         } finally {
             if (postsLoadMoreInFlightRef.current === load) postsLoadMoreInFlightRef.current = null;
         }
-    }, [accessToken, isLoadingMorePosts, postsNextOffset, redirectToSignIn, setPostsComplete, userId]);
+    }, [accessToken, isLoadingMorePosts, postsNextOffset, redirectToSignIn, setPostsComplete, setPostsNextOffset, userId, writeWorkspaceSnapshot]);
+
+    // Each list asks for its next page by itself as the reader scrolls near its end, as Home does
+    // (owner, 2026-12-14); its button stays for a failed page and for keyboard users. Not while a
+    // delete moves the place the next page starts from, and never by itself for a reader whose
+    // session has gone, which Load more answers with the sign-in page.
+    const generationsListEnd = useLoadMoreOnScroll({
+        list: 'studio-creations',
+        hasMore: generationsNextCursor !== null,
+        loading: isLoadingMoreGenerations,
+        failed: generationsLoadMoreError !== null,
+        held: deletesInFlight > 0 || !accessToken || !userId,
+        onLoadMore: () => void loadMoreGenerations(),
+        cursor: generationsNextCursor,
+    });
+    const postsListEnd = useLoadMoreOnScroll({
+        list: 'studio-posts',
+        hasMore: postsNextOffset !== null,
+        loading: isLoadingMorePosts,
+        failed: postsLoadMoreError !== null,
+        held: postDeletesInFlight > 0 || !accessToken || !userId,
+        onLoadMore: () => void loadMorePosts(),
+        cursor: postsNextOffset,
+    });
 
     // The posts and the profile as they stand when it writes, beside the flags: the details of a
     // creation an alert opens are loaded by the render the page mounts with, before its posts and
@@ -1397,14 +1503,12 @@ export default function CreationsPage() {
     const cacheGenerations = useCallback((nextGenerations: Generation[]) => {
         generationsRef.current = nextGenerations;
         setGenerations(nextGenerations);
-        writeCreationsWorkspaceCache(userId, {
+        writeWorkspaceSnapshot({
             generations: nextGenerations,
             posts: postsRef.current,
             profile: profileRef.current,
-            generationsComplete: generationsCompleteRef.current,
-            postsComplete: postsCompleteRef.current,
         });
-    }, [userId]);
+    }, [writeWorkspaceSnapshot]);
 
     const loadGenerationById = useCallback(async (
         generationId: string,
@@ -1633,6 +1737,10 @@ export default function CreationsPage() {
         // Back to the entry under it.
         previewHistoryModeRef.current = readCurrentReelHistoryMode('generation');
         const handlePopState = (event: PopStateEvent) => {
+            // Studio's own entries traversed while it stays (a preview's Back): no return for a later
+            // mount to put back. A Back that leaves Studio is the return of the page it lands on, which
+            // Next may draw only once it has read it (review of #1075: spent here, it lost its pages).
+            if (isStudioPath(window.location.pathname)) spendReturn();
             const params = new URLSearchParams(window.location.search);
             previewHistoryModeRef.current = readReelHistoryMode('generation', params, event.state);
             const generationId = params.get('generation');
@@ -1660,6 +1768,12 @@ export default function CreationsPage() {
             window.removeEventListener('popstate', handlePopState);
         };
     }, []);
+
+    // Studio's place, put back once the workspace is drawn (from the snapshot, or the first answer
+    // without one) when Back or Forward brings Studio back (owner, 2026-12-14: Back from View live
+    // came back at the end of the list; `usePlaceOnReturn` says why the browser's restore fell short).
+    // Unlocked recipes draws its own list, kept the same way (`UnlockLibrary`).
+    usePlaceOnReturn(!isLoading);
 
     // Publish opens the full composer for a creation with no post yet, as the
     // app's does. Edits and recipe changes on an existing post link to the
@@ -1884,13 +1998,14 @@ export default function CreationsPage() {
                 return;
             }
 
+            // The list's cursor counts rows, and this one sat before it: with it gone, the next page
+            // starts a row earlier, or Load more would skip the row that moved up into its place.
+            // Before the drop, whose snapshot keeps the cursor too.
+            setGenerationsNextCursor(stepGenerationsCursorBack);
             // Gone on the server, so gone here: from the grid, from the snapshot a
             // reload draws first, and from an open preview, whatever the refresh
             // below brings back.
             dropGeneration(generationId);
-            // The list's cursor counts rows, and this one sat before it: with it gone, the next page
-            // starts a row earlier, or Load more would skip the row that moved up into its place.
-            setGenerationsNextCursor(stepGenerationsCursorBack);
         } finally {
             deletesInFlightRef.current -= 1;
             setDeletesInFlight((count) => count - 1);
@@ -3229,15 +3344,18 @@ export default function CreationsPage() {
                 )}
 
                 {activeView === 'creations' && !isLoading && generationsNextCursor ? (
-                    <div className="mb-10 flex flex-col items-center gap-3">
+                    <div ref={generationsListEnd} className="mb-10 flex flex-col items-center gap-3">
                         {generationsLoadMoreError ? (
                             <p className="text-sm text-rose-300">{generationsLoadMoreError}</p>
                         ) : null}
+                        {/* A page being read says so with aria-disabled, not disabled: one asked
+                            for by itself never takes keyboard focus off the button. */}
                         <button
                             type="button"
                             onClick={() => void loadMoreGenerations()}
-                            disabled={isLoadingMoreGenerations || deletesInFlight > 0}
-                            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+                            disabled={deletesInFlight > 0}
+                            aria-disabled={isLoadingMoreGenerations || undefined}
+                            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                         >
                             {isLoadingMoreGenerations ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -3489,15 +3607,16 @@ export default function CreationsPage() {
                             })}
                         </div>
                         {postsNextOffset !== null ? (
-                            <div className="mt-6 flex flex-col items-center gap-3">
+                            <div ref={postsListEnd} className="mt-6 flex flex-col items-center gap-3">
                                 {postsLoadMoreError ? (
                                     <p className="text-sm text-rose-300">{postsLoadMoreError}</p>
                                 ) : null}
                                 <button
                                     type="button"
                                     onClick={() => void loadMorePosts()}
-                                    disabled={isLoadingMorePosts || postDeletesInFlight > 0}
-                                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+                                    disabled={postDeletesInFlight > 0}
+                                    aria-disabled={isLoadingMorePosts || undefined}
+                                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                                 >
                                     {isLoadingMorePosts ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />

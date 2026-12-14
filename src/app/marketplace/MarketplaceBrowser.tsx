@@ -53,7 +53,7 @@ import {
 import { MarketplaceListingFailed, MarketplaceListingSkeleton } from './MarketplaceListingStates';
 import { countMarketplaceFiltersSet, isPlainLinkClick, marketplaceFiltersKey } from './marketplace-address';
 import type { MarketplaceListingStatus } from './useMarketplaceListing';
-import { useReaderScrolled } from './useReaderScrolled';
+import { useReaderScrolled } from '@/lib/use-reader-scrolled';
 
 interface MarketplacePageInfo {
   hasMore: boolean;

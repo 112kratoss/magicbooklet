@@ -242,6 +242,44 @@ describe('the web Alerts page', () => {
     expect(screen.getByText('60 unread alerts')).toBeInTheDocument();
   }, 20_000);
 
+  // Owner, 2026-12-14: older alerts come by themselves as the reader nears the end, as the big apps'
+  // notification lists do; the button stays for a failed page and for keyboard users.
+  it('reads older alerts by itself once the reader scrolls toward the end, and not before', async () => {
+    // The list's end within reach the moment it is watched, as a browser reports a new target.
+    class EndInReach {
+      private open = true;
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        queueMicrotask(() => {
+          if (this.open) {
+            this.callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+          }
+        });
+      }
+      unobserve() {}
+      disconnect() { this.open = false; }
+      takeRecords() { return []; }
+    }
+    vi.stubGlobal('IntersectionObserver', EndInReach);
+    const newest = rows(1, 50);
+    const older = rows(51, 3);
+    const fetchMock = answerFetch((url) => (
+      url.searchParams.has('before') ? inbox(older, 60) : inbox(newest, 61)
+    ));
+    render(<NotificationsPage />);
+    await screen.findByRole('button', { name: 'Load older alerts' });
+    // Back puts the reader near the end without a scroll of theirs: nothing is read for that.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.wheel(window);
+    await waitFor(() => expect(titles()).toHaveLength(53));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new URL(fetchMock.mock.calls[1][0], 'https://magicbooklet.test').searchParams.get('before'))
+      .toBe(newest[49].updatedAt);
+    expect(screen.queryByRole('button', { name: 'Load older alerts' })).toBeNull();
+  }, 20_000);
+
   // auth-js reports a sign-in on every return to the tab, and a hidden
   // <Activity> runs every effect again; each reads the newest page.
   it('keeps the older alerts when every effect runs again and the newest page reaches them', async () => {

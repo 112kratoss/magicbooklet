@@ -58,9 +58,12 @@ import {
  * lineup it belongs to, so a clip coming round again plays as soon as it is
  * first in view, and goes on playing as the row carries it along. One clip
  * plays on the page at a time: as between the feed's own cards, the one that
- * starts last pauses the rest (`useInlineMediaPlayback`). A step hands the clip
- * on the same way a drag does — the observer below picks the new first card in
- * view once the step settles.
+ * starts last pauses the rest (`useInlineMediaPlayback`), except that the
+ * shelf's clips are ambient: one gives way to a feed clip playing on screen
+ * and waits for it to stop, so a window showing both does not see the feed's
+ * clip cut at every step of the row (owner, 2026-12-14). A step
+ * hands the clip on the same way a drag does — the observer below picks the
+ * new first card in view once the step settles.
  */
 
 const ACTION_LOOK: Record<HomeShelfAction['id'], { icon: LucideIcon; accent: UiAccent }> = {
@@ -716,6 +719,7 @@ function CreationCard({
           key={creation.clipUrl}
           src={creation.clipUrl}
           autoPlay
+          ambient
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : null}

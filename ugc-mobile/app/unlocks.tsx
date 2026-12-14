@@ -24,6 +24,7 @@ import {
 } from '@/lib/unlock-library-view-model';
 import { useMatureReveal } from '@/lib/use-mature-reveal';
 import { useMediaSource } from '@/lib/use-media-source';
+import { useScrollEndPaging } from '@/lib/use-scroll-end-paging';
 
 /**
  * The buyer's library. The side menu's row names it "Unlocked recipes", as
@@ -39,6 +40,7 @@ export default function UnlocksScreen() {
     fetchNextPage,
     hasNextPage,
     isFetchNextPageError,
+    isFetching,
     isFetchingNextPage,
     isLoading,
     refetch,
@@ -48,6 +50,14 @@ export default function UnlocksScreen() {
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.listViewerUnlocks({ limit: 24, offset: pageParam }),
     getNextPageParam: (lastPage) => lastPage.pageInfo?.nextOffset ?? undefined,
+  });
+  // The next page comes by itself as the reader scrolls near the end (owner,
+  // 2026-12-14), and Load more stays. Not while the list is read again, which a
+  // page would cancel, and a page that failed waits for its Retry.
+  const paging = useScrollEndPaging({
+    list: 'viewer-unlocks',
+    canAsk: Boolean(hasNextPage) && !isFetching && !isFetchNextPageError,
+    onEndReached: () => void fetchNextPage(),
   });
 
   if (!user) {
@@ -76,7 +86,7 @@ export default function UnlocksScreen() {
   const nextPageFailed = isFetchNextPageError && !isFetchingNextPage;
 
   return (
-    <Screen>
+    <Screen scrollHandlers={paging.scrollHandlers}>
       <Stack.Screen options={{ title: 'Unlocked' }} />
       <SectionTitle
         title="Everything you have unlocked."
@@ -121,7 +131,7 @@ export default function UnlocksScreen() {
       {items.map((item) => <UnlockRow key={item.unlockId} item={item} />)}
 
       {hasNextPage ? (
-        <View style={{ gap: appTheme.spacing.gap }}>
+        <View onLayout={paging.onEndLayout} style={{ gap: appTheme.spacing.gap }}>
           {nextPageFailed ? (
             <StatusBlock
               tone="danger"
@@ -129,8 +139,10 @@ export default function UnlocksScreen() {
               body={error instanceof Error ? error.message : 'Check your connection, then retry.'}
             />
           ) : null}
+          {/* Held while a page is read: a press then would cancel it and ask again. */}
           <SecondaryButton
             label={isFetchingNextPage ? 'Loading…' : nextPageFailed ? 'Retry' : 'Load more'}
+            disabled={isFetchingNextPage}
             onPress={() => fetchNextPage()}
           />
         </View>

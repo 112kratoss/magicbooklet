@@ -23,6 +23,7 @@ import {
 } from '@/lib/post-remixes-view-model';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useScrollEndPaging } from '@/lib/use-scroll-end-paging';
 import type { ShowcaseFeedItem } from '@/lib/types';
 
 /**
@@ -53,6 +54,14 @@ export default function PostRemixesScreen() {
     queryFn: ({ pageParam }) => api.listPostRemixes(postId!, { offset: pageParam, limit: POST_REMIXES_PAGE_SIZE }),
     getNextPageParam: nextPostRemixesOffset,
   });
+  // The next remixes come by themselves as the reader scrolls near the end
+  // (owner, 2026-12-14), and Load more stays. Not while the list is read again,
+  // which a page would cancel, and a page that failed waits for its Retry.
+  const paging = useScrollEndPaging({
+    list: `remixes:${postId ?? ''}`,
+    canAsk: Boolean(hasNextPage) && !isFetching && !isFetchNextPageError,
+    onEndReached: () => void fetchNextPage(),
+  });
 
   const items = postRemixesFromPages(data?.pages);
   // A later page that fails is not a list that failed: what loaded stays.
@@ -60,7 +69,7 @@ export default function PostRemixesScreen() {
   const nextPageFailed = isFetchNextPageError && !isFetchingNextPage;
 
   return (
-    <Screen>
+    <Screen scrollHandlers={paging.scrollHandlers}>
       <SectionTitle title={POST_REMIXES_TITLE} body={POST_REMIXES_SUBTITLE} />
 
       {isLoading ? <CardListSkeleton label="Loading remixes" /> : null}
@@ -90,7 +99,7 @@ export default function PostRemixesScreen() {
       ) : null}
 
       {hasNextPage ? (
-        <View style={{ gap: appTheme.spacing.gap }}>
+        <View onLayout={paging.onEndLayout} style={{ gap: appTheme.spacing.gap }}>
           {nextPageFailed ? (
             <StatusBlock
               tone="danger"

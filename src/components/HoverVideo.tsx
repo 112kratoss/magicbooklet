@@ -29,14 +29,20 @@ export function HoverVideo({
   poster,
   className,
   autoPlay = false,
+  ambient = false,
 }: {
   src: string;
   poster?: string | null;
   className?: string;
   autoPlay?: boolean;
+  /**
+   * Gives way to a clip that is not ambient and plays on screen, and plays
+   * once it stops (`useInlineMediaPlayback`): the Home shelf's clips.
+   */
+  ambient?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const attachVideo = useInlineMediaPlayback(videoRef);
+  const attachVideo = useInlineMediaPlayback(videoRef, { ambient });
   const isPageVisible = useSyncExternalStore(subscribeVisibility, getVisible, getServerVisible);
   const wasPlayingRef = useRef(false);
   const [isInViewport, setIsInViewport] = useState(false);

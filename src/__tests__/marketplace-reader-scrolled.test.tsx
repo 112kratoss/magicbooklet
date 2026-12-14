@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { useReaderScrolled } from '@/app/marketplace/useReaderScrolled';
+import { useReaderScrolled } from '@/lib/use-reader-scrolled';
 
 // Marketplace asks for its next page by itself only once the reader has scrolled the listing
 // (MarketplaceBootstrap, MarketplaceBrowser). Review of #888: the first rule read the window's place,
