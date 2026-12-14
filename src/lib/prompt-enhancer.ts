@@ -187,6 +187,26 @@ export const PROMPT_ENHANCER_PROVIDER_MODEL = 'gemini-3.6-flash';
 // payload shape as the previous gemini-3-flash endpoint (chat/completions,
 // reasoning_effort, image_url content blocks, response_format).
 const PROMPT_ENHANCER_ENDPOINT = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
+/**
+ * The second writer: GPT 6.1 Terra, on Kie's Responses endpoint
+ * (docs.kie.ai/market/chat/gpt-6-1-terra, read 2026-12-14). It is asked when an ask of the
+ * first writer failed on Kie's side: that endpoint fails in bursts, and a second ask of the
+ * same endpoint met the same burst. Another upstream, with a request and an answer of another
+ * shape; of Kie's chat models outside Gemini it is the one whose page documents both picture
+ * input and a JSON schema for the answer.
+ */
+export const PROMPT_ENHANCER_FALLBACK_MODEL = 'gpt-6-1-terra';
+const PROMPT_ENHANCER_FALLBACK_ENDPOINT = 'https://api.kie.ai/codex/v1/responses';
+
+/**
+ * `PROMPT_ENHANCER_FALLBACK_DISABLED` takes the second writer out: a failed ask is asked of
+ * Gemini again. It reads `1` or `true`, trimmed and in any case, as the repo's other kill
+ * switches do: a value piped into the host with a trailing newline must not leave it on.
+ */
+function isFallbackWriterEnabled(): boolean {
+  const value = (process.env.PROMPT_ENHANCER_FALLBACK_DISABLED ?? '').trim().toLowerCase();
+  return value !== '1' && value !== 'true';
+}
 
 /**
  * The longest Kie may take for one enhancement, every ask included, counted from
@@ -218,6 +238,17 @@ export const PROMPT_ENHANCER_DEFAULT_DEADLINE_MS = UNSTATED_WAIT_MS - PROMPT_ENH
 export const PROMPT_ENHANCER_HEDGE_AFTER_MS = 12_000;
 /** With less than this left, a send cannot be answered and is not made. */
 const PROMPT_ENHANCER_MIN_SEND_MS = 2_000;
+/**
+ * The least of the deadline the second writer is asked with. Its answers took 5 to 8 s when
+ * measured (2026-12-14), so an ask sent with less can only time out, and a timeout is a Kie
+ * call that backend health counts. With less left the first writer is asked again instead.
+ */
+const PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS = 8_000;
+/**
+ * The room the first writer's second ask is left when it follows a silent second writer: what
+ * the hedge leaves a second ask at the default deadline (25 s less the hedge's 12 s).
+ */
+const PROMPT_ENHANCER_SECOND_ASK_ROOM_MS = 13_000;
 
 /**
  * How long Kie may take for one request: what its caller states it waits, less
@@ -4236,6 +4267,62 @@ function isWorthAskingAgain(error: unknown): boolean {
   return true;
 }
 
+/** Which of the two writers an ask goes to. */
+type EnhancerWriter = 'gemini' | 'fallback';
+
+/** The second writer's request: the same prompts, pictures and schema in the Responses shape. */
+function buildFallbackRequestBody(
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions | undefined,
+  includeSchema: boolean
+): string {
+  const userContent: Array<Record<string, string>> = [{ type: 'input_text', text: userPrompt }];
+  for (const url of options?.imageUrls ?? []) {
+    userContent.push({ type: 'input_image', image_url: url });
+  }
+
+  const body: Record<string, unknown> = {
+    model: PROMPT_ENHANCER_FALLBACK_MODEL,
+    stream: false,
+    input: [
+      { role: 'system', content: [{ type: 'input_text', text: systemPrompt }] },
+      { role: 'user', content: userContent },
+    ],
+    // It is asked after a failure, with part of the wait already spent: a plan against a
+    // schema needs no reasoning pass, and without one it answered in 5 to 7 s (2026-12-14).
+    reasoning: { effort: 'none' },
+  };
+
+  if (includeSchema && options?.responseSchema) {
+    body.text = {
+      format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema: options.responseSchema },
+    };
+  }
+
+  return JSON.stringify(body);
+}
+
+/**
+ * The text of a Responses answer: its message items' `output_text` parts, in order. A message's
+ * parts are one text and are joined with nothing (a plan may arrive cut inside a string); two
+ * messages are two texts and are joined with a newline.
+ */
+function readFallbackAnswer(data: unknown): string {
+  const output = (data as { output?: unknown } | null)?.output;
+  if (!Array.isArray(output)) return '';
+  return output
+    .filter((item): item is { type: 'message'; content: unknown[] } => (
+      isRecord(item) && item.type === 'message' && Array.isArray(item.content)
+    ))
+    .map((item) => item.content
+      .map((part) => (isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' ? part.text : ''))
+      .join(''))
+    .filter((text) => text.trim().length > 0)
+    .join('\n')
+    .trim();
+}
+
 async function askPromptEnhancer(
   apiKey: string,
   systemPrompt: string,
@@ -4243,16 +4330,21 @@ async function askPromptEnhancer(
   options: PromptEnhancerCallOptions,
   remainingMs: () => number,
   cancelSignal: AbortSignal,
+  writer: EnhancerWriter = 'gemini',
 ): Promise<KieEnhancementResponse> {
-  const send = (includeResponseFormat: boolean) => fetchWithProviderTimeout(
-    PROMPT_ENHANCER_ENDPOINT,
+  // Both writers are recorded under the one service name: backend health reads the enhancer's
+  // calls by it (provider-dependency-rules.ts).
+  const send = (includeSchema: boolean) => fetchWithProviderTimeout(
+    writer === 'fallback' ? PROMPT_ENHANCER_FALLBACK_ENDPOINT : PROMPT_ENHANCER_ENDPOINT,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: buildEnhancerRequestBody(systemPrompt, userPrompt, options, includeResponseFormat),
+      body: writer === 'fallback'
+        ? buildFallbackRequestBody(systemPrompt, userPrompt, options, includeSchema)
+        : buildEnhancerRequestBody(systemPrompt, userPrompt, options, includeSchema),
     },
     remainingMs(),
     fetch,
@@ -4272,17 +4364,33 @@ async function askPromptEnhancer(
     // fall back to an unconstrained completion rather than failing the click.
     logBackendError('promptenhancer_response_format_unsupported', {
       error: `provider rejected response_format with ${response.status}`,
+      writer,
     });
     response = await send(false);
   }
 
   if (!response.ok) {
     const errorBody = await response.text();
-    logBackendError('promptenhancer_kie_api_error', { error: response.status, errorBody });
+    logBackendError('promptenhancer_kie_api_error', { error: response.status, errorBody, writer });
     throw new PromptEnhancerProviderError(`Kie API returned ${response.status}: ${errorBody}`, response.status);
   }
 
   const data = await response.json();
+
+  if (writer === 'fallback') {
+    // Kie answers a failure of this endpoint as {"code", "msg"} or {"error": {…}}, either of
+    // them possibly in an HTTP 200, and an answer cut short as a status other than "completed".
+    const content = readFallbackAnswer(data);
+    const status = (data as { status?: unknown } | null)?.status;
+    if (!content || isRecord((data as { error?: unknown } | null)?.error) || (typeof status === 'string' && status !== 'completed')) {
+      logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });
+      throw new PromptEnhancerProviderError(
+        'Invalid response from Kie API: no completed answer from the second writer',
+        readEnvelopeStatus(data),
+      );
+    }
+    return { enhancedPrompt: content };
+  }
 
   const content = data?.choices?.[0]?.message?.content;
   if (!content || typeof content !== 'string') {
@@ -4294,13 +4402,28 @@ async function askPromptEnhancer(
 }
 
 /**
- * Asks Kie, and asks a second time when the first ask has not answered in
- * `PROMPT_ENHANCER_HEDGE_AFTER_MS` or failed on Kie's side, while enough of the
- * deadline is left to be answered. The first answer is kept and the other ask
- * let go; both end by the one deadline. Asking twice is safe: a chat completion
- * creates nothing, Kie bills about 0.12 of its credits for one, and the person
- * is charged once by the ledger whichever ask answers. When both fail, the first
- * ask's failure is the one reported.
+ * Asks Kie, and asks again while enough of the deadline is left to be answered:
+ *
+ * - When the first ask has not answered in `PROMPT_ENHANCER_HEDGE_AFTER_MS`, the same writer
+ *   is asked a second time, and the first answer of the two is kept.
+ * - When an ask of the first writer fails on Kie's side, the second writer is asked, once
+ *   (`PROMPT_ENHANCER_FALLBACK_MODEL`), while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the
+ *   deadline is left: the first writer's endpoint fails in bursts, which a second ask of it
+ *   met again.
+ * - The first writer still gets its second ask, as it did before there was a second writer:
+ *   when the second writer fails in its turn (whatever its failure, which says nothing of the
+ *   first), when it has not answered in the hedge's wait, and when it could not be asked
+ *   (switched off, or too little of the deadline left for it). The wait on a silent second
+ *   writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS`, or less where the deadline is near, so that
+ *   the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`. That ask comes later than it did
+ *   when it followed the failure at once, so an Enhance whose second answer would have taken
+ *   most of a short deadline can still be lost to a silent second writer.
+ *
+ * So there are three asks at most, two of the first writer and one of the second. The first
+ * answer is kept and the other asks let go; all end by the one deadline. Asking again is safe:
+ * a completion creates nothing, Kie bills a fraction of a credit for one, and the person is
+ * charged once by the ledger whichever ask answers. When every ask fails, the first ask's
+ * failure is the one reported.
  */
 export async function callPromptEnhancer(
   systemPrompt: string,
@@ -4314,48 +4437,104 @@ export async function callPromptEnhancer(
 
   const startedAtMs = Date.now();
   const remainingMs = () => Math.max(0, options.deadlineMs - (Date.now() - startedAtMs));
+  const fallbackEnabled = isFallbackWriterEnabled();
   const openAsks = new Set<AbortController>();
   let hedge: ReturnType<typeof setTimeout> | undefined;
 
-  const ask = () => {
-    const cancel = new AbortController();
-    openAsks.add(cancel);
-    return askPromptEnhancer(apiKey, systemPrompt, userPrompt, options, remainingMs, cancel.signal)
-      .finally(() => openAsks.delete(cancel));
-  };
-
   try {
-    const first = ask();
-    // Follows the second ask once one is sent; rejects when none is, so that
-    // Promise.any settles on the first ask alone.
-    const second = new Promise<KieEnhancementResponse>((resolve, reject) => {
-      let decided = false;
-      const askAgain = (reason: 'slow' | 'failed', firstError?: unknown) => {
-        if (decided) return;
-        decided = true;
+    return await new Promise<KieEnhancementResponse>((resolve, reject) => {
+      const failures: unknown[] = [];
+      let asked = 0;
+      let pending = 0;
+      let settled = false;
+      // Whether the same writer was asked a second time, and whether the second writer was asked.
+      let askedSameAgain = false;
+      let askedFallback = false;
+
+      const launch = (writer: EnhancerWriter) => {
+        const index = asked;
+        asked += 1;
+        pending += 1;
+        const cancel = new AbortController();
+        openAsks.add(cancel);
+        askPromptEnhancer(apiKey, systemPrompt, userPrompt, options, remainingMs, cancel.signal, writer)
+          .finally(() => openAsks.delete(cancel))
+          .then(
+            (answer) => {
+              pending -= 1;
+              if (settled) return;
+              settled = true;
+              if (writer === 'fallback') {
+                logBackendWarning('promptenhancer_answered_by_fallback', {
+                  model: PROMPT_ENHANCER_FALLBACK_MODEL,
+                  afterMs: Date.now() - startedAtMs,
+                });
+              }
+              resolve(answer);
+            },
+            (error: unknown) => {
+              pending -= 1;
+              failures[index] = error;
+              if (settled) return;
+              askAfterFailure(error, writer);
+              if (pending === 0) {
+                settled = true;
+                // The first ask's failure, as Promise.any listed its failures in ask order.
+                reject(failures.find((failure) => failure !== undefined));
+              }
+            },
+          );
+      };
+
+      const askFirstWriterAgain = (reason: 'failed' | 'slow') => {
+        askedSameAgain = true;
         clearTimeout(hedge);
-        if (remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) {
-          reject(firstError);
+        logBackendWarning('promptenhancer_asked_again', { reason, afterMs: Date.now() - startedAtMs });
+        launch('gemini');
+      };
+
+      /** The first writer's second ask, once the newest ask has gone unanswered for `waitMs`. */
+      const askAgainWhenSlow = (waitMs: number = PROMPT_ENHANCER_HEDGE_AFTER_MS) => {
+        clearTimeout(hedge);
+        hedge = setTimeout(() => {
+          if (settled || askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
+          askFirstWriterAgain('slow');
+        }, waitMs);
+      };
+
+      const askAfterFailure = (error: unknown, writer: EnhancerWriter) => {
+        // A failure of the second writer says nothing of the first, so it is not weighed.
+        if (writer === 'gemini' && !isWorthAskingAgain(error)) return;
+        if (
+          writer === 'gemini'
+          && fallbackEnabled
+          && !askedFallback
+          && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS
+        ) {
+          askedFallback = true;
+          logBackendWarning('promptenhancer_asked_again', {
+            reason: 'failed',
+            writer: PROMPT_ENHANCER_FALLBACK_MODEL,
+            afterMs: Date.now() - startedAtMs,
+          });
+          launch('fallback');
+          // A second writer that hangs is not waited on alone, nor for so long that the first
+          // writer's second ask could no longer be answered.
+          if (!askedSameAgain) {
+            askAgainWhenSlow(Math.max(0, Math.min(
+              PROMPT_ENHANCER_HEDGE_AFTER_MS,
+              remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS,
+            )));
+          }
           return;
         }
-        logBackendWarning('promptenhancer_asked_again', { reason, afterMs: Date.now() - startedAtMs });
-        ask().then(resolve, reject);
+        if (askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
+        askFirstWriterAgain('failed');
       };
-      hedge = setTimeout(() => askAgain('slow'), PROMPT_ENHANCER_HEDGE_AFTER_MS);
-      first.catch((error: unknown) => {
-        if (isWorthAskingAgain(error)) {
-          askAgain('failed', error);
-        } else if (!decided) {
-          decided = true;
-          clearTimeout(hedge);
-          reject(error);
-        }
-      });
+
+      askAgainWhenSlow();
+      launch('gemini');
     });
-    return await Promise.any([first, second]);
-  } catch (error) {
-    // Promise.any lists its failures in ask order.
-    throw error instanceof AggregateError ? error.errors[0] : error;
   } finally {
     clearTimeout(hedge);
     for (const cancel of openAsks) cancel.abort();
