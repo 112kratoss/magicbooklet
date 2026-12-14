@@ -122,7 +122,7 @@ describe('prompt enhancer playbook contract', () => {
   it('gives the formerly mis-aliased models their own grammars', () => {
     // Each of these previously borrowed a cross-provider playbook.
     expect(getEnhancerPlaybookById('hailuo-2.3')?.compilerProfile).toBe('bracket-camera');
-    expect(getEnhancerPlaybookById('minimax-h3')?.compilerProfile).toBe('timeline');
+    expect(getEnhancerPlaybookById('minimax-h3')?.compilerProfile).toBe('h3-fields');
     expect(getEnhancerPlaybookById('seedance-2-5')?.compilerProfile).toBe('timeline');
     expect(getEnhancerPlaybookById('happyhorse-1.1')?.compilerProfile).toBe('single-clip');
     expect(getEnhancerPlaybookById('kling-3.0-turbo')?.compilerProfile).toBe('single-clip');
@@ -138,10 +138,10 @@ describe('prompt enhancer playbook contract', () => {
     expect(hailuo).toContain('motion delta');
 
     const h3 = buildEnhancerSystemPrompt('video', 'minimax-h3', { duration: 10 }, 'product demo');
-    // The app stamps the beats; the planner is told of the timeline, not to write "0-5s:" itself.
-    expect(h3).toContain('timestamped-beat model');
-    expect(h3).toContain('The app stamps the beats');
-    expect(h3).toContain('Audio:');
+    // MiniMax's own three fields; the app writes their labels, the shot marks and the cut times.
+    expect(h3).toContain('the three fields its own prompt guide defines');
+    expect(h3).toContain('the shot marks and the cut times');
+    expect(h3).toContain('audioCue is the soundscape');
 
     const seedance25 = buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 30 }, 'story ad');
     expect(seedance25).toContain('reads a timestamped timeline');
@@ -332,7 +332,7 @@ describe('dialect compilers', () => {
   it('compiles the timeline dialect into timestamped beats with an audio line', () => {
     const artifacts = buildPromptEnhancementArtifacts(
       'video',
-      'minimax-h3',
+      'seedance-2-5',
       JSON.stringify({
         sceneGoal: 'product demo',
         subjectAction: 'a creator lifts the serum',
@@ -349,7 +349,7 @@ describe('dialect compilers', () => {
           { index: 2, title: '', startState: 'close on the bottle', actionBeat: 'label catches the light', endState: 'hold', camera: 'static shot', transition: '' },
         ],
       }),
-      { duration: 10 },
+      { duration: 10, sound: true },
       'serum demo'
     );
 
