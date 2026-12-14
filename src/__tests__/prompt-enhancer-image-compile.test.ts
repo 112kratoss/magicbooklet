@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyPromptEnhancementSafeguardsWithMetadata,
   buildEnhancerSystemPrompt,
   buildPromptEnhancementArtifacts,
   getPlannerResponseSchema,
@@ -322,15 +323,15 @@ describe('an edit keeps everything the plan asked for', () => {
     });
 
     expect(prompt).toBe(
-      'Using the provided image, change her jacket to a vibrant crimson red. Do not alter the background. Remove the logo on the sleeve. No watermark. Keep everything else exactly the same, including her face and hair.',
+      'Using the provided image, change her jacket to a vibrant crimson red. Remove the logo on the sleeve. Do not alter the background. No watermark. Keep everything else exactly the same, including her face and hair.',
     );
   });
 
-  it('on GPT Image too, after "Change only that"', () => {
-    const prompt = edit({ referenceAnchors: ['her face'], constraints: ['Remove the logo on the sleeve'] }, ONE_PICTURE, 'make her jacket red', 'gpt-image-2');
+  it('on GPT Image too: a second change before "Change only that", the rest after', () => {
+    const prompt = edit({ referenceAnchors: ['her face'], constraints: ['Remove the logo on the sleeve', 'no watermark'] }, ONE_PICTURE, 'make her jacket red', 'gpt-image-2');
 
     expect(prompt).toBe(
-      'Using the provided image, change her jacket to a vibrant crimson red. Change only that. Remove the logo on the sleeve. Keep everything else the same, including her face.',
+      'Using the provided image, change her jacket to a vibrant crimson red. Remove the logo on the sleeve. Change only that. No watermark. Keep everything else the same, including her face.',
     );
   });
 
@@ -492,5 +493,120 @@ describe('an edit in append-only mode', () => {
     }, context, original);
 
     expect(prompt).toBe('Make the jacket of @model red. Keep everything else exactly the same, including her face.');
+  });
+});
+
+/** From the re-check of 2026-12-14: what the first round of fixes opened. */
+describe('an edit, after the re-check', () => {
+  const edit = (plan: Record<string, unknown>, context: EnhancerContext = ONE_PICTURE, prompt = 'remove the tagline') => compile('nano-banana-2', {
+    operation: 'edit',
+    change: 'Remove the tagline under the logo',
+    readableText: null,
+    referenceAnchors: [],
+    constraints: [],
+    ...plan,
+  }, context, prompt);
+
+  it.each([
+    'Keep all text sharp',
+    'Keep the rest of the logo',
+    'Keep all five fingers',
+    'Keep everything in focus',
+    'Preserve all the text on the label',
+    'Keep every other stripe white',
+  ])('the constraint "%s" names something, so it is kept', (constraint) => {
+    expect(edit({ constraints: [constraint] })).toContain(`${constraint}.`);
+  });
+
+  it.each([
+    'Keep everything else unchanged',
+    'Keep everything else exactly the same',
+    'Keep all other elements identical to the provided image',
+    'Keep the rest of the image the same',
+    'Keep all elements except the tagline identical to the original',
+    'Preserve everything else',
+  ])('the constraint "%s" names nothing, so the closing sentence says it once', (constraint) => {
+    expect(edit({ constraints: [constraint] })).toBe('Using the provided image, remove the tagline under the logo. Keep everything else exactly the same.');
+  });
+
+  it('an anchor that says "everything else" is not listed after "including"', () => {
+    expect(edit({ referenceAnchors: ['her face', 'everything else'] })).toMatch(/Keep everything else exactly the same, including her face\.$/);
+  });
+
+  it.each([
+    ['OPEN sign above the door now reads CLOSED', 'Edit the provided image. OPEN sign above the door now reads CLOSED.'],
+    ['REMOVE the logo', 'Edit the provided image. REMOVE the logo.'],
+    ['Paint Shop sign replaces the old one', 'Edit the provided image. Paint Shop sign replaces the old one.'],
+    ['Place Vendome replaces the street behind her', 'Edit the provided image. Place Vendome replaces the street behind her.'],
+    ['Paint the wall a deep green', 'Using the provided image, paint the wall a deep green.'],
+  ])('opens "%s" without touching its capitals', (change, opening) => {
+    expect(edit({ change }).startsWith(opening)).toBe(true);
+  });
+});
+
+describe('the safeguard for quoted words, on words an edit takes away', () => {
+  const safeguarded = (original: string, enhanced: string) => applyPromptEnhancementSafeguardsWithMetadata(original, enhanced, ONE_PICTURE).enhancedPrompt;
+
+  it.each([
+    ['change the sign that reads "OPEN" to say "CLOSED"', 'Using the provided image, change the sign above the door to say "CLOSED". Keep everything else exactly the same.', 'OPEN'],
+    ['replace "OPEN" with "CLOSED" on the sign', 'Using the provided image, change the sign to read "CLOSED". Keep everything else exactly the same.', 'OPEN'],
+    ['remove the caption "Summer Sale" from the poster', 'Using the provided image, remove the caption from the poster. Keep everything else exactly the same.', 'Summer Sale'],
+    ['the same poster without the "Sale" sticker', 'Using the provided image, remove the sticker. Keep everything else exactly the same.', 'Sale'],
+    ['remove the sign that says "OPEN"', 'Using the provided image, remove the sign. Keep everything else exactly the same.', 'OPEN'],
+  ])('%s: the old words are not put back', (original, enhanced, taken) => {
+    expect(safeguarded(original, enhanced)).not.toContain(`"${taken}"`);
+  });
+
+  it.each([
+    ['a poster with the headline "Fresh Drop"', 'A bold street poster.', 'Fresh Drop'],
+    ['change the sign that reads "OPEN" to say "CLOSED"', 'Using the provided image, change the sign above the door. Keep everything else exactly the same.', 'CLOSED'],
+    ['she says "No sugar, please" and smiles', 'A woman smiles at the counter.', 'No sugar, please'],
+    ['a man without a hat says "Hello there"', 'A bareheaded man speaks to the camera.', 'Hello there'],
+    ['he will turn and say "Hello there" to her', 'A man turns toward a woman.', 'Hello there'],
+    ['she drops the cup, then tells him "Sorry about that"', 'A cup falls as a woman apologises.', 'Sorry about that'],
+    ['replace the lamp, with a neon sign that says "OPEN"', 'A neon sign glows where the lamp stood.', 'OPEN'],
+  ])('%s: words to write or to say are still put back', (original, enhanced, wanted) => {
+    expect(safeguarded(original, enhanced)).toContain(`"${wanted}"`);
+  });
+});
+
+describe('picture names, after the re-check', () => {
+  it('a made-up name is not excused by a longer one the creator typed', () => {
+    const prompt = compile('nano-banana-2', {
+      operation: 'combine',
+      change: 'Place the bottle from image_1 on the table in image_2',
+    }, { referenceImageCount: 2 }, 'put this on that, lit like image_10');
+
+    expect(prompt).toContain('Place the bottle from image 1 on the table in image 2.');
+  });
+
+  it('one name of two is counted from 0, as the planner counts', () => {
+    const prompt = compile('nano-banana-2', {
+      operation: 'edit',
+      change: 'Change the jacket in input_file_1.png to red',
+    }, { referenceImageCount: 2 }, 'make the jacket in the second photo red');
+
+    expect(prompt).toContain('Change the jacket in image 2 to red.');
+  });
+
+  it('a name after a line break is read with the rest', () => {
+    const prompt = compile('nano-banana-2', {
+      operation: 'combine',
+      change: 'Place the bottle from\nimage_0 on the table in image_1',
+    }, { referenceImageCount: 2 }, 'put this bottle on that table');
+
+    expect(prompt).toContain('Place the bottle from image 1 on the table in image 2.');
+  });
+});
+
+describe('a headline the plan wrote in other capitals', () => {
+  it('is said once', () => {
+    const prompt = compile('seedream-5-pro', {
+      operation: 'create',
+      subject: 'A bold street poster with the headline "FRESH DROP" across the top',
+      readableText: null,
+    }, {}, 'a poster with the headline "Fresh Drop"');
+
+    expect(prompt.toLowerCase().split('fresh drop').length - 1).toBe(1);
   });
 });

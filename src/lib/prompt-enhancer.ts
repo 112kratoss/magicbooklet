@@ -1073,18 +1073,52 @@ function preserveNamedHandles(
 }
 
 /**
+ * Whether the request takes the quoted words away: it removes them ('remove the caption "Summer
+ * Sale"', 'without the "Sale" sticker'), or they are the old state of a replacement ('change the
+ * sign that reads "OPEN" to say "CLOSED"', 'replace "OPEN" with "CLOSED"').
+ */
+function quoteIsTakenAway(prompt: string, start: number, end: number): boolean {
+  const clause = prompt.slice(0, start).split(/[.!?;]\s/).pop() ?? '';
+  // Nothing quoted stands between the verb and these words: in 'change "OPEN" to "CLOSED"' the
+  // second quote is the new state.
+  const sinceLastQuote = clause.slice(Math.max(clause.lastIndexOf('"'), clause.lastIndexOf('”')) + 1);
+  // The words from the verb to the quote name lettering, not someone speaking: 'a man without
+  // a hat says "Hello"' keeps its line, 'remove the sign that says "OPEN"' loses its sign.
+  const leadsToLettering = (verb: RegExp) => {
+    const found = verb.exec(sinceLastQuote);
+    if (!found) {
+      return false;
+    }
+    const between = sinceLastQuote.slice(found.index + found[0].length);
+    return between.length <= 60
+      && (!/\b(?:says?|said|asks?|asked|tells?|told|shouts?|whispers?|repl(?:y|ies|ied)|answers?|speaks?)\b/i.test(between)
+        || /\b(?:that|which)\s+(?:says?|reads?)\b|\b(?:reading|saying|labell?ed|titled|called|marked)\s*$/i.test(between));
+  };
+
+  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:out|off|away)|drop|hide)\b/i)) {
+    return true;
+  }
+  // A replacement names its new state in a second quote: 'to say "CLOSED"', 'with "CLOSED"'.
+  return leadsToLettering(/\b(?:change|changing|replace|replacing|swap|swapping|turn|switch|update|rewrite)\b/i)
+    && /^\s*,?\s*(?:to|into|with|for|so (?:it|that))\b[^"“.]{0,30}["“]/i.test(prompt.slice(end));
+}
+
+/**
  * The user's quoted strings (headlines, spoken lines) are a hard contract: if
  * the enhancement dropped one, append it back explicitly rather than shipping
  * a prompt that silently lost the copy.
  */
 function preserveQuotedText(originalPrompt: string, enhancedPrompt: string): string {
-  const quoted = originalPrompt.match(/["“]([^"“”]{2,80})["”]/g);
-  if (!quoted) {
+  const quoted = [...originalPrompt.matchAll(/["“]([^"“”]{2,80})["”]/g)];
+  if (quoted.length === 0) {
     return enhancedPrompt;
   }
 
   const missing = quoted
-    .map((match) => match.slice(1, -1).trim())
+    // Words the request takes away are not a contract to keep: appended back, "remove the caption
+    // "Summer Sale"" and "change "OPEN" to "CLOSED"" asked the model for the opposite.
+    .filter((match) => !quoteIsTakenAway(originalPrompt, match.index, match.index + match[0].length))
+    .map((match) => match[1].trim())
     .filter((text) => text.length > 0 && !enhancedPrompt.toLowerCase().includes(text.toLowerCase()));
 
   if (missing.length === 0) {
@@ -1689,8 +1723,22 @@ function listWithAnd(values: string[]): string {
 const KEEP_VERB = /^(?:please\s+)?(?:preserve|keep|maintain|retain)\s+/i;
 // "Make and model of the car" and "No. 5 bottle shape" are things, not instructions.
 const INSTRUCTION_START = /^(?:only|do not|don't|never|avoid|remove|change|replace|add|make|ensure|must|no|without)\s+(?!(?:and|or|of)\b)\S/i;
-/** A constraint or an anchor that only says to keep the rest: an edit's closing sentence says it. */
-const KEEP_THE_REST = /^(?:please\s+)?(?:keep|preserve|maintain|retain|leave)\s+(?:all|everything|the rest|every other)\b/i;
+/**
+ * A constraint or an anchor that only says to keep the rest, and names nothing: an edit's
+ * closing sentence says it. "Keep everything else unchanged" and "Keep all elements except the
+ * jacket identical to the original" are that sentence; "Keep all text sharp" and "Keep the rest
+ * of the logo" name something and stay.
+ */
+const THE_REST = '(?:everything(?: else)?|all else|all (?:the )?(?:other )?(?:elements|details|parts|aspects|things)|the rest(?: of (?:the|this) (?:image|picture|photo|scene))?|every other (?:element|detail|part|aspect))';
+const KEEP_THE_REST = new RegExp(
+  `^(?:please\\s+)?(?:keep|preserve|maintain|retain|leave)\\s+${THE_REST}`
+  + '(?:\\s+(?:exactly\\s+)?(?:the same|unchanged|identical|untouched|intact|as is|as it is|as they are))?'
+  + '(?:\\s+(?:as|to)(?:\\s+in)?(?:\\s+the)?(?:\\s+(?:original|provided|source|input))?(?:\\s+(?:image|picture|photo))?)?'
+  + '(?:\\s*,?\\s*except\\b.*)?$',
+  'i',
+);
+/** An anchor that is the rest itself ("everything else"), which the closing sentence already keeps. */
+const IS_THE_REST = new RegExp(`^${THE_REST}$`, 'i');
 /** A change that opens on what to do, which reads on after "Using the provided image, ". */
 const IMPERATIVE_START = /^(?:change|make|remove|add|replace|turn|recolou?r|swap|put|set|give|brighten|darken|blur|crop|erase|delete|insert|place|move|restyle|relight|convert|extend|fill|paint|colou?r|lighten|sharpen|rotate|flip|shift|apply|adjust|transform|render|dress|open|close|clean|fix|enhance|increase|decrease|reduce|soften|straighten|tint|update|use|show|hide|retouch|smooth|widen|narrow|raise|lower|expand|shrink|trim|cut|blend|match|restore|repair|redraw|repaint)\b/i;
 const OWN_CONSTRAINT_START = /^(?:keep|maintain|preserve|retain|do not|don't|never|avoid|no|only|without|must|ensure|remove)\b/i;
@@ -1758,12 +1806,29 @@ function attachedPictureNamer(
     return (text) => text;
   }
 
-  const typed = userPrompt.toLowerCase();
-  const madeUp = (name: string) => !typed.includes(name.toLowerCase());
-  const indices = [...JSON.stringify(plannerOutput).matchAll(MADE_UP_PICTURE_NAME)]
+  // The creator's own names, each as a whole word: typing "image_10" excuses no "image_1".
+  const typed = new Set([...userPrompt.matchAll(MADE_UP_PICTURE_NAME)].map((match) => match[0].toLowerCase()));
+  const madeUp = (name: string) => !typed.has(name.toLowerCase());
+  // Every string of the plan, as written: in its JSON a line break is the letters "\n", which
+  // hide the name after them.
+  const texts: string[] = [];
+  const collect = (value: unknown) => {
+    if (typeof value === 'string') {
+      texts.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (isRecord(value)) {
+      Object.values(value).forEach(collect);
+    }
+  };
+  collect(plannerOutput);
+  const indices = texts
+    .flatMap((text) => [...text.matchAll(MADE_UP_PICTURE_NAME)])
     .filter((match) => madeUp(match[0]))
     .map((match) => Number(match[1]));
-  const first = indices.includes(0) ? 0 : 1;
+  // The planner counts from 0 (every name read live did). It counts from 1 only where its
+  // names say so: none is 0 and the highest is the number of pictures.
+  const first = !indices.includes(0) && Math.max(...indices, 0) === pictures ? 1 : 0;
   const word = pictureWord(playbook);
 
   return (text) => text.replace(MADE_UP_PICTURE_NAME, (name, index: string) => {
@@ -1943,7 +2008,7 @@ function normalizeImagePromptSpec(
   // prompt's end. An edit's quoted words are in its change.
   const quotedByCreator = operation === 'create' ? quotedWordsToWrite(userPrompt) : undefined;
   const writtenAlready = quotedByCreator !== undefined
-    && Object.values(fields).some((field) => field.includes(quotedByCreator));
+    && Object.values(fields).some((field) => field.toLowerCase().includes(quotedByCreator.toLowerCase()));
   const normalizedReadableText = plannedReadableText
     ?? (quotedByCreator && !writtenAlready ? { exactText: quotedByCreator, placement: '', treatment: '' } : null);
 
@@ -2259,25 +2324,35 @@ function compileImageEditPrompt(profile: CompilerProfile, spec: ImagePromptSpec,
   // Append-only keeps the creator's sentence as the opening, to the letter.
   const locked = context?.elementEnhancementMode === 'append-only';
   const namesNoPicture = !locked && (context?.referenceImageCount ?? 0) === 1 && !namesItsPicture(change);
-  // "Using the provided image, " reads on into an instruction. A change written another way (a
-  // name: "Paris at dusk replaces…"; a scene: "A woman wearing…") stands as its own sentence.
+  // "Using the provided image, " reads on into an instruction: a verb with a capital of its own
+  // and a common word after it ("Remove the people…"). A change written another way stands as
+  // its own sentence, capitals untouched: a name ("Paris at dusk replaces…", "Paint Shop sign…"),
+  // a scene ("A woman wearing…"), capitals for the words themselves ("OPEN sign…").
+  const instruction = IMPERATIVE_START.test(change) && /^\p{Lu}\p{Ll}+\s+(?!\p{Lu})/u.test(change);
   const changeSentence = !namesNoPicture
     ? ensureSentence(change)
-    : IMPERATIVE_START.test(change)
+    : instruction
       ? ensureSentence(`Using the provided image, ${change.charAt(0).toLowerCase()}${change.slice(1)}`)
       : `Edit the provided image. ${ensureSentence(change)}`;
 
-  const { kept, instructions } = readAnchors(spec.referenceAnchors);
+  const anchors = readAnchors(spec.referenceAnchors);
+  const kept = anchors.kept.filter((anchor) => !IS_THE_REST.test(anchor));
+  const asked = [
+    ...anchors.instructions,
+    ...spec.constraints.map((constraint) => normalizeText(constraint).replace(/[\s.,;:]+$/, '')),
+  ].filter((line) => line.length > 0 && !KEEP_THE_REST.test(line));
+  // What else the plan asks to change comes with the change, before GPT Image's "Change only
+  // that."; what it asks to leave or avoid comes after.
+  const changes = asked.filter((line) => IMPERATIVE_START.test(line));
+  const limits = asked.filter((line) => !IMPERATIVE_START.test(line));
   const rest = profile === 'labeled-sections' ? 'Keep everything else the same' : 'Keep everything else exactly the same';
 
   return joinPromptSentences([
     changeSentence,
     buildReadableTextSentence(spec.readableText, 'brief'),
+    ...changes.map((line) => ensureSentence(capitalizeFirst(line))),
     profile === 'labeled-sections' ? 'Change only that.' : '',
-    ...instructions
-      .filter((instruction) => !KEEP_THE_REST.test(instruction))
-      .map((instruction) => ensureSentence(capitalizeFirst(instruction))),
-    buildConstraintSentence(spec.constraints.filter((constraint) => !KEEP_THE_REST.test(normalizeText(constraint)))),
+    buildConstraintSentence(limits),
     ensureSentence(kept.length > 0 ? `${rest}, including ${listWithAnd(kept)}` : rest),
   ]);
 }
