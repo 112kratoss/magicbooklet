@@ -38,7 +38,7 @@ import {
   reportPostAfterConfirmation,
   toastSafetyOutcome,
 } from '@/lib/feed-safety-actions';
-import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { keepListPages, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
 import { getBundleAccessLabel, type PostResourceKind } from '@/lib/post-resource-bundles';
 import type { OwnerProfileStats } from '@/lib/profile';
@@ -552,6 +552,8 @@ export default function OwnerProfileMediaHub({
     })();
   }, [accessToken, initialTab, loadPosts, loadSaved, returnedLibraries, runTabLoad, userId]);
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   // What both libraries show, kept for Back or Forward to the profile (`list-return.ts`).
   useEffect(() => {
     // Not while a library is loading, nor one that failed: Back would draw it empty.
@@ -567,6 +569,7 @@ export default function OwnerProfileMediaHub({
   }, [
     errors.posts,
     errors.saved,
+    keptListForgets,
     loadingTabs,
     ownerPosts,
     postSaveState.items,

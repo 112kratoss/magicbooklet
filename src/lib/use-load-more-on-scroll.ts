@@ -67,6 +67,7 @@ export function useLoadMoreOnScroll({
   // press counts as well; read only by the effect below, which runs after these.
   const failures = useRef(0);
   const wasLoading = useRef(false);
+  const wasFailed = useRef(false);
   // The connection came back: the waits start over (Home's `online` rule).
   const [connectionBack, setConnectionBack] = useState(0);
 
@@ -75,9 +76,20 @@ export function useLoadMoreOnScroll({
   }, [list]);
 
   useEffect(() => {
-    if (wasLoading.current && !loading) failures.current = failed ? failures.current + 1 : 0;
+    // A read ends as `loading` falls. One that failed before React drew it as begun (refused at
+    // once, say) shows only as `failed` rising, and counted none: the list asked again at once,
+    // with no wait (review of #1075). Either counts, once.
+    const readEnded = wasLoading.current && !loading;
+    const failureShown = failed && !wasFailed.current;
+    if (readEnded || failureShown) failures.current = failed ? failures.current + 1 : 0;
     wasLoading.current = loading;
+    wasFailed.current = failed;
   }, [loading, failed]);
+
+  // A page that landed starts the count over, drawn as loading or not.
+  useEffect(() => {
+    failures.current = 0;
+  }, [cursor]);
 
   const pageFailed = failed && hasMore;
   useEffect(() => {

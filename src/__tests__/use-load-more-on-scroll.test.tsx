@@ -128,6 +128,34 @@ function InstantList({ total = 4, withCursor, asked }: { total?: number; withCur
   );
 }
 
+/**
+ * A list whose every read fails before React draws it as begun: `loading` rises and falls in the
+ * same render as `failed` rises, as a request refused at once (offline, say) does.
+ */
+function FastFailingList({ asked }: { asked: () => void }) {
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const listEnd = useLoadMoreOnScroll({
+    list: 'fast-failing',
+    hasMore: true,
+    loading,
+    failed,
+    onLoadMore: () => {
+      asked();
+      setLoading(true);
+      void Promise.resolve().then(() => {
+        setLoading(false);
+        setFailed(true);
+      });
+    },
+  });
+  return (
+    <div ref={listEnd}>
+      <button type="button">Load more</button>
+    </div>
+  );
+}
+
 /** Moves the clock in small steps, each its own act(), so the list renders and runs its effects between reads. */
 async function advance(ms: number, step = 20) {
   for (let elapsed = 0; elapsed < ms; elapsed += step) {
@@ -156,6 +184,21 @@ describe('useLoadMoreOnScroll', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  // Review of #1075: a failure counted only as `loading` fell, so a read that failed before React
+  // drew it as begun counted none, and the list asked again at once instead of after 2 s.
+  it('waits 2 s after a page that failed before it was drawn as loading', async () => {
+    const asked = vi.fn();
+    render(<FastFailingList asked={asked} />);
+    await turnTheWheel();
+    await advance(20);
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    await advance(1_900);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await advance(200);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 
   // A post's comments in jsdom, where a read answers before React draws it as begun: the end, still

@@ -24,7 +24,7 @@ import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import ShowcaseReel from '@/app/showcase/ShowcaseReel';
 import { SHOWCASE_REEL_WARM_IDLE_TIMEOUT_MS, warmShowcaseReelViewer } from '@/app/showcase/showcase-reel-loader';
-import { keepListPages, listReturnViewerHint, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { keepListPages, listReturnViewerHint, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { scheduleIdleWork } from '@/lib/schedule-idle-work';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import type { CreatorProfilePage, CreatorProfilePageData } from '@/lib/creator-profile';
@@ -183,12 +183,14 @@ function CreatorContentTabsView({
   const unlockedRecipeIds = useViewerUnlockedRecipeIds({ enabled: initialData.stats.unlocks > 0 });
   // Kept for Back or Forward to the page, for the account that read them (`list-return.ts`).
   const viewerId = user?.id ?? null;
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   useEffect(() => {
     keepListPages<CreatorPages>(creatorPagesKey(initialData.profile.username), viewerId ?? listReturnViewerHint(), {
       items: loadedItems,
       pageInfo,
     });
-  }, [initialData.profile.username, loadedItems, pageInfo, viewerId]);
+  }, [initialData.profile.username, keptListForgets, loadedItems, pageInfo, viewerId]);
   // Drawn from the first render, so the place is put back as the page mounts.
   usePlaceOnReturn(true);
   const items = useMemo(

@@ -11,7 +11,7 @@ import {
   useHasHydratedSupabaseAuthCookieHint,
   useSupabaseAuthCookieHint,
 } from '@/components/useSupabaseAuthCookieHint';
-import { keepListPages, readReturnPages } from '@/lib/list-return';
+import { keepListPages, readReturnPages, useKeptListForgets } from '@/lib/list-return';
 import { supabase } from '@/lib/supabase';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import { resolveWebNotificationPath } from '@/lib/web-notification-links';
@@ -312,10 +312,12 @@ export default function NotificationsPage() {
     };
   }, []);
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   useEffect(() => {
     if (!isAuthenticated || loading || !inboxViewerRef.current) return;
     keepListPages(ALERTS_LIST_KEY, inboxViewerRef.current, inbox);
-  }, [inbox, isAuthenticated, loading]);
+  }, [inbox, isAuthenticated, keptListForgets, loading]);
   // The place, put back once the list is drawn: after the session check, which the list waits for.
   usePlaceOnReturn(isAuthenticated === true && !loading);
 

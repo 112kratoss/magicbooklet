@@ -8,6 +8,7 @@ import CreationsPage from '@/app/creations/page';
 import FeedbackViewport from '@/components/FeedbackViewport';
 import { resetFeedbackState } from '@/components/feedback-state';
 import { forgetStudioReturnedPost, rememberStudioReturnedPost } from '@/lib/creations-workspace-cache';
+import { isReturnMount } from '@/lib/list-return';
 
 const navigationState = vi.hoisted(() => {
   const push = vi.fn();
@@ -1960,6 +1961,70 @@ describe('CreationsPage', () => {
         expect(screen.getByText('Post a')).toBeInTheDocument();
         expect(screen.getByText('Post e')).toBeInTheDocument();
         expect(screen.getByText('Post f')).toBeInTheDocument();
+      });
+
+      // Review of #1075: a fresh first page that holds none of the posts kept (the library moved
+      // past joining) was drawn alone, but Load more went on from the kept pages' offset and
+      // skipped every post between.
+      it('replaces them with a fresh first page that holds none of them, and Load more goes on from it', async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', snapshotWithBothPages());
+        const fetchMock = stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({
+              posts: [makePost('m', 'public'), makePost('n', 'public')],
+              pageInfo: { hasMore: true, nextOffset: 36 },
+            }));
+          }
+          if (url === NEXT_POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({ posts: [makePost('o', 'public')], pageInfo: { hasMore: false, nextOffset: null } }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+
+        expect(await screen.findByText('Post m')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByText('Post e')).not.toBeInTheDocument());
+        await act(flushPromises);
+
+        fireEvent.click(loadMore());
+        expect(await screen.findByText('Post o')).toBeInTheDocument();
+        expect(postsPageReads(fetchMock)).toEqual([POSTS_PAGE_URL, NEXT_POSTS_PAGE_URL]);
+      });
+
+      // Review of #1075: Studio's popstate listener spent every return, a Back that left Studio
+      // included, so the page it landed on drew its first page alone at the top whenever Next drew
+      // it after reading it (`isReturnMount` then reads what list-return noted).
+      it("leaves a Back out of Studio to the page it lands on, and spends one within Studio", async () => {
+        navigationState.searchParams = new URLSearchParams('view=posts');
+        window.history.replaceState(null, '', '/creations?view=posts');
+        window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', snapshotWithBothPages());
+        stubStudioFetch((url) => {
+          if (url.startsWith('/api/generations')) return Promise.resolve(jsonResponse({ generations: [] }));
+          if (url === POSTS_PAGE_URL) {
+            return Promise.resolve(jsonResponse({ posts: FIRST_POSTS_PAGE, pageInfo: { hasMore: true, nextOffset: 36 } }));
+          }
+          return null;
+        });
+
+        render(<CreationsPage />);
+        expect(await screen.findByText('Post e')).toBeInTheDocument();
+
+        act(() => {
+          window.history.replaceState(null, '', '/profile');
+          window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        });
+        expect(isReturnMount()).toBe(true);
+
+        // A preview's Back within Studio: no return for a later mount here.
+        act(() => {
+          window.history.replaceState(null, '', '/creations?view=posts');
+          window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        });
+        expect(isReturnMount()).toBe(false);
+        window.history.replaceState(null, '', '/');
       });
 
       it('replaces the list from a snapshot that names no pages, as before', async () => {

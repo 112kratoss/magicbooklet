@@ -1,7 +1,9 @@
 import { act, render } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  forgetKeptListPages,
   isReturnMount,
   keepListPages,
   LIST_RETURN_LIFETIME_MS,
@@ -12,6 +14,7 @@ import {
   readReturnPlace,
   rememberPlace,
   spendReturn,
+  useKeptListForgets,
   withLaterPages,
 } from '@/lib/list-return';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
@@ -199,5 +202,30 @@ describe('usePlaceOnReturn', () => {
     goTo('/notifications');
     render(<PlaceProbe ready />).unmount();
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+// Review of #1075: a list Back drew again kept its later pages as they were, so a post deleted or
+// unsaved on another page came back with it. Such a change forgets the lists kept; a list still on
+// screen took the change in, and keeps what it shows again.
+describe('kept lists forgotten after a change made elsewhere', () => {
+  function ListOnScreen({ pages }: { pages: string[] }) {
+    const forgets = useKeptListForgets();
+    useEffect(() => {
+      keepListPages('probe:on-screen', null, pages);
+    }, [forgets, pages]);
+    return null;
+  }
+
+  it("drops the copies of lists no longer drawn, and a list on screen keeps its own again", () => {
+    keepListPages('probe:gone', null, ['as it was']);
+    const shown = ['as shown'];
+    render(<ListOnScreen pages={shown} />);
+
+    act(() => forgetKeptListPages());
+    traverseTo('/start');
+
+    expect(readReturnPages('probe:gone', null)).toBeNull();
+    expect(readReturnPages('probe:on-screen', null)).toEqual(['as shown']);
   });
 });

@@ -8,6 +8,7 @@ import {
 } from '@/lib/moderation-client';
 import { takeBlockedCreatorOffMarketplacePages } from '@/lib/marketplace-pages-memory';
 import { forgetBlockedCreatorForVisit, takeBlockedCreatorOffClientFeeds } from '@/lib/showcase-client-cache';
+import { forgetKeptListPages } from '@/lib/list-return';
 import { forgetKeptSearchPages } from '@/lib/search-kept-pages';
 
 /**
@@ -79,6 +80,7 @@ export async function reportPostAfterConfirmation({
     await reportPostContent({ postId, accessToken, surface, deliveryId });
     // A search Back would redraw from what it kept may hold the post: asked again instead.
     forgetKeptSearchPages();
+    forgetKeptListPages();
     return {
       status: 'done',
       message: KEEPS_REPORTED_POST.has(surface)
@@ -107,6 +109,7 @@ export async function reportCreatorAfterConfirmation({
   try {
     await reportCreator({ userId, accessToken, surface });
     forgetKeptSearchPages();
+    forgetKeptListPages();
     return { status: 'done', message: 'Creator reported. Our moderation team will take a look.' };
   } catch (error) {
     return failed('Could not report this creator.', error);
@@ -135,6 +138,7 @@ export async function blockCreatorAfterConfirmation({
     takeBlockedCreatorOffClientFeeds(userId);
     // Nor a search Back would redraw from what it kept, nor a Marketplace listing's later pages.
     forgetKeptSearchPages();
+    forgetKeptListPages();
     takeBlockedCreatorOffMarketplacePages(userId);
     return { status: 'done', message: `${creatorName} is blocked. Their posts are gone from your feed.` };
   } catch (error) {

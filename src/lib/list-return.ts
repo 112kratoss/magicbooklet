@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 import { readSupabaseAuthCookieUserId } from '@/lib/supabase-auth-cookie';
 
 /*
@@ -142,6 +144,36 @@ export function readReturnPages<T>(
   const kept = lists.get(listKey);
   if (!kept || kept.viewerId !== viewerId || now - kept.keptAt > LIST_RETURN_LIFETIME_MS) return null;
   return kept.pages as T;
+}
+
+// How many times this document forgot the lists it kept. A list on screen keeps what it shows again
+// when it moves (`useKeptListForgets` in its keep effect's dependencies): its lists took the change
+// in, as the profile's do when its owner archives a post there; only copies of lists gone are stale.
+let keptListForgets = 0;
+const forgetListeners = new Set<() => void>();
+
+function subscribeToKeptListForgets(listener: () => void): () => void {
+  forgetListeners.add(listener);
+  return () => {
+    forgetListeners.delete(listener);
+  };
+}
+
+/** For a list's keep effect: moves each time kept lists are forgotten, so a list on screen keeps its pages again. */
+export function useKeptListForgets(): number {
+  return useSyncExternalStore(subscribeToKeptListForgets, () => keptListForgets, () => 0);
+}
+
+/**
+ * Forgets every list kept for Back, its places left: the reader changed elsewhere what lists hold
+ * (a post deleted, archived, restored or made private, a post unsaved, a creator blocked), and a
+ * return, which keeps the pages after a list's first as they were, would draw the post as before
+ * and go on from an offset the change moved (review of #1075). Each list is then read afresh.
+ */
+export function forgetKeptListPages(): void {
+  lists.clear();
+  keptListForgets += 1;
+  forgetListeners.forEach((listener) => listener());
 }
 
 /** Forgets every kept list and place, and any return noted. */

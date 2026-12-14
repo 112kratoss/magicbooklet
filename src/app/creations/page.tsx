@@ -17,6 +17,7 @@ import StudioOverflowMenu, { type StudioOverflowMenuItem } from '@/components/St
 import {
     forgetStudioReturnedPost,
     getCreationsWorkspaceCacheKey,
+    isStudioPath,
     parseCreationMediaFilter,
     parseStudioPostFilter,
     parseStudioWorkspaceView,
@@ -1110,12 +1111,24 @@ export default function CreationsPage() {
         setProfile((current) => (current ? { ...current, ...saved } : saved));
     }, []);
 
+    // Every post change the server takes forgets Studio's copy of its library
+    // (`post-lifecycle-client.ts`: one made on another page leaves the copy stale). One made here is
+    // already in these lists, so the copy is written again (review of #1075).
+    const keepWorkspaceSnapshot = useCallback(() => {
+        writeWorkspaceSnapshot({
+            generations: generationsRef.current,
+            posts: postsRef.current,
+            profile: profileRef.current,
+        });
+    }, [writeWorkspaceSnapshot]);
+
     const postLifecycle = usePostLifecycle({
         accessToken,
         signedInUser: session?.user ?? null,
         onAuthRequired: redirectToSignIn,
         onPatch: patchPost,
         onRemoved: removePost,
+        onSettled: keepWorkspaceSnapshot,
         onPublicIdentitySaved: applySavedPublicIdentity,
     });
 
@@ -1254,11 +1267,15 @@ export default function CreationsPage() {
                 nextPosts = keepsLaterPages
                     ? withLaterPages(postsRef.current, loadedPosts, (post) => post.id, true)
                     : loadedPosts;
+                // A fresh page that holds none of the posts kept (the library moved past joining), or
+                // reaches every one, is the whole list now: Load more goes on from it, not from the
+                // pages it replaced (review of #1075: that skipped every post between).
+                const keptLaterPosts = nextPosts.length > loadedPosts.length;
                 // In the ref at once, as the profile below: a post's change that lands before the
                 // next render moves the totals from this list, not from the one it replaced.
                 postsRef.current = nextPosts;
                 setPosts(nextPosts);
-                if (!keepsLaterPages) {
+                if (!keptLaterPosts) {
                     // Replaced whole: a page on its way followed the pages that are gone.
                     postsListGenerationRef.current += 1;
                     loadedPostPagesRef.current = 1;
@@ -1720,8 +1737,10 @@ export default function CreationsPage() {
         // Back to the entry under it.
         previewHistoryModeRef.current = readCurrentReelHistoryMode('generation');
         const handlePopState = (event: PopStateEvent) => {
-            // Studio's own entries traversed while it stays: no return for a later mount to put back.
-            spendReturn();
+            // Studio's own entries traversed while it stays (a preview's Back): no return for a later
+            // mount to put back. A Back that leaves Studio is the return of the page it lands on, which
+            // Next may draw only once it has read it (review of #1075: spent here, it lost its pages).
+            if (isStudioPath(window.location.pathname)) spendReturn();
             const params = new URLSearchParams(window.location.search);
             previewHistoryModeRef.current = readReelHistoryMode('generation', params, event.state);
             const generationId = params.get('generation');

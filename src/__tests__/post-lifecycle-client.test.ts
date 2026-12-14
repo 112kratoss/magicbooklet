@@ -8,6 +8,7 @@ import {
   requestPostRestore,
   requestPostVisibilityChange,
 } from '@/lib/post-lifecycle-client';
+import { keepListPages, readReturnPages } from '@/lib/list-return';
 
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -158,5 +159,58 @@ describe('post lifecycle client', () => {
     expect(fetchImpl).toHaveBeenCalledWith('/api/posts/post-1', expect.objectContaining({
       body: JSON.stringify({ force: true }),
     }));
+  });
+
+  // Review of #1075: a list Back drew again kept every page after its first as it was, so a post
+  // deleted (or archived, restored, made private) on another page came back with it, and Load more
+  // went on from an offset the change had moved. Search's kept pages were already forgotten here.
+  describe('forgets what lists kept for Back, and Studio\'s copy of its library', () => {
+    const STUDIO_COPY = 'magicbooklet:creations-cache:v1:user-1';
+    const keep = () => {
+      keepListPages('probe:posts', 'user-1', { items: ['post-1', 'post-2'], nextOffset: 48 });
+      window.sessionStorage.setItem(STUDIO_COPY, JSON.stringify({ fetchedAt: Date.now(), posts: [] }));
+    };
+    /** Back to the list now: what it would draw from what was kept. */
+    const keptOnReturn = () => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+      return readReturnPages('probe:posts', 'user-1');
+    };
+
+    it('once a post is deleted', async () => {
+      keep();
+      const fetchImpl = vi.fn(async () => jsonResponse({ success: true, deleted: true }));
+
+      await requestPostDelete({ postId: 'post-1', accessToken: 'token', fetchImpl });
+
+      expect(keptOnReturn()).toBeNull();
+      expect(window.sessionStorage.getItem(STUDIO_COPY)).toBeNull();
+    });
+
+    it('once a post is archived or made private', async () => {
+      keep();
+      await requestPostArchive({ postId: 'post-1', accessToken: 'token', fetchImpl: vi.fn(async () => jsonResponse({ success: true })) });
+      expect(keptOnReturn()).toBeNull();
+      expect(window.sessionStorage.getItem(STUDIO_COPY)).toBeNull();
+
+      keep();
+      await requestPostVisibilityChange({
+        post: { id: 'post-2', generationId: null },
+        visibility: 'private',
+        accessToken: 'token',
+        fetchImpl: vi.fn(async () => jsonResponse({ success: true, visibility: 'private' })),
+      });
+      expect(keptOnReturn()).toBeNull();
+    });
+
+    it('but not for a delete the server refused or held for force', async () => {
+      keep();
+      const held = vi.fn(async () => jsonResponse({ error: 'Paid purchases.', requiresForceDelete: true }, 409));
+      await requestPostDelete({ postId: 'post-1', accessToken: 'token', fetchImpl: held });
+      const refused = vi.fn(async () => jsonResponse({ error: 'No.' }, 500));
+      await expect(requestPostDelete({ postId: 'post-1', accessToken: 'token', fetchImpl: refused })).rejects.toThrow('No.');
+
+      expect(keptOnReturn()).toEqual({ items: ['post-1', 'post-2'], nextOffset: 48 });
+      expect(window.sessionStorage.getItem(STUDIO_COPY)).not.toBeNull();
+    });
   });
 });

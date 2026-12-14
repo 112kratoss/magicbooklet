@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dismissToast, readFeedbackSnapshot, resetFeedbackState, subscribeToFeedback } from '@/components/feedback-state';
 import { SAVER_NOTICE_MESSAGE, resetSaverNoticeForTests } from '@/components/saver-notice';
 import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
+import { keepListPages, readReturnPages } from '@/lib/list-return';
 
 // The account signed in, and what the page has read of its saver notice
 // record (`AuthProvider`): nobody, and no record, unless a case is about it.
@@ -122,6 +123,32 @@ async function renderSignedInSaveHook(onSuccess = vi.fn()) {
 describe('useOptimisticPostSave, tapped faster than the server answers', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
+    });
+
+    // Review of #1075: the profile's Saved tab, drawn again by Back, kept every page after its
+    // first as it was, so a post unsaved on another page was still there, its heart full.
+    it('forgets what lists kept for Back once the server holds a post unsaved', async () => {
+        const saves = stubSaveRequests();
+        keepListPages('probe:saved', 'user-1', { items: ['post-1'] });
+        const { tap } = await renderSignedInSaveHook();
+
+        tap('post-1');
+        await act(async () => saves[0].resolve(serverHolds(false, 2)));
+
+        window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        expect(readReturnPages('probe:saved', 'user-1')).toBeNull();
+    });
+
+    it('keeps them for a save, which the first page read again shows', async () => {
+        const saves = stubSaveRequests();
+        keepListPages('probe:saved', 'user-1', { items: ['post-1'] });
+        const { tap } = await renderSignedInSaveHook();
+
+        tap('post-2');
+        await act(async () => saves[0].resolve(serverHolds(true, 1)));
+
+        window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        expect(readReturnPages('probe:saved', 'user-1')).toEqual({ items: ['post-1'] });
     });
 
     it('flips the heart on every tap, with one request on the wire at a time', async () => {

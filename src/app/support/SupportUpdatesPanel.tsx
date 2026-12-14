@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Pill, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import SkeletonLoader from '@/components/SkeletonLoader';
-import { keepListPages, listReturnViewerHint, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { keepListPages, listReturnViewerHint, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { markSupportUpdatesSeen, noteSupportUpdatesLatest } from '@/lib/support-updates-unread';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
@@ -181,7 +181,10 @@ export default function SupportUpdatesPanel({
         noteSupportUpdatesLatest(page.latestAt);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ status: 'failed' });
+        if (controller.signal.aborted) return;
+        // Updates Back drew stay when the first page read again behind them fails, as Unlocked
+        // recipes' do (review of #1075: the error card took their place); with none drawn, it says so.
+        setState((current) => (current.status === 'ready' ? current : { status: 'failed' }));
       });
     return () => controller.abort();
   }, [attempt]);
@@ -207,10 +210,12 @@ export default function SupportUpdatesPanel({
   }, []);
   const { react, pending } = useSupportHubReaction({ kind: 'update', getAccessToken, patch });
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   // Kept for Back or Forward to Updates, for the account that read them (their reactions are theirs).
   useEffect(() => {
     if (state.status === 'ready') keepListPages<ReadyUpdates>(UPDATES_LIST_KEY, listReturnViewerHint(), state);
-  }, [state]);
+  }, [keptListForgets, state]);
   usePlaceOnReturn(state.status === 'ready');
 
   const retry = () => {

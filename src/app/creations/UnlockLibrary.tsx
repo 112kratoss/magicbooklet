@@ -6,7 +6,7 @@ import { Archive, ArrowRight, BadgeCheck, EyeOff, Loader2, PackageOpen, Sparkles
 
 import StudioCard, { STUDIO_GRID_CLASS, StudioChip, StudioKindBadge } from '@/app/creations/StudioCard';
 import { formatMoney, type SupportedCurrency } from '@/lib/currency';
-import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { keepListPages, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import { formatPostResourceCreditAmount } from '@/lib/post-resource-bundles';
 import { supabase } from '@/lib/supabase';
@@ -253,10 +253,12 @@ export default function UnlockLibrary() {
     };
   }, [loadPage, reloadKey, returned]);
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   useEffect(() => {
     if (isLoading || viewerRef.current === undefined) return;
     keepListPages(UNLOCKS_LIST_KEY, viewerRef.current, list);
-  }, [isLoading, list]);
+  }, [isLoading, keptListForgets, list]);
 
   const loadMore = async () => {
     if (nextOffset === null || isLoadingMore) return;

@@ -8,11 +8,22 @@
  * This module is the one place that knows: the post route, for every post,
  * the same door the mobile app uses.
  *
- * Each change it makes drops what search kept for Back (search-kept-pages.ts):
- * a search redrawn from before would list the post as it was.
+ * Each change it makes drops what search kept for Back (search-kept-pages.ts),
+ * the pages lists keep for Back (list-return.ts) and Studio's copy of its
+ * library (creations-workspace-cache.ts): each, drawn again from before, would
+ * show the post as it was.
  */
 
+import { forgetEveryCreationsWorkspaceCache } from '@/lib/creations-workspace-cache';
+import { forgetKeptListPages } from '@/lib/list-return';
 import { forgetKeptSearchPages } from '@/lib/search-kept-pages';
+
+/** Every copy a post's change leaves stale, forgotten once the server has made it. */
+function forgetCopiesOfPosts(): void {
+  forgetKeptSearchPages();
+  forgetKeptListPages();
+  forgetEveryCreationsWorkspaceCache();
+}
 
 export type PostVisibility = 'public' | 'unlisted' | 'private';
 
@@ -112,7 +123,7 @@ async function sendLifecycleRequest(
       field: readString(data, 'field'),
     });
   }
-  forgetKeptSearchPages();
+  forgetCopiesOfPosts();
   return { response, data };
 }
 
@@ -201,6 +212,6 @@ export async function requestPostDelete({
     });
   }
 
-  forgetKeptSearchPages();
+  forgetCopiesOfPosts();
   return { deleted: true, tombstoned: data.tombstoned === true };
 }

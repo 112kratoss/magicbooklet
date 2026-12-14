@@ -12,7 +12,7 @@ import {
   Text,
 } from '@/components/DesignSystem';
 import { useAddressParam, writeAddressParam } from '@/lib/address-param';
-import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { keepListPages, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { TEMPLATE_INPUT_FILTERS, TEMPLATE_INPUT_MARK, type TemplateInputFilter } from '@/lib/address-first-paint';
 import { useFirstPaintMark } from '@/lib/use-first-paint-mark';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
@@ -183,11 +183,13 @@ export default function TemplateCatalogClient({
     };
   }, [hasInitialPublicTemplates, isWaitingForOwnerSession, mode, ownerToken]);
 
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
   useEffect(() => {
     templatesRef.current = templates;
     if (mode !== 'public' || isLoading || error) return;
     keepListPages<TemplatePages>(TEMPLATES_LIST_KEY, null, { templates, nextCursor });
-  }, [error, isLoading, mode, nextCursor, templates]);
+  }, [error, isLoading, keptListForgets, mode, nextCursor, templates]);
   usePlaceOnReturn(!isLoading);
 
   const filteredTemplates = useMemo(() => {
