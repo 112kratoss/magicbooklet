@@ -2,7 +2,7 @@
 
 import { CircleCheck, Heart, Loader2, LockKeyhole, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 
 import PostCommentAvatar from '@/components/PostCommentAvatar';
 import PostComments from '@/components/PostComments';
@@ -17,6 +17,7 @@ import {
 import { FEED_CARD_PLACEHOLDER_ATTRIBUTE } from '@/app/feed/WindowedFeedList';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import RemixCreditLine from '@/app/showcase/RemixCreditLine';
+import { coverPlaysInFeed } from '@/app/showcase/use-most-visible-video-tile';
 import { buildShowcaseDetailPath } from '@/lib/share';
 import { getPostFeedRecipeChip, type PostFeedCard } from '@/lib/post-feed-presentation';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
@@ -65,8 +66,18 @@ interface FeedPostCardProps {
     signedIn?: boolean;
     /** A remix request for this post is in flight. */
     remixing?: boolean;
-    /** Autoplay the in-view clip (no pointer to hover with). */
+    /**
+     * This card's clip is the one the feed plays, muted: the clip most in view
+     * (`useMostVisibleVideoTile`), on every device.
+     */
     autoPlayMedia?: boolean;
+    /**
+     * Hands the frame around the card's media to the feed's one observer,
+     * which picks the clip most in view; the function it returns lets the
+     * frame go. Called only while the cover can play. Without it the card
+     * never takes the playing turn.
+     */
+    observeVideoTile?: (id: string, frame: Element) => () => void;
     /** Prioritizes the above-the-fold cover that can become the page LCP. */
     priorityMedia?: boolean;
     /** Bounded server-inlined data URL for that priority cover. */
@@ -152,6 +163,7 @@ function FeedPostCardView({
     signedIn = false,
     remixing = false,
     autoPlayMedia = false,
+    observeVideoTile,
     cardIndex,
     laidOutInFull = false,
     priorityMedia = false,
@@ -188,6 +200,16 @@ function FeedPostCardView({
     const mediaItems = (item.mediaItems ?? []).slice().sort((left, right) => left.sortOrder - right.sortOrder);
     const showMedia = card.kind !== 'text' && mediaItems.length > 0;
     const cover = mediaItems[0];
+    // Only a cover the carousel can stream takes the playing turn, as on
+    // Explore's tiles: a picture, a poster-only clip or a missing source never
+    // holds it while a playable card waits.
+    const coverPlays = coverPlaysInFeed(cover);
+    const measureVideoFrame = useCallback(
+        (frame: HTMLDivElement | null) => (
+            frame && coverPlays && observeVideoTile ? observeVideoTile(item.id, frame) : undefined
+        ),
+        [coverPlays, item.id, observeVideoTile]
+    );
     // The frame takes the cover's true shape — no cropping — and a max-height on
     // the viewport is what stops a very tall portrait from eating the screen.
     // Without server dimensions the carousel measures the cover on load.
@@ -351,8 +373,10 @@ function FeedPostCardView({
                 // Inert to the card handler: the carousel's viewport has its own
                 // click handler on a bare <div>, which `closest('button')` would
                 // not match — without this a media click could both open the
-                // lightbox and navigate to the post.
-                <div data-feed-card-inert className="mt-3 px-4 sm:px-5">
+                // lightbox and navigate to the post. It is also the frame the
+                // feed measures to pick the clip most in view: its height is
+                // the media's, so its share in view is the clip's.
+                <div ref={measureVideoFrame} data-feed-card-inert className="mt-3 px-4 sm:px-5">
                     <ShowcaseMediaCarousel
                         mediaItems={mediaItems}
                         title={card.title}
@@ -365,6 +389,10 @@ function FeedPostCardView({
                         priority={priorityMedia}
                         priorityPoster={priorityPoster}
                         autoPlayVideo={autoPlayMedia || undefined}
+                        // Home's feed player: the pointer shows the bar (seek,
+                        // time, full screen) instead of starting the clip, and
+                        // the sound button stays.
+                        inlineControls
                         // `w-full` is load-bearing: with `width: auto`, CSS
                         // aspect-ratio transfers the max-height back into width,
                         // shrinking the frame to a left-aligned column. Full width

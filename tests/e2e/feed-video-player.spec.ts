@@ -1,0 +1,323 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+
+// Home's feed plays its clips the way a desktop video feed does (owner, 2026-12-14, after a
+// recording of Reddit's): the clip most in view plays by itself, muted, one at a time, with
+// no pointer over it; a clip scrolled away pauses and comes back where it stopped; the
+// pointer over a clip shows its player bar (play, seek, time, full screen, sound), and over
+// the seek bar a picture of the clip at that point with its time.
+//
+// Signed out: offline the feed's server read fails, so the feed asks `/api/showcase/feed`
+// from the browser, which this spec answers, as feed-drops-gone-posts.spec.ts does. The
+// clip is VP9 WebM because Playwright's Chromium plays no H.264, and its media answers
+// ranges, as Storage does, so the player can seek.
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+const SLOW_PAGE = { timeout: 30_000 };
+const CLIP = fs.readFileSync(path.join(__dirname, 'fixtures/feed-clip-8s.webm'));
+const CLIP_SECONDS = 8;
+
+// 1×1 PNG: the clip's poster.
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+const POSTS = [
+  { id: '0f1c2d3e-0000-4000-8000-0000000000a1', title: 'First clip in the feed' },
+  { id: '0f1c2d3e-0000-4000-8000-0000000000a2', title: 'Second clip in the feed' },
+  { id: '0f1c2d3e-0000-4000-8000-0000000000a3', title: 'Third clip in the feed' },
+] as const;
+
+function mediaPath(postId: string, file: string) {
+  return `/api/media?${new URLSearchParams({ bucket: 'post_media', path: `private-posts/${postId}/${file}` })}`;
+}
+
+function feedItem({ id, title }: (typeof POSTS)[number]) {
+  const clip = mediaPath(id, 'clip.webm');
+  return {
+    isNsfw: false,
+    nsfwRevealed: false,
+    id,
+    mediaUrl: clip,
+    mediaKind: 'video',
+    mediaItems: [{
+      id: `${id}-media`,
+      mediaKey: 'media-1',
+      url: clip,
+      renditionUrl: clip,
+      feedStreamUrl: clip,
+      teaserUrl: null,
+      previewUrl: mediaPath(id, 'poster.png'),
+      displayUrl: null,
+      previewThumbhash: '3lcOJBCq+IqoaX2XR4jRb6QEdw==',
+      previewStatus: 'ready',
+      gridReady: true,
+      mediaKind: 'video',
+      contentType: 'video/webm',
+      originalName: 'clip.webm',
+      width: 320,
+      height: 180,
+      durationSeconds: CLIP_SECONDS,
+      sortOrder: 0,
+    }],
+    model: 'external',
+    title,
+    prompt: '',
+    body: '',
+    category: 'video',
+    creationMode: null,
+    postFormat: 'media',
+    saveCount: 0,
+    remixCount: 0,
+    commentCount: 0,
+    createdAt: '2026-12-14T05:00:00.000Z',
+    creator: { id: 'e2e-feed-creator', username: 'e2e-feed-creator', name: 'Feed Creator', avatar: null },
+    isSaved: false,
+    sourceKind: 'external',
+    sourceTool: null,
+    sourceToolSlug: null,
+    sourceTools: [],
+    generationId: null,
+    asset: null,
+    canRemix: false,
+  };
+}
+
+/** Answers a byte range as Storage does, so the player can seek; the whole file otherwise. */
+function fulfillMedia(route: Route, body: Buffer, contentType: string) {
+  const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '');
+  if (!range) {
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Content-Length': String(body.length) },
+      body,
+    });
+  }
+  const start = Number(range[1]);
+  const end = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+  return route.fulfill({
+    status: 206,
+    headers: {
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${body.length}`,
+      'Content-Length': String(end - start + 1),
+    },
+    body: body.subarray(start, end + 1),
+  });
+}
+
+async function answerHome(page: Page) {
+  await page.route('**/api/showcase/feed?*', (route) => route.fulfill({
+    json: {
+      items: POSTS.map(feedItem),
+      pageInfo: { hasMore: false, nextOffset: null, nextCursor: null, limit: 12, offset: 0 },
+    },
+  }));
+  await page.route((url) => url.pathname === '/api/media', (route) => {
+    const file = new URL(route.request().url()).searchParams.get('path') ?? '';
+    if (file.endsWith('/clip.webm')) return fulfillMedia(route, CLIP, 'video/webm');
+    if (file.endsWith('/poster.png')) return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL });
+    return route.fulfill({ status: 404, json: { error: 'Media not found' } });
+  });
+}
+
+function card(page: Page, index: number) {
+  return page.locator('article').filter({ has: page.getByRole('heading', { name: POSTS[index].title }) });
+}
+
+/** The card's own player: the seek bar's picture is a second <video> in the card while it shows. */
+function player(page: Page, index: number) {
+  return card(page, index).locator(`video[aria-label="${POSTS[index].title}"]`);
+}
+
+function isPlaying(video: Locator) {
+  return video.evaluate((element: HTMLVideoElement) => !element.paused && element.readyState >= 2);
+}
+
+function currentTime(video: Locator) {
+  return video.evaluate((element: HTMLVideoElement) => element.currentTime);
+}
+
+/** Puts a card's clip in the middle of the window, where it is the one most in view. */
+async function centre(page: Page, index: number) {
+  await card(page, index).locator('video').first().evaluate((element) => element.scrollIntoView({ block: 'center' }));
+}
+
+/**
+ * Puts the pointer over a card's clip without Playwright's hit check: the card's
+ * full-frame open button lies over the <video>, as it should.
+ */
+async function pointAt(page: Page, index: number, x = 0.5, y = 0.4) {
+  const box = await player(page, index).boundingBox();
+  if (!box) throw new Error(`clip ${index} has no box`);
+  await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+}
+
+/** Leaves the pointer over the sidebar's empty space: nothing in the feed is hovered. */
+async function pointerAway(page: Page) {
+  await page.mouse.move(4, 880);
+}
+
+/** Scrolls the page, at once, until the bottom of a card's clip sits `top` pixels below the top of the window. */
+async function scrollClipBottomTo(page: Page, index: number, top: number) {
+  await player(page, index).evaluate((element, wanted) => {
+    const frame = element.closest('[data-showcase-media-viewport]') ?? element;
+    let scroller = frame.parentElement;
+    while (scroller && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) {
+      scroller = scroller.parentElement;
+    }
+    (scroller ?? window).scrollBy({ top: frame.getBoundingClientRect().bottom - wanted, behavior: 'instant' });
+  }, top);
+}
+
+/** The height of a card's media row: the frame the feed measures to pick the clip most in view. */
+function measuredFrameHeight(page: Page, index: number) {
+  return player(page, index).evaluate((element) => element.closest('[data-feed-card-inert]')?.getBoundingClientRect().height ?? -1);
+}
+
+test('the clip most in view plays by itself, one at a time, and comes back where it stopped', async ({ page }) => {
+  test.slow();
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 0)).toBeVisible(SLOW_PAGE);
+  await pointerAway(page);
+
+  // No pointer over the feed: the first clip, the one most in view, plays by itself, muted.
+  await centre(page, 0);
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+  expect(await player(page, 0).evaluate((element: HTMLVideoElement) => element.muted)).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+
+  // Let it run a little, then bring the second clip to the middle: it takes over.
+  await expect.poll(() => currentTime(player(page, 0))).toBeGreaterThan(1.2);
+  await centre(page, 1);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  const stoppedAt = await currentTime(player(page, 0));
+
+  // Back to the first: it carries on from where it stopped, not from the start.
+  await centre(page, 0);
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+  await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
+  const resumedAt = await currentTime(player(page, 0));
+  expect(resumedAt).toBeGreaterThanOrEqual(Math.max(0, stoppedAt - 0.3));
+});
+
+test('the pointer over a clip shows its player bar, and the seek bar a picture of the clip', async ({ page }) => {
+  test.slow();
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 0)).toBeVisible(SLOW_PAGE);
+  await centre(page, 0);
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+
+  const first = card(page, 0);
+  await pointAt(page, 0);
+  const pause = first.getByRole('button', { name: 'Pause', exact: true });
+  const seek = first.getByRole('slider', { name: 'Seek' });
+  await expect(pause).toBeVisible();
+  await expect(seek).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Full screen' })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  await expect(first.getByText(/^\d:\d\d \/ 0:08$/)).toBeVisible();
+
+  // Over the middle of the seek bar: a picture of the clip at 0:04, with its time.
+  const track = await seek.boundingBox();
+  if (!track) throw new Error('the seek bar has no box');
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+  await expect(first.getByText('0:04', { exact: true })).toBeVisible();
+  const picture = first.locator(`video:not([aria-label="${POSTS[0].title}"])`);
+  await expect(picture).toHaveCount(1);
+  await expect.poll(() => picture.evaluate((element: HTMLVideoElement) => element.currentTime))
+    .toBeCloseTo(CLIP_SECONDS / 2, 0);
+
+  // Off the seek bar, the picture goes; the visible player never moved for it.
+  await pointAt(page, 0, 0.5, 0.3);
+  await expect(picture).toHaveCount(0);
+  expect(await isPlaying(player(page, 0))).toBe(true);
+
+  // Sound on: the button says so and the lightbox stays shut.
+  await first.getByRole('button', { name: 'Unmute' }).click();
+  await expect(first.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+  // The click left the button focused, but not as keyboard focus, which alone keeps it on a card that stops.
+  expect(await page.evaluate(() => {
+    const focused = document.activeElement;
+    return focused?.getAttribute('aria-label') === 'Mute' ? focused.matches(':focus-visible') : 'not focused';
+  })).toBe(false);
+  expect(await player(page, 0).evaluate((element: HTMLVideoElement) => element.muted)).toBe(false);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Pause from the bar, then seek from the keyboard: five seconds on, then back to the start.
+  await pause.click();
+  await expect(first.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  expect(await isPlaying(player(page, 0))).toBe(false);
+  await seek.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => currentTime(player(page, 0))).toBeLessThan(0.1);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => currentTime(player(page, 0))).toBeCloseTo(5, 0);
+  await expect(seek).toHaveAttribute('aria-valuetext', /^0:05 of 0:08$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a clip the viewer plays full screen keeps playing, and the feed under it stays as it was', async ({ page }) => {
+  test.slow();
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+  // The first clip mostly above the window with its bar still in it, the second wholly in view: the feed plays the second.
+  await scrollClipBottomTo(page, 0, 140);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+  expect(await isPlaying(player(page, 0))).toBe(false);
+
+  // The viewer plays the first clip from its bar, then shows it full screen.
+  const first = card(page, 0);
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  const heightBefore = await measuredFrameHeight(page, 0);
+  expect(heightBefore).toBeGreaterThan(100);
+  await first.getByRole('button', { name: 'Full screen' }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+
+  // The clip leaves the page for the screen, and its place in the page stays: the feed under it is
+  // measured as it was, so nothing there starts and stops the clip being watched.
+  expect(await measuredFrameHeight(page, 0)).toBeCloseTo(heightBefore, 0);
+  await page.waitForTimeout(2_000);
+  expect(await isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  expect(await isPlaying(player(page, 2))).toBe(false);
+
+  // Back from full screen, the viewer's clip plays on.
+  await page.evaluate(() => document.exitFullscreen());
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await page.waitForTimeout(2_000);
+  expect(await isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  expect(await isPlaying(player(page, 2))).toBe(false);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+
+  test('the clip in view still plays by itself; the sound button shows, the bar does not', async ({ page }) => {
+    test.slow();
+    await answerHome(page);
+    await page.goto('/');
+    await expect(card(page, 0)).toBeVisible(SLOW_PAGE);
+    await centre(page, 0);
+    await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+    await expect(card(page, 0).getByRole('button', { name: 'Unmute' })).toBeVisible();
+    await expect(card(page, 0).getByRole('slider', { name: 'Seek' })).toBeHidden();
+  });
+});
