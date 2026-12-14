@@ -29,7 +29,7 @@ npm run test:quiet         # the same suite with the dot reporter and output onl
 npx vitest run src/__tests__/<file>.test.ts   # single test file
 npm run test:e2e           # Playwright, tests/e2e/ — boots its own dev server on :3100 with E2E auth bypass and the config's placeholder env only (no app variable from the shell, no .env file of the checkout)
 # also available: backfill:* (media/preview/fingerprint backfills), perf:load / perf:lighthouse,
-# db:inspect:performance, db:benchmark:scaling, eval:enhancer (prompt-enhancer eval), ops:guest-acceptance
+# db:inspect:performance, db:benchmark:scaling, eval:enhancer (prompt-enhancer eval; eval:enhancer:scorecard scores a fixed prompt set per model), ops:guest-acceptance
 ```
 
 Mobile app:
