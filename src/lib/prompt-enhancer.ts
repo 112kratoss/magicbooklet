@@ -2196,7 +2196,9 @@ function exclusionWordStem(word: string): string {
 }
 
 /** Words that open what a creator asks for after "and", not one more thing ruled out ("no music and add subtitles"). */
-const NOT_A_BARE_NAME = /^(?:add|with|show|put|keep|include|use|always|on|in|at|my|a|an|the|just|only|she|he|it|they|then|make|have|get|let)$/;
+const NOT_A_BARE_NAME = /^(?:add|with|show|put|keep|include|use|always|on|in|at|my|a|an|the|just|only|plus|instead|she|he|it|they|then|make|have|get|let)$/;
+/** Words that end what a negation rules out, with no "and" before them ("no music with subtitles", "no voiceover just captions"). */
+const ENDS_WHAT_IS_RULED_OUT = /^(?:with|add|just|only|plus|instead)$/;
 
 /**
  * What each negation of a creator's prompt rules out, as the things it lists: the words that
@@ -2204,11 +2206,15 @@ const NOT_A_BARE_NAME = /^(?:add|with|show|put|keep|include|use|always|on|in|at|
  *
  * - "or" carries the negation on ("no logo or watermark in the corner"). "and" carries it only
  *   to a bare name of one or two words ("no text and logos"): after "and" a creator as often
- *   asks for something ("no music and add subtitles", "no hat and subtitles in English").
+ *   asks for something ("no music and add subtitles", "no hat and subtitles in English"). A
+ *   thing also ends at "with", "add", "just", "only", "plus" or "instead", and nothing after
+ *   that word is ruled out ("no music with subtitles").
  * - A list runs on over commas where it closes as a list does, by a part joined with "or" or
  *   "and" ("no text, logos or watermarks", "no text, logos, or people in the background"), or
- *   where its later parts are single words ("no text, logos, watermarks"). "Not a wide shot,
- *   show her face" and "no hat, red scarf" rule one thing out.
+ *   where two or more later parts are single words ("no text, logos, watermarks"). Each part
+ *   has to open on a bare name: "no music, add subtitles or captions" rules out the music.
+ *   "Not a wide shot, show her face", "no hat, red scarf" and "no voiceover, captions" rule one
+ *   thing out.
  * - A negation inside quotation marks is part of a line or of words to draw, and rules nothing
  *   out; neither does one that another negation follows at once ("not without her cap").
  */
@@ -2227,7 +2233,10 @@ function ruledOutByCreator(userPrompt: string): string[][][] {
       const joiner = index === 0 ? '' : pieces[index - 1].toLowerCase();
       if (words.length === 0) continue;
       if (joiner === 'and' && !isBareName(words)) break;
-      things.push(words.slice(0, 6));
+      // "no music with subtitles": the thing is the music, and what follows is asked for.
+      const endsAt = words.findIndex((word, position) => position > 0 && ENDS_WHAT_IS_RULED_OUT.test(word));
+      things.push(words.slice(0, endsAt > 0 ? endsAt : 6));
+      if (endsAt > 0) break;
     }
     return things;
   };
@@ -2254,19 +2263,31 @@ function ruledOutByCreator(userPrompt: string): string[][][] {
       if (count > 3) break;
     }
     const things = thingsIn(parts[0]);
+    const opensOnAName = (part: string) => {
+      const first = wordsOf(afterOpener(part))[0] ?? '';
+      return first.length > 0 && !NOT_A_BARE_NAME.test(first);
+    };
+    // With no closing "or", a list is two or more single words ("no text, logos, watermarks").
+    let singles = 1;
+    while (closesAt === 0 && singles < parts.length && wordsOf(parts[singles]).length === 1) singles += 1;
+    const singleWordList = closesAt === 0 && singles - 1 >= 2;
     for (let position = 1; position < parts.length; position += 1) {
       const part = parts[position];
       const words = wordsOf(afterOpener(part));
-      if (position < closesAt) {
+      if (closesAt > 0 && position < closesAt) {
+        // A part of the list names something; "with subtitles" in the middle ends it.
+        if (!opensOnAName(part)) break;
         things.push(words.slice(0, 6));
-      } else if (position === closesAt) {
-        // What "and" opens is one more thing only where it is a bare name.
-        if (opener(part) !== 'and' || isBareName(wordsOf(afterOpener(part).split(/\s+(?:or|nor|and)\s+/i)[0]))) {
+      } else if (closesAt > 0 && position === closesAt) {
+        // What "or" opens is ruled out; what "and" opens, or a part with no joiner at its
+        // head, only where it opens on a bare name.
+        const joiner = opener(part);
+        const firstPiece = wordsOf(afterOpener(part).split(/\s+(?:or|nor|and)\s+/i)[0]);
+        if (joiner === 'or' || joiner === 'nor' || (joiner === 'and' ? isBareName(firstPiece) : opensOnAName(part))) {
           things.push(...thingsIn(afterOpener(part)));
         }
         break;
-      } else if (closesAt === 0 && words.length === 1) {
-        // No closing "or": a run of single words is still a list ("no text, logos, watermarks").
+      } else if (singleWordList && position < singles) {
         things.push(words);
       } else {
         break;

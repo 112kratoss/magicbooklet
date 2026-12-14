@@ -234,7 +234,8 @@ What changed:
   kept whole where it closes as a list does ("no text, logos or watermarks"), and "no hat, red
   scarf" rules out the hat alone. "Or" carries a negation on; "and" carries it only to a bare
   name ("no text and logos"), since after "and" a creator as often asks for something ("no
-  music and add subtitles"). Six at most, a repeat once (two wordings of one ban count as
+  music and add subtitles"), and a thing ends at "with", "add", "just", "only", "plus" or
+  "instead" ("no music with subtitles"). Six at most, a repeat once (two wordings of one ban count as
   one), a shouted list in lower case. Every other model's plan is as it was.
 - **How a Seedance 2 prompt closes.** A ban the creator wrote on subtitles, captions, on-screen
   text or a watermark is always written, whatever the planner listed; it is read from what

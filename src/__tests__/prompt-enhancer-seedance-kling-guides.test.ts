@@ -837,3 +837,54 @@ describe('last look: what a creator asks for after "and" is not ruled out with w
     expect(prompt.endsWith(expected)).toBe(true);
   });
 });
+
+/**
+ * From the look at the last-look fix (2026-12-15, the same reviewer, at d75a1bbc2).
+ */
+describe('look: an ask that follows a negation with no "and" before it is not ruled out', () => {
+  const silent = { ...SEEDANCE_PLAN, dialogue: '', exclusions: [] };
+  const closing = (userPrompt: string) => compile('seedance-2-mini', silent, { duration: 5, sound: true }, userPrompt);
+
+  it.each([
+    'A barista waves, no music with subtitles',
+    'A barista waves, no music add subtitles',
+    'A barista waves, no voiceover just captions',
+    'A barista waves, no sound only subtitles',
+    'A barista waves, no talking with subtitles instead',
+    'A barista waves, no music, add subtitles or captions',
+    'A barista waves, no voiceover, just captions and music',
+    'A barista waves, no music, with subtitles, and a logo',
+    'A barista waves, no cuts, show subtitles or captions',
+    'A barista waves, no voiceover, captions',
+    'A barista waves, no music, subtitles',
+  ])('%s', (userPrompt) => {
+    expect(closing(userPrompt)).not.toMatch(/no (?:subtitles|captions)/i);
+    expect(closing(userPrompt)).toMatch(/No watermark\.$/);
+  });
+
+  it('"no filters plus a watermark" bans no watermark', () => {
+    expect(closing('A barista waves, no filters plus a watermark')).not.toMatch(/no watermark/i);
+  });
+
+  it.each([
+    ['A barista waves, no subtitles or captions', 'No subtitles, no captions, no watermark.'],
+    ['A barista waves, no logo but my watermark', null],
+    ['A barista waves, no subtitles, captions or watermark', 'No subtitles, no captions, no watermark.'],
+    ['A barista waves, no subtitles and watermarks', 'No subtitles, no watermark.'],
+  ] as Array<[string, string | null]>)('the bans that must stay bans do: %s', (userPrompt, expected) => {
+    if (expected === null) {
+      expect(closing(userPrompt)).not.toMatch(/no watermark/i);
+    } else {
+      expect(/[^.]*\.$/.exec(closing(userPrompt))?.[0].trim()).toBe(expected);
+    }
+  });
+
+  it('a list of single words needs two of them after the first thing', () => {
+    const written = (userPrompt: string, exclusions: string[]) => (
+      compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions }, { duration: 5, sound: false }, userPrompt)
+    );
+
+    expect(written('a runner at sunrise, no text, logos, watermarks', ['no text', 'no logos', 'no watermarks']).endsWith('No text, no logos, no watermarks.')).toBe(true);
+    expect(written('a runner at sunrise, no music, birdsong', ['no music', 'no birdsong']).endsWith('No music.')).toBe(true);
+  });
+});
