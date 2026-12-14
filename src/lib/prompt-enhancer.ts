@@ -1082,7 +1082,9 @@ const NAMES_LETTERING = new RegExp(
   '^(?:(?:the|a|an|that|this|any|all|its)\\s+)?'
   + '(?:(?!(?:and|then|while|as|or|but|add|write|put|with|to|plus|it|them|her|him|she|he|they)\\b)[\\p{L}-]+\\s+){0,2}'
   + '(?:signs?|captions?|texts?|labels?|words?|headlines?|titles?|taglines?|slogans?|logos?|watermarks?|stickers?|banners?|lettering|writing|subtitles?|stamps?|tags?|badges?|inscriptions?)'
-  + '(?:\\s+(?:that|which)\\s+(?:says?|reads?)|\\s+(?:reading|saying|labell?ed|titled|called|marked))?$'
+  // Not "saying": after a thing someone is without, it may be the someone ('A guard without
+  // his badge saying "Let me in"').
+  + '(?:\\s+(?:that|which)\\s+(?:says?|reads?)|\\s+(?:reading|labell?ed|titled|called|marked))?$'
   + '|^(?:the|a|an|that|this|any)?$',
   'iu',
 );
@@ -1109,7 +1111,9 @@ function quoteIsTakenAway(prompt: string, start: number, end: number): boolean {
       && NAMES_LETTERING.test(sinceLastQuote.slice(found.index + found[0].length).trim());
   };
 
-  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:out|off|away)|drop|hide)\b/gi)) {
+  // Not "drop" or "take out": they also mean to say, to add and to produce ('drop a "link in
+  // bio" at the end', 'take out a sign that says "Free hugs"').
+  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:off|away)|hide)\b/gi)) {
     return true;
   }
   // A replacement names its new state in a second quote: 'to say "CLOSED"', 'with "CLOSED"'.
@@ -1141,6 +1145,11 @@ function preserveQuotedText(originalPrompt: string, enhancedPrompt: string): str
 
   const restored = missing.map((text) => `"${text}"`).join(', ');
   return `${enhancedPrompt.trim()} Include the exact text ${restored} verbatim.`;
+}
+
+/** A string as a pattern that matches itself. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function normalizeWhitespace(value: string): string {
@@ -2023,8 +2032,10 @@ function normalizeImagePromptSpec(
   // nowhere: written where the model's text belongs, not only appended by the safeguard at the
   // prompt's end. An edit's quoted words are in its change.
   const quotedByCreator = operation === 'create' ? quotedWordsToWrite(userPrompt) : undefined;
+  // Written already where a field quotes them, in any capitals. Words met loose in a field are
+  // not ("NEW" beside "A new sneaker…").
   const writtenAlready = quotedByCreator !== undefined
-    && Object.values(fields).some((field) => field.toLowerCase().includes(quotedByCreator.toLowerCase()));
+    && Object.values(fields).some((field) => new RegExp(`["“'‘]\\s*${escapeRegExp(quotedByCreator)}\\s*["”'’]`, 'i').test(field));
   const normalizedReadableText = plannedReadableText
     ?? (quotedByCreator && !writtenAlready ? { exactText: quotedByCreator, placement: '', treatment: '' } : null);
 

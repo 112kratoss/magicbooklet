@@ -640,6 +640,15 @@ describe('the safeguard for quoted words restores everything it cannot prove is 
     ['a label without a border reading "Calm Oil"', ['Calm Oil']],
     ['hide the logo and write "Fresh Drop" on the cap', ['Fresh Drop']],
     ['remove it and add text "Fresh Drop"', ['Fresh Drop']],
+    // "drop" and "take out" also mean to say, to add or to produce.
+    ['Have him drop "We ship today" in passing', ['We ship today']],
+    ['drop a "link in bio" at the end', ['link in bio']],
+    ['drop in the caption "New in" at the top', ['New in']],
+    ['drop the title "Nocturne" over the sky', ['Nocturne']],
+    ['Take out a sign that says "Free hugs" and hold it up', ['Free hugs']],
+    // "saying" after a thing someone is without may be the someone.
+    ['A guard without his badge saying "Let me in"', ['Let me in']],
+    ['A creator without a logo saying "This is not sponsored"', ['This is not sponsored']],
   ])('%s', (original, wanted) => {
     const result = safeguarded(original);
 
@@ -694,5 +703,13 @@ describe('three small things from the confirmation', () => {
 
   it('a change written in lowercase still reads on from the opener', () => {
     expect(edit({ change: 'change the wall colour to sage' }).startsWith('Using the provided image, change the wall colour to sage.')).toBe(true);
+  });
+});
+
+describe('quoted words that are also ordinary words of the plan', () => {
+  it('count as written only where the plan quotes them', () => {
+    const prompt = compile('seedream-5-pro', { operation: 'create', subject: 'A new sneaker on a white plinth', readableText: null }, {}, 'a banner that says "NEW" above a sneaker');
+
+    expect(prompt).toContain('"NEW"');
   });
 });
