@@ -2280,22 +2280,42 @@ function exclusionWordStem(word: string): string {
   return word.replace(/(?:es|s)$/u, '').slice(0, 6);
 }
 
+/** Words that open what a creator asks for after "and", not one more thing ruled out ("no music and add subtitles"). */
+const NOT_A_BARE_NAME = /^(?:add|with|show|put|keep|include|use|always|on|in|at|my|a|an|the|just|only|she|he|it|they|then|make|have|get|let)$/;
+
 /**
  * What each negation of a creator's prompt rules out, as the things it lists: the words that
- * follow it to the end of its clause or the next negation, six a thing. A list runs on over
- * commas only where it is closed as a list is, by a short part joined with "or" or "and" ("no
- * text, logos or watermarks", "no text, logos, or people in the background"); "not a wide shot,
- * show her face" and "no hat, red scarf" rule one thing out. A negation inside quotation marks
- * is part of a line or of words to draw, and rules nothing out; neither does one that another
- * negation follows at once ("not without her cap").
+ * follow it to the end of its clause or the next negation, six a thing.
+ *
+ * - "or" carries the negation on ("no logo or watermark in the corner"). "and" carries it only
+ *   to a bare name of one or two words ("no text and logos"): after "and" a creator as often
+ *   asks for something ("no music and add subtitles", "no hat and subtitles in English").
+ * - A list runs on over commas where it closes as a list does, by a part joined with "or" or
+ *   "and" ("no text, logos or watermarks", "no text, logos, or people in the background"), or
+ *   where its later parts are single words ("no text, logos, watermarks"). "Not a wide shot,
+ *   show her face" and "no hat, red scarf" rule one thing out.
+ * - A negation inside quotation marks is part of a line or of words to draw, and rules nothing
+ *   out; neither does one that another negation follows at once ("not without her cap").
  */
 function ruledOutByCreator(userPrompt: string): string[][][] {
   const text = withoutQuotedStretches(userPrompt);
   const negations = [...text.matchAll(NEGATION)];
   const scopes: string[][][] = [];
-  const wordsOf = (part: string) => comparableWords(part.replace(/^\s*(?:or|and|nor)\b/i, ''))
-    .split(' ')
-    .filter((word) => word.length > 0);
+  const wordsOf = (part: string) => comparableWords(part).split(' ').filter((word) => word.length > 0);
+  const isBareName = (words: string[]) => words.length >= 1 && words.length <= 2 && !words.some((word) => NOT_A_BARE_NAME.test(word));
+  /** The things one part names: its first, then each joined on by "or", or by "and" where it is a bare name. */
+  const thingsIn = (part: string): string[][] => {
+    const pieces = part.split(/\s+(or|nor|and)\s+/i);
+    const things: string[][] = [];
+    for (let index = 0; index < pieces.length; index += 2) {
+      const words = wordsOf(pieces[index]);
+      const joiner = index === 0 ? '' : pieces[index - 1].toLowerCase();
+      if (words.length === 0) continue;
+      if (joiner === 'and' && !isBareName(words)) break;
+      things.push(words.slice(0, 6));
+    }
+    return things;
+  };
   let previousRuledNothing = false;
   negations.forEach((match, index) => {
     const rest = text.slice((match.index ?? 0) + match[0].length, negations[index + 1]?.index ?? text.length);
@@ -2305,24 +2325,41 @@ function ruledOutByCreator(userPrompt: string): string[][][] {
       return;
     }
     const parts = rest.split(/[;.!?:\n]|\s(?:but|while|then|so)\s/i)[0].split(',');
+    const opener = (part: string) => /^\s*(or|nor|and)\b/i.exec(part)?.[1].toLowerCase() ?? '';
+    const afterOpener = (part: string) => part.replace(/^\s*(?:or|nor|and)\b/i, '');
     // Where the list closes: the first later part that opens on "or" or "and", or is short and
-    // holds one. A longer part before it is a clause, and there is no list.
+    // holds one. A part of more than three words before it is a clause, and there is no list.
     let closesAt = 0;
     for (let position = 1; position < parts.length; position += 1) {
-      const count = wordsOf(parts[position]).length;
-      if (/^\s*(?:or|and|nor)\b/i.test(parts[position]) || (count <= 4 && /\b(?:or|and|nor)\b/i.test(parts[position]))) {
+      const count = wordsOf(afterOpener(parts[position])).length;
+      if (opener(parts[position]) || (count <= 4 && /\b(?:or|nor|and)\b/i.test(parts[position]))) {
         closesAt = position;
         break;
       }
       if (count > 3) break;
     }
-    const things = parts
-      .slice(0, closesAt + 1)
-      .map((part) => wordsOf(part).slice(0, 6).map(exclusionWordStem))
-      .filter((words) => words.length > 0)
-      .slice(0, 6);
-    if (things.length > 0) {
-      scopes.push(things);
+    const things = thingsIn(parts[0]);
+    for (let position = 1; position < parts.length; position += 1) {
+      const part = parts[position];
+      const words = wordsOf(afterOpener(part));
+      if (position < closesAt) {
+        things.push(words.slice(0, 6));
+      } else if (position === closesAt) {
+        // What "and" opens is one more thing only where it is a bare name.
+        if (opener(part) !== 'and' || isBareName(wordsOf(afterOpener(part).split(/\s+(?:or|nor|and)\s+/i)[0]))) {
+          things.push(...thingsIn(afterOpener(part)));
+        }
+        break;
+      } else if (closesAt === 0 && words.length === 1) {
+        // No closing "or": a run of single words is still a list ("no text, logos, watermarks").
+        things.push(words);
+      } else {
+        break;
+      }
+    }
+    const named = things.filter((words) => words.length > 0).slice(0, 6).map((words) => words.map(exclusionWordStem));
+    if (named.length > 0) {
+      scopes.push(named);
     }
   });
   return scopes;
@@ -2375,9 +2412,10 @@ function exclusionSentence(exclusions: string[]): string {
       : `no ${exclusion}`;
     // "no logos" and "no logo" are one exclusion, and so are "no text on screen" and "no
     // on-screen text": by what is named, order aside.
+    // "No text" and "no on-screen text" are one ban too, and "no subs" is "no subtitles".
     const key = comparableWords(phrase).split(' ')
-      .filter((word) => !EXCLUSION_FUNCTION_WORDS.has(word))
-      .map(exclusionWordStem)
+      .filter((word) => !EXCLUSION_FUNCTION_WORDS.has(word) && word !== 'screen')
+      .map((word) => (word === 'subs' || word === 'sub' ? 'subtit' : exclusionWordStem(word)))
       .sort()
       .join(' ') || comparableWords(phrase);
     if (said.has(key)) continue;
@@ -2892,7 +2930,7 @@ function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): stri
 const MAY_WANT_WORDS_ON_PICTURE = /\b(?:subtitles?|subtitled|subs|captions?|captioned|texts?|words?|titles?|lettering|letters?|typography|type|typed|headlines?|slogans?|taglines?|logos?|signs?|signage|labels?|banners?|lyrics|karaoke|lower[-\s]thirds?|credits?|prices?|numbers?|hashtags?|cta|menus?|posters?|bubbles?|on[-\s]screen|appears?|pops?\s+up|writes?|written|spells?|spelled|reads?|reading|names?|subt[ií]tulos|sous-titres|untertitel|legendas)\b|[#$€£]\s?\w|字幕/iu;
 
 /** Words that may stand beside "text" in a ban on words drawn over a clip ("no text on screen"). */
-const BESIDE_BANNED_TEXT = new Set(['any', 'on', 'screen', 'the', 'overla', 'visibl', 'writte', 'burned', 'burnt', 'in', 'of', 'show', 'add', 'includ', 'want', 'englis']);
+const BESIDE_BANNED_TEXT = new Set(['any', 'on', 'screen', 'the', 'overla', 'visibl', 'writte', 'burned', 'burnt', 'in', 'of', 'show', 'add', 'includ', 'want', 'please', 'at', 'all', 'anywhe']);
 
 /**
  * A ban of the creator's own on subtitles, captions, on-screen text or a watermark, as the
@@ -2911,7 +2949,8 @@ function creatorsBurnInBans(userPrompt: string): string[] {
       if (thing.includes('waterm')) bans.push('no watermark');
     }
   }
-  return [...new Set(bans)];
+  // In one order, whatever order the creator named them in.
+  return ['no subtitles', 'no captions', 'no on-screen text', 'no watermark'].filter((ban) => bans.includes(ban));
 }
 
 /**
