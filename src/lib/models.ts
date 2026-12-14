@@ -1027,7 +1027,7 @@ export const VIDEO_MODELS = {
     'veo-3.1': {
         id: 'veo-3.1' as const,
         displayName: 'Veo 3.1',
-        description: 'Google-class video generation with fast and quality variants',
+        description: 'Google-class video generation with native audio',
         provider: 'veo' as const,
         apiModelId: '' as const,
         enhancerModelId: 'veo-3.1',
@@ -1037,21 +1037,15 @@ export const VIDEO_MODELS = {
         aspectRatios: ['16:9', '9:16', 'Auto'] as const,
         durations: [8] as const,
         resolutions: ['720p', '1080p', '4k'] as const,
+        // Lite is the one tier Kie still runs: its spec says "veo3_fast and veo3 are no longer
+        // available as of 2026-12-09; please use veo3_lite", and its market page prices Lite
+        // alone (docs/model-api-references/veo-3-1.md, re-read 2026-12-14). The control stays,
+        // with one option, so a saved draft's `mode` and the references gate keep their shape.
         modeOptions: [
             { value: 'veo3_lite', label: 'Lite' },
-            { value: 'veo3_fast', label: 'Fast' },
-            { value: 'veo3', label: 'Quality' },
         ] as const,
         pricing: {
             veo3_lite: { '720p': 30, '1080p': 35, '4k': 150 },
-            veo3_fast: { '720p': 60, '1080p': 65, '4k': 180 },
-            // Quality mode lists one 4K figure for text-to-video and image-to-video alike
-            // (370, re-read 2026-09-04); the two tables only differ in what "reference"
-            // means to getVideoCost, never in the rate.
-            veo3: {
-                text: { '720p': 250, '1080p': 255, '4k': 370 },
-                reference: { '720p': 250, '1080p': 255, '4k': 370 },
-            },
         },
     },
     'grok-imagine-video': {
@@ -1578,14 +1572,28 @@ export type VideoModelId = keyof typeof VIDEO_MODELS;
 export const GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS = 10;
 
 /**
- * The Veo 3.1 variants that take reference pictures: Kie's REFERENCE_2_VIDEO "supports veo3_fast
- * and veo3_lite" (docs/model-api-references/veo-3-1.md, Jobs API; re-read 2026-10-30). The start
+ * The Veo 3.1 variants that take reference pictures: Kie's "REFERENCE_2_VIDEO supports veo3_lite"
+ * (docs/model-api-references/veo-3-1.md, Jobs API; re-read 2026-12-14). The start
  * (getVideoElementSupport), the quote rule and the catalog descriptor's references mode all read
  * this, so none of them offers or takes a picture on another variant.
  */
-export const VEO_REFERENCE_MODES = ['veo3_lite', 'veo3_fast'] as const satisfies readonly (
+export const VEO_REFERENCE_MODES = ['veo3_lite'] as const satisfies readonly (
     (typeof VIDEO_MODELS)['veo-3.1']['modeOptions'][number]['value']
 )[];
+
+/**
+ * The Veo 3.1 tiers Kie retired on 2026-12-09 (docs/model-api-references/veo-3-1.md). A saved
+ * draft, a workflow or a catalog release published before the retirement can still name one, so
+ * the start refuses it before any hold, in these words, rather than send a run Kie will not make
+ * or quietly render a cheaper tier than the one asked for.
+ */
+export const VEO_RETIRED_MODES = ['veo3_fast', 'veo3'] as const;
+
+export const VEO_RETIRED_MODE_MESSAGE = 'Veo 3.1 Fast and Quality are no longer available. Choose Lite.';
+
+export function isRetiredVeoMode(mode: string | undefined): boolean {
+    return (VEO_RETIRED_MODES as readonly (string | undefined)[]).includes(mode);
+}
 
 export function getVideoElementSupport(
     modelId: VideoModelId,
@@ -1659,7 +1667,7 @@ export function getVideoElementSupport(
             enabled: false,
             maxElements: 0,
             maxNamed: 0,
-            reason: 'Reusable references require Veo Lite or Fast.',
+            reason: 'Reusable references require Veo Lite.',
         };
     }
 
@@ -1980,12 +1988,9 @@ export function getVideoCost(
         const resolution = options.resolution === '1080p' || options.resolution === '4k'
             ? options.resolution
             : '720p';
-        if (options.mode === 'veo3') {
-            const variant = options.hasReferenceImage ? 'reference' : 'text';
-            return VIDEO_MODELS['veo-3.1'].pricing.veo3[variant][resolution];
-        }
-        const mode = options.mode === 'veo3_lite' ? 'veo3_lite' : 'veo3_fast';
-        return VIDEO_MODELS['veo-3.1'].pricing[mode][resolution];
+        // One tier, so one table. A retired tier named here is refused by the start, never
+        // priced as Lite (isRetiredVeoMode).
+        return VIDEO_MODELS['veo-3.1'].pricing.veo3_lite[resolution];
     }
 
     if (modelId === 'gemini-omni-1.1-flash') {

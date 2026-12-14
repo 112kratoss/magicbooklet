@@ -22,6 +22,7 @@ import {
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
+import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
 
 /**
@@ -138,11 +139,12 @@ describe('veo-quality-references release', () => {
     expect(manifest.defaults).toEqual(base.defaults);
   });
 
-  it('is the code build', () => {
-    const operation = operations.find((candidate) => candidate.modelId === 'veo-3.1')!;
+  it('is the code build of its day', () => {
+    // Read through the fixtures of release 2026-12-14-veo-lite-only, which left Lite alone.
+    const operation = operationBeforeVeoLiteOnly(operations.find((candidate) => candidate.modelId === 'veo-3.1')!);
     const { schemaVersion, ...publicDescriptor } = released.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(catalog.models.find((model) => model.id === 'veo-3.1'));
+    expect(publicDescriptor).toEqual(descriptorBeforeVeoLiteOnly(catalog.models.find((model) => model.id === 'veo-3.1')!));
     expect(released.adapterKey).toBe(operation.adapterKey);
     expect(released.adapterConfig).toEqual(operation.adapterConfig);
     expect(released.providerModelMap).toEqual(operation.providerModelMap);

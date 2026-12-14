@@ -30,6 +30,8 @@ import {
   isAudioModel,
   isGptImage25ModelId,
   isImageModel,
+  isRetiredVeoMode,
+  VEO_RETIRED_MODE_MESSAGE,
   type ImageOutputFormat,
   type ImageModelId,
   type ImageQualityMode,
@@ -3075,6 +3077,10 @@ export async function startVideoGeneration(params: {
   if (!selectedModel) {
     throw new GenerationServiceError(`Unsupported video model: ${model}`, 400);
   }
+  // Kie ended Veo 3.1 Fast and Quality on 2026-12-09. A catalog release published before then
+  // still quotes them, and a saved draft or workflow can still name one, so the start says
+  // which tier is left, first and before any hold, rather than what that tier could not do.
+  assertGenerationRequest(!(model === 'veo-3.1' && isRetiredVeoMode(mode)), VEO_RETIRED_MODE_MESSAGE);
   const runtimeConfig = operationalConfig
     ?? await loadGenerationModelOperationalConfig(model, catalogRevision
       ? { catalogRevision, schemaVersion: 1 }
@@ -4197,11 +4203,8 @@ export async function startVideoGeneration(params: {
       // every setting moves into `input`, snake-cased. The legacy /api/v1/veo/generate
       // body and the field mapping are in veo-provider-api.ts. The run's recipe is
       // marked as a jobs-API task below, which is how the status checks find it.
-      providerModelId = resolveProviderModelId(
-        runtimeConfig,
-        mode === 'veo3' || mode === 'veo3_lite' ? mode : 'veo3_fast',
-        mode === 'veo3' || mode === 'veo3_lite' ? mode : 'veo3_fast',
-      );
+      // Lite is the one tier left (a retired one was refused where the model was resolved).
+      providerModelId = resolveProviderModelId(runtimeConfig, 'veo3_lite', 'veo3_lite');
       if (providerReferenceImageUrls.length > 0 && aspectRatio === 'Auto') {
         // REFERENCE_2_VIDEO renders at 16:9 or 9:16 (Kie's Veo page, read 2026-10-20). The
         // catalog's quote rule refuses this on the unified path, but the workflow, template

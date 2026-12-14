@@ -2622,10 +2622,13 @@ function VideoCreator({
                     ? settings.model
                     : 'kling-3.0-video';
             const originalIsMultiShot = Boolean(settings?.isMultiShot);
-            const originalMode =
-                settings?.mode ||
-                VIDEO_MODELS[originalModelId].modeOptions[0]?.value ||
-                '';
+            // A tier the model no longer offers (Veo 3.1's Fast and Quality, which Kie retired on
+            // 2026-12-09) opens on the first it does, as a saved draft's does: kept as stored, it
+            // left the original's reference pictures waiting on a variant nobody can pick.
+            const offeredModes: readonly string[] = VIDEO_MODELS[originalModelId].modeOptions.map((option) => option.value);
+            const originalMode = offeredModes.length > 0 && !offeredModes.includes(settings?.mode ?? '')
+                ? offeredModes[0]
+                : settings?.mode || '';
             const originalShots = originalIsMultiShot && settings?.multiPrompts?.length ? settings.multiPrompts : null;
 
             // The original's model and settings, whatever the balance (#649), but for each the creator

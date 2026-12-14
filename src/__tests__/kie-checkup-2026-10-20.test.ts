@@ -344,18 +344,19 @@ describe('Wan 2.7 reference voice', () => {
 
 describe('Veo 3.1 reference runs', () => {
   // veo3 spec :43-52: REFERENCE_2_VIDEO "supports 16:9 & 9:16".
-  const references = { mode: 'veo3_fast', resolution: '720p', referenceMode: 'elements' };
+  // On Lite, the one tier left since Kie retired Fast and Quality (2026-12-09).
+  const references = { mode: 'veo3_lite', resolution: '720p', referenceMode: 'elements' };
 
   it('take 16:9 or 9:16 only', () => {
     expect(fieldErrorsFor(() => credits(runQuote('veo-3.1', { ...references, aspectRatio: 'Auto' }, [picture]))))
       .toHaveProperty('aspectRatio', 'Veo 3.1 renders reference runs at 16:9 or 9:16 only.');
-    expect(credits(runQuote('veo-3.1', { ...references, aspectRatio: '16:9' }, [picture]))).toBe(60);
-    expect(credits(runQuote('veo-3.1', { ...references, mode: 'veo3_lite', aspectRatio: '9:16' }, times(3, picture)))).toBe(30);
+    expect(credits(runQuote('veo-3.1', { ...references, aspectRatio: '16:9' }, [picture]))).toBe(30);
+    expect(credits(runQuote('veo-3.1', { ...references, aspectRatio: '9:16' }, times(3, picture)))).toBe(30);
   });
 
   it('keeps Auto for text and frame runs', () => {
-    expect(credits(runQuote('veo-3.1', { mode: 'veo3_fast', resolution: '720p', aspectRatio: 'Auto' }))).toBe(60);
-    expect(credits(runQuote('veo-3.1', { mode: 'veo3_fast', resolution: '720p', aspectRatio: 'Auto', referenceMode: 'frames' }, [startFrame]))).toBe(60);
+    expect(credits(runQuote('veo-3.1', { mode: 'veo3_lite', resolution: '720p', aspectRatio: 'Auto' }))).toBe(30);
+    expect(credits(runQuote('veo-3.1', { mode: 'veo3_lite', resolution: '720p', aspectRatio: 'Auto', referenceMode: 'frames' }, [startFrame]))).toBe(30);
   });
 });
 

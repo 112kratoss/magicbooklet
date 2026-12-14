@@ -15,6 +15,7 @@ import { descriptorBeforeKieCatalogInputs, operationBeforeKieCatalogInputs } fro
 import { descriptorBeforeKieCheckup, operationBeforeKieCheckup } from './fixtures/kie-checkup-2026-10-20';
 import { descriptorBeforeKlingElementMinimum } from './fixtures/kling-element-min-duration-2026-10-30';
 import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-10-28';
+import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
 
@@ -124,9 +125,11 @@ describe('reference-audit release', () => {
       const { schemaVersion, ...publicDescriptor } = entry.publicDescriptor;
       expect(schemaVersion).toBe(2);
       expect(publicDescriptor).toEqual(descriptorBeforeKieCheckup(descriptorBeforeMiniDefault(descriptorBeforeKieCatalogInputs(
-        descriptorBeforeVeoQualityReferences(descriptorBeforeKlingElementMinimum(descriptorBeforeSlotMinDurations(descriptor(modelId)))),
+        descriptorBeforeVeoQualityReferences(descriptorBeforeVeoLiteOnly(
+          descriptorBeforeKlingElementMinimum(descriptorBeforeSlotMinDurations(descriptor(modelId))),
+        )),
       ))));
-      const operation = operationBeforeKieCheckup(operationBeforeKieCatalogInputs(operations.get(modelId)!));
+      const operation = operationBeforeKieCheckup(operationBeforeKieCatalogInputs(operationBeforeVeoLiteOnly(operations.get(modelId)!)));
       expect(entry.pricingStrategy).toBe(operation.pricingStrategy);
       expect(entry.pricingConfig).toEqual(operation.pricingConfig);
       const { passthroughSettingKeys, ...validationConfig } = validationConfigAsReleased(
@@ -173,13 +176,15 @@ describe('reference-audit release', () => {
       }, { catalog }).costCredits).toBe(42);
     });
 
-    it('bills Veo quality 4K text-to-video at the listed 370', () => {
-      expect(quoteGenerationModel({
-        kind: 'video',
-        modelId: 'veo-3.1',
-        settings: { mode: 'veo3', resolution: '4k', aspectRatio: '16:9' },
-        inputCounts: {},
-      }).costCredits).toBe(370);
+    it('billed Veo quality 4K text-to-video at the listed 370', () => {
+      // Read from the release itself: Kie retired the Quality tier on 2026-12-09, so today's
+      // catalog quotes no Quality run (veo-lite-only-manifest.test.ts).
+      const veo = manifest.entries.find((candidate) => candidate.modelId === 'veo-3.1')!;
+      const quality = (veo.pricingConfig as {
+        branches: Array<{ pricing: { config: { table: Record<'false' | 'true', Record<string, number>> } } }>;
+      }).branches[0].pricing.config.table;
+      expect(quality.false['4k']).toBe(370);
+      expect(quality.true['4k']).toBe(370);
     });
   });
 

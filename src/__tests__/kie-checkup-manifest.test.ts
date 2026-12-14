@@ -18,6 +18,7 @@ import {
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-10-28';
+import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
 
@@ -148,12 +149,12 @@ describe('kie-checkup release', () => {
 
   it.each(CHANGED)('%s is the code build', (modelId) => {
     const released = entry(modelId);
-    const operation = operations.find((candidate) => candidate.modelId === modelId)!;
+    const operation = operationBeforeVeoLiteOnly(operations.find((candidate) => candidate.modelId === modelId)!);
     const { schemaVersion, ...publicDescriptor } = released.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(descriptorBeforeMiniDefault(descriptorBeforeVeoQualityReferences(
+    expect(publicDescriptor).toEqual(descriptorBeforeMiniDefault(descriptorBeforeVeoQualityReferences(descriptorBeforeVeoLiteOnly(
       descriptorBeforeSlotMinDurations(catalog.models.find((model) => model.id === modelId)!),
-    )));
+    ))));
     expect(released.webEnabled).toBe(true);
     expect(released.mobileEnabled).toBe(true);
     expect(released.adapterKey).toBe(operation.adapterKey);
@@ -196,7 +197,8 @@ describe('kie-checkup release', () => {
 
   it('refuses what Kie refuses: a Gemini clip over 30 s, a Veo reference run at Auto', () => {
     expect(Object.keys(refused(() => quoteRun('gemini-omni-video', { aspectRatio: '16:9' }, [clip(31)])))).not.toHaveLength(0);
-    expect(Object.keys(refused(() => quoteRun('veo-3.1', { aspectRatio: 'Auto', mode: 'veo3_fast', resolution: '720p', referenceMode: 'elements' }, [picture])))).not.toHaveLength(0);
-    expect(quoteRun('veo-3.1', { aspectRatio: '16:9', mode: 'veo3_fast', resolution: '720p', referenceMode: 'elements' }, [picture]).costCredits).toBe(60);
+    // On Lite, the tier today's descriptor still offers (Fast and Quality went on 2026-12-14).
+    expect(Object.keys(refused(() => quoteRun('veo-3.1', { aspectRatio: 'Auto', mode: 'veo3_lite', resolution: '720p', referenceMode: 'elements' }, [picture])))).not.toHaveLength(0);
+    expect(quoteRun('veo-3.1', { aspectRatio: '16:9', mode: 'veo3_lite', resolution: '720p', referenceMode: 'elements' }, [picture]).costCredits).toBe(30);
   });
 });

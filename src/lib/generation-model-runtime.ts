@@ -571,10 +571,8 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     pro: 'hailuo/2-3-image-to-video-pro',
   },
   'veo-3.1': {
-    default: 'veo3_fast',
+    default: 'veo3_lite',
     veo3_lite: 'veo3_lite',
-    veo3_fast: 'veo3_fast',
-    veo3: 'veo3',
   },
   'grok-imagine-video': {
     default: 'grok-imagine/text-to-video',
@@ -978,35 +976,16 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
         model.pricing,
       );
     case 'veo-3.1':
-      return conditional(
-        [{
-          conditions: [{
-            source: 'setting',
-            key: 'mode',
-            operator: 'equals',
-            value: 'veo3',
-          }],
-          pricing: lookup(
-            [
-              selector('inputCount', 'images', { presence: true }),
-              selector('setting', 'resolution', { defaultValue: '720p' }),
-            ],
-            {
-              false: model.pricing.veo3.text,
-              true: model.pricing.veo3.reference,
-            },
-          ),
-        }],
-        lookup(
-          [
-            selector('setting', 'mode', { defaultValue: 'veo3_fast' }),
-            selector('setting', 'resolution', { defaultValue: '720p' }),
-          ],
-          {
-            veo3_lite: model.pricing.veo3_lite,
-            veo3_fast: model.pricing.veo3_fast,
-          },
-        ),
+      // Keyed on the mode although Lite is the one tier left, so a retired tier a saved
+      // draft still names has no price here and the quote refuses it.
+      return lookup(
+        [
+          selector('setting', 'mode', { defaultValue: 'veo3_lite' }),
+          selector('setting', 'resolution', { defaultValue: '720p' }),
+        ],
+        {
+          veo3_lite: model.pricing.veo3_lite,
+        },
       );
   }
 }
@@ -1188,7 +1167,7 @@ function validationConfigForModel(
             { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' },
             { source: 'setting', key: 'mode', operator: 'notIn', value: [...VEO_REFERENCE_MODES] },
           ],
-          message: 'Reusable references require Veo Lite or Fast.',
+          message: 'Reusable references require Veo Lite.',
         },
         {
           // REFERENCE_2_VIDEO "supports 16:9 & 9:16" (veo3 spec, re-read 2026-10-20), and the

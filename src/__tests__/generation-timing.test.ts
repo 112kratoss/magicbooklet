@@ -167,9 +167,9 @@ describe('generation timing', () => {
     expect(estimateGenerationDurationMs({
       kind: 'video',
       model: 'veo-3.1',
-      mode: 'veo3',
+      mode: 'veo3_lite',
       durationSeconds: 8,
-    })).toBe(300_000);
+    })).toBe(210_000);
   });
 
   it('estimates motion generation duration from model, duration, and resolution', () => {

@@ -78,6 +78,13 @@ describe('workflow canvas node summaries', () => {
     const veo = normalizeNodeData('video-generate', {
       model: 'veo-3.1',
       aspectRatio: '16:9',
+      mode: 'veo3_lite',
+      duration: 8,
+    } as never) as VideoGenerateNodeData;
+    // A node saved on a tier Kie has since retired (2026-12-09).
+    const veoSavedOnQuality = normalizeNodeData('video-generate', {
+      model: 'veo-3.1',
+      aspectRatio: '16:9',
       mode: 'veo3',
       duration: 8,
     } as never) as VideoGenerateNodeData;
@@ -94,9 +101,12 @@ describe('workflow canvas node summaries', () => {
     ]);
     expect(getVideoGenerateNodeSummary(veo)).toEqual([
       '16:9 • 8s fixed',
-      'Quality • 720p',
+      'Lite • 720p',
       'Frames mode',
     ]);
+    // It opens on Lite, the tier left, so the workflow quotes and runs what Kie still makes.
+    expect(veoSavedOnQuality.mode).toBe('veo3_lite');
+    expect(getVideoGenerateNodeSummary(veoSavedOnQuality)).toEqual(getVideoGenerateNodeSummary(veo));
   });
 
   it('adds capability counts to image and video summaries when runtime validation is available', () => {

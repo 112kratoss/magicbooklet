@@ -130,15 +130,16 @@ describe('the sides production publishes', () => {
 });
 
 describe('Veo 3.1 by variant', () => {
-  it('offers references on Lite and Fast, where Kie and the quote take them, and frames alone on Quality', () => {
-    for (const mode of ['veo3_lite', 'veo3_fast']) {
-      const sides = sidesOf(code, 'veo-3.1', { mode });
-      expect(sides.frames, mode).toEqual({ start: true, end: true, startRequired: false });
-      expect(sides.references, mode).toEqual({ pictures: 3, keepsStart: false, budget: null });
+  it('offers references on Lite, the one tier Kie still runs, and frames alone on a retired tier a draft still names', () => {
+    const lite = sidesOf(code, 'veo-3.1', { mode: 'veo3_lite' });
+    expect(lite.frames).toEqual({ start: true, end: true, startRequired: false });
+    expect(lite.references).toEqual({ pictures: 3, keepsStart: false, budget: null });
+    // Fast and Quality went on 2026-12-09 (release veo-lite-only-20261214); the gate stays.
+    for (const retired of ['veo3_fast', 'veo3']) {
+      const sides = sidesOf(code, 'veo-3.1', { mode: retired });
+      expect(sides.frames, retired).toEqual({ start: true, end: true, startRequired: false });
+      expect(sides.references, retired).toBeNull();
     }
-    const quality = sidesOf(code, 'veo-3.1', { mode: 'veo3' });
-    expect(quality.frames).toEqual({ start: true, end: true, startRequired: false });
-    expect(quality.references).toBeNull();
     // The release at the snapshot opened them on Quality too, where the quote refused them;
     // release veo-quality-references-20261030 publishes the gate.
     expect(sidesOf(production, 'veo-3.1', { mode: 'veo3' }).references).toMatchObject({ pictures: 3 });

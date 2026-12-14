@@ -1260,16 +1260,11 @@ describe('a page run with a named reference picture', () => {
       request: { model: 'happyhorse-1-1/reference-to-video', input: { reference_image: [REFERENCE] } },
     },
     {
-      label: 'Veo 3.1 Fast',
-      modelId: 'veo-3.1',
-      settings: { mode: 'veo3_fast', duration: 8, resolution: '720p' },
-      // Kie's jobs API: model veo-3-1, the tier and the fields inside `input`.
-      request: { model: 'veo-3-1', input: { model: 'veo3_fast', generation_type: 'REFERENCE_2_VIDEO', image_urls: [REFERENCE] } },
-    },
-    {
+      // The one tier Kie still runs (Fast and Quality went on 2026-12-09).
       label: 'Veo 3.1 Lite',
       modelId: 'veo-3.1',
       settings: { mode: 'veo3_lite', duration: 8, resolution: '720p' },
+      // Kie's jobs API: model veo-3-1, the tier and the fields inside `input`.
       request: { model: 'veo-3-1', input: { model: 'veo3_lite', generation_type: 'REFERENCE_2_VIDEO', image_urls: [REFERENCE] } },
     },
     {

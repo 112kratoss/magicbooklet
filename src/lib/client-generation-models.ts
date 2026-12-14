@@ -572,7 +572,7 @@ export const VIDEO_MODELS = {
   'veo-3.1': {
     id: 'veo-3.1' as const,
     displayName: 'Veo 3.1',
-    description: 'Google-class video generation with fast and quality variants',
+    description: 'Google-class video generation with native audio',
     supportsMultiShot: false,
     supportsSound: false,
     supportsFixedLens: false,
@@ -581,8 +581,6 @@ export const VIDEO_MODELS = {
     resolutions: ['720p', '1080p', '4k'] as const,
     modeOptions: [
       { value: 'veo3_lite', label: 'Lite' },
-      { value: 'veo3_fast', label: 'Fast' },
-      { value: 'veo3', label: 'Quality' },
     ] as const,
   },
   'grok-imagine-video': {
@@ -824,7 +822,7 @@ export const VIDEO_MODELS = {
 export type VideoModelId = keyof typeof VIDEO_MODELS;
 
 /** Mirrors `VEO_REFERENCE_MODES` in @/lib/models: the Veo 3.1 variants that take reference pictures. */
-export const VEO_REFERENCE_MODES = ['veo3_lite', 'veo3_fast'] as const;
+export const VEO_REFERENCE_MODES = ['veo3_lite'] as const;
 
 /**
  * Mirrors the server implementation in @/lib/models. This is the fallback used before
@@ -854,7 +852,7 @@ export function getVideoElementSupport(
   if (modelId === 'veo-3.1') {
     return (VEO_REFERENCE_MODES as readonly (string | undefined)[]).includes(options.mode)
       ? { enabled: true, maxElements: 3, maxNamed: 3, reason: null }
-      : { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable references require Veo Lite or Fast.' };
+      : { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable references require Veo Lite.' };
   }
   // 7 image_urls (Gemini Omni 1.1 Flash, both Grok Imagine Video ids) and 7 image_references (PixVerse V6).
   if (

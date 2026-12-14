@@ -135,8 +135,10 @@ describe('the Veo 3.1 jobs-API task body', () => {
 });
 
 describe('the Veo 3.1 tier', () => {
-  // Production's providerModelMap for veo-3.1 is { veo3, veo3_fast, veo3_lite,
-  // default: veo3_fast }: the mode ids, which are also the jobs API's input.model enum.
+  // Production's providerModelMap for veo-3.1 was { veo3, veo3_fast, veo3_lite,
+  // default: veo3_fast } until release veo-lite-only-20261214 left Lite alone: the mode
+  // ids, which are also the jobs API's input.model enum. The reader still knows all three,
+  // for rows started on a tier Kie has since retired.
   it.each([
     ['veo3', 'veo3'],
     ['veo3_fast', 'veo3_fast'],
@@ -344,13 +346,11 @@ describe('the video a finished jobs-API Veo task produced', () => {
 
 describe('the Veo 3.1 price after the move', () => {
   // Kie's per-video credits for model veo-3-1 (kie.ai/veo-3-1 `pricingDesc`, read
-  // 2026-10-20): "Lite mode … 720P — 30 credits … 1080P — 35 … 4K — 150", "Fast mode …
-  // 60 … 65 … 180", "Quality mode … 250 … 255 … 370". The app charges the same
-  // figures, and the move changes neither side.
+  // 2026-12-14): "Lite mode … 720P — 30 credits … 1080P — 35 … 4K — 150", the one tier it
+  // lists since it retired Fast (60 / 65 / 180) and Quality (250 / 255 / 370) on 2026-12-09.
+  // The app charges the same figures; the move to the jobs API changed neither side.
   const KIE_CREDITS_PER_VIDEO = {
     veo3_lite: { '720p': 30, '1080p': 35, '4k': 150 },
-    veo3_fast: { '720p': 60, '1080p': 65, '4k': 180 },
-    veo3: { '720p': 250, '1080p': 255, '4k': 370 },
   } as const;
   const CASES = (Object.keys(KIE_CREDITS_PER_VIDEO) as Array<keyof typeof KIE_CREDITS_PER_VIDEO>)
     .flatMap((mode) => (['720p', '1080p', '4k'] as const).map((resolution) => ({
@@ -371,17 +371,15 @@ describe('the Veo 3.1 price after the move', () => {
   const codeConfig = buildCodeGenerationModelOperations().find((entry) => entry.modelId === 'veo-3.1');
   // The newest catalog release that carries Veo 3.1: production quotes from its entry once it is published.
   const releaseEntry = (JSON.parse(readFileSync(
-    path.join(process.cwd(), 'config/generation-model-catalog/releases/2026-10-30-veo-quality-references.json'),
+    path.join(process.cwd(), 'config/generation-model-catalog/releases/2026-12-14-veo-lite-only.json'),
     'utf8',
   )) as { entries: Array<GenerationModelOperationalConfig> }).entries.find((entry) => entry.modelId === 'veo-3.1');
 
   it('keeps the providerModelMap the tiers are read from', () => {
     for (const config of [codeConfig, releaseEntry]) {
       expect(config?.providerModelMap).toEqual({
-        default: 'veo3_fast',
+        default: 'veo3_lite',
         veo3_lite: 'veo3_lite',
-        veo3_fast: 'veo3_fast',
-        veo3: 'veo3',
       });
     }
   });
