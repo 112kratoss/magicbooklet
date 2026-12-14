@@ -89,7 +89,7 @@ jobs:
         run: npm run build:verify
 
   e2e:
-    name: E2E smoke (${{ matrix.shard }}/2)
+    name: E2E smoke (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # The suite grows with every spec and runs on one worker: 26 to 28
     # minutes on 2026-11-12 (248 tests took 41 on main's f21e71def), then 274
@@ -104,10 +104,20 @@ jobs:
     # routes each and take about half the time; the owner chose shards over
     # retries (2026-11-17). fail-fast is off so one shard's failure never
     # cancels the other's run, and each keeps its own traces.
+    # Four runners since 2026-12-14. The two had grown back to where the one
+    # was: 49 to 52 and 36 to 47 minutes on main's runs from 2026-12-11 to
+    # 12-14, and on 2a5c68e0e (#1075, three more specs; 538 tests in all) the
+    # first shard's 270 took 59 to 62 minutes and the dev server restarted on
+    # its memory threshold in the last two minutes of both tries, failing the
+    # test in flight (run 49351798219, attempts 2 and 3: a different test each
+    # time), so no release went out. The shard list below is the only place
+    # that says how many there are: the job's name and the --shard argument
+    # read the count from it. Add one when the slowest shard nears 45 minutes;
+    # the restart comes near 60.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     timeout-minutes: 70
     steps:
       - name: Check out repository
@@ -158,7 +168,7 @@ jobs:
       # tests/e2e/support/supabase-server-stub.cjs, and every other read fails),
       # none of the app's variables from the job's env, and no .env file.
       - name: Run E2E smoke tests
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         # `next dev` exits and restarts when its heap nears V8's limit
         # ("Server is approaching the used memory threshold, restarting..."),
         # and a page opened during the restart spends its whole 60 seconds

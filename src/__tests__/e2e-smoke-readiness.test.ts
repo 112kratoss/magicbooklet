@@ -204,16 +204,24 @@ describe('E2E smoke job', () => {
   // One runner's dev server, compiling every route for about 55 minutes, restarted on its memory
   // threshold once or twice a run and failed the test in flight (2026-11-17). Two shards, each a runner
   // with a server of its own, take half the routes and half the time; neither cancels the other.
-  it('splits the suite across two runners that run every shard to the end', () => {
+  // By 2026-12-14 the two had grown back to an hour and the restart (main at 2a5c68e0e, twice), so
+  // there are four. The matrix is the one place that says so: the name and the --shard argument read
+  // its length (strategy.job-total), and a count typed into either would split the suite wrongly the
+  // next time a shard is added, running some tests twice or not at all.
+  it('splits the suite across four runners that run every shard to the end', () => {
     const workflow = read('.github/workflows/quality.yml');
     const start = workflow.indexOf('\n  e2e:');
     // The job, up to the job that follows it.
     const job = workflow.slice(start, workflow.indexOf('\n  mobile:', start));
 
     expect(start).toBeGreaterThan(-1);
-    expect(job).toContain('name: E2E smoke (${{ matrix.shard }}/2)');
-    expect(job).toMatch(/strategy:\n\s+fail-fast: false\n\s+matrix:\n\s+shard: \[1, 2\]/);
-    expect(job).toContain('run: npm run test:e2e -- --shard=${{ matrix.shard }}/2');
+    expect(job).toContain('name: E2E smoke (${{ matrix.shard }}/${{ strategy.job-total }})');
+    // The shard list is the matrix's only key (the job's next key follows it), with nothing added
+    // or left out, so the matrix's job count is the shard count.
+    expect(job).toMatch(/strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}shard: \[1, 2, 3, 4\]\n {4}timeout-minutes:/);
+    expect(job).toContain('run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
+    // No shard is named by a typed total anywhere in the job.
+    expect(job).not.toMatch(/--shard=[^\n]*\/\d/);
   });
 
   // The dev server answers the server-side Supabase reads of the pages specs draw (the creator
