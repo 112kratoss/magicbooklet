@@ -256,7 +256,12 @@ describe('what the planner is told about its fields', () => {
   });
 
   it('an image plan is told nothing about video fields', () => {
-    expect(buildEnhancerSystemPrompt('image', 'gpt-image-2', {}, 'a product still')).not.toContain('Field rules:');
+    // It has field rules of its own (prompt-enhancer-image-compile.test.ts).
+    const system = buildEnhancerSystemPrompt('image', 'gpt-image-2', {}, 'a product still');
+
+    expect(system).not.toContain('audioCue');
+    expect(system).not.toContain('Write no time stamps');
+    expect(system).not.toContain('only in dialogue');
   });
 });
 

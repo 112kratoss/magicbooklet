@@ -150,6 +150,32 @@ day it was read, what it says in our words) and from reading live output of
 Checked on live output on 2026-12-14 (11 cases, no hard failure). Not checked: what the video
 models make of the new prompts, which needs paid runs.
 
+### Images, the same day
+
+Read in live output first: "make her jacket red" on an attached photo came back as 89 words that
+described a new portrait, under a file name the planner made up ("input_file_0.png"), with
+"Preserve Preserve…" and "Keep Keep…" and "in A serene…".
+
+- **An edit stays an edit.** The image plan has `operation` (create, edit, combine) and `change`.
+  An edit compiles to the picture, the one change and what stays the same, and none of a scene's
+  fields. Source: Google's image generation guide for Gemini, its editing section (ai.google.dev,
+  read 2026-12-14: name the input, change one element, end on what is kept), and OpenAI's image
+  prompting guide (read 2026-12-14: "change only X", "keep everything else the same"), which is
+  the wording GPT Image gets. A combine opens on how the pictures come together, and its scene
+  fields stay empty unless the creator described a scene.
+- **The planner is told it cannot see the picture** and how to name it: "the provided image", by
+  order ("image 1", "image 2") or by the creator's `@handle`. A file name it makes up anyway is
+  rewritten.
+- **Each label once.** Anchors and constraints the planner wrote with their own "Preserve" or
+  "Keep", or as instructions ("Do not add…", "no watermark"), are written as they read.
+- **A scene's sentences end as sentences**, as for video; the planner is asked for full sentences
+  (not for the caption-and-tail models), and a setting that is a sentence no longer gets "in".
+- **Quoted words for the picture** go where the model's text belongs (GPT Image's `Text:` line)
+  even where the planner planned none; before, the safeguard appended them at the prompt's end.
+
+Checked on live output (7 image cases, no hard failure): the jacket edit is 46 words, the removal
+53, the combine 31 to 36. Not checked: the pictures the models make from them.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and

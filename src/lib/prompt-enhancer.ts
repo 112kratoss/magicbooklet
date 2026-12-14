@@ -73,6 +73,10 @@ export interface EnhancerContext {
 }
 
 interface ImagePromptSpec {
+  /** A new picture, a change to an attached one, or attached ones brought together. */
+  operation: 'create' | 'edit' | 'combine';
+  /** An edit's one change, or how a combine's pictures come together: one imperative sentence. */
+  change: string;
   subject: string;
   setting: string;
   composition: string;
@@ -708,10 +712,13 @@ const IMAGE_PROMPT_SPEC_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
   required: [
+    'operation', 'change',
     'subject', 'setting', 'composition', 'cameraFraming', 'lighting',
     'materialDetail', 'readableText', 'referenceAnchors', 'constraints', 'finish',
   ],
   properties: {
+    operation: { type: 'string', enum: ['create', 'edit', 'combine'] },
+    change: { type: 'string' },
     subject: { type: 'string' },
     setting: { type: 'string' },
     composition: { type: 'string' },
@@ -785,11 +792,79 @@ export function getPlannerResponseSchema(selectedModel: string): Record<string, 
   return null;
 }
 
-function buildImagePlannerSchemaBlock(): string {
+/**
+ * How an image plan says what the run is: a new picture, a change to an attached one, or attached
+ * ones brought together. Without this the planner had one shape for all three, a scene, so
+ * "make her jacket red" on a photo came back as a new portrait described from nothing, under file
+ * names it made up for a picture it never saw (live output, 2026-12-14).
+ */
+/**
+ * Models that take an attached picture as a reference for a new picture, never as the picture
+ * to change. Ideogram Character's own rules ask for the five things the reference cannot
+ * supply, and Ideogram v3's say a remix is "not an edit command": an edit plan, which leaves
+ * the scene empty, is the opposite of both.
+ */
+const REFERENCE_ONLY_IMAGE_MODELS = new Set(['ideogram-character', 'ideogram-v3']);
+
+/** How this model's own rules name attached pictures by order: "image 1", or "Picture 1" (Qwen, MiniMax). */
+function pictureWord(playbook?: EnhancerPlaybook): 'image' | 'Picture' {
+  return playbook && [...playbook.strategyRules, ...playbook.workflowRules].some((rule) => /\bPicture 1\b/.test(rule))
+    ? 'Picture'
+    : 'image';
+}
+
+function buildImageOperationRules(context?: EnhancerContext, playbook?: EnhancerPlaybook): string[] {
+  const pictures = context?.referenceImageCount ?? 0;
+  if (pictures === 0) {
+    return ['No picture is attached, so operation is "create" and change stays empty.'];
+  }
+
+  const word = pictureWord(playbook);
+  const naming = [
+    `Pictures attached: ${pictures}. You cannot see the picture, so never describe what it shows or guess what is in it.`,
+    pictures === 1
+      ? 'Refer to it as "the provided image", or by the @handle the creator used. Never make up a file name.'
+      : `Refer to them by order as "${word} 1", "${word} 2", or by the @handles the creator used. Never make up a file name.`,
+  ];
+  if (playbook && REFERENCE_ONLY_IMAGE_MODELS.has(playbook.modelId)) {
+    return [
+      ...naming,
+      'This model takes an attached picture as a reference for a new picture, never as a picture to edit, so operation is "create" and change stays empty.',
+    ];
+  }
+
+  return [
+    ...naming,
+    'operation is one of:',
+    '- edit: the creator asks to change part of an attached picture and keep the rest (recolour, remove, add, replace, restyle, relight). Put the one change in change as a single imperative sentence that names the target and its new state; where something is added or replaced, say there that it matches the light and perspective of the picture. List what must stay as it is in referenceAnchors. Leave subject, setting, composition, cameraFraming, lighting, materialDetail and finish empty: an edit is the change and what stays, 20 to 70 words once compiled.',
+    ...(pictures > 1
+      ? ['- combine: attached pictures are brought into one. Put how they come together in change as one imperative sentence that names each picture, and leave subject empty. Leave setting, composition, cameraFraming, lighting, materialDetail and finish empty too unless the creator described a new scene in words: a backdrop, a lens or a light they did not ask for replaces the ones in their pictures.']
+      : []),
+    '- create: a new picture, with the attached picture as the reference for a subject, a product or a style. change stays empty.',
+    // The locked sentence is the prompt's opening there, and a rephrased change would replace it.
+    ...(context?.elementEnhancementMode === 'append-only'
+      ? ['In append-only mode the creator\'s sentence is the change, word for word: write it in change exactly as given.']
+      : []),
+  ];
+}
+
+function buildImagePlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
   return [
     'Return JSON only using this ImagePromptSpec schema:',
-    '{"subject":"","setting":"","composition":"","cameraFraming":"","lighting":"","materialDetail":"","readableText":null,"referenceAnchors":[],"constraints":[],"finish":""}',
+    '{"operation":"create","change":"","subject":"","setting":"","composition":"","cameraFraming":"","lighting":"","materialDetail":"","readableText":null,"referenceAnchors":[],"constraints":[],"finish":""}',
     'Set readableText to null when the user did not request readable text. Otherwise use {"exactText":"","placement":"","treatment":""}.',
+    // Left null for a quoted headline, the words reached the prompt only as a line the safeguard
+    // appended at its end, with no place and no lettering (live output, 2026-12-14).
+    'When the creator quotes words to appear in the picture (a headline, a caption, a label, a sign), readableText is required: exactText is their words exactly, placement says where they sit, treatment says the lettering.',
+    ...buildImageOperationRules(context, playbook),
+    'Field rules:',
+    '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
+    // The caption-and-tail models take a comma list after the caption, so their fields stay fragments.
+    ...(playbook?.compilerProfile === 'caption-tail'
+      ? []
+      : ['- Write subject, setting, composition, cameraFraming, lighting, materialDetail and finish each as one full sentence that opens on a capital letter, or leave it empty.']),
+    '- referenceAnchors are short noun phrases for what must stay as it is ("the label", "her face and hair"), with no "preserve" or "keep" in front.',
+    '- constraints are short phrases too ("no watermark", "the cap closed").',
   ].join('\n');
 }
 
@@ -829,7 +904,7 @@ function buildPlannerTaskBlock(playbook: EnhancerPlaybook, scenario: PromptScena
       `Planner task: Build an ImagePromptSpec for ${playbook.label} in the ${scenario} scenario.`,
       'The app will compile your JSON into the final prompt, so do not write the final prompt yourself.',
       ...playbook.plannerNotes.map((note) => `- ${note}`),
-      buildImagePlannerSchemaBlock(),
+      buildImagePlannerSchemaBlock(context, playbook),
     ].join('\n');
   }
 
@@ -998,18 +1073,70 @@ function preserveNamedHandles(
 }
 
 /**
+ * What may stand between a verb that takes lettering away and the quoted words, for the words
+ * to be that lettering: a phrase that names lettering and nothing else ("the caption", "the old
+ * neon sign that says"), or a bare "the" where the noun follows the quote ('without the "Sale"
+ * sticker'). No comma, colon or dash, no second clause, no pronoun.
+ */
+const NAMES_LETTERING = new RegExp(
+  '^(?:(?:the|a|an|that|this|any|all|its)\\s+)?'
+  + '(?:(?!(?:and|then|while|as|or|but|add|write|put|with|to|plus|it|them|her|him|she|he|they)\\b)[\\p{L}-]+\\s+){0,2}'
+  + '(?:signs?|captions?|texts?|labels?|words?|headlines?|titles?|taglines?|slogans?|logos?|watermarks?|stickers?|banners?|lettering|writing|subtitles?|stamps?|tags?|badges?|inscriptions?)'
+  // Not "saying": after a thing someone is without, it may be the someone ('A guard without
+  // his badge saying "Let me in"').
+  + '(?:\\s+(?:that|which)\\s+(?:says?|reads?)|\\s+(?:reading|labell?ed|titled|called|marked))?$'
+  + '|^(?:the|a|an|that|this|any)?$',
+  'iu',
+);
+
+/**
+ * Whether the request takes the quoted words away: it removes them ('remove the caption "Summer
+ * Sale"', 'without the "Sale" sticker'), or they are the old state of a replacement ('change the
+ * sign that reads "OPEN" to say "CLOSED"', 'replace "OPEN" with "CLOSED"').
+ *
+ * Lettering taken away is the thing to prove. Read the other way round, as "no verb of speech
+ * stands between", this dropped every line said after a "without" or a "remove" ('A woman
+ * without makeup saying "This is my real skin"') and every headline after one ('a poster
+ * without people, with the headline "Fresh Drop"'). Words not proven taken away are restored.
+ */
+function quoteIsTakenAway(prompt: string, start: number, end: number): boolean {
+  const clause = prompt.slice(0, start).split(/[.!?;]\s/).pop() ?? '';
+  // Nothing quoted stands between the verb and these words: in 'change "OPEN" to "CLOSED"' the
+  // second quote is the new state.
+  const sinceLastQuote = clause.slice(Math.max(clause.lastIndexOf('"'), clause.lastIndexOf('”')) + 1);
+  const leadsToLettering = (verb: RegExp) => {
+    const found = lastMatch(verb, sinceLastQuote);
+    return found !== null
+      && found.index !== undefined
+      && NAMES_LETTERING.test(sinceLastQuote.slice(found.index + found[0].length).trim());
+  };
+
+  // Not "drop" or "take out": they also mean to say, to add and to produce ('drop a "link in
+  // bio" at the end', 'take out a sign that says "Free hugs"').
+  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:off|away)|hide)\b/gi)) {
+    return true;
+  }
+  // A replacement names its new state in a second quote: 'to say "CLOSED"', 'with "CLOSED"'.
+  return leadsToLettering(/\b(?:change|changing|replace|replacing|swap|swapping|turn|switch|update|rewrite)\b/gi)
+    && /^\s*,?\s*(?:to|into|with|for|so (?:it|that))\b[^"“.]{0,30}["“]/i.test(prompt.slice(end));
+}
+
+/**
  * The user's quoted strings (headlines, spoken lines) are a hard contract: if
  * the enhancement dropped one, append it back explicitly rather than shipping
  * a prompt that silently lost the copy.
  */
 function preserveQuotedText(originalPrompt: string, enhancedPrompt: string): string {
-  const quoted = originalPrompt.match(/["“]([^"“”]{2,80})["”]/g);
-  if (!quoted) {
+  const quoted = [...originalPrompt.matchAll(/["“]([^"“”]{2,80})["”]/g)];
+  if (quoted.length === 0) {
     return enhancedPrompt;
   }
 
   const missing = quoted
-    .map((match) => match.slice(1, -1).trim())
+    // Words the request takes away are not a contract to keep: appended back, "remove the caption
+    // "Summer Sale"" and "change "OPEN" to "CLOSED"" asked the model for the opposite.
+    .filter((match) => !quoteIsTakenAway(originalPrompt, match.index, match.index + match[0].length))
+    .map((match) => match[1].trim())
     .filter((text) => text.length > 0 && !enhancedPrompt.toLowerCase().includes(text.toLowerCase()));
 
   if (missing.length === 0) {
@@ -1018,6 +1145,11 @@ function preserveQuotedText(originalPrompt: string, enhancedPrompt: string): str
 
   const restored = missing.map((text) => `"${text}"`).join(', ');
   return `${enhancedPrompt.trim()} Include the exact text ${restored} verbatim.`;
+}
+
+/** A string as a pattern that matches itself. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function normalizeWhitespace(value: string): string {
@@ -1068,7 +1200,7 @@ function capitalizeFirst(value: string): string {
  * barista glides…, Warm café light, Smooth and natural motion, 5s." through every field of the
  * plan (read in live output, 2026-12-14).
  */
-function proseFromParts(parts: Array<string | null | undefined>): string {
+function proseFromParts(parts: Array<string | null | undefined>, separator = ', '): string {
   const cleaned = parts
     .map((part) => normalizeText(part ?? '').replace(/[\s.,;:]+$/, ''))
     .filter((part) => part.length > 0);
@@ -1081,7 +1213,7 @@ function proseFromParts(parts: Array<string | null | undefined>): string {
     if (sentences.length === 0 || opensSentence(part)) {
       sentences.push(part);
     } else {
-      sentences[sentences.length - 1] += `, ${part}`;
+      sentences[sentences.length - 1] += `${separator}${part}`;
     }
   }
 
@@ -1611,12 +1743,148 @@ function listWithAnd(values: string[]): string {
   return `${cleaned.slice(0, -1).join(', ')}, and ${cleaned.at(-1)}`;
 }
 
+const KEEP_VERB = /^(?:please\s+)?(?:preserve|keep|maintain|retain)\s+/i;
+// "Make and model of the car" and "No. 5 bottle shape" are things, not instructions.
+const INSTRUCTION_START = /^(?:only|do not|don't|never|avoid|remove|change|replace|add|make|ensure|must|no|without)\s+(?!(?:and|or|of)\b)\S/i;
+/**
+ * A constraint or an anchor that only says to keep the rest, and names nothing: an edit's
+ * closing sentence says it. "Keep everything else unchanged" and "Keep all elements except the
+ * jacket identical to the original" are that sentence; "Keep all text sharp" and "Keep the rest
+ * of the logo" name something and stay.
+ */
+const THE_REST = '(?:everything(?: else)?|all else|all (?:the )?(?:other )?(?:elements|details|parts|aspects|things)|the rest(?: of (?:the|this) (?:image|picture|photo|scene))?|every other (?:element|detail|part|aspect))';
+const KEEP_THE_REST = new RegExp(
+  `^(?:please\\s+)?(?:keep|preserve|maintain|retain|leave)\\s+${THE_REST}`
+  + '(?:\\s+(?:exactly\\s+)?(?:the same|unchanged|identical|untouched|intact|as is|as it is|as they are))?'
+  + '(?:\\s+(?:as|to)(?:\\s+in)?(?:\\s+the)?(?:\\s+(?:original|provided|source|input))?(?:\\s+(?:image|picture|photo))?)?'
+  + '(?:\\s*,?\\s*except\\b.*)?$',
+  'i',
+);
+/** An anchor that is the rest itself ("everything else"), which the closing sentence already keeps. */
+const IS_THE_REST = new RegExp(`^${THE_REST}(?:\\s+(?:exactly\\s+)?(?:the same|unchanged|identical|untouched|intact|as is))?$`, 'i');
+/** A change that opens on what to do, which reads on after "Using the provided image, ". */
+const IMPERATIVE_START = /^(?:change|make|remove|add|replace|turn|recolou?r|swap|put|set|give|brighten|darken|blur|crop|erase|delete|insert|place|move|restyle|relight|convert|extend|fill|paint|colou?r|lighten|sharpen|rotate|flip|shift|apply|adjust|transform|render|dress|open|close|clean|fix|enhance|increase|decrease|reduce|soften|straighten|tint|update|use|show|hide|retouch|smooth|widen|narrow|raise|lower|expand|shrink|trim|cut|blend|match|restore|repair|redraw|repaint)\b/i;
+const OWN_CONSTRAINT_START = /^(?:keep|leave|maintain|preserve|retain|do not|don't|never|avoid|no|only|without|must|ensure|remove)\b/i;
+
+/**
+ * A plan's anchors as what they are. The planner writes most as "Preserve the label…", which
+ * under our own "Preserve" read "Preserve Preserve the label…", and some as instructions ("Only
+ * modify the jacket"), which are not things to preserve at all.
+ */
+function readAnchors(referenceAnchors: string[]): { kept: string[]; instructions: string[] } {
+  const kept: string[] = [];
+  const instructions: string[] = [];
+  for (const raw of referenceAnchors) {
+    const anchor = normalizeText(raw).replace(/[\s.,;:]+$/, '');
+    if (!anchor) continue;
+    if (INSTRUCTION_START.test(anchor)) {
+      instructions.push(anchor);
+    } else {
+      kept.push(anchor.replace(KEEP_VERB, ''));
+    }
+  }
+  return { kept, instructions };
+}
+
 function buildReferenceSentence(referenceAnchors: string[]): string {
-  if (referenceAnchors.length === 0) {
-    return '';
+  const { kept, instructions } = readAnchors(referenceAnchors);
+
+  return joinPromptSentences([
+    kept.length > 0 ? ensureSentence(`Preserve ${listWithAnd(kept)}`) : '',
+    ...instructions.map((instruction) => ensureSentence(capitalizeFirst(instruction))),
+  ]);
+}
+
+/**
+ * A scene's setting as it joins the subject: a lowercase fragment gets "in" unless it opens on a
+ * preposition of its own; a sentence stands as written ("in A serene tropical beach…" was read
+ * in live output).
+ */
+function settingPhrase(setting: string): string {
+  const normalized = normalizeText(setting);
+  if (!normalized) return '';
+  if (/^["“']?\p{Lu}/u.test(normalized)) return normalized;
+  return /^(?:in|on|at|inside|outside|under|against|beside|near|by|within|over|across|amid|among|atop|behind|beneath|between|above|below|along|around)\b/i.test(normalized)
+    ? normalized
+    : `in ${normalized}`;
+}
+
+/** A name a planner makes up for a picture it was only told of: "input_file_0.png", "image_0". */
+const MADE_UP_PICTURE_NAME = /(?<![@\w])(?:input_(?:file|image)|image|img|reference|ref)_(\d{1,2})(?:\.(?:png|jpe?g|webp))?(?!\w)/gi;
+
+/**
+ * Rewrites the names a planner makes up for attached pictures as the creator and the model's
+ * own guide say them. It reads the whole plan first: a planner counts from 0 or from 1, and the
+ * same picture has to get the same name in every field. Nothing is renamed with no picture
+ * attached, after an "@" (a creator's handle), or where the creator typed the name themself.
+ */
+function attachedPictureNamer(
+  plannerOutput: Record<string, unknown>,
+  userPrompt: string,
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
+): (text: string) => string {
+  const pictures = context?.referenceImageCount ?? 0;
+  if (pictures === 0) {
+    return (text) => text;
   }
 
-  return ensureSentence(`Preserve ${listWithAnd(referenceAnchors)}`);
+  // The creator's own names, each as a whole word: typing "image_10" excuses no "image_1".
+  const typed = new Set([...userPrompt.matchAll(MADE_UP_PICTURE_NAME)].map((match) => match[0].toLowerCase()));
+  const madeUp = (name: string) => !typed.has(name.toLowerCase());
+  // Every string of the plan, as written: in its JSON a line break is the letters "\n", which
+  // hide the name after them.
+  const texts: string[] = [];
+  const collect = (value: unknown) => {
+    if (typeof value === 'string') {
+      texts.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (isRecord(value)) {
+      Object.values(value).forEach(collect);
+    }
+  };
+  collect(plannerOutput);
+  const indices = texts
+    .flatMap((text) => [...text.matchAll(MADE_UP_PICTURE_NAME)])
+    .filter((match) => madeUp(match[0]))
+    .map((match) => Number(match[1]));
+  // The planner counts from 0 (every name read live did). It counts from 1 only where its
+  // names say so: none is 0 and the highest is the number of pictures.
+  const first = !indices.includes(0) && Math.max(...indices, 0) === pictures ? 1 : 0;
+  const word = pictureWord(playbook);
+
+  return (text) => text.replace(MADE_UP_PICTURE_NAME, (name, index: string) => {
+    if (!madeUp(name)) {
+      return name;
+    }
+    return pictures === 1 ? 'the provided image' : `${word} ${Number(index) - first + 1}`;
+  });
+}
+
+/**
+ * Words the creator quoted to be written in the picture, where the request leads into the quote
+ * with a word for lettering ('the headline "Fresh Drop"', 'a sign that says "OPEN"'). A quote
+ * that names a style or a mood ('in the style of "Blade Runner"', 'the vibe "quiet luxury"') or
+ * lettering to take away ('with no caption', 'remove the text "Sale"') is not words to write.
+ */
+function quotedWordsToWrite(userPrompt: string): string | undefined {
+  const quote = /["“]([^"”]{2,})["”]/.exec(userPrompt);
+  if (!quote) {
+    return undefined;
+  }
+  const lead = userPrompt.slice(0, quote.index);
+  // "with no caption", "not the headline": the lettering word itself is refused.
+  const refused = /\b(?:no|not|never|instead of)\s+(?:(?:the|a|an|any)\s+)?[\p{L}-]*\s*$/iu.test(lead.replace(/[\s:,]+$/, ' '));
+  if (
+    !/\b(?:says?|saying|reads?|reading|text|headline|caption|title|titled|label|labell?ed|sign|words?|slogan|tagline|written|lettering|typography|banner|logo|called|named)\b[^"“]{0,24}$/i.test(lead)
+    || /\b(?:style of|vibe|mood|feel|feeling|aesthetic|inspired by|like(?: the| a| an)?)\s*$/i.test(lead)
+    || refused
+    || quoteIsTakenAway(userPrompt, quote.index, quote.index + quote[0].length)
+  ) {
+    return undefined;
+  }
+  return quote[1].trim();
 }
 
 function buildReadableTextSentence(
@@ -1718,8 +1986,25 @@ function parseStructuredOutput(rawOutput: string): Record<string, unknown> | nul
 
 function normalizeImagePromptSpec(
   plannerOutput: Record<string, unknown>,
-  userPrompt: string
+  userPrompt: string,
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
 ): ImagePromptSpec {
+  const named = attachedPictureNamer(plannerOutput, userPrompt, context, playbook);
+  // An edit or a combine needs a picture and a change, on a model that edits a picture; a plan
+  // with neither is a new picture.
+  const asked = normalizeString(plannerOutput.operation);
+  const plannedChange = named(normalizeString(plannerOutput.change));
+  const operation: ImagePromptSpec['operation'] =
+    (asked === 'edit' || asked === 'combine')
+    && plannedChange
+    && (context?.referenceImageCount ?? 0) > 0
+    && !(playbook && REFERENCE_ONLY_IMAGE_MODELS.has(playbook.modelId))
+      ? asked
+      : 'create';
+  // Append-only locks the creator's sentence as the prompt's opening: there it is the change,
+  // word for word, and a rephrased one would have the whole enhancement reverted.
+  const change = context?.elementEnhancementMode === 'append-only' ? normalizeWhitespace(userPrompt) : plannedChange;
   const readableTextCandidate = plannerOutput.readableText;
   const readableText = isRecord(readableTextCandidate)
     ? {
@@ -1729,22 +2014,41 @@ function normalizeImagePromptSpec(
     }
     : null;
 
-  const normalizedReadableText = readableText
+  const plannedReadableText = readableText
     && (readableText.exactText || readableText.placement || readableText.treatment)
     ? readableText
     : null;
 
+  const fields = {
+    subject: named(normalizeString(plannerOutput.subject)),
+    setting: named(normalizeString(plannerOutput.setting)),
+    composition: named(normalizeString(plannerOutput.composition)),
+    cameraFraming: named(normalizeString(plannerOutput.cameraFraming)),
+    lighting: named(normalizeString(plannerOutput.lighting)),
+    materialDetail: named(normalizeString(plannerOutput.materialDetail)),
+    finish: named(normalizeString(plannerOutput.finish)),
+  };
+  // Words the creator quoted for a new picture, where the planner planned none and wrote them
+  // nowhere: written where the model's text belongs, not only appended by the safeguard at the
+  // prompt's end. An edit's quoted words are in its change.
+  const quotedByCreator = operation === 'create' ? quotedWordsToWrite(userPrompt) : undefined;
+  // Written already where a field quotes them, in any capitals. Words met loose in a field are
+  // not ("NEW" beside "A new sneaker…").
+  const writtenAlready = quotedByCreator !== undefined
+    && Object.values(fields).some((field) => new RegExp(`["“'‘]\\s*${escapeRegExp(quotedByCreator)}\\s*["”'’]`, 'i').test(field));
+  const normalizedReadableText = plannedReadableText
+    ?? (quotedByCreator && !writtenAlready ? { exactText: quotedByCreator, placement: '', treatment: '' } : null);
+
   return {
-    subject: normalizeString(plannerOutput.subject) || normalizeWhitespace(userPrompt),
-    setting: normalizeString(plannerOutput.setting),
-    composition: normalizeString(plannerOutput.composition),
-    cameraFraming: normalizeString(plannerOutput.cameraFraming),
-    lighting: normalizeString(plannerOutput.lighting),
-    materialDetail: normalizeString(plannerOutput.materialDetail),
+    operation,
+    change: operation === 'create' ? '' : change,
+    ...fields,
+    // The creator's words stand in for a missing subject of a new picture only: an edit and a
+    // combine open on their change.
+    subject: fields.subject || (operation === 'create' ? normalizeWhitespace(userPrompt) : ''),
     readableText: normalizedReadableText,
-    referenceAnchors: normalizeStringArray(plannerOutput.referenceAnchors),
-    constraints: normalizeStringArray(plannerOutput.constraints),
-    finish: normalizeString(plannerOutput.finish),
+    referenceAnchors: normalizeStringArray(plannerOutput.referenceAnchors).map(named),
+    constraints: normalizeStringArray(plannerOutput.constraints).map(named),
   };
 }
 
@@ -1822,11 +2126,24 @@ function resolveVideoShot(plan: VideoScenePlan, context?: EnhancerContext): Vide
 }
 
 function buildConstraintSentence(constraints: string[]): string {
-  if (constraints.length === 0) {
-    return '';
+  // A constraint that is a sentence of its own ("Do not add other products", "no watermark",
+  // "Keep the label straight") is written as one: under our "Keep" they read "Keep Do not add…".
+  const kept: string[] = [];
+  const own: string[] = [];
+  for (const raw of constraints) {
+    const constraint = normalizeText(raw).replace(/[\s.,;:]+$/, '');
+    if (!constraint) continue;
+    if (OWN_CONSTRAINT_START.test(constraint)) {
+      own.push(ensureSentence(capitalizeFirst(constraint)));
+    } else {
+      kept.push(constraint);
+    }
   }
 
-  return ensureSentence(`Keep ${listWithAnd(constraints)}`);
+  return joinPromptSentences([
+    kept.length > 0 ? ensureSentence(`Keep ${listWithAnd(kept)}`) : '',
+    ...own,
+  ]);
 }
 
 /** Trim to the hard character cap on sentence boundaries; never mid-word. */
@@ -1856,15 +2173,15 @@ function trimToMaxChars(prompt: string, maxChars?: number): string {
 // ─── Image compilers ─────────────────────────────────────────────────────────
 
 function compileNarrativeImagePrompt(spec: ImagePromptSpec): string {
-  const primarySentence = sentenceFromParts([
+  const primarySentence = proseFromParts([
     spec.subject,
-    spec.setting ? `in ${spec.setting}` : '',
+    settingPhrase(spec.setting),
     spec.composition,
     spec.cameraFraming,
     spec.lighting,
   ]);
 
-  const detailSentence = sentenceFromParts([
+  const detailSentence = proseFromParts([
     spec.materialDetail,
     spec.finish,
   ]);
@@ -1879,14 +2196,14 @@ function compileNarrativeImagePrompt(spec: ImagePromptSpec): string {
 }
 
 function compileDesignBriefImagePrompt(spec: ImagePromptSpec): string {
-  const compositionSentence = sentenceFromParts([
+  const compositionSentence = proseFromParts([
     spec.subject,
-    spec.setting ? `in ${spec.setting}` : '',
+    settingPhrase(spec.setting),
     spec.composition,
     spec.cameraFraming,
   ]);
 
-  const craftSentence = sentenceFromParts([
+  const craftSentence = proseFromParts([
     spec.lighting,
     spec.materialDetail,
     spec.finish,
@@ -1909,7 +2226,14 @@ const INTENT_USE_CASE: Record<CreativeIntent, string> = {
 };
 
 function compileLabeledSectionsImagePrompt(spec: ImagePromptSpec, context?: EnhancerContext): string {
-  const constraints = [...spec.constraints];
+  return labeledSectionLines(spec, context).join('\n');
+}
+
+/** The brief's lines. `leavingOutEmpty` drops a Subject or Details line with nothing on it, as a combine has. */
+function labeledSectionLines(spec: ImagePromptSpec, context?: EnhancerContext, leavingOutEmpty = false): string[] {
+  // An anchor that is an instruction ("Remove all bystanders") is a constraint, not a thing kept.
+  const anchors = readAnchors(spec.referenceAnchors);
+  const constraints = [...spec.constraints, ...anchors.instructions];
   if (!constraints.some((constraint) => /watermark/i.test(constraint))) {
     constraints.push('no watermark');
   }
@@ -1917,25 +2241,27 @@ function compileLabeledSectionsImagePrompt(spec: ImagePromptSpec, context?: Enha
     constraints.push('no extra text');
   }
 
+  const subject = proseFromParts([spec.subject, spec.cameraFraming]);
+  const details = proseFromParts([spec.composition, spec.lighting, spec.materialDetail, spec.finish], '; ');
   const lines = [
     spec.setting ? `Scene: ${ensureSentence(spec.setting)}` : '',
-    `Subject: ${sentenceFromParts([spec.subject, spec.cameraFraming])}`,
-    `Details: ${sentenceFromParts([spec.composition, spec.lighting, spec.materialDetail, spec.finish], '; ')}`,
+    subject || !leavingOutEmpty ? `Subject: ${subject}` : '',
+    details || !leavingOutEmpty ? `Details: ${details}` : '',
     spec.readableText
       ? `Text: ${buildReadableTextSentence(spec.readableText, 'rich')}`
       : '',
-    spec.referenceAnchors.length > 0
-      ? `Preserve: ${ensureSentence(listWithAnd(spec.referenceAnchors))}`
+    anchors.kept.length > 0
+      ? `Preserve: ${ensureSentence(listWithAnd(anchors.kept))}`
       : '',
     `Use case: ${ensureSentence(INTENT_USE_CASE[getCreativeIntent(context)])}`,
     `Constraints: ${ensureSentence(listWithAnd(constraints))}`,
   ];
 
-  return lines.filter((line) => line.length > 0).join('\n');
+  return lines.filter((line) => line.length > 0);
 }
 
 function compileCaptionTailImagePrompt(spec: ImagePromptSpec): string {
-  const caption = sentenceFromParts([
+  const caption = proseFromParts([
     spec.setting
       ? `${normalizeText(spec.subject)} in ${normalizeText(spec.setting)}`
       : spec.subject,
@@ -1953,8 +2279,9 @@ function compileCaptionTailImagePrompt(spec: ImagePromptSpec): string {
     .filter((part) => part.length > 0)
     .join(', ');
 
+  // A combine has no subject of its own: there the tail stands alone.
   const captionWithTail = tail
-    ? `${caption.replace(/\.$/, '')}, ${tail}.`
+    ? (caption ? `${caption.replace(/\.$/, '')}, ${tail}.` : ensureSentence(capitalizeFirst(tail)))
     : caption;
 
   return joinPromptSentences([
@@ -1964,18 +2291,18 @@ function compileCaptionTailImagePrompt(spec: ImagePromptSpec): string {
 }
 
 function compileProsePhotoImagePrompt(spec: ImagePromptSpec): string {
-  const subjectSentence = sentenceFromParts([
+  const subjectSentence = proseFromParts([
     spec.subject,
-    spec.setting ? `in ${spec.setting}` : '',
+    settingPhrase(spec.setting),
     spec.composition,
   ]);
 
-  const opticsSentence = sentenceFromParts([
+  const opticsSentence = proseFromParts([
     spec.cameraFraming,
     spec.lighting,
   ]);
 
-  const textureSentence = sentenceFromParts([
+  const textureSentence = proseFromParts([
     spec.materialDetail,
     spec.finish,
   ]);
@@ -1993,12 +2320,12 @@ function compileProsePhotoImagePrompt(spec: ImagePromptSpec): string {
 function compileIntentCompactImagePrompt(spec: ImagePromptSpec): string {
   return joinPromptSentences([
     buildReadableTextSentence(spec.readableText, 'rich'),
-    sentenceFromParts([
+    proseFromParts([
       spec.subject,
-      spec.setting ? `in ${spec.setting}` : '',
+      settingPhrase(spec.setting),
       spec.composition,
     ]),
-    sentenceFromParts([
+    proseFromParts([
       spec.lighting,
       spec.finish,
     ]),
@@ -2007,7 +2334,75 @@ function compileIntentCompactImagePrompt(spec: ImagePromptSpec): string {
   ]);
 }
 
+/** Whether a change already says which picture it means: by handle, by order, or in words. */
+function namesItsPicture(change: string): boolean {
+  return /@\w|\b(?:image|picture) \d|\b(?:provided|attached|original|uploaded|reference|source|first|second|third) (?:image|photo|picture)\b|\bthe (?:image|photo|picture)\b/i.test(change);
+}
+
+/**
+ * An edit of an attached picture: the picture, the one change, what else the plan asks, and
+ * what stays the same, as Google's and OpenAI's image guides both ask (read 2026-12-14). None
+ * of a scene's fields: the planner cannot see the picture, and a described scene reads to the
+ * model as a new one. GPT Image's guide puts it as "change only X" and "keep everything else
+ * the same", and every guide ends an edit on what stays.
+ */
+function compileImageEditPrompt(profile: CompilerProfile, spec: ImagePromptSpec, context?: EnhancerContext): string {
+  const change = normalizeText(spec.change).replace(/[\s.,;:]+$/, '');
+  // Append-only keeps the creator's sentence as the opening, to the letter.
+  const locked = context?.elementEnhancementMode === 'append-only';
+  const namesNoPicture = !locked && (context?.referenceImageCount ?? 0) === 1 && !namesItsPicture(change);
+  // "Using the provided image, " reads on into an instruction: a verb with a capital of its own
+  // and a common word after it ("Remove the people…"). A change written another way stands as
+  // its own sentence, capitals untouched: a name ("Paris at dusk replaces…", "Paint Shop sign…"),
+  // a scene ("A woman wearing…"), capitals for the words themselves ("OPEN sign…").
+  const instruction = IMPERATIVE_START.test(change) && /^\p{L}\p{Ll}+\s+(?!\p{Lu})/u.test(change);
+  const changeSentence = !namesNoPicture
+    ? ensureSentence(change)
+    : instruction
+      ? ensureSentence(`Using the provided image, ${change.charAt(0).toLowerCase()}${change.slice(1)}`)
+      : `Edit the provided image. ${ensureSentence(change)}`;
+
+  const anchors = readAnchors(spec.referenceAnchors);
+  const kept = anchors.kept.filter((anchor) => !IS_THE_REST.test(anchor));
+  const asked = [
+    ...anchors.instructions,
+    ...spec.constraints.map((constraint) => normalizeText(constraint).replace(/[\s.,;:]+$/, '')),
+  ].filter((line) => line.length > 0 && !KEEP_THE_REST.test(line));
+  // What else the plan asks to change comes with the change, before GPT Image's "Change only
+  // that."; what it asks to leave or avoid comes after.
+  const changes = asked.filter((line) => IMPERATIVE_START.test(line));
+  const limits = asked.filter((line) => !IMPERATIVE_START.test(line));
+  const rest = profile === 'labeled-sections' ? 'Keep everything else the same' : 'Keep everything else exactly the same';
+
+  return joinPromptSentences([
+    changeSentence,
+    buildReadableTextSentence(spec.readableText, 'brief'),
+    ...changes.map((line) => ensureSentence(capitalizeFirst(line))),
+    profile === 'labeled-sections' ? 'Change only that.' : '',
+    buildConstraintSentence(limits),
+    ensureSentence(kept.length > 0 ? `${rest}, including ${listWithAnd(kept)}` : rest),
+  ]);
+}
+
 function compileImagePrompt(
+  profile: CompilerProfile,
+  spec: ImagePromptSpec,
+  context?: EnhancerContext
+): string {
+  if (spec.operation === 'edit') {
+    return compileImageEditPrompt(profile, spec, context);
+  }
+  if (spec.operation === 'combine') {
+    // How the pictures come together leads; the scene the creator asked for and what stays follow.
+    const change = ensureSentence(spec.change);
+    return profile === 'labeled-sections'
+      ? [change, ...labeledSectionLines(spec, context, true)].join('\n')
+      : joinPromptSentences([change, compileImageScenePrompt(profile, spec, context)]);
+  }
+  return compileImageScenePrompt(profile, spec, context);
+}
+
+function compileImageScenePrompt(
   profile: CompilerProfile,
   spec: ImagePromptSpec,
   context?: EnhancerContext
@@ -2448,7 +2843,7 @@ export function buildPromptEnhancementArtifacts(
   const profile = playbook.compilerProfile ?? (playbook.plannerMode === 'structured-image' ? 'narrative' : 'kling-shot');
 
   if (playbook.plannerMode === 'structured-image') {
-    const spec = normalizeImagePromptSpec(parsedOutput, userPrompt);
+    const spec = normalizeImagePromptSpec(parsedOutput, userPrompt, context, playbook);
     const compiledPrompt = trimToMaxChars(
       compileImagePrompt(profile, spec, context) || normalizeWhitespace(userPrompt),
       playbook.budget.maxChars

@@ -181,6 +181,72 @@ const CASES: EvalCase[] = [
       },
     ],
   },
+  // An edit of an attached picture: name the change, keep the rest, and do not write a new scene.
+  {
+    name: 'image edit: one change on nano banana',
+    medium: 'image',
+    selectedModel: 'nano-banana-2',
+    prompt: 'make her jacket red',
+    context: { referenceImageCount: 1 },
+    checks: [
+      { label: 'names the change', severity: 'fail', test: (prompt) => /jacket/i.test(prompt) && /\bred\b/i.test(prompt) },
+      { label: 'ends on what stays the same', severity: 'fail', test: (prompt) => /keep|unchanged|same|preserve/i.test(prompt) },
+      { label: 'an edit, not a new scene (70 words at most)', severity: 'fail', test: (prompt) => prompt.split(/\s+/).length <= 70 },
+      { label: 'names the provided image', severity: 'warn', test: (prompt) => /provided image|image 1|the image|the photo/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'image edit: removal on gpt image',
+    medium: 'image',
+    selectedModel: 'gpt-image-2',
+    prompt: 'remove the people in the background',
+    context: { referenceImageCount: 1 },
+    checks: [
+      { label: 'names the change', severity: 'fail', test: (prompt) => /remov/i.test(prompt) && /people|background/i.test(prompt) },
+      { label: 'says what stays the same', severity: 'fail', test: (prompt) => /keep|unchanged|same|preserve/i.test(prompt) },
+      { label: 'an edit, not a new scene (90 words at most)', severity: 'fail', test: (prompt) => prompt.split(/\s+/).length <= 90 },
+    ],
+  },
+  {
+    name: 'image edit: combine two named pictures',
+    medium: 'image',
+    selectedModel: 'nano-banana-2',
+    prompt: 'put @dress on @model, same pose',
+    context: {
+      referenceImageCount: 2,
+      elementReferences: [
+        { handle: '@model', displayName: 'Model photo' },
+        { handle: '@dress', displayName: 'Dress photo' },
+      ],
+    },
+    checks: [
+      { label: '@handles survive', severity: 'fail', test: (prompt) => prompt.includes('@dress') && prompt.includes('@model') },
+      { label: 'keeps the pose', severity: 'fail', test: (prompt) => /pose/i.test(prompt) },
+      { label: 'not a new scene (90 words at most)', severity: 'warn', test: (prompt) => prompt.split(/\s+/).length <= 90 },
+    ],
+  },
+  {
+    name: 'image edit: a new scene around a reference is still a full prompt',
+    medium: 'image',
+    selectedModel: 'nano-banana-2',
+    prompt: 'this bottle on a beach at sunset, product ad',
+    context: { referenceImageCount: 1 },
+    checks: [
+      { label: 'describes the scene', severity: 'fail', test: (prompt) => /beach/i.test(prompt) && /sunset/i.test(prompt) },
+      { label: 'holds the bottle to the reference', severity: 'warn', test: (prompt) => /bottle/i.test(prompt) && /preserve|keep|same|exact/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'image create: a scene reads as sentences, each label once',
+    medium: 'image',
+    selectedModel: 'nano-banana-2',
+    prompt: 'a cozy reading nook by a rainy window, warm lamp light',
+    checks: [
+      { label: 'no label written twice', severity: 'fail', test: (prompt) => !/Preserve Preserve|Keep Keep|Keep (Do not|No )|\bin (A|An|The) /.test(prompt) },
+      { label: 'no made-up file name', severity: 'fail', test: (prompt) => !/input_file|image_\d|\.png/i.test(prompt) },
+      { label: 'no sentence spliced to the next with a comma', severity: 'warn', test: (prompt) => !/, (A|An|The) [a-z]+ [a-z]+ [a-z]+ [a-z]+ [a-z]+/.test(prompt) },
+    ],
+  },
   // What Enhance writes about sound follows what the run does with sound (2026-12-14):
   // Kling 3.0 Turbo always returns an audio track, and Seedance 2's sound is a switch.
   {
