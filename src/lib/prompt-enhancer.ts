@@ -1094,8 +1094,6 @@ function comparableWords(text: string): string {
 }
 
 const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|repeat|repeats|repeating|narrates?|narrating)\b/gi;
-/** A voice with no body in the scene: what it "says" is speech whoever the dialogue names. */
-const VOICE_WORD = /\b(?:vo|voice[\s-]?over|narrator|narration|announcer)\b/i;
 /** Things that carry words written on them: what "says" a line there is not a voice. */
 const WRITTEN_THING = /\b(?:signs?|signage|mugs?|cups?|shirts?|t-shirts?|tees?|hats?|caps?|cards?|notes?|boards?|chalkboards?|blackboards?|whiteboards?|billboards?|neons?|plaques?|tags?|stickers?|badges?|menus?|books?|covers?|pages?|letters?|words?|messages?|tattoos?|jerseys?|bags?|box(?:es)?|bottles?|cans?|jars?|tins?|labels?|captions?|texts?|titles?|banners?|posters?|screens?|subtitles?|headlines?|logos?|displays?|packaging|wrappers?|placards?|marquees?|windows?|walls?|doors?|phones?|laptops?|tablets?|monitors?|tvs?|overlays?|graphics?|lettering|writing|prints?|slogans?|taglines?|watermarks?)\b/i;
 /**
@@ -1110,17 +1108,26 @@ const TEXT_CARRIER = /\b(?:captions?|subtitles?|titles?|texts?|overlays?|banners
  * "says and holds up").
  */
 const BEFORE_A_SPOKEN_QUOTE = /^(?:(?:\p{L}+ly|aloud|out loud|back|again|just)\s*)?(?:(?:to|into|toward|towards|at)\s+(?:(?:the|a|an|her|his|their|my|our|your)\s+)?\p{L}+)?(?:\s*in\s+\p{L}+)?$/iu;
-const SPEAKER_STOP_WORDS = new Set(['the', 'and', 'with', 'his', 'her', 'their', 'its', 'for', 'voice', 'line', 'tone', 'off', 'screen']);
-/** Where a speaker's description leaves the speaker: "Woman holding a sign", "Man on the left". */
-const SPEAKER_DESCRIPTION = /\b(?:holding|wearing|carrying|with|in|on|at|behind|beside|near|next|who|that|which|while|as|from|of|under|over|by)\b/i;
-/** Words that open a clause. */
-const CLAUSE_CONNECTOR = /,|\b(?:and|but|who|that|which|whose|while|as|before|after|when|where|until|because|since|if|though|although|unless|once|whenever)\b/gi;
-/** Connectors whose clause has a subject of its own unless it opens on a participle ("while saying"). */
-const SUBORDINATOR = /^(?:while|as|before|after|when|where|until|because|since|if|though|although|unless|once|whenever)$/i;
-/** Connectors whose clause is about the thing just named: "a mug that says", "an apron which glitters and says". */
-const RELATIVE_OF_A_THING = /^(?:that|which|whose)$/i;
-/** A first word that gives a clause its own subject: "the customer smiles", "she pours". */
-const OPENS_A_SUBJECT = /^(?:the|a|an|his|her|their|its|my|our|your|this|these|those|another|each|every|some|one|two|three|both|all|she|he|it|they|i|we|you|someone|somebody|everyone|everybody)$/i;
+/** Where a speaker's description leaves the speaker: "Woman holding a sign", "Man on the left", "Chef, in her forties". */
+const SPEAKER_DESCRIPTION = /[,;]|\b(?:holding|wearing|carrying|with|in|on|at|behind|beside|near|next|who|that|which|while|as|from|of|under|over|by)\b/i;
+/** Words of a dialogue's lead that name the speaking, not the speaker: "Barista voice line:". */
+const SPEAKER_STOP_WORDS = new Set(['voice', 'line', 'lines', 'tone', 'dialogue', 'speech', 'quote', 'off', 'screen', 'onscreen']);
+/** The verbs of speech in the form a single speaker never takes: "watches a robot roll in and say". */
+const BARE_SPEECH_VERB = /^(?:say|speak|ask|reply|answer|whisper|shout|exclaim|tell|announce|murmur|greet|sing|repeat|narrate)$/i;
+/** Words that open a clause before a speaker who then speaks: "as the barista says", "and she says". */
+const BEFORE_A_SPEAKER = /^(?:and|as|while|when|but|before|after)$/i;
+/** Words that join a second clause on: with one in it, a sentence is not the speaker's one clause. */
+const SECOND_CLAUSE = /^(?:and|but|who|that|which|whose|while|as|before|after|when|where|until|because|since|if|though|although|unless|once|whenever|then|so|or|yet|plus|with)$/i;
+/**
+ * What a person does, with no noun of its own, between the speaker's clause and the verb:
+ * "smiling warmly", "leaning in". A thing can be "glowing" or "whistling", so the list is of
+ * what only a person does.
+ */
+const PERSONS_PARTICIPLE = /^(?:smiling|grinning|beaming|nodding|laughing|chuckling|winking|leaning|looking|glancing|gazing|gesturing|waving|pointing|turning|pausing)(?:\s+(?:\p{L}+ly|in|up|down|over|forward|back|away|out|along))*$/iu;
+/** What may follow the speaker's verb: its object, a direction, a manner. Another verb means the "verb" was a noun ("The barista bots dance"). */
+const AFTER_A_VERB = /^(?:the|a|an|her|his|their|its|it|him|them|up|in|on|at|to|toward|towards|into|onto|over|down|forward|back|out|off|across|behind|beside|through|around|away|closer|\p{L}+ly)$/iu;
+/** What follows a quote that is shown, not said: '"Fresh today" flashes on the screen'. */
+const SHOWN_AFTER_THE_QUOTE = /^[\s,]*(?:appears?|is\s+(?:written|printed|shown|displayed|spelled)|flash(?:es)?|glows?|fades?|pops?|scrolls?|lights?\s+up|in\s+(?:bold|neon|chalk|big|large|white|black)|on\s+(?:screen|the\s+screen))\b/i;
 /** What of a person stands for the person: "The barista's hand slides the cup forward while saying". */
 const BODY_PART = /^(?:hands?|fingers?|arms?|face|lips|mouth|eyes|head|shoulders?|body|gaze)$/i;
 /** Adverbs that sit between a subject and its verb of speech: "she then says", "the barista softly says". */
@@ -1131,15 +1138,17 @@ const SUBJECT_ADVERB = /^(?:then|also|just|now|simply|finally|softly|quietly|war
  * it. The line is what the field's quotes hold, else what follows its last colon. Two quoted
  * lines (two speakers) give none: they are written as the field has them. An odd number of
  * quote marks is one line with a mark of its own inside it ('It's 6" wide'), read from the
- * first mark to the last. The speaker is the words before the line up to where a description
- * begins ("Woman" of "Woman holding a sign says:"), without its verb and without anything
- * words are written on. `plural` says the field names more than one speaker, the only case in
- * which a "they" in the action is the speakers.
+ * first mark to the last.
+ *
+ * The speaker is the words before the line, as a phrase: without an article, a parenthesis or
+ * the verb, and up to where a description begins ("woman" of "Woman holding a sign says:").
+ * It is the phrase that speaks, or its last word, never another word of it: "Bakery owner" is
+ * "the bakery owner" and "the owner", not "the bakery". A phrase that names something words
+ * are written on gives no speaker.
  */
 interface SpokenLine {
   line: string;
-  speakers: string[];
-  plural: boolean;
+  speaker: string[];
 }
 
 function readDialogue(dialogue: string): SpokenLine {
@@ -1155,13 +1164,12 @@ function readDialogue(dialogue: string): SpokenLine {
     lead = dialogue.slice(0, marks[0]);
   }
 
-  const named = lead.replace(/\([^)]*\)/g, ' ');
+  const named = lead.replace(/\([^)]*\)/g, ' ').replace(/['’]s\b/g, '').replace(/[\s:,]+$/, '');
   const description = SPEAKER_DESCRIPTION.exec(named);
-  const speakers = comparableWords((description ? named.slice(0, description.index) : named).replace(SPEECH_VERB, ' '))
+  const words = comparableWords((description ? named.slice(0, description.index) : named).replace(SPEECH_VERB, ' '))
     .split(' ')
-    .filter((word) => word.length >= 3 && !SPEAKER_STOP_WORDS.has(word) && !WRITTEN_THING.test(word));
-  const plural = /\b(?:they|both|everyone|everybody)\b|\band\b|&/i.test(named);
-  return { line, speakers, plural };
+    .filter((word) => word.length > 0 && !/^(?:the|a|an)$/.test(word) && !SPEAKER_STOP_WORDS.has(word));
+  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
 }
 
 function lastMatch(pattern: RegExp, text: string): RegExpMatchArray | null {
@@ -1179,53 +1187,53 @@ const EITHER_WAY_QUOTES = new Set(["'", '"', '’']);
 const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 /**
- * Whether the quotation that opens at `start` is the line's speaker saying it. Speech is the
- * thing to prove, and the proof is that the speaker is the verb's subject:
+ * Whether the quotation from `start` to `end` is the line's speaker saying it. Speech is the
+ * thing to prove, and three shapes prove it. Nothing else does:
  *
- * - a label that is the speaker or a voice and nothing else: `Barista (warmly): "…"`, `The
- *   barista says: "…"`, `VO: "…"`;
- * - a verb of speech that leads straight into the quote (`BEFORE_A_SPOKEN_QUOTE`), whose own
- *   clause opens and ends on the speaker, a "she" or "he", or is a voice: `she says`, `the
- *   barista softly replies`, `the voiceover says`;
- * - such a verb with no subject of its own, joined on to a clause that opens on the speaker:
- *   `The barista slides the cup forward and says`, `…smiling warmly while saying`, `The
- *   barista lifts a mug, saying`.
+ * 1. A label that is the speaker or a voice and nothing else, as its whole sentence:
+ *    `Barista (warmly): "…"`, `The owner: "…"`, `VO: "…"`.
+ * 2. The speaker, a "she" or "he", or a voice right before the verb, at the head of the
+ *    sentence or of a clause: `She then says`, `…as the barista softly says`, `…, and the
+ *    voiceover says`.
+ * 3. A sentence that opens on the speaker and is one clause, then the verb joined on by "and",
+ *    by "while", "after" or "before" and a participle, or by a comma and a participle: `The
+ *    barista slides the cup forward and says`, `…glides the cup across the counter, smiling
+ *    warmly while saying`, `The barista smiles after saying`, `The barista leans in, saying`.
  *
- * A clause between the two with a subject of its own takes the verb: `The barista pours as
- * the customer smiles and says`, `…ties on an apron that glitters and says`, `…asks the
- * customer, who says`. A subject that
- * only ends on the speaker is another thing: `A napkin beside the barista says`. A participle
- * joined by nothing belongs to the noun before it: `wears an apron saying`. And nothing proves
- * speech in a sentence that names writing before the verb: `The barista pours as bold captions
- * appear saying`, `The sign behind the barista says`. No list of things can be whole, so the
- * rule never asks what a noun is, only whether the subject is the speaker.
+ * The verb leads straight into the quote (`BEFORE_A_SPOKEN_QUOTE`). No sentence that names
+ * writing before the verb proves anything, and neither does a quote that is then shown
+ * ('"…" flashes on the screen').
  *
- * Anything else is not proven and is left alone. Captions usually repeat the spoken line, so a
- * copy wrongly taken is the creator's "X says:" sentence lost; a copy missed is the line
- * written twice, as it always was.
+ * Six reviews found the line lost through every wider reading. A list of things that carry
+ * writing is never whole ("A napkin beside the barista says"). Reading a sentence as clauses
+ * misses the subject it cannot see ("then the screen behind her flashes and says", "and bright
+ * stickers pop up and say", "Behind the barista a screen lights up and says"). One word of a
+ * speaker's description is not the speaker ("The bakery says", for "Bakery owner says:"). So
+ * the shapes are exact, and speech in any other shape ("lifts the cup, takes a sip and says")
+ * is not proven. Captions usually repeat the spoken line: a copy wrongly taken is the creator's
+ * "X says:" sentence lost, and a copy missed is the line written twice, as it always was.
  */
-function leadsIntoSpeech(text: string, start: number, spoken: SpokenLine): boolean {
-  const lead = text.slice(Math.max(0, start - 400), start).split(/[.!?;]\s/).pop() ?? '';
-  const bare = (word: string) => word.replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
-  const isSpeaker = (word: string) => spoken.speakers.includes(comparableWords(word));
-  const isPerson = (word: string) => /^(?:she|he|i|we|you)$/i.test(word) || (spoken.plural && /^they$/i.test(word)) || isSpeaker(word);
-  // "The barista…", "Smiling, the barista…" and "The barista's hand…" open on the speaker;
-  // "The barista's mug…" and "A napkin beside the barista…" open on a thing.
-  const opensOnSpeaker = (words: string[]) => !WRITTEN_THING.test(words.slice(0, 4).join(' '))
-    && words.slice(0, 3).some((word, index) => (
-      /['’]s$/i.test(word) || /^(?:her|his)$/i.test(word)
-        ? (/^(?:her|his)$/i.test(word) || isPerson(bare(word.replace(/['’]s$/i, '')))) && BODY_PART.test(bare(words[index + 1] ?? ''))
-        : isPerson(bare(word))
-    ));
-  const wordsOf = (part: string) => part.trim().split(/\s+/).filter((word) => word.length > 0);
+function leadsIntoSpeech(text: string, start: number, end: number, spoken: SpokenLine): boolean {
+  if (SHOWN_AFTER_THE_QUOTE.test(text.slice(end, end + 40))) {
+    return false;
+  }
+  // The sentence the quote stands in, up to the quote. A sentence may close inside its quotes.
+  const lead = (text.slice(Math.max(0, start - 400), start).split(/[.!?;]["'”’)\]]*\s/).pop() ?? '').trim();
+  const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  const head = spoken.speaker[spoken.speaker.length - 1] ?? '';
+  // A voice with no body in the scene: what it "says" is speech whoever the dialogue names.
+  const isVoice = (words: string[]) => /^(?:vo|voiceover|voice over|narrator|narration|announcer)$/.test(words.join(' '));
+  // The speaker as these words name it: the whole phrase, its last word, or a "she" or "he".
+  const isSpeaker = (words: string[]) => (
+    (words.length === 1 && (/^(?:she|he|i|we|you)$/.test(words[0]) || (head.length > 0 && words[0] === head)))
+    || (spoken.speaker.length > 1 && words.join(' ') === spoken.speaker.join(' '))
+  );
+  const withoutArticle = (words: string[]) => (/^(?:the|a|an)$/.test(words[0] ?? '') ? words.slice(1) : words);
 
-  const label = /(?:^|\s)(\p{Lu}[^:]{0,40}):\s*$/u.exec(lead);
-  if (label) {
-    // The whole label is the speaker: "Barista's apron:" and "VO caption:" are things.
-    const named = label[1].replace(/\([^)]*\)/g, ' ');
-    const words = comparableWords(named.replace(SPEECH_VERB, ' ').replace(VOICE_WORD, ' ')).split(' ').filter((word) => word.length > 0);
-    const others = words.filter((word) => !spoken.speakers.includes(word) && !/^(?:the|a|an)$/.test(word));
-    if (others.length === 0 && !/['’]s\b/.test(named) && (words.some(isSpeaker) || VOICE_WORD.test(named))) {
+  // 1. A label, alone in its sentence.
+  if (/:$/.test(lead) && !/[:"“”]/.test(lead.slice(0, -1))) {
+    const named = withoutArticle(comparableWords(lead.slice(0, -1).replace(/\([^)]*\)/g, ' ')).split(' ').filter((word) => word.length > 0));
+    if (named.length > 0 && (isSpeaker(named) || isVoice(named))) {
       return true;
     }
   }
@@ -1238,71 +1246,102 @@ function leadsIntoSpeech(text: string, start: number, spoken: SpokenLine): boole
   if (!BEFORE_A_SPOKEN_QUOTE.test(between) || WRITTEN_THING.test(between)) {
     return false;
   }
-
   const beforeVerb = lead.slice(0, verb.index).trim();
   if (TEXT_CARRIER.test(beforeVerb)) {
     return false;
   }
 
-  // The sentence before the verb as clauses, each with the word that opened it.
-  const clauses: Array<{ opener: string; words: string[] }> = [];
-  let from = 0;
-  let opener = '';
-  for (const connector of beforeVerb.matchAll(CLAUSE_CONNECTOR)) {
-    clauses.push({ opener, words: wordsOf(beforeVerb.slice(from, connector.index)) });
-    opener = connector[0];
-    from = connector.index + connector[0].length;
+  // The words before the verb, without the adverbs that sit before a verb ("she then says").
+  const words = beforeVerb.split(/\s+/).filter((word) => word.length > 0);
+  while (words.length > 0 && SUBJECT_ADVERB.test(words[words.length - 1])) {
+    words.pop();
   }
-  clauses.push({ opener, words: wordsOf(beforeVerb.slice(from)) });
+  if (words.length === 0) {
+    return false;
+  }
 
-  // The verb's own clause, without the adverbs that sit before a verb ("she then says").
-  const own = clauses[clauses.length - 1];
-  while (own.words.length > 0 && SUBJECT_ADVERB.test(own.words[own.words.length - 1])) {
-    own.words.pop();
-  }
-  if (RELATIVE_OF_A_THING.test(own.opener)) {
-    return false;
-  }
-  // "who" is whoever was named last before it: "The barista, who smiles, says" is the barista,
-  // "The barista asks the customer, who says" is the customer.
-  const whoIsTheSpeaker = (index: number) => {
-    for (let before = index - 1; before >= 0; before -= 1) {
-      const named = clauses[before].words;
-      if (named.length > 0) {
-        return isPerson(bare(named[named.length - 1])) && opensOnSpeaker(named);
-      }
-    }
-    return false;
-  };
-  if (own.words.length > 0) {
-    if (WRITTEN_THING.test(own.words.join(' '))) {
-      return false;
-    }
-    return (opensOnSpeaker(own.words) && isPerson(bare(own.words[own.words.length - 1])))
-      || (own.words.length <= 3 && VOICE_WORD.test(own.words.join(' ')));
-  }
-  // A participle that nothing joins on ("wears an apron saying") is the noun's, and it has a
-  // clause of its own above. Here the verb has no subject of its own: it takes the subject of
-  // the nearest clause before it that has one, and that clause has to open on the speaker.
-  for (let index = clauses.length - 1; index >= 0; index -= 1) {
-    const clause = clauses[index];
-    if (RELATIVE_OF_A_THING.test(clause.opener)) {
-      return false;
-    }
-    if (/^who$/i.test(clause.opener)) {
-      return whoIsTheSpeaker(index);
-    }
-    if (clause.words.length === 0) {
+  // 2. The speaker right before the verb. The phrase is tried first, then its last word.
+  for (const length of [spoken.speaker.length, 2, 1]) {
+    if (length < 1 || length > words.length) {
       continue;
     }
-    const first = bare(clause.words[0]);
-    const hasItsOwnSubject = index === 0
-      || (SUBORDINATOR.test(clause.opener) ? !/ing$/i.test(first) : OPENS_A_SUBJECT.test(first) || /^\p{Lu}/u.test(first));
-    if (hasItsOwnSubject) {
-      return opensOnSpeaker(clause.words);
+    const subject = words.slice(-length);
+    if (subject.some((word) => /[^\p{L}\p{M}\p{N}'’-]/u.test(word))) {
+      continue;
+    }
+    if (isSpeaker(subject.map(bare)) || isVoice(subject.map(bare))) {
+      const before = words.slice(0, -length);
+      const article = /^(?:the|a|an)$/i.test(before[before.length - 1] ?? '') ? 1 : 0;
+      const then = /^then$/i.test(before[before.length - 1 - article] ?? '') ? 1 : 0;
+      const opener = before[before.length - 1 - article - then];
+      // Head of the sentence, or of a clause: after a comma, or a word that opens one
+      // ("…, then she says"). "and the barista" may close a list of things ("a doodle of the
+      // customer and the barista says"), so there a comma has to come first; "and she" cannot.
+      if (opener === undefined || /,$/.test(opener)) {
+        return true;
+      }
+      if (/^(?:and|but)$/i.test(opener)) {
+        return /^(?:she|he|i|we|you)$/.test(bare(subject[0])) || /,$/.test(before[before.length - 2 - article - then] ?? '');
+      }
+      return BEFORE_A_SPEAKER.test(opener);
     }
   }
-  return false;
+
+  // 3. One clause that opens on the speaker, and the verb joined on to it.
+  if (/[—–:;()"“”]|\s-\s/.test(beforeVerb)) {
+    return false;
+  }
+  const joiner = words[words.length - 1];
+  const participle = /ing$/i.test(verb[0]);
+  if (/^and$/i.test(joiner)) {
+    if (BARE_SPEECH_VERB.test(verb[0])) {
+      return false;
+    }
+    words.pop();
+  } else if (/^(?:while|after|before)$/i.test(joiner) && participle) {
+    words.pop();
+  } else if (/,$/.test(joiner) && participle) {
+    // ", saying" after a thing may be the thing's: "holds up a card, saying".
+    if (WRITTEN_THING.test(beforeVerb)) {
+      return false;
+    }
+    words[words.length - 1] = joiner.slice(0, -1);
+  } else {
+    return false;
+  }
+
+  const [clause, ...participles] = words.join(' ').split(/\s*,\s*/);
+  if (!participles.every((part) => PERSONS_PARTICIPLE.test(part))) {
+    return false;
+  }
+  // The clause opens on the speaker ("The barista slides…", "The barista's hand slides…"), its
+  // next word is the speaker's verb ("slides", "gracefully glides": "The barista mug sits" is a
+  // mug, "The barista bots dance" are bots), and nothing in it joins a second clause on.
+  const clauseWords = clause.split(/\s+/).filter((word) => word.length > 0);
+  const named = withoutArticle(clauseWords.map((word) => word.toLowerCase()));
+  let subjectLength = 0;
+  if (/^(?:her|his)$/.test(named[0] ?? '') && BODY_PART.test(named[1] ?? '')) {
+    subjectLength = 2;
+  } else {
+    for (const length of [spoken.speaker.length, 1]) {
+      const subject = named.slice(0, length);
+      const owned = /['’]s$/.test(subject[subject.length - 1] ?? '');
+      const names = subject.map((word, index) => bare(index === subject.length - 1 ? word.replace(/['’]s$/, '') : word));
+      if (length >= 1 && subject.length === length && isSpeaker(names) && (!owned || BODY_PART.test(named[length] ?? ''))) {
+        subjectLength = owned ? length + 1 : length;
+        break;
+      }
+    }
+  }
+  if (subjectLength === 0) {
+    return false;
+  }
+  const rest = named.slice(subjectLength);
+  const isVerb = (word: string | undefined) => word !== undefined && /^\p{L}+[^s]s$/u.test(word);
+  const verbAt = isVerb(rest[0]) ? 0 : (/ly$/.test(rest[0] ?? '') && isVerb(rest[1]) ? 1 : -1);
+  return verbAt >= 0
+    && (rest[verbAt + 1] === undefined || AFTER_A_VERB.test(rest[verbAt + 1]))
+    && !rest.some((word) => SECOND_CLAUSE.test(bare(word)));
 }
 
 /**
@@ -1359,7 +1398,7 @@ function quotedCopiesOfLine(
     if (close < 0) {
       continue;
     }
-    if (anyCopy || leadsIntoSpeech(text, start, spoken)) {
+    if (anyCopy || leadsIntoSpeech(text, start, close + 1, spoken)) {
       copies.push({ start, end: close + 1, inner: text.slice(start + 1, close) });
     }
     start = close;

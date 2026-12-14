@@ -884,15 +884,16 @@ describe('a verb of speech beside the speaker that is not the speaker speaking',
   it.each([
     'She says: \'Fresh today\' and slides the cup forward',
     'The barista softly says "Fresh today"',
-    'The barista lifts a mug, saying "Fresh today"',
-    'Smiling, the barista lifts the cup and says "Fresh today"',
-    'Behind the counter, the barista smiles and says "Fresh today"',
-    'The barista, who smiles, says "Fresh today"',
-    'Behind the counter, the barista, who smiles, says "Fresh today"',
+    'The barista leans on the counter, saying "Fresh today"',
+    'The barista slides the cup forward, grinning widely while saying "Fresh today"',
     'The barista\'s shirt reads "Sale" and she says "Fresh today"',
-    'The barista pours as she smiles and says "Fresh today"',
     'The barista warmly says to the lens, "Fresh today"',
     'The barista says in Spanish "Fresh today"',
+    'The barista smiles after saying "Fresh today"',
+    'The customer nods, and the barista says "Fresh today"',
+    'The customer nods and she says "Fresh today"',
+    'The customer nods as the barista says "Fresh today"',
+    'The barista pours the milk, then she says "Fresh today"',
     'Her hand slides the cup forward while saying "Fresh today"',
     'The barista lifts the mug and then says "Fresh today"',
     'The barista says to the customer, "Fresh today"',
@@ -906,14 +907,123 @@ describe('a verb of speech beside the speaker that is not the speaker speaking',
     expect(seedance).toContain('"Fresh today"');
   });
 
-  it('a participle that nothing joins on is not proven, so the line is written twice, never lost', () => {
-    const seedance = compile('seedance-2', plan('The barista leans in saying "Fresh today"'));
+  it.each([
+    'The barista leans in saying "Fresh today"',
+    'The barista lifts a mug, saying "Fresh today"',
+    'Smiling, the barista lifts the cup and says "Fresh today"',
+    'Behind the counter, the barista smiles and says "Fresh today"',
+    'The barista, who smiles, says "Fresh today"',
+    'The barista pours as she smiles and says "Fresh today"',
+    'The barista lifts the cup, takes a sip and says "Fresh today"',
+    'The barista slides the cup forward with a smile and says "Fresh today"',
+  ])('%s: speech in a shape the proof does not take is written twice, never lost', (actionBeat) => {
+    const seedance = compile('seedance-2', plan(actionBeat));
 
     expect(seedance).toContain('Barista says: "Fresh today"');
   });
+});
 
-  it('"they" is the speakers only where the dialogue names more than one', () => {
-    const seedance = compile('seedance-2', plan('The two friends raise their cups and they say "Fresh today"', 'Anna and Ben say: "Fresh today"'));
+/**
+ * From the sixth pass (2026-12-14). Reading the sentence as clauses still gave the speaker a
+ * verb whose subject the reading did not see: after a joiner it did not know ("then the screen
+ * behind her flashes and says"), a subject with no article ("and bright stickers pop up and
+ * say"), a place that names the speaker ("Behind the barista a screen lights up and says"), or
+ * one word of the speaker's description ("The bakery says" for "Bakery owner says:"). The
+ * grammar could be widened for ever. The proof is now three exact shapes, and anything else
+ * writes the line twice, which is what was shipped before:
+ *
+ * - a label that is the speaker and nothing else;
+ * - the speaker, a "she" or "he" or a voice standing right before the verb, at the head of the
+ *   sentence or of a clause;
+ * - a sentence that opens on the speaker and has one clause, then "and says", "while saying" or
+ *   ", saying".
+ */
+describe('a verb of speech whose subject is not in one of the three shapes', () => {
+  const plan = (actionBeat: string, dialogue = 'Barista says: "Fresh today"') => ({
+    ...SPOKEN_PLAN,
+    dialogue,
+    shots: [{ ...SPOKEN_PLAN.shots[0], startState: '', endState: '', actionBeat }],
+  });
+
+  it.each([
+    // A subject after a joiner the clause reading did not know.
+    'The barista sets down the cup, then the screen behind her flashes and says "Fresh today"',
+    'The barista pours, then the customer smiles and says "Fresh today"',
+    'The barista pours so the speaker crackles and says "Fresh today"',
+    'The barista pours, yet the kettle whistles and says "Fresh today"',
+    'The barista pours plus a drone hovers and says "Fresh today"',
+    'The barista pours or the radio crackles and says "Fresh today"',
+    'The barista pours with a robot beside her that rolls in and says "Fresh today"',
+    'The barista pours — a regular walks in and says "Fresh today"',
+    'The barista pours - a regular walks in and says "Fresh today"',
+    'The barista pours: a regular walks in and says "Fresh today"',
+    // A subject with no article.
+    'The barista smiles and bright stickers pop up and say "Fresh today"',
+    'The barista smiles and bright stickers pop up and says "Fresh today"',
+    'The barista smiles, suddenly a mug appears and says "Fresh today"',
+    'The barista pours and customers cheer and say "Fresh today"',
+    'The barista smiles, shimmering stickers popping up and saying "Fresh today"',
+    'The barista smiles, smiling sticker appears and says "Fresh today"',
+    // A bare verb is someone else's: "watches a robot roll in and say".
+    'She watches a robot roll in and say "Fresh today"',
+    'The barista lets the robot roll in and say "Fresh today"',
+    'She watches the barista say "Fresh today"',
+    // A place that names the speaker.
+    'Behind the barista a screen lights up and says "Fresh today"',
+    'Near the barista the monitor flickers and says "Fresh today"',
+    'Above the barista a foil balloon bobs and says "Fresh today"',
+    'For the barista a card pops up, saying "Fresh today"',
+    'Beside her a robot rolls in and says "Fresh today"',
+    // The speaker's name as part of a thing's.
+    'The barista mug sits on the counter and says "Fresh today"',
+    'The barista apron hangs by the door, saying "Fresh today"',
+    'The coffee barista robot says "Fresh today"',
+    'The barista bots dance, saying "Fresh today"',
+    'The barista bots roll in while saying "Fresh today"',
+    'The napkin with a doodle of the customer and the barista says "Fresh today"',
+    'The customer nods and the barista says "Fresh today"',
+    // The quote is shown, whatever leads into it.
+    'She says: "Fresh today" flashes on the screen behind her',
+    'The barista says "Fresh today" in bold chalk on the wall',
+    'The kettle whistles after saying "Fresh today"',
+    'The barista watches the kettle, whistling loudly while saying "Fresh today"',
+    'The barista watches the screen saver, glowing softly while saying "Fresh today"',
+    'The barista holds up a card, saying "Fresh today"',
+  ])('%s: the spoken line is still written', (actionBeat) => {
+    for (const model of ['veo-3.1', 'seedance-2', 'kling-3.0-video']) {
+      const prompt = compile(model, plan(actionBeat));
+
+      expect(prompt, model).toMatch(/Barista says: "?Fresh today/);
+    }
+  });
+
+  it.each([
+    ['Bakery owner says: "Fresh today"', 'The bakery says "Fresh today" on its window'],
+    ['Store clerk says: "Fresh today"', 'The store says "Fresh today" in the doorway'],
+    ['Brand founder says: "Fresh today"', 'The brand says "Fresh today" in every shot'],
+    ['Coffee guy says: "Fresh today"', 'The camera holds on the cup. Coffee: "Fresh today"'],
+    ['Product reviewer says: "Fresh today"', 'The camera holds on the box. Product: "Fresh today"'],
+    ['Model says: "Fresh today"', 'The new model says "Fresh today" on its box'],
+    ['Guide says: "Fresh today"', 'The printed guide says "Fresh today"'],
+    ['Anna and Ben say: "Fresh today"', 'Stickers pop up. They say "Fresh today"'],
+    ['Anna and Ben say: "Fresh today"', 'The two friends raise their cups and they say "Fresh today"'],
+    ['Chef, in her forties, says: "Fresh today"', 'The forties playlist says "Fresh today"'],
+    ['Customer says: "Fresh today"', 'The customer reviews pop up, saying "Fresh today"'],
+  ])('with the dialogue %s, "%s" is not the speaker speaking', (dialogue, actionBeat) => {
+    const veo = compile('veo-3.1', plan(actionBeat, dialogue));
+
+    expect(veo).toContain(`${dialogue.split(' says:')[0].split(' say:')[0]} ${dialogue.includes(' say:') ? 'say' : 'says'}: Fresh today`);
+  });
+
+  it.each([
+    ['Bakery owner says: "Fresh today"', 'The owner says "Fresh today"'],
+    ['Bakery owner says: "Fresh today"', 'The bakery owner slides the tray forward and says "Fresh today"'],
+    ['Bakery owner says: "Fresh today"', 'The tray lands. Bakery owner (proudly): "Fresh today"'],
+    ['Bakery owner says: "Fresh today"', 'The tray lands. Owner: "Fresh today"'],
+    ['Anna and Ben say: "Fresh today"', 'Anna and Ben say "Fresh today" together'],
+    ['Chef, in her forties, says: "Fresh today"', 'The chef plates the dish and says "Fresh today"'],
+  ])('with the dialogue %s, "%s" is the speaker speaking, written once', (dialogue, actionBeat) => {
+    const seedance = compile('seedance-2', plan(actionBeat, dialogue));
 
     expect(count(seedance, 'Fresh today')).toBe(1);
   });
