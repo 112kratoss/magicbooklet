@@ -477,12 +477,13 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null): string | null {
 }
 
 /**
- * Whether a run's sound is off: only where the model has a sound switch and the request says so.
- * A request that says nothing (the agents' enhance_prompt, a workflow's Enhance) is taken as on,
- * the providers' default.
+ * Whether a run's sound is off: where the model has a sound switch and the request does not turn
+ * it on. A request that says nothing (an agent's enhance_prompt) is read as off, as the start
+ * reads it (`sound = false` in startVideoGeneration): scripted sound for a run that then makes
+ * none is the worse mistake.
  */
 function runHasSoundOff(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): boolean {
-  return playbook?.audioBehavior === 'optional' && context?.sound === false;
+  return playbook?.audioBehavior === 'optional' && context?.sound !== true;
 }
 
 function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null, context?: EnhancerContext): string | null {
@@ -493,8 +494,9 @@ function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null, context?: En
   if (runHasSoundOff(playbook, context)) {
     return buildRuleBlock('Audio behavior:', [
       // Nothing here for the planner to echo: "express emotion visually" came back in a live
-      // prompt as "atmosphere expressed visually".
-      'Sound is off for this run. Write no dialogue, sound effects or music, and leave audioCue and dialogue empty.',
+      // prompt as "atmosphere expressed visually". The creator's spoken line stays: left out, the
+      // safeguard put it back as on-screen text ("Include the exact text … verbatim").
+      'Sound is off for this run: write no sound effects, ambience or music, and leave audioCue empty. A line the creator wrote for someone to say still goes in dialogue, word for word.',
     ]);
   }
 
@@ -810,6 +812,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     'Use 1-based shot indexes when you fill the shots array.',
     'Field rules:',
     '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
+    '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter, or leave it empty. durationBudget is the clip\'s length and nothing more.',
     ...(context?.isMultiShot || readsTimeline
       ? []
       : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
@@ -1027,21 +1030,21 @@ function normalizeText(value: string): string {
 }
 
 function ensureSentence(value: string): string {
-  // A planner field can end on the comma or colon of a list it never finished.
-  const trimmed = normalizeText(value).replace(/[\s,;:]+$/, '');
+  const trimmed = normalizeText(value);
   if (!trimmed) {
     return '';
   }
 
+  // A sentence that closes inside its quotes ('…reads "Fresh today."') has its full stop already.
   return /[.!?]["”')]?$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /**
- * A planner field written as a sentence of its own: it opens on a capital and runs to six words
- * or more. The planner mostly answers this way; a short or lowercase field is a fragment.
+ * A planner field that opens a sentence of its own: it starts on a capital or an @handle, as the
+ * planner writes most fields. One that starts in lowercase is a fragment of the sentence before.
  */
-function readsAsSentence(part: string): boolean {
-  return /^["“']?(?:\p{Lu}|@)/u.test(part) && part.split(/\s+/).length >= 6;
+function opensSentence(part: string): boolean {
+  return /^["“'[(]?(?:\p{Lu}|@)/u.test(part);
 }
 
 /** A field that is the clip's length and nothing more ("5s", "5 seconds", "8-second clip"). */
@@ -1050,47 +1053,38 @@ function isBareDuration(part: string): boolean {
 }
 
 function capitalizeFirst(value: string): string {
-  return value.replace(/^(["“']?)(\p{Ll})/u, (_match, quote: string, letter: string) => `${quote}${letter.toUpperCase()}`);
+  // Not a first word that carries a capital of its own: "iPhone" stays "iPhone".
+  return value.replace(
+    /^(["“']?)(\p{Ll})(?=\p{Ll}*(?:[^\p{L}]|$))/u,
+    (_match, quote: string, letter: string) => `${quote}${letter.toUpperCase()}`,
+  );
 }
 
 /**
- * The fields of a video plan as prose. Fragments are joined with commas, as before; a field that
- * reads as a sentence ends as one, so a prompt no longer runs "…behind the counter, The barista
- * glides…" through every field of the plan (read in live output, 2026-12-14).
+ * The fields of a video plan as prose. A field that opens on a capital starts a sentence; one in
+ * lowercase joins the sentence before it with a comma, as a hand-written prompt's fragments
+ * always were. Joined with commas whatever they were, a prompt ran "…behind the counter, The
+ * barista glides…, Warm café light, Smooth and natural motion, 5s." through every field of the
+ * plan (read in live output, 2026-12-14).
  */
 function proseFromParts(parts: Array<string | null | undefined>): string {
   const cleaned = parts
     .map((part) => normalizeText(part ?? '').replace(/[\s.,;:]+$/, ''))
     .filter((part) => part.length > 0);
-
-  if (!cleaned.some(readsAsSentence)) {
-    return ensureSentence(cleaned.join(', '));
-  }
+  // The clip's length is a setting of the run: beside sentences it read "…, 5s." or "5s.". A
+  // plan of lowercase fragments keeps it, as it always has.
+  const written = cleaned.some(opensSentence) ? cleaned.filter((part) => !isBareDuration(part)) : cleaned;
 
   const sentences: string[] = [];
-  let fragments: string[] = [];
-  const closeFragments = () => {
-    if (fragments.length > 0) {
-      sentences.push(fragments.join(', '));
-      fragments = [];
-    }
-  };
-
-  for (const part of cleaned) {
-    // The clip's length is a setting of the run: beside sentences it read as "…, 5s." or "5s.".
-    if (isBareDuration(part)) {
-      continue;
-    }
-    if (readsAsSentence(part)) {
-      closeFragments();
+  for (const part of written) {
+    if (sentences.length === 0 || opensSentence(part)) {
       sentences.push(part);
     } else {
-      fragments.push(part);
+      sentences[sentences.length - 1] += `, ${part}`;
     }
   }
-  closeFragments();
 
-  return sentences.map((sentence) => ensureSentence(capitalizeFirst(sentence))).join(' ');
+  return sentences.map((sentence) => ensureSentence(sentence)).join(' ');
 }
 
 /** Text as it is compared: lowercase words and numbers, nothing else. */
@@ -1098,32 +1092,59 @@ function comparableWords(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-/** The words a dialogue field has someone say: what its quotes hold, else what follows its last colon. */
-function spokenWords(dialogue: string): string {
-  const quoted = [...dialogue.matchAll(/["“]([^"”]{2,})["”]/g)].map((match) => match[1]);
-  return comparableWords(quoted.length > 0 ? quoted.join(' ') : dialogue.slice(dialogue.lastIndexOf(':') + 1));
+/**
+ * The line a dialogue field has someone say, as it is written there: what its quotes hold, else
+ * what follows its last colon. Two quoted lines (two speakers) give none: they are written as
+ * the field has them.
+ */
+function spokenLine(dialogue: string): string {
+  const quoted = [...dialogue.matchAll(/["“]([^"”]{2,})["”]/g)].map((match) => match[1].trim());
+  if (quoted.length > 1) return '';
+  return quoted[0] ?? dialogue.slice(dialogue.lastIndexOf(':') + 1).trim();
 }
 
-/** Whether a text already carries the spoken line. */
-function alreadySays(text: string, dialogue: string): boolean {
-  const words = spokenWords(dialogue);
-  return words.length >= 3 && ` ${comparableWords(text)} `.includes(` ${words} `);
+const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|narrates?|narrating|voiceover)\b/i;
+const WRITTEN_WORD = /\b(?:read|reads|reading|sign|signs|caption|captions|label|labels|text|title|titled|written|printed|chalkboard|poster|banner|screen|subtitle|subtitles|headline|logo)\b/i;
+
+/**
+ * Where a text speaks the line: its words in order, whatever punctuation and quotes the planner
+ * gave them, after a verb of speech, or in quotes that nothing calls writing. "She waves hello"
+ * does not speak "Hello!", and a chalkboard that reads the line does not either.
+ */
+function findSpokenLine(text: string, line: string): { start: number; end: number; ending: string } | null {
+  const tokens = comparableWords(line).split(' ').filter((token) => token.length > 0);
+  if (tokens.join('').length < 3) {
+    return null;
+  }
+
+  const words = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^\\p{L}\\p{N}]+');
+  const pattern = new RegExp(`(['‘"“]?)(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])([.!?,…]*)(['’"”]?)`, 'giu');
+  for (const match of text.matchAll(pattern)) {
+    const before = text.slice(Math.max(0, match.index - 48), match.index);
+    const afterSpeechVerb = SPEECH_VERB.test(before);
+    const inQuotes = Boolean(match[1]) && Boolean(match[3]);
+    if (afterSpeechVerb || (inQuotes && !WRITTEN_WORD.test(before))) {
+      return { start: match.index, end: match.index + match[0].length, ending: match[2] };
+    }
+  }
+  return null;
 }
 
 /**
- * A narrative with the spoken line it carries in double quotes, which the video models read as
- * speech, or in none (Veo draws quoted speech as subtitles). The planner often writes it in
- * single quotes.
+ * A narrative with the line it speaks written as the dialogue field has it, in double quotes,
+ * which the video models read as speech, or in none (Veo draws quoted speech as subtitles). The
+ * planner often gives the line other quotes, capitals or punctuation in the action than in
+ * `dialogue`; the creator's quoted words are held to the letter, so the field's wording wins.
  */
 function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | ''): string {
-  const words = spokenWords(dialogue);
-  if (words.length < 3) {
+  const line = spokenLine(normalizeText(dialogue));
+  const found = line ? findSpokenLine(narrative, line) : null;
+  if (!found) {
     return narrative;
   }
 
-  return narrative.replace(/(['‘"“])([^'‘’"“”]{3,}?)(['’"”])/g, (match, _open: string, said: string) => (
-    comparableWords(said) === words ? `${quote}${said}${quote}` : match
-  ));
+  const ending = /[.!?…]$/.test(line) ? found.ending.replace(/[.!?…]+/, '') : found.ending;
+  return `${narrative.slice(0, found.start)}${quote}${line}${ending}${quote}${narrative.slice(found.end)}`;
 }
 
 /**
@@ -1134,16 +1155,32 @@ function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | 
 function soundStillToWrite(plan: VideoScenePlan, written: string): { dialogue: string; audioCue: string } {
   const dialogue = normalizeText(plan.dialogue);
   const audioCue = normalizeText(plan.audioCue);
-  if (!dialogue) {
+  const line = spokenLine(dialogue);
+  if (!line) {
     return { dialogue, audioCue };
   }
 
+  // A cue sentence that speaks the line keeps what it says of the sound after it ("…over a
+  // gentle cafe murmur"), and goes where it says nothing more. What then leads the cue opens on
+  // a capital, since the words before it are gone.
+  let lineTaken = false;
+  const cue = audioCue
+    .split(/(?<=[.!?]["”']?)\s+/)
+    .map((sentence) => {
+      const found = findSpokenLine(sentence, line);
+      if (!found) {
+        return lineTaken ? capitalizeFirst(sentence) : sentence;
+      }
+      lineTaken = true;
+      const rest = sentence.slice(found.end).replace(/^[\s,;:.]+/, '');
+      return rest.split(/\s+/).length >= 3 ? capitalizeFirst(rest) : '';
+    })
+    .filter((sentence) => sentence.length > 0)
+    .join(' ');
+
   return {
-    dialogue: alreadySays(written, dialogue) ? '' : dialogue,
-    audioCue: audioCue
-      .split(/(?<=[.!?]["”']?)\s+/)
-      .filter((sentence) => !alreadySays(sentence, dialogue))
-      .join(' '),
+    dialogue: findSpokenLine(written, line) ? '' : dialogue,
+    audioCue: cue,
   };
 }
 
@@ -1689,9 +1726,10 @@ function compileSeedancePrompt(
   const cameraIntent = context?.fixedLens
     ? 'static locked camera'
     : (shot?.camera || plan.cameraMovement);
-  // Seedance makes audio unless the run switches it off (`generate_audio`, default true), so a
-  // run with sound on is scripted, or asked for quiet so that no score is added, and a run with
-  // sound off says nothing of sound.
+  // Seedance makes audio where the run has its sound switch on (`generate_audio`): such a run is
+  // scripted, or asked for quiet so that no score is added. A run with sound off gets no audio
+  // line. The creator's spoken line is written either way: it is theirs, and left out the
+  // safeguard would put it back as on-screen text.
   const audioEnabled = !runHasSoundOff(playbook, context);
   const narrative = buildShotNarrative(plan, shot);
   const sound = soundStillToWrite(plan, narrative);
@@ -1709,7 +1747,7 @@ function compileSeedancePrompt(
       plan.pacing,
       plan.durationBudget,
     ]),
-    audioEnabled && sound.dialogue ? ensureSentence(sound.dialogue) : '',
+    sound.dialogue ? ensureSentence(sound.dialogue) : '',
     audioSentence,
     plan.continuityAnchors.length > 0
       ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
@@ -1780,15 +1818,13 @@ function compileSingleClipPrompt(
   playbook?: EnhancerPlaybook
 ): string {
   const shot = resolveVideoShot(plan, context);
-  const silent = playbook?.audioBehavior === 'none';
   const narrative = buildShotNarrative(plan, shot);
   const sound = soundStillToWrite(plan, narrative);
-  const dialogueSentence = !silent && sound.dialogue
-    ? ensureSentence(sound.dialogue)
-    : '';
+  const dialogueSentence = sound.dialogue ? ensureSentence(sound.dialogue) : '';
+  // A model that always makes audio is always scripted; one with a switch, when the run has it on.
   const audioSentence = playbook?.audioBehavior === 'always'
     ? buildAlwaysOnAudioSentence(sound.audioCue)
-    : (!silent && context?.sound && sound.audioCue
+    : (!runHasSoundOff(playbook, context) && context?.sound === true && sound.audioCue
       ? ensureSentence(`Audio: ${sound.audioCue}`)
       : '');
 
@@ -1823,7 +1859,13 @@ function parseSecondsBudget(plan: VideoScenePlan, context?: EnhancerContext): nu
  * each beat's window itself, and a second one inside it reads as a timeline within a timeline.
  */
 function withoutOwnTimeStamp(text: string): string {
-  return normalizeText(text).replace(/^\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\s*s(?:ec(?:onds?)?)?\s*:\s*/i, '');
+  const window = '\\d+(?:\\.\\d+)?\\s*s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*s(?:ec(?:onds?)?)?';
+  return normalizeText(text)
+    // At the head of the field, bracketed or not, with or without its colon: "3-7s:", "[0-5s]", "5s-10s:".
+    .replace(new RegExp(`^\\[?${window}\\]?\\s*:?\\s*`, 'i'), '')
+    // Further in, only where it is plainly a stamp: bracketed, or closed by a colon. "over 3-5
+    // seconds" is the planner's prose and stays.
+    .replace(new RegExp(`\\[${window}\\]\\s*:?\\s*|\\b${window}\\s*:\\s*`, 'gi'), '');
 }
 
 function compileTimelinePrompt(
@@ -1854,20 +1896,25 @@ function compileTimelinePrompt(
     const start = Math.round(cursor);
     cursor += beatLength;
     const end = index === shots.length - 1 ? totalSeconds : Math.round(cursor);
-    const beat = proseFromParts([
-      withoutOwnTimeStamp(shot.startState),
-      withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
-      withoutOwnTimeStamp(shot.endState),
-      shot.camera || plan.cameraMovement,
+    // The camera is a sentence of its own: beside a short beat it read "A hand lifts the bottle,
+    // Slow tilt up.".
+    const beat = joinPromptSentences([
+      proseFromParts([
+        withoutOwnTimeStamp(shot.startState),
+        withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
+        withoutOwnTimeStamp(shot.endState),
+      ]),
+      ensureSentence(capitalizeFirst(normalizeText(shot.camera || plan.cameraMovement))),
     ]);
     return `${start}-${end}s: ${withSpokenLineQuoted(beat, plan.dialogue, '"')}`;
   });
 
   const sound = soundStillToWrite(plan, [summary, ...beats].join(' '));
   const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
-  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off.
+  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off; the
+  // creator's spoken line is still written.
   const audioLine = runHasSoundOff(playbook, context)
-    ? ''
+    ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
     : audioParts.length > 0
       ? ensureSentence(`Audio: ${audioParts.join(' ')}`)
       : 'Audio: natural ambient sound only, no music.';
@@ -1892,7 +1939,7 @@ function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerCont
     ]),
     // The bracket command stands alone: joined to the ambience it read "[Push in], Soft light…".
     proseFromParts([shot?.camera || plan.cameraMovement]),
-    proseFromParts([plan.ambience]),
+    capitalizeFirst(proseFromParts([plan.ambience])),
   ]);
 }
 

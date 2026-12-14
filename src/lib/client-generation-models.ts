@@ -985,4 +985,7 @@ export const ALWAYS_ON_AUDIO_VIDEO_MODELS: ReadonlySet<string> = new Set([
   // generated", and the app sends no clip. Its Flash tier says the same (kling-4-0-flash.md).
   'kling-4.0',
   'kling-4.0-flash',
+  // Both Turbo endpoints: "Output videos always include an audio track; there is no option to
+  // turn it off" (docs/model-api-references/kling-3-0-turbo.md, read 2026-12-14).
+  'kling-3.0-turbo',
 ]);

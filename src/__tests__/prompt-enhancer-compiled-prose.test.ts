@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildEnhancerSystemPrompt, buildPromptEnhancementArtifacts, type EnhancerContext } from '@/lib/prompt-enhancer';
+import {
+  applyPromptEnhancementSafeguardsWithMetadata,
+  buildEnhancerSystemPrompt,
+  buildPromptEnhancementArtifacts,
+  type EnhancerContext,
+} from '@/lib/prompt-enhancer';
 
 /**
  * How a video plan reads once compiled. The plans below have the shape the planner really
@@ -254,3 +259,196 @@ describe('what the planner is told about its fields', () => {
     expect(buildEnhancerSystemPrompt('image', 'gpt-image-2', {}, 'a product still')).not.toContain('Field rules:');
   });
 });
+
+/**
+ * From the review of this change (2026-12-14): the ways a line was lost, left in the wrong
+ * quotes, or written a second time by the safeguard that holds a creator's quoted words.
+ */
+describe('a line whose words also occur where nobody says them', () => {
+  const HELLO = {
+    ...SPOKEN_PLAN,
+    dialogue: 'She says: "Hello!"',
+    shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'She waves hello to the camera with a bright, easy smile' }],
+  };
+
+  it.each(['veo-3.1', 'seedance-2', 'kling-3.0-video', 'seedance-2-5', 'kling-3.0-turbo'])('%s still writes the line', (model) => {
+    const prompt = compile(model, HELLO);
+
+    expect(prompt).toMatch(/She says: "?Hello!/);
+    expect(prompt).toContain('She waves hello to the camera');
+  });
+
+  it('a chalkboard that reads the words is not someone saying them', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      dialogue: 'Barista says: "Thank you!"',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista wipes the counter under a chalkboard that reads "Thank you!" in pink chalk' }],
+    });
+
+    expect(prompt).toContain('a chalkboard that reads "Thank you!"');
+    expect(prompt).toContain('Barista says: "Thank you!"');
+  });
+});
+
+describe('a line beside or holding an apostrophe', () => {
+  it('is requoted where the sentence before it has one', () => {
+    const plan = {
+      ...SPOKEN_PLAN,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista's hand slides the cup across the counter while saying '${LINE}'` }],
+    };
+
+    expect(compile('seedance-2', plan)).toContain(`The barista's hand slides the cup across the counter while saying "${LINE}"`);
+    expect(compile('veo-3.1', plan)).toContain(`while saying ${LINE} The coffee cup rests`);
+    expect(compile('veo-3.1', plan)).not.toMatch(/'Here you go/);
+  });
+
+  it('is requoted where the line has its own', () => {
+    const line = "I can't believe it's this good.";
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: `Barista says: "${line}"`,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista tastes the coffee and says '${line}'` }],
+    };
+
+    expect(compile('seedance-2', plan)).toContain(`and says "${line}"`);
+    expect(count(compile('seedance-2', plan), "believe it's this good")).toBe(1);
+    expect(compile('veo-3.1', plan)).toContain(`and says ${line}`);
+    expect(compile('veo-3.1', plan)).not.toContain(`"${line}"`);
+  });
+});
+
+describe('a line the planner punctuated its own way in the action', () => {
+  const request = 'a barista hands over a coffee and says "here you go, enjoy"';
+  const plan = {
+    ...SPOKEN_PLAN,
+    dialogue: 'Barista says: "here you go, enjoy"',
+    shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: "The barista glides the cup forward across the counter while saying 'Here you go. Enjoy!'" }],
+  };
+
+  it.each(['veo-3.1', 'seedance-2', 'kling-3.0-turbo', 'kling-3.0-video'])('%s writes it as the creator did, so the safeguard has nothing to add', (model) => {
+    const compiled = buildPromptEnhancementArtifacts('video', model, JSON.stringify(plan), { duration: 5, sound: true }, request).compiledPrompt;
+    const held = applyPromptEnhancementSafeguardsWithMetadata(request, compiled, { duration: 5, sound: true });
+
+    expect(count(compiled, 'here you go, enjoy')).toBe(1);
+    expect(held.appliedSafeguards).toEqual([]);
+    expect(held.enhancedPrompt).not.toContain('Include the exact text');
+  });
+});
+
+describe('a cue sentence that speaks the line and names a sound', () => {
+  it('keeps the sound', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      audioCue: `The barista says "${LINE}" over a gentle cafe murmur and the hiss of an espresso machine`,
+    });
+
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+    expect(prompt).toContain('Audio cues: Over a gentle cafe murmur and the hiss of an espresso machine.');
+  });
+});
+
+describe('time stamps a planner wrote inside a timeline beat', () => {
+  const beat = (startState: string, actionBeat: string, endState = '') => compile('seedance-2-5', {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    shots: [{ index: 1, title: '', startState, actionBeat, endState, camera: 'Close-up', transition: '' }],
+  }, { duration: 10, sound: true });
+
+  it('are dropped mid-field and in their other forms', () => {
+    const midField = beat('', 'A bottle lies in burgundy silk. 3-7s: A hand lifts it clear of the fabric. 7-10s: It turns to the light');
+    const bracketed = beat('[0-5s] A bottle lies half hidden in burgundy silk', '5s-10s: A hand lifts it clear of the fabric');
+
+    for (const prompt of [midField, bracketed]) {
+      expect(prompt.match(/\d+\s*s?\s*-\s*\d+\s*s\]?:?/g)).toEqual(['0-10s:']);
+    }
+    expect(midField).toContain('A bottle lies in burgundy silk. A hand lifts it clear of the fabric. It turns to the light.');
+  });
+
+  it('are kept where they are the planner\'s prose', () => {
+    expect(beat('', 'The bottle turns slowly over 3-5 seconds as the light sweeps across its glass')).toContain('over 3-5 seconds as the light');
+  });
+
+  it('a short beat is not spliced to its camera', () => {
+    expect(beat('', 'A hand lifts the bottle')).toContain('0-10s: A hand lifts the bottle. Close-up.');
+  });
+
+  it.each(['seedance-2-5', 'minimax-h3'])('the %s planner is told once who writes the stamps', (model) => {
+    const system = buildEnhancerSystemPrompt('video', model, { duration: 10, sound: true }, 'a perfume reveal');
+
+    expect(system).not.toMatch(/Timestamps are required|carries a timestamp|as "0-5s: …" beats/);
+    expect(system).toContain('The app stamps the beats');
+  });
+});
+
+describe('short fields that open on a capital', () => {
+  it('each start a sentence, and the clip length beside them is left out', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      cameraMovement: '',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista slides the cup across the counter', camera: 'Slow push-in' }],
+      ambience: 'Warm, rustic, cinematic café vibe',
+      pacing: 'Smooth and natural motion',
+      durationBudget: '5 seconds',
+    });
+
+    expect(prompt).toContain('Slow push-in. Warm, rustic, cinematic café vibe. Smooth and natural motion. Audio cues:');
+  });
+
+  it('a lowercase field joins the sentence before it', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      cameraMovement: '',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista slides the cup across the counter', camera: 'Slow push-in' }],
+      ambience: 'warm café light',
+      pacing: 'unhurried',
+    });
+
+    expect(prompt).toContain('Slow push-in, warm café light, unhurried.');
+  });
+
+  it('the planner is asked for full sentences', () => {
+    const system = buildEnhancerSystemPrompt('video', 'seedance-2', { duration: 5, sound: true }, 'a barista');
+
+    expect(system).toContain('as one full sentence that opens on a capital letter');
+    expect(system).toContain("durationBudget is the clip's length and nothing more");
+  });
+});
+
+describe('capitals and closing punctuation', () => {
+  it('a sentence that opens on a word with a capital of its own keeps it', () => {
+    const prompt = compile('kling-3.0-turbo', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      cameraMovement: '',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista slides the cup across the counter', camera: 'iPhone front-camera selfie framing with slight handheld sway' }],
+    });
+
+    expect(prompt).toContain('iPhone front-camera selfie framing');
+    expect(prompt).not.toContain('IPhone');
+  });
+
+  it('a field that closes inside its quotes gets no second full stop', () => {
+    const prompt = compile('kling-3.0-turbo', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      environment: 'A corner cafe whose window sticker reads "Fresh today."',
+    });
+
+    expect(prompt).toContain('reads "Fresh today."');
+    expect(prompt).not.toContain('"Fresh today.".');
+  });
+
+  it('Hailuo\'s ambience opens on a capital after the camera command', () => {
+    const prompt = compile('hailuo-2.3', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      ambience: 'soft light',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista glides the cup forward', camera: '[Push in], [Pan left]' }],
+    }, { duration: 6, hasStartImage: true });
+
+    expect(prompt).toContain('[Push in], [Pan left]. Soft light.');
+  });
+});
+

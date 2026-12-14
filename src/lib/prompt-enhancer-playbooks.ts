@@ -1035,7 +1035,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     audioBehavior: 'optional',
     strategyRules: [
       'Treat Seedance 2.5 as the long-form timeline model: open with a one-sentence summary (subject, location, event, style, camera approach), then asset bindings, then overall style, then a gap-free integer-second timeline.',
-      'Timestamps are required here (unlike Seedance 2): "0-4s: …" ranges, one beat per 2–5 seconds, roughly seven to ten beats for a 30-second clip.',
+      'This generation reads a timestamped timeline (unlike Seedance 2): plan one beat per 2–5 seconds, roughly seven to ten beats for a 30-second clip, each beat as its own shot. The app stamps the beats, so write no time stamps yourself.',
       'Write dialogue per beat as Dialogue (speaker): "line", and pair any voice reference with a verbal timbre description.',
       'Bind every reference with one purpose sentence in upload order, and map casts explicitly ("Images 1-2 are Character 1"), repeating each character’s fixed traits at major beats.',
       'Negative constraints are officially supported only for subtitles and audio ("no subtitles", "no BGM") plus an optional style exclusion block — everything else stays positive.',
@@ -1139,10 +1139,10 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 300] },
     audioBehavior: 'always',
     strategyRules: [
-      'Treat MiniMax H3 as a timestamped-beat model: structure the clip as "0-5s: …" beats matched to the duration, never more story than the seconds can hold.',
+      'Treat MiniMax H3 as a timestamped-beat model: plan the clip as beats matched to the duration, each beat as its own shot, never more story than the seconds can hold. The app stamps the beats, so write no time stamps yourself.',
       'One dominant camera move per clip; when the user wants stillness append "static locked camera, no camera movement, no shot change".',
       'H3 renders native stereo audio whether or not you direct it — always include an Audio: line with ambience, timed effects, or dialogue.',
-      'Dialogue names the speaker, quotes the line, and carries a timestamp; one speaker at a time, with "accurate lip sync for [speaker] only" in two-person scenes.',
+      'Dialogue names the speaker and quotes the line, in the beat where it is said; one speaker at a time, with "accurate lip sync for [speaker] only" in two-person scenes.',
       'In reference mode write one "controls" sentence per asset in array order — "Image 1 controls Character A’s identity. Video 1 controls body movement and timing only." — and forbid cross-transfer explicitly.',
       'For commercial runs add a preserve clause (faces, wardrobe, product geometry, logo) and close with explicit exclusions ("No extra text, no additional products") — this model honors closing exclusion sentences.',
       'One visual style per generation; never mix photoreal and anime.',
