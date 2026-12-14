@@ -6,8 +6,8 @@ import { isFeedSoundMuted, setFeedSoundMuted } from '@/components/inline-video/f
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
 /**
- * Home's feed player (`inlineControls`), and the position a feed clip comes
- * back to (every feed carousel). jsdom plays nothing: each test sets the
+ * Home's feed player (`inlineControls`), and the position its clip comes back
+ * to. jsdom plays nothing: each test sets the
  * element's position, length, play state and readiness by hand (`fakeMedia`)
  * and fires the media events a browser would.
  */
@@ -78,13 +78,19 @@ interface FakeMedia {
 }
 
 /** Puts the element's playback state in the test's hands. */
-function fakeMedia(video: HTMLVideoElement, initial: Partial<FakeMedia> = {}): FakeMedia {
+function fakeMedia(
+  video: HTMLVideoElement,
+  initial: Partial<FakeMedia> = {},
+  { seeksLand = 'at once' }: { seeksLand?: 'at once' | 'when told' } = {},
+): FakeMedia {
   const state: FakeMedia = { currentTime: 0, duration: Number.NaN, paused: true, readyState: 0, ...initial };
   Object.defineProperty(video, 'currentTime', {
     configurable: true,
     get: () => state.currentTime,
     set: (value: number) => {
       state.currentTime = value;
+      // A browser says a seek has landed with `seeked`; here at once, unless the test lands it.
+      if (seeksLand === 'at once') video.dispatchEvent(new Event('seeked'));
     },
   });
   Object.defineProperty(video, 'duration', { configurable: true, get: () => state.duration });
@@ -167,7 +173,10 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(playBadges(container)).toHaveLength(1);
     unmount();
 
-    const player = render(<ShowcaseMediaCarousel title="Clip title" inlineControls mediaItems={[createVideoItem()]} />);
+    // The feed's pick, in view: the clip with its source, which carries the sound button.
+    observerRegistrations.length = 0;
+    const player = render(<ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />);
+    scrollTo('in');
     expect(controlsOf(player.container)).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
@@ -179,7 +188,8 @@ describe('Home’s feed player (inlineControls)', () => {
   });
 
   it('shows the bar while the pointer is over the frame or focus is inside it, and keeps the sound button', () => {
-    const { container } = render(<ShowcaseMediaCarousel title="Clip title" inlineControls mediaItems={[createVideoItem()]} />);
+    const { container } = render(<ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />);
+    scrollTo('in');
     const controls = controlsOf(container)!;
     const play = screen.getByRole('button', { name: 'Play' });
     const sound = screen.getByRole('button', { name: 'Unmute' });
@@ -426,10 +436,12 @@ describe('Home’s feed player (inlineControls)', () => {
   it('keeps the sound choice across clips for the visit', () => {
     const { container } = render(
       <>
-        <ShowcaseMediaCarousel title="First" inlineControls mediaItems={[createVideoItem({ id: 'a', url: 'https://example.com/a.mp4' })]} />
-        <ShowcaseMediaCarousel title="Second" inlineControls mediaItems={[createVideoItem({ id: 'b', url: 'https://example.com/b.mp4' })]} />
+        <ShowcaseMediaCarousel title="First" inlineControls autoPlayVideo mediaItems={[createVideoItem({ id: 'a', url: 'https://example.com/a.mp4' })]} />
+        <ShowcaseMediaCarousel title="Second" inlineControls autoPlayVideo mediaItems={[createVideoItem({ id: 'b', url: 'https://example.com/b.mp4' })]} />
       </>,
     );
+    scrollTo('in', 0);
+    scrollTo('in', 1);
     const [first, second] = [...container.querySelectorAll('video')];
     expect(first.muted).toBe(true);
     expect(second.muted).toBe(true);
@@ -474,6 +486,7 @@ describe('Home’s feed player (inlineControls)', () => {
       <ShowcaseMediaCarousel
         title="Clip title"
         inlineControls
+        autoPlayVideo
         mediaItems={[createVideoItem({
           durationSeconds: 95,
           teaserUrl: 'https://example.com/clip-teaser.mp4',
@@ -481,6 +494,7 @@ describe('Home’s feed player (inlineControls)', () => {
         })]}
       />,
     );
+    scrollTo('in');
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.queryByText(/\d:\d\d \/ \d:\d\d/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
@@ -499,8 +513,9 @@ describe('Home’s feed player (inlineControls)', () => {
   it('never opens the post from the bar or the sound button; the rest of the frame still does', () => {
     const onOpen = vi.fn();
     const { container } = render(
-      <ShowcaseMediaCarousel title="Clip title" inlineControls onOpen={onOpen} mediaItems={[createVideoItem()]} />,
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo onOpen={onOpen} mediaItems={[createVideoItem()]} />,
     );
+    scrollTo('in');
     const viewport = viewportOf(container);
     viewport.requestFullscreen = vi.fn().mockResolvedValue(undefined);
     fireEvent.mouseEnter(viewport);
@@ -526,8 +541,9 @@ describe('Home’s feed player (inlineControls)', () => {
     stubMediaQueries({ hover: false });
     const onOpen = vi.fn();
     const { container } = render(
-      <ShowcaseMediaCarousel title="Clip title" inlineControls onOpen={onOpen} mediaItems={[createVideoItem()]} />,
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo onOpen={onOpen} mediaItems={[createVideoItem()]} />,
     );
+    scrollTo('in');
     fireEvent.mouseEnter(viewportOf(container));
 
     expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
@@ -595,9 +611,67 @@ describe('Home’s feed player (inlineControls)', () => {
   });
 });
 
+describe('the player under the feed', () => {
+  it('moves the clip one seek at a time while dragging, to the latest point, so the picture keeps up', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    const media = fakeMedia(video, { readyState: 4, duration: 20 }, { seeksLand: 'when told' });
+    fireEvent.loadedMetadata(video);
+    const slider = screen.getByRole('slider', { name: 'Seek' });
+    layOutSlider(slider);
+
+    fireEvent.pointerDown(slider, { clientX: 150, pointerId: 7, button: 0 });
+    expect(media.currentTime).toBe(5);
+    // Moves made while that seek is under way wait for it, and only the latest goes next.
+    fireEvent.pointerMove(slider, { clientX: 160, pointerId: 7 });
+    fireEvent.pointerMove(slider, { clientX: 170, pointerId: 7 });
+    expect(media.currentTime).toBe(5);
+    // The bar follows the pointer meanwhile.
+    expect(slider).toHaveAttribute('aria-valuenow', '7');
+    fireEvent(video, new Event('seeked'));
+    expect(media.currentTime).toBe(7);
+    fireEvent(video, new Event('seeked'));
+    expect(media.currentTime).toBe(7);
+  });
+
+  it('drops a viewer’s press once the feed opens a post over it, and keeps it dropped after the post closes', () => {
+    const props = { title: 'Clip title', inlineControls: true, mediaItems: [createVideoItem()] };
+    const { container, rerender } = render(<ShowcaseMediaCarousel {...props} viewerIntentKey={0} />);
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    expect(video).not.toHaveAttribute('src');
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(video).toHaveAttribute('src');
+
+    // The post opens over the feed: the clip lets go of its source, so nothing plays or sounds under it.
+    pauseSpy.mockClear();
+    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} />);
+    expect(video).not.toHaveAttribute('src');
+    expect(pauseSpy).toHaveBeenCalled();
+    // Closed again, the press from before does not come back: the feed's own pick plays.
+    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} />);
+    expect(video).not.toHaveAttribute('src');
+    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} autoPlayVideo />);
+    expect(video).toHaveAttribute('src');
+  });
+
+  it('draws the sound button only on a clip with its source, so a still card never changes another’s sound', () => {
+    stubMediaQueries({ hover: false });
+    const props = { title: 'Clip title', inlineControls: true, mediaItems: [createVideoItem()] };
+    const { rerender } = render(<ShowcaseMediaCarousel {...props} />);
+    scrollTo('in');
+    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
+    rerender(<ShowcaseMediaCarousel {...props} autoPlayVideo />);
+    expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument();
+  });
+});
+
 describe('a feed clip that comes back', () => {
-  it('continues where it stopped once its source is attached again, with or without the player', () => {
-    for (const inlineControls of [false, true]) {
+  it('continues where it stopped once its source is attached again; a feed without the player starts over', () => {
+    for (const inlineControls of [true, false]) {
       observerRegistrations.length = 0;
       const { container, unmount } = render(
         <ShowcaseMediaCarousel title="Clip title" inlineControls={inlineControls} autoPlayVideo mediaItems={[createVideoItem({ durationSeconds: 8 })]} />,
@@ -617,7 +691,8 @@ describe('a feed clip that comes back', () => {
       fireEvent.timeUpdate(video);
       Object.assign(media, { readyState: 1, duration: 8 });
       fireEvent.loadedMetadata(video);
-      expect(media.currentTime).toBe(4.25);
+      // Explore's tiles and a profile's keep starting from the top, as they did before Home's player.
+      expect(media.currentTime).toBe(inlineControls ? 4.25 : 0);
       unmount();
     }
   });

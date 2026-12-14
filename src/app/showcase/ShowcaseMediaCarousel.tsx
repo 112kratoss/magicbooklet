@@ -6,6 +6,7 @@ import { CircleAlert, ChevronLeft, ChevronRight, Images, Maximize2, Play, Rotate
 import { useInlineMediaPlayback } from '@/components/useInlineMediaPlayback';
 import InlineVideoControls from '@/components/inline-video/InlineVideoControls';
 import SeekPreview from '@/components/inline-video/SeekPreview';
+import { createSeekCoalescer, type SeekCoalescer } from '@/components/inline-video/seek-preview';
 import { isFeedSoundMuted, setFeedSoundMuted, useFeedSoundMuted } from '@/components/inline-video/feed-sound';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
@@ -43,6 +44,13 @@ interface ShowcaseMediaCarouselProps {
    * preview and its Play badge.
    */
   inlineControls?: boolean;
+  /**
+   * With `inlineControls`: a viewer's play or pause holds only while this stays
+   * the same. Home's feed changes it when it opens a post over its cards, so a
+   * clip the viewer started stops under the post, and once the post closes the
+   * feed's own pick plays rather than whichever press came last.
+   */
+  viewerIntentKey?: number;
   priority?: boolean;
   priorityPoster?: {
     mediaId: string;
@@ -208,6 +216,7 @@ export default function ShowcaseMediaCarousel({
   allowFullscreen = false,
   autoPlayVideo,
   inlineControls = false,
+  viewerIntentKey = 0,
   priority = false,
   priorityPoster = null,
   onOpen,
@@ -233,8 +242,13 @@ export default function ShowcaseMediaCarousel({
   const [isNearViewport, setIsNearViewport] = useState(mode !== 'feed');
   const [isInteracting, setIsInteracting] = useState(false);
   // What the viewer last pressed on the feed player's clip: it holds until the
-  // clip leaves the view or the slide changes, over what the feed asks for.
-  const [viewerIntent, setViewerIntent] = useState<'play' | 'pause' | null>(null);
+  // clip leaves the view, the slide changes or the feed opens a post over it
+  // (`viewerIntentKey`), over what the feed asks for.
+  const [viewerPress, setViewerPress] = useState<{ intent: 'play' | 'pause'; key: number } | null>(null);
+  const viewerIntent = viewerPress?.key === viewerIntentKey ? viewerPress.intent : null;
+  const setViewerIntent = (intent: 'play' | 'pause' | null) => {
+    setViewerPress(intent ? { intent, key: viewerIntentKey } : null);
+  };
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -243,19 +257,28 @@ export default function ShowcaseMediaCarousel({
   // only where there is a player: no other frame re-renders for its element.
   const [activeVideoElement, setActiveVideoElement] = useState<HTMLVideoElement | null>(null);
   const tracksVideoElement = inlineControls && mode === 'feed';
+  // The player's seeks go one at a time (`createSeekCoalescer`): a drag along
+  // the bar asks for a new time every pointer move, and each seek started
+  // before the last landed would cancel it, leaving the picture still.
+  const seekCoalescerRef = useRef<SeekCoalescer | null>(null);
   const attachActiveVideo = useCallback((media: HTMLVideoElement | null) => {
     const detach = attachVideo(media);
     if (!tracksVideoElement) return detach;
     setActiveVideoElement(media);
+    const coalescer = media ? createSeekCoalescer(media, { holdBeforeEnd: false }) : null;
+    seekCoalescerRef.current = coalescer;
     return () => {
       detach?.();
+      coalescer?.dispose();
+      if (seekCoalescerRef.current === coalescer) seekCoalescerRef.current = null;
       setActiveVideoElement((current) => (current === media ? null : current));
     };
   }, [attachVideo, tracksVideoElement]);
   // Where each source stopped, by `activeSourceKey`: a feed detaches a clip that
   // leaves the view, and attaching it again starts the element over at 0.
   const resumePositionsRef = useRef<Map<string, number>>(new Map());
-  const feedSoundMuted = useFeedSoundMuted();
+  // Only a frame with the player plays the feed's sound, so only it is drawn again when that changes.
+  const feedSoundMuted = useFeedSoundMuted(tracksVideoElement);
   const lifecycleStatusRef = useRef<Map<string, 'ready' | 'error'>>(new Map());
   const [failedLoadKeys, setFailedLoadKeys] = useState<Set<string>>(new Set());
   // The failed loads whose retry waits on `onMediaUnavailable`'s answer, one
@@ -444,7 +467,7 @@ export default function ShowcaseMediaCarousel({
       ([entry]) => {
         setIsInViewport(Boolean(entry?.isIntersecting && entry.intersectionRatio >= 0.45));
         // A viewer's play or pause holds until the clip has left the view.
-        if (!entry?.isIntersecting) setViewerIntent(null);
+        if (!entry?.isIntersecting) setViewerPress(null);
       },
       { threshold: [0, 0.45, 1] }
     );
@@ -564,7 +587,7 @@ export default function ShowcaseMediaCarousel({
     }
 
     setActiveIndex(clamped);
-    setViewerIntent(null);
+    setViewerPress(null);
     onIndexChange?.(clamped);
   };
 
@@ -608,7 +631,9 @@ export default function ShowcaseMediaCarousel({
     // An element without its metadata cannot move yet; it is put there once it
     // has it (`restoreStopPosition`).
     const video = activeVideoRef.current;
-    if (video && video.readyState >= HAVE_METADATA) video.currentTime = target;
+    if (!video || video.readyState < HAVE_METADATA) return;
+    if (seekCoalescerRef.current) seekCoalescerRef.current.request(target);
+    else video.currentTime = target;
   };
 
   const toggleFeedSound = () => {
@@ -619,9 +644,10 @@ export default function ShowcaseMediaCarousel({
     setFeedSoundMuted(muted);
   };
 
-  // Puts a returning clip back where it stopped, once the element can move.
+  // Puts a returning clip back where it stopped, once the element can move:
+  // Home's player only. Explore's tiles and a profile's start from the top.
   const restoreStopPosition = (video: HTMLVideoElement) => {
-    if (mode !== 'feed' || !activeSourceKey) return;
+    if (!inlineVideo || !activeSourceKey) return;
     const positions = resumePositionsRef.current;
     const stoppedAt = positions.get(activeSourceKey);
     if (stoppedAt === undefined) return;
@@ -779,7 +805,7 @@ export default function ShowcaseMediaCarousel({
                   const media = event.currentTarget;
                   // Only an element with its metadata is somewhere: one whose
                   // source was just attached again reads 0 until then.
-                  if (mode === 'feed' && activeSourceKey && media.readyState >= HAVE_METADATA) {
+                  if (inlineVideo && activeSourceKey && media.readyState >= HAVE_METADATA) {
                     resumePositionsRef.current.set(activeSourceKey, media.currentTime);
                   }
                   if (!onVideoProgress) return;
@@ -898,6 +924,7 @@ export default function ShowcaseMediaCarousel({
           <InlineVideoControls
             video={activeVideoElement}
             revealed={isInteracting}
+            active={shouldAttachVideo}
             teaser={playingTeaser}
             durationSeconds={renderedActiveItem.durationSeconds}
             aboveDots={items.length > 1}

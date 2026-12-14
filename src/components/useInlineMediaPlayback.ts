@@ -61,6 +61,11 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(elementRef?: 
     const pause = () => { if (!media.paused) media.pause(); };
     const inPictureInPicture = () => document.pictureInPictureElement === media;
     const visible = () => {
+      // Behind an element shown full screen nothing else on the page can be
+      // seen, though it keeps its place there: a clip the viewer pauses full
+      // screen hands nothing back to the feed's clip under it.
+      const fullscreen = document.fullscreenElement;
+      if (fullscreen && !fullscreen.contains(media)) return false;
       const rect = media.getBoundingClientRect();
       return isIntersecting !== false && rect.width > 0 && rect.height > 0
         && rect.bottom > 0 && rect.right > 0

@@ -25,13 +25,14 @@ vi.mock('@/components/navigation-progress-state', () => ({
 // plays, and the press that opens the lightbox. Its own guards (reduced
 // motion, Save-Data, the 45% in-view rule) are its tests' to hold.
 vi.mock('@/app/showcase/ShowcaseMediaCarousel', () => ({
-    default: ({ mode = 'feed', title, autoPlayVideo, onOpen }: {
+    default: ({ mode = 'feed', title, autoPlayVideo, viewerIntentKey, onOpen }: {
         mode?: string;
         title: string;
         autoPlayVideo?: boolean;
+        viewerIntentKey?: number;
         onOpen?: (mediaIndex: number) => void;
     }) => (
-        <div data-carousel-mode={mode} data-autoplay={String(autoPlayVideo === true)}>
+        <div data-carousel-mode={mode} data-autoplay={String(autoPlayVideo === true)} data-viewer-intent-key={String(viewerIntentKey)}>
             {onOpen ? <button type="button" onClick={() => onOpen(0)}>{`Open ${title}`}</button> : null}
         </div>
     ),
@@ -220,6 +221,25 @@ describe('FeedClient plays the clip most in view', () => {
 
         reportShares({ 'clip-one': 0, 'clip-three': 0 });
         expect(playingPosts()).toEqual([]);
+    });
+
+    it('tells every card when a post opens over the feed, so a clip the viewer started lets go', () => {
+        stubPointer({ hover: true });
+        render(<FeedClient initialFeed={feed} initialChipId="for-you" />);
+        const keys = () => Array.from(document.querySelectorAll('[data-carousel-mode="feed"]'))
+            .map((carousel) => carousel.getAttribute('data-viewer-intent-key'));
+        const before = keys();
+        expect(before.length).toBeGreaterThan(1);
+        expect(new Set(before).size).toBe(1);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Open First clip' }));
+        const during = keys();
+        expect(during.every((key) => key !== before[0])).toBe(true);
+        expect(new Set(during).size).toBe(1);
+
+        // Closing keeps the new key: a press from before the post does not come back.
+        fireEvent.click(screen.getByRole('button', { name: 'Close media' }));
+        expect(keys()).toEqual(during);
     });
 
     it('plays no card while the lightbox is open over the feed', () => {

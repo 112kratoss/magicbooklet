@@ -80,7 +80,8 @@ it('is a second element on the card\'s stream that never plays', () => {
   expect(video).toHaveAttribute('src', '/element.mp4');
   expect(video.muted).toBe(true);
   expect(video).toHaveAttribute('playsinline');
-  expect(video).toHaveAttribute('preload', 'auto');
+  // Its metadata only: a seek fetches the frame it lands on, not the whole clip again.
+  expect(video).toHaveAttribute('preload', 'metadata');
   expect(video).toHaveAttribute('aria-hidden', 'true');
   expect(video).toHaveAttribute('tabindex', '-1');
   expect(video.controls).toBe(false);
@@ -172,7 +173,7 @@ it('takes its listeners and the stream off the element when it unmounts', () => 
   // React keeps listeners of its own on a media element, and never removes them: each listener
   // taken off is one the preview put on.
   const removedPairs = callsOn(removed, video);
-  expect(new Set(removedPairs.map(([type]) => type))).toEqual(new Set(['error', 'loadedmetadata', 'resize', 'seeked']));
+  expect(new Set(removedPairs.map(([type]) => type))).toEqual(new Set(['emptied', 'error', 'loadedmetadata', 'resize', 'seeked', 'timeupdate']));
   expect(callsOn(added, video)).toEqual(expect.arrayContaining(removedPairs));
   expect(video).not.toHaveAttribute('src');
   expect(load.mock.contexts).toEqual([video]);

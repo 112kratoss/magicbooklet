@@ -101,7 +101,9 @@ function Preview({ src, time, x, trackWidth, label, posterUrl }: SeekPreviewProp
             src={src}
             muted
             playsInline
-            preload="auto"
+            // Its metadata only: each seek fetches the frame it lands on, mostly
+            // from what the playing clip has already loaded, not the clip again.
+            preload="metadata"
             aria-hidden="true"
             tabIndex={-1}
             // A picture, not a player: nothing to cast or float.

@@ -18,6 +18,7 @@ function fakeMedia(duration = Number.NaN) {
   let position = 0;
   const media = {
     duration,
+    paused: true,
     get currentTime() {
       return position;
     },
@@ -32,8 +33,8 @@ function fakeMedia(duration = Number.NaN) {
       listeners.get(type)?.delete(listener);
     },
   };
-  /** What a browser dispatches once the metadata is in, or a seek has landed. */
-  const fire = (type: 'loadedmetadata' | 'seeked') => {
+  /** What a browser dispatches once the metadata is in, a seek has landed, the clip plays on, or its source goes. */
+  const fire = (type: 'loadedmetadata' | 'seeked' | 'timeupdate' | 'emptied') => {
     for (const listener of [...(listeners.get(type) ?? [])]) listener();
   };
   const listening = () => [...listeners.values()].reduce((count, set) => count + set.size, 0);
@@ -99,10 +100,46 @@ describe('createSeekCoalescer', () => {
     expect(seeks).toEqual([2]);
   });
 
+  it('seeks again to where its last seek landed once the clip has played on from there', () => {
+    const { media, seeks, fire } = fakeMedia(10);
+    const coalescer = createSeekCoalescer(media);
+    coalescer.request(4);
+    fire('seeked');
+    // Paused, the element still shows that frame: there is nothing to seek.
+    fire('timeupdate');
+    coalescer.request(4);
+    expect(seeks).toEqual([4]);
+    // Playing, it has moved on from it.
+    media.paused = false;
+    fire('timeupdate');
+    coalescer.request(4);
+    expect(seeks).toEqual([4, 4]);
+  });
+
+  it('takes the end itself for a clip that plays, told not to hold seeks short of it', () => {
+    const { media, seeks, fire } = fakeMedia(10);
+    const coalescer = createSeekCoalescer(media, { holdBeforeEnd: false });
+    coalescer.request(30);
+    expect(seeks).toEqual([10]);
+    fire('seeked');
+    coalescer.request(-2);
+    expect(seeks).toEqual([10, 0]);
+  });
+
+  it('is not left waiting on a seek its element dropped when the source was taken away', () => {
+    const { media, seeks, fire } = fakeMedia(10);
+    const coalescer = createSeekCoalescer(media);
+    coalescer.request(3);
+    // The source goes before that seek lands: no seeked ever comes for it.
+    fire('emptied');
+    coalescer.request(5);
+    expect(seeks).toEqual([3, 5]);
+  });
+
   it('takes its listeners off the element on dispose, and does nothing after it', () => {
     const { media, seeks, fire, listening } = fakeMedia();
     const coalescer = createSeekCoalescer(media);
-    expect(listening()).toBe(2);
+    expect(listening()).toBe(4);
     coalescer.request(3);
     coalescer.dispose();
     expect(listening()).toBe(0);

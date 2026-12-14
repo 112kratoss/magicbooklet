@@ -28,8 +28,19 @@ function subscribeFeedSound(listener: () => void): () => void {
   };
 }
 
-/** The feed's sound choice, read again wherever it is drawn when it changes. */
-export function useFeedSoundMuted(): boolean {
+const alwaysMuted = () => true;
+const subscribeNowhere = () => () => {};
+
+/**
+ * The feed's sound choice, read again wherever it is drawn when it changes.
+ * `listen` false leaves a reader out (a carousel that draws no player): it
+ * reads muted and is not drawn again on every change.
+ */
+export function useFeedSoundMuted(listen = true): boolean {
   // The server has no visit to remember: it draws every clip muted, as the page opens.
-  return useSyncExternalStore(subscribeFeedSound, isFeedSoundMuted, () => true);
+  return useSyncExternalStore(
+    listen ? subscribeFeedSound : subscribeNowhere,
+    listen ? isFeedSoundMuted : alwaysMuted,
+    alwaysMuted,
+  );
 }

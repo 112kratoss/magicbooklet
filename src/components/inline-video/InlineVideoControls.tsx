@@ -116,6 +116,12 @@ const BAR_BUTTON_CLASS = 'ui-focus-ring inline-flex h-9 w-9 shrink-0 items-cente
 interface InlineVideoControlsProps {
   /** The clip's element, or null while none is mounted. */
   video: HTMLVideoElement | null;
+  /**
+   * The clip has its source: it plays, or the viewer paused it. Only then is
+   * the sound button drawn, since the sound is one choice for the whole feed and
+   * a still card's button would change the sound of another card's clip.
+   */
+  active: boolean;
   /** The pointer is over the frame, or focus is inside it: the bar shows. */
   revealed: boolean;
   /** What plays is the server's teaser, the head of a longer clip, not the clip: no seek bar and no time. */
@@ -143,6 +149,7 @@ interface InlineVideoControlsProps {
  */
 export default function InlineVideoControls({
   video,
+  active,
   revealed,
   teaser,
   durationSeconds,
@@ -351,22 +358,24 @@ export default function InlineVideoControls({
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-label={muted ? 'Unmute' : 'Mute'}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleSound();
-              }}
-              // Alone over the picture it carries a backdrop of its own; in the bar it sits on the scrim.
-              className={`ui-focus-ring pointer-events-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-white transition duration-200 ${
-                shown
-                  ? 'border-transparent bg-transparent hover:bg-white/15'
-                  : 'border-white/10 bg-black/65 backdrop-blur-md hover:bg-black/85'
-              }`}
-            >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+            {active ? (
+              <button
+                type="button"
+                aria-label={muted ? 'Unmute' : 'Mute'}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleSound();
+                }}
+                // Alone over the picture it carries a backdrop of its own; in the bar it sits on the scrim.
+                className={`ui-focus-ring pointer-events-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-white transition duration-200 ${
+                  shown
+                    ? 'border-transparent bg-transparent hover:bg-white/15'
+                    : 'border-white/10 bg-black/65 backdrop-blur-md hover:bg-black/85'
+                }`}
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

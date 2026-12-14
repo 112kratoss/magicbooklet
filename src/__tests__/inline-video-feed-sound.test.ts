@@ -36,4 +36,16 @@ describe('the feed’s sound choice', () => {
     expect(first.result.current).toBe(true);
     expect(second.result.current).toBe(true);
   });
+
+  it('leaves out a reader that draws no player: it reads muted and is not drawn again on a change', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useFeedSoundMuted(false);
+    });
+    const rendersBefore = renders;
+    act(() => setFeedSoundMuted(false));
+    expect(result.current).toBe(true);
+    expect(renders).toBe(rendersBefore);
+  });
 });

@@ -102,6 +102,25 @@ it('leaves paused a preview that left the view meanwhile, or one the viewer star
   expect(play).not.toHaveBeenCalled();
   expect(feed.paused).toBe(true);
 });
+it('hands nothing back to a preview hidden behind another shown full screen', () => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><div><InlineMediaVideo src="/viewer.mp4" /></div></>);
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  start(feed);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: viewer.parentElement });
+  try {
+    start(viewer);
+    expect(feed.paused).toBe(true);
+    // The viewer pauses the clip they watch full screen: the feed's clip is out of sight, so it stays paused.
+    stop(viewer);
+    waitOutHandBack();
+    expect(play).not.toHaveBeenCalled();
+    expect(feed.paused).toBe(true);
+  } finally {
+    delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+  }
+});
 it('gives playback to the latest inline preview without pausing unrelated players', () => {
   const { container } = render(<><InlineMediaVideo src="/first.mp4" /><InlineMediaVideo src="/second.mp4" /><video src="/unrelated.mp4" /></>);
   const [first, second, unrelated] = [...container.querySelectorAll('video')];

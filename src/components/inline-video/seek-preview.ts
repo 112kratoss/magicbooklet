@@ -81,12 +81,26 @@ export function clampSeekTime(time: number, duration: number): number {
   return Math.min(Math.max(time, 0), end);
 }
 
+type SeekEvent = 'loadedmetadata' | 'seeked' | 'timeupdate' | 'emptied';
+
 /** What the coalescer needs of a media element: a <video>, or a fake one in a test. */
 export interface SeekableMedia {
   currentTime: number;
   readonly duration: number;
-  addEventListener(type: 'loadedmetadata' | 'seeked', listener: () => void): void;
-  removeEventListener(type: 'loadedmetadata' | 'seeked', listener: () => void): void;
+  /** Absent on an element that never plays, like the preview's. */
+  readonly paused?: boolean;
+  addEventListener(type: SeekEvent, listener: () => void): void;
+  removeEventListener(type: SeekEvent, listener: () => void): void;
+}
+
+export interface SeekCoalescerOptions {
+  /**
+   * Holds every seek short of the end (`clampSeekTime`), for an element that
+   * only shows the frame it lands on: the preview. A clip that plays (Home's
+   * player) is sent to the end itself, so its bar says it is there and its loop
+   * carries it on. Default true.
+   */
+  holdBeforeEnd?: boolean;
 }
 
 export interface SeekCoalescer {
@@ -104,8 +118,19 @@ export interface SeekCoalescer {
  * under way only the latest time asked for is kept, and the element seeks to
  * it once the first lands (`seeked`). A time asked for before the metadata is
  * in waits for `loadedmetadata`: until then there is no duration to hold it to.
+ *
+ * Home's player seeks its playing clip through one too, for a drag along its
+ * bar. A clip that plays moves on from the frame a seek landed on, and one
+ * whose source is taken away (`emptied`) drops the seek under way without a
+ * `seeked`: neither leaves the coalescer sure of the frame, or waiting.
  */
-export function createSeekCoalescer(media: SeekableMedia): SeekCoalescer {
+export function createSeekCoalescer(
+  media: SeekableMedia,
+  { holdBeforeEnd = true }: SeekCoalescerOptions = {},
+): SeekCoalescer {
+  const clamp = holdBeforeEnd
+    ? clampSeekTime
+    : (time: number, duration: number) => Math.min(Math.max(time, 0), Number.isFinite(duration) ? duration : Infinity);
   /** Where the seek under way goes, while there is one. */
   let seeking: number | null = null;
   /** Where the last seek landed: the frame the element shows. */
@@ -116,7 +141,7 @@ export function createSeekCoalescer(media: SeekableMedia): SeekCoalescer {
 
   const seekToWaiting = () => {
     if (waiting === null || seeking !== null || Number.isNaN(media.duration)) return;
-    const target = clampSeekTime(waiting, media.duration);
+    const target = clamp(waiting, media.duration);
     waiting = null;
     // The element shows that frame already: a seek would only decode it again.
     if (target === shown) return;
@@ -129,14 +154,25 @@ export function createSeekCoalescer(media: SeekableMedia): SeekCoalescer {
     seeking = null;
     seekToWaiting();
   };
+  // Playing, the element has left the frame the last seek landed on.
+  const onTimeUpdate = () => {
+    if (media.paused === false) shown = null;
+  };
+  // Its source went: the seek under way will not land, and no frame shows.
+  const onEmptied = () => {
+    seeking = null;
+    shown = null;
+  };
   media.addEventListener('loadedmetadata', seekToWaiting);
   media.addEventListener('seeked', onSeeked);
+  media.addEventListener('timeupdate', onTimeUpdate);
+  media.addEventListener('emptied', onEmptied);
 
   return {
     request(time) {
       if (disposed || !Number.isFinite(time)) return;
       // The seek under way goes there already, so nothing waits after it.
-      if (seeking !== null && clampSeekTime(time, media.duration) === seeking) {
+      if (seeking !== null && clamp(time, media.duration) === seeking) {
         waiting = null;
         return;
       }
@@ -148,6 +184,8 @@ export function createSeekCoalescer(media: SeekableMedia): SeekCoalescer {
       waiting = null;
       media.removeEventListener('loadedmetadata', seekToWaiting);
       media.removeEventListener('seeked', onSeeked);
+      media.removeEventListener('timeupdate', onTimeUpdate);
+      media.removeEventListener('emptied', onEmptied);
     },
   };
 }
