@@ -55,4 +55,6 @@ printed none; the only "discount" strings are the site's top-up copy).
 - Resolutions offered: `1K` and `2K`. `1.5K` is not a value of the app's `ImageResolution` type
   on either client and costs the same, so it is left out.
 - Up to 10 references, the spec's `maxItems`.
-- Enhancer: an alias of `seedream-5-lite` — the Seedream prompt grammar, one request field renamed.
+- Enhancer: a playbook of its own since 2026-12-15, Seedream 5 Pro's rules under Flash's name
+  (`seedream5ProGrammarTier` in `src/lib/prompt-enhancer-playbooks.ts`). ByteDance's guide gives
+  Pro and Flash one grammar; it was an alias of `seedream-5-lite` before, cut at Lite's cap.

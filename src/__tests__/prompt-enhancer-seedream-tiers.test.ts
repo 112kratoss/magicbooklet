@@ -25,6 +25,16 @@ describe.each(TIERS)('%s', (model, label) => {
     expect(getEnhancerPlaybookById(model)).toMatchObject({ modelId: model, label, medium: 'image' });
   });
 
+  it('has an agent and a workflow rule under its own id', () => {
+    const playbook = getEnhancerPlaybookById(model)!;
+
+    expect(playbook.agent).toMatchObject({ id: `${model.replace(/\./g, '-')}-designer`, label: `${label} designer` });
+    expect(playbook.workflowRules).toEqual([
+      `If stillImageModel is ${model}, write a production-ready layered brief with format, subject, composition, lighting, and style.`,
+    ]);
+    expect(playbook.strategyRules[0]).toContain(label);
+  });
+
   it('is held inside the 5,000 characters Kie takes from it, not Lite\'s 2,995', () => {
     expect(getEnhancerPromptLimit(model)).toEqual({ label, maxChars: 4800 });
     expect(getEnhancerPlaybookById(model)?.budget.maxChars).toBe(4800);

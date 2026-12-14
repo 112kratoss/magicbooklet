@@ -1648,7 +1648,7 @@ export const ENHANCER_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
   'seedream-5.5': seedream5ProGrammarTier(
     'seedream-5.5',
     'Seedream 5.5',
-    'Treat Seedream 5.5 as a production image model for realistic people, products, multilingual typography, and edits that hold steady over several turns.',
+    'Treat Seedream 5.5 as a production image model for realistic people, products, multilingual typography, and precise edits.',
   ),
   ...VIDEO_PLAYBOOKS,
   ...MOTION_PLAYBOOKS,
