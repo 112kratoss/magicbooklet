@@ -917,3 +917,58 @@ describe('re-check: smaller things', () => {
     expect(prompt).toMatch(/overall_soundscape: N\/A\n\nnon_diegetic_music: N\/A$/);
   });
 });
+
+/**
+ * From the last look at the re-check's fixes (2026-12-15, the same reviewer, at ddf1c34a7).
+ */
+describe('last look: which leads put words on the picture', () => {
+  it.each([
+    'The news ticker reads "Markets rally"',
+    'Graffiti on the wall reads "LOVE"',
+    'The scoreboard reads "3-2"',
+    'The receipt reads "Total due"',
+    'The license plate reads "BAKER 1"',
+    'The email on her laptop reads "You got the job"',
+    'A speech bubble says "Hi"',
+    'Caption below the baker: "Fresh daily"',
+  ])('words on a thing are not spoken: %s', (field) => {
+    const prompt = enhanced('wan-3.0', planOf({}, twoShots({ dialogue: field })), TALK, 'a shop scene');
+
+    expect(prompt).not.toContain('Lip sync.');
+    expect(enhanced('happywan', planOf({}, twoShots({ dialogue: field })), TALK, 'a shop scene')).not.toContain('「');
+  });
+
+  it.each([
+    ['A woman holding a mug says: "I love it."', 'I love it.'],
+    ['A woman holding the bottle says "I love it"', 'I love it'],
+    ['Woman holding a phone: "Hello?"', 'Hello?'],
+    ['The boy wearing a red cap says: "Go!"', 'Go!'],
+    ['A man carrying a bag asks: "Is this seat taken?"', 'Is this seat taken?'],
+    ['Customer holding a menu asks: "What is good here?"', 'What is good here?'],
+    ['A creator unboxing the box says: "Look at this."', 'Look at this.'],
+    ['The man next to the window says: "It is raining."', 'It is raining.'],
+    ['Two friends below a neon sign: "Cheers."', 'Cheers.'],
+    ['She reads: "Once upon a time."', 'Once upon a time.'],
+    ['The teacher reads: "Once upon a time."', 'Once upon a time.'],
+  ])('a person who holds, wears or stands by something written speaks: %s', (field, line) => {
+    expect(enhanced('happywan', planOf({}, twoShots({ dialogue: field })), TALK, 'an ad')).toContain(`「${line}」`);
+  });
+
+  it.each([
+    ['Speaker 1: Welcome to the show', 'Speaker 1: 「Welcome to the show」'],
+    ['Baker:Fresh bread every morning', 'Baker: 「Fresh bread every morning」'],
+    ['Baker: No talking in my kitchen!', 'Baker: 「No talking in my kitchen!」'],
+    ['Baker: [silent beat] You came.', 'Baker: 「You came.」'],
+    ['Dialogue: Fresh bread every morning.', '「Fresh bread every morning.」'],
+  ])('an unquoted line in more shapes: %s', (field, written) => {
+    expect(enhanced('happywan', planOf({}, twoShots({ dialogue: field })), TALK, 'a shop scene')).toContain(written);
+  });
+
+  it('a frame\'s shape left in the length is not a clock', () => {
+    const shots = [1, 2].map((n) => shotOf({ actionBeat: `Beat ${n} of the morning.` }));
+    const prompt = enhanced('happywan', planOf({ durationBudget: '9:16' }, shots), { sound: true }, 'a shop');
+
+    expect(prompt).toContain('Shot 2: Beat 2');
+    expect(prompt).not.toMatch(/\(\d+-\d+s\)/);
+  });
+});

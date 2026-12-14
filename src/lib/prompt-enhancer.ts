@@ -3378,25 +3378,45 @@ function withStraightSpeechMarks(field: string): string {
 
 /** A dialogue field that says nobody speaks ("No dialogue.", "(no speech)", "Silent.", "Not applicable."). */
 const NO_SPEECH_FIELD = /^[([]?\s*(?:no|none|n\/a|nil|nobody|no\s+one|not\s+applicable|silent|silence|wordless|without|mute)\b|\bno\s+(?:dialogue|dialog|speech|spoken)\b/i;
-/** The same after a speaker ("Baker: none", "Baker: (silent, smiling)"). A line may open on "No" or be "Silence!". */
-const NO_SPEECH_VALUE = /^(?:none|n\/a|no\s+(?:dialogue|dialog|speech|lines?|talking)\b.*|silent|silence)[.]?$|^[([]\s*(?:no|none|n\/a|silent|silence)\b/i;
+/** The same after a speaker ("Baker: none"). A line may open on "No" ("No talking in my kitchen!") or be "Silence!". */
+const NO_SPEECH_VALUE = /^(?:none|n\/a|no\s+(?:dialogue|dialog|speech|lines?|talking)(?:\s+(?:in|for)\s+this\s+(?:shot|scene|clip|beat))?|silent|silence)[.]?$/i;
 /** A lead that is a label for the field, not someone who speaks ("Dialogue: none in this shot"). */
 const SPEECH_LABEL = /^(?:dialogue|dialog|lines?|speech|spoken\s+lines?|audio|sound)$/i;
+/** The labels of those whose value, where it is words, is the line itself ("Dialogue: Fresh bread."). */
+const LINE_LABEL = /^(?:dialogue|dialog|lines?|speech|spoken\s+lines?)$/i;
 /** Where the subject of a lead ends: at a comma or a word that begins what is said of it. */
-const AFTER_THE_SUBJECT = /,|\s(?:on|at|in|above|over|behind|by|with|of|near|under|beside|across|from|that|which|who|reads?|reading|shows?|showing|displays?|displaying|is|are)\b/i;
+const AFTER_THE_SUBJECT = /,|\s(?:on|at|in|above|over|behind|below|beneath|inside|next|by|with|of|near|under|beside|across|from|that|which|who|reads?|shows?|displays?|is|are)\b/i;
+/** Things that carry words and are not in `WRITTEN_THING`, which is a list for another purpose. */
+const ALSO_WRITTEN_ON = /^(?:bubbles?|tickers?|scoreboards?|receipts?|plates?|emails?|graffiti|chyrons?|notifications?|tweets?|comments?)$/i;
+/** Who reads or shows something aloud: "She reads:", "The teacher reads:". Anything else that "reads" is lettering. */
+const READS_ALOUD = /^(?:she|he|they|i|we|you|woman|man|girl|boy|lady|guy|mother|father|mom|mum|dad|grandmother|grandfather|child|kid|person|people|friend|friends|teacher|student|anchor|host|presenter|narrator|reporter|announcer|speaker|creator|influencer|customer|barista|chef|baker|waiter|waitress|doctor|nurse|actor|actress|singer|voice|voiceover|vo)$/i;
 
 /**
- * Whether a lead puts words on the picture: its subject is something words are written on
- * ("The sign on the door reads", "On-screen text", "A caption"). A person who shows, reads or
- * stands by something written still speaks ("The presenter, showing the bottle, says", "The
- * anchor reads the headlines", "The card dealer says"), which is the usual shape of an ad.
+ * Whether a lead puts words on the picture.
+ *
+ * - Its subject is something words are written on ("The sign on the door reads", "On-screen
+ *   text", "Caption below the baker"). The subject ends at a comma, at a word that begins what
+ *   is said of it, and at a participle after its first word ("A woman holding a mug says" is a
+ *   woman), so a person who holds, wears, shows or stands by something written still speaks,
+ *   which is the usual shape of an ad.
+ * - Or the lead ends on "reads", "shows" or "displays" and its subject is not someone who could
+ *   read aloud ("The news ticker reads", "Graffiti on the wall reads"): such a field was a
+ *   plain sentence before these compilers, and still is.
  */
 function leadShowsWords(lead: string): boolean {
-  const named = lead.replace(/\([^)]*\)/g, ' ').trim();
-  const beforeTheVerb = named.search(SPEECH_VERB) >= 0 ? named.slice(0, named.search(SPEECH_VERB)) : named;
-  const subject = beforeTheVerb.split(AFTER_THE_SUBJECT)[0].trim().split(/\s+/);
-  const head = subject[subject.length - 1] ?? '';
-  return head.length > 0 && WRITTEN_THING.test(head);
+  const named = lead.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const verbAt = named.search(SPEECH_VERB);
+  const beforeTheVerb = verbAt >= 0 ? named.slice(0, verbAt) : named;
+  const words = beforeTheVerb.split(AFTER_THE_SUBJECT)[0].trim().split(' ').filter((word) => word.length > 0);
+  // A participle after the first word that names something ends the subject.
+  const firstNamed = words.findIndex((word) => !/^(?:an?|the|two|three|some)$/i.test(word));
+  const participleAt = words.findIndex((word, index) => index > firstNamed && /\p{L}{3,}ing$/iu.test(word));
+  const subject = participleAt > 0 ? words.slice(0, participleAt) : words;
+  const head = (subject[subject.length - 1] ?? '').replace(/[^\p{L}\p{N}-]/gu, '');
+  if (head.length > 0 && (WRITTEN_THING.test(head) || ALSO_WRITTEN_ON.test(head))) {
+    return true;
+  }
+  return /\b(?:reads|read|shows|show|displays|display)$/i.test(named) && head.length > 0 && !READS_ALOUD.test(head);
 }
 
 /**
@@ -3425,10 +3445,15 @@ function scriptedSpeech(field: string): ScriptedSpeech[] {
       ? { start: marks[0], end: marks.length % 2 === 1 ? marks[marks.length - 1] : marks[1] }
       : null;
     const bare = segment.replace(/["“”„«»「」『』]/g, '').trim();
-    // A speaker's colon has a word before it and a space after: "At 9:30" has neither.
-    const shape = quoted ? null : /^([^:]*[^\d\s:])\s*:\s+(.+)$/.exec(bare);
-    const lead = (quoted ? segment.slice(0, quoted.start) : (shape?.[1] ?? '')).replace(/[\s:,]+$/, '');
-    const line = (quoted ? segment.slice(quoted.start + 1, quoted.end) : (shape?.[2] ?? '')).trim();
+    // A speaker's colon: the first that is not between two figures ("At 9:30") nor part of a
+    // web address. "Speaker 1: Welcome" and "Baker:Fresh bread" have one.
+    const colonAt = quoted ? -1 : [...bare.matchAll(/:/g)].map((match) => match.index ?? 0).find((at) => (
+      at > 0 && !(/\d/.test(bare[at - 1]) && /\d/.test(bare[at + 1] ?? '')) && bare[at + 1] !== '/'
+    )) ?? -1;
+    const shape = colonAt > 0 ? [bare.slice(0, colonAt), bare.slice(colonAt + 1)] : null;
+    const lead = (quoted ? segment.slice(0, quoted.start) : (shape?.[0] ?? '')).replace(/[\s:,]+$/, '');
+    // A stage direction in brackets before the words is no part of the line ("[silent beat] You came.").
+    const line = (quoted ? segment.slice(quoted.start + 1, quoted.end) : (shape?.[1] ?? '').replace(/^\s*[([][^)\]]*[)\]]\s*/, '')).trim();
 
     if (!quoted && !shape) {
       return !/[\p{L}\p{N}]/u.test(bare) || NO_SPEECH_FIELD.test(bare) ? [] : [{ kind: 'sentence', text: bare }];
@@ -3437,8 +3462,12 @@ function scriptedSpeech(field: string): ScriptedSpeech[] {
       return [];
     }
     if (!quoted && SPEECH_LABEL.test(lead)) {
-      // A label, not a speaker: its value is no line, and "none" or "no dialogue" is nothing.
-      return NO_SPEECH_FIELD.test(line) ? [] : [{ kind: 'sentence', text: `${lead}: ${line}` }];
+      // A label, not a speaker: "none" or "no dialogue" under it is nothing, words under
+      // "Dialogue" are the line with nobody named, and anything under "Audio" is a sentence.
+      if (NO_SPEECH_FIELD.test(line)) return [];
+      return LINE_LABEL.test(lead)
+        ? [{ kind: 'line', lead: '', line, spoken: readDialogue(`"${line}"`) }]
+        : [{ kind: 'sentence', text: `${lead}: ${line}` }];
     }
     if (!quoted && NO_SPEECH_VALUE.test(line)) {
       return [];
@@ -3549,7 +3578,8 @@ function statedClipSeconds(plan: VideoScenePlan, context?: EnhancerContext): num
     return context.duration;
   }
   const budget = plan.durationBudget;
-  const clock = /\b(\d{1,2}):(\d{2})\b/.exec(budget);
+  // A clock time of a clip, minutes then seconds; "9:16" is a frame's shape, not nine minutes.
+  const clock = /\b([0-2]):([0-5]\d)\b/.exec(budget);
   const match = /(\d+(?:\.\d+)?)\s*[-–]?\s*(?:seconds?|secs?|s)\b/i.exec(budget);
   const parsed = match ? Number(match[1]) : (clock ? Number(clock[1]) * 60 + Number(clock[2]) : NaN);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
