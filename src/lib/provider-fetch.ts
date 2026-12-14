@@ -3,6 +3,7 @@ import { getActiveRequestTrace } from '@/lib/request-trace';
 import { recordProviderDependencyEvent } from '@/lib/provider-dependency-telemetry';
 import { recordProviderFetchAttempt } from '@/lib/provider-fetch-attempts';
 import { withRequestTrace } from '@/lib/request-trace';
+import { ABANDONED_SLOW_REQUEST } from '@/lib/provider-dependency-rules';
 
 export const PROVIDER_TASK_CREATE_TIMEOUT_MS = 30_000;
 export const PROVIDER_INTERACTIVE_REQUEST_TIMEOUT_MS = 30_000;
@@ -304,7 +305,7 @@ async function fetchWithTelemetry({
           timeoutMs,
           durationMs,
           outcome: 'timeout',
-          error: { name: 'AbandonedSlowRequest' },
+          error: { name: ABANDONED_SLOW_REQUEST },
         }));
       }
       throw error;

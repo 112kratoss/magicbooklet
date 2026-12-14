@@ -30,6 +30,7 @@ import {
   type GenerationOutputImportWindowFields,
 } from '@/lib/generation-output-import-window';
 import { PAYMENT_WEBHOOK_PROCESSING_SERVICE_NAMES } from '@/lib/provider-dependency-telemetry';
+import { providerSlowAfterMs, wasLetGoBeforeSlow } from '@/lib/provider-dependency-rules';
 
 export type BackendHealthStatus = 'ok' | 'warning' | 'degraded';
 
@@ -151,6 +152,7 @@ type ProviderDependencyEventRow = {
   timeout_ms: number | string | null;
   status: number | string | null;
   created_at: string | null;
+  error_name?: string | null;
 };
 
 export type BackendHealthIssue = {
@@ -1118,9 +1120,17 @@ function buildProviderDependencyHealth(
       : null;
     totalDurationMs += durationMs;
     maxDurationMs = Math.max(maxDurationMs, durationMs);
-    incrementCount(countsByOutcome, outcome);
     incrementCount(countsByService, serviceName);
     if (modelId) incrementCount(countsByModel, modelId);
+
+    // The losing half of a hedge whose other half answered in time (the prompt enhancer's): it
+    // is counted, under a name of its own, and is no failure, timeout or slow call of the
+    // provider (provider-dependency-rules.ts).
+    if (wasLetGoBeforeSlow(row, durationMs, PROVIDER_DEPENDENCY_SLOW_AFTER_MS)) {
+      incrementCount(countsByOutcome, 'let_go_by_caller');
+      continue;
+    }
+    incrementCount(countsByOutcome, outcome);
 
     if (outcome !== 'success') {
       failedEventCount += 1;
@@ -1136,7 +1146,7 @@ function buildProviderDependencyHealth(
     if (outcome === 'network_error') {
       networkErrorCount += 1;
     }
-    if (durationMs >= PROVIDER_DEPENDENCY_SLOW_AFTER_MS) {
+    if (durationMs >= providerSlowAfterMs(serviceName, PROVIDER_DEPENDENCY_SLOW_AFTER_MS)) {
       slowCount += 1;
       incrementCount(slowByService, serviceName);
     }
@@ -1459,7 +1469,7 @@ export async function collectBackendHealth(
       .limit(50),
     client
       .from('provider_dependency_events')
-      .select('service_name,outcome,duration_ms,timeout_ms,status,created_at,model_id', { count: 'exact' })
+      .select('service_name,outcome,duration_ms,timeout_ms,status,created_at,model_id,error_name', { count: 'exact' })
       .gte('created_at', recentProviderDependencySince)
       .order('created_at', { ascending: true })
       .limit(HEALTH_RECENCY_SAMPLE_LIMIT + 1),

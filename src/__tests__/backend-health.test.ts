@@ -885,7 +885,7 @@ describe('collectBackendHealth', () => {
     ]));
     expect(db.from).toHaveBeenCalledWith('provider_dependency_events');
     expect(db.builders.provider_dependency_events[0].select).toHaveBeenCalledWith(
-      'service_name,outcome,duration_ms,timeout_ms,status,created_at,model_id',
+      'service_name,outcome,duration_ms,timeout_ms,status,created_at,model_id,error_name',
       { count: 'exact' },
     );
     expect(db.builders.provider_dependency_events[0].gte).toHaveBeenCalledWith(
@@ -1028,6 +1028,107 @@ describe('collectBackendHealth', () => {
     expect(health.issues).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'PAYMENT_WEBHOOK_PROCESSING_FAILURE' }),
     ]));
+  });
+
+  /**
+   * The prompt enhancer asks Kie twice when the first ask is slow (after 12 s) and takes whichever
+   * answers first; the ask it lets go is recorded as a `timeout` named `AbandonedSlowRequest`. Its
+   * ordinary answers take 10 to 20 s of a 45 s budget. Counted like any other provider call, one
+   * creator's Enhance on a slow minute turned health to "warning" for an hour, and this health
+   * gates the production release: on 2026-12-14 a release failed on exactly the rows below.
+   */
+  describe('the prompt enhancer, which hedges and answers slowly by nature', () => {
+    const now = new Date('2026-06-21T10:00:00.000Z');
+    const enhancerRow = (row: Record<string, unknown>) => ({
+      service_name: 'KIE prompt enhancer',
+      timeout_ms: 45_000,
+      status: null,
+      created_at: '2026-06-21T09:50:00.000Z',
+      ...row,
+    });
+    const letGo = (durationMs: number) => enhancerRow({ outcome: 'timeout', duration_ms: durationMs, error_name: 'AbandonedSlowRequest' });
+    const answered = (durationMs: number) => enhancerRow({ outcome: 'success', duration_ms: durationMs, status: 200 });
+
+    async function providerHealth(rows: Array<Record<string, unknown>>) {
+      const db = createClient({
+        backend_job_runs: { error: null, data: [] },
+        generations: [
+          { error: null, data: [] },
+          { error: null, data: [] },
+          { error: null, data: [] },
+        ],
+        provider_dependency_events: { error: null, data: rows },
+      });
+      const health = await collectBackendHealth(db.client as never, now);
+      const codes = health.issues.map((issue) => issue.code).filter((code) => code.startsWith('PROVIDER_DEPENDENCY'));
+      return { dependencies: health.providerDependencies, codes, db };
+    }
+
+    it('is healthy on the rows that failed the release of 2026-12-14', async () => {
+      const { dependencies, codes } = await providerHealth([
+        letGo(19_100), letGo(24_500), answered(16_300), letGo(18_400), letGo(17_000), letGo(17_700), answered(15_500),
+      ]);
+
+      expect(codes).toEqual([]);
+      expect(dependencies).toMatchObject({
+        status: 'ok',
+        recentEventCount: 7,
+        failedEventCount: 0,
+        timeoutCount: 0,
+        slowCount: 0,
+        countsByOutcome: { let_go_by_caller: 5, success: 2 },
+      });
+    });
+
+    it('still counts an Enhance that ran out its whole budget as a failure and a timeout', async () => {
+      const { dependencies, codes } = await providerHealth([
+        enhancerRow({ outcome: 'timeout', duration_ms: 45_000, error_name: 'TimeoutError' }),
+      ]);
+
+      expect(dependencies).toMatchObject({ status: 'warning', failedEventCount: 1, timeoutCount: 1 });
+      expect(codes).toContain('PROVIDER_DEPENDENCY_FAILURES');
+    });
+
+    it('counts an answer as slow from 30 s, not from 15', async () => {
+      expect((await providerHealth([answered(29_900)])).dependencies).toMatchObject({ status: 'ok', slowCount: 0 });
+
+      const slow = await providerHealth([answered(30_000)]);
+      expect(slow.dependencies).toMatchObject({ status: 'warning', slowCount: 1, slowByService: { 'KIE prompt enhancer': 1 } });
+      expect(slow.codes).toEqual(['PROVIDER_DEPENDENCY_SLOW_CALLS']);
+    });
+
+    it('counts an ask let go only after 30 s as the hang it was', async () => {
+      const { dependencies } = await providerHealth([letGo(31_000)]);
+
+      expect(dependencies).toMatchObject({ status: 'warning', failedEventCount: 1, timeoutCount: 1, slowCount: 1 });
+    });
+
+    it('leaves every other provider on the 15 s line, for answers and for asks let go', async () => {
+      const others = await providerHealth([
+        { service_name: 'KIE media download', outcome: 'success', duration_ms: 16_000, timeout_ms: 60_000, status: 200, created_at: '2026-06-21T09:40:00.000Z' },
+        { service_name: 'KIE task status', outcome: 'timeout', duration_ms: 16_000, timeout_ms: 30_000, status: null, error_name: 'AbandonedSlowRequest', created_at: '2026-06-21T09:41:00.000Z' },
+      ]);
+
+      expect(others.dependencies).toMatchObject({ status: 'warning', failedEventCount: 1, timeoutCount: 1, slowCount: 2 });
+      expect(others.dependencies.slowAfterMs).toBe(15_000);
+    });
+
+    it('reads the name each row was recorded under', async () => {
+      const { db } = await providerHealth([]);
+
+      expect(db.builders.provider_dependency_events[0].select).toHaveBeenCalledWith(
+        'service_name,outcome,duration_ms,timeout_ms,status,created_at,model_id,error_name',
+        { count: 'exact' },
+      );
+    });
+
+    it('is the service name the enhancer records its calls under', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { PROMPT_ENHANCER_PROVIDER_SERVICE } = await import('@/lib/provider-dependency-rules');
+
+      expect(readFileSync('src/lib/prompt-enhancer.ts', 'utf8')).toContain(`'${PROMPT_ENHANCER_PROVIDER_SERVICE}'`);
+      expect(readFileSync('src/lib/provider-fetch.ts', 'utf8')).toContain('ABANDONED_SLOW_REQUEST');
+    });
   });
 
   it('warns when a scheduled job has no recent run records', async () => {
