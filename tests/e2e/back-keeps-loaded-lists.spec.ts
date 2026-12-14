@@ -10,6 +10,11 @@ import longPage from './fixtures/creator-page-long.json';
 // page, scrolls to its last item, leaves the page and comes Back. Before the fix each came back at
 // its first page, the place cut short (Studio's Post Library has its own spec,
 // studio-back-keeps-loaded-posts.spec.ts).
+//
+// Since the same day each of these lists asks for its next page by itself as the reader scrolls
+// near its end (`useLoadMoreOnScroll`), with its button kept: so each test reaches its second page
+// by scrolling, with no press, and Alerts, whose older alerts still come by "Load older alerts", by
+// its button. tests/e2e/lists-load-on-scroll.spec.ts holds the rest of that rule.
 
 const ORIGIN = 'http://127.0.0.1:3100';
 const USER_ID = 'workflow-user';
@@ -89,6 +94,21 @@ async function answerStudio(page: Page) {
   await page.route('**/api/profile', (route) => json(route, PROFILE));
   await page.route('**/api/posts?**', (route) => json(route, { posts: [], pageInfo: { hasMore: false, nextOffset: null } }));
   await page.route('**/api/generations?**', (route) => json(route, { generations: [] }));
+}
+
+/**
+ * Turns the wheel over the page, a few times a second, until `last` is drawn: the list asks for its
+ * next page by itself as its end comes within 600 px of the window. Its button is there all the way
+ * (`loadMore`), and nothing presses it.
+ */
+async function scrollUntilDrawn(page: Page, last: Locator, loadMore: Locator) {
+  await expect(loadMore.first()).toBeAttached();
+  await page.mouse.move(640, 450);
+  for (let turn = 0; turn < 40 && await last.count() === 0; turn += 1) {
+    await page.mouse.wheel(0, 1_200);
+    await page.waitForTimeout(250);
+  }
+  await expect(last).toBeVisible();
 }
 
 /** Leaves the page by the side menu: a client navigation that unmounts the list, as opening an item does. */
@@ -172,9 +192,8 @@ test('Studio Creations: Back keeps every creation loaded and the place', async (
 
   await page.goto('/creations', COLD_PAGE);
   await expect(page.getByTestId('creation-card-gen-back-01')).toBeVisible(COLD_PAGE);
-  await page.getByRole('button', { name: 'Load more creations' }).click();
   const last = page.getByTestId('creation-card-gen-back-40');
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, page.getByRole('button', { name: 'Load more creations' }));
 
   await leaveAndComeBack(page, {
     items: page.locator('[data-testid^="creation-card-"]'),
@@ -226,9 +245,8 @@ test('Studio Unlocked recipes: Back keeps every recipe loaded and the place', as
   await page.goto('/creations?view=unlocks', COLD_PAGE);
   await expect(page.locator('a[href="/unlocks/unlock-back-01"]')).toBeVisible(COLD_PAGE);
   const loadMore = page.getByRole('button', { name: 'Load more', exact: true });
-  await loadMore.click();
   const last = page.locator('a[href="/unlocks/unlock-back-30"]');
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, loadMore);
 
   // Offline, an unlock's own page cannot read its entitlement and sends the reader straight back to
   // Studio; leaving by the side menu unmounts the library the same way.
@@ -334,9 +352,8 @@ test('Profile: Back keeps every post loaded and the place', async ({ page }) => 
   await page.goto('/profile', COLD_PAGE);
   const loadMore = page.getByRole('button', { name: 'Load more posts' });
   await expect(loadMore).toBeVisible(COLD_PAGE);
-  await loadMore.click();
   const last = page.locator('main').getByText('Profile post 30', { exact: true });
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, loadMore);
 
   await leaveAndComeBack(page, {
     items: page.locator('main').getByText(/^Profile post \d+$/),
@@ -456,9 +473,8 @@ test('Templates: Back keeps every template loaded and the place', async ({ page 
   await page.goto('/templates', COLD_PAGE);
   await expect(page.locator('a[href="/templates/e2e-back-template-01"]').first()).toBeVisible(COLD_PAGE);
   const loadMore = page.getByRole('button', { name: 'Load more templates' });
-  await loadMore.first().click();
   const last = page.locator('a[href="/templates/e2e-back-template-60"]').first();
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, loadMore);
 
   await leaveAndComeBack(page, {
     items: page.locator('a[href^="/templates/e2e-back-template-"]'),
@@ -499,9 +515,8 @@ test('Help & Support Updates: Back keeps every update loaded and the place', asy
   await page.goto('/support?tab=updates', COLD_PAGE);
   await expect(page.getByText('Update 01', { exact: true })).toBeVisible(COLD_PAGE);
   const loadMore = page.getByRole('button', { name: 'Show more', exact: true });
-  await loadMore.click();
   const last = page.getByText('Update 30', { exact: true });
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, loadMore);
 
   await leaveAndComeBack(page, {
     items: page.getByText(/^Update \d+$/),

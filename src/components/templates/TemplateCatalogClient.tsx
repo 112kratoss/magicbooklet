@@ -17,6 +17,7 @@ import { TEMPLATE_INPUT_FILTERS, TEMPLATE_INPUT_MARK, type TemplateInputFilter }
 import { useFirstPaintMark } from '@/lib/use-first-paint-mark';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import { listTemplatePage, listTemplates } from './api';
 import { PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
@@ -54,20 +55,24 @@ function CatalogSkeleton() {
  * Load more, with a failed attempt's message above a button that then says
  * Try again. Under the grid and under "No matching templates" alike: the
  * second place showed neither, so a failure there looked like nothing.
+ * `listEnd`: the grid's end, where the next page is asked for by itself as the
+ * reader scrolls near it; under "No matching templates" only a press asks.
  */
 function LoadMoreTemplates({
   className,
   error,
   isLoading,
   onLoadMore,
+  listEnd,
 }: {
   className: string;
   error: string | null;
   isLoading: boolean;
   onLoadMore: () => void;
+  listEnd?: (node: Element | null) => void;
 }) {
   return (
-    <div className={`${className} flex flex-col items-center gap-3`}>
+    <div ref={listEnd} className={`${className} flex flex-col items-center gap-3`}>
       {error ? <div role="alert"><Text variant="bodySm">{error}</Text></div> : null}
       <Button variant="secondary" onClick={onLoadMore} disabled={isLoading}>
         {isLoading ? 'Loading…' : error ? 'Try again' : 'Load more templates'}
@@ -222,6 +227,17 @@ export default function TemplateCatalogClient({
     }
   }
 
+  // The catalog's next page comes by itself as the reader scrolls near the grid's end (owner,
+  // 2026-12-14); the button stays for a failed page and for keyboard users.
+  const gridEnd = useLoadMoreOnScroll({
+    list: 'templates',
+    hasMore: !isOwnerMode && nextCursor !== null,
+    loading: isLoadingMore,
+    failed: loadMoreError !== null,
+    held: isLoading,
+    onLoadMore: () => void loadMore(),
+  });
+
   const shownPresets = isOwnerMode ? [] : presets;
   const hasPresets = shownPresets.length > 0;
   // With templates to offer, an empty list of community formats is left out rather than said.
@@ -339,6 +355,7 @@ export default function TemplateCatalogClient({
                 error={loadMoreError}
                 isLoading={isLoadingMore}
                 onLoadMore={() => void loadMore()}
+                listEnd={gridEnd}
               />
             ) : null}
           </>

@@ -25,6 +25,7 @@ import {
 } from '@/lib/creations-workspace-cache';
 import { spendReturn, withLaterPages } from '@/lib/list-return';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import SkeletonLoader from '@/components/SkeletonLoader';
 import {
     usePostLifecycle,
@@ -1455,6 +1456,27 @@ export default function CreationsPage() {
             if (postsLoadMoreInFlightRef.current === load) postsLoadMoreInFlightRef.current = null;
         }
     }, [accessToken, isLoadingMorePosts, postsNextOffset, redirectToSignIn, setPostsComplete, setPostsNextOffset, userId, writeWorkspaceSnapshot]);
+
+    // Each list asks for its next page by itself as the reader scrolls near its end, as Home does
+    // (owner, 2026-12-14); its button stays for a failed page and for keyboard users. Not while a
+    // delete moves the place the next page starts from, and never by itself for a reader whose
+    // session has gone, which Load more answers with the sign-in page.
+    const generationsListEnd = useLoadMoreOnScroll({
+        list: 'studio-creations',
+        hasMore: generationsNextCursor !== null,
+        loading: isLoadingMoreGenerations,
+        failed: generationsLoadMoreError !== null,
+        held: deletesInFlight > 0 || !accessToken || !userId,
+        onLoadMore: () => void loadMoreGenerations(),
+    });
+    const postsListEnd = useLoadMoreOnScroll({
+        list: 'studio-posts',
+        hasMore: postsNextOffset !== null,
+        loading: isLoadingMorePosts,
+        failed: postsLoadMoreError !== null,
+        held: postDeletesInFlight > 0 || !accessToken || !userId,
+        onLoadMore: () => void loadMorePosts(),
+    });
 
     // The posts and the profile as they stand when it writes, beside the flags: the details of a
     // creation an alert opens are loaded by the render the page mounts with, before its posts and
@@ -3301,15 +3323,18 @@ export default function CreationsPage() {
                 )}
 
                 {activeView === 'creations' && !isLoading && generationsNextCursor ? (
-                    <div className="mb-10 flex flex-col items-center gap-3">
+                    <div ref={generationsListEnd} className="mb-10 flex flex-col items-center gap-3">
                         {generationsLoadMoreError ? (
                             <p className="text-sm text-rose-300">{generationsLoadMoreError}</p>
                         ) : null}
+                        {/* A page being read says so with aria-disabled, not disabled: one asked
+                            for by itself never takes keyboard focus off the button. */}
                         <button
                             type="button"
                             onClick={() => void loadMoreGenerations()}
-                            disabled={isLoadingMoreGenerations || deletesInFlight > 0}
-                            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+                            disabled={deletesInFlight > 0}
+                            aria-disabled={isLoadingMoreGenerations || undefined}
+                            className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                         >
                             {isLoadingMoreGenerations ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -3561,15 +3586,16 @@ export default function CreationsPage() {
                             })}
                         </div>
                         {postsNextOffset !== null ? (
-                            <div className="mt-6 flex flex-col items-center gap-3">
+                            <div ref={postsListEnd} className="mt-6 flex flex-col items-center gap-3">
                                 {postsLoadMoreError ? (
                                     <p className="text-sm text-rose-300">{postsLoadMoreError}</p>
                                 ) : null}
                                 <button
                                     type="button"
                                     onClick={() => void loadMorePosts()}
-                                    disabled={isLoadingMorePosts || postDeletesInFlight > 0}
-                                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+                                    disabled={postDeletesInFlight > 0}
+                                    aria-disabled={isLoadingMorePosts || undefined}
+                                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                                 >
                                     {isLoadingMorePosts ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />

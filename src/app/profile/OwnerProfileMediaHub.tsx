@@ -53,6 +53,7 @@ import { releaseReelOpening } from '@/lib/reel-opening-restore';
 import { buildShowcaseDetailPath } from '@/lib/share';
 import { requestShowcaseRemix } from '@/lib/showcase-remix-client';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import ReelHostMark from '@/components/ReelHostMark';
 import PostViewCount from '@/components/PostViewCount';
 import type {
@@ -739,6 +740,8 @@ export default function OwnerProfileMediaHub({
   ];
 
   const loadMore = async () => {
+    // One page at a time: the button, the list's end and the reel all ask through here.
+    if (loadingMoreTab !== null) return;
     setLoadingMoreTab(activeTab);
     setErrors((current) => ({ ...current, [activeTab]: undefined }));
     try {
@@ -772,6 +775,16 @@ export default function OwnerProfileMediaHub({
   const activeCount = activeTab === 'posts' ? ownerPosts.length : savedSaveState.items.length;
   const hasMore = activePageInfo.hasMore;
   const isLoading = loadingTabs.has(activeTab);
+  // The tab's next page comes by itself as the reader scrolls near its end (owner, 2026-12-14);
+  // the button stays for a failed page and for keyboard users.
+  const listEnd = useLoadMoreOnScroll({
+    list: `profile-${activeTab}`,
+    hasMore,
+    loading: loadingMoreTab !== null,
+    failed: Boolean(errors[activeTab]),
+    held: isLoading,
+    onLoadMore: () => void loadMore(),
+  });
   const isReelPostLoaded = selectedPostId !== null && viewerItems.some((item) => item.id === selectedPostId);
 
   // A load on a post's reel address covers the page with the reel's stage until the reel
@@ -1000,8 +1013,10 @@ export default function OwnerProfileMediaHub({
 
             {errors[activeTab] ? <p className="mt-5 text-center text-sm text-rose-300">{errors[activeTab]}</p> : null}
             {hasMore ? (
-              <div className="mt-6 flex justify-center">
-                <button type="button" onClick={() => void loadMore()} disabled={loadingMoreTab !== null} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:opacity-60">
+              <div ref={listEnd} className="mt-6 flex justify-center">
+                {/* aria-disabled while a page is read, not disabled: a page asked for by itself
+                    never takes keyboard focus off the button. */}
+                <button type="button" onClick={() => void loadMore()} aria-disabled={loadingMoreTab !== null || undefined} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 text-sm font-semibold text-zinc-100 transition hover:bg-white/[0.08] aria-disabled:opacity-60">
                   {loadingMoreTab === activeTab ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers3 className="h-4 w-4" />}
                   {loadingMoreTab === activeTab ? 'Loading…' : `Load more ${activeTab}`}
                 </button>

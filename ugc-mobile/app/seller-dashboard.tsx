@@ -24,6 +24,7 @@ import { appTheme, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type { OwnerPostBundleSummary, OwnerPostListItem } from '@/lib/types';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
+import { useScrollEndPaging } from '@/lib/use-scroll-end-paging';
 
 const LISTINGS_PAGE_SIZE = 30;
 
@@ -35,6 +36,7 @@ export default function SellerDashboardScreen() {
     fetchNextPage,
     hasNextPage,
     isFetchNextPageError,
+    isFetching,
     isFetchingNextPage,
     isLoading,
     isLoadingError,
@@ -59,6 +61,16 @@ export default function SellerDashboardScreen() {
   });
   // Above the signed-out return below, so the hook count never changes when `user` flips.
   const payout = useCreatorPayoutState();
+  // The next listings come by themselves as the reader scrolls near the end
+  // (owner, 2026-12-14), and Load more stays. Once for each place the list
+  // ends, never while it is read again, and never for a page that failed: that
+  // one waits for Retry (the effect that paged here before asked again after
+  // every failure, on a loop).
+  const paging = useScrollEndPaging({
+    list: 'seller-dashboard-posts',
+    canAsk: Boolean(hasNextPage) && !isFetching && !isFetchNextPageError,
+    onEndReached: () => void fetchNextPage(),
+  });
 
   if (!user) {
     return (
@@ -83,7 +95,7 @@ export default function SellerDashboardScreen() {
   };
 
   return (
-    <Screen>
+    <Screen scrollHandlers={paging.scrollHandlers}>
       <SectionTitle
         title="Sales and unlocks."
         body="Track total sales from your reusable resources. Earnings are shown as lifetime tracked sales."
@@ -138,7 +150,7 @@ export default function SellerDashboardScreen() {
           {isFetchNextPageError ? (
             // Waits to be asked again: the effect that paged on its own asked
             // after every failure, on a loop, under the error it had drawn.
-            <View style={{ gap: appTheme.spacing.gap }}>
+            <View onLayout={paging.onEndLayout} style={{ gap: appTheme.spacing.gap }}>
               <StatusBlock tone="danger" title="Could not load more listings" body="Check your connection, then retry." />
               <SecondaryButton
                 label={isFetchingNextPage ? 'Loading more listings…' : 'Retry'}
@@ -147,11 +159,13 @@ export default function SellerDashboardScreen() {
               />
             </View>
           ) : hasNextPage ? (
-            <SecondaryButton
-              label={isFetchingNextPage ? 'Loading more listings…' : 'Load more listings'}
-              disabled={isFetchingNextPage}
-              onPress={() => void fetchNextPage()}
-            />
+            <View onLayout={paging.onEndLayout}>
+              <SecondaryButton
+                label={isFetchingNextPage ? 'Loading more listings…' : 'Load more listings'}
+                disabled={isFetchingNextPage}
+                onPress={() => void fetchNextPage()}
+              />
+            </View>
           ) : null}
 
           {listings.length === 0 && !hasNextPage ? (

@@ -51,7 +51,7 @@ import {
   useMarketplaceListing,
   type MarketplaceListingPage,
 } from './useMarketplaceListing';
-import { useReaderScrolled } from './useReaderScrolled';
+import { useReaderScrolled } from '@/lib/use-reader-scrolled';
 
 export interface MarketplaceBootstrapProps {
   /**

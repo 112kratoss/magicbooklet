@@ -30,6 +30,7 @@ import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { tabContentBottomRoom } from '@/lib/app-shell-layout';
 import { useAppShell, useScreenSidePadding } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
+import type { ScrollEndPaging } from '@/lib/use-scroll-end-paging';
 import { haptic } from '@/lib/haptics';
 import { useAnimatedState, usePressMotion } from '@/lib/motion';
 import { appTheme, type ThemeColorName, type ThemeColors, type ToolAccent, accentColor, accentFill, fieldTypeStyle, onAccentFill } from '@/lib/theme';
@@ -109,6 +110,7 @@ export function Screen({
   insideTab = false,
   safeTop = false,
   keyboardAware = false,
+  scrollHandlers,
 }: {
   children: React.ReactNode;
   scroll?: boolean;
@@ -124,6 +126,11 @@ export function Screen({
    * only screens that actually take text input need it.
    */
   keyboardAware?: boolean;
+  /**
+   * Where the page is scrolled and how tall it is, for a list on it that asks
+   * for its next page as the reader nears its end (`useScrollEndPaging`).
+   */
+  scrollHandlers?: ScrollEndPaging['scrollHandlers'];
 }) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -165,6 +172,8 @@ export function Screen({
 
   const scroller = (
     <ScrollView
+      onScroll={scrollHandlers?.onScroll}
+      onLayout={scrollHandlers?.onLayout}
       contentInsetAdjustmentBehavior="automatic"
       automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"

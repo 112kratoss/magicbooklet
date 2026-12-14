@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ImageOff, Loader2, X } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import { formatCompactCount } from '@/lib/post-feed-presentation';
 import type { ShowcaseFeedItem } from '@/lib/showcase';
 
@@ -74,6 +75,20 @@ export default function PostRemixes({ postId, remixCount }: { postId: string; re
     setLoadingFromButton(true);
     void load(offset).finally(() => setLoadingFromButton(false));
   };
+  // The next remixes come by themselves as the reader scrolls the dialog's list near its end
+  // (owner, 2026-12-14), told by the same button, which says it is loading; a first page that
+  // failed waits for Try again.
+  const [scrollBox, setScrollBox] = useState<HTMLDivElement | null>(null);
+  const listEnd = useLoadMoreOnScroll({
+    list: `remixes:${postId}`,
+    hasMore: state.items.length > 0 && state.nextOffset !== null,
+    loading: state.status === 'loading',
+    failed: state.status === 'error',
+    onLoadMore: () => {
+      if (state.nextOffset !== null) runListAction(state.nextOffset);
+    },
+    root: scrollBox,
+  });
   const listAction = state.status === 'error'
     ? { label: 'Try again', offset: state.items.length > 0 ? state.nextOffset ?? 0 : 0 }
     : state.status === 'ready' && state.nextOffset !== null
@@ -120,7 +135,7 @@ export default function PostRemixes({ postId, remixCount }: { postId: string; re
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <div ref={setScrollBox} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
             {state.items.length > 0 ? (
               <ul className="space-y-1" data-testid="post-remixes-list">
                 {state.items.map((item) => {
@@ -174,7 +189,7 @@ export default function PostRemixes({ postId, remixCount }: { postId: string; re
             ) : null}
             {/* One button for Show more and Try again, kept in place while the read it started runs. */}
             {listAction ? (
-              <div className="flex justify-center pt-2">
+              <div ref={listEnd} className="flex justify-center pt-2">
                 <button
                   type="button"
                   onClick={() => { if (listAction.offset !== null) runListAction(listAction.offset); }}

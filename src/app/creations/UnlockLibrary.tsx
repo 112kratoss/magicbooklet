@@ -7,6 +7,7 @@ import { Archive, ArrowRight, BadgeCheck, EyeOff, Loader2, PackageOpen, Sparkles
 import StudioCard, { STUDIO_GRID_CLASS, StudioChip, StudioKindBadge } from '@/app/creations/StudioCard';
 import { formatMoney, type SupportedCurrency } from '@/lib/currency';
 import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import { formatPostResourceCreditAmount } from '@/lib/post-resource-bundles';
 import { supabase } from '@/lib/supabase';
 
@@ -279,6 +280,15 @@ export default function UnlockLibrary() {
       setIsLoadingMore(false);
     }
   };
+  // The next page comes by itself as the reader scrolls near the end (owner, 2026-12-14); the
+  // button stays for a failed page and for keyboard users.
+  const listEnd = useLoadMoreOnScroll({
+    list: 'studio-unlocks',
+    hasMore: nextOffset !== null,
+    loading: isLoadingMore,
+    failed: loadMoreError !== null,
+    onLoadMore: () => void loadMore(),
+  });
 
   if (isLoading) {
     return (
@@ -369,12 +379,14 @@ export default function UnlockLibrary() {
         <p role="alert" className="text-center text-sm text-red-200">{loadMoreError}</p>
       ) : null}
       {nextOffset !== null ? (
-        <div className="flex justify-center pt-2">
+        <div ref={listEnd} className="flex justify-center pt-2">
+          {/* aria-disabled while a page is read, not disabled: a page asked for by itself never
+              takes keyboard focus off the button. */}
           <button
             type="button"
             onClick={loadMore}
-            disabled={isLoadingMore}
-            className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-zinc-900/60 px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-zinc-800 disabled:opacity-60"
+            aria-disabled={isLoadingMore || undefined}
+            className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-zinc-900/60 px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-zinc-800 aria-disabled:opacity-60"
           >
             {isLoadingMore ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             {loadMoreError ? 'Retry' : 'Load more'}

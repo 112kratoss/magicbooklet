@@ -95,7 +95,14 @@ test.describe("Back to Studio's Post Library", () => {
 
     await expect(card(page, POSTS[0].id)).toBeVisible(COLD_PAGE);
     await expect(card(page, POSTS[PAGE_SIZE].id)).toHaveCount(0);
-    await loadMore(page).click();
+    // The second page comes by itself as the reader scrolls near the list's end (since
+    // 2026-12-14, `useLoadMoreOnScroll`), with Load more there and not pressed.
+    await expect(loadMore(page)).toBeAttached();
+    await page.mouse.move(640, 450);
+    for (let turn = 0; turn < 40 && await card(page, LAST_POST.id).count() === 0; turn += 1) {
+      await page.mouse.wheel(0, 1_200);
+      await page.waitForTimeout(250);
+    }
     await expect(card(page, LAST_POST.id)).toBeVisible();
     await expect(loadMore(page)).toHaveCount(0);
 

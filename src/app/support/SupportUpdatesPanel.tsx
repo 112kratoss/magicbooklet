@@ -10,6 +10,7 @@ import SkeletonLoader from '@/components/SkeletonLoader';
 import { keepListPages, listReturnViewerHint, readReturnPages, withLaterPages } from '@/lib/list-return';
 import { markSupportUpdatesSeen, noteSupportUpdatesLatest } from '@/lib/support-updates-unread';
 import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import {
   SUPPORT_HUB_WORDS,
@@ -231,6 +232,16 @@ export default function SupportUpdatesPanel({
       setMore('failed');
     }
   };
+  // The next updates come by themselves as the reader scrolls near the list's end (owner,
+  // 2026-12-14), while the tab is open; the button stays for a failed page and for keyboard users.
+  const listEnd = useLoadMoreOnScroll({
+    list: 'support-updates',
+    hasMore: state.status === 'ready' && Boolean(state.nextCursor),
+    loading: more === 'loading',
+    failed: more === 'failed',
+    held: !active,
+    onLoadMore: () => void showMore(),
+  });
 
   if (state.status === 'loading') return <UpdatesSkeleton />;
 
@@ -275,11 +286,13 @@ export default function SupportUpdatesPanel({
       </ul>
 
       {state.nextCursor ? (
-        <div className="mt-6 flex flex-col items-center gap-3">
+        <div ref={listEnd} className="mt-6 flex flex-col items-center gap-3">
+          {/* aria-disabled while a page is read, not disabled: a page asked for by itself never
+              takes keyboard focus off the button. */}
           <button
             type="button"
             onClick={() => void showMore()}
-            disabled={more === 'loading'}
+            aria-disabled={more === 'loading' || undefined}
             aria-busy={more === 'loading' || undefined}
             className={clsx('ui-button ui-button-secondary ui-focus-ring', more === 'loading' && 'cursor-wait opacity-60')}
           >

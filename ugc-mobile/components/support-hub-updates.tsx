@@ -31,6 +31,7 @@ import {
   type SupportUpdateCard,
 } from '@/lib/support-hub-view-model';
 import { markSupportUpdatesSeen } from '@/lib/support-updates-seen';
+import { FEED_NEXT_PAGE_RUNWAY_SCREENS } from '@/lib/feed-pagination';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useReadableColumn } from '@/lib/use-readable-column';
@@ -113,6 +114,16 @@ export function SupportUpdatesTab({ active }: { active: boolean }) {
     void updatesQuery.refetch().finally(() => setPullRefreshing(false));
   };
 
+  // The next updates come by themselves as the reader scrolls near the end
+  // (owner, 2026-12-14), and the button stays. Only on the tab in front; never
+  // while the list is read again, which a page would cancel; and a page that
+  // failed waits for a press, as the FlatList asks once for each length of the
+  // list.
+  const loadMoreUpdates = () => {
+    if (!active || !updatesQuery.hasNextPage || updatesQuery.isFetching || updatesQuery.isFetchNextPageError) return;
+    void updatesQuery.fetchNextPage();
+  };
+
   const emptyState = updatesQuery.isError ? (
     <View style={{ gap: appTheme.spacing.gap }}>
       <StatusBlock tone="danger" title={SUPPORT_HUB_WORDS.updatesLoadFailed} />
@@ -157,6 +168,8 @@ export function SupportUpdatesTab({ active }: { active: boolean }) {
           />
         </View>
       ) : null}
+      onEndReached={loadMoreUpdates}
+      onEndReachedThreshold={FEED_NEXT_PAGE_RUNWAY_SCREENS}
       onRefresh={refresh}
       refreshing={pullRefreshing}
       // No field here; should the chat's keyboard still be on its way down, a press on a card answers.
