@@ -1122,6 +1122,12 @@ function heldToCapAfterSafeguards(
   context?: EnhancerContext,
 ): string {
   const playbook = selectedModel ? getEnhancerPlaybook(selectedModel) : null;
+  // Only where the playbook's caps are the provider's own, which is the Kling shot models
+  // (`maxShotChars`): past those the run is refused. Elsewhere `maxChars` is a budget of ours
+  // under the provider's limit, and a safeguard's sentence may stand past it, as it always has.
+  if (!playbook?.budget.maxShotChars) {
+    return safeguardedPrompt;
+  }
   const cap = promptCharCap(playbook, context);
   const measure = promptMeasure(playbook, context);
   if (!cap || measure(safeguardedPrompt) <= cap) {
@@ -2275,23 +2281,48 @@ function exclusionWordStem(word: string): string {
 }
 
 /**
- * What each negation of a creator's prompt rules out: the words that follow it, to the end of its
- * clause or the next negation, six at most. A negation inside quotation marks is part of a line
- * or of words to draw, and rules nothing out.
+ * What each negation of a creator's prompt rules out, as the things it lists: the words that
+ * follow it to the end of its clause or the next negation, six a thing. A list runs on over
+ * commas only where it is closed as a list is, by a short part joined with "or" or "and" ("no
+ * text, logos or watermarks", "no text, logos, or people in the background"); "not a wide shot,
+ * show her face" and "no hat, red scarf" rule one thing out. A negation inside quotation marks
+ * is part of a line or of words to draw, and rules nothing out; neither does one that another
+ * negation follows at once ("not without her cap").
  */
-function ruledOutByCreator(userPrompt: string): Array<Set<string>> {
+function ruledOutByCreator(userPrompt: string): string[][][] {
   const text = withoutQuotedStretches(userPrompt);
   const negations = [...text.matchAll(NEGATION)];
-  const scopes: Array<Set<string>> = [];
+  const scopes: string[][][] = [];
+  const wordsOf = (part: string) => comparableWords(part.replace(/^\s*(?:or|and|nor)\b/i, ''))
+    .split(' ')
+    .filter((word) => word.length > 0);
+  let previousRuledNothing = false;
   negations.forEach((match, index) => {
     const rest = text.slice((match.index ?? 0) + match[0].length, negations[index + 1]?.index ?? text.length);
-    if (NOT_AN_EXCLUSION_AFTER.test(rest)) {
+    const doubled = previousRuledNothing;
+    previousRuledNothing = rest.trim().length === 0;
+    if (doubled || previousRuledNothing || NOT_AN_EXCLUSION_AFTER.test(rest)) {
       return;
     }
-    const clause = rest.split(/[,;.!?:\n]|\s(?:but|while|then|so)\s/i)[0];
-    const words = comparableWords(clause).split(' ').filter((word) => word.length > 0).slice(0, 6);
-    if (words.length > 0) {
-      scopes.push(new Set(words.map(exclusionWordStem)));
+    const parts = rest.split(/[;.!?:\n]|\s(?:but|while|then|so)\s/i)[0].split(',');
+    // Where the list closes: the first later part that opens on "or" or "and", or is short and
+    // holds one. A longer part before it is a clause, and there is no list.
+    let closesAt = 0;
+    for (let position = 1; position < parts.length; position += 1) {
+      const count = wordsOf(parts[position]).length;
+      if (/^\s*(?:or|and|nor)\b/i.test(parts[position]) || (count <= 4 && /\b(?:or|and|nor)\b/i.test(parts[position]))) {
+        closesAt = position;
+        break;
+      }
+      if (count > 3) break;
+    }
+    const things = parts
+      .slice(0, closesAt + 1)
+      .map((part) => wordsOf(part).slice(0, 6).map(exclusionWordStem))
+      .filter((words) => words.length > 0)
+      .slice(0, 6);
+    if (things.length > 0) {
+      scopes.push(things);
     }
   });
   return scopes;
@@ -2305,7 +2336,7 @@ function ruledOutByCreator(userPrompt: string): Array<Set<string>> {
  * happened to every exclusion before the list existed.
  */
 function creatorsExclusions(planned: string[], userPrompt: string): string[] {
-  const scopes = ruledOutByCreator(userPrompt);
+  const scopes = ruledOutByCreator(userPrompt).map((things) => new Set(things.flat()));
   if (scopes.length === 0) {
     return [];
   }
@@ -2342,8 +2373,13 @@ function exclusionSentence(exclusions: string[]): string {
     const phrase = OPENS_AN_EXCLUSION.test(exclusion)
       ? `${exclusion.charAt(0).toLowerCase()}${exclusion.slice(1)}`
       : `no ${exclusion}`;
-    // "no logos" and "no logo" are one exclusion.
-    const key = comparableWords(phrase).split(' ').map(exclusionWordStem).join(' ');
+    // "no logos" and "no logo" are one exclusion, and so are "no text on screen" and "no
+    // on-screen text": by what is named, order aside.
+    const key = comparableWords(phrase).split(' ')
+      .filter((word) => !EXCLUSION_FUNCTION_WORDS.has(word))
+      .map(exclusionWordStem)
+      .sort()
+      .join(' ') || comparableWords(phrase);
     if (said.has(key)) continue;
     said.add(key);
     phrases.push(phrase);
@@ -2503,7 +2539,8 @@ function trimToMaxChars(
     return prompt;
   }
 
-  const sentences = prompt.split(/(?<=[.!?])\s+/);
+  // A sentence may close inside its quotes ('…every morning." No logos.' is two).
+  const sentences = prompt.split(/(?<=[.!?]["”']?)\s+/);
   while (sentences.length > 1 && measure(sentences.join(' ')) > maxChars) {
     sentences.pop();
   }
@@ -2854,17 +2891,35 @@ function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): stri
  */
 const MAY_WANT_WORDS_ON_PICTURE = /\b(?:subtitles?|subtitled|subs|captions?|captioned|texts?|words?|titles?|lettering|letters?|typography|type|typed|headlines?|slogans?|taglines?|logos?|signs?|signage|labels?|banners?|lyrics|karaoke|lower[-\s]thirds?|credits?|prices?|numbers?|hashtags?|cta|menus?|posters?|bubbles?|on[-\s]screen|appears?|pops?\s+up|writes?|written|spells?|spelled|reads?|reading|names?|subt[ií]tulos|sous-titres|untertitel|legendas)\b|[#$€£]\s?\w|字幕/iu;
 
-/** What a creator's own prompt bans of the words a clip can burn in. */
-const CREATORS_BURN_IN_BAN = /\b(?:no|without|never\s+(?:show|add)|don['’]?t\s+(?:show|add|include)|do\s+not\s+(?:show|add|include))\s+(?:any\s+)?(subtitles?|subs|closed\s+captions?|captions?|on[-\s]screen\s+text|text\s+on\s+(?:the\s+)?screen|text\s+overlays?|watermarks?)\b/giu;
+/** Words that may stand beside "text" in a ban on words drawn over a clip ("no text on screen"). */
+const BESIDE_BANNED_TEXT = new Set(['any', 'on', 'screen', 'the', 'overla', 'visibl', 'writte', 'burned', 'burnt', 'in', 'of', 'show', 'add', 'includ', 'want', 'englis']);
 
-/** A ban of the creator's own on subtitles, captions, on-screen text or a watermark, as the phrase to write. */
+/**
+ * A ban of the creator's own on subtitles, captions, on-screen text or a watermark, as the
+ * phrase to write. It is read from what their negations rule out (`ruledOutByCreator`), so
+ * "without a watermark", "don't add any subtitles" and "no subtitles or watermark" are all read.
+ * Bare "text" is a ban only where nothing else is named with it: "no text message from her" is
+ * part of a story.
+ */
 function creatorsBurnInBans(userPrompt: string): string[] {
-  return [...withoutQuotedStretches(userPrompt).matchAll(CREATORS_BURN_IN_BAN)].map((match) => {
-    const named = match[1].toLowerCase();
-    if (/watermark/.test(named)) return 'no watermark';
-    if (/caption/.test(named)) return 'no captions';
-    return /sub/.test(named) ? 'no subtitles' : 'no on-screen text';
-  });
+  const bans: string[] = [];
+  for (const things of ruledOutByCreator(userPrompt)) {
+    for (const thing of things) {
+      if (thing.some((word) => word === 'subtit' || word === 'sub')) bans.push('no subtitles');
+      else if (thing.includes('captio')) bans.push('no captions');
+      else if (thing.includes('text') && thing.every((word) => word === 'text' || BESIDE_BANNED_TEXT.has(word))) bans.push('no on-screen text');
+      if (thing.includes('waterm')) bans.push('no watermark');
+    }
+  }
+  return [...new Set(bans)];
+}
+
+/** Whether what a creator wrote outside their quotations reads as English: two of its commonest words. */
+function readsAsEnglish(text: string): boolean {
+  const found = new Set(comparableWords(text).split(' ').filter((word) => (
+    /^(?:the|a|an|and|to|in|with|her|his|of|on|at|is|are)$/.test(word)
+  )));
+  return found.size >= 2;
 }
 
 /**
@@ -2878,7 +2933,7 @@ function creatorsBurnInBans(userPrompt: string): string[] {
  *   burnt-in subtitles: only where someone speaks, and only where nothing says the creator may
  *   want words on the picture. That is read from the creator's own prompt: no word of
  *   `MAY_WANT_WORDS_ON_PICTURE` outside the spoken line, every string it quotes (single quotes
- *   too) the line being spoken, and no letter outside English, since the word list is English.
+ *   too) the line being spoken, and a prompt that reads as English, since the word list is English.
  *   Anything else gets no ban of the app's, as before there was one.
  * - "No watermark", unless the creator's prompt speaks of one.
  *
@@ -2899,7 +2954,8 @@ function closingExclusionSentence(
   const quoted = [...userPrompt.matchAll(QUOTED_STRETCH)].map((match) => comparableWords(match[0]));
   const everyQuoteIsSpoken = quoted.every((quote) => quote.length > 0 && spokenLine.includes(quote));
   const outsideTheLine = withoutQuotedStretches(userPrompt);
-  const mayWantWords = MAY_WANT_WORDS_ON_PICTURE.test(outsideTheLine) || /[^\p{ASCII}]/u.test(outsideTheLine.replace(/[’‘“”…–—]/g, ''));
+  // The word list is English, so only a prompt that reads as English can be cleared by it.
+  const mayWantWords = MAY_WANT_WORDS_ON_PICTURE.test(outsideTheLine) || !readsAsEnglish(outsideTheLine);
   if (someoneSpeaks && !subtitlesBanned && !mayWantWords && everyQuoteIsSpoken) {
     exclusions.push('no subtitles');
   }
@@ -3034,7 +3090,9 @@ function compileKlingPrompt(
     ]);
     const cap = promptCharCap(playbook, context);
     const measure = promptMeasure(playbook, context);
-    if (!cap || measure(whole) <= cap) {
+    // Inside the cap with what the safeguards will append, too: a shot that fits as compiled and
+    // then has a handle written back was cut from its end, where the line and exclusions stand.
+    if (!cap || measure(preserveQuotedText(userPrompt, preserveNamedHandles(userPrompt, whole, context))) <= cap) {
       return whole;
     }
 

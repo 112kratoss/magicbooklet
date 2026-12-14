@@ -619,3 +619,156 @@ describe('review: the start-frame rule', () => {
     expect(shot(1)).not.toContain('leave startState and environment empty');
   });
 });
+
+/**
+ * From the re-check of the review's fixes (2026-12-15, the same reviewer, at 732707658).
+ */
+describe('re-check: a shot that fits as compiled keeps its line and exclusions when a safeguard appends', () => {
+  const context: EnhancerContext = {
+    duration: 5,
+    sound: false,
+    isMultiShot: true,
+    shotCount: 3,
+    shotIndex: 0,
+    elementReferences: [{ handle: '@mia', displayName: 'Mia' }, { handle: '@serum', displayName: 'Serum' }],
+  };
+  // The plan names @mia and leaves @serum out, so the safeguard writes @serum back.
+  const plan = {
+    ...KLING_PLAN,
+    environment: 'A bright bathroom with white tiles and a round mirror.',
+    ambience: 'Soft daylight.',
+    pacing: '',
+    continuityAnchors: [],
+    dialogue: 'Mia (softly): "Three drops, every morning."',
+    shots: [{
+      ...KLING_PLAN.shots[0],
+      startState: '@mia sits at the vanity facing the mirror.',
+      actionBeat: 'She presses three drops onto her cheek and smooths them upward with her fingertips.',
+      endState: 'She smiles at her reflection as the light catches her skin.',
+      camera: 'Slow push-in from a medium shot to a close-up of her face.',
+      transition: '',
+    }],
+  };
+  const request = '@mia applies @serum at the vanity and says "Three drops, every morning.", no text on screen, no logos';
+  const counted = (text: string) => countedPromptLength(text, 37, ['@mia', '@serum']);
+
+  it('the compiled shot is inside the cap, and over it with what the safeguard appends', () => {
+    const compiled = buildPromptEnhancementArtifacts('video', 'kling-3.0-video', JSON.stringify(plan), context, request).compiledPrompt;
+    const guarded = applyPromptEnhancementSafeguardsWithMetadata(request, compiled, context).enhancedPrompt;
+
+    expect(counted(compiled)).toBeLessThanOrEqual(500);
+    expect(guarded).toContain('Preserve the named reference elements @serum exactly as referenced.');
+  });
+
+  it('the line, the exclusions and the handle are all in the shot the creator is given, inside the cap', () => {
+    const prompt = compile('kling-3.0-video', plan, context, request);
+
+    expect(counted(prompt)).toBeLessThanOrEqual(500);
+    expect(prompt).toContain('Mia (softly): "Three drops, every morning."');
+    expect(prompt).toContain('No on-screen text, no logos.');
+    expect(prompt).toContain('Preserve the named reference elements @serum exactly as referenced.');
+  });
+
+  it('a prompt cut at its cap is cut between a closing quote and the next sentence', () => {
+    const sequence: EnhancerContext = { duration: 10, sound: true, isMultiShot: true, shotCount: 2 };
+    const long = {
+      ...KLING_PLAN,
+      shots: KLING_PLAN.shots.map((shot) => ({ ...shot, actionBeat: 'She says "Almost ready." '.repeat(60) })),
+    };
+    const held = compile('kling-3.0-video', long, sequence, 'a barista steams milk');
+
+    expect(held.length).toBeLessThanOrEqual(2500);
+    expect(held).toMatch(/["”.]$/);
+  });
+
+  it('the hold after the safeguards is for the Kling shot models: another model\'s budget is not a limit', () => {
+    const compiled = `${'A quiet street at dawn with long shadows. '.repeat(23)}`.trim();
+    const request = 'a quiet street with a sign reading "OPEN"';
+    const withModel = applyPromptEnhancementSafeguardsWithMetadata(request, compiled, {}, 'z-image').enhancedPrompt;
+
+    expect(withModel).toBe(applyPromptEnhancementSafeguardsWithMetadata(request, compiled, {}).enhancedPrompt);
+    expect(withModel).toContain('Include the exact text "OPEN" verbatim.');
+  });
+});
+
+describe('re-check: a list after one negation is kept whole', () => {
+  const written = (userPrompt: string, exclusions: string[]) => (
+    compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions }, { duration: 5, sound: false }, userPrompt)
+  );
+
+  it.each([
+    ['a runner at sunrise, no text, logos or watermarks', ['no text', 'no logos', 'no watermarks'], 'No text, no logos, no watermarks.'],
+    ['a runner at sunrise. No text, logos, or people in the background', ['no text', 'no logos', 'no people in the background'], 'No text, no logos, no people in the background.'],
+    ['a runner at sunrise without text, logos or music', ['no text', 'no logos', 'no music'], 'No text, no logos, no music.'],
+    ['a runner at sunrise, no text or logos', ['no text', 'no logos'], 'No text, no logos.'],
+    ['a runner at sunrise, no text, no logos, no people', ['no text', 'no logos', 'no people'], 'No text, no logos, no people.'],
+  ] as Array<[string, string[], string]>)('%s', (userPrompt, exclusions, closing) => {
+    expect(written(userPrompt, exclusions).endsWith(closing)).toBe(true);
+  });
+
+  it.each([
+    ['a man in a red jacket, no hat, red scarf', ['no red scarf'], /red scarf\.$/],
+    ['a man with no hat, smiling and waving at the camera', ['no waving', 'no camera'], /No waving|no camera/i],
+    ['a woman at a market, not without her cap', ['no cap'], /No cap/],
+  ] as Array<[string, string[], RegExp]>)('what follows a comma is no list unless it closes as one: %s', (userPrompt, exclusions, planners) => {
+    expect(written(userPrompt, exclusions)).not.toMatch(planners);
+  });
+});
+
+describe('re-check: the creator\'s own ban is read however it is worded', () => {
+  const silent = { ...SEEDANCE_PLAN, dialogue: '', exclusions: [] };
+  const closingOf = (userPrompt: string, plan: Record<string, unknown> = silent) => (
+    /[^.]*\.$/.exec(compile('seedance-2-mini', plan, { duration: 5, sound: true }, userPrompt))?.[0].trim()
+  );
+
+  it.each([
+    ['A barista waves, without a watermark', 'No watermark.'],
+    ['A barista waves, don\'t add a watermark', 'No watermark.'],
+    ['A barista waves, no visible watermark', 'No watermark.'],
+    ['A barista waves, avoid subtitles', 'No subtitles, no watermark.'],
+    ['A barista waves, I don\'t want subtitles', 'No subtitles, no watermark.'],
+    ['A barista waves, no burned-in subtitles', 'No subtitles, no watermark.'],
+    ['A barista waves, no English subtitles', 'No subtitles, no watermark.'],
+    ['A barista waves, never any subtitles', 'No subtitles, no watermark.'],
+    ['A barista waves, no text', 'No on-screen text, no watermark.'],
+    ['A barista waves, don\'t show any text', 'No on-screen text, no watermark.'],
+    ['A barista waves, no subtitles or watermark', 'No subtitles, no watermark.'],
+    ['A barista waves, no watermark or subtitles', 'No subtitles, no watermark.'],
+  ])('%s', (userPrompt, closing) => {
+    expect(closingOf(userPrompt)).toBe(closing);
+  });
+
+  it('"no logo or watermark in the corner" bans the watermark', () => {
+    expect(compile('seedance-2-mini', silent, { duration: 5, sound: true }, 'A barista waves, no logo or watermark in the corner'))
+      .toMatch(/no watermark\.$/i);
+  });
+
+  it('"text" in a story is not a ban on words on the picture', () => {
+    expect(closingOf('A barista waits by the window with no text message from her friend yet')).toBe('No watermark.');
+  });
+
+  it('the creator\'s wording and the app\'s wording of one ban are written once', () => {
+    const prompt = compile('seedance-2-mini', { ...silent, exclusions: ['no text on screen'] }, { duration: 5, sound: true }, 'A barista waves, no text on screen');
+
+    expect(prompt).toMatch(/No text on screen, no watermark\.$/);
+  });
+});
+
+describe('re-check: the word list that clears a talking clip for "No subtitles" is English', () => {
+  const closingOf = (userPrompt: string) => (
+    /[^.]*\.$/.exec(compile('seedance-2-mini', SEEDANCE_PLAN, { duration: 5, sound: true }, userPrompt))?.[0].trim()
+  );
+
+  it.each([
+    'una barista dice "Here you go, enjoy." con texto en pantalla',
+    'ek barista bolti hai "Here you go, enjoy." aur screen par uska naam likha aaye',
+    'seorang barista berkata "Here you go, enjoy." dengan teks di layar',
+    'eine Barista sagt "Here you go, enjoy." mit Schrift im Bild',
+  ])('a prompt that does not read as English gets no ban of the app\'s: %s', (userPrompt) => {
+    expect(closingOf(userPrompt)).toBe('No watermark.');
+  });
+
+  it('an English prompt with an accented word is still English', () => {
+    expect(closingOf('a barista in a café hands over a coffee and says "Here you go, enjoy."')).toBe('No subtitles, no watermark.');
+  });
+});

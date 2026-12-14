@@ -230,14 +230,18 @@ What changed:
   exclusion is kept only where every thing it names follows one negation of the creator's
   prompt, in that negation's own clause and outside quotation marks. So "a woman without makeup"
   keeps "no makeup" and not the planner's "no camera shake"; a negation inside a spoken line
-  rules nothing out; "no more than three people" excludes nobody. Six at most, a repeat once,
-  a shouted list in lower case. Every other model's plan is as it was.
+  rules nothing out; "no more than three people" excludes nobody. A list after one negation is
+  kept whole where it closes as a list does ("no text, logos or watermarks"), and "no hat, red
+  scarf" rules out the hat alone. Six at most, a repeat once (two wordings of one ban count as
+  one), a shouted list in lower case. Every other model's plan is as it was.
 - **How a Seedance 2 prompt closes.** A ban the creator wrote on subtitles, captions, on-screen
-  text or a watermark is always written, whatever the planner listed. The app's own "No
-  subtitles" is the guide's ban for a talking clip, so it is added only where someone speaks,
-  the creator's prompt has no word that may ask for words on the picture (caption, subs, text,
-  sign, poster, price, credits, hashtag and the like, read outside quotation marks), the prompt
-  is in Latin script, and every string they quote is the spoken line. "No watermark" closes the
+  text or a watermark is always written, whatever the planner listed; it is read from what
+  their negations rule out, so "without a watermark" and "don't show any subtitles" count. The
+  app's own "No subtitles" is the guide's ban for a talking clip, so it is added only where
+  someone speaks, the creator's prompt has no word that may ask for words on the picture
+  (caption, subs, text, sign, poster, price, credits, hashtag and the like, read outside
+  quotation marks), the prompt reads as English (the word list is English), and every string
+  they quote is the spoken line. "No watermark" closes the
   prompt unless the prompt speaks of a watermark. What the planner wrote in a field does not
   decide either half, except that a ban already written there is not written twice.
 - **Kling 3.0 Video**: the playbook opens on the subject and calls no order official; the
@@ -248,8 +252,11 @@ What changed:
   one of their `@handles` and the first sentence of the action stay; the action's later
   sentences go before the camera's, and the planner's dressing first. What a safeguard will
   append (a handle no kept sentence names, a quoted string none holds) is given its room inside
-  that fit, and the safeguarded prompt is held to the cap once more for the model it was
-  compiled for (`applyPromptEnhancementSafeguardsWithMetadata` takes the model). A shot sent on
+  that fit, also for a shot that fits before the safeguard appends, and the safeguarded prompt
+  is held to the cap once more for the model it was compiled for
+  (`applyPromptEnhancementSafeguardsWithMetadata` takes the model; the hold is for the Kling
+  shot models alone, whose caps are Kie's own, and no other model's budget is treated as a
+  limit). A shot sent on
   its own no longer ends "Cut to shot 3.".
 - **A Kling clip that makes sound is written its sound.** The shot compiler wrote no `audioCue`,
   so a clip with sound on got none of the planned ambience. It is written where the run has
