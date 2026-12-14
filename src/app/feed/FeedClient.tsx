@@ -12,6 +12,7 @@ import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
 import { publishNavigationStart } from '@/components/navigation-progress-state';
 import FeedMediaLightbox from '@/app/feed/FeedMediaLightbox';
 import FeedPostCard, { type FeedDetailContext } from '@/app/feed/FeedPostCard';
+import { countFeedOverlayOpen } from '@/components/inline-video/feed-overlay';
 import WindowedFeedList from '@/app/feed/WindowedFeedList';
 import SkeletonLoader from '@/components/SkeletonLoader';
 import { FEED_CHIPS, FEED_PAGE_SIZE, getFeedChip, type FeedChipId } from '@/lib/post-feed-chips';
@@ -345,10 +346,6 @@ export default function FeedClient({
     // under its reel: a card under it would stream unseen.
     const [mostVisibleVideoCardId, observeVideoTile] = useMostVisibleVideoTile(true);
     const playingCardId = lightbox ? null : mostVisibleVideoCardId;
-    // Counts the posts opened over the feed: every card's carousel drops a
-    // viewer's play or pause from before (`viewerIntentKey`), so a clip the
-    // viewer started stops under the post, and the feed's pick plays after it.
-    const [lightboxOpenCount, setLightboxOpenCount] = useState(0);
     // Hovering the same card repeatedly must not re-issue the prefetch. Keyed
     // by address: the post's way back names the lane it is opened from.
     const prefetchedHrefsRef = useRef<Set<string>>(new Set());
@@ -851,7 +848,8 @@ export default function FeedClient({
     const handleOpenMedia = useCallback((postId: string, mediaIndex: number) => {
         const card = cardsRef.current.find((candidate) => candidate.id === postId);
         if (!card) return;
-        setLightboxOpenCount((count) => count + 1);
+        // A clip the viewer started stops under the post (`feed-overlay.ts`).
+        countFeedOverlayOpen();
         setLightbox({
             postId: card.id,
             title: card.title,
@@ -1336,7 +1334,6 @@ export default function FeedClient({
                                     signedIn={Boolean(user)}
                                     remixing={remixingId === card.id}
                                     autoPlayMedia={card.id === playingCardId}
-                                    viewerIntentKey={lightboxOpenCount}
                                     observeVideoTile={observeVideoTile}
                                     cardIndex={cardIndex}
                                     laidOutInFull={drawnBefore}

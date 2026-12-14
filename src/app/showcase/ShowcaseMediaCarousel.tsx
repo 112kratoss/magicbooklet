@@ -8,6 +8,7 @@ import InlineVideoControls from '@/components/inline-video/InlineVideoControls';
 import SeekPreview from '@/components/inline-video/SeekPreview';
 import { createSeekCoalescer, type SeekCoalescer } from '@/components/inline-video/seek-preview';
 import { isFeedSoundMuted, setFeedSoundMuted, useFeedSoundMuted } from '@/components/inline-video/feed-sound';
+import { readFeedOverlayCount, useFeedOverlayCount } from '@/components/inline-video/feed-overlay';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
@@ -44,13 +45,6 @@ interface ShowcaseMediaCarouselProps {
    * preview and its Play badge.
    */
   inlineControls?: boolean;
-  /**
-   * With `inlineControls`: a viewer's play or pause holds only while this stays
-   * the same. Home's feed changes it when it opens a post over its cards, so a
-   * clip the viewer started stops under the post, and once the post closes the
-   * feed's own pick plays rather than whichever press came last.
-   */
-  viewerIntentKey?: number;
   priority?: boolean;
   priorityPoster?: {
     mediaId: string;
@@ -216,7 +210,6 @@ export default function ShowcaseMediaCarousel({
   allowFullscreen = false,
   autoPlayVideo,
   inlineControls = false,
-  viewerIntentKey = 0,
   priority = false,
   priorityPoster = null,
   onOpen,
@@ -242,12 +235,17 @@ export default function ShowcaseMediaCarousel({
   const [isNearViewport, setIsNearViewport] = useState(mode !== 'feed');
   const [isInteracting, setIsInteracting] = useState(false);
   // What the viewer last pressed on the feed player's clip: it holds until the
-  // clip leaves the view, the slide changes or the feed opens a post over it
-  // (`viewerIntentKey`), over what the feed asks for.
-  const [viewerPress, setViewerPress] = useState<{ intent: 'play' | 'pause'; key: number } | null>(null);
-  const viewerIntent = viewerPress?.key === viewerIntentKey ? viewerPress.intent : null;
+  // clip leaves the view or the slide changes, over what the feed asks for. A
+  // play also ends when the feed opens a post over its cards (`feed-overlay.ts`):
+  // the clip stops under the post, and once the post closes the feed's own pick
+  // plays rather than whichever press came last. A pause outlasts the post.
+  const [viewerPress, setViewerPress] = useState<{ intent: 'play' | 'pause'; overlays: number } | null>(null);
+  const feedOverlays = useFeedOverlayCount(inlineControls && viewerPress?.intent === 'play');
+  const viewerIntent = viewerPress && (viewerPress.intent === 'pause' || viewerPress.overlays === feedOverlays)
+    ? viewerPress.intent
+    : null;
   const setViewerIntent = (intent: 'play' | 'pause' | null) => {
-    setViewerPress(intent ? { intent, key: viewerIntentKey } : null);
+    setViewerPress(intent ? { intent, overlays: readFeedOverlayCount() } : null);
   };
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -930,6 +928,7 @@ export default function ShowcaseMediaCarousel({
             aboveDots={items.length > 1}
             onTogglePlay={toggleInlinePlayback}
             onSeek={seekInlineVideo}
+            seekTarget={() => seekCoalescerRef.current?.latest() ?? null}
             onToggleSound={toggleFeedSound}
             onFullscreen={openFullscreen}
             renderSeekHover={(hover) => (

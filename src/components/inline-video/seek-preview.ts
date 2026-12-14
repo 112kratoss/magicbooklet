@@ -106,6 +106,12 @@ export interface SeekCoalescerOptions {
 export interface SeekCoalescer {
   /** Shows `time`: at once, or once the metadata, or the seek under way, is in. */
   request(time: number): void;
+  /**
+   * Where the element is being sent: the latest time asked for that has not
+   * landed yet (waiting, or the seek under way), or null when none is. A step
+   * (an arrow key) counts from here, not from the frame still showing.
+   */
+  latest(): number | null;
   /** Takes the coalescer's listeners off the element; a request after it does nothing. */
   dispose(): void;
 }
@@ -178,6 +184,9 @@ export function createSeekCoalescer(
       }
       waiting = time;
       seekToWaiting();
+    },
+    latest() {
+      return waiting ?? seeking;
     },
     dispose() {
       disposed = true;

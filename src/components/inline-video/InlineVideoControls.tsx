@@ -117,9 +117,10 @@ interface InlineVideoControlsProps {
   /** The clip's element, or null while none is mounted. */
   video: HTMLVideoElement | null;
   /**
-   * The clip has its source: it plays, or the viewer paused it. Only then is
-   * the sound button drawn, since the sound is one choice for the whole feed and
-   * a still card's button would change the sound of another card's clip.
+   * The clip has its source: the feed's pick, or a clip the viewer played or
+   * paused. Only then is the sound button drawn (and while it has focus): the
+   * sound is one choice for the whole feed, and a button on every still card
+   * would set it from clips nobody is watching.
    */
   active: boolean;
   /** The pointer is over the frame, or focus is inside it: the bar shows. */
@@ -133,6 +134,11 @@ interface InlineVideoControlsProps {
   onTogglePlay: () => void;
   /** Moves the clip to a time in seconds, within its length. */
   onSeek: (seconds: number) => void;
+  /**
+   * Where the clip is being sent while its seeks wait their turn, or null: an
+   * arrow key steps from there, so presses faster than the seeks land add up.
+   */
+  seekTarget?: () => number | null;
   onToggleSound: () => void;
   onFullscreen: () => void;
   /** Draws what shows above the seek bar at the pointer, inside the track's positioned box. */
@@ -156,6 +162,7 @@ export default function InlineVideoControls({
   aboveDots,
   onTogglePlay,
   onSeek,
+  seekTarget,
   onToggleSound,
   onFullscreen,
   renderSeekHover,
@@ -170,6 +177,9 @@ export default function InlineVideoControls({
   const [hover, setHover] = useState<{ time: number; x: number } | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
   const [dragTime, setDragTime] = useState<number | null>(null);
+  // Focus kept on the sound button keeps the button: removed under it, focus
+  // would fall back to the page.
+  const [soundFocused, setSoundFocused] = useState(false);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const thumbRef = useRef<HTMLDivElement | null>(null);
 
@@ -240,8 +250,8 @@ export default function InlineVideoControls({
   const endDrag = () => setDragTime(null);
 
   const seekByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // Read from the element: a held key repeats faster than its seek events arrive.
-    const now = video && video.readyState >= HAVE_METADATA ? video.currentTime : currentTime;
+    // Where the clip is going, else where it is: a held key repeats faster than its seeks land.
+    const now = seekTarget?.() ?? (video && video.readyState >= HAVE_METADATA ? video.currentTime : currentTime);
     let target: number;
     switch (event.key) {
       case 'ArrowRight':
@@ -358,7 +368,7 @@ export default function InlineVideoControls({
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             ) : null}
-            {active ? (
+            {active || soundFocused ? (
               <button
                 type="button"
                 aria-label={muted ? 'Unmute' : 'Mute'}
@@ -366,6 +376,8 @@ export default function InlineVideoControls({
                   event.stopPropagation();
                   onToggleSound();
                 }}
+                onFocus={() => setSoundFocused(true)}
+                onBlur={() => setSoundFocused(false)}
                 // Alone over the picture it carries a backdrop of its own; in the bar it sits on the scrim.
                 className={`ui-focus-ring pointer-events-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-white transition duration-200 ${
                   shown

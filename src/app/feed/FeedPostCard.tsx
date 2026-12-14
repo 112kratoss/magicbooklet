@@ -78,8 +78,6 @@ interface FeedPostCardProps {
      * never takes the playing turn.
      */
     observeVideoTile?: (id: string, frame: Element) => () => void;
-    /** Changes when the feed opens a post over its cards: a viewer's press on this card's clip no longer holds. */
-    viewerIntentKey?: number;
     /** Prioritizes the above-the-fold cover that can become the page LCP. */
     priorityMedia?: boolean;
     /** Bounded server-inlined data URL for that priority cover. */
@@ -166,7 +164,6 @@ function FeedPostCardView({
     remixing = false,
     autoPlayMedia = false,
     observeVideoTile,
-    viewerIntentKey,
     cardIndex,
     laidOutInFull = false,
     priorityMedia = false,
@@ -396,7 +393,6 @@ function FeedPostCardView({
                         // time, full screen) instead of starting the clip, and
                         // the sound button stays.
                         inlineControls
-                        viewerIntentKey={viewerIntentKey}
                         // `w-full` is load-bearing: with `width: auto`, CSS
                         // aspect-ratio transfers the max-height back into width,
                         // shrinking the frame to a left-aligned column. Full width

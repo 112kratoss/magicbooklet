@@ -102,7 +102,7 @@ it('leaves paused a preview that left the view meanwhile, or one the viewer star
   expect(play).not.toHaveBeenCalled();
   expect(feed.paused).toBe(true);
 });
-it('hands nothing back to a preview hidden behind another shown full screen', () => {
+it('hands nothing back to a preview hidden behind another shown full screen until it ends', () => {
   vi.useFakeTimers();
   const play = answerPlay();
   const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><div><InlineMediaVideo src="/viewer.mp4" /></div></>);
@@ -117,6 +117,12 @@ it('hands nothing back to a preview hidden behind another shown full screen', ()
     waitOutHandBack();
     expect(play).not.toHaveBeenCalled();
     expect(feed.paused).toBe(true);
+    // Out of full screen it is in sight again, and plays.
+    delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+    fireEvent(document, new Event('fullscreenchange'));
+    waitOutHandBack();
+    expect(play).toHaveBeenCalledOnce();
+    expect(feed.paused).toBe(false);
   } finally {
     delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
   }

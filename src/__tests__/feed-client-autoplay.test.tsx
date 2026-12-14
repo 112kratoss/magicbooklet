@@ -2,12 +2,15 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FeedClient, { forgetFeedRemovalsForTests } from '@/app/feed/FeedClient';
+import { readFeedOverlayCount } from '@/components/inline-video/feed-overlay';
 import { clearShowcaseClientCacheForTests } from '@/lib/showcase-client-cache';
 import type { ShowcaseFeedItem, ShowcaseFeedPage, ShowcaseMediaItem } from '@/lib/showcase';
 
 // One router for every render: a new object per render would hand the feed
 // new callbacks each time.
 const router = vi.hoisted(() => ({ push: vi.fn(), prefetch: vi.fn() }));
+/** How many times each feed card's carousel has been drawn, by title. */
+const feedCarouselRenders = vi.hoisted(() => new Map<string, number>());
 
 vi.mock('@/components/AuthProvider', () => ({
     useAuth: () => ({ session: null, user: null, isLoading: false }),
@@ -25,17 +28,19 @@ vi.mock('@/components/navigation-progress-state', () => ({
 // plays, and the press that opens the lightbox. Its own guards (reduced
 // motion, Save-Data, the 45% in-view rule) are its tests' to hold.
 vi.mock('@/app/showcase/ShowcaseMediaCarousel', () => ({
-    default: ({ mode = 'feed', title, autoPlayVideo, viewerIntentKey, onOpen }: {
+    default: ({ mode = 'feed', title, autoPlayVideo, onOpen }: {
         mode?: string;
         title: string;
         autoPlayVideo?: boolean;
-        viewerIntentKey?: number;
         onOpen?: (mediaIndex: number) => void;
-    }) => (
-        <div data-carousel-mode={mode} data-autoplay={String(autoPlayVideo === true)} data-viewer-intent-key={String(viewerIntentKey)}>
-            {onOpen ? <button type="button" onClick={() => onOpen(0)}>{`Open ${title}`}</button> : null}
-        </div>
-    ),
+    }) => {
+        if (mode === 'feed') feedCarouselRenders.set(title, (feedCarouselRenders.get(title) ?? 0) + 1);
+        return (
+            <div data-carousel-mode={mode} data-autoplay={String(autoPlayVideo === true)}>
+                {onOpen ? <button type="button" onClick={() => onOpen(0)}>{`Open ${title}`}</button> : null}
+            </div>
+        );
+    },
 }));
 
 class RecordingIntersectionObserver {
@@ -223,23 +228,20 @@ describe('FeedClient plays the clip most in view', () => {
         expect(playingPosts()).toEqual([]);
     });
 
-    it('tells every card when a post opens over the feed, so a clip the viewer started lets go', () => {
+    it('counts a post opened over the feed, drawing again only the card whose clip stops', () => {
         stubPointer({ hover: true });
         render(<FeedClient initialFeed={feed} initialChipId="for-you" />);
-        const keys = () => Array.from(document.querySelectorAll('[data-carousel-mode="feed"]'))
-            .map((carousel) => carousel.getAttribute('data-viewer-intent-key'));
-        const before = keys();
-        expect(before.length).toBeGreaterThan(1);
-        expect(new Set(before).size).toBe(1);
+        reportShares({ 'clip-one': 1, 'clip-three': 0.3 });
+        const overlaysBefore = readFeedOverlayCount();
+        const rendersBefore = new Map(feedCarouselRenders);
 
         fireEvent.click(screen.getByRole('button', { name: 'Open First clip' }));
-        const during = keys();
-        expect(during.every((key) => key !== before[0])).toBe(true);
-        expect(new Set(during).size).toBe(1);
-
-        // Closing keeps the new key: a press from before the post does not come back.
-        fireEvent.click(screen.getByRole('button', { name: 'Close media' }));
-        expect(keys()).toEqual(during);
+        // A carousel holding a viewer's press reads the count itself; no other card is drawn again for it.
+        expect(readFeedOverlayCount()).toBe(overlaysBefore + 1);
+        const redrawn = [...feedCarouselRenders]
+            .filter(([title, count]) => count !== rendersBefore.get(title))
+            .map(([title]) => title);
+        expect(redrawn).toEqual(['First clip']);
     });
 
     it('plays no card while the lightbox is open over the feed', () => {

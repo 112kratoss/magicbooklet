@@ -71,6 +71,7 @@
 @source "../components/InlineMediaVideo.tsx";
 @source "../components/inline-video/InlineVideoControls.tsx";
 @source "../components/inline-video/SeekPreview.tsx";
+@source "../components/inline-video/feed-overlay.ts";
 @source "../components/inline-video/feed-sound.ts";
 @source "../components/inline-video/media-time.ts";
 @source "../components/inline-video/seek-preview.ts";

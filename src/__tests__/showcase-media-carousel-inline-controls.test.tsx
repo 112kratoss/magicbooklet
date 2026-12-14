@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import { isFeedSoundMuted, setFeedSoundMuted } from '@/components/inline-video/feed-sound';
+import { countFeedOverlayOpen } from '@/components/inline-video/feed-overlay';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
 /**
@@ -637,9 +638,9 @@ describe('the player under the feed', () => {
     expect(media.currentTime).toBe(7);
   });
 
-  it('drops a viewer’s press once the feed opens a post over it, and keeps it dropped after the post closes', () => {
+  it('drops a viewer’s play once the feed opens a post over it, and keeps it dropped after the post closes', () => {
     const props = { title: 'Clip title', inlineControls: true, mediaItems: [createVideoItem()] };
-    const { container, rerender } = render(<ShowcaseMediaCarousel {...props} viewerIntentKey={0} />);
+    const { container, rerender } = render(<ShowcaseMediaCarousel {...props} />);
     const video = container.querySelector('video')!;
     scrollTo('in');
     expect(video).not.toHaveAttribute('src');
@@ -648,14 +649,66 @@ describe('the player under the feed', () => {
 
     // The post opens over the feed: the clip lets go of its source, so nothing plays or sounds under it.
     pauseSpy.mockClear();
-    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} />);
+    act(() => countFeedOverlayOpen());
     expect(video).not.toHaveAttribute('src');
     expect(pauseSpy).toHaveBeenCalled();
     // Closed again, the press from before does not come back: the feed's own pick plays.
-    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} />);
+    rerender(<ShowcaseMediaCarousel {...props} />);
     expect(video).not.toHaveAttribute('src');
-    rerender(<ShowcaseMediaCarousel {...props} viewerIntentKey={1} autoPlayVideo />);
+    rerender(<ShowcaseMediaCarousel {...props} autoPlayVideo />);
     expect(video).toHaveAttribute('src');
+  });
+
+  it('keeps a viewer’s pause through a post opened over the feed', () => {
+    const props = { title: 'Clip title', inlineControls: true, mediaItems: [createVideoItem()] };
+    const { container, rerender } = render(<ShowcaseMediaCarousel {...props} autoPlayVideo />);
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    const media = fakeMedia(video, { paused: false, readyState: 4, duration: 22 });
+    fireEvent.play(video);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    media.paused = true;
+    fireEvent.pause(video);
+    const playsBefore = playSpy.mock.calls.length;
+
+    // The post opens (the feed stops asking for the clip) and closes (it asks again).
+    act(() => countFeedOverlayOpen());
+    rerender(<ShowcaseMediaCarousel {...props} />);
+    rerender(<ShowcaseMediaCarousel {...props} autoPlayVideo />);
+    expect(playSpy.mock.calls.length).toBe(playsBefore);
+    expect(video.autoplay).toBe(false);
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+  });
+
+  it('adds up arrow-key steps pressed faster than the seeks land', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem({ durationSeconds: 40 })]} />,
+    );
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    const media = fakeMedia(video, { readyState: 4, duration: 40, currentTime: 6 }, { seeksLand: 'when told' });
+    fireEvent.loadedMetadata(video);
+    const slider = screen.getByRole('slider', { name: 'Seek' });
+    for (let press = 0; press < 4; press += 1) fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    // The first press's seek is under way; the next three wait behind it, each a step on from the last.
+    expect(media.currentTime).toBe(11);
+    fireEvent(video, new Event('seeked'));
+    expect(media.currentTime).toBe(26);
+  });
+
+  it('keeps the sound button while it has focus, though its clip lets go of its source', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    scrollTo('in');
+    const sound = screen.getByRole('button', { name: 'Unmute' });
+    act(() => sound.focus());
+    scrollTo('out');
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
+    expect(sound).toBeInTheDocument();
+    expect(sound).toHaveFocus();
+    act(() => sound.blur());
+    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
   });
 
   it('draws the sound button only on a clip with its source, so a still card never changes another’s sound', () => {
