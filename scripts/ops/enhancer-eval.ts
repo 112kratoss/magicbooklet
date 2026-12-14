@@ -458,7 +458,8 @@ async function main() {
     const safeguarded = applyPromptEnhancementSafeguardsWithMetadata(
       evalCase.prompt,
       artifacts.compiledPrompt,
-      evalCase.context
+      evalCase.context,
+      evalCase.selectedModel
     );
     const finalPrompt = safeguarded.enhancedPrompt;
 

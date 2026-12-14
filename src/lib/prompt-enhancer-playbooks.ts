@@ -83,6 +83,12 @@ export interface EnhancerPlaybook {
    * positives.
    */
   inlineExclusions?: boolean;
+  /**
+   * The compiler writes every shot label this model reads, so the planner is told to write none
+   * and one at the head of a field is dropped. Not for a model whose own rules ask for labels in
+   * the text (Kling O3, Seedance 1.5 Pro, LTX 2.5).
+   */
+  ownsShotLabels?: boolean;
   strategyRules: string[];
   workflowRules: string[];
   plannerNotes: string[];
@@ -757,6 +763,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 200], maxChars: 2500, maxShotChars: 500, elementMentionChars: 37 },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       'Treat Kling 3.0 like a cinematic shot engine: prose direction that opens on the subject — who, with two or three visible traits — then the visible action in order, the scene, the camera, the lighting and the mood. Only a multi-shot sequence opens on its setting.',
       'One camera move per shot (a house rule), named with framing, direction, and speed ("slow push-in from a medium shot") — say what the viewer sees, since the bare word "cinematic" names nothing.',
@@ -828,7 +835,8 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 220], maxChars: 3000 },
+    // kling/v3-omni-*: each shot of `multi_prompt` 512 characters (provider-prompt-limits.ts).
+    budget: { targetWords: [60, 220], maxChars: 3000, maxShotChars: 512 },
     audioBehavior: 'optional',
     strategyRules: [
       'Treat Kling O3 as the omni shot-list engine: prefix shots as "Shot 1 (2s):" with "Cut to" transitions, and give each shot one beat and one camera instruction.',
@@ -979,6 +987,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 250] },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       'Treat Seedance 2 like a reference-driven video model: plain instructions in the order things happen — who, what they do, where, the light, the camera — not ad copy.',
       'Do not rely on time stamps on this generation: exact timing is unreliable, so the order of the sentences carries the order of events.',
@@ -995,7 +1004,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 works best when the plan stays tied to the connected reference assets and the final action beat remains easy to follow.',
-      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-reference-director',
@@ -1020,6 +1029,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [40, 150] },
     audioBehavior: 'optional',
     inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
       // ByteDance documents one prompt grammar for the three Seedance 2.0 tiers (Fast and Mini
       // differ in resolution, speed and price), so the rules are Seedance 2's, written tighter.
@@ -1038,7 +1048,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 Fast prefers compact instructions with just enough detail to preserve the reference assets and the intended motion.',
-      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-fast-reference-director',

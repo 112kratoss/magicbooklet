@@ -27,7 +27,8 @@ function compile(
 ): string {
   const compiled = buildPromptEnhancementArtifacts('video', model, JSON.stringify(plan), context, userPrompt)
     .compiledPrompt;
-  return applyPromptEnhancementSafeguardsWithMetadata(userPrompt, compiled, context).enhancedPrompt;
+  // As the service does: the safeguards, then the model's cap once more.
+  return applyPromptEnhancementSafeguardsWithMetadata(userPrompt, compiled, context, model).enhancedPrompt;
 }
 
 const SEEDANCE_PLAN = {
@@ -88,7 +89,8 @@ describe.each(['seedance-2-mini', 'seedance-2-fast', 'seedance-2'])('a single %s
       'a barista hands over a coffee, no people in the background',
     );
 
-    expect(prompt).toMatch(/No people in the background, no subtitles, no watermark\.$/);
+    // Nobody speaks, so the subtitle ban of the guide, which is for a talking clip, is not added.
+    expect(prompt).toMatch(/No people in the background, no watermark\.$/);
     expect(prompt).not.toMatch(/motion blur/);
   });
 
@@ -119,7 +121,7 @@ describe('what the Seedance 2 Fast and Mini planner is told', () => {
   });
 
   it('is told to write no shot label, and where the creator\'s exclusions go', () => {
-    expect(system).toContain('no "Shot 1:" labels');
+    expect(system).toContain('no "Shot 1:" label at the head of a field');
     expect(system).toContain('"exclusions":[]');
     expect(system).toContain('never add one of your own');
     expect((getPlannerResponseSchema('seedance-2-mini')?.required as string[])).toContain('exclusions');
@@ -309,5 +311,311 @@ describe('the other Kling models that share the shot compiler', () => {
 
   it.each(['kling-4.0', 'kling-o3'])('%s is asked for no exclusions list yet', (model) => {
     expect(buildEnhancerSystemPrompt('video', model, { duration: 5 }, 'a barista, no logos')).not.toContain('"exclusions"');
+  });
+});
+
+/**
+ * From the review of this change (2026-12-14, one reviewer, hand-made plans beside main's copy).
+ * Each block is one of its findings, with the inputs it was shown on.
+ */
+describe('review: a creator who rules out subtitles or a watermark gets that ban, whatever the planner listed', () => {
+  const silent = { ...SEEDANCE_PLAN, dialogue: '' };
+
+  it.each([
+    ['A barista greets the viewer, no subtitles, no watermark', [], /No subtitles, no watermark\.$/],
+    ['A barista greets the viewer, no captions', ['no on-screen text'], /No captions, no watermark\.$/],
+    ['A barista waves, no watermark please', [], /No watermark\.$/],
+    ['A barista waves, no subtitles and no people behind her', ['no people behind her'], /No people behind her, no subtitles, no watermark\.$/],
+    ['A barista waves, without any text on screen', [], /No on-screen text, no watermark\.$/],
+  ] as Array<[string, string[], RegExp]>)('%s', (userPrompt, exclusions, closing) => {
+    expect(compile('seedance-2-mini', { ...silent, exclusions }, { duration: 5, sound: false }, userPrompt)).toMatch(closing);
+  });
+
+  it('writes a ban once where the creator and the planner both state it', () => {
+    const prompt = compile('seedance-2-mini', { ...silent, exclusions: ['no subtitles', 'no watermark'] }, { duration: 5, sound: false }, 'A barista waves, no subtitles, no watermark');
+
+    expect(prompt.match(/subtitles/gi)).toHaveLength(1);
+    expect(prompt.match(/watermark/gi)).toHaveLength(1);
+  });
+});
+
+describe('review: "No subtitles" is the app\'s own only for a talking clip whose creator wants no words on the picture', () => {
+  const closingOf = (userPrompt: string, plan: Record<string, unknown> = SEEDANCE_PLAN) => (
+    compile('seedance-2-mini', plan, { duration: 5, sound: true }, userPrompt).split('. ').slice(-1)[0]
+  );
+
+  it('is added to a clip with a spoken line and nothing else', () => {
+    expect(closingOf('a barista hands over a coffee and says "Here you go, enjoy."')).toBe('No subtitles, no watermark.');
+  });
+
+  it('is not added to a clip in which nobody speaks', () => {
+    expect(closingOf('a barista hands over a coffee', { ...SEEDANCE_PLAN, dialogue: '' })).toBe('No watermark.');
+  });
+
+  it.each([
+    'a barista says "Here you go, enjoy." with English subs',
+    'una barista dice "Here you go, enjoy." con subtítulos en español',
+    'a barista says "Here you go, enjoy." with burned-in subs at the bottom',
+    'a barista says "Here you go, enjoy." and "Here you go, enjoy." appears on screen',
+    'a barista says "Here you go, enjoy." then write SALE across the screen in big letters',
+    'a barista says "Here you go, enjoy." and the price $4.50 pops up on screen',
+    'a barista says "Here you go, enjoy." and her name appears next to her',
+    'a barista says "Here you go, enjoy.", add a CTA: Shop now',
+    'a barista says "Here you go, enjoy." as the hashtag #MorningBrew floats up',
+    'a barista says "Here you go, enjoy." with animated type flying in',
+    'a barista says "Here you go, enjoy." before the end credits roll',
+    'a barista says "Here you go, enjoy." in a speech bubble',
+    "a barista says \"Here you go, enjoy.\" beside a poster reading 'Grand Opening'",
+    'a barista says "Here you go, enjoy." by a chalkboard menu of specials',
+    'a barista says "Here you go, enjoy." under a neon sign',
+  ])('is held back where the creator may want words on the picture: %s', (userPrompt) => {
+    expect(closingOf(userPrompt)).not.toMatch(/no subtitles/i);
+  });
+
+  it('is decided by the creator\'s prompt, not by what the planner happened to write', () => {
+    const planned = {
+      ...SEEDANCE_PLAN,
+      environment: 'A cafe with a chalkboard sign behind the counter, the cup\'s label facing the camera.',
+      continuityAnchors: ['the brand logo'],
+    };
+
+    expect(closingOf('a barista hands over a coffee and says "Here you go, enjoy."', planned)).toBe('No subtitles, no watermark.');
+  });
+
+  it('is not doubled where the planner already wrote the ban into a field', () => {
+    const prompt = compile('seedance-2-mini', { ...SEEDANCE_PLAN, pacing: 'Smooth motion, no subtitles.' }, { duration: 5, sound: true }, 'a barista hands over a coffee and says "Here you go, enjoy."');
+
+    expect(prompt.match(/subtitles/gi)).toHaveLength(1);
+  });
+});
+
+describe('review: an exclusion is the creator\'s only where every thing it names follows one of their negations', () => {
+  const written = (userPrompt: string, exclusions: string[]) => (
+    compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions }, { duration: 5, sound: false }, userPrompt)
+  );
+
+  it.each([
+    ['A woman without makeup talks to the camera', ['no camera shake', 'no extra women'], /camera shake|extra women/],
+    ['She does not notice the camera behind her', ['no camera movement', 'no looking at the camera'], /No camera movement|No looking/i],
+    ['She says "don\'t forget your coffee" with a smile', ['no coffee', 'no smile'], /No coffee|no smile/],
+    ['A barista says "No worries, it is on the house"', ['no extra people in the house', 'no worries'], /No extra people|no worries\./],
+    ['A man in a red jacket, no hat', ['no red tint', 'no second man'], /red tint|second man/],
+    ['Not a wide shot, show her face', ['no face'], /No face/],
+    ['No more than three people in the cafe', ['no people'], /No people\./],
+  ] as Array<[string, string[], RegExp]>)('%s: the planner\'s own are not written', (userPrompt, exclusions, planners) => {
+    expect(written(userPrompt, exclusions)).not.toMatch(planners);
+  });
+
+  it.each([
+    ['A man in a red jacket, no hat', ['no hat'], 'No hat.'],
+    ['A woman without makeup talks to the camera', ['no makeup'], 'No makeup.'],
+    ['Not a wide shot, show her face', ['no wide shot'], 'No wide shot.'],
+    ['a runner at sunrise, no text or logos on screen', ['no text', 'no logos'], 'No text, no logos.'],
+    ['a runner at sunrise, please don\'t show any logos', ['no logos'], 'No logos.'],
+  ] as Array<[string, string[], string]>)('%s: the creator\'s own is', (userPrompt, exclusions, closing) => {
+    expect(written(userPrompt, exclusions).endsWith(closing)).toBe(true);
+  });
+
+  it('writes a shouted list in lower case, a repeat once, and "exclude" as "no"', () => {
+    const prompt = written('a runner at sunrise, NO SUBTITLES, NO LOGOS, exclude people', ['NO SUBTITLES', 'NO LOGOS', 'no logo', 'exclude people']);
+
+    expect(prompt.endsWith('No subtitles, no logos, no people.')).toBe(true);
+  });
+});
+
+describe('review: one shot of a Kling multi-shot run stays inside 500 counted characters after the safeguards', () => {
+  const shotContext: EnhancerContext = {
+    duration: 5,
+    sound: true,
+    isMultiShot: true,
+    shotCount: 2,
+    shotIndex: 0,
+    elementReferences: [{ handle: '@b', displayName: 'Barista' }, { handle: '@cup', displayName: 'Cup' }],
+  };
+
+  const LONG_ACTION = 'Steam billows upward in thick white curls as the barista slightly tilts the stainless steel pitcher, swirls the milk in a slow clockwise whirlpool, taps the pitcher twice on the wooden counter to settle the foam, wipes the steam wand with a folded grey cloth, then turns off the brass valve and looks up toward the customer waiting at the counter with a small, tired but genuine smile';
+  const withShot = (shot: Record<string, unknown>, more: Record<string, unknown> = {}) => ({
+    ...KLING_PLAN,
+    ...more,
+    shots: [{ ...KLING_PLAN.shots[0], ...shot }],
+  });
+
+  it('keeps the sentence that names the creator\'s handles, so the safeguard has none to write back', () => {
+    const plan = withShot({
+      startState: '@b holds @cup under the active steam wand with intense concentration.',
+      actionBeat: 'Steam billows upward as the barista slightly tilts the pitcher, swirls the milk in a slow whirlpool, taps it twice on the counter, wipes the steam wand, then turns off the valve and looks up toward the counter with a small smile.',
+      endState: 'The barista smiles at the customer off-camera with steam slowly dissipating around the polished machine.',
+      camera: 'Slow push-in from a medium close-up of the hands and machine to a close-up of the face, shallow depth of field.',
+    }, { dialogue: '' });
+    const prompt = compile('kling-3.0-video', plan, { ...shotContext, sound: false }, '@b steams milk in @cup, no text on screen, no logos');
+
+    expect(countedPromptLength(prompt, 37, ['@b', '@cup'])).toBeLessThanOrEqual(500);
+    expect(prompt).toContain('@b holds @cup');
+    expect(prompt).not.toContain('Preserve the named reference elements');
+    expect(prompt).toContain('No on-screen text, no logos.');
+  });
+
+  it('cuts the action\'s later sentences before the creator\'s line or exclusions', () => {
+    const line = 'Your oat flat white is almost ready, one more minute.';
+    const plan = withShot({
+      startState: '',
+      endState: '',
+      camera: 'Slow push-in from a medium close-up to a close-up of the face.',
+      actionBeat: 'Steam billows upward in thick white curls as the barista slightly tilts the stainless steel pitcher, swirls the milk in a slow clockwise whirlpool and taps the pitcher twice on the wooden counter to settle the foam. She wipes the steam wand with a folded grey cloth, turns off the brass valve and looks up toward the customer waiting at the counter with a small, tired but genuine smile on her face.',
+    }, { dialogue: `Barista (warmly): "${line}"` });
+    const prompt = compile('kling-3.0-video', plan, { ...shotContext, elementReferences: [] }, `a barista steams milk and says "${line}", no text on screen, no logos`);
+
+    expect(prompt.length).toBeLessThanOrEqual(500);
+    expect(prompt).toContain('Steam billows upward in thick white curls');
+    expect(prompt).toContain(`Barista (warmly): "${line}"`);
+    expect(prompt).toContain('No on-screen text, no logos.');
+    expect(prompt).not.toContain('Include the exact text');
+  });
+
+  it('keeps a line that the action speaks in its last sentence, and never as words to draw', () => {
+    const plan = withShot({
+      actionBeat: `${LONG_ACTION}. She sets the pitcher down beside the grinder and dries her hands on her apron while the machine ticks as it cools. Then she leans over the counter and says "Almost ready." to the customer.`,
+    }, { exclusions: [] });
+    const prompt = compile('kling-3.0-video', plan, { ...shotContext, elementReferences: [] }, 'a barista steams milk and says "Almost ready."');
+
+    expect(prompt.length).toBeLessThanOrEqual(500);
+    expect(prompt.match(/Almost ready/g)).toHaveLength(1);
+    expect(prompt).not.toContain('Include the exact text');
+  });
+
+  it('makes room for what a safeguard still has to add', () => {
+    // No field names the handle the creator wrote: the safeguard writes it back, inside the cap.
+    const prompt = compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions: [] }, shotContext, '@b steams milk');
+
+    expect(prompt).toContain('Preserve the named reference elements @b exactly as referenced.');
+    expect(countedPromptLength(prompt, 37, ['@b', '@cup'])).toBeLessThanOrEqual(500);
+  });
+
+  it('makes that room out of the planner\'s sentences, not the creator\'s line or exclusions', () => {
+    // The request names @b and no field of the plan does.
+    const prompt = compile('kling-3.0-video', KLING_PLAN, shotContext, `@b, ${KLING_REQUEST}`);
+
+    expect(countedPromptLength(prompt, 37, ['@b', '@cup'])).toBeLessThanOrEqual(500);
+    expect(prompt).toContain('Barista (warm and friendly): "Almost ready."');
+    expect(prompt).toContain('No on-screen text, no logos.');
+    expect(prompt.endsWith('Preserve the named reference elements @b exactly as referenced.')).toBe(true);
+  });
+
+  it('an action that is one sentence longer than the cap is cut inside, and still closes', () => {
+    const plan = withShot({ startState: '', endState: '', actionBeat: `${LONG_ACTION}, while behind her ${LONG_ACTION.toLowerCase()}.` }, { dialogue: '', exclusions: [], audioCue: '' });
+    const prompt = compile('kling-3.0-video', plan, { ...shotContext, sound: false, elementReferences: [] }, 'a barista steams milk');
+
+    expect(prompt.length).toBeLessThanOrEqual(500);
+    expect(prompt.length).toBeGreaterThan(300);
+    expect(prompt).toMatch(/^Steam billows upward/);
+    expect(prompt).toMatch(/[.!?]$/);
+  });
+
+  it('the whole sequence, sent as one prompt, closes on the exclusions and stays inside 2,500', () => {
+    const sequence: EnhancerContext = { duration: 10, sound: true, isMultiShot: true, shotCount: 2 };
+    const short = compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '' }, sequence, 'a barista steams milk, then pours, no text on screen, no logos');
+
+    expect(short).toMatch(/^Shot 1: /);
+    expect(short).toContain('\nShot 2: ');
+    expect(short.endsWith('No on-screen text, no logos.')).toBe(true);
+
+    const long = {
+      ...KLING_PLAN,
+      shots: KLING_PLAN.shots.map((shot) => ({ ...shot, actionBeat: `${LONG_ACTION}. `.repeat(4) })),
+    };
+    const held = compile('kling-3.0-video', long, sequence, KLING_REQUEST);
+
+    expect(held.length).toBeLessThanOrEqual(2500);
+  });
+
+  it('Kling O3 holds a shot to the 512 characters Kie takes for one', () => {
+    const prompt = compile('kling-o3', { ...KLING_PLAN, exclusions: [] }, { duration: 5, sound: true, isMultiShot: true, shotCount: 2, shotIndex: 0 }, 'a barista steams milk');
+
+    expect(providerPromptRule('kling-o3')?.shotMaxLength).toBe(512);
+    expect(prompt.length).toBeLessThanOrEqual(512);
+  });
+});
+
+describe('review: a shot label is dropped only where the compiler owns the labels, and only a label', () => {
+  const withStart = (model: string, startState: string) => compile(model, {
+    ...SEEDANCE_PLAN,
+    dialogue: '',
+    shots: [{ ...SEEDANCE_PLAN.shots[0], startState, camera: 'Close-up.' }],
+  }, { duration: 5, sound: false });
+
+  it.each(['kling-o3', 'seedance-1.5-pro', 'ltx-2.5-fast'])('%s, whose own rules ask for labels in the text, keeps the planner\'s', (model) => {
+    expect(withStart(model, 'Shot 1 (2s): A barista steams milk. Cut to Shot 2 (3s): She pours a leaf into the cup.'))
+      .toContain('Shot 1 (2s): A barista steams milk. Cut to Shot 2 (3s): She pours a leaf into the cup.');
+    expect(buildEnhancerSystemPrompt('video', model, { duration: 5 }, 'a barista')).not.toContain('"Shot 1:" label');
+  });
+
+  it('a field that holds a sequence of its own keeps every label', () => {
+    expect(withStart('seedance-2-mini', 'Shot 1: She walks into the cafe. Shot 2: close-up of the cup. Shot 3: she smiles at the camera.'))
+      .toContain('Shot 1: She walks into the cafe. Shot 2: close-up of the cup.');
+  });
+
+  it.each([
+    ['Shot 50-200mm zoom from across the street.', 'Shot 50-200mm zoom from across the street.'],
+    ['Shot 24-70mm, handheld, at counter height.', 'Shot 24-70mm, handheld, at counter height.'],
+    ['Shot 1-2 seconds after the bell rings above the door.', 'Shot 1-2 seconds after the bell rings above the door.'],
+    ['Shot 1 - The barista stands behind the counter.', 'The barista stands behind the counter.'],
+    ['Shot 1 (5s): The barista stands behind the counter.', 'The barista stands behind the counter.'],
+  ])('%s', (startState, expected) => {
+    const prompt = withStart('seedance-2-mini', startState);
+
+    expect(prompt.startsWith(expected)).toBe(true);
+  });
+});
+
+describe('review: what the first test file left unpinned', () => {
+  const silent = { ...SEEDANCE_PLAN, dialogue: '' };
+
+  it('"No watermark" is not written against a creator who asks for one', () => {
+    const prompt = compile('seedance-2-mini', silent, { duration: 5, sound: false }, 'A barista waves, with my watermark in the corner');
+
+    expect(prompt).not.toMatch(/no watermark/i);
+  });
+
+  it('an exclusion that opens on "without" or "avoid" keeps its own opener', () => {
+    const prompt = compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions: ['Without any logos', 'avoid lens flare'] }, { duration: 5, sound: false }, 'a runner at sunrise without any logos, avoid lens flare');
+
+    expect(prompt.endsWith('Without any logos, avoid lens flare.')).toBe(true);
+  });
+
+  it('six exclusions are written and a seventh is not', () => {
+    const things = ['text', 'logos', 'people', 'cars', 'music', 'rain', 'birds'];
+    const prompt = compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions: things.map((thing) => `no ${thing}`) }, { duration: 5, sound: false }, `a runner at sunrise, ${things.map((thing) => `no ${thing}`).join(', ')}`);
+
+    expect(prompt.endsWith('No text, no logos, no people, no cars, no music, no rain.')).toBe(true);
+  });
+
+  it.each(['subjectAction', 'environment', 'startState', 'actionBeat'])('a label at the head of %s is dropped', (field) => {
+    const sentence = 'Shot 1: The barista wipes the counter with a cloth.';
+    const scene = field === 'subjectAction' || field === 'environment';
+    const plan = {
+      ...silent,
+      ...(scene ? { [field]: sentence } : {}),
+      shots: [{ ...SEEDANCE_PLAN.shots[0], ...(scene ? {} : { [field]: sentence }), ...(field === 'subjectAction' ? { actionBeat: '' } : {}) }],
+    };
+    const prompt = compile('seedance-2-mini', plan, { duration: 5, sound: false });
+
+    expect(prompt).toContain('barista wipes the counter with a cloth');
+    expect(prompt).not.toMatch(/Shot 1/);
+  });
+});
+
+describe('review: the start-frame rule', () => {
+  it('does not forbid the words its own example ends on', () => {
+    const system = buildEnhancerSystemPrompt('video', 'seedance-2-mini', { duration: 5, hasStartImage: true }, 'make it move');
+
+    expect(system).toContain('stays as pictured');
+    expect(system).not.toContain('never write that something is "as pictured"');
+  });
+
+  it('is for the shot the frame starts, not for a later shot of a multi-shot run', () => {
+    const shot = (shotIndex: number) => buildEnhancerSystemPrompt('video', 'kling-3.0-video', { duration: 5, hasStartImage: true, isMultiShot: true, shotCount: 3, shotIndex }, 'the waiter walks out');
+
+    expect(shot(0)).toContain('leave startState and environment empty');
+    expect(shot(1)).not.toContain('leave startState and environment empty');
   });
 });
