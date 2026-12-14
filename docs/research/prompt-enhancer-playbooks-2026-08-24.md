@@ -378,6 +378,44 @@ for these three is the sound and the exclusions (it takes a plan several times t
 two speakers' lines repeated in the sound cue are written in both places, as before; and a
 quotation inside a spoken line is read as a second line.
 
+### Seedream 5 Flash and 5.5 leave Lite's playbook, 2026-12-15
+
+Both were aliases of Seedream 5 Lite's playbook ("the Seedream grammar with Lite's budget").
+
+Sources, each read 2026-12-14 and given here in our own words:
+
+- ByteDance's Seedream prompt guide for 4.0 to 5.0 (Volcengine, in Chinese) and its English
+  counterpart: one prompt grammar for Seedream 5.0 Pro and Flash, coordinate tags (a point or a
+  box) included. Neither covers Lite.
+- ByteDance's Seedream 5.5 tutorial (BytePlus, updated 2026-12-11): text-to-image, edits and
+  multi-reference work on 5.5 are written as for 5.0 Pro and Flash.
+- Kie's pages for the three (our figures: `ugc-mobile/lib/model-catalog/provider-prompt-limits.ts`):
+  a prompt of up to 5,000 characters for Flash and 5.5, 2,995 for Lite.
+
+What the alias did: told both tiers Lite's rules, among them that coordinate tags are Pro's
+alone, which no source says; cut their compiled prompt at Lite's 2,900 characters; and warned a
+creator whose own prompt passed 2,900 that it "exceeds the limit for Seedream 5 Lite".
+
+What changed: `seedream-5-flash` and `seedream-5.5` are playbooks of their own
+(`seedream5ProGrammarTier`), each Seedream 5 Pro's rules under its own name with a 4,800
+character cap. Lite and Pro are as they were.
+
+Not done: Seedream 5.5's transparent output. Its tutorial says to ask for a transparent
+background in the prompt, but the app does not send 5.5's `background` field and nothing has
+shown what Kie returns without it, so no rule tells the planner to ask.
+
+The other three aliases the December research called real differences stay aliases, because the
+difference does not reach the prompt today:
+
+- `qwen-image-2.1` (of `qwen3`): the two differ in a negative-prompt field, in how many
+  references they take and in transparency. The app sends neither model a negative prompt, a
+  run's reference count comes from the run, and no rule of the playbook states one.
+- `grok-imagine-video-1.5` (of `grok-imagine-video`): 1.5 adds a frame pair and a switch for
+  audio. The frame-pair rules come from the run, not the playbook, and the app does not send
+  the switch, so every clip still has audio, as the playbook says.
+- `pixverse-v6-max` (of `pixverse-v6`): Max takes no references, so the playbook's rules for a
+  reference run never apply to it.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and

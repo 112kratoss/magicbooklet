@@ -29,9 +29,6 @@ export const MODEL_ALIASES: Record<string, string> = {
   'imagen-4-ultra': 'imagen-4',
   // Same schema and constraints as the fast tier; mini is the draft tier.
   'seedance-2-mini': 'seedance-2-fast',
-  // docs/model-api-references/seedream-5-flash.md: the Seedream prompt grammar with Lite's
-  // budget; the request differs by one field name (`size` for `resolution`).
-  'seedream-5-flash': 'seedream-5-lite',
   // docs/model-api-references/qwen-image-2-1.md: Qwen-Image's own prompting rules, the same
   // family as Qwen 3; `aspect_ratio` where Qwen 3's body says `image_size`.
   'qwen-image-2.1': 'qwen3',
@@ -51,9 +48,6 @@ export const MODEL_ALIASES: Record<string, string> = {
   // docs/model-api-references/pixverse-v6-max.md: PixVerse V6's text and image-to-video bodies
   // (no multi-clip switch), the same prompt grammar and sound toggle; Max has no references.
   'pixverse-v6-max': 'pixverse-v6',
-  // docs/model-api-references/seedream-5-5.md: Seedream 5 Flash's body field for field (plus an
-  // unsent `background`), so the Seedream grammar with Lite's budget, as Flash has.
-  'seedream-5.5': 'seedream-5-lite',
   // docs/model-api-references/gpt-image-2-6.md: GPT Image 2's prompt and input_urls without a
   // resolution field, from the same OpenAI model family, as 2.5's tiers are.
   'gpt-image-2.6': 'gpt-image-2',
@@ -84,6 +78,10 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'imagen-4': { label: 'Imagen 4', maxChars: 1800 },
   'seedream-5-pro': { label: 'Seedream 5 Pro', maxChars: 4800 },
   'seedream-5-lite': { label: 'Seedream 5 Lite', maxChars: 2900 },
+  // Not aliases of Lite: ByteDance writes both as Seedream 5.0 Pro, and Kie takes 5,000
+  // characters from each (seedream5ProGrammarTier in prompt-enhancer-playbooks.ts).
+  'seedream-5-flash': { label: 'Seedream 5 Flash', maxChars: 4800 },
+  'seedream-5.5': { label: 'Seedream 5.5', maxChars: 4800 },
   'flux-2-pro': { label: 'FLUX.2 Pro', maxChars: 4800 },
   'flux-3-klein': { label: 'FLUX.3 Klein', maxChars: 4800 },
   'z-image': { label: 'Z-Image', maxChars: 990 },

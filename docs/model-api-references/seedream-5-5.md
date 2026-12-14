@@ -59,8 +59,9 @@ Vidu Q4's and Nano Banana 2.1's "below official" lines are, not a dated offer; t
   `nsfw_checker: true`, `image_urls`; references select the image-to-image id.
 - Resolutions `1K`, `2K`; up to 10 references; prompts of 5–5,000 characters.
 - `src/lib/provider-image-limits.ts`: `image_urls` 10 MB.
-- Enhancer: an alias of `seedream-5-lite`, as Flash is — the Seedream prompt grammar, the same
-  request schema but for `background`, which is not sent.
+- Enhancer: a playbook of its own since 2026-12-15, as Flash has: Seedream 5 Pro's rules under
+  5.5's name (`seedream5ProGrammarTier`). The request schema is Flash's but for `background`,
+  which is not sent. It was an alias of `seedream-5-lite` before, cut at Lite's cap.
 - Maker ByteDance, already named in the AI-data question; no app release.
 
 ## Paid runs (2026-11-15)

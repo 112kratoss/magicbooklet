@@ -1683,8 +1683,39 @@ const AUDIO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
   },
 };
 
+/**
+ * A Seedream tier that ByteDance writes as it writes Seedream 5.0 Pro. Its guide (Seedream 4.0 to
+ * 5.0, read 2026-12-14) gives Pro and Flash one prompt grammar, coordinate tags included, and
+ * the Seedream 5.5 tutorial (updated 2026-12-11) says 5.5 is prompted as those two are. Kie
+ * takes 5,000 characters from each (`provider-prompt-limits.ts`). So the tier reads Pro's rules
+ * under its own name. Lite has no ByteDance prompt page at all and keeps the playbook it had.
+ */
+function seedream5ProGrammarTier(modelId: string, label: string, opening: string): EnhancerPlaybook {
+  const pro = IMAGE_PLAYBOOKS['seedream-5-pro'];
+  return {
+    ...pro,
+    modelId,
+    label,
+    strategyRules: [opening, ...pro.strategyRules.slice(1)],
+    workflowRules: [
+      `If stillImageModel is ${modelId}, write a production-ready layered brief with format, subject, composition, lighting, and style.`,
+    ],
+    agent: { ...pro.agent, id: `${modelId.replace(/\./g, '-')}-designer`, label: `${label} designer` },
+  };
+}
+
 export const ENHANCER_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
   ...IMAGE_PLAYBOOKS,
+  'seedream-5-flash': seedream5ProGrammarTier(
+    'seedream-5-flash',
+    'Seedream 5 Flash',
+    'Treat Seedream 5 Flash as a fast production image model for realistic people, products, multilingual typography, and precise edits.',
+  ),
+  'seedream-5.5': seedream5ProGrammarTier(
+    'seedream-5.5',
+    'Seedream 5.5',
+    'Treat Seedream 5.5 as a production image model for realistic people, products, multilingual typography, and precise edits.',
+  ),
   ...VIDEO_PLAYBOOKS,
   ...MOTION_PLAYBOOKS,
   ...AUDIO_PLAYBOOKS,
