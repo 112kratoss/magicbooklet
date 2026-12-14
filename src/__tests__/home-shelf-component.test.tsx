@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import HomeShelf, { HomeShelfPlaceholder } from '@/components/HomeShelf';
+import InlineMediaVideo from '@/components/InlineMediaVideo';
 import { HOME_SHELF_AUTO_ADVANCE_MS } from '@/lib/home-shelf-auto-advance';
 import type { HomeShelfCreation, HomeShelfItem } from '@/lib/home-shelf';
 import { formatHomeShelfPrice, homeShelfActionCopy } from '@/lib/home-shelf-copy';
@@ -175,6 +176,29 @@ describe('HomeShelf', () => {
     reportVisible({ 'creation-a:0:0': 0.1, 'creation-b:0:0': 1, 'creation-c:0:0': 1 });
     reportClipOnScreen();
     expect(container.querySelector('video')).toHaveAttribute('src', 'https://cdn.example.test/b/stream.mp4');
+  });
+
+  it('leaves a feed clip at least half on screen playing: the shelf’s clip waits behind it', () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.spyOn(HTMLVideoElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 10, bottom: 210, left: 0, right: 300, width: 300, height: 200 } as DOMRect);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: true });
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: false });
+      this.dispatchEvent(new Event('play'));
+      return Promise.resolve();
+    });
+    const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay data-testid="feed" /><HomeShelf items={SHELF} offerFreeToTry={false} /></>);
+    const feed = screen.getByTestId('feed') as HTMLVideoElement;
+    act(() => { void feed.play(); });
+
+    reportVisible({ 'creation-a:0:0': 1, 'creation-b:0:0': 1 });
+    reportClipOnScreen();
+    const clip = [...container.querySelectorAll('video')].find((video) => video !== feed);
+    expect(clip).toHaveAttribute('src', 'https://cdn.example.test/a/stream.mp4');
+    expect(feed.paused).toBe(false);
+    expect(clip?.paused).toBe(true);
   });
 
   it('lets a card go when the viewer blocks, hides or reports it in the feed, and the row when too few are left', () => {
