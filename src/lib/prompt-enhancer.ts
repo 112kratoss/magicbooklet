@@ -2914,12 +2914,17 @@ function creatorsBurnInBans(userPrompt: string): string[] {
   return [...new Set(bans)];
 }
 
-/** Whether what a creator wrote outside their quotations reads as English: two of its commonest words. */
+/**
+ * Whether what a creator wrote outside their quotations reads as English: a verb of speech in
+ * English ("a baker says …" is most of a short talking prompt), or two of its commonest words.
+ */
 function readsAsEnglish(text: string): boolean {
-  const found = new Set(comparableWords(text).split(' ').filter((word) => (
-    /^(?:the|a|an|and|to|in|with|her|his|of|on|at|is|are)$/.test(word)
-  )));
-  return found.size >= 2;
+  const words = comparableWords(text).split(' ');
+  if (words.some((word) => /^(?:says?|saying|said|asks?|asking|tells?|telling|repl(?:y|ies|ying)|speaks?|speaking|talks?|talking|whispers?|shouts?|yells?|sings?|singing)$/.test(word))) {
+    return true;
+  }
+  const common = new Set(words.filter((word) => /^(?:the|a|an|and|to|in|with|her|his|of|on|at|is|are)$/.test(word)));
+  return common.size >= 2;
 }
 
 /**
