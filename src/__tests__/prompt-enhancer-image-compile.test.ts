@@ -67,7 +67,7 @@ describe('an edit of an attached picture', () => {
     const prompt = compile('nano-banana-2', JACKET_EDIT);
 
     expect(prompt).toBe(
-      "Using the provided image, change her jacket to a vibrant crimson red. Keep the woman's face, hair and pose, the background, and the lighting exactly the same.",
+      "Using the provided image, change her jacket to a vibrant crimson red. Keep everything else exactly the same, including the woman's face, hair and pose, the background, and the lighting.",
     );
     expect(words(prompt)).toBeLessThanOrEqual(70);
   });
@@ -89,7 +89,7 @@ describe('an edit of an attached picture', () => {
     const prompt = compile(model, JACKET_EDIT);
 
     expect(prompt).toContain('change her jacket to a vibrant crimson red');
-    expect(prompt).toMatch(/the same\.$/);
+    expect(prompt).toMatch(/Keep everything else exactly the same, including [^.]+\.$/);
     expect(prompt).not.toContain('Photorealistic portrait edit');
     expect(prompt).not.toContain('input_file');
     expect(words(prompt)).toBeLessThanOrEqual(70);
@@ -120,7 +120,7 @@ describe('an edit of an attached picture', () => {
     }, ONE_PICTURE, 'change the sign to say "OPEN LATE"');
 
     expect(prompt).toContain('"OPEN LATE"');
-    expect(prompt).toMatch(/the same\.$/);
+    expect(prompt).toMatch(/Keep everything else exactly the same, including [^.]+\.$/);
   });
 
   it('is compiled as a scene when no picture is attached, or the plan names no change', () => {
@@ -298,5 +298,199 @@ describe('what the planner is told', () => {
 
     expect(schema.required).toEqual(expect.arrayContaining(['operation', 'change']));
     expect(schema.properties.operation.enum).toEqual(['create', 'edit', 'combine']);
+  });
+});
+
+/**
+ * From the review of 2026-12-14. Each of these reached the prompt wrong, or not at all, in the
+ * first cut of the edit shape.
+ */
+describe('an edit keeps everything the plan asked for', () => {
+  const edit = (plan: Record<string, unknown>, context: EnhancerContext = ONE_PICTURE, prompt = 'make her jacket red', model = 'nano-banana-2') => compile(model, {
+    operation: 'edit',
+    change: 'Change her jacket to a vibrant crimson red',
+    readableText: null,
+    referenceAnchors: [],
+    constraints: [],
+    ...plan,
+  }, context, prompt);
+
+  it('its constraints and an anchor that is an instruction', () => {
+    const prompt = edit({
+      referenceAnchors: ['her face and hair', 'Do not alter the background'],
+      constraints: ['Remove the logo on the sleeve', 'no watermark'],
+    });
+
+    expect(prompt).toBe(
+      'Using the provided image, change her jacket to a vibrant crimson red. Do not alter the background. Remove the logo on the sleeve. No watermark. Keep everything else exactly the same, including her face and hair.',
+    );
+  });
+
+  it('on GPT Image too, after "Change only that"', () => {
+    const prompt = edit({ referenceAnchors: ['her face'], constraints: ['Remove the logo on the sleeve'] }, ONE_PICTURE, 'make her jacket red', 'gpt-image-2');
+
+    expect(prompt).toBe(
+      'Using the provided image, change her jacket to a vibrant crimson red. Change only that. Remove the logo on the sleeve. Keep everything else the same, including her face.',
+    );
+  });
+
+  it('a constraint that only says to keep the rest is the closing sentence, said once', () => {
+    const prompt = edit({ constraints: ['Keep all elements except the jacket color identical to the original', 'Keep everything else unchanged'] });
+
+    expect(prompt).toBe('Using the provided image, change her jacket to a vibrant crimson red. Keep everything else exactly the same.');
+  });
+
+  it('says "everything else" with anchors too', () => {
+    expect(edit({ referenceAnchors: ['her face and hair'] })).toMatch(/Keep everything else exactly the same, including her face and hair\.$/);
+  });
+
+  it.each([
+    ['Paris at dusk replaces the background', 'Edit the provided image. Paris at dusk replaces the background.'],
+    ['A woman wearing a red jacket in a studio', 'Edit the provided image. A woman wearing a red jacket in a studio.'],
+    ['Remove the people in the background', 'Using the provided image, remove the people in the background.'],
+    ['Make the sky a deep violet', 'Using the provided image, make the sky a deep violet.'],
+  ])('opens "%s" as it is written', (change, opening) => {
+    expect(edit({ change }).startsWith(opening)).toBe(true);
+  });
+
+  it('an anchor that opens on "Make" or "No." is a thing to keep', () => {
+    const prompt = edit({ referenceAnchors: ['Make and model of the car', 'No. 5 bottle shape'] });
+
+    expect(prompt).toContain('including Make and model of the car and No. 5 bottle shape.');
+  });
+});
+
+describe('a name the planner made up, and names it did not', () => {
+  it('nothing is renamed where no picture is attached', () => {
+    const prompt = compile('nano-banana-2', { operation: 'create', subject: 'A wooden crate stencilled REF_2 on a dock at dawn' }, {}, 'a wooden crate stencilled REF_2 on a dock');
+
+    expect(prompt).toContain('stencilled REF_2 on a dock');
+    expect(prompt).not.toContain('provided image');
+  });
+
+  it('a long code is no picture', () => {
+    const prompt = compile('nano-banana-2', { operation: 'create', subject: 'The bottle from image_0 beside a crate stencilled REF_2024' }, ONE_PICTURE, 'this bottle by a crate');
+
+    expect(prompt).toContain('The bottle from the provided image beside a crate stencilled REF_2024');
+  });
+
+  it('a creator\'s own handle stays', () => {
+    const context: EnhancerContext = {
+      referenceImageCount: 2,
+      elementReferences: [{ handle: '@ref_1', displayName: 'Ref 1' }, { handle: '@ref_2', displayName: 'Ref 2' }],
+    };
+    const prompt = compile('nano-banana-2', {
+      operation: 'combine',
+      change: 'Place the bottle from @ref_1 on the table from @ref_2',
+    }, context, 'the bottle from @ref_1 on the table from @ref_2');
+
+    expect(prompt).toContain('the bottle from @ref_1 on the table from @ref_2');
+    expect(prompt).not.toContain('@image');
+  });
+
+  it('a name the creator typed stays', () => {
+    const prompt = compile('nano-banana-2', { operation: 'edit', change: 'Put the logo from ref_1 on the mug' }, ONE_PICTURE, 'put the logo from ref_1 on the mug');
+
+    expect(prompt).toContain('the logo from ref_1 on the mug');
+  });
+
+  it.each([
+    [['image_0', 'image_1'], 'counted from 0'],
+    [['image_1', 'image_2'], 'counted from 1'],
+  ])('two pictures named %s are image 1 and image 2 (%s)', (names) => {
+    const prompt = compile('nano-banana-2', {
+      operation: 'combine',
+      change: `Place the bottle from ${names[0]} on the table in ${names[1]}`,
+      referenceAnchors: [`the label from ${names[0]}`],
+    }, { referenceImageCount: 2 }, 'put this bottle on that table');
+
+    expect(prompt).toContain('Place the bottle from image 1 on the table in image 2.');
+    expect(prompt).toContain('the label from image 1');
+    expect(prompt).not.toContain('image 3');
+  });
+});
+
+describe('quoted words that are not words to write', () => {
+  const created = (prompt: string, plan: Record<string, unknown> = {}) => compile('seedream-5-pro', {
+    operation: 'create',
+    subject: 'A bold street poster pasted on a brick wall',
+    readableText: null,
+    ...plan,
+  }, {}, prompt);
+
+  it.each([
+    ['remove the caption "Summer Sale" from the poster', { operation: 'edit', change: 'Remove the caption "Summer Sale" from the poster' }],
+    ['change the sign that reads "OPEN" to say "CLOSED"', { operation: 'edit', change: 'Change the sign that reads "OPEN" to say "CLOSED"' }],
+  ])('an edit of lettering is its change: %s', (prompt, plan) => {
+    const compiled = compile('nano-banana-2', { ...plan, readableText: null }, ONE_PICTURE, prompt);
+
+    expect(compiled).not.toMatch(/readable text|Include the text|Text:/i);
+  });
+
+  it.each([
+    'a moodboard with the vibe "quiet luxury" and a small label',
+    'a poster in the style of "Blade Runner"',
+    'a poster with no caption, like the "Blue Note" covers',
+  ])('%s: the quote is not lettering', (prompt) => {
+    const compiled = created(prompt);
+
+    expect(compiled).not.toMatch(/text "(?:quiet luxury|Blade Runner|Blue Note)"/i);
+  });
+
+  it('a headline the plan already wrote is said once', () => {
+    const compiled = created('a poster with the headline "Fresh Drop"', { subject: 'A bold street poster with the headline "Fresh Drop" across the top' });
+
+    expect(compiled.split('Fresh Drop').length - 1).toBe(1);
+  });
+
+  it('a headline the plan left out is still written', () => {
+    expect(created('a poster with the headline "Fresh Drop"')).toContain('"Fresh Drop"');
+  });
+});
+
+describe('pictures brought together, on a model with labelled lines', () => {
+  it('opens on how they come together and writes no empty label', () => {
+    const prompt = compile('gpt-image-2', {
+      operation: 'combine',
+      change: 'Place the bottle from image 1 on the table in image 2',
+      referenceAnchors: ['the bottle label', 'the room'],
+    }, { referenceImageCount: 2 }, 'put this bottle on that table');
+    const lines = prompt.split('\n');
+
+    expect(lines[0]).toBe('Place the bottle from image 1 on the table in image 2.');
+    expect(lines).toContain('Preserve: the bottle label and the room.');
+    expect(prompt).not.toMatch(/(?:Subject|Details|Scene): *(?:\n|$)/);
+    expect(prompt).not.toMatch(/Subject: +Details:/);
+  });
+});
+
+describe('a model whose reference is not a picture to edit', () => {
+  it.each(['ideogram-character', 'ideogram-v3'])('%s is offered no edit, and an edit plan compiles as its scene', (model) => {
+    const system = buildEnhancerSystemPrompt('image', model, ONE_PICTURE, 'make her jacket red');
+    const prompt = compile(model, { ...JACKET_EDIT, subject: 'The character in a crimson red jacket, standing in a bright studio' });
+
+    expect(system).not.toContain('- edit:');
+    expect(system).toContain('operation is "create"');
+    expect(prompt).not.toContain('Using the provided image');
+    expect(prompt).toContain('The character in a crimson red jacket');
+  });
+});
+
+describe('an edit in append-only mode', () => {
+  it('opens on the creator\'s own sentence, so the polish is kept', () => {
+    const context: EnhancerContext = {
+      referenceImageCount: 1,
+      elementEnhancementMode: 'append-only',
+      elementReferences: [{ handle: '@model', displayName: 'Model' }],
+    };
+    const original = 'Make the jacket of @model red';
+    const prompt = compile('nano-banana-2', {
+      operation: 'edit',
+      subject: 'Make the jacket of @model red',
+      change: 'Change the jacket of @model to red',
+      referenceAnchors: ['her face'],
+    }, context, original);
+
+    expect(prompt).toBe('Make the jacket of @model red. Keep everything else exactly the same, including her face.');
   });
 });

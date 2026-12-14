@@ -798,23 +798,53 @@ export function getPlannerResponseSchema(selectedModel: string): Record<string, 
  * "make her jacket red" on a photo came back as a new portrait described from nothing, under file
  * names it made up for a picture it never saw (live output, 2026-12-14).
  */
-function buildImageOperationRules(context?: EnhancerContext): string[] {
+/**
+ * Models that take an attached picture as a reference for a new picture, never as the picture
+ * to change. Ideogram Character's own rules ask for the five things the reference cannot
+ * supply, and Ideogram v3's say a remix is "not an edit command": an edit plan, which leaves
+ * the scene empty, is the opposite of both.
+ */
+const REFERENCE_ONLY_IMAGE_MODELS = new Set(['ideogram-character', 'ideogram-v3']);
+
+/** How this model's own rules name attached pictures by order: "image 1", or "Picture 1" (Qwen, MiniMax). */
+function pictureWord(playbook?: EnhancerPlaybook): 'image' | 'Picture' {
+  return playbook && [...playbook.strategyRules, ...playbook.workflowRules].some((rule) => /\bPicture 1\b/.test(rule))
+    ? 'Picture'
+    : 'image';
+}
+
+function buildImageOperationRules(context?: EnhancerContext, playbook?: EnhancerPlaybook): string[] {
   const pictures = context?.referenceImageCount ?? 0;
   if (pictures === 0) {
     return ['No picture is attached, so operation is "create" and change stays empty.'];
   }
 
-  return [
+  const word = pictureWord(playbook);
+  const naming = [
     `Pictures attached: ${pictures}. You cannot see the picture, so never describe what it shows or guess what is in it.`,
     pictures === 1
       ? 'Refer to it as "the provided image", or by the @handle the creator used. Never make up a file name.'
-      : 'Refer to them by order as "image 1", "image 2", or by the @handles the creator used. Never make up a file name.',
+      : `Refer to them by order as "${word} 1", "${word} 2", or by the @handles the creator used. Never make up a file name.`,
+  ];
+  if (playbook && REFERENCE_ONLY_IMAGE_MODELS.has(playbook.modelId)) {
+    return [
+      ...naming,
+      'This model takes an attached picture as a reference for a new picture, never as a picture to edit, so operation is "create" and change stays empty.',
+    ];
+  }
+
+  return [
+    ...naming,
     'operation is one of:',
     '- edit: the creator asks to change part of an attached picture and keep the rest (recolour, remove, add, replace, restyle, relight). Put the one change in change as a single imperative sentence that names the target and its new state; where something is added or replaced, say there that it matches the light and perspective of the picture. List what must stay as it is in referenceAnchors. Leave subject, setting, composition, cameraFraming, lighting, materialDetail and finish empty: an edit is the change and what stays, 20 to 70 words once compiled.',
     ...(pictures > 1
       ? ['- combine: attached pictures are brought into one. Put how they come together in change as one imperative sentence that names each picture, and leave subject empty. Leave setting, composition, cameraFraming, lighting, materialDetail and finish empty too unless the creator described a new scene in words: a backdrop, a lens or a light they did not ask for replaces the ones in their pictures.']
       : []),
     '- create: a new picture, with the attached picture as the reference for a subject, a product or a style. change stays empty.',
+    // The locked sentence is the prompt's opening there, and a rephrased change would replace it.
+    ...(context?.elementEnhancementMode === 'append-only'
+      ? ['In append-only mode the creator\'s sentence is the change, word for word: write it in change exactly as given.']
+      : []),
   ];
 }
 
@@ -826,7 +856,7 @@ function buildImagePlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     // Left null for a quoted headline, the words reached the prompt only as a line the safeguard
     // appended at its end, with no place and no lettering (live output, 2026-12-14).
     'When the creator quotes words to appear in the picture (a headline, a caption, a label, a sign), readableText is required: exactText is their words exactly, placement says where they sit, treatment says the lettering.',
-    ...buildImageOperationRules(context),
+    ...buildImageOperationRules(context, playbook),
     'Field rules:',
     '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
     // The caption-and-tail models take a comma list after the caption, so their fields stay fragments.
@@ -1657,7 +1687,12 @@ function listWithAnd(values: string[]): string {
 }
 
 const KEEP_VERB = /^(?:please\s+)?(?:preserve|keep|maintain|retain)\s+/i;
-const INSTRUCTION_START = /^(?:only|do not|don't|never|avoid|remove|change|replace|add|make|ensure|must|no|without)\b/i;
+// "Make and model of the car" and "No. 5 bottle shape" are things, not instructions.
+const INSTRUCTION_START = /^(?:only|do not|don't|never|avoid|remove|change|replace|add|make|ensure|must|no|without)\s+(?!(?:and|or|of)\b)\S/i;
+/** A constraint or an anchor that only says to keep the rest: an edit's closing sentence says it. */
+const KEEP_THE_REST = /^(?:please\s+)?(?:keep|preserve|maintain|retain|leave)\s+(?:all|everything|the rest|every other)\b/i;
+/** A change that opens on what to do, which reads on after "Using the provided image, ". */
+const IMPERATIVE_START = /^(?:change|make|remove|add|replace|turn|recolou?r|swap|put|set|give|brighten|darken|blur|crop|erase|delete|insert|place|move|restyle|relight|convert|extend|fill|paint|colou?r|lighten|sharpen|rotate|flip|shift|apply|adjust|transform|render|dress|open|close|clean|fix|enhance|increase|decrease|reduce|soften|straighten|tint|update|use|show|hide|retouch|smooth|widen|narrow|raise|lower|expand|shrink|trim|cut|blend|match|restore|repair|redraw|repaint)\b/i;
 const OWN_CONSTRAINT_START = /^(?:keep|maintain|preserve|retain|do not|don't|never|avoid|no|only|without|must|ensure|remove)\b/i;
 
 /**
@@ -1703,16 +1738,63 @@ function settingPhrase(setting: string): string {
     : `in ${normalized}`;
 }
 
+/** A name a planner makes up for a picture it was only told of: "input_file_0.png", "image_0". */
+const MADE_UP_PICTURE_NAME = /(?<![@\w])(?:input_(?:file|image)|image|img|reference|ref)_(\d{1,2})(?:\.(?:png|jpe?g|webp))?(?!\w)/gi;
+
 /**
- * The names a planner makes up for a picture it was only told of ("input_file_0.png",
- * "image_0"), as the creator and the model's own guide say them.
+ * Rewrites the names a planner makes up for attached pictures as the creator and the model's
+ * own guide say them. It reads the whole plan first: a planner counts from 0 or from 1, and the
+ * same picture has to get the same name in every field. Nothing is renamed with no picture
+ * attached, after an "@" (a creator's handle), or where the creator typed the name themself.
  */
-function withAttachedPicturesNamed(text: string, context?: EnhancerContext): string {
+function attachedPictureNamer(
+  plannerOutput: Record<string, unknown>,
+  userPrompt: string,
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
+): (text: string) => string {
   const pictures = context?.referenceImageCount ?? 0;
-  return text.replace(
-    /\b(?:input_(?:file|image)|image|img|reference|ref)_(\d+)(?:\.(?:png|jpe?g|webp))?\b/gi,
-    (_match, index: string) => (pictures <= 1 ? 'the provided image' : `image ${Number(index) + 1}`),
-  );
+  if (pictures === 0) {
+    return (text) => text;
+  }
+
+  const typed = userPrompt.toLowerCase();
+  const madeUp = (name: string) => !typed.includes(name.toLowerCase());
+  const indices = [...JSON.stringify(plannerOutput).matchAll(MADE_UP_PICTURE_NAME)]
+    .filter((match) => madeUp(match[0]))
+    .map((match) => Number(match[1]));
+  const first = indices.includes(0) ? 0 : 1;
+  const word = pictureWord(playbook);
+
+  return (text) => text.replace(MADE_UP_PICTURE_NAME, (name, index: string) => {
+    if (!madeUp(name)) {
+      return name;
+    }
+    return pictures === 1 ? 'the provided image' : `${word} ${Number(index) - first + 1}`;
+  });
+}
+
+/**
+ * Words the creator quoted to be written in the picture, where the request leads into the quote
+ * with a word for lettering ('the headline "Fresh Drop"', 'a sign that says "OPEN"'). A quote
+ * that names a style or a mood ('in the style of "Blade Runner"', 'the vibe "quiet luxury"') or
+ * lettering to take away ('with no caption', 'remove the text "Sale"') is not words to write.
+ */
+function quotedWordsToWrite(userPrompt: string): string | undefined {
+  const quote = /["“]([^"”]{2,})["”]/.exec(userPrompt);
+  if (!quote) {
+    return undefined;
+  }
+  const lead = userPrompt.slice(0, quote.index);
+  const clause = lead.split(/[.!?;]\s/).pop() ?? '';
+  if (
+    !/\b(?:says?|saying|reads?|reading|text|headline|caption|title|titled|label|labell?ed|sign|words?|slogan|tagline|written|lettering|typography|banner|logo|called|named)\b[^"“]{0,24}$/i.test(lead)
+    || /\b(?:style of|vibe|mood|feel|feeling|aesthetic|inspired by|like(?: the| a| an)?)\s*$/i.test(lead)
+    || /\b(?:remove|removing|without|no|delete|erase|replace|instead of|not)\b/i.test(clause)
+  ) {
+    return undefined;
+  }
+  return quote[1].trim();
 }
 
 function buildReadableTextSentence(
@@ -1815,16 +1897,24 @@ function parseStructuredOutput(rawOutput: string): Record<string, unknown> | nul
 function normalizeImagePromptSpec(
   plannerOutput: Record<string, unknown>,
   userPrompt: string,
-  context?: EnhancerContext
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
 ): ImagePromptSpec {
-  const named = (value: string) => withAttachedPicturesNamed(value, context);
-  const change = named(normalizeString(plannerOutput.change));
-  // An edit or a combine needs a picture and a change; a plan with neither is a new picture.
+  const named = attachedPictureNamer(plannerOutput, userPrompt, context, playbook);
+  // An edit or a combine needs a picture and a change, on a model that edits a picture; a plan
+  // with neither is a new picture.
   const asked = normalizeString(plannerOutput.operation);
+  const plannedChange = named(normalizeString(plannerOutput.change));
   const operation: ImagePromptSpec['operation'] =
-    (asked === 'edit' || asked === 'combine') && change && (context?.referenceImageCount ?? 0) > 0
+    (asked === 'edit' || asked === 'combine')
+    && plannedChange
+    && (context?.referenceImageCount ?? 0) > 0
+    && !(playbook && REFERENCE_ONLY_IMAGE_MODELS.has(playbook.modelId))
       ? asked
       : 'create';
+  // Append-only locks the creator's sentence as the prompt's opening: there it is the change,
+  // word for word, and a rephrased one would have the whole enhancement reverted.
+  const change = context?.elementEnhancementMode === 'append-only' ? normalizeWhitespace(userPrompt) : plannedChange;
   const readableTextCandidate = plannerOutput.readableText;
   const readableText = isRecord(readableTextCandidate)
     ? {
@@ -1838,29 +1928,35 @@ function normalizeImagePromptSpec(
     && (readableText.exactText || readableText.placement || readableText.treatment)
     ? readableText
     : null;
-  // Words the creator quoted for the picture, where the planner planned none: written where the
-  // model's text belongs, not only appended by the safeguard at the prompt's end.
-  const quotedByCreator = needsTextRenderingGuidance(userPrompt)
-    ? /["“]([^"”]{2,})["”]/.exec(userPrompt)?.[1]?.trim()
-    : undefined;
-  const normalizedReadableText = plannedReadableText
-    ?? (quotedByCreator ? { exactText: quotedByCreator, placement: '', treatment: '' } : null);
 
-  return {
-    operation,
-    change: operation === 'create' ? '' : change,
-    // The creator's words stand in for a missing subject of a new picture only: an edit and a
-    // combine open on their change.
-    subject: named(normalizeString(plannerOutput.subject)) || (operation === 'create' ? normalizeWhitespace(userPrompt) : ''),
+  const fields = {
+    subject: named(normalizeString(plannerOutput.subject)),
     setting: named(normalizeString(plannerOutput.setting)),
     composition: named(normalizeString(plannerOutput.composition)),
     cameraFraming: named(normalizeString(plannerOutput.cameraFraming)),
     lighting: named(normalizeString(plannerOutput.lighting)),
     materialDetail: named(normalizeString(plannerOutput.materialDetail)),
+    finish: named(normalizeString(plannerOutput.finish)),
+  };
+  // Words the creator quoted for a new picture, where the planner planned none and wrote them
+  // nowhere: written where the model's text belongs, not only appended by the safeguard at the
+  // prompt's end. An edit's quoted words are in its change.
+  const quotedByCreator = operation === 'create' ? quotedWordsToWrite(userPrompt) : undefined;
+  const writtenAlready = quotedByCreator !== undefined
+    && Object.values(fields).some((field) => field.includes(quotedByCreator));
+  const normalizedReadableText = plannedReadableText
+    ?? (quotedByCreator && !writtenAlready ? { exactText: quotedByCreator, placement: '', treatment: '' } : null);
+
+  return {
+    operation,
+    change: operation === 'create' ? '' : change,
+    ...fields,
+    // The creator's words stand in for a missing subject of a new picture only: an edit and a
+    // combine open on their change.
+    subject: fields.subject || (operation === 'create' ? normalizeWhitespace(userPrompt) : ''),
     readableText: normalizedReadableText,
     referenceAnchors: normalizeStringArray(plannerOutput.referenceAnchors).map(named),
     constraints: normalizeStringArray(plannerOutput.constraints).map(named),
-    finish: named(normalizeString(plannerOutput.finish)),
   };
 }
 
@@ -2038,6 +2134,11 @@ const INTENT_USE_CASE: Record<CreativeIntent, string> = {
 };
 
 function compileLabeledSectionsImagePrompt(spec: ImagePromptSpec, context?: EnhancerContext): string {
+  return labeledSectionLines(spec, context).join('\n');
+}
+
+/** The brief's lines. `leavingOutEmpty` drops a Subject or Details line with nothing on it, as a combine has. */
+function labeledSectionLines(spec: ImagePromptSpec, context?: EnhancerContext, leavingOutEmpty = false): string[] {
   // An anchor that is an instruction ("Remove all bystanders") is a constraint, not a thing kept.
   const anchors = readAnchors(spec.referenceAnchors);
   const constraints = [...spec.constraints, ...anchors.instructions];
@@ -2048,10 +2149,12 @@ function compileLabeledSectionsImagePrompt(spec: ImagePromptSpec, context?: Enha
     constraints.push('no extra text');
   }
 
+  const subject = proseFromParts([spec.subject, spec.cameraFraming]);
+  const details = proseFromParts([spec.composition, spec.lighting, spec.materialDetail, spec.finish], '; ');
   const lines = [
     spec.setting ? `Scene: ${ensureSentence(spec.setting)}` : '',
-    `Subject: ${proseFromParts([spec.subject, spec.cameraFraming])}`,
-    `Details: ${proseFromParts([spec.composition, spec.lighting, spec.materialDetail, spec.finish], '; ')}`,
+    subject || !leavingOutEmpty ? `Subject: ${subject}` : '',
+    details || !leavingOutEmpty ? `Details: ${details}` : '',
     spec.readableText
       ? `Text: ${buildReadableTextSentence(spec.readableText, 'rich')}`
       : '',
@@ -2062,7 +2165,7 @@ function compileLabeledSectionsImagePrompt(spec: ImagePromptSpec, context?: Enha
     `Constraints: ${ensureSentence(listWithAnd(constraints))}`,
   ];
 
-  return lines.filter((line) => line.length > 0).join('\n');
+  return lines.filter((line) => line.length > 0);
 }
 
 function compileCaptionTailImagePrompt(spec: ImagePromptSpec): string {
@@ -2084,8 +2187,9 @@ function compileCaptionTailImagePrompt(spec: ImagePromptSpec): string {
     .filter((part) => part.length > 0)
     .join(', ');
 
+  // A combine has no subject of its own: there the tail stands alone.
   const captionWithTail = tail
-    ? `${caption.replace(/\.$/, '')}, ${tail}.`
+    ? (caption ? `${caption.replace(/\.$/, '')}, ${tail}.` : ensureSentence(capitalizeFirst(tail)))
     : caption;
 
   return joinPromptSentences([
@@ -2140,34 +2244,41 @@ function compileIntentCompactImagePrompt(spec: ImagePromptSpec): string {
 
 /** Whether a change already says which picture it means: by handle, by order, or in words. */
 function namesItsPicture(change: string): boolean {
-  return /@\w|\bimage \d|\b(?:provided|attached|original|uploaded|reference|source|first|second|third) (?:image|photo|picture)\b|\bthe (?:image|photo|picture)\b/i.test(change);
+  return /@\w|\b(?:image|picture) \d|\b(?:provided|attached|original|uploaded|reference|source|first|second|third) (?:image|photo|picture)\b|\bthe (?:image|photo|picture)\b/i.test(change);
 }
 
 /**
- * An edit of an attached picture: the picture, the one change, and what stays the same, as
- * Google's and OpenAI's image guides both ask (read 2026-12-14). None of a scene's fields: the
- * planner cannot see the picture, and a described scene reads to the model as a new one.
- * GPT Image's guide puts it as "change only X" and "keep everything else the same".
+ * An edit of an attached picture: the picture, the one change, what else the plan asks, and
+ * what stays the same, as Google's and OpenAI's image guides both ask (read 2026-12-14). None
+ * of a scene's fields: the planner cannot see the picture, and a described scene reads to the
+ * model as a new one. GPT Image's guide puts it as "change only X" and "keep everything else
+ * the same", and every guide ends an edit on what stays.
  */
 function compileImageEditPrompt(profile: CompilerProfile, spec: ImagePromptSpec, context?: EnhancerContext): string {
   const change = normalizeText(spec.change).replace(/[\s.,;:]+$/, '');
-  const opener = (context?.referenceImageCount ?? 0) === 1 && !namesItsPicture(change);
-  const changeSentence = ensureSentence(opener
-    ? `Using the provided image, ${change.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())}`
-    : change);
-  const { kept } = readAnchors(spec.referenceAnchors);
-  const keepSentence = profile === 'labeled-sections'
-    ? `Change only that. ${ensureSentence(kept.length > 0
-      ? `Keep everything else the same, including ${listWithAnd(kept)}`
-      : 'Keep everything else the same')}`
-    : ensureSentence(kept.length > 0
-      ? `Keep ${listWithAnd(kept)} exactly the same`
-      : 'Keep everything else exactly the same');
+  // Append-only keeps the creator's sentence as the opening, to the letter.
+  const locked = context?.elementEnhancementMode === 'append-only';
+  const namesNoPicture = !locked && (context?.referenceImageCount ?? 0) === 1 && !namesItsPicture(change);
+  // "Using the provided image, " reads on into an instruction. A change written another way (a
+  // name: "Paris at dusk replaces…"; a scene: "A woman wearing…") stands as its own sentence.
+  const changeSentence = !namesNoPicture
+    ? ensureSentence(change)
+    : IMPERATIVE_START.test(change)
+      ? ensureSentence(`Using the provided image, ${change.charAt(0).toLowerCase()}${change.slice(1)}`)
+      : `Edit the provided image. ${ensureSentence(change)}`;
+
+  const { kept, instructions } = readAnchors(spec.referenceAnchors);
+  const rest = profile === 'labeled-sections' ? 'Keep everything else the same' : 'Keep everything else exactly the same';
 
   return joinPromptSentences([
     changeSentence,
     buildReadableTextSentence(spec.readableText, 'brief'),
-    keepSentence,
+    profile === 'labeled-sections' ? 'Change only that.' : '',
+    ...instructions
+      .filter((instruction) => !KEEP_THE_REST.test(instruction))
+      .map((instruction) => ensureSentence(capitalizeFirst(instruction))),
+    buildConstraintSentence(spec.constraints.filter((constraint) => !KEEP_THE_REST.test(normalizeText(constraint)))),
+    ensureSentence(kept.length > 0 ? `${rest}, including ${listWithAnd(kept)}` : rest),
   ]);
 }
 
@@ -2181,10 +2292,10 @@ function compileImagePrompt(
   }
   if (spec.operation === 'combine') {
     // How the pictures come together leads; the scene the creator asked for and what stays follow.
-    return joinPromptSentences([
-      ensureSentence(spec.change),
-      compileImageScenePrompt(profile, spec, context),
-    ]);
+    const change = ensureSentence(spec.change);
+    return profile === 'labeled-sections'
+      ? [change, ...labeledSectionLines(spec, context, true)].join('\n')
+      : joinPromptSentences([change, compileImageScenePrompt(profile, spec, context)]);
   }
   return compileImageScenePrompt(profile, spec, context);
 }
@@ -2630,7 +2741,7 @@ export function buildPromptEnhancementArtifacts(
   const profile = playbook.compilerProfile ?? (playbook.plannerMode === 'structured-image' ? 'narrative' : 'kling-shot');
 
   if (playbook.plannerMode === 'structured-image') {
-    const spec = normalizeImagePromptSpec(parsedOutput, userPrompt, context);
+    const spec = normalizeImagePromptSpec(parsedOutput, userPrompt, context, playbook);
     const compiledPrompt = trimToMaxChars(
       compileImagePrompt(profile, spec, context) || normalizeWhitespace(userPrompt),
       playbook.budget.maxChars
