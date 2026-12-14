@@ -33,7 +33,12 @@ export type VideoCompilerProfile =
   | 'seedance'
   | 'single-clip'
   | 'timeline'
-  | 'bracket-camera';
+  | 'bracket-camera'
+  // A director's brief: an overview, the overall setup, then numbered shots with their seconds,
+  // in the marks of the model's own guide (HappyWan, Wan 3.0).
+  | 'shot-script'
+  // MiniMax H3's three labelled fields, with [Shot N] marks and cut times.
+  | 'h3-fields';
 
 export type CompilerProfile = ImageCompilerProfile | VideoCompilerProfile;
 
@@ -54,6 +59,19 @@ export interface EnhancerPlaybookBudget {
   targetWords: [number, number];
   /** Hard provider cap enforced by the compiler (sentence-trimmed, never mid-word). */
   maxChars?: number;
+  /**
+   * Hard provider cap on one shot of a multi-shot run, where the provider reads each shot as a
+   * prompt of its own (Kie's `multi_prompt`).
+   */
+  maxShotChars?: number;
+  /** What the provider counts each mention of a named element as, however short its handle. */
+  elementMentionChars?: number;
+  /**
+   * The word target by clip length, for a model whose prompt grows with its clip: rows of
+   * [longest clip in seconds, fewest words, most words], shortest first. A clip longer than
+   * every row, or a run that states no length, gets `targetWords`.
+   */
+  wordsBySeconds?: Array<[number, number, number]>;
 }
 
 export interface EnhancerPlaybook {
@@ -69,6 +87,19 @@ export interface EnhancerPlaybook {
    * behind a toggle. 'none' — silent output.
    */
   audioBehavior?: 'always' | 'optional' | 'none';
+  /**
+   * The vendor's own guidance takes a short exclusion inside the prompt ("no subtitles"). Such a
+   * model's plan has an `exclusions` list for what the creator said must not appear, and the
+   * compiler writes it as a closing sentence. Every other model keeps its exclusions folded into
+   * positives.
+   */
+  inlineExclusions?: boolean;
+  /**
+   * The compiler writes every shot label this model reads, so the planner is told to write none
+   * and one at the head of a field is dropped. Not for a model whose own rules ask for labels in
+   * the text (Kling O3, Seedance 1.5 Pro, LTX 2.5).
+   */
+  ownsShotLabels?: boolean;
   strategyRules: string[];
   workflowRules: string[];
   plannerNotes: string[];
@@ -738,16 +769,21 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 200] },
+    // Kie's kling-3.0/video page: the prompt 2,500 characters, each shot of `multi_prompt` 500,
+    // and each @element counted as 37 (ugc-mobile/lib/model-catalog/provider-prompt-limits.ts).
+    budget: { targetWords: [60, 200], maxChars: 2500, maxShotChars: 500, elementMentionChars: 37 },
     audioBehavior: 'optional',
+    inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
-      'Treat Kling 3.0 like a cinematic shot engine: prose scene-direction in the official order — scene, subject, sequential visible action, camera, lighting, atmosphere.',
-      'Exactly one camera move per shot, named with framing, direction, and speed ("slow push-in") — the bare word "cinematic" without a concrete instruction is a named anti-pattern.',
+      'Treat Kling 3.0 like a cinematic shot engine: prose direction that opens on the subject — who, with two or three visible traits — then the visible action in order, the scene, the camera, the lighting and the mood. Only a multi-shot sequence opens on its setting.',
+      'One camera move per shot (a house rule), named with framing, direction, and speed ("slow push-in from a medium shot") — say what the viewer sees, since the bare word "cinematic" names nothing.',
       'Chain actions chronologically with "then", "as", or "while"; never stack simultaneous verbs.',
-      'In multi-shot work keep every shot to one beat of 2–4 seconds, and repeat the subject descriptors word-for-word across shots.',
-      'When sound is enabled, write dialogue as a bracketed speaker tag with tone — [Role, tone] says: "line" — bind an action to the speaker first, and never use pronouns for speakers.',
+      'In multi-shot work every shot is a prompt of its own, at most 500 characters and 1 to 12 seconds long, five shots at most: give each one new beat, and repeat the subject descriptors word-for-word across shots.',
+      'When sound is enabled, name the speaker and pair the line with them, the delivery in parentheses after the name — Barista (warmly): "line" — bind an action to the speaker first, and never use pronouns for speakers. Speech is native in English, Chinese, Japanese, Korean and Spanish; tag an accent or dialect on the speaker when it matters.',
+      'When sound is enabled, the ambient sound is part of the scene: write it in audioCue as one sentence.',
       'If frames are attached, describe only what changes from the frame plus the camera path.',
-      'Fold avoidances into positive phrasing — there is no negative-prompt field.',
+      'There is no negative-prompt field. Something the creator said must not appear goes in exclusions as a short phrase ("no on-screen text"); everything else is said as what should be there.',
     ],
     workflowRules: [
       'If primaryModel is kling-3.0-video, write cinematic shot prompts with clear camera direction, atmosphere, and continuity.',
@@ -765,7 +801,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
         'Build prompts as filmable shot directions: subject, precise motion, scene, camera/framing, lighting/atmosphere, and audio when sound is enabled.',
         'For image-to-video, let the frame carry appearance and focus the prompt on movement, camera path, and environmental motion.',
         'For multi-shot, keep each shot self-contained, duration-aware, and continuity-safe; avoid overloading short shots with multiple story beats.',
-        'When sound is enabled, use speaker-tag dialogue and the word "Immediately" for fast turn-taking between speakers.',
+        'When sound is enabled, name who speaks each line and put the action before the speech.',
       ],
       defaultSafeguards: [
         { code: 'duration_aware_motion', message: 'Keep Kling motion simple enough for the selected duration.' },
@@ -810,7 +846,8 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 220], maxChars: 3000 },
+    // kling/v3-omni-*: each shot of `multi_prompt` 512 characters (provider-prompt-limits.ts).
+    budget: { targetWords: [60, 220], maxChars: 3000, maxShotChars: 512 },
     audioBehavior: 'optional',
     strategyRules: [
       'Treat Kling O3 as the omni shot-list engine: prefix shots as "Shot 1 (2s):" with "Cut to" transitions, and give each shot one beat and one camera instruction.',
@@ -960,10 +997,13 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     compilerProfile: 'seedance',
     budget: { targetWords: [60, 250] },
     audioBehavior: 'optional',
+    inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
-      'Treat Seedance 2 like a reference-driven video model: open with a one-to-three sentence global style block, then "Shot N:" beats — engineering-style instructions, not copywriting.',
-      'Never use timestamps on this generation — they can break the output; "Shot N:" and "Cut to" are the shot grammar.',
-      'Bind every attached asset by upload order with a purpose sentence ("@Image1 anchors the creator’s identity") plus carve-outs ("do not use the background from Image 1").',
+      'Treat Seedance 2 like a reference-driven video model: plain instructions in the order things happen — who, what they do, where, the light, the camera — not ad copy.',
+      'Do not rely on time stamps on this generation: exact timing is unreliable, so the order of the sentences carries the order of events.',
+      'One camera movement per shot — asking for a push, a pan and a track together makes the picture unstable — and slow, small, continuous movements over sprints and big jumps.',
+      'Name every attached file by its kind and its place in the upload order — Image 1, Image 2, Video 1, Audio 1 — with the one job it has ("Image 1 is the creator", "Video 1 gives the camera movement only") plus carve-outs ("do not use the background from Image 1"); keep any @handle the creator wrote exactly as written.',
       'Sound is a switch on this model, on by default. When the run has it on, script the soundscape — dialogue in quotes with a speaker and tone, named effects and music mood — or write "no BGM" explicitly; when the run has it off, write nothing about sound.',
       'Keep one fixed label per character and append an anti-duplicate constraint after casts ("Do not generate duplicate characters").',
       'Use edit verbs ("strictly edit", "change A to B") only for edit intents and "reference" only for style or motion transfer — the verb steers task routing.',
@@ -975,7 +1015,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 works best when the plan stays tied to the connected reference assets and the final action beat remains easy to follow.',
-      'Close with positive constraints: no subtitles, no watermark, no duplicate characters, stable motion.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-reference-director',
@@ -999,11 +1039,18 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     compilerProfile: 'seedance',
     budget: { targetWords: [40, 150] },
     audioBehavior: 'optional',
+    inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
-      'Treat Seedance 2 Fast like a speed-oriented reference-driven model: the full Seedance 2 grammar with a tighter scope — at most three shots, one or two characters, one camera move.',
-      'Never use timestamps; "Shot N:" and "Cut to" only.',
-      'Skip heavy VFX, particles, and crowd scenes — the speed tier degrades on complex choreography first.',
-      'Do not promise fine texture ("pore-level detail") at this tier’s resolution; anchor style instead.',
+      // ByteDance documents one prompt grammar for the three Seedance 2.0 tiers (Fast and Mini
+      // differ in resolution, speed and price), so the rules are Seedance 2's, written tighter.
+      'Treat Seedance 2 Fast and Mini as Seedance 2 at a draft tier: the same grammar, written tighter — plain instructions in the order things happen, not ad copy.',
+      'Fit the action to the clip (a house rule from published tests, where a four-beat brief was squeezed at 5 seconds): up to about 6 seconds is one continuous moment of at most two beats; 10 seconds or more can hold three.',
+      'One camera movement for the clip — asking for a push, a pan and a track together makes the picture unstable on every Seedance 2 tier.',
+      'Prefer slow, small, continuous movements: name the body part and how far or how fast it moves, and show a feeling as something the person visibly does.',
+      'Do not rely on time stamps: exact timing is unreliable on this generation, so the order of the sentences carries the order of events.',
+      'Keep named people to three or fewer; past four the model loses count of who is who.',
+      'Name an attached file by its kind and its place in the upload order — Image 1, Image 2, Video 1, Audio 1 — with the one job it has ("Image 1 is the woman"), and keep any @handle the creator wrote exactly as written.',
       'Sound is a switch, on by default: with it on, script the sound briefly or write "no BGM"; with it off, write nothing about sound.',
       'Keep the prompt text portable so the user can re-render on Seedance 2 verbatim.',
     ],
@@ -1012,6 +1059,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 Fast prefers compact instructions with just enough detail to preserve the reference assets and the intended motion.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot. The app closes the prompt itself with what the creator ruled out and, for a talking clip, with the guide’s ban on subtitles, so write no ban outside exclusions.',
     ],
     agent: {
       id: 'seedance-2-fast-reference-director',
@@ -1135,20 +1183,24 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     label: 'MiniMax H3',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'timeline',
-    budget: { targetWords: [60, 300] },
+    compilerProfile: 'h3-fields',
+    // Kie and MiniMax take 7,000 characters (provider-prompt-limits.ts). The word target is ours.
+    budget: { targetWords: [80, 400], maxChars: 6500 },
+    // MiniMax's own API has a switch for audio; Kie's H3 pages say it cannot be turned off.
     audioBehavior: 'always',
     strategyRules: [
-      'Treat MiniMax H3 as a timestamped-beat model: plan the clip as beats matched to the duration, each beat as its own shot, never more story than the seconds can hold. The app stamps the beats, so write no time stamps yourself.',
-      'One dominant camera move per clip; when the user wants stillness append "static locked camera, no camera movement, no shot change".',
-      'H3 renders native stereo audio whether or not you direct it — always include an Audio: line with ambience, timed effects, or dialogue.',
-      'Dialogue names the speaker and quotes the line, in the beat where it is said; one speaker at a time, with "accurate lip sync for [speaker] only" in two-person scenes.',
+      'Write MiniMax H3 the three fields its own prompt guide defines; the app writes their labels, the shot marks and the cut times. sceneGoal opens the first shot: the overall style and the first composition in one sentence ("Live-action, a medium-wide shot of a street bakery before sunrise.").',
+      'Plan the clip as shots, one per beat, and cut only where something new must be shown; otherwise move the camera. For every shot after the first, startState is the framing the camera cuts to, as a short phrase ("a close-up of the steaming loaf").',
+      'Write the camera as an action inside the shot: the move, then its size and speed where they are not ordinary ("The camera pushes in with small amplitude at slow speed.", "The camera holds a static shot.").',
+      'Anyone who speaks gets an id in order of speaking, (S1), (S2). A line goes in the dialogue of the shot it is said in, as the speaker with a few words on the voice the first time and their id, "says", and the line in quotes — The baker, a calm woman with a slightly raspy voice (S1), says: "line" — word for word and never translated, one speaker at a time, about thirty spoken words a clip at most. dialogueLanguage is the language the line is in, as one English word ("English", "Spanish").',
+      'audioCue is the soundscape: one to four sentences of ambience and physical sounds, with no speech and no music. music is a score from outside the scene: instruments, tempo and dynamics in one to three sentences, no mood words, or empty for none. The clip always has sound.',
+      'ambience is the light and the look, written in the first shot. pacing and continuityAnchors are not written for this model: leave them empty and put what matters in the shots.',
       'In reference mode write one "controls" sentence per asset in array order — "Image 1 controls Character A’s identity. Video 1 controls body movement and timing only." — and forbid cross-transfer explicitly.',
-      'For commercial runs add a preserve clause (faces, wardrobe, product geometry, logo) and close with explicit exclusions ("No extra text, no additional products") — this model honors closing exclusion sentences.',
-      'One visual style per generation; never mix photoreal and anime.',
+      'One visual style per generation; never mix photoreal and anime. Say what a viewer sees and hears in place of "cinematic" or "dynamic".',
+      'Write every field in English, whatever language the creator wrote in; only a spoken line and words shown on the picture stay in their own language.',
     ],
     workflowRules: [
-      'If primaryModel is minimax-h3, write timestamped beats with one dominant camera move, an Audio: line, and per-reference control sentences.',
+      'If primaryModel is minimax-h3, write a style-and-composition opener, one shot per beat with its camera as an action, the soundscape, and per-reference control sentences.',
     ],
     plannerNotes: [
       'Change one variable per iteration (pose or outfit or camera), not several.',
@@ -1238,31 +1290,37 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     label: 'Wan 3.0',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'single-clip',
-    budget: { targetWords: [60, 220] },
+    compilerProfile: 'shot-script',
+    // Kie takes 20,000 characters (provider-prompt-limits.ts). The word targets are ours.
+    budget: {
+      targetWords: [60, 220],
+      maxChars: 19000,
+      wordsBySeconds: [[5, 40, 90], [15, 90, 220], [30, 200, 450]],
+    },
     audioBehavior: 'optional',
+    inlineExclusions: true,
     strategyRules: [
-      'Treat Wan 3.0 by the Wan rewriter’s rules: entity, scene, motion, camera, then at most four aesthetic settings (time of day, light source, shot size, camera angle, composition).',
-      'Describe motion as an unfolding process with speed and direction; if the user gave no motion, add a subtle one plus background motion (drifting clouds, wind in leaves).',
-      'One camera instruction per clip; if the user specified a camera move, do not also add a camera-angle keyword.',
-      'Never add new subjects and never write literary mood prose ("a scene full of energy"); there is no negative-prompt field, so fold avoidances into positive phrasing.',
-      'Audio is a switch: when it is on, script the voice line with emotion, tone, and speed, plus effects and music style; when it is off, write nothing about sound.',
+      'Write Wan 3.0 in the order its own guide gives: sceneGoal is the overall description in one sentence, environment and ambience the scene and its style, then one shot per beat, each with its subject, its motion and its framing.',
+      'A clip over about 6 seconds is a run of shots of two to five seconds each, end to end; the app numbers them and gives them their seconds. A short clip, or one the creator wants as a single take, is one shot, and the app says so to the model.',
+      'Describe motion as it unfolds, with speed and direction, and one camera move per shot; for a still camera write "Fixed shot, camera static".',
+      'A line someone says goes in the dialogue of the shot it is said in, as the speaker, "says", the delivery in parentheses and the line in quotes — Maya says (laughing): "line" — one line per speaker, each speaker under one label and never a pronoun.',
+      'Sound is a switch. With it on, sound effects and any music style go in audioCue. With it off, write nothing about sound.',
+      'Something the creator said must not appear goes in exclusions as a short phrase ("no background music", "no subtitles"); never repeat there what the prompt already says should be there.',
       'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each; frames and references never mix.',
-      'Scale the beats to the duration (two to thirty seconds): one beat per five seconds, and a single unbroken scene unless the user asks for cuts.',
-      'Rewrite impossible asks (legible in-video text, named real people, word-accurate lip-sync) into achievable equivalents.',
+      'Describe a real person by look and role, never by name; keep lettering to a few short words, which render only approximately.',
     ],
     workflowRules: [
-      'If primaryModel is wan-3.0, write entity, scene, motion, camera, and up to four aesthetic settings, then script the audio only when sound is on.',
+      'If primaryModel is wan-3.0, write an overall description, then one shot per beat with its motion and camera, and script the audio only when sound is on.',
     ],
     plannerNotes: [
-      'For image-to-video output dynamics only, under 100 words, deleting every clause that restates the input frame.',
+      'With a start frame, write only the motion and the camera: the frame carries the subject, the scene and the style.',
       'A frame pair is a start and an end: describe the path between them, not either picture.',
     ],
     agent: {
       id: 'wan-30-film-director',
       label: 'Wan 3.0 film director',
       strategyRules: [
-        'No server-side extender runs on this body — deliver final-form precision, never padding.',
+        'Deliver final-form precision, never padding.',
         'Positional references (Image1, Video1, Audio1) are the only handle the model reads.',
       ],
       defaultSafeguards: [
@@ -1384,24 +1442,32 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     label: 'HappyWan',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'single-clip',
-    budget: { targetWords: [60, 240] },
+    compilerProfile: 'shot-script',
+    // Kie takes 20,000 characters (provider-prompt-limits.ts). The word targets are ours: the
+    // vendor's guide gives none, only examples that grow with the clip.
+    budget: {
+      targetWords: [60, 240],
+      maxChars: 19000,
+      wordsBySeconds: [[5, 40, 90], [15, 90, 220], [45, 200, 500]],
+    },
     audioBehavior: 'optional',
+    inlineExclusions: true,
     strategyRules: [
-      'Treat HappyWan by the Wan rules: entity, scene, motion, camera, then at most four aesthetic settings (time of day, light source, shot size, camera angle, composition).',
-      'Describe motion as an unfolding process with speed and direction; if the user gave no motion, add a subtle one plus background motion.',
-      'One camera instruction per beat; if the user specified a camera move, do not also add a camera-angle keyword.',
-      'Never add new subjects and never write literary mood prose; there is no negative-prompt field, so fold avoidances into positive phrasing.',
-      'Audio is a switch: when it is on, script the voice line with emotion, tone, and speed, plus effects and music style; when it is off, write nothing about sound.',
-      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each; frames and references never mix.',
-      'Scale the beats to the duration (two to forty-five seconds): one beat per five seconds, and a single unbroken scene unless the user asks for cuts.',
-      'Rewrite impossible asks (legible in-video text, named real people, word-accurate lip-sync) into achievable equivalents.',
+      'Write HappyWan a director’s brief, in the order its own guide lays one out. sceneGoal is the overview: one sentence naming the kind of video, its central event and its tone. environment and ambience set the place, the people and the look for the whole clip. Each shot then gives its shot size and angle, who does what, and its camera move.',
+      'A clip over about 6 seconds is a run of shots, one per beat, each with room for its action and any line said in it; the app numbers the shots and gives them their seconds. A short clip, or one the creator wants as a single take, is one shot.',
+      'Name a camera move by where the frame starts, how it moves (direction and speed) and where it ends, and say what a viewer sees in place of "cinematic" or "epic".',
+      'A line someone says goes in the dialogue of the shot it is said in, as the speaker, how they say it in parentheses, and the line in quotes — Baker (softly): "line" — at about five English words a second at most; the app sets it after the shot’s action in the marks the model reads.',
+      'Sound is a switch. With it on: each sound effect goes in audioCue in braces ({metal shutter rattling}, {a single bell chime}), and music is named by mood, genre, instruments and tempo. With it off, write nothing about sound.',
+      'Words on the picture are possible: quote them exactly in straight quotes and say where they sit.',
+      'Something the creator said must not appear goes in exclusions as a short phrase ("no subtitles", "no background music"); everything else is said as what should be there.',
+      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each, saying what to take from each and what to ignore; frames and references never mix.',
+      'Keep names, outfits and props word for word the same from shot to shot, and say what triggers any change. Describe a real person by look and role, never by name.',
     ],
     workflowRules: [
-      'If primaryModel is happywan, write entity, scene, motion, camera, and up to four aesthetic settings, then script the audio only when sound is on.',
+      'If primaryModel is happywan, write an overview sentence, the overall setup, then one shot per beat with its camera, and script the audio only when sound is on.',
     ],
     plannerNotes: [
-      'For image-to-video output dynamics only, under 100 words, deleting every clause that restates the input frame.',
+      'With a start frame, write only what moves and the camera: the frame carries the look.',
       'A frame pair is a start and an end: describe the path between them, not either picture.',
     ],
     agent: {

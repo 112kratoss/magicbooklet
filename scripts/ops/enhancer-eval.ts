@@ -9,6 +9,11 @@
  *   npm run eval:enhancer            # live run
  *   npm run eval:enhancer -- --dry   # print system prompts only, no provider calls
  *   npm run eval:enhancer -- --only seedance   # only the cases whose name or model contains the text
+ *   npm run eval:enhancer -- --with-second-writer   # let a failed ask be answered by the second writer
+ *
+ * A case is judged as its playbook's result, so the plan has to come from the writer the
+ * playbooks were written against: the enhancer's second writer is switched off here unless it
+ * is asked for, and a case Gemini does not answer is skipped, not answered by another model.
  *
  * It reaches Kie and nothing else. The enhancer's provider wrapper records each slow or failed
  * call in `provider_dependency_events` wherever a Supabase service config is in the environment,
@@ -330,6 +335,127 @@ const CASES: EvalCase[] = [
       },
     ],
   },
+  // Seedance 2 Mini (the default video model) and Kling 3.0 Video by their vendors' guides and
+  // Kie's limits (2026-12-14): no label of the planner's own, the creator's exclusions kept, a
+  // start frame not described back, a shot inside the 500 characters Kie takes for one.
+  {
+    name: 'seedance mini: one clip, no shot label, closed on the guide\'s exclusions',
+    medium: 'video',
+    selectedModel: 'seedance-2-mini',
+    prompt: 'a barista hands a coffee across the counter and says "here you go"',
+    context: { duration: 5, sound: true },
+    checks: [
+      { label: 'no "Shot N" label in a single clip', severity: 'fail', test: (prompt) => !/\bShot \d/.test(prompt) },
+      { label: 'closes on no subtitles, no watermark', severity: 'fail', test: (prompt) => /No subtitles, no watermark\.$/.test(prompt) },
+      { label: 'spoken line preserved, once', severity: 'fail', test: (prompt) => (prompt.match(/here you go/gi) ?? []).length === 1 },
+    ],
+  },
+  {
+    name: 'seedance mini: a start frame is not described back',
+    medium: 'video',
+    selectedModel: 'seedance-2-mini',
+    prompt: 'make it move, she turns to the camera and waves',
+    context: { duration: 5, sound: false, hasStartImage: true },
+    checks: [
+      { label: 'the action is written', severity: 'fail', test: (prompt) => /wave/i.test(prompt) },
+      { label: 'nothing is "as pictured"', severity: 'warn', test: (prompt) => !/as pictured|(?:starting|initial|start) frame|in the frame/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: the creator\'s exclusions stay',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a runner ties her shoes on a track at sunrise, no text on screen, no logos',
+    context: { duration: 5, sound: false },
+    checks: [
+      { label: 'no text on screen is said', severity: 'fail', test: (prompt) => /\bno (?:on-screen )?text\b/i.test(prompt) },
+      { label: 'no logos is said', severity: 'fail', test: (prompt) => /\bno logos?\b/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: a shot of a multi-shot run fits the 500 characters Kie takes',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a waiter in a black vest carries the pasta bowl out of the kitchen and says "table four"',
+    context: { duration: 5, sound: true, isMultiShot: true, shotCount: 3, shotIndex: 1 },
+    checks: [
+      { label: '500 characters at most', severity: 'fail', test: (prompt) => prompt.length <= 500 },
+      { label: 'spoken line preserved', severity: 'fail', test: (prompt) => /table four/i.test(prompt) },
+      { label: 'does not cut to a shot it is not sent with', severity: 'fail', test: (prompt) => !/cut to shot/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: sound on writes the sound of the scene',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a barista in a cafe steams milk and says "almost ready"',
+    context: { duration: 5, sound: true },
+    checks: [
+      { label: 'spoken line preserved, once', severity: 'fail', test: (prompt) => (prompt.match(/almost ready/gi) ?? []).length === 1 },
+      { label: 'the scene\'s sound is written', severity: 'warn', test: (prompt) => /hiss|steam(?:ing)? sound|hum|murmur|chatter|clink|sound/i.test(prompt) },
+    ],
+  },
+  // HappyWan, Wan 3.0 and MiniMax H3 in the grammar of their own guides (2026-12-14).
+  {
+    name: 'happywan: a 10 s clip is numbered shots, speech in corner brackets',
+    medium: 'video',
+    selectedModel: 'happywan',
+    prompt: 'a baker opens her shop at dawn and says "morning, everyone", warm, no subtitles',
+    context: { duration: 10, sound: true },
+    checks: [
+      { label: 'numbered shots with their seconds', severity: 'fail', test: (prompt) => /^Shot 1 \(0-\d+s\):/m.test(prompt) && /^Shot 2 \(\d+-\d+s\):/m.test(prompt) },
+      { label: 'the line once, in corner brackets', severity: 'fail', test: (prompt) => (prompt.match(/morning, everyone/gi) ?? []).length === 1 && /「morning, everyone\.?」/i.test(prompt) },
+      { label: 'the creator\'s exclusion closes the prompt', severity: 'fail', test: (prompt) => /No subtitles[^\n]*\.$/.test(prompt) },
+      { label: 'effects in braces', severity: 'warn', test: (prompt) => /\{[^}]+\}/.test(prompt) },
+    ],
+  },
+  {
+    name: 'happywan: a 5 s clip is one paragraph',
+    medium: 'video',
+    selectedModel: 'happywan',
+    prompt: 'a knight on a cliff at sunset, epic',
+    context: { duration: 5, sound: false },
+    checks: [
+      { label: 'no shot label and one paragraph', severity: 'fail', test: (prompt) => !/Shot \d/.test(prompt) && !prompt.includes('\n') },
+      { label: 'nothing about sound in a silent run', severity: 'fail', test: (prompt) => !/\{[^}]+\}|\bmusic\b|\baudio\b/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'wan 3.0: two speakers, each line in its shot',
+    medium: 'video',
+    selectedModel: 'wan-3.0',
+    prompt: 'a chat in a cafe: she laughs and says "I almost missed the train", he grins and replies "you always do"',
+    context: { duration: 8, sound: true },
+    checks: [
+      { label: 'shots labelled Shot N [a-bs]', severity: 'fail', test: (prompt) => /^Shot 1 \[0-\d+s\]/m.test(prompt) },
+      { label: 'each line once', severity: 'fail', test: (prompt) => (prompt.match(/almost missed the train/gi) ?? []).length === 1 && (prompt.match(/you always do/gi) ?? []).length === 1 },
+      { label: 'lip sync asked for', severity: 'warn', test: (prompt) => /Lip sync\./.test(prompt) },
+    ],
+  },
+  {
+    name: 'wan 3.0: one take with sound, the creator wants no speech',
+    medium: 'video',
+    selectedModel: 'wan-3.0',
+    prompt: 'a lone knight stands on a windswept cliff at sunset, one continuous shot, no dialogue',
+    context: { duration: 5, sound: true },
+    checks: [
+      { label: 'opens on Generate single shot', severity: 'fail', test: (prompt) => prompt.startsWith('Generate single shot.') },
+      { label: 'rules dialogue out, once', severity: 'fail', test: (prompt) => (prompt.match(/no dialogue/gi) ?? []).length === 1 },
+    ],
+  },
+  {
+    name: 'minimax h3: the three fields, the line in its dialogue mark',
+    medium: 'video',
+    selectedModel: 'minimax-h3',
+    prompt: 'a baker opens her shop at sunrise and says "first batch of the day"',
+    context: { duration: 6 },
+    checks: [
+      { label: 'the three fields in order', severity: 'fail', test: (prompt) => /^integrated_multimodal_description: \[Shot 1\] [\s\S]+\n\noverall_soundscape: [\s\S]+\n\nnon_diegetic_music: /.test(prompt) },
+      { label: 'the line once, in the dialogue mark with its language', severity: 'fail', test: (prompt) => (prompt.match(/first batch of the day/gi) ?? []).length === 1 && /<d>\[English\] first batch of the day\.?<\/d>/i.test(prompt) },
+      { label: 'a speaker id', severity: 'warn', test: (prompt) => /\(S1\)/.test(prompt) },
+      { label: 'no time ranges and no Audio: line', severity: 'fail', test: (prompt) => !/\d+-\d+s:|^Audio:/m.test(prompt) },
+    ],
+  },
 ];
 
 /** Drops the Supabase config from this process, so no call of the eval can write a row anywhere. */
@@ -341,6 +467,9 @@ function runWithoutADatabase() {
 
 async function main() {
   runWithoutADatabase();
+  if (!process.argv.includes('--with-second-writer')) {
+    process.env.PROMPT_ENHANCER_FALLBACK_DISABLED = '1';
+  }
   const dryRun = process.argv.includes('--dry');
   const onlyIndex = process.argv.indexOf('--only');
   const only = onlyIndex >= 0 ? (process.argv[onlyIndex + 1] ?? '').toLowerCase() : '';
@@ -398,7 +527,8 @@ async function main() {
     const safeguarded = applyPromptEnhancementSafeguardsWithMetadata(
       evalCase.prompt,
       artifacts.compiledPrompt,
-      evalCase.context
+      evalCase.context,
+      evalCase.selectedModel
     );
     const finalPrompt = safeguarded.enhancedPrompt;
 

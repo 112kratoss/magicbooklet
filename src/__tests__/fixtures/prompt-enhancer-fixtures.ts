@@ -108,7 +108,7 @@ export const PROMPT_ENHANCER_FIXTURES: PromptEnhancerFixture[] = [
       'Prompt scenario: video.text_to_video_single',
       'Planner mode: structured-video',
       'Reference images attached: 2',
-      'Treat Seedance 2 Fast like a speed-oriented reference-driven model',
+      'Treat Seedance 2 Fast and Mini as Seedance 2 at a draft tier',
     ],
   },
   {

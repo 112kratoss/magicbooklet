@@ -377,11 +377,15 @@ describe('time stamps a planner wrote inside a timeline beat', () => {
     expect(beat('', 'A hand lifts the bottle')).toContain('0-10s: A hand lifts the bottle. Close-up.');
   });
 
-  it.each(['seedance-2-5', 'minimax-h3'])('the %s planner is told once who writes the stamps', (model) => {
+  it.each([
+    ['seedance-2-5', 'The app stamps the beats'],
+    // MiniMax H3 reads cut times, not ranges: the app writes those too.
+    ['minimax-h3', 'the shot marks and the cut times'],
+  ])('the %s planner is told once who writes the stamps', (model, told) => {
     const system = buildEnhancerSystemPrompt('video', model, { duration: 10, sound: true }, 'a perfume reveal');
 
     expect(system).not.toMatch(/Timestamps are required|carries a timestamp|as "0-5s: …" beats/);
-    expect(system).toContain('The app stamps the beats');
+    expect(system).toContain(told);
   });
 });
 

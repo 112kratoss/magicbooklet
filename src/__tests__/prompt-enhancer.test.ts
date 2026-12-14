@@ -53,6 +53,9 @@ describe('how long the enhancer waits for Kie', () => {
     // The clock the deadline is read from and the hedge timer move only when a test moves them.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.stubEnv('KIE_AI_API_KEY', 'test-key');
+    // These hold the first writer's own second ask. The second writer, which is asked after a
+    // failure where it is on, has its own file (prompt-enhancer-fallback-writer.test.ts).
+    vi.stubEnv('PROMPT_ENHANCER_FALLBACK_DISABLED', '1');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // Each send's deadline is a signal the test ends by hand.
