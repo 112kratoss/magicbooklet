@@ -717,9 +717,14 @@ Sources, both read on 2026-12-14: `https://docs.kie.ai/veo3-api/generate-veo-3-v
 - **What the app does.** Since release `veo-lite-only-20261214` Veo 3.1 offers Lite alone: `modeOptions`,
   the pricing table, the provider model map and `VEO_REFERENCE_MODES` in `src/lib/models.ts` and
   `src/lib/generation-model-runtime.ts` name `veo3_lite` only. A start that names `veo3_fast` or `veo3`
-  (a saved draft, a workflow, or a client on a catalog release from before the retirement) is refused
+  (an installed app, an agent, or a client on a catalog release from before the retirement) is refused
   before any hold with "Veo 3.1 Fast and Quality are no longer available. Choose Lite."
-  (`VEO_RETIRED_MODES`, `isRetiredVeoMode`). Rows from the old tiers are still read by the status
+  (`VEO_RETIRED_MODES`, `isRetiredVeoMode`). A workflow's or a template's step is not refused: its node
+  is read through `normalizeNodeData`, which moves a stored tier the model no longer offers to Lite
+  before the step is quoted, so it shows, is priced and runs as Lite. A creator's saved draft and a
+  remix of a Fast or Quality original open on Lite too, with the "Model settings changed" notice. A
+  post made on Fast or Quality no longer names its tier under Made with, which lists a setting only
+  while its control has two options or more. Rows from the old tiers are still read by the status
   checks, which key on the stored model.
 - **Not checked.** Whether Kie now refuses a Fast or Quality request, or what it answers: asking would
   start a paid task if Kie still accepted one.

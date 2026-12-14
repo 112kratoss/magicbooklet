@@ -14,7 +14,8 @@
  * before this change is ever read under the new shape.
  *
  * Field mapping, legacy flat body → jobs body (`input.*`, snake-cased):
- *   model (the tier: veo3 | veo3_fast | veo3_lite) → model "veo-3-1" + input.model
+ *   model (the tier: veo3_lite; veo3 and veo3_fast too until Kie retired them on 2026-12-09)
+ *     → model "veo-3-1" + input.model
  *   prompt → input.prompt
  *   generationType → input.generation_type (same three values)
  *   imageUrls → input.image_urls
@@ -80,7 +81,7 @@ export function veoJobsTier(providerModelId: string): VeoJobsTier {
  */
 export function buildVeoJobsTaskBody(params: {
   prompt: string;
-  /** The providerModelMap value for the run's mode: veo3, veo3_fast or veo3_lite. */
+  /** The providerModelMap value for the run's mode: veo3_lite, the one tier since 2026-12-09. */
   providerModelId: string;
   aspectRatio: string;
   resolution: string;

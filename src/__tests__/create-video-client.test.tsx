@@ -2765,6 +2765,17 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(screen.queryByText(/Unknown element mention/)).not.toBeInTheDocument();
       });
 
+      it('says so when the remix opens on another tier than the original\'s, and only then', async () => {
+        const retired = renderRemix(referenceRun('veo-3.1', { settings: { mode: 'veo3_fast' } }));
+        await waitFor(() => expect(cardHandles(retired.container, IMAGE_RENAME)).toEqual(['@lead', '@prop']));
+        expect(screen.getByText(/Model settings changed\. Unsupported choices were reset/)).toBeInTheDocument();
+        retired.unmount();
+
+        const offered = renderRemix(referenceRun('veo-3.1', { settings: { mode: 'veo3_lite' } }));
+        await waitFor(() => expect(cardHandles(offered.container, IMAGE_RENAME)).toEqual(['@lead', '@prop']));
+        expect(screen.queryByText(/Model settings changed/)).not.toBeInTheDocument();
+      });
+
       it('brings the one image reference of a Grok Imagine run back', async () => {
         const prompt = '@lead walks along the harbour at dusk';
         const view = renderRemix(referenceRun('grok-imagine-video', {

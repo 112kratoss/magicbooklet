@@ -1172,11 +1172,19 @@ describe('a page run with a named reference picture', () => {
     modelId: string,
     settings: Record<string, unknown>,
     frames: Array<Record<string, unknown>> = [],
+    {
+      loadCatalog,
+      adminSupabase = createAdminClient(),
+    }: {
+      /** The catalog the start reads, where it is not this build's own. */
+      loadCatalog?: typeof import('@/lib/generation-model-catalog-store').loadPublishedGenerationModelCatalog;
+      adminSupabase?: ReturnType<typeof createAdminClient>;
+    } = {},
   ) {
     const { startUnifiedGenerationForRoute: startRoute } = await import('@/lib/unified-generation-start-service');
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const { loadPublishedGenerationModelCatalog } = await import('@/lib/generation-model-catalog-store');
-    const { catalog } = await loadPublishedGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
+    const { catalog } = await (loadCatalog ?? loadPublishedGenerationModelCatalog)({ platform: 'web', schemaVersion: 2 });
 
     const requests: Array<Record<string, unknown>> = [];
     vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -1222,9 +1230,10 @@ describe('a page run with a named reference picture', () => {
         userId: 'user-1',
         callerIsGuest: false,
         supabase: {} as never,
-        adminSupabase: createAdminClient() as never,
+        adminSupabase: adminSupabase as never,
       },
       {
+        ...(loadCatalog ? { loadCatalog } : {}),
         resolveSource: vi.fn(async () => null) as never,
         enforceRateLimit: vi.fn(async () => undefined) as never,
         // The real video start. Keeping a run's inputs has its own suite.
@@ -1315,6 +1324,39 @@ describe('a page run with a named reference picture', () => {
       input: { image_urls: [REFERENCE], first_frame_url: FIRST_FRAME },
     });
     expect((request as { input: Record<string, unknown> }).input).not.toHaveProperty('aspect_ratio');
+  });
+
+  it.each([
+    // Fast took a reference picture, so the old entry's quote passes: the start's refusal stops it.
+    ['Fast', 'veo3_fast', { message: 'Veo 3.1 Fast and Quality are no longer available. Choose Lite.', status: 400 }],
+    // Quality took none, so the old entry's own rule refuses this run at the quote, before the start.
+    ['Quality', 'veo3', { status: 422 }],
+  ])('refuses a Veo 3.1 %s run that a catalog from before its retirement still prices, with nothing held or sent', async (_tier, mode, refusal) => {
+    // The window between this build going live and release veo-lite-only-20261214 being published:
+    // the database still serves the entry that offers and prices Fast and Quality, so the quote
+    // passes and the start's own refusal is what stands between the run and a hold.
+    const { loadPublishedGenerationModelCatalog } = await import('@/lib/generation-model-catalog-store');
+    const { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } = await import('@/__tests__/fixtures/veo-lite-only-2026-12-14');
+    const catalogBeforeRelease: typeof loadPublishedGenerationModelCatalog = async (options) => {
+      const snapshot = await loadPublishedGenerationModelCatalog(options);
+      return {
+        ...snapshot,
+        catalog: { ...snapshot.catalog, models: snapshot.catalog.models.map((model) => descriptorBeforeVeoLiteOnly(model)) },
+        operations: new Map([...snapshot.operations].map(([id, operation]) => [id, operationBeforeVeoLiteOnly(operation)])),
+      };
+    };
+    // The old entry does price the tier: without that, the refusal below could be the quote's.
+    const before = await catalogBeforeRelease({ platform: 'web', schemaVersion: 2 });
+    expect(JSON.stringify(before.operations.get('veo-3.1')?.pricingConfig)).toContain(mode);
+
+    const adminSupabase = createAdminClient();
+    await expect(startFromPage('veo-3.1', { mode, duration: 8, resolution: '720p' }, [], {
+      loadCatalog: catalogBeforeRelease,
+      adminSupabase,
+    })).rejects.toMatchObject(refusal);
+
+    expect(adminSupabase.rpc.mock.calls.map(([name]) => name)).not.toContain('start_generation');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('refuses a page run on Seedance 1.5 Pro, which Kie retired, at its quote, so nothing reaches Kie', async () => {

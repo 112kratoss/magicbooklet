@@ -2215,8 +2215,9 @@ function VideoCreator({
         const revision = modelCatalog.catalog?.revision;
         if (!settingsOpen) return NO_SETTINGS_VARIANTS;
         // Each option is the run with that one setting changed, unless the setting changes which slots
-        // the run fills: pictures Veo 3.1 holds on Lite or Fast wait on Quality, which takes none, so
-        // its Quality option is priced as the run the page would make there. Only then: the planned
+        // the run fills: pictures Veo 3.1 held on Lite or Fast waited on Quality, which took none
+        // (until Kie retired both tiers on 2026-12-09), so such an option is priced as the run the
+        // page would make there. Only then: the planned
         // run cuts pictures to the model's cap, which the page's own run leaves to Generate to refuse.
         const slotsFilled = (inputs: ReadonlyArray<{ slot: string }>) => [...new Set(inputs.map((input) => input.slot))].sort().join(' ');
         const filled = slotsFilled(runInputs);
@@ -2623,11 +2624,18 @@ function VideoCreator({
                     : 'kling-3.0-video';
             const originalIsMultiShot = Boolean(settings?.isMultiShot);
             // A tier the model no longer offers (Veo 3.1's Fast and Quality, which Kie retired on
-            // 2026-12-09) opens on the first it does, as a saved draft's does: kept as stored, it
-            // left the original's reference pictures waiting on a variant nobody can pick.
+            // 2026-12-09) opens on the model's default, as a saved draft's does, and says so below:
+            // kept as stored, it left the original's reference pictures waiting on a variant
+            // nobody can pick.
             const offeredModes: readonly string[] = VIDEO_MODELS[originalModelId].modeOptions.map((option) => option.value);
-            const originalMode = offeredModes.length > 0 && !offeredModes.includes(settings?.mode ?? '')
-                ? offeredModes[0]
+            const originalModeRetired = offeredModes.length > 0 && !offeredModes.includes(settings?.mode ?? '');
+            const defaultMode = catalogChoiceDefault(
+                (VIDEO_MODELS[originalModelId] as { catalogDescriptor?: GenerationModelDescriptor }).catalogDescriptor,
+                'mode',
+                offeredModes[0] ?? '',
+            );
+            const originalMode = originalModeRetired
+                ? (offeredModes.includes(defaultMode) ? defaultMode : offeredModes[0])
                 : settings?.mode || '';
             const originalShots = originalIsMultiShot && settings?.multiPrompts?.length ? settings.multiPrompts : null;
 
@@ -2649,6 +2657,12 @@ function VideoCreator({
             setSelectedModel(formModelId);
             setIsMultiShot(formSettings.isMultiShot);
             setMode(formSettings.mode);
+            // The original's tier is gone and the form opened on another: say so, in the words a
+            // model's reconciled settings are told in, as the page did before the remix chose the
+            // tier itself.
+            if (originalModeRetired && formModelId === originalModelId && !edits.byHand('mode')) {
+                setCatalogNotice('Model settings changed. Unsupported choices were reset; your prompt and references are preserved.');
+            }
             setAspectRatio(formSettings.aspectRatio);
             setResolution(formSettings.resolution);
             setSingleDuration(formSettings.duration);

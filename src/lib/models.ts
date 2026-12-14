@@ -1582,10 +1582,14 @@ export const VEO_REFERENCE_MODES = ['veo3_lite'] as const satisfies readonly (
 )[];
 
 /**
- * The Veo 3.1 tiers Kie retired on 2026-12-09 (docs/model-api-references/veo-3-1.md). A saved
- * draft, a workflow or a catalog release published before the retirement can still name one, so
- * the start refuses it before any hold, in these words, rather than send a run Kie will not make
- * or quietly render a cheaper tier than the one asked for.
+ * The Veo 3.1 tiers Kie retired on 2026-12-09 (docs/model-api-references/veo-3-1.md). A request
+ * can still name one (an installed app, an agent, a client on a catalog release published before
+ * the retirement), so the start refuses it before any hold, in these words, rather than send a
+ * run Kie will not make or quietly render a cheaper tier than the one asked for.
+ *
+ * A workflow's or a template's step never reaches that refusal: its node is read through
+ * `normalizeNodeData` (workflow-canvas.ts), which moves a stored tier the model no longer offers
+ * to the model's default before the step is quoted, so it shows, is priced and runs as Lite.
  */
 export const VEO_RETIRED_MODES = ['veo3_fast', 'veo3'] as const;
 

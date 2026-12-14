@@ -49,8 +49,9 @@ export function settingsVariants(
   fit?: (settings: Record<string, unknown>) => Record<string, unknown>,
   /**
    * The run the page would make with an option that changes what the run sends, or null where it
-   * is the run with that one setting swapped in. Veo 3.1 takes pictures on Lite and Fast only, so
-   * a run holding pictures leaves them out on Quality: priced with them, Quality was refused.
+   * is the run with that one setting swapped in. Veo 3.1 took pictures on Lite and Fast only
+   * (while it had three tiers, until 2026-12-09), so a run holding pictures left them out on
+   * Quality: priced with them, Quality was refused.
    */
   rerun?: (key: string, value: CatalogPrimitive) => GenerationModelQuoteInput | null,
 ): SettingsVariants {
