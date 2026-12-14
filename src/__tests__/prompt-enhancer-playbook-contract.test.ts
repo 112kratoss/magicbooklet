@@ -147,7 +147,8 @@ describe('prompt enhancer playbook contract', () => {
     expect(seedance25).toContain('reads a timestamped timeline');
 
     const seedance2 = buildEnhancerSystemPrompt('video', 'seedance-2', { duration: 10 }, 'story ad');
-    expect(seedance2).toContain('Never use timestamps');
+    // Not "never": ByteDance's guide calls exact timing unreliable on this generation, no more.
+    expect(seedance2).toContain('Do not rely on time stamps');
 
     const happyhorse = buildEnhancerSystemPrompt('video', 'happyhorse-1.1', { duration: 8 }, 'woman talks');
     expect(happyhorse).toContain('the language named');

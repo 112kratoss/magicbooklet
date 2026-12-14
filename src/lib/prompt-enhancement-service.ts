@@ -294,7 +294,8 @@ export async function enhancePromptForUser({
     const safeguardResult = applyPromptEnhancementSafeguardsWithMetadata(
       validated.prompt,
       artifacts.compiledPrompt,
-      validated.context
+      validated.context,
+      validated.selectedModel
     );
     const enhancedPrompt = safeguardResult.enhancedPrompt;
     const finalInspection = inspectPromptQuality({

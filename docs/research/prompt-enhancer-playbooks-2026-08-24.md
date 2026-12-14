@@ -176,6 +176,106 @@ described a new portrait, under a file name the planner made up ("input_file_0.p
 Checked on live output (7 image cases, no hard failure): the jacket edit is 46 words, the removal
 53, the combine 31 to 36. Not checked: the pictures the models make from them.
 
+### Seedance 2 Fast and Mini, and Kling 3.0 Video, the same day
+
+Read in live output on main first (ten probes of Seedance 2 Mini, the default video model, and
+Kling 3.0 Video): a stray "Shot 1:" mid-paragraph in a single Seedance clip; a start frame described
+back to the model ("The subject is still as pictured in the initial frame."); the creator's "no
+text on screen, no logos" gone from a Kling prompt; the sound the planner scripted for a Kling
+clip with sound on never written; and one shot of a Kling multi-shot run at 809 characters, where
+Kie takes 500.
+
+Sources, each read 2026-12-14 and given here in our own words:
+
+- ByteDance, "Dreamina-Seedance-2.0 series prompt guide"
+  (docs.byteplus.com/en/docs/modelark/seedance-2-0-prompt-guide, updated 2026-12-10) and its
+  tutorial (docs.byteplus.com/en/docs/modelark/seedance-2-0, updated 2026-12-11). One grammar for
+  the three 2.0 tiers, which differ in resolution, speed and price. One camera movement per shot.
+  Slow, small, continuous movements with the body part and its degree, and feeling shown as
+  behaviour. Exact timing is unreliable, shots are given in order. A file is named by its kind
+  and its number within that kind, in request order (Image 1, Video 1, Audio 1). Exclusions are
+  written in the prompt, and the guide's own templates are subtitles and watermarks.
+- Kling, "Kling VIDEO 3.0 Model User Guide" (kling.ai/quickstart/klingai-video-3-model-user-guide,
+  2026-02-06), the prompt guide (kling.ai/blog/kling-ai-prompt-guide, 2026-08-07) and the
+  multi-shot guide (kling.ai/blog/kling-video-3-multi-shot-guide, 2026-07-28). Building blocks in
+  the order subject, action, scene, camera, lighting and mood; the setting first is advice for a
+  sequence. Each speaker is named and paired with their line, the delivery noted beside the name.
+  Speech is native in five languages, and an accent is tagged on the speaker. Ambient sound is
+  part of the scene. Kling's API page says a prompt may hold what is not wanted.
+- Kie, `kling-3.0/video` (docs.kie.ai/market/kling/kling-3-0; our figures are in
+  `ugc-mobile/lib/model-catalog/provider-prompt-limits.ts`): the prompt 2,500 characters, a
+  multi-shot run at most five shots, each a prompt of its own of at most 500 characters and 1 to
+  12 seconds, and each `@element` counted as 37 characters.
+
+What changed:
+
+- **Seedance 2 Fast and Mini lose the limits no source gives** ("at most three shots, one or two
+  characters", "skip heavy VFX", "no pore-level detail") and get ByteDance's rules for every 2.0
+  tier. The one rule of ours that stays is labelled as ours: fit the action to the clip, from
+  published tests in which a four-beat brief was squeezed at 5 seconds. Seedance 2 and its Fast
+  tier no longer say time stamps "break the output"; the guide says only that exact timing is
+  unreliable.
+- **No "Shot 1:" in a single clip**, for the playbooks whose compiler owns the labels
+  (`ownsShotLabels`: Seedance 2, its Fast and Mini tiers, Kling 3.0 Video). Their planner is told
+  to write no shot label at the head of a field, and one there is dropped. Only a label goes
+  ("Shot 1:", "Shot 1 (5s):", "Shot 1 - "): "Shot 50-200mm zoom" stays, and so does a field that
+  holds a sequence of its own (a second "Shot 2:" later in it). Kling O3, Seedance 1.5 Pro and
+  LTX, whose own rules ask for labels in the text, are as they were.
+- **A start frame is not described back.** With a frame attached, the planner of the shot that
+  frame starts is told to leave `startState` and `environment` empty unless the creator asked
+  for the place to change. A later shot of a multi-shot run is not told so.
+- **The creator's exclusions are kept**, for the models whose vendor takes an exclusion in the
+  prompt (`inlineExclusions`: Seedance 2, its Fast and Mini tiers, Kling 3.0 Video). Their plan
+  has an `exclusions` list, compiled as a closing sentence ("No on-screen text, no logos."). An
+  exclusion is kept only where every thing it names follows one negation of the creator's
+  prompt, in that negation's own clause and outside quotation marks. So "a woman without makeup"
+  keeps "no makeup" and not the planner's "no camera shake"; a negation inside a spoken line
+  rules nothing out; "no more than three people" excludes nobody. A list after one negation is
+  kept whole where it closes as a list does ("no text, logos or watermarks"), and "no hat, red
+  scarf" rules out the hat alone. "Or" carries a negation on; "and" carries it only to a bare
+  name ("no text and logos"), since after "and" a creator as often asks for something ("no
+  music and add subtitles"), and a thing ends at "with", "add", "just", "only", "plus" or
+  "instead" ("no music with subtitles"). Six at most, a repeat once (two wordings of one ban count as
+  one), a shouted list in lower case. Every other model's plan is as it was.
+- **How a Seedance 2 prompt closes.** A ban the creator wrote on subtitles, captions, on-screen
+  text or a watermark is always written, whatever the planner listed; it is read from what
+  their negations rule out, so "without a watermark" and "don't show any subtitles" count. The
+  app's own "No subtitles" is the guide's ban for a talking clip, so it is added only where
+  someone speaks, the creator's prompt has no word that may ask for words on the picture
+  (caption, subs, text, sign, poster, price, credits, hashtag and the like, read outside
+  quotation marks), the prompt reads as English (the word list is English), and every string
+  they quote is the spoken line. "No watermark" closes the
+  prompt unless the prompt speaks of a watermark. What the planner wrote in a field does not
+  decide either half, except that a ban already written there is not written twice.
+- **Kling 3.0 Video**: the playbook opens on the subject and calls no order official; the
+  multi-shot rule gives Kie's limits in place of "2 to 4 seconds"; dialogue is
+  `Speaker (delivery): "line"`; the unsourced "Immediately" for turn-taking is gone. The compiled
+  prompt is held to 2,500 characters, and one shot of a multi-shot run to 500 (512 on Kling O3),
+  by what each sentence is worth: the creator's line, their exclusions, a sentence that names
+  one of their `@handles` and the first sentence of the action stay; the action's later
+  sentences go before the camera's, and the planner's dressing first. What a safeguard will
+  append (a handle no kept sentence names, a quoted string none holds) is given its room inside
+  that fit, also for a shot that fits before the safeguard appends, and the safeguarded prompt
+  is held to the cap once more for the model it was compiled for
+  (`applyPromptEnhancementSafeguardsWithMetadata` takes the model; the hold is for the Kling
+  shot models alone, whose caps are Kie's own, and no other model's budget is treated as a
+  limit). A shot sent on
+  its own no longer ends "Cut to shot 3.".
+- **A Kling clip that makes sound is written its sound.** The shot compiler wrote no `audioCue`,
+  so a clip with sound on got none of the planned ambience. It is written where the run has
+  sound on, and for Kling 4.0, whose clips always have audio.
+
+Not done here, each needing a paid run to settle: Seedance's `{line}` against quoted dialogue and
+its `<effect>` and `(music)` marks, "Shot N:" beats for a longer Seedance clip, and compiling the
+app's `@handle` legend to "Image 1" at the start. Kling O3's and Kling 4.0's own playbook rules
+are untouched.
+
+Known and left as on main: a whole Kling sequence compiled as one prompt (multi-shot with no shot
+index) writes neither the spoken line nor the sound, since the plan does not say which shot
+speaks, so the safeguard still appends the line as exact text; the gate on exclusions reads
+English negations only; and a line narrated after a list of verbs ("turns off the valve, looks up
+and says, …") can be written twice.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and

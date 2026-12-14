@@ -330,6 +330,66 @@ const CASES: EvalCase[] = [
       },
     ],
   },
+  // Seedance 2 Mini (the default video model) and Kling 3.0 Video by their vendors' guides and
+  // Kie's limits (2026-12-14): no label of the planner's own, the creator's exclusions kept, a
+  // start frame not described back, a shot inside the 500 characters Kie takes for one.
+  {
+    name: 'seedance mini: one clip, no shot label, closed on the guide\'s exclusions',
+    medium: 'video',
+    selectedModel: 'seedance-2-mini',
+    prompt: 'a barista hands a coffee across the counter and says "here you go"',
+    context: { duration: 5, sound: true },
+    checks: [
+      { label: 'no "Shot N" label in a single clip', severity: 'fail', test: (prompt) => !/\bShot \d/.test(prompt) },
+      { label: 'closes on no subtitles, no watermark', severity: 'fail', test: (prompt) => /No subtitles, no watermark\.$/.test(prompt) },
+      { label: 'spoken line preserved, once', severity: 'fail', test: (prompt) => (prompt.match(/here you go/gi) ?? []).length === 1 },
+    ],
+  },
+  {
+    name: 'seedance mini: a start frame is not described back',
+    medium: 'video',
+    selectedModel: 'seedance-2-mini',
+    prompt: 'make it move, she turns to the camera and waves',
+    context: { duration: 5, sound: false, hasStartImage: true },
+    checks: [
+      { label: 'the action is written', severity: 'fail', test: (prompt) => /wave/i.test(prompt) },
+      { label: 'nothing is "as pictured"', severity: 'warn', test: (prompt) => !/as pictured|(?:starting|initial|start) frame|in the frame/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: the creator\'s exclusions stay',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a runner ties her shoes on a track at sunrise, no text on screen, no logos',
+    context: { duration: 5, sound: false },
+    checks: [
+      { label: 'no text on screen is said', severity: 'fail', test: (prompt) => /\bno (?:on-screen )?text\b/i.test(prompt) },
+      { label: 'no logos is said', severity: 'fail', test: (prompt) => /\bno logos?\b/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: a shot of a multi-shot run fits the 500 characters Kie takes',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a waiter in a black vest carries the pasta bowl out of the kitchen and says "table four"',
+    context: { duration: 5, sound: true, isMultiShot: true, shotCount: 3, shotIndex: 1 },
+    checks: [
+      { label: '500 characters at most', severity: 'fail', test: (prompt) => prompt.length <= 500 },
+      { label: 'spoken line preserved', severity: 'fail', test: (prompt) => /table four/i.test(prompt) },
+      { label: 'does not cut to a shot it is not sent with', severity: 'fail', test: (prompt) => !/cut to shot/i.test(prompt) },
+    ],
+  },
+  {
+    name: 'kling 3: sound on writes the sound of the scene',
+    medium: 'video',
+    selectedModel: 'kling-3.0-video',
+    prompt: 'a barista in a cafe steams milk and says "almost ready"',
+    context: { duration: 5, sound: true },
+    checks: [
+      { label: 'spoken line preserved, once', severity: 'fail', test: (prompt) => (prompt.match(/almost ready/gi) ?? []).length === 1 },
+      { label: 'the scene\'s sound is written', severity: 'warn', test: (prompt) => /hiss|steam(?:ing)? sound|hum|murmur|chatter|clink|sound/i.test(prompt) },
+    ],
+  },
 ];
 
 /** Drops the Supabase config from this process, so no call of the eval can write a row anywhere. */
@@ -398,7 +458,8 @@ async function main() {
     const safeguarded = applyPromptEnhancementSafeguardsWithMetadata(
       evalCase.prompt,
       artifacts.compiledPrompt,
-      evalCase.context
+      evalCase.context,
+      evalCase.selectedModel
     );
     const finalPrompt = safeguarded.enhancedPrompt;
 

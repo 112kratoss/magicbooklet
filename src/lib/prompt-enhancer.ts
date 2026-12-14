@@ -1,4 +1,5 @@
 import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { countedPromptLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { extractPromptHandles } from '@/lib/image-elements';
@@ -114,6 +115,11 @@ interface VideoScenePlan {
   pacing: string;
   dialogue: string;
   durationBudget: string;
+  /**
+   * What the creator said must not appear, as short phrases ("no on-screen text"). Only a model
+   * whose vendor takes an exclusion inside the prompt is asked for them (`inlineExclusions`).
+   */
+  exclusions: string[];
   shots: VideoShotPlan[];
 }
 
@@ -467,12 +473,35 @@ function buildRuleBlock(title: string, rules: string[]): string | null {
   return [title, ...rules.map((rule) => `- ${rule}`)].join('\n');
 }
 
-function buildBudgetBlock(playbook: EnhancerPlaybook | null): string | null {
+/**
+ * Whether the run being enhanced is one shot of a multi-shot run: the creators enhance a shot's
+ * own prompt, and the provider reads each shot as a prompt of its own.
+ */
+function isOneShotOfMany(context?: EnhancerContext): boolean {
+  return context?.isMultiShot === true && typeof context.shotIndex === 'number';
+}
+
+/** The provider's hard cap on the prompt being written: a shot's own, or the run's. */
+function promptCharCap(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): number | undefined {
+  return (isOneShotOfMany(context) ? playbook?.budget.maxShotChars : undefined) ?? playbook?.budget.maxChars;
+}
+
+function buildBudgetBlock(playbook: EnhancerPlaybook | null, context?: EnhancerContext): string | null {
   if (!playbook) {
     return null;
   }
 
   const [minWords, maxWords] = playbook.budget.targetWords;
+  const shotCap = isOneShotOfMany(context) ? playbook.budget.maxShotChars : undefined;
+  if (shotCap) {
+    // About six characters to an English word with its space: 500 characters is some 80 words.
+    return [
+      'Length budget:',
+      `- This is one shot of a multi-shot run, which the provider reads as a prompt of its own: at most ${shotCap} characters, about ${Math.floor(shotCap / 6.5)} words. Keep every field to one short sentence.`,
+      `- Hard cap: ${shotCap} characters — the app leaves out what does not fit.`,
+    ].join('\n');
+  }
+
   const lines = [`- Target length: ${minWords}–${maxWords} words.`];
   if (playbook.budget.maxChars) {
     lines.push(`- Hard cap: ${playbook.budget.maxChars} characters — the app trims anything longer.`);
@@ -663,7 +692,7 @@ export function buildPromptStrategyGuidance(options: PromptStrategyOptions): str
     buildRuleBlock('Scenario guidance:', SCENARIO_RULES[scenario]),
     buildRuleBlock('Model playbook guidance:', getPlaybookStrategyRules(options.selectedModel)),
     buildRuleBlock('Agent guidance:', getAgentStrategyRules(options.selectedModel)),
-    buildBudgetBlock(playbook),
+    buildBudgetBlock(playbook, options.context),
     buildAudioBehaviorBlock(playbook, options.context),
     buildRuleBlock('Text rendering guidance:', textRules),
     buildRuleBlock('Google Search guidance:', googleSearchRules),
@@ -784,11 +813,25 @@ const VIDEO_SCENE_PLAN_JSON_SCHEMA: Record<string, unknown> = {
   },
 };
 
+/** The video plan of a model that takes exclusions inside its prompt: the same plan with the list. */
+const VIDEO_SCENE_PLAN_WITH_EXCLUSIONS_JSON_SCHEMA: Record<string, unknown> = {
+  ...VIDEO_SCENE_PLAN_JSON_SCHEMA,
+  required: [...(VIDEO_SCENE_PLAN_JSON_SCHEMA.required as string[]), 'exclusions'],
+  properties: {
+    ...(VIDEO_SCENE_PLAN_JSON_SCHEMA.properties as Record<string, unknown>),
+    exclusions: { type: 'array', items: { type: 'string' } },
+  },
+};
+
 /** JSON schema the provider should be asked to enforce for the given target, or null for legacy-text. */
 export function getPlannerResponseSchema(selectedModel: string): Record<string, unknown> | null {
   const mode = getPlaybookPlannerMode(selectedModel);
   if (mode === 'structured-image') return IMAGE_PROMPT_SPEC_JSON_SCHEMA;
-  if (mode === 'structured-video') return VIDEO_SCENE_PLAN_JSON_SCHEMA;
+  if (mode === 'structured-video') {
+    return getEnhancerPlaybook(selectedModel)?.inlineExclusions
+      ? VIDEO_SCENE_PLAN_WITH_EXCLUSIONS_JSON_SCHEMA
+      : VIDEO_SCENE_PLAN_JSON_SCHEMA;
+  }
   return null;
 }
 
@@ -881,9 +924,11 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? 'This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3. Give each beat its own actionBeat and camera.'
       : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
 
+  const takesExclusions = playbook?.inlineExclusions === true;
+
   return [
     'Return JSON only using this VideoScenePlan schema:',
-    '{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"","shots":[{"index":1,"title":"","startState":"","actionBeat":"","endState":"","camera":"","transition":""}]}',
+    `{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"",${takesExclusions ? '"exclusions":[],' : ''}"shots":[{"index":1,"title":"","startState":"","actionBeat":"","endState":"","camera":"","transition":""}]}`,
     sequenceGuidance,
     'Use 1-based shot indexes when you fill the shots array.',
     'Field rules:',
@@ -894,7 +939,20 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
     '- audioCue is sound other than speech: ambience, effects, music.',
     '- continuityAnchors are short lowercase noun phrases, such as "the red ceramic cup".',
-    '- Write no time stamps: the app adds them.',
+    ...(takesExclusions
+      ? ['- exclusions holds only what the creator said must not appear, in their words, each a short phrase that opens on "no" ("no on-screen text", "no logos"). Leave it empty when the creator excluded nothing, and never add one of your own.']
+      : []),
+    // The frame is the start and the place. Asked for a sentence per field, the planner filled
+    // these with "The subject is still as pictured in the initial frame." (live output, 2026-12-14).
+    // Not for a later shot of a multi-shot run: the web sends the frame with every shot, and it
+    // is the start of the first one only.
+    ...(context?.hasStartImage && !(isOneShotOfMany(context) && (context.shotIndex ?? 0) > 0)
+      ? ['- A start frame is attached, and it is the start and the place: leave startState and environment empty unless the creator asked for the place to change.']
+      : []),
+    // Kling O3, Seedance 1.5 Pro and LTX 2.5 are asked by their own rules for labels in the text.
+    playbook?.ownsShotLabels
+      ? '- Write no time stamps, and no "Shot 1:" label at the head of a field: where a prompt needs them, the app adds them.'
+      : '- Write no time stamps: the app adds them.',
   ].join('\n');
 }
 
@@ -967,10 +1025,49 @@ export function applyPromptEnhancementSafeguards(
   ).enhancedPrompt;
 }
 
+/**
+ * A safeguarded prompt inside the provider's cap for its model. The compiler holds its prompt to
+ * the cap, and a safeguard then appends: a handle the compile dropped, a quoted string it lost.
+ * Past the cap the provider refuses the run (a shot over 500 characters on Kling 3.0), so what a
+ * safeguard added stays and the room for it comes off the end of the compiled prompt.
+ */
+function heldToCapAfterSafeguards(
+  compiledPrompt: string,
+  safeguardedPrompt: string,
+  selectedModel: string | undefined,
+  context?: EnhancerContext,
+): string {
+  const playbook = selectedModel ? getEnhancerPlaybook(selectedModel) : null;
+  // Only where the playbook's caps are the provider's own, which is the Kling shot models
+  // (`maxShotChars`): past those the run is refused. Elsewhere `maxChars` is a budget of ours
+  // under the provider's limit, and a safeguard's sentence may stand past it, as it always has.
+  if (!playbook?.budget.maxShotChars) {
+    return safeguardedPrompt;
+  }
+  const cap = promptCharCap(playbook, context);
+  const measure = promptMeasure(playbook, context);
+  if (!cap || measure(safeguardedPrompt) <= cap) {
+    return safeguardedPrompt;
+  }
+
+  const compiled = compiledPrompt.trim();
+  const added = safeguardedPrompt.startsWith(compiled) ? safeguardedPrompt.slice(compiled.length).trim() : '';
+  const room = cap - measure(added) - 1;
+  return added && room > 0
+    ? joinPromptSentences([trimToMaxChars(compiled, room, measure), added])
+    : trimToMaxChars(safeguardedPrompt, cap, measure);
+}
+
+/**
+ * The safeguards a compiled prompt passes before a creator sees it. `selectedModel` holds the
+ * result to that model's cap (`heldToCapAfterSafeguards`); without it the prompt is as long as
+ * the safeguards leave it.
+ */
 export function applyPromptEnhancementSafeguardsWithMetadata(
   originalPrompt: string,
   enhancedPrompt: string,
-  context?: EnhancerContext
+  context?: EnhancerContext,
+  selectedModel?: string
 ): { enhancedPrompt: string; appliedSafeguards: AppliedPromptEnhancementSafeguard[] } {
   const trimmedOriginal = originalPrompt.trim();
   const trimmedEnhanced = enhancedPrompt.trim();
@@ -998,7 +1095,10 @@ export function applyPromptEnhancementSafeguardsWithMetadata(
       preservedPrompt = withExactText;
     }
 
-    return { enhancedPrompt: preservedPrompt, appliedSafeguards };
+    return {
+      enhancedPrompt: heldToCapAfterSafeguards(enhancedPrompt, preservedPrompt, selectedModel, context),
+      appliedSafeguards,
+    };
   }
 
   const declaredHandles = new Set(
@@ -2052,10 +2152,225 @@ function normalizeImagePromptSpec(
   };
 }
 
+/**
+ * A "Shot 2:" or "Shot 2 (3s):" label at the head of a planner field, for a model whose compiler
+ * writes every label the model reads (`ownsShotLabels`). The planner's own came out mid-paragraph
+ * in a single clip, as "…background bokeh. Shot 1: Close-up with a slow push-in…" (live output,
+ * 2026-12-14). A hyphen is a label's only with a space before it: "Shot 50-200mm zoom" and "Shot
+ * 1-2 seconds after the bell" are prose. A field that goes on to a later label holds a sequence
+ * of its own, and keeps every label.
+ */
+const OWN_SHOT_LABEL = /^shot\s+\d+\s*(?:\([^)]{0,20}\))?\s*(?::|\s[-–—]\s)\s*/i;
+const LATER_SHOT_LABEL = /\bshot\s+\d+\s*(?:\([^)]{0,20}\))?\s*:/i;
+
+function withoutOwnShotLabel(text: string): string {
+  const head = OWN_SHOT_LABEL.exec(text);
+  if (!head) {
+    return text;
+  }
+  const rest = text.slice(head[0].length);
+  return LATER_SHOT_LABEL.test(rest) ? text : capitalizeFirst(rest);
+}
+
+/** What a creator quotes: a line someone says or words to draw, never an instruction of theirs. */
+const QUOTED_STRETCH = /"[^"]*"|“[^”]*”|‘[^’]*’|(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu;
+
+function withoutQuotedStretches(text: string): string {
+  return text.replace(QUOTED_STRETCH, ' ');
+}
+
+/** A word that rules out what follows it. */
+const NEGATION = /\b(?:no|not|never|without|avoid|avoiding|exclude|excluding|minus|free\s+of|don['’]?t|doesn['’]?t|shouldn['’]?t|mustn['’]?t)\b/giu;
+/** After a negation these set a number or a degree ("no more than three people"), and exclude nothing. */
+const NOT_AN_EXCLUSION_AFTER = /^\s*(?:more|fewer|less|longer|later|sooner|only|just|merely|simply|necessarily|quite|yet|even)\b/i;
+/** Words an exclusion is built from, which name nothing of the creator's. */
+const EXCLUSION_FUNCTION_WORDS = new Set([
+  'no', 'not', 'never', 'without', 'avoid', 'any', 'the', 'and', 'or', 'of', 'in', 'on', 'at',
+  'to', 'do', 'be', 'is', 'are', 'show', 'add', 'include', 'visible', 'anywhere', 'all',
+  'exclude', 'excluding', 'avoiding', 'minus', 'free', 'don', 'dont', 'does', 'doesn', 'doesnt',
+]);
+
+/** A word as it is matched between an exclusion and the creator's prompt: "logos" is "logo". */
+function exclusionWordStem(word: string): string {
+  return word.replace(/(?:es|s)$/u, '').slice(0, 6);
+}
+
+/** Words that open what a creator asks for after "and", not one more thing ruled out ("no music and add subtitles"). */
+const NOT_A_BARE_NAME = /^(?:add|with|show|put|keep|include|use|always|on|in|at|my|a|an|the|just|only|plus|instead|she|he|it|they|then|make|have|get|let)$/;
+/** Words that end what a negation rules out, with no "and" before them ("no music with subtitles", "no voiceover just captions"). */
+const ENDS_WHAT_IS_RULED_OUT = /^(?:with|add|just|only|plus|instead)$/;
+
+/**
+ * What each negation of a creator's prompt rules out, as the things it lists: the words that
+ * follow it to the end of its clause or the next negation, six a thing.
+ *
+ * - "or" carries the negation on ("no logo or watermark in the corner"). "and" carries it only
+ *   to a bare name of one or two words ("no text and logos"): after "and" a creator as often
+ *   asks for something ("no music and add subtitles", "no hat and subtitles in English"). A
+ *   thing also ends at "with", "add", "just", "only", "plus" or "instead", and nothing after
+ *   that word is ruled out ("no music with subtitles").
+ * - A list runs on over commas where it closes as a list does, by a part joined with "or" or
+ *   "and" ("no text, logos or watermarks", "no text, logos, or people in the background"), or
+ *   where two or more later parts are single words ("no text, logos, watermarks"). Each part
+ *   has to open on a bare name: "no music, add subtitles or captions" rules out the music.
+ *   "Not a wide shot, show her face", "no hat, red scarf" and "no voiceover, captions" rule one
+ *   thing out.
+ * - A negation inside quotation marks is part of a line or of words to draw, and rules nothing
+ *   out; neither does one that another negation follows at once ("not without her cap").
+ */
+function ruledOutByCreator(userPrompt: string): string[][][] {
+  const text = withoutQuotedStretches(userPrompt);
+  const negations = [...text.matchAll(NEGATION)];
+  const scopes: string[][][] = [];
+  const wordsOf = (part: string) => comparableWords(part).split(' ').filter((word) => word.length > 0);
+  const isBareName = (words: string[]) => words.length >= 1 && words.length <= 2 && !words.some((word) => NOT_A_BARE_NAME.test(word));
+  /** The things one part names: its first, then each joined on by "or", or by "and" where it is a bare name. */
+  const thingsIn = (part: string): string[][] => {
+    const pieces = part.split(/\s+(or|nor|and)\s+/i);
+    const things: string[][] = [];
+    for (let index = 0; index < pieces.length; index += 2) {
+      const words = wordsOf(pieces[index]);
+      const joiner = index === 0 ? '' : pieces[index - 1].toLowerCase();
+      if (words.length === 0) continue;
+      if (joiner === 'and' && !isBareName(words)) break;
+      // "no music with subtitles": the thing is the music, and what follows is asked for.
+      const endsAt = words.findIndex((word, position) => position > 0 && ENDS_WHAT_IS_RULED_OUT.test(word));
+      things.push(words.slice(0, endsAt > 0 ? endsAt : 6));
+      if (endsAt > 0) break;
+    }
+    return things;
+  };
+  let previousRuledNothing = false;
+  negations.forEach((match, index) => {
+    const rest = text.slice((match.index ?? 0) + match[0].length, negations[index + 1]?.index ?? text.length);
+    const doubled = previousRuledNothing;
+    previousRuledNothing = rest.trim().length === 0;
+    if (doubled || previousRuledNothing || NOT_AN_EXCLUSION_AFTER.test(rest)) {
+      return;
+    }
+    const parts = rest.split(/[;.!?:\n]|\s(?:but|while|then|so)\s/i)[0].split(',');
+    const opener = (part: string) => /^\s*(or|nor|and)\b/i.exec(part)?.[1].toLowerCase() ?? '';
+    const afterOpener = (part: string) => part.replace(/^\s*(?:or|nor|and)\b/i, '');
+    // Where the list closes: the first later part that opens on "or" or "and", or is short and
+    // holds one. A part of more than three words before it is a clause, and there is no list.
+    let closesAt = 0;
+    for (let position = 1; position < parts.length; position += 1) {
+      const count = wordsOf(afterOpener(parts[position])).length;
+      if (opener(parts[position]) || (count <= 4 && /\b(?:or|nor|and)\b/i.test(parts[position]))) {
+        closesAt = position;
+        break;
+      }
+      if (count > 3) break;
+    }
+    const things = thingsIn(parts[0]);
+    const opensOnAName = (part: string) => {
+      const first = wordsOf(afterOpener(part))[0] ?? '';
+      return first.length > 0 && !NOT_A_BARE_NAME.test(first);
+    };
+    // With no closing "or", a list is two or more single words ("no text, logos, watermarks").
+    let singles = 1;
+    while (closesAt === 0 && singles < parts.length && wordsOf(parts[singles]).length === 1) singles += 1;
+    const singleWordList = closesAt === 0 && singles - 1 >= 2;
+    for (let position = 1; position < parts.length; position += 1) {
+      const part = parts[position];
+      const words = wordsOf(afterOpener(part));
+      if (closesAt > 0 && position < closesAt) {
+        // A part of the list names something; "with subtitles" in the middle ends it.
+        if (!opensOnAName(part)) break;
+        things.push(words.slice(0, 6));
+      } else if (closesAt > 0 && position === closesAt) {
+        // What "or" opens is ruled out; what "and" opens, or a part with no joiner at its
+        // head, only where it opens on a bare name.
+        const joiner = opener(part);
+        const firstPiece = wordsOf(afterOpener(part).split(/\s+(?:or|nor|and)\s+/i)[0]);
+        if (joiner === 'or' || joiner === 'nor' || (joiner === 'and' ? isBareName(firstPiece) : opensOnAName(part))) {
+          things.push(...thingsIn(afterOpener(part)));
+        }
+        break;
+      } else if (singleWordList && position < singles) {
+        things.push(words);
+      } else {
+        break;
+      }
+    }
+    const named = things.filter((words) => words.length > 0).slice(0, 6).map((words) => words.map(exclusionWordStem));
+    if (named.length > 0) {
+      scopes.push(named);
+    }
+  });
+  return scopes;
+}
+
+/**
+ * The planner's exclusions that are the creator's own. The list is for what the creator ruled
+ * out, and a planner given a place for exclusions fills it with its own ("no camera shake", "no
+ * extra people"). So one is kept only where every thing it names follows one negation of the
+ * creator's prompt, in that negation's clause. Everything else is dropped, which is what
+ * happened to every exclusion before the list existed.
+ */
+function creatorsExclusions(planned: string[], userPrompt: string): string[] {
+  const scopes = ruledOutByCreator(userPrompt).map((things) => new Set(things.flat()));
+  if (scopes.length === 0) {
+    return [];
+  }
+
+  return planned
+    .filter((exclusion) => {
+      const words = comparableWords(exclusion).split(' ');
+      const named = words
+        .filter((word) => word.length > 2 && !EXCLUSION_FUNCTION_WORDS.has(word))
+        .map(exclusionWordStem);
+      return words.length <= 8
+        && named.length > 0
+        && scopes.some((scope) => named.every((word) => scope.has(word)));
+    })
+    .slice(0, 6);
+}
+
+const OPENS_AN_EXCLUSION = /^(?:no|without|never|do\s+not|don['’]t|avoid)\b/i;
+
+/** The exclusions as one closing sentence: "No on-screen text, no logos." */
+function exclusionSentence(exclusions: string[]): string {
+  const phrases: string[] = [];
+  const said = new Set<string>();
+  for (const raw of exclusions) {
+    let exclusion = normalizeText(raw).replace(/[\s.,;:!]+$/, '');
+    if (!exclusion) continue;
+    // A shouted list is the planner echoing the creator's capitals: "NO LOGOS" is "no logos".
+    if (exclusion === exclusion.toUpperCase() && /\p{Lu}/u.test(exclusion)) {
+      exclusion = exclusion.toLowerCase();
+    }
+    exclusion = exclusion.replace(/^(?:exclude|excluding)\s+/i, '');
+    // The opener is a function word, so its capital is the planner's; a phrase that opens on
+    // what it names ("Nike logos") keeps its own.
+    const phrase = OPENS_AN_EXCLUSION.test(exclusion)
+      ? `${exclusion.charAt(0).toLowerCase()}${exclusion.slice(1)}`
+      : `no ${exclusion}`;
+    // "no logos" and "no logo" are one exclusion, and so are "no text on screen" and "no
+    // on-screen text": by what is named, order aside.
+    // "No text" and "no on-screen text" are one ban too, and "no subs" is "no subtitles".
+    const key = comparableWords(phrase).split(' ')
+      .filter((word) => !EXCLUSION_FUNCTION_WORDS.has(word) && word !== 'screen')
+      .map((word) => (word === 'subs' || word === 'sub' ? 'subtit' : exclusionWordStem(word)))
+      .sort()
+      .join(' ') || comparableWords(phrase);
+    if (said.has(key)) continue;
+    said.add(key);
+    phrases.push(phrase);
+  }
+
+  return phrases.length > 0 ? ensureSentence(capitalizeFirst(phrases.join(', '))) : '';
+}
+
 function normalizeVideoScenePlan(
   plannerOutput: Record<string, unknown>,
-  userPrompt: string
+  userPrompt: string,
+  playbook?: EnhancerPlaybook
 ): VideoScenePlan {
+  // A sentence of the scene: without the planner's own shot label, where the compiler owns them.
+  const field = (value: unknown) => (
+    playbook?.ownsShotLabels ? withoutOwnShotLabel(normalizeString(value)) : normalizeString(value)
+  );
   const rawShots = Array.isArray(plannerOutput.shots) ? plannerOutput.shots : [];
   const shots = rawShots
     .map((shot, index) => {
@@ -2070,26 +2385,29 @@ function normalizeVideoScenePlan(
       return {
         index: parsedIndex,
         title: normalizeString(shot.title),
-        startState: normalizeString(shot.startState),
-        actionBeat: normalizeString(shot.actionBeat),
-        endState: normalizeString(shot.endState),
-        camera: normalizeString(shot.camera),
+        startState: field(shot.startState),
+        actionBeat: field(shot.actionBeat),
+        endState: field(shot.endState),
+        camera: field(shot.camera),
         transition: normalizeString(shot.transition),
       } satisfies VideoShotPlan;
     })
     .filter((shot): shot is VideoShotPlan => Boolean(shot));
 
   const normalizedPlan: VideoScenePlan = {
-    sceneGoal: normalizeString(plannerOutput.sceneGoal),
-    subjectAction: normalizeString(plannerOutput.subjectAction) || normalizeWhitespace(userPrompt),
-    environment: normalizeString(plannerOutput.environment),
-    cameraMovement: normalizeString(plannerOutput.cameraMovement),
+    sceneGoal: field(plannerOutput.sceneGoal),
+    subjectAction: field(plannerOutput.subjectAction) || normalizeWhitespace(userPrompt),
+    environment: field(plannerOutput.environment),
+    cameraMovement: field(plannerOutput.cameraMovement),
     continuityAnchors: normalizeStringArray(plannerOutput.continuityAnchors),
     ambience: normalizeString(plannerOutput.ambience),
     audioCue: normalizeString(plannerOutput.audioCue),
     pacing: normalizeString(plannerOutput.pacing),
     dialogue: normalizeString(plannerOutput.dialogue),
     durationBudget: normalizeString(plannerOutput.durationBudget),
+    exclusions: playbook?.inlineExclusions
+      ? creatorsExclusions(normalizeStringArray(plannerOutput.exclusions), userPrompt)
+      : [],
     shots,
   };
 
@@ -2146,21 +2464,63 @@ function buildConstraintSentence(constraints: string[]): string {
   ]);
 }
 
+type PromptMeasure = (prompt: string) => number;
+
+/**
+ * How the provider counts a prompt's length: as written, or with each mention of one of the run's
+ * named elements counted at the provider's own figure (Kling 3.0 counts an @element as 37).
+ */
+function promptMeasure(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): PromptMeasure {
+  const mentionChars = playbook?.budget.elementMentionChars;
+  const handles = (context?.elementReferences ?? []).map((element) => element.handle);
+  return (prompt) => countedPromptLength(prompt, mentionChars, handles);
+}
+
+/**
+ * A prompt's sentences cut to a cap by what each is worth: while the whole is over the cap, the
+ * sentence worth least goes (the later of two worth the same). Trimming from the end instead
+ * dropped the creator's spoken line and exclusions first, since they close the prompt.
+ */
+function fitSentencesToCap(
+  parts: Array<{ text: string; keep: number }>,
+  maxChars: number,
+  measure: PromptMeasure,
+): string {
+  const kept = parts.filter((part) => part.text.length > 0);
+  const joined = () => joinPromptSentences(kept.map((part) => part.text));
+  while (kept.length > 1 && measure(joined()) > maxChars) {
+    let least = 0;
+    kept.forEach((part, index) => {
+      if (part.keep <= kept[least].keep) least = index;
+    });
+    kept.splice(least, 1);
+  }
+
+  return trimToMaxChars(joined(), maxChars, measure);
+}
+
 /** Trim to the hard character cap on sentence boundaries; never mid-word. */
-function trimToMaxChars(prompt: string, maxChars?: number): string {
-  if (!maxChars || prompt.length <= maxChars) {
+function trimToMaxChars(
+  prompt: string,
+  maxChars?: number,
+  measure: PromptMeasure = (text) => text.length,
+): string {
+  if (!maxChars || measure(prompt) <= maxChars) {
     return prompt;
   }
 
-  const sentences = prompt.split(/(?<=[.!?])\s+/);
-  while (sentences.length > 1 && sentences.join(' ').length > maxChars) {
+  // A sentence may close inside its quotes ('…every morning." No logos.' is two).
+  const sentences = prompt.split(/(?<=[.!?]["”']?)\s+/);
+  while (sentences.length > 1 && measure(sentences.join(' ')) > maxChars) {
     sentences.pop();
   }
 
   let trimmed = sentences.join(' ');
-  if (trimmed.length > maxChars) {
-    const sliceEnd = trimmed.lastIndexOf(' ', maxChars - 1);
-    trimmed = trimmed.slice(0, sliceEnd > 0 ? sliceEnd : maxChars).trimEnd();
+  if (measure(trimmed) > maxChars) {
+    // What the mentions add to the count comes off the slice, so the cut prompt still fits.
+    const room = Math.max(1, maxChars - (measure(trimmed) - trimmed.length));
+    const sliceEnd = trimmed.lastIndexOf(' ', room - 1);
+    trimmed = trimmed.slice(0, sliceEnd > 0 ? sliceEnd : room).trimEnd();
     trimmed = trimmed.replace(/[,;:\-\s]+$/, '');
     if (!/[.!?]$/.test(trimmed)) {
       trimmed = `${trimmed}.`;
@@ -2495,10 +2855,98 @@ function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): stri
   ]);
 }
 
+/**
+ * A creator's prompt that may want words on the picture, read widely: any of these holds the
+ * app's own subtitle ban back, which is what every prompt got before there was one.
+ */
+const MAY_WANT_WORDS_ON_PICTURE = /\b(?:subtitles?|subtitled|subs|captions?|captioned|texts?|words?|titles?|lettering|letters?|typography|type|typed|headlines?|slogans?|taglines?|logos?|signs?|signage|labels?|banners?|lyrics|karaoke|lower[-\s]thirds?|credits?|prices?|numbers?|hashtags?|cta|menus?|posters?|bubbles?|on[-\s]screen|appears?|pops?\s+up|writes?|written|spells?|spelled|reads?|reading|names?|subt[ií]tulos|sous-titres|untertitel|legendas)\b|[#$€£]\s?\w|字幕/iu;
+
+/** Words that may stand beside "text" in a ban on words drawn over a clip ("no text on screen"). */
+const BESIDE_BANNED_TEXT = new Set(['any', 'on', 'screen', 'the', 'overla', 'visibl', 'writte', 'burned', 'burnt', 'in', 'of', 'show', 'add', 'includ', 'want', 'please', 'at', 'all', 'anywhe']);
+
+/**
+ * A ban of the creator's own on subtitles, captions, on-screen text or a watermark, as the
+ * phrase to write. It is read from what their negations rule out (`ruledOutByCreator`), so
+ * "without a watermark", "don't add any subtitles" and "no subtitles or watermark" are all read.
+ * Bare "text" is a ban only where nothing else is named with it: "no text message from her" is
+ * part of a story.
+ */
+function creatorsBurnInBans(userPrompt: string): string[] {
+  const bans: string[] = [];
+  for (const things of ruledOutByCreator(userPrompt)) {
+    for (const thing of things) {
+      if (thing.some((word) => word === 'subtit' || word === 'sub')) bans.push('no subtitles');
+      else if (thing.includes('captio')) bans.push('no captions');
+      else if (thing.includes('text') && thing.every((word) => word === 'text' || BESIDE_BANNED_TEXT.has(word))) bans.push('no on-screen text');
+      if (thing.includes('waterm')) bans.push('no watermark');
+    }
+  }
+  // In one order, whatever order the creator named them in.
+  return ['no subtitles', 'no captions', 'no on-screen text', 'no watermark'].filter((ban) => bans.includes(ban));
+}
+
+/**
+ * Whether what a creator wrote outside their quotations reads as English: a verb of speech in
+ * English ("a baker says …" is most of a short talking prompt), or two of its commonest words.
+ */
+function readsAsEnglish(text: string): boolean {
+  const words = comparableWords(text).split(' ');
+  if (words.some((word) => /^(?:says?|saying|said|asks?|asking|tells?|telling|repl(?:y|ies|ying)|speaks?|speaking|talks?|talking|whispers?|shouts?|yells?|sings?|singing)$/.test(word))) {
+    return true;
+  }
+  const common = new Set(words.filter((word) => /^(?:the|a|an|and|to|in|with|her|his|of|on|at|is|are)$/.test(word)));
+  return common.size >= 2;
+}
+
+/**
+ * A prompt's closing exclusions.
+ *
+ * - The creator's own, from the plan's list, and their own ban on subtitles, captions, on-screen
+ *   text or a watermark read straight from their prompt, so that it is written whatever the
+ *   planner listed.
+ * - Any the model's grammar asks for on this run (`alsoExcluded`).
+ * - "No subtitles", the fix ByteDance's guide gives for a talking clip that comes back with
+ *   burnt-in subtitles: only where someone speaks, and only where nothing says the creator may
+ *   want words on the picture. That is read from the creator's own prompt: no word of
+ *   `MAY_WANT_WORDS_ON_PICTURE` outside the spoken line, every string it quotes (single quotes
+ *   too) the line being spoken, and a prompt that reads as English, since the word list is English.
+ *   Anything else gets no ban of the app's, as before there was one.
+ * - "No watermark", unless the creator's prompt speaks of one.
+ *
+ * A ban the compiled prompt already states is not written again.
+ */
+function closingExclusionSentence(
+  plan: VideoScenePlan,
+  written: string,
+  userPrompt: string,
+  { someoneSpeaks, alsoExcluded = [] }: { someoneSpeaks: boolean; alsoExcluded?: string[] },
+): string {
+  const creatorsBans = creatorsBurnInBans(userPrompt);
+  const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded];
+  const banned = `${written} ${exclusions.join(' ')}`;
+  const subtitlesBanned = /\b(?:no|without)\s+(?:any\s+)?(?:subtitles?|captions?|on[-\s]screen\s+text)\b|subtitle-free/i.test(banned);
+
+  const spokenLine = comparableWords(plan.dialogue);
+  const quoted = [...userPrompt.matchAll(QUOTED_STRETCH)].map((match) => comparableWords(match[0]));
+  const everyQuoteIsSpoken = quoted.every((quote) => quote.length > 0 && spokenLine.includes(quote));
+  const outsideTheLine = withoutQuotedStretches(userPrompt);
+  // The word list is English, so only a prompt that reads as English can be cleared by it.
+  const mayWantWords = MAY_WANT_WORDS_ON_PICTURE.test(outsideTheLine) || !readsAsEnglish(outsideTheLine);
+  if (someoneSpeaks && !subtitlesBanned && !mayWantWords && everyQuoteIsSpoken) {
+    exclusions.push('no subtitles');
+  }
+  if (!/\bwatermarks?\b/i.test(`${userPrompt} ${banned}`)) {
+    exclusions.push('no watermark');
+  }
+
+  return exclusionSentence(exclusions);
+}
+
 function compileSeedancePrompt(
   plan: VideoScenePlan,
   context?: EnhancerContext,
-  playbook?: EnhancerPlaybook
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
 ): string {
   const shot = resolveVideoShot(plan, context);
   const cameraIntent = context?.fixedLens
@@ -2518,7 +2966,7 @@ function compileSeedancePrompt(
       : 'Audio cues: natural room tone only, no BGM.')
     : '';
 
-  return joinPromptSentences([
+  const written = joinPromptSentences([
     narrative,
     proseFromParts([
       cameraIntent,
@@ -2530,6 +2978,14 @@ function compileSeedancePrompt(
     audioSentence,
     plan.continuityAnchors.length > 0
       ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
+      : '',
+  ]);
+
+  return joinPromptSentences([
+    written,
+    // Only the playbooks written from ByteDance's Seedance 2 guide close on it.
+    playbook?.inlineExclusions
+      ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0 })
       : '',
   ]);
 }
@@ -2547,7 +3003,17 @@ function klingShotNarrative(plan: VideoScenePlan, shot: VideoShotPlan): string {
   ]);
 }
 
-function compileKlingShotPrompt(plan: VideoScenePlan, shot: VideoShotPlan): string {
+function klingContinuitySentence(plan: VideoScenePlan): string {
+  return plan.continuityAnchors.length > 0
+    ? ensureSentence(`Maintain continuity with ${listWithAnd(plan.continuityAnchors)}`)
+    : '';
+}
+
+function compileKlingShotPrompt(
+  plan: VideoScenePlan,
+  shot: VideoShotPlan,
+  { withTransition = true }: { withTransition?: boolean } = {},
+): string {
   return joinPromptSentences([
     withSpokenLineQuoted(klingShotNarrative(plan, shot), plan.dialogue, '"'),
     proseFromParts([
@@ -2556,27 +3022,108 @@ function compileKlingShotPrompt(plan: VideoScenePlan, shot: VideoShotPlan): stri
       plan.pacing,
       plan.durationBudget,
     ]),
-    plan.continuityAnchors.length > 0
-      ? ensureSentence(`Maintain continuity with ${listWithAnd(plan.continuityAnchors)}`)
-      : '',
-    normalizeText(shot.transition)
+    klingContinuitySentence(plan),
+    withTransition && normalizeText(shot.transition)
       ? ensureSentence(shot.transition)
       : '',
   ]);
 }
 
-function compileKlingPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
+function compileKlingPrompt(
+  plan: VideoScenePlan,
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
+): string {
+  // What the creator ruled out, where the model's playbook takes exclusions in the prompt.
+  const closing = exclusionSentence(plan.exclusions);
   if (context?.isMultiShot && typeof context.shotIndex !== 'number' && plan.shots.length > 1) {
-    return plan.shots
-      .map((shot) => `Shot ${shot.index}: ${compileKlingShotPrompt(plan, shot)}`)
-      .join('\n');
+    return [
+      ...plan.shots.map((shot) => `Shot ${shot.index}: ${compileKlingShotPrompt(plan, shot)}`),
+      closing,
+    ].filter((line) => line.length > 0).join('\n');
   }
 
   const shot = resolveVideoShot(plan, context);
   if (shot) {
-    const shotPrompt = compileKlingShotPrompt(plan, shot);
-    const dialogue = soundStillToWrite(plan, klingShotNarrative(plan, shot)).dialogue;
-    return dialogue ? joinPromptSentences([shotPrompt, ensureSentence(dialogue)]) : shotPrompt;
+    // One shot of a multi-shot run is sent as a prompt of its own, so "Cut to shot 3." at its
+    // end points at nothing the model is given.
+    const withTransition = !isOneShotOfMany(context);
+    const sound = soundStillToWrite(plan, klingShotNarrative(plan, shot));
+    // The sound the planner scripted, where the run makes sound: Kling's own guide puts ambient
+    // sound in the scene, and left out, a clip with sound on got none of the planned sound.
+    const makesSound = playbook?.audioBehavior === 'always'
+      || (playbook?.audioBehavior === 'optional' && context?.sound === true);
+    const soundSentence = makesSound && sound.audioCue
+      ? ensureSentence(capitalizeFirst(sound.audioCue))
+      : '';
+    const dialogueSentence = sound.dialogue ? ensureSentence(sound.dialogue) : '';
+    const whole = joinPromptSentences([
+      compileKlingShotPrompt(plan, shot, { withTransition }),
+      soundSentence,
+      dialogueSentence,
+      closing,
+    ]);
+    const cap = promptCharCap(playbook, context);
+    const measure = promptMeasure(playbook, context);
+    // Inside the cap with what the safeguards will append, too: a shot that fits as compiled and
+    // then has a handle written back was cut from its end, where the line and exclusions stand.
+    if (!cap || measure(preserveQuotedText(userPrompt, preserveNamedHandles(userPrompt, whole, context))) <= cap) {
+      return whole;
+    }
+
+    // Over the provider's cap (a shot's is 500 characters at Kie). What is the creator's own
+    // stays longest: their line, their exclusions, a sentence that names one of their @handles
+    // (dropped, the safeguard writes the handle back past the cap), and the first sentence of
+    // the action. The planner's dressing goes first, the action's later sentences before the
+    // camera's.
+    const spoken = readDialogue(normalizeText(plan.dialogue));
+    const speaksTheLine = (text: string) => Boolean(spoken.line) && quotedCopiesOfLine(text, spoken).length > 0;
+    const creatorsHandles = new Set([
+      ...(context?.elementReferences ?? []).map((element) => element.handle),
+      ...extractPromptHandles(userPrompt),
+    ]);
+    const namesAHandle = (text: string) => extractPromptHandles(text).some((handle) => creatorsHandles.has(handle));
+    const narrated = (text: string, keep: number) => {
+      const sentence = capitalizeFirst(proseFromParts([text]));
+      return {
+        text: withSpokenLineQuoted(sentence, plan.dialogue, '"'),
+        keep: speaksTheLine(sentence) ? 10 : (namesAHandle(sentence) ? Math.max(keep, 9) : keep),
+      };
+    };
+    const action = capitalizeFirst(proseFromParts([shot.actionBeat || plan.subjectAction]))
+      .split(/(?<=[.!?]["”']?)\s+/)
+      .filter((sentence) => sentence.length > 0);
+    const narrative = [
+      narrated(shot.startState, 6),
+      ...action.map((sentence, index) => narrated(sentence, index === 0 ? 8.5 : 6.5)),
+      narrated(shot.endState, 5),
+      narrated(plan.environment, 3),
+    ];
+    const lineIsNarrated = narrative.some((part) => part.keep === 10);
+    const parts = [
+      ...narrative,
+      { text: capitalizeFirst(proseFromParts([shot.camera || plan.cameraMovement])), keep: 7 },
+      { text: capitalizeFirst(proseFromParts([plan.ambience])), keep: 2 },
+      { text: capitalizeFirst(proseFromParts([plan.pacing])), keep: 1 },
+      { text: klingContinuitySentence(plan), keep: 3.5 },
+      { text: withTransition && normalizeText(shot.transition) ? ensureSentence(shot.transition) : '', keep: 0 },
+      { text: soundSentence, keep: 4 },
+      { text: lineIsNarrated || !normalizeText(plan.dialogue) ? '' : ensureSentence(normalizeText(plan.dialogue)), keep: 10 },
+      { text: closing, keep: 9.5 },
+    ];
+    let fitted = fitSentencesToCap(parts, cap, measure);
+    // What a safeguard will append to this prompt (a handle of the creator's that no kept
+    // sentence names, a quoted string none holds) counts against the cap too. The room for it
+    // is made here, where a sentence goes by its worth: made afterwards it comes off the end,
+    // which is where the creator's line and exclusions stand.
+    for (let pass = 0; pass < 3; pass += 1) {
+      const guarded = preserveQuotedText(userPrompt, preserveNamedHandles(userPrompt, fitted, context));
+      const room = cap - (measure(guarded) - measure(fitted));
+      if (measure(guarded) <= cap || room <= 0) break;
+      fitted = fitSentencesToCap(parts, room, measure);
+    }
+    return fitted;
   }
 
   return joinPromptSentences([
@@ -2760,13 +3307,14 @@ function compileVideoPrompt(
   profile: CompilerProfile,
   plan: VideoScenePlan,
   context?: EnhancerContext,
-  playbook?: EnhancerPlaybook
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
 ): string {
   switch (profile) {
     case 'veo':
       return compileVeoPrompt(plan, context);
     case 'seedance':
-      return compileSeedancePrompt(plan, context, playbook);
+      return compileSeedancePrompt(plan, context, playbook, userPrompt);
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
     case 'timeline':
@@ -2775,7 +3323,7 @@ function compileVideoPrompt(
       return compileBracketCameraPrompt(plan, context);
     case 'kling-shot':
     default:
-      return compileKlingPrompt(plan, context);
+      return compileKlingPrompt(plan, context, playbook, userPrompt);
   }
 }
 
@@ -2859,10 +3407,11 @@ export function buildPromptEnhancementArtifacts(
     };
   }
 
-  const plan = normalizeVideoScenePlan(parsedOutput, userPrompt);
+  const plan = normalizeVideoScenePlan(parsedOutput, userPrompt, playbook);
   const compiledPrompt = trimToMaxChars(
-    compileVideoPrompt(profile, plan, context, playbook) || normalizeWhitespace(userPrompt),
-    playbook.budget.maxChars
+    compileVideoPrompt(profile, plan, context, playbook, userPrompt) || normalizeWhitespace(userPrompt),
+    promptCharCap(playbook, context),
+    promptMeasure(playbook, context),
   );
 
   return {
