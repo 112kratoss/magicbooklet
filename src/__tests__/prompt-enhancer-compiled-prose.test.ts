@@ -884,14 +884,13 @@ describe('a verb of speech beside the speaker that is not the speaker speaking',
   it.each([
     'She says: \'Fresh today\' and slides the cup forward',
     'The barista softly says "Fresh today"',
-    'The barista leans on the counter, saying "Fresh today"',
+    'The barista leans in, saying "Fresh today"',
     'The barista slides the cup forward, grinning widely while saying "Fresh today"',
     'The barista\'s shirt reads "Sale" and she says "Fresh today"',
     'The barista warmly says to the lens, "Fresh today"',
     'The barista says in Spanish "Fresh today"',
     'The barista smiles after saying "Fresh today"',
     'The customer nods, and the barista says "Fresh today"',
-    'The customer nods and she says "Fresh today"',
     'The customer nods as the barista says "Fresh today"',
     'The barista pours the milk, then she says "Fresh today"',
     'Her hand slides the cup forward while saying "Fresh today"',
@@ -915,7 +914,10 @@ describe('a verb of speech beside the speaker that is not the speaker speaking',
     'The barista, who smiles, says "Fresh today"',
     'The barista pours as she smiles and says "Fresh today"',
     'The barista lifts the cup, takes a sip and says "Fresh today"',
-    'The barista slides the cup forward with a smile and says "Fresh today"',
+    'The barista leans on the counter, saying "Fresh today"',
+    'The barista serves hot drinks and says "Fresh today"',
+    'The barista watches the customer and says "Fresh today"',
+    'The barista sees the customer wave and says "Fresh today"',
   ])('%s: speech in a shape the proof does not take is written twice, never lost', (actionBeat) => {
     const seedance = compile('seedance-2', plan(actionBeat));
 
@@ -1060,5 +1062,64 @@ describe('a length of time before a colon that is not a stamp', () => {
     const prompt = beat('0:00-0:03: A bottle lies in silk\n0:03-0:07: A hand lifts it');
 
     expect(prompt).toContain('0-10s: A bottle lies in silk. A hand lifts it.');
+  });
+});
+
+/**
+ * From the seventh pass (2026-12-14), which found no ordinary sentence that loses the line and
+ * one narrow shape that does: a clause inside the speaker's one clause ("notices the tablet
+ * lights up and says"). With it, the two readings a form cannot settle are closed toward
+ * writing the line twice: ", saying" after anything the speaker holds, and a "she" or "he"
+ * after someone else's clause. Two shapes of plain speech that the three shapes left out are
+ * taken back: one describing word before the speaker, and "with a smile".
+ */
+describe('the three shapes, at their edges', () => {
+  const plan = (actionBeat: string) => ({
+    ...SPOKEN_PLAN,
+    dialogue: 'Barista says: "Fresh today"',
+    shots: [{ ...SPOKEN_PLAN.shots[0], startState: '', endState: '', actionBeat }],
+  });
+
+  it.each([
+    // A clause inside the speaker's clause.
+    'The barista notices the tablet lights up and says "Fresh today"',
+    'The barista ensures the screen turns on and says "Fresh today"',
+    'The barista checks the display wakes and says "Fresh today"',
+    'The barista notices the tablet is glowing and says "Fresh today"',
+    'The barista sees the robot wakes and says "Fresh today"',
+    // ", saying" after a thing the speaker holds.
+    'The barista holds up a napkin, saying "Fresh today"',
+    'The barista unrolls a paper scroll, saying "Fresh today"',
+    // A "she" or "he" after someone else's clause, and a pronoun as a label.
+    'The customer leans in and he says "Fresh today"',
+    'The customer nods and she says "Fresh today"',
+    'A robot rolls in and she says "Fresh today"',
+    'The camera cuts to a chat window. You: "Fresh today"',
+    'The camera cuts to a chat window. She: "Fresh today"',
+    // A describing word is one word, and not a thing.
+    'A napkin for the young barista says "Fresh today"',
+    'The mug barista slides forward and says "Fresh today"',
+    'The big robot barista arm slides the cup forward and says "Fresh today"',
+  ])('%s: the spoken line is still written', (actionBeat) => {
+    for (const model of ['veo-3.1', 'seedance-2-5']) {
+      expect(compile(model, plan(actionBeat), { duration: 10, sound: true }), model).toMatch(/Barista says: "?Fresh today/);
+    }
+  });
+
+  it.each([
+    'The barista smiles warmly, saying "Fresh today"',
+    'A smiling barista slides the cup forward and says "Fresh today"',
+    'The young barista slides the cup forward and says "Fresh today"',
+    'The customer nods as the young barista says "Fresh today"',
+    'The barista slides the cup forward with a smile and says "Fresh today"',
+    'The barista slides the cup forward with a warm smile and says "Fresh today"',
+    'The barista wipes her hands and says "Fresh today"',
+    'The barista slides the cups forward and says "Fresh today"',
+    'The barista slides the cup forward and she says "Fresh today"',
+  ])('%s: the speaker says it, so it is written once', (actionBeat) => {
+    const seedance = compile('seedance-2', plan(actionBeat));
+
+    expect(count(seedance, 'Fresh today')).toBe(1);
+    expect(seedance).toContain('"Fresh today"');
   });
 });

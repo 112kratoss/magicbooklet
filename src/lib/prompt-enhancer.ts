@@ -1126,6 +1126,21 @@ const SECOND_CLAUSE = /^(?:and|but|who|that|which|whose|while|as|before|after|wh
 const PERSONS_PARTICIPLE = /^(?:smiling|grinning|beaming|nodding|laughing|chuckling|winking|leaning|looking|glancing|gazing|gesturing|waving|pointing|turning|pausing)(?:\s+(?:\p{L}+ly|in|up|down|over|forward|back|away|out|along))*$/iu;
 /** What may follow the speaker's verb: its object, a direction, a manner. Another verb means the "verb" was a noun ("The barista bots dance"). */
 const AFTER_A_VERB = /^(?:the|a|an|her|his|their|its|it|him|them|up|in|on|at|to|toward|towards|into|onto|over|down|forward|back|out|off|across|behind|beside|through|around|away|closer|\p{L}+ly)$/iu;
+/** Verbs that take a clause of their own: "notices the tablet is glowing and says" may be the tablet. */
+const TAKES_A_CLAUSE = /^(?:ensures|notices|sees|checks|finds|shows|thinks|knows|hopes|realizes|realises|hears|watches|feels|believes|discovers|spots|observes|confirms|verifies|waits)$/i;
+/** Words in -s that are neither a verb nor a plural. */
+const NOT_A_VERB_IN_S = /^(?:towards|afterwards|upwards|downwards|forwards|backwards|besides|always|sometimes|perhaps|its|his|this|plus|yes)$/i;
+/** What stands before a plural: "her hands", "the cups". A word in -s after anything else may be a second verb. */
+const BEFORE_A_PLURAL = /^(?:the|a|an|her|his|their|its|my|our|your|two|three|four|five|six|some|both|these|those|several|many|few)$/i;
+/**
+ * What a person is called before their name: "the young barista", "a smiling barista". Only
+ * words for a person, since "the new model" and "the printed guide" are things.
+ */
+const DESCRIBES_A_PERSON = /^(?:smiling|grinning|laughing|beaming|cheerful|friendly|young|younger|old|older|elderly|tired|happy|excited|nervous|calm|confident|tall|short|female|male|same|other)$/i;
+/** A gesture made while speaking: "with a smile", "with a warm grin". */
+const GESTURE = /^(?:smile|grin|nod|wink|laugh|wave|chuckle)$/i;
+/** What may close a clause that ", saying" follows: "leans in", "smiles warmly". With an object, the object may be what says it. */
+const CLOSES_A_BARE_CLAUSE = /^(?:up|in|on|over|down|forward|back|out|off|away|closer|around|\p{L}+ly)$/iu;
 /** What follows a quote that is shown, not said: '"Fresh today" flashes on the screen'. */
 const SHOWN_AFTER_THE_QUOTE = /^[\s,]*(?:appears?|is\s+(?:written|printed|shown|displayed|spelled)|flash(?:es)?|glows?|fades?|pops?|scrolls?|lights?\s+up|in\s+(?:bold|neon|chalk|big|large|white|black)|on\s+(?:screen|the\s+screen))\b/i;
 /** What of a person stands for the person: "The barista's hand slides the cup forward while saying". */
@@ -1204,6 +1219,12 @@ const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
  * writing before the verb proves anything, and neither does a quote that is then shown
  * ('"…" flashes on the screen').
  *
+ * At the edges each shape closes toward writing the line twice. A pronoun is no label ("You:"
+ * heads a chat window), and inside a sentence it is whoever the sentence opened on ("The
+ * customer leans in and he says"). The one clause holds no clause of its own ("notices the
+ * tablet lights up and says"), and ", saying" follows only a clause with no object ("holds up
+ * a napkin, saying" may be the napkin).
+ *
  * Six reviews found the line lost through every wider reading. A list of things that carry
  * writing is never whole ("A napkin beside the barista says"). Reading a sentence as clauses
  * misses the subject it cannot see ("then the screen behind her flashes and says", "and bright
@@ -1228,12 +1249,42 @@ function leadsIntoSpeech(text: string, start: number, end: number, spoken: Spoke
     (words.length === 1 && (/^(?:she|he|i|we|you)$/.test(words[0]) || (head.length > 0 && words[0] === head)))
     || (spoken.speaker.length > 1 && words.join(' ') === spoken.speaker.join(' '))
   );
-  const withoutArticle = (words: string[]) => (/^(?:the|a|an)$/.test(words[0] ?? '') ? words.slice(1) : words);
+  const isPronoun = (word: string | undefined) => /^(?:she|he|i|we|you)$/.test(word ?? '');
+  const isArticle = (word: string | undefined) => /^(?:the|a|an)$/i.test(word ?? '');
+  const withoutArticle = (words: string[]) => (isArticle(words[0]) ? words.slice(1) : words);
+  // One word that describes the speaker, after an article: "the young barista".
+  const describes = (word: string | undefined) => DESCRIBES_A_PERSON.test(word ?? '');
+  // A word before a gesture: "a warm smile".
+  const plainWord = (word: string | undefined) => /^\p{L}+$/u.test(word ?? '') && !SECOND_CLAUSE.test(word ?? '');
+  // How many words open these on the speaker, 0 for none: "barista", "young barista" after an
+  // article, "barista's hand", "her hand", "she". `owning` also takes the speaker's anything
+  // ("barista's shirt"), for telling who a later "she" is.
+  const opensOnSpeaker = (words: string[], owning: 'body' | 'anything' = 'body'): number => {
+    const named = withoutArticle(words.map((word) => word.toLowerCase()));
+    const described = named.length < words.length && describes(named[0]) && !isSpeaker([bare(named[0])]) ? 1 : 0;
+    if (/^(?:her|his)$/.test(named[0] ?? '') && BODY_PART.test(named[1] ?? '')) {
+      return 2;
+    }
+    for (const skipped of [0, described]) {
+      for (const length of [spoken.speaker.length, 1]) {
+        const subject = named.slice(skipped, skipped + length);
+        if (length < 1 || subject.length < length) {
+          continue;
+        }
+        const owned = /['’]s$/.test(subject[length - 1]);
+        const names = subject.map((word, index) => bare(index === length - 1 ? word.replace(/['’]s$/, '') : word));
+        if (isSpeaker(names) && (!owned || owning === 'anything' || BODY_PART.test(named[skipped + length] ?? ''))) {
+          return skipped + (owned ? length + 1 : length);
+        }
+      }
+    }
+    return 0;
+  };
 
-  // 1. A label, alone in its sentence.
+  // 1. A label, alone in its sentence. A pronoun is no label: "You:" heads a chat window.
   if (/:$/.test(lead) && !/[:"“”]/.test(lead.slice(0, -1))) {
     const named = withoutArticle(comparableWords(lead.slice(0, -1).replace(/\([^)]*\)/g, ' ')).split(' ').filter((word) => word.length > 0));
-    if (named.length > 0 && (isSpeaker(named) || isVoice(named))) {
+    if (named.length > 0 && ((isSpeaker(named) && !isPronoun(named[0])) || isVoice(named))) {
       return true;
     }
   }
@@ -1270,10 +1321,20 @@ function leadsIntoSpeech(text: string, start: number, end: number, spoken: Spoke
       continue;
     }
     if (isSpeaker(subject.map(bare)) || isVoice(subject.map(bare))) {
-      const before = words.slice(0, -length);
-      const article = /^(?:the|a|an)$/i.test(before[before.length - 1] ?? '') ? 1 : 0;
+      const pronoun = length === 1 && isPronoun(bare(subject[0]));
+      let before = words.slice(0, -length);
+      // "the young barista": one describing word between an article and the speaker's name.
+      if (!pronoun && !isArticle(before[before.length - 1]) && isArticle(before[before.length - 2]) && describes(before[before.length - 1])) {
+        before = before.slice(0, -1);
+      }
+      const article = isArticle(before[before.length - 1]) ? 1 : 0;
       const then = /^then$/i.test(before[before.length - 1 - article] ?? '') ? 1 : 0;
       const opener = before[before.length - 1 - article - then];
+      // A "she" or "he" inside a sentence is whoever the sentence opened on: "The customer
+      // leans in and he says" is the customer.
+      if (pronoun && opener !== undefined && opensOnSpeaker(words, 'anything') === 0) {
+        return false;
+      }
       // Head of the sentence, or of a clause: after a comma, or a word that opens one
       // ("…, then she says"). "and the barista" may close a list of things ("a doodle of the
       // customer and the barista says"), so there a comma has to come first; "and she" cannot.
@@ -1281,7 +1342,7 @@ function leadsIntoSpeech(text: string, start: number, end: number, spoken: Spoke
         return true;
       }
       if (/^(?:and|but)$/i.test(opener)) {
-        return /^(?:she|he|i|we|you)$/.test(bare(subject[0])) || /,$/.test(before[before.length - 2 - article - then] ?? '');
+        return pronoun || /,$/.test(before[before.length - 2 - article - then] ?? '');
       }
       return BEFORE_A_SPEAKER.test(opener);
     }
@@ -1314,34 +1375,39 @@ function leadsIntoSpeech(text: string, start: number, end: number, spoken: Spoke
   if (!participles.every((part) => PERSONS_PARTICIPLE.test(part))) {
     return false;
   }
-  // The clause opens on the speaker ("The barista slides…", "The barista's hand slides…"), its
-  // next word is the speaker's verb ("slides", "gracefully glides": "The barista mug sits" is a
-  // mug, "The barista bots dance" are bots), and nothing in it joins a second clause on.
+  // The clause opens on the speaker ("The barista slides…", "The young barista's hand
+  // slides…"), its next word is the speaker's verb ("slides", "gracefully glides": "The barista
+  // mug sits" is a mug, "The barista bots dance" are bots), and it holds no clause of its own.
   const clauseWords = clause.split(/\s+/).filter((word) => word.length > 0);
-  const named = withoutArticle(clauseWords.map((word) => word.toLowerCase()));
-  let subjectLength = 0;
-  if (/^(?:her|his)$/.test(named[0] ?? '') && BODY_PART.test(named[1] ?? '')) {
-    subjectLength = 2;
-  } else {
-    for (const length of [spoken.speaker.length, 1]) {
-      const subject = named.slice(0, length);
-      const owned = /['’]s$/.test(subject[subject.length - 1] ?? '');
-      const names = subject.map((word, index) => bare(index === subject.length - 1 ? word.replace(/['’]s$/, '') : word));
-      if (length >= 1 && subject.length === length && isSpeaker(names) && (!owned || BODY_PART.test(named[length] ?? ''))) {
-        subjectLength = owned ? length + 1 : length;
-        break;
-      }
-    }
-  }
+  const subjectLength = opensOnSpeaker(clauseWords);
   if (subjectLength === 0) {
     return false;
   }
-  const rest = named.slice(subjectLength);
-  const isVerb = (word: string | undefined) => word !== undefined && /^\p{L}+[^s]s$/u.test(word);
+  const rest = withoutArticle(clauseWords.map((word) => word.toLowerCase())).slice(subjectLength);
+  // "with a smile" is how the speaker says it, not a second clause.
+  const gesture = rest.findIndex((word, index) => word === 'with' && isArticle(rest[index + 1])
+    && (GESTURE.test(rest[index + 2] ?? '') || (plainWord(rest[index + 2]) && GESTURE.test(rest[index + 3] ?? ''))));
+  if (gesture >= 0) {
+    rest.splice(gesture, GESTURE.test(rest[gesture + 2]) ? 3 : 4);
+  }
+  const isVerb = (word: string | undefined) => word !== undefined && /^\p{L}+[^s]s$/u.test(word) && !NOT_A_VERB_IN_S.test(word);
   const verbAt = isVerb(rest[0]) ? 0 : (/ly$/.test(rest[0] ?? '') && isVerb(rest[1]) ? 1 : -1);
-  return verbAt >= 0
-    && (rest[verbAt + 1] === undefined || AFTER_A_VERB.test(rest[verbAt + 1]))
-    && !rest.some((word) => SECOND_CLAUSE.test(bare(word)));
+  if (verbAt < 0 || TAKES_A_CLAUSE.test(rest[verbAt])) {
+    return false;
+  }
+  const afterVerb = rest.slice(verbAt + 1);
+  if (afterVerb.length > 0 && !AFTER_A_VERB.test(afterVerb[0])) {
+    return false;
+  }
+  // ", saying" after an object may be the object's ("holds up a napkin, saying"): there the
+  // clause has to end on the verb, a direction or a manner ("leans in", "smiles warmly").
+  if (/,$/.test(joiner) && !afterVerb.every((word) => CLOSES_A_BARE_CLAUSE.test(word))) {
+    return false;
+  }
+  // A second word in -s that no "the" or "her" makes a plural is a second verb: "notices the
+  // tablet lights up and says".
+  return !afterVerb.some((word, index) => SECOND_CLAUSE.test(bare(word))
+    || (isVerb(word) && !BEFORE_A_PLURAL.test(afterVerb[index - 1] ?? rest[verbAt])));
 }
 
 /**
