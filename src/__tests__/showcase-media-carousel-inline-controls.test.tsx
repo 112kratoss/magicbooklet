@@ -116,6 +116,11 @@ function viewportOf(container: HTMLElement) {
   return container.querySelector<HTMLElement>('[data-showcase-media-viewport]')!;
 }
 
+/** The seek preview drawn above the track: its time label's box, which is positioned. */
+function previewOf(label: string) {
+  return screen.getByText(label, { exact: true }).parentElement!;
+}
+
 function controlsOf(container: HTMLElement) {
   return container.querySelector<HTMLElement>('[data-inline-video-controls]');
 }
@@ -134,6 +139,8 @@ beforeEach(() => {
   stubMediaQueries();
   playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
   pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  // The seek preview frees its element's decoder with load() as it goes; jsdom has none.
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
   vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(1280);
   vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(720);
   // jsdom lays nothing out: the shared playback hook takes a clip of no size for
@@ -354,7 +361,12 @@ describe('Home’s feed player (inlineControls)', () => {
     fireEvent.pointerDown(slider, { clientX: 150, pointerId: 7, button: 0 });
     expect(setPointerCapture).toHaveBeenCalledWith(7);
     expect(media.currentTime).toBe(5);
-    expect(screen.getByText('0:05')).toHaveStyle({ left: '50px' });
+    // The seek preview shows the time with a picture of the clip, drawn from
+    // the stream that plays by an element of its own.
+    const picture = previewOf('0:05').querySelector('video');
+    expect(picture).not.toBeNull();
+    expect(picture).not.toBe(video);
+    expect(picture!.getAttribute('src')).toBe(video.getAttribute('src'));
 
     fireEvent.pointerMove(slider, { clientX: 250, pointerId: 7 });
     expect(media.currentTime).toBe(15);
@@ -362,12 +374,13 @@ describe('Home’s feed player (inlineControls)', () => {
     fireEvent.pointerUp(slider, { clientX: 250, pointerId: 7 });
 
     // Hovering after the drag only says where the pointer is.
-    fireEvent.pointerMove(slider, { clientX: 160 });
+    fireEvent.pointerMove(slider, { clientX: 200 });
     expect(media.currentTime).toBe(15);
-    expect(screen.getByText('0:06')).toHaveStyle({ left: '60px' });
-    // Near an end the label keeps clear of the frame's edge.
+    // Centred on the pointer: 100 px along, less half the 160 px box.
+    expect(previewOf('0:10')).toHaveStyle({ left: '20px' });
+    // Near an end the preview keeps inside the track.
     fireEvent.pointerMove(slider, { clientX: 101 });
-    expect(screen.getByText('0:00')).toHaveStyle({ left: '24px' });
+    expect(previewOf('0:00')).toHaveStyle({ left: '0px' });
 
     fireEvent.pointerLeave(slider);
     expect(screen.queryByText('0:00')).toBeNull();

@@ -389,6 +389,10 @@ function FeedPostCardView({
                         priority={priorityMedia}
                         priorityPoster={priorityPoster}
                         autoPlayVideo={autoPlayMedia || undefined}
+                        // Home's feed player: the pointer shows the bar (seek,
+                        // time, full screen) instead of starting the clip, and
+                        // the sound button stays.
+                        inlineControls
                         // `w-full` is load-bearing: with `width: auto`, CSS
                         // aspect-ratio transfers the max-height back into width,
                         // shrinking the frame to a left-aligned column. Full width

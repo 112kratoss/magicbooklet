@@ -5,7 +5,7 @@ import { CircleAlert, ChevronLeft, ChevronRight, Images, Maximize2, Play, Rotate
 
 import { useInlineMediaPlayback } from '@/components/useInlineMediaPlayback';
 import InlineVideoControls from '@/components/inline-video/InlineVideoControls';
-import SeekHoverLabel from '@/components/inline-video/SeekHoverLabel';
+import SeekPreview from '@/components/inline-video/SeekPreview';
 import { isFeedSoundMuted, setFeedSoundMuted, useFeedSoundMuted } from '@/components/inline-video/feed-sound';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
@@ -906,9 +906,16 @@ export default function ShowcaseMediaCarousel({
             onToggleSound={toggleFeedSound}
             onFullscreen={openFullscreen}
             renderSeekHover={(hover) => (
-              // The time under the pointer. The seek preview takes this place:
-              // it draws `activePlaybackUrl` at `hover.time`, over `posterUrl`.
-              <SeekHoverLabel x={hover.x} trackWidth={hover.trackWidth} label={hover.label} />
+              // A picture of the clip at the point under the pointer, with its
+              // time: the stream that plays, seeked by an element of its own.
+              <SeekPreview
+                src={activePlaybackUrl}
+                time={hover.time}
+                x={hover.x}
+                trackWidth={hover.trackWidth}
+                label={hover.label}
+                posterUrl={posterUrl}
+              />
             )}
           />
         ) : null}
