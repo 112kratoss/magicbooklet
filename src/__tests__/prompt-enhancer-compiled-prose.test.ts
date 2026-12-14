@@ -682,3 +682,110 @@ describe('a time stamp that leads a beat, and numbers that do not', () => {
   });
 });
 
+/**
+ * From the fourth pass (2026-12-14). Speech is the thing to prove: a quoted copy of the line is
+ * the line being said only where its speaker says it, the speaker the dialogue field names, a
+ * "she" or "he", or a voice. Captions usually repeat the spoken line, and with a list of things
+ * that carry writing as the only test, any label or thing not on the list was a speaker, and
+ * the creator's "X says:" sentence was dropped for it.
+ */
+describe('the line as on-screen text, in a form no list would name', () => {
+  const plan = (actionBeat: string) => ({
+    ...SPOKEN_PLAN,
+    dialogue: 'Barista says: "Fresh today"',
+    shots: [{ ...SPOKEN_PLAN.shots[0], startState: '', endState: '', actionBeat }],
+  });
+
+  it.each([
+    'The barista pours the milk. Captions: "Fresh today"',
+    'The barista pours the milk. Bold captions: "Fresh today"',
+    'The barista pours the milk. Onscreen: "Fresh today"',
+    'The barista pours the milk. Lower third: "Fresh today"',
+    'The barista pours the milk. Written in chalk: "Fresh today"',
+    'The barista pours the milk. Behind her: "Fresh today"',
+    'The sign behind her says "Fresh today" as she pours the milk',
+    'A sign above the counter says "Fresh today" in pink chalk',
+    'The mug in her hand says "Fresh today" in looping script',
+    'The captions say "Fresh today" across the lower third',
+    'Big bold letters say "Fresh today" over the shot',
+    'Bold words appear saying "Fresh today" over the shot',
+  ])('%s: the spoken line is still written', (actionBeat) => {
+    const veo = compile('veo-3.1', plan(actionBeat));
+
+    expect(veo).toContain('"Fresh today"');
+    expect(veo).toContain('Barista says: Fresh today');
+  });
+
+  it.each([
+    'The barista slides the cup forward and says "Fresh today" with a grin',
+    'She says "Fresh today" and slides the cup forward',
+    'The barista smiles while saying "Fresh today" to the customer',
+    'The barista pours the milk. Barista (warmly): "Fresh today"',
+    'The barista pours the milk. VO: "Fresh today"',
+    'The barista pours the milk as the voiceover says "Fresh today"',
+  ])('%s: the speaker says it, so it is written once', (actionBeat) => {
+    const seedance = compile('seedance-2', plan(actionBeat));
+
+    expect(count(seedance, 'Fresh today')).toBe(1);
+    expect(seedance).toContain('"Fresh today"');
+  });
+
+  it('a speaker the narrative names otherwise is not proven, so the line is written twice, never lost', () => {
+    const seedance = compile('seedance-2', plan('The woman slides the cup forward and says "Fresh today" with a grin'));
+
+    expect(seedance).toContain('Barista says: "Fresh today"');
+  });
+});
+
+describe('a line that ends on an inch mark', () => {
+  it('is replaced whole', () => {
+    const line = 'It is only 6"';
+    const seedance = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      dialogue: `Barista says: "${line}"`,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista holds up the tray and says '${line}' to the lens` }],
+    });
+
+    expect(seedance).toContain(`and says "${line}" to the lens`);
+    expect(count(seedance, 'It is only 6')).toBe(1);
+  });
+});
+
+describe('time stamps the planner sets off without a full stop', () => {
+  const beat = (actionBeat: string) => compile('seedance-2-5', {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
+  }, { duration: 10, sound: true });
+
+  it('on lines of their own', () => {
+    const prompt = beat('0-3s: A bottle lies in silk\n3-7s: A hand lifts it\n7-10s: It turns to the light');
+
+    expect(prompt.match(/\d+\s*-\s*\d+\s*s:/g)).toEqual(['0-10s:']);
+    expect(prompt).toContain('A bottle lies in silk');
+    expect(prompt).toContain('It turns to the light');
+  });
+
+  it('after a comma or a semicolon', () => {
+    const prompt = beat('A bottle lies in silk, 3-7s: a hand lifts it; 7-10s: it turns to the light');
+
+    expect(prompt).toContain('0-10s: A bottle lies in silk, a hand lifts it; it turns to the light.');
+  });
+
+  it.each([
+    '10:30-11:00: the morning rush builds at the counter',
+    '2-3s later the cup is empty on the counter',
+  ])('"%s" at the head of a beat is prose and stays', (actionBeat) => {
+    expect(beat(actionBeat)).toContain(`0-10s: ${actionBeat}.`);
+  });
+});
+
+describe('a cue that speaks the line and then names no sound', () => {
+  it('"with a warm smile" is manner, not sound', () => {
+    const prompt = compile('seedance-2', { ...SPOKEN_PLAN, audioCue: 'The barista says "Here you go, enjoy" with a warm smile' });
+
+    expect(prompt).toContain('Audio cues: natural room tone only, no BGM.');
+    expect(prompt).not.toContain('With a warm smile');
+  });
+});
+
