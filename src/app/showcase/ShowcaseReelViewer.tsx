@@ -2415,6 +2415,8 @@ export default function ShowcaseReelViewer({
                       // Credited to the ranked delivery that showed the post, as a feed card's thread is.
                       deliveryId={item.recommendation?.deliveryId ?? null}
                       onCommentCountChange={(nextCount) => recordCommentCount(item.id, nextCount)}
+                      // The thread ends the details the reader scrolls: its next comments come by themselves.
+                      loadMoreOnScroll
                     />
                   </div>
                 ) : null}

@@ -18,6 +18,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
+
 import { AlertsErrorCard } from './AlertsErrorCard';
 import { MARK_ALL_READ_AT_REST, MARK_ALL_READ_ON_OFFER, MARK_ALL_READ_SHAPE } from './mark-all-read-look';
 import type { WebNotification } from './web-notification';
@@ -106,6 +108,18 @@ export default function SignedInAlerts({
   onLoadOlder,
   onPressNotification,
 }: SignedInAlertsProps) {
+  // Older alerts come by themselves as the reader scrolls near the end, as the big apps' notification
+  // lists do (owner, 2026-12-14); nothing is drawn under the list here. The button stays for a failed
+  // page and for keyboard users. The app keeps its button: its alert-type switches sit under the list.
+  const listEnd = useLoadMoreOnScroll({
+    list: 'alerts',
+    hasMore: hasOlder,
+    loading: isLoadingOlder,
+    failed: olderError !== null,
+    onLoadMore: onLoadOlder,
+    cursor: notifications.length,
+  });
+
   return (
     <>
       {markAllError ? (
@@ -171,12 +185,14 @@ export default function SignedInAlerts({
           })}
           {/* The unread count covers every alert, so a busy inbox needs the ones past the first page. */}
           {hasOlder ? (
-            <div className="flex flex-col items-center gap-3 pt-3">
+            <div ref={listEnd} className="flex flex-col items-center gap-3 pt-3">
+              {/* aria-disabled while a page is read, not disabled: a page asked for by itself never
+                  takes keyboard focus off the button. A press meanwhile is refused by the page. */}
               <button
                 type="button"
                 onClick={onLoadOlder}
-                disabled={isLoadingOlder}
-                className="ui-focus-ring inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-2)] px-5 text-sm font-bold text-[var(--ui-text-secondary)] transition hover:bg-[var(--ui-surface-3)] hover:text-[var(--ui-text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                aria-disabled={isLoadingOlder || undefined}
+                className="ui-focus-ring inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-2)] px-5 text-sm font-bold text-[var(--ui-text-secondary)] transition hover:bg-[var(--ui-surface-3)] hover:text-[var(--ui-text-primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
               >
                 {isLoadingOlder ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
                 {isLoadingOlder ? 'Loading older alerts…' : 'Load older alerts'}

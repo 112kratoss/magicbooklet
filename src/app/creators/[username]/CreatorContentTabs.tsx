@@ -24,7 +24,9 @@ import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import ShowcaseReel from '@/app/showcase/ShowcaseReel';
 import { SHOWCASE_REEL_WARM_IDLE_TIMEOUT_MS, warmShowcaseReelViewer } from '@/app/showcase/showcase-reel-loader';
+import { keepListPages, listReturnViewerHint, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { scheduleIdleWork } from '@/lib/schedule-idle-work';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import type { CreatorProfilePage, CreatorProfilePageData } from '@/lib/creator-profile';
 import {
   blockCreatorAfterConfirmation,
@@ -56,6 +58,11 @@ import { itemsWithoutBlockedRemixCredits } from '../../../../ugc-mobile/lib/remi
 import { postViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 
 const PAGE_SIZE = 24;
+
+/** A creator's posts as drawn, every page loaded, for Back or Forward to their page to draw again. */
+type CreatorPages = Pick<CreatorProfilePageData, 'items' | 'pageInfo'>;
+
+const creatorPagesKey = (username: string) => `creator:${username}`;
 const tabHashes: Record<CreatorTab, string> = CREATOR_TAB_HASHES;
 
 function getTabFromHash(hash: string): CreatorTab {
@@ -124,7 +131,18 @@ function CreatorContentTabsView({
   // The tab the address named was drawn from the first paint by the stylesheet; the page takes
   // it over once it draws that tab (src/lib/address-first-paint.ts).
   useFirstPaintMark(CREATOR_TAB_MARK, activeTab === 'creations' ? null : activeTab);
-  const [pageInfo, setPageInfo] = useState(initialData.pageInfo);
+  // Back or Forward to the page draws every post it had loaded (owner, 2026-12-14: Back came to the
+  // first 24, the place cut short; `list-return.ts`): the server's first page as Next kept it, then
+  // the posts loaded after it. Never at the first load, which hydrates the server's markup.
+  const [returned] = useState<CreatorPages | null>(() => {
+    const kept = readReturnPages<CreatorPages>(creatorPagesKey(initialData.profile.username));
+    if (!kept) return null;
+    const items = withLaterPages(kept.items, initialData.items, (item) => item.id, initialData.pageInfo.hasMore);
+    return items.length > initialData.items.length ? { items, pageInfo: kept.pageInfo } : null;
+  });
+  // The server's first page, as the page mounted with it: a fresh one (a refresh) starts the list again.
+  const [mountedItems] = useState(initialData.items);
+  const [pageInfo, setPageInfo] = useState(returned?.pageInfo ?? initialData.pageInfo);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [observerSupported, setObserverSupported] = useState(true);
@@ -150,7 +168,7 @@ function CreatorContentTabsView({
     addSavedItemIds,
     toggleSave,
   } = useOptimisticPostSave({
-    initialItems: initialData.items,
+    initialItems: returned && initialData.items === mountedItems ? returned.items : initialData.items,
     accessToken: session?.access_token ?? null,
     isSignedIn: Boolean(user && session?.access_token),
     onAuthRequired: () => router.push(`/login?returnUrl=${encodeURIComponent(profilePath)}`),
@@ -163,6 +181,18 @@ function CreatorContentTabsView({
   // said "Unlocked". Their own recipes are read apart, as the Marketplace reads them, and marked here;
   // a creator with no recipe has none to mark, and nothing is asked.
   const unlockedRecipeIds = useViewerUnlockedRecipeIds({ enabled: initialData.stats.unlocks > 0 });
+  // Kept for Back or Forward to the page, for the account that read them (`list-return.ts`).
+  const viewerId = user?.id ?? null;
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
+  useEffect(() => {
+    keepListPages<CreatorPages>(creatorPagesKey(initialData.profile.username), viewerId ?? listReturnViewerHint(), {
+      items: loadedItems,
+      pageInfo,
+    });
+  }, [initialData.profile.username, keptListForgets, loadedItems, pageInfo, viewerId]);
+  // Drawn from the first render, so the place is put back as the page mounts.
+  usePlaceOnReturn(true);
   const items = useMemo(
     () => withViewerUnlockedRecipes(loadedItems, unlockedRecipeIds),
     [loadedItems, unlockedRecipeIds],

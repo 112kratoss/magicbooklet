@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { BookOpen, Box, Clock3, Search, Wrench, X } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -159,6 +159,7 @@ import type {
   ShowcasePostResponse,
 } from '@/lib/types';
 import { useSearchTypeahead } from '@/lib/use-search-typeahead';
+import { useScrollEndPaging } from '@/lib/use-scroll-end-paging';
 import { formatUnlockCreditPrice } from '@/lib/pricing';
 
 // `scope` is the query and tab an answer was asked for, whatever the order.
@@ -1324,6 +1325,30 @@ export function ExploreSearchOverlay({
     const timer = setTimeout(() => void runSearch(null, true), relatedFollowUpDelay);
     return () => clearTimeout(timer);
   }, [relatedFollowUpDelay, runSearch]);
+
+  // The next page of results comes by itself as the reader scrolls near the
+  // list's end (owner, 2026-12-14), and Show more stays. Never when Show more
+  // could not be pressed, nor while the search in front is asked again for its
+  // related posts, a request a page would cancel (the web holds its Show more
+  // for it too), and a page that failed waits for a press. Show more is drawn
+  // inside the results, with the related posts after it, so the list's end is
+  // where the results start plus where Show more stands in them.
+  const paging = useScrollEndPaging({
+    list: requestKey ?? '',
+    canAsk: visible && showingResults && nextCursor !== null && !loadingMore && !retryBlocked && !shownFailure
+      && relatedFollowUpDelay === null,
+    onEndReached: () => {
+      if (nextCursor) void runSearch(nextCursor);
+    },
+  });
+  const resultsTop = useRef(0);
+  const showMoreTop = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    showMoreTop.current = null;
+  }, [requestKey]);
+  const placeListEnd = () => {
+    if (showMoreTop.current !== null) paging.setEndY(resultsTop.current + showMoreTop.current);
+  };
   // They can arrive after the results a screen reader has already been through: said when they do.
   const relatedStatus = response && showingResults ? searchRelatedStatus(searchRelatedPosts(type, response).length) : '';
   useEffect(() => {
@@ -1556,6 +1581,9 @@ export function ExploreSearchOverlay({
       <Animated.View style={[{ flex: 1 }, entrance.styles.contentStyle]}>
       <KeyboardInsetScrollView
         ref={resultsScrollRef}
+        onScroll={paging.scrollHandlers.onScroll}
+        onLayout={paging.scrollHandlers.onLayout}
+        scrollEventThrottle={paging.scrollHandlers.scrollEventThrottle}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         // A clip a closed reel left playing in its pin rests once the results move.
@@ -1670,7 +1698,13 @@ export function ExploreSearchOverlay({
             <StatusBlock title={SEARCH_IDLE_TITLE} body={SEARCH_IDLE_BODY} />
           )
         ) : shownResponse && resultCount > 0 ? (
-          <View style={{ gap: 25 }}>
+          <View
+            onLayout={(event) => {
+              resultsTop.current = event.nativeEvent.layout.y;
+              placeListEnd();
+            }}
+            style={{ gap: 25 }}
+          >
             <RelatedSearches searches={relatedSearches} onSearch={searchRelated} />
             {entities.length ? (
               <View style={{ gap: 10 }}>
@@ -1719,7 +1753,16 @@ export function ExploreSearchOverlay({
                   : null}
               </View>
             ) : null}
-            {nextCursor ? <SecondaryButton disabled={loadingMore || retryBlocked} label={loadingMore ? SEARCH_LOADING_MORE_LABEL : SEARCH_SHOW_MORE_LABEL} onPress={() => void runSearch(nextCursor)} /> : null}
+            {nextCursor ? (
+              <View
+                onLayout={(event) => {
+                  showMoreTop.current = event.nativeEvent.layout.y;
+                  placeListEnd();
+                }}
+              >
+                <SecondaryButton disabled={loadingMore || retryBlocked} label={loadingMore ? SEARCH_LOADING_MORE_LABEL : SEARCH_SHOW_MORE_LABEL} onPress={() => void runSearch(nextCursor)} />
+              </View>
+            ) : null}
             <RelatedPosts posts={relatedPosts} columns={postColumns} onOpen={openPost} />
             {shownFailure ? <Text accessibilityRole="alert" style={{ color: theme.colors.danger, textAlign: 'center', fontSize: 13 }}>{searchFailedLine(shownFailure.message)}</Text> : null}
           </View>

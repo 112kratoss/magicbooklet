@@ -12,9 +12,12 @@ import {
   Text,
 } from '@/components/DesignSystem';
 import { useAddressParam, writeAddressParam } from '@/lib/address-param';
+import { keepListPages, readReturnPages, useKeptListForgets, withLaterPages } from '@/lib/list-return';
 import { TEMPLATE_INPUT_FILTERS, TEMPLATE_INPUT_MARK, type TemplateInputFilter } from '@/lib/address-first-paint';
 import { useFirstPaintMark } from '@/lib/use-first-paint-mark';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import { listTemplatePage, listTemplates } from './api';
 import { PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
@@ -52,20 +55,24 @@ function CatalogSkeleton() {
  * Load more, with a failed attempt's message above a button that then says
  * Try again. Under the grid and under "No matching templates" alike: the
  * second place showed neither, so a failure there looked like nothing.
+ * `listEnd`: the grid's end, where the next page is asked for by itself as the
+ * reader scrolls near it; under "No matching templates" only a press asks.
  */
 function LoadMoreTemplates({
   className,
   error,
   isLoading,
   onLoadMore,
+  listEnd,
 }: {
   className: string;
   error: string | null;
   isLoading: boolean;
   onLoadMore: () => void;
+  listEnd?: (node: Element | null) => void;
 }) {
   return (
-    <div className={`${className} flex flex-col items-center gap-3`}>
+    <div ref={listEnd} className={`${className} flex flex-col items-center gap-3`}>
       {error ? <div role="alert"><Text variant="bodySm">{error}</Text></div> : null}
       <Button variant="secondary" onClick={onLoadMore} disabled={isLoading}>
         {isLoading ? 'Loading…' : error ? 'Try again' : 'Load more templates'}
@@ -73,6 +80,13 @@ function LoadMoreTemplates({
     </div>
   );
 }
+
+/** The public catalog as drawn, every page loaded, for Back or Forward to it to draw again. */
+type TemplatePages = { templates: MediaTemplate[]; nextCursor: string | null };
+
+// The same for every reader: the public list carries nothing of the viewer's.
+const TEMPLATES_LIST_KEY = 'templates:public';
+const templateIdOf = (template: MediaTemplate) => template.id;
 
 export default function TemplateCatalogClient({
   mode = 'public',
@@ -98,10 +112,20 @@ export default function TemplateCatalogClient({
 }) {
   const { session, isLoading: isAuthLoading } = useAuth();
   const hasInitialPublicTemplates = mode === 'public' && initialTemplates !== undefined;
-  const [templates, setTemplates] = useState<MediaTemplate[]>(
-    hasInitialPublicTemplates ? initialTemplates : []
-  );
-  const [isLoading, setIsLoading] = useState(!hasInitialPublicTemplates);
+  // Back or Forward to the catalog draws every template it had loaded (owner, 2026-12-14: Back came
+  // to the first 48, the place cut short; `list-return.ts`): the server's first page, then those
+  // loaded after it. Never at the first load, which hydrates the server's markup.
+  const [opening] = useState<TemplatePages | null>(() => {
+    const first = hasInitialPublicTemplates ? { templates: initialTemplates, nextCursor: initialNextCursor } : null;
+    const kept = mode === 'public' ? readReturnPages<TemplatePages>(TEMPLATES_LIST_KEY, null) : null;
+    if (!kept) return first;
+    if (!first) return kept;
+    const shown = withLaterPages(kept.templates, first.templates, templateIdOf, first.nextCursor !== null);
+    return shown.length > first.templates.length ? { templates: shown, nextCursor: kept.nextCursor } : first;
+  });
+  const [templates, setTemplates] = useState<MediaTemplate[]>(opening?.templates ?? []);
+  const templatesRef = useRef(templates);
+  const [isLoading, setIsLoading] = useState(opening === null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   // The server's HTML draws the search field, and a filter typed before the page's script ran
@@ -118,7 +142,7 @@ export default function TemplateCatalogClient({
   const chooseInputFilter = (value: InputFilter) => {
     writeAddressParam(INPUT_FILTER_PARAM, value === 'all' ? null : value);
   };
-  const [nextCursor, setNextCursor] = useState(initialNextCursor);
+  const [nextCursor, setNextCursor] = useState(opening?.nextCursor ?? null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   // Apart from the first-load error, which replaces the grid.
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
@@ -142,8 +166,10 @@ export default function TemplateCatalogClient({
     void load
       .then((page) => {
         if (!active) return;
-        setTemplates(page.templates);
-        setNextCursor(page.nextCursor);
+        // The first page read again under the pages Back drew keeps them after it.
+        const shown = withLaterPages(templatesRef.current, page.templates, templateIdOf, page.nextCursor !== null);
+        setTemplates(shown);
+        if (shown.length === page.templates.length) setNextCursor(page.nextCursor);
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : 'Could not load templates.');
@@ -156,6 +182,15 @@ export default function TemplateCatalogClient({
       active = false;
     };
   }, [hasInitialPublicTemplates, isWaitingForOwnerSession, mode, ownerToken]);
+
+  // A list on screen keeps its pages again when kept lists are forgotten (`list-return.ts`).
+  const keptListForgets = useKeptListForgets();
+  useEffect(() => {
+    templatesRef.current = templates;
+    if (mode !== 'public' || isLoading || error) return;
+    keepListPages<TemplatePages>(TEMPLATES_LIST_KEY, null, { templates, nextCursor });
+  }, [error, isLoading, keptListForgets, mode, nextCursor, templates]);
+  usePlaceOnReturn(!isLoading);
 
   const filteredTemplates = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -193,6 +228,18 @@ export default function TemplateCatalogClient({
       setIsLoadingMore(false);
     }
   }
+
+  // The catalog's next page comes by itself as the reader scrolls near the grid's end (owner,
+  // 2026-12-14); the button stays for a failed page and for keyboard users.
+  const gridEnd = useLoadMoreOnScroll({
+    list: 'templates',
+    hasMore: !isOwnerMode && nextCursor !== null,
+    loading: isLoadingMore,
+    failed: loadMoreError !== null,
+    held: isLoading,
+    onLoadMore: () => void loadMore(),
+    cursor: nextCursor,
+  });
 
   const shownPresets = isOwnerMode ? [] : presets;
   const hasPresets = shownPresets.length > 0;
@@ -311,6 +358,7 @@ export default function TemplateCatalogClient({
                 error={loadMoreError}
                 isLoading={isLoadingMore}
                 onLoadMore={() => void loadMore()}
+                listEnd={gridEnd}
               />
             ) : null}
           </>

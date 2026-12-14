@@ -49,7 +49,10 @@
 // (fixtures/creator-page-recipes.json), which creator-page-own-recipe-chips.spec.ts draws for that
 // creator, another reader and a visitor.
 // And a post shared by link with a paid recipe, by a creator of its own
-// (fixtures/link-only-post-paid-recipe.json), whose page offers the unlock.
+// (fixtures/link-only-post-paid-recipe.json), whose page offers the unlock. And a creator page longer
+// than its first page, /creators/e2e-long-page-creator: thirty pictures made elsewhere by a creator of
+// their own (fixtures/creator-page-long.json, the rows built below), which
+// back-keeps-loaded-lists.spec.ts loads more of, leaves and comes Back to.
 // A page added here brings each of its reads, matched by method, path and the filters that name
 // its own rows: a whole table answered with no rows would change what every other page draws.
 //
@@ -240,6 +243,91 @@ const startPostIds = `in.(${startPosts.posts.map(({ id }) => id).join(',')})`;
 const startPostGenerationIds = `in.(${startPosts.generations.map(({ id }) => id).join(',')})`;
 // The creator page's posts, newest first, as its read answers them and the hydration names them.
 const recipePagePostIds = `in.(${recipePage.posts.map(({ id }) => id).join(',')})`;
+
+// A creator page longer than its first page: thirty pictures made elsewhere, newest first. The page
+// asks for its first page and one more (fetchCreatorPostRows), keeps the first 24 and hydrates
+// those, so its later reads name those 24; the browser asks for the rest itself, which the spec
+// answers. The fixture names the creator; its rows are built here, in creator-page-recipes.json's shape.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const longPage = require('../fixtures/creator-page-long.json');
+const longPagePosts = Array.from({ length: longPage.postCount }, (_, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  return {
+    id: `${longPage.postIdPrefix}${number}`,
+    user_id: longPage.creator.id,
+    generation_id: null,
+    visibility: 'public',
+    output_url: null,
+    showcase_asset_path: null,
+    prompt: `A picture for the long creator page, number ${number}.`,
+    title: `${longPage.titlePrefix}${number}`,
+    body: '',
+    category: 'image',
+    creation_mode: null,
+    post_format: 'media',
+    save_count: 0,
+    remix_count: 0,
+    comment_count: 0,
+    created_at: new Date(Date.UTC(2026, 11, 1, 10, 0, 0) - index * 60_000).toISOString(),
+    source_kind: 'external',
+    source_tool: longPage.toolLabel,
+    source_tool_slug: longPage.toolSlug,
+    review_status: 'visible',
+    remixes_allowed: true,
+    remix_parent_post_id: null,
+    remix_parent_user_id: null,
+    remix_origin_user_id: null,
+    is_nsfw: false,
+    archived_at: null,
+  };
+});
+const longPageFirstPage = longPagePosts.slice(0, longPage.pageSize);
+const longPageFirstPageIds = `in.(${longPageFirstPage.map(({ id }) => id).join(',')})`;
+const longPageMedia = longPageFirstPage.map((post, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  const path = `${longPage.creator.id}/long-${number}`;
+  return {
+    id: `e2e-long-page-cover-${number}`,
+    post_id: post.id,
+    storage_path: `${path}.png`,
+    external_url: null,
+    media_kind: 'image',
+    content_type: 'image/png',
+    original_name: `long-${number}.png`,
+    width: 1080,
+    height: 1350,
+    duration_seconds: null,
+    sort_order: 0,
+    posts: { user_id: longPage.creator.id },
+    media_key: 'media-1',
+    preview_storage_path: `${path}.preview.e2e5a9e0.webp`,
+    preview_thumbhash: null,
+    preview_status: 'ready',
+    preview_attempt_count: 1,
+    preview_error: null,
+    preview_generated_at: post.created_at,
+    rendition_storage_path: null,
+    rendition_status: 'skipped',
+    rendition_attempt_count: 0,
+    rendition_error: null,
+    rendition_generated_at: null,
+    rendition_bytes: null,
+    teaser_storage_path: null,
+    teaser_bytes: null,
+    teaser_generated_at: null,
+    teaser_error: null,
+    source_unavailable_at: null,
+    display_storage_path: null,
+  };
+});
+const longPageStats = {
+  publicCreations: longPage.postCount,
+  totalSaves: 0,
+  totalRemixes: 0,
+  unlocks: 0,
+  totalUnlockSales: 0,
+  toolsUsed: [{ slug: longPage.toolSlug, label: longPage.toolLabel, count: longPage.postCount }],
+};
 
 // Two requests of the app's own authorization server, as its consent page reads them for the E2E
 // user (loadAgentConsent, src/lib/agent-oauth-server-service.ts): one for the full MCP server from
@@ -1248,6 +1336,63 @@ const READS = [
     path: '/rest/v1/rpc/get_public_post_resource_bundle_summaries',
     body: { p_post_ids: recipePage.posts.map(({ id }) => id) },
     answer: () => json(recipePage.bundles),
+  },
+  {
+    // The long creator page (loadCreatorProfileRow): its creator by handle.
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { username: `eq.${longPage.creator.username}` },
+    answer: ({ wantsObject }) => json(wantsObject ? longPage.creator : [longPage.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // fetchCreatorPostRows: all thirty, of which the page keeps its first 24 and learns more follow.
+    methods: ['GET', 'HEAD'],
+    path: '/rest/v1/posts',
+    filters: { user_id: `eq.${longPage.creator.id}`, visibility: 'eq.public' },
+    answer: ({ method }) => (method === 'HEAD'
+      ? new Response(null, { status: 200, headers: { 'content-range': `*/${longPagePosts.length}` } })
+      : json(longPagePosts, { 'content-range': `0-${longPagePosts.length - 1}/${longPagePosts.length}` })),
+  },
+  {
+    methods: ['POST'],
+    path: '/rest/v1/rpc/get_creator_profile_stats',
+    body: { p_creator_id: longPage.creator.id },
+    answer: () => json(longPageStats),
+  },
+  {
+    // resolvePostRowsToFeedItems, for the first page: a picture each...
+    methods: ['GET'],
+    path: '/rest/v1/post_media',
+    filters: { post_id: longPageFirstPageIds },
+    answer: () => json(longPageMedia, { 'content-range': `0-${longPageMedia.length - 1}/${longPageMedia.length}` }),
+  },
+  {
+    // ...their creator...
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `in.(${longPage.creator.id})` },
+    answer: () => json([longPage.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // ...no Made with rows...
+    methods: ['GET'],
+    path: '/rest/v1/post_source_tools',
+    filters: { post_id: longPageFirstPageIds },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // ...none marked NSFW...
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: longPageFirstPageIds, select: 'id,is_nsfw' },
+    answer: () => json(longPageFirstPage.map(({ id }) => ({ id, is_nsfw: false }))),
+  },
+  {
+    // ...and no recipes.
+    methods: ['POST'],
+    path: '/rest/v1/rpc/get_public_post_resource_bundle_summaries',
+    body: { p_post_ids: longPageFirstPage.map(({ id }) => id) },
+    answer: () => json([]),
   },
 ];
 

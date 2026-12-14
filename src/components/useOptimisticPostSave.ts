@@ -1,5 +1,6 @@
 'use client';
 
+import { forgetKeptListPages } from '@/lib/list-return';
 import { readJsonResponse } from '@/lib/read-json-response';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -310,6 +311,9 @@ export function useOptimisticPostSave<TItem extends SaveablePostItem>({
       // Told with the post still held here, so a tap made meanwhile waits for it.
       if (settled !== told) {
         told = settled;
+        // Unsaved: a Saved list Back draws again keeps its later pages as they were, and would
+        // still hold the post, its heart full (review of #1075). Lists are read afresh instead.
+        if (!settled) forgetKeptListPages();
         try {
           await onSuccess?.({ id, isSaved: settled, sourceSurface: run.sourceSurface });
         } catch {

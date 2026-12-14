@@ -9,8 +9,28 @@ import type { CreationMediaFilter, StudioPostFilter } from '@/lib/creation-works
  * An edit saved from Studio goes back there and names its post on the way,
  * for Studio to ring the post's card.
  */
+const CREATIONS_CACHE_KEY_PREFIX = 'magicbooklet:creations-cache:v1:';
+
 export function getCreationsWorkspaceCacheKey(userId: string): string {
-  return `magicbooklet:creations-cache:v1:${userId}`;
+  return `${CREATIONS_CACHE_KEY_PREFIX}${userId}`;
+}
+
+/**
+ * Forgets Studio's copy for every account the tab keeps one for: a post deleted, archived, restored
+ * or made private elsewhere (its post page) leaves the copy stale, and Studio, which keeps the
+ * pages after its first from it on the way back, would draw the post as it was (review of #1075).
+ */
+export function forgetEveryCreationsWorkspaceCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const storage = window.sessionStorage;
+    for (let index = storage.length - 1; index >= 0; index -= 1) {
+      const key = storage.key(index);
+      if (key?.startsWith(CREATIONS_CACHE_KEY_PREFIX)) storage.removeItem(key);
+    }
+  } catch {
+    // Storage can be unavailable (a private window); there is then no copy to forget.
+  }
 }
 
 export function forgetCreationsWorkspaceCache(userId: string | null | undefined): void {

@@ -110,6 +110,8 @@ export function ShowcaseDetailComments({
       commentCount={commentCount}
       onCommentCountChange={setCount}
       deliveryId={deliveryId}
+      // The thread ends the column the reader scrolls: its next comments come by themselves.
+      loadMoreOnScroll
     />
   );
 }
@@ -190,6 +192,8 @@ export function ShowcaseDetailCommentsPanel({
           deliveryId={deliveryId}
           layout="panel"
           onClose={context ? () => setOpenHere(false) : undefined}
+          // The panel is a list of its own: its next comments come by themselves.
+          loadMoreOnScroll
         />
       </div>
     </div>

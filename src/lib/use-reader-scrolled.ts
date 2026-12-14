@@ -25,6 +25,9 @@ function scrollsThePage(event: KeyboardEvent): boolean {
  * Another listing, picked in place or reached by Back and Forward, starts unscrolled.
  * `scrolledAtStart`: the reader had scrolled this listing already (in the first-paint shell, whose
  * scroll brought the interactive list in).
+ *
+ * Marketplace's, and every list that asks for its next page by itself through
+ * `useLoadMoreOnScroll` (`src/lib/use-load-more-on-scroll.ts`).
  */
 export function useReaderScrolled(listingKey: string, scrolledAtStart = false): boolean {
   const [scrolledListing, setScrolledListing] = useState<string | null>(scrolledAtStart ? listingKey : null);

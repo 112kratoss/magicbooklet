@@ -63,6 +63,7 @@ import { formatCompactCount, formatRelativeTime } from '@/lib/post-feed-presenta
 import { getCurrentInternalPath } from '@/lib/share';
 import { readPostCommentSort, usePostCommentSort } from '@/lib/post-comment-sort-memory';
 import { hasSupabaseAuthCookie } from '@/lib/supabase-auth-cookie';
+import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 import { useViewerSessionCheck } from '@/lib/viewer-session-check';
 
 import {
@@ -132,6 +133,14 @@ interface PostCommentsProps {
     layout?: 'flow' | 'panel';
     /** Draws a close button in the header; the caller hides the thread. */
     onClose?: () => void;
+    /**
+     * The next comments come by themselves as the reader scrolls near the end
+     * (owner, 2026-12-14), where the thread ends what the reader scrolls: the
+     * post page and the reel. Off in a feed card, whose thread sits between two
+     * posts: comments arriving on the way down would push the next post away,
+     * so "Load more comments" stays a press there. Replies are always a press.
+     */
+    loadMoreOnScroll?: boolean;
 }
 
 function emptyReplyPageState(): ReplyPageState {
@@ -175,6 +184,7 @@ export default function PostComments({
     deliveryId = null,
     layout = 'flow',
     onClose,
+    loadMoreOnScroll = false,
 }: PostCommentsProps) {
     const { session, user } = useAuth();
     const accessToken = session?.access_token ?? null;
@@ -585,6 +595,21 @@ export default function PostComments({
     const retryFailedRead = useCallback(() => {
         void readTopLevel(failedReadRef.current ?? { kind: 'first-page' });
     }, [readTopLevel]);
+
+    // The list's end: "Load more comments", or the line that stands in for it while comments are
+    // read (`loadMoreOnScroll`). A read that fails takes the button away and leaves its Retry above
+    // the list, so a failed page is never asked for again by itself. Inside the post page's
+    // scrolling panel or the reel's, the end is asked for once it shows in that box.
+    const listEnd = useLoadMoreOnScroll({
+        list: `comments:${postId}:${sort}`,
+        hasMore: loadMoreOnScroll && nextOffset !== null,
+        loading,
+        failed: loadError !== null,
+        onLoadMore: () => {
+            if (nextOffset !== null) void readTopLevel({ kind: 'next-page', offset: nextOffset });
+        },
+        cursor: nextOffset,
+    });
 
     const toggleReplies = useCallback(async (parentId: string) => {
         if (expandedIds.has(parentId)) {
@@ -1620,12 +1645,13 @@ export default function PostComments({
             ) : null}
 
             {loading && hasLoaded ? (
-                <p className="flex items-center justify-center gap-2 py-3 text-sm text-[var(--ui-text-muted)]">
+                <p ref={listEnd} className="flex items-center justify-center gap-2 py-3 text-sm text-[var(--ui-text-muted)]">
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     Loading comments…
                 </p>
             ) : !loadError && nextOffset !== null && hasLoaded ? (
                 <button
+                    ref={listEnd}
                     type="button"
                     onClick={() => void readTopLevel({ kind: 'next-page', offset: nextOffset })}
                     className="ui-focus-ring min-h-11 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-2)] px-4 text-sm font-bold text-[var(--ui-text-secondary)] transition hover:border-[var(--ui-border-strong)]"
