@@ -141,6 +141,11 @@ day it was read, what it says in our words) and from reading live output of
 - **Left out of a compiled prompt:** a field that is only the clip's length ("5s"), which is a
   setting of the run, and a Kling shot's title, which is the planner's label for the shot.
 - **The eval** has a live case for each of the sound rules and an `--only <text>` filter.
+- **The eval writes nowhere.** The enhancer's provider wrapper records slow and failed calls in
+  `provider_dependency_events` wherever a Supabase service config is in the environment, and the
+  `.env.local` the eval is run with is often production's. On 2026-12-14 this eval's slow calls
+  turned production's backend health to "warning" and a release failed on it. The script now
+  drops the Supabase config before its first call.
 
 Checked on live output on 2026-12-14 (11 cases, no hard failure). Not checked: what the video
 models make of the new prompts, which needs paid runs.

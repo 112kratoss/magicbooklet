@@ -1096,64 +1096,112 @@ function comparableWords(text: string): string {
 /**
  * The line a dialogue field has someone say, as it is written there: what its quotes hold, else
  * what follows its last colon. Two quoted lines (two speakers) give none: they are written as
- * the field has them.
+ * the field has them. An odd number of quote marks is one line with a mark of its own inside it
+ * ('It's 6" wide'), read from the first mark to the last.
  */
 function spokenLine(dialogue: string): string {
-  const quoted = [...dialogue.matchAll(/["“]([^"”]{2,})["”]/g)].map((match) => match[1].trim());
-  if (quoted.length > 1) return '';
-  return quoted[0] ?? dialogue.slice(dialogue.lastIndexOf(':') + 1).trim();
-}
-
-const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|narrates?|narrating|voiceover)\b/gi;
-const WRITTEN_WORD = /\b(?:read|reads|reading|sign|signs|caption|captions|label|labels|text|title|titled|written|printed|chalkboard|poster|banner|screen|subtitle|subtitles|headline|logo)\b/gi;
-
-function lastMatchEnd(pattern: RegExp, text: string): number {
-  let end = -1;
-  for (const match of text.matchAll(pattern)) {
-    end = match.index + match[0].length;
+  const marks = [...dialogue.matchAll(/["“”]/g)].map((match) => match.index);
+  if (marks.length === 0) {
+    return dialogue.slice(dialogue.lastIndexOf(':') + 1).trim();
   }
-  return end;
+  if (marks.length >= 4 && marks.length % 2 === 0) {
+    return '';
+  }
+  return marks.length === 1 ? '' : dialogue.slice(marks[0] + 1, marks[marks.length - 1]).trim();
 }
 
-const OPENING_QUOTES = new Set(["'", '‘', '"', '“']);
-const CLOSING_QUOTES = new Set(["'", '’', '"', '”']);
+const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|repeat|repeats|repeating|narrates?|narrating|voiceover)\b/gi;
+/** Things that carry words written on them: what "says" a line there is not a voice. */
+const WRITTEN_THING = /\b(?:signs?|signage|mug|cup|shirt|t-shirt|tee|hat|cap|card|note|board|chalkboard|blackboard|whiteboard|billboard|neon|plaque|tag|sticker|badge|menu|book|cover|page|letter|message|tattoo|jersey|bag|box|bottle|can|jar|tin|label|caption|text|title|banner|poster|screen|subtitles?|headline|logo|display|packaging|wrapper|placard|marquee|window|wall|door|phone|laptop|tablet|monitor|tv|overlay|graphic|lettering|writing|print|slogan|tagline|watermark)\b/i;
+
+function lastMatch(pattern: RegExp, text: string): RegExpMatchArray | null {
+  let last: RegExpMatchArray | null = null;
+  for (const match of text.matchAll(pattern)) {
+    last = match;
+  }
+  return last;
+}
+
+/** Quote marks that can only open or only close, and the straight and curly ones that an apostrophe shares. */
+const OPENING_QUOTES = new Set(['‘', '“', '„', '«', '「', '『']);
+const CLOSING_QUOTES = new Set(['”', '»', '」', '』']);
+const EITHER_WAY_QUOTES = new Set(["'", '"', '’']);
 const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 /**
+ * Whether the quotation that opens at `start` is someone speaking: a verb of speech leads
+ * straight into it ("…and says", "says warmly:"), or a speaker's label does ("Barista (warmly):").
+ * A thing that carries writing is not a speaker: "a sign that says", "her shirt says", and a
+ * quotation that no verb leads into at all (a neon "Open late") are the picture's text.
+ */
+function leadsIntoSpeech(text: string, start: number): boolean {
+  const lead = text.slice(Math.max(0, start - 80), start).split(/[.!?;]\s/).pop() ?? '';
+  const label = /(?:^|\s)(\p{Lu}[\p{L}\p{M}'’-]*(?:\s+[\p{L}\p{M}'’()-]+){0,3})\s*:\s*$/u.exec(lead);
+  if (label) {
+    return !WRITTEN_THING.test(label[1]);
+  }
+
+  const verb = lastMatch(SPEECH_VERB, lead);
+  if (!verb || verb.index === undefined) {
+    return false;
+  }
+  const between = lead.slice(verb.index + verb[0].length).trim();
+  if (between.split(/\s+/).filter((word) => word.length > 0).length > 4) {
+    return false;
+  }
+  // The word the verb follows is its speaker, or "that"/"which" after one: "a sign that says",
+  // "her shirt says". Further back are other things of the scene ("slides the cup forward and says").
+  const beforeVerb = lead.slice(0, verb.index).trim();
+  if (/\b(?:that|which)$/i.test(beforeVerb)) {
+    return false;
+  }
+  return !WRITTEN_THING.test(beforeVerb.split(/\s+/).pop() ?? '');
+}
+
+/**
  * Where a text quotes the line whole and as speech: a quoted stretch whose words are the line's
- * words and nothing more, whatever quote marks, capitals and punctuation the planner gave it.
+ * words and nothing more, whatever quote marks, capitals and punctuation the planner gave it,
+ * with a verb of speech or a speaker's label leading into it (`leadsIntoSpeech`).
  *
- * Only a quoted copy counts. The line's words met loose in the text ("she waves hello", "nods a
+ * Only such a copy counts. The line's words met loose in the text ("she waves hello", "nods a
  * quick thank you") are not someone saying it, and a search for them rewrote innocent words and
  * left a line's own edge character beside the new copy ("says '¡"¡Hola, amigos!" with a wave").
- * A quoted copy that the words just before it call writing ("the chalkboard reads …") is the
- * picture's text, not speech.
+ * A copy missed is a line written twice, as it always was; a copy wrongly taken is the creator's
+ * "X says:" sentence lost, so the reading errs toward missing.
  *
- * A quote mark opens only after a non-word character and closes only before one, so the
- * apostrophes of "the barista's" and "can't" are neither.
+ * A straight or curly mark that an apostrophe shares opens only after a non-word character and
+ * closes only before one, so "the barista's" and "can't" are neither.
  */
-function quotedCopiesOfLine(text: string, line: string): Array<{ start: number; end: number; inner: string }> {
+function quotedCopiesOfLine(
+  text: string,
+  line: string,
+  // In an audio cue every quoted copy of the line is the line: nothing is written there to read.
+  { anyCopy = false }: { anyCopy?: boolean } = {},
+): Array<{ start: number; end: number; inner: string }> {
   const words = comparableWords(line);
   if (words.replace(/ /g, '').length < 3) {
     return [];
   }
 
+  const opens = (index: number) => OPENING_QUOTES.has(text[index])
+    || (EITHER_WAY_QUOTES.has(text[index]) && (index === 0 || !WORD_CHARACTER.test(text[index - 1])));
+  const closes = (index: number) => CLOSING_QUOTES.has(text[index]) || text[index] === '“'
+    || (EITHER_WAY_QUOTES.has(text[index]) && (index + 1 >= text.length || !WORD_CHARACTER.test(text[index + 1])));
+
   const copies: Array<{ start: number; end: number; inner: string }> = [];
   for (let start = 0; start < text.length; start += 1) {
-    if (!OPENING_QUOTES.has(text[start]) || (start > 0 && WORD_CHARACTER.test(text[start - 1]))) {
+    if (!opens(start)) {
       continue;
     }
     const furthest = Math.min(text.length - 1, start + line.length * 2 + 24);
     for (let close = start + 1; close <= furthest; close += 1) {
-      if (!CLOSING_QUOTES.has(text[close]) || (close + 1 < text.length && WORD_CHARACTER.test(text[close + 1]))) {
+      if (!closes(close)) {
         continue;
       }
       const inner = text.slice(start + 1, close);
       const said = comparableWords(inner);
       if (said === words) {
-        const before = text.slice(Math.max(0, start - 60), start);
-        // The nearer of the two kinds of word decides; with neither, a quoted copy is speech.
-        if (lastMatchEnd(WRITTEN_WORD, before) <= lastMatchEnd(SPEECH_VERB, before)) {
+        if (anyCopy || leadsIntoSpeech(text, start)) {
           copies.push({ start, end: close + 1, inner });
         }
         start = close;
@@ -1168,8 +1216,8 @@ function quotedCopiesOfLine(text: string, line: string): Array<{ start: number; 
 }
 
 /**
- * A narrative with each quoted copy of the spoken line written as the dialogue field has it, in
- * double quotes, which the video models read as speech, or in none (Veo draws quoted speech as
+ * A narrative with each spoken copy of the line written as the dialogue field has it, in double
+ * quotes, which the video models read as speech, or in none (Veo draws quoted speech as
  * subtitles). The planner often gives the line other quotes, capitals or punctuation in the
  * action than in `dialogue`; the creator's quoted words are held to the letter, so the field's
  * wording wins.
@@ -1189,27 +1237,33 @@ function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | 
   return rewritten;
 }
 
-/** What a cue sentence says of the sound, without the clause that speaks the line. */
-function cueWithoutLine(sentence: string, copy: { start: number; end: number }): string {
-  let before = sentence.slice(0, copy.start);
-  const verbEnd = lastMatchEnd(SPEECH_VERB, before);
-  if (verbEnd >= 0) {
-    // The clause that speaks the line runs back to its connector ("…murmur while the barista
-    // says"); with none, the whole of what came before is that clause ("The barista says").
-    const clause = before.slice(0, verbEnd);
-    const connector = Math.max(
-      clause.lastIndexOf(','),
-      clause.lastIndexOf(';'),
-      ...[' while ', ' as ', ' and ', ' when ', ' with '].map((word) => clause.lastIndexOf(word)),
-    );
+/**
+ * What a cue sentence says of the sound, without the clause that speaks the line: a sound named
+ * before that clause ("Soft rain while she says …") and one that plainly follows the line ("…
+ * over a gentle cafe murmur"). A speaker's label, the speaker's manner and a stray tail ("… to
+ * camera") are not sounds and go with the line.
+ */
+function cueWithoutLine(sentence: string, copies: Array<{ start: number; end: number }>): string {
+  const lead = sentence.slice(0, copies[0].start);
+  const verb = lastMatch(SPEECH_VERB, lead);
+  let before = '';
+  if (verb && verb.index !== undefined) {
+    const clause = lead.slice(0, verb.index);
+    const connector = Math.max(...[' while ', ' as ', ' when '].map((word) => clause.lastIndexOf(word)));
     before = connector >= 0 ? clause.slice(0, connector) : '';
   }
 
-  return [before, sentence.slice(copy.end)]
+  const tail = sentence.slice(copies[copies.length - 1].end).replace(/^[\s,;:.]+/, '');
+  const after = /^(?:over|amid|amidst|against|under|beneath|above|with|while|as|accompanied by|followed by)\b/i.test(tail)
+    && tail.split(/\s+/).length >= 3
+    ? tail
+    : '';
+
+  return [before, after]
     .map((part) => part.replace(/^[\s,;:.]+|[\s,;:]+$/g, ''))
-    .filter((part) => part.split(/\s+/).length >= 2 && part.length > 0)
-    .map((part) => capitalizeFirst(part))
-    .join('. ');
+    .filter((part) => part.length > 0)
+    .map((part) => ensureSentence(capitalizeFirst(part)))
+    .join(' ');
 }
 
 /**
@@ -1225,19 +1279,18 @@ function soundStillToWrite(plan: VideoScenePlan, written: string): { dialogue: s
     return { dialogue, audioCue };
   }
 
-  // A cue sentence that speaks the line keeps what it says of the sound beside it ("Soft cafe
-  // murmur while the barista says …", "… over a gentle cafe murmur"), and goes where it says
-  // nothing more. What then leads the cue opens on a capital, since the words before it are gone.
+  // A cue sentence that speaks the line keeps the sound it names beside it and goes where it
+  // names none. What then leads the cue opens on a capital, since the words before it are gone.
   let lineTaken = false;
   const cue = audioCue
     .split(/(?<=[.!?]["”']?)\s+/)
     .map((sentence) => {
-      const [copy] = quotedCopiesOfLine(sentence, line);
-      if (!copy) {
+      const copies = quotedCopiesOfLine(sentence, line, { anyCopy: true });
+      if (copies.length === 0) {
         return lineTaken ? capitalizeFirst(sentence) : sentence;
       }
       lineTaken = true;
-      return cueWithoutLine(sentence, copy);
+      return cueWithoutLine(sentence, copies);
     })
     .filter((sentence) => sentence.length > 0)
     .join(' ');
@@ -1931,10 +1984,13 @@ function withoutOwnTimeStamp(text: string): string {
   const seconds = '\\d+(?:\\.\\d+)?\\s*s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*(?:s|secs?|seconds?)\\b';
   const clock = '\\d+:\\d{2}\\s*[-–]\\s*\\d+:\\d{2}';
   const window = `(?:${seconds}|${clock})`;
-  // Only where it is plainly a stamp: in brackets, or closed by a colon. "3-5 seconds of
-  // stillness" and "over 3-5 seconds" are the planner's prose and stay.
+  // A stamp labels a beat, so it is one only where it leads the field or a sentence of it, in
+  // brackets, before a colon, or as the bare "0-3s". Further into a sentence the same figures
+  // are the planner's prose: "Between 2-3 seconds: nothing moves", "Opening hours 10:30-11:00:".
+  const leading = '(?:^|(?<=[.!?]["”\']?\\s))';
+  const bareSeconds = '\\d+(?:\\.\\d+)?s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?s\\s+';
   return normalizeText(text)
-    .replace(new RegExp(`[\\[(]\\s*${window}\\s*[\\])]\\s*:?\\s*|(?<![\\p{L}\\p{N}])${window}\\s*:\\s*`, 'giu'), '')
+    .replace(new RegExp(`${leading}(?:[\\[(]\\s*${window}\\s*[\\])]\\s*:?\\s*|${window}\\s*:\\s*|${bareSeconds})`, 'giu'), '')
     .trim();
 }
 

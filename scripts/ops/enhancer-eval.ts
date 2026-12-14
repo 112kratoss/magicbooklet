@@ -9,6 +9,12 @@
  *   npm run eval:enhancer            # live run
  *   npm run eval:enhancer -- --dry   # print system prompts only, no provider calls
  *   npm run eval:enhancer -- --only seedance   # only the cases whose name or model contains the text
+ *
+ * It reaches Kie and nothing else. The enhancer's provider wrapper records each slow or failed
+ * call in `provider_dependency_events` wherever a Supabase service config is in the environment,
+ * and the `.env.local` this script is run with is often production's: on 2026-12-14 this eval's
+ * slow calls turned production's backend health to "warning" and failed a release. So the
+ * database config is dropped before the first call (`runWithoutADatabase`).
  */
 
 import {
@@ -260,7 +266,15 @@ const CASES: EvalCase[] = [
   },
 ];
 
+/** Drops the Supabase config from this process, so no call of the eval can write a row anywhere. */
+function runWithoutADatabase() {
+  for (const name of ['SUPABASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']) {
+    delete process.env[name];
+  }
+}
+
 async function main() {
+  runWithoutADatabase();
   const dryRun = process.argv.includes('--dry');
   const onlyIndex = process.argv.indexOf('--only');
   const only = onlyIndex >= 0 ? (process.argv[onlyIndex + 1] ?? '').toLowerCase() : '';

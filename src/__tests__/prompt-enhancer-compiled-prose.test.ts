@@ -574,3 +574,111 @@ describe('the sentence rule beside a model\'s own openers', () => {
   });
 });
 
+/**
+ * From the third pass (2026-12-14). A quoted copy of the line is the line being said only where
+ * a verb of speech leads straight into it and the one "saying" it is not a thing that carries
+ * writing: "a sign that says …", "a mug that says …" and a neon "Open late" are the picture's
+ * text, and taking them for speech dropped the creator's "X says:" sentence.
+ */
+describe('words on a thing that "says" them', () => {
+  it.each([
+    ['a sign', 'The barista wipes the counter beside a sign that says "Fresh today" in pink chalk'],
+    ['a mug', 'She lifts a mug that says "Fresh today" and grins at the camera'],
+    ['a shirt', 'Her shirt says "Fresh today" in bold white letters as she turns'],
+    ['a neon with no verb at all', 'A neon "Fresh today" glows above the door as the barista looks up'],
+  ])('%s: the spoken line is still written', (_thing, actionBeat) => {
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: 'Barista says: "Fresh today"',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat }],
+    };
+
+    for (const model of ['veo-3.1', 'seedance-2', 'kling-3.0-turbo']) {
+      const prompt = compile(model, plan);
+      expect(prompt, model).toContain('"Fresh today"');
+      expect(prompt, model).toMatch(/Barista says: "?Fresh today/);
+    }
+  });
+
+  it('a speaker\'s label before the quote is speech', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista slides the cup forward. Barista (warmly): '${LINE}'` }],
+    });
+
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+    expect(prompt).toContain(`Barista (warmly): "${LINE}"`);
+  });
+
+  it.each([['“', '”'], ['«', '»'], ['「', '」']])('a copy in %s…%s is read as a quotation', (open, close) => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista slides the cup forward and says ${open}${LINE}${close}` }],
+    });
+
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+    expect(prompt).toContain(`and says "${LINE}"`);
+  });
+});
+
+describe('an audio cue that speaks the line, against the planner\'s rule', () => {
+  const cue = (audioCue: string) => compile('seedance-2', { ...SPOKEN_PLAN, audioCue });
+
+  it.each([
+    [`Soft rain while she says "${LINE}" Thunder in the distance.`, 'Audio cues: Soft rain. Thunder in the distance.'],
+    [`Barista (warmly): "${LINE}" Soft cafe murmur.`, 'Audio cues: Soft cafe murmur.'],
+    [`The barista says "${LINE}" Then, softer, she repeats "${LINE}" Cups clink.`, 'Audio cues: Cups clink.'],
+    // Nothing of the sound is left: the quiet the model is asked for where a cue names none.
+    [`A cheerful barista with a bright tone says "${LINE}"`, 'Audio cues: natural room tone only, no BGM.'],
+    [`The barista says "Here you go, enjoy" to camera`, 'Audio cues: natural room tone only, no BGM.'],
+    [`She says "Here you go, enjoy" and again "Here you go, enjoy" over the hiss of steam`, 'Audio cues: Over the hiss of steam.'],
+  ])('%s', (audioCue, written) => {
+    const prompt = cue(audioCue);
+
+    expect(prompt).toContain(written);
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+  });
+});
+
+describe('a line with an inch mark in it', () => {
+  it('is read whole from the dialogue field and written once', () => {
+    const line = `It's 6" wide and fits anywhere`;
+    const plan = {
+      ...SPOKEN_PLAN,
+      dialogue: `Barista says: "${line}"`,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: `The barista holds up the tray and says '${line}' to the lens` }],
+    };
+
+    const seedance = compile('seedance-2', plan);
+    expect(seedance).toContain(`and says "${line}" to the lens`);
+    expect(count(seedance, 'wide and fits anywhere')).toBe(1);
+  });
+});
+
+describe('a time stamp that leads a beat, and numbers that do not', () => {
+  const beat = (actionBeat: string) => compile('seedance-2-5', {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
+  }, { duration: 10, sound: true });
+
+  it.each([
+    'Between 2-3 seconds: nothing moves, then the hand lifts the bottle',
+    'At 3-5s: the hand lifts the bottle clear of the silk',
+    'Opening hours 10:30-11:00: a queue forms by the door',
+    'A sign on the door lists the hours (9:00-17:00) in gold paint',
+  ])('"%s" is the planner\'s prose and stays whole', (actionBeat) => {
+    expect(beat(actionBeat)).toContain(`0-10s: ${actionBeat}.`);
+  });
+
+  it('a stamp with neither colon nor bracket still goes where it leads the beat', () => {
+    expect(beat('0-3s A bottle lies half hidden in burgundy silk')).toContain('0-10s: A bottle lies half hidden in burgundy silk.');
+  });
+
+  it('a bracketed stamp that leads a later sentence leaves no gap', () => {
+    const prompt = beat('A bottle lies in burgundy silk. [3-7s] A hand lifts it clear of the fabric');
+
+    expect(prompt).toContain('A bottle lies in burgundy silk. A hand lifts it clear of the fabric.');
+  });
+});
+
