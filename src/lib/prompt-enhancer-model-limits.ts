@@ -90,6 +90,7 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'qwen3': { label: 'Qwen Image 3.0', maxChars: 4800 },
   'wan-2.7-image': { label: 'Wan 2.7 Image', maxChars: 4800 },
   'minimax-h3-image': { label: 'MiniMax H3 Image', maxChars: 4800 },
+  'kling-3.0/video': { label: 'Kling 3.0 Video', maxChars: 2500 },
   'kling-3.0-turbo': { label: 'Kling 3.0 Turbo', maxChars: 2300 },
   'kling-o3': { label: 'Kling O3', maxChars: 3000 },
   'hailuo-2.3': { label: 'Hailuo 2.3', maxChars: 1900 },

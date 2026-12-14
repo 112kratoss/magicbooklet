@@ -54,6 +54,13 @@ export interface EnhancerPlaybookBudget {
   targetWords: [number, number];
   /** Hard provider cap enforced by the compiler (sentence-trimmed, never mid-word). */
   maxChars?: number;
+  /**
+   * Hard provider cap on one shot of a multi-shot run, where the provider reads each shot as a
+   * prompt of its own (Kie's `multi_prompt`).
+   */
+  maxShotChars?: number;
+  /** What the provider counts each mention of a named element as, however short its handle. */
+  elementMentionChars?: number;
 }
 
 export interface EnhancerPlaybook {
@@ -69,6 +76,13 @@ export interface EnhancerPlaybook {
    * behind a toggle. 'none' — silent output.
    */
   audioBehavior?: 'always' | 'optional' | 'none';
+  /**
+   * The vendor's own guidance takes a short exclusion inside the prompt ("no subtitles"). Such a
+   * model's plan has an `exclusions` list for what the creator said must not appear, and the
+   * compiler writes it as a closing sentence. Every other model keeps its exclusions folded into
+   * positives.
+   */
+  inlineExclusions?: boolean;
   strategyRules: string[];
   workflowRules: string[];
   plannerNotes: string[];
@@ -738,16 +752,20 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 200] },
+    // Kie's kling-3.0/video page: the prompt 2,500 characters, each shot of `multi_prompt` 500,
+    // and each @element counted as 37 (ugc-mobile/lib/model-catalog/provider-prompt-limits.ts).
+    budget: { targetWords: [60, 200], maxChars: 2500, maxShotChars: 500, elementMentionChars: 37 },
     audioBehavior: 'optional',
+    inlineExclusions: true,
     strategyRules: [
-      'Treat Kling 3.0 like a cinematic shot engine: prose scene-direction in the official order — scene, subject, sequential visible action, camera, lighting, atmosphere.',
-      'Exactly one camera move per shot, named with framing, direction, and speed ("slow push-in") — the bare word "cinematic" without a concrete instruction is a named anti-pattern.',
+      'Treat Kling 3.0 like a cinematic shot engine: prose direction that opens on the subject — who, with two or three visible traits — then the visible action in order, the scene, the camera, the lighting and the mood. Only a multi-shot sequence opens on its setting.',
+      'One camera move per shot (a house rule), named with framing, direction, and speed ("slow push-in from a medium shot") — say what the viewer sees, since the bare word "cinematic" names nothing.',
       'Chain actions chronologically with "then", "as", or "while"; never stack simultaneous verbs.',
-      'In multi-shot work keep every shot to one beat of 2–4 seconds, and repeat the subject descriptors word-for-word across shots.',
-      'When sound is enabled, write dialogue as a bracketed speaker tag with tone — [Role, tone] says: "line" — bind an action to the speaker first, and never use pronouns for speakers.',
+      'In multi-shot work every shot is a prompt of its own, at most 500 characters and 1 to 12 seconds long, five shots at most: give each one new beat, and repeat the subject descriptors word-for-word across shots.',
+      'When sound is enabled, name the speaker and pair the line with them, the delivery in parentheses after the name — Barista (warmly): "line" — bind an action to the speaker first, and never use pronouns for speakers. Speech is native in English, Chinese, Japanese, Korean and Spanish; tag an accent or dialect on the speaker when it matters.',
+      'When sound is enabled, the ambient sound is part of the scene: write it in audioCue as one sentence.',
       'If frames are attached, describe only what changes from the frame plus the camera path.',
-      'Fold avoidances into positive phrasing — there is no negative-prompt field.',
+      'There is no negative-prompt field. Something the creator said must not appear goes in exclusions as a short phrase ("no on-screen text"); everything else is said as what should be there.',
     ],
     workflowRules: [
       'If primaryModel is kling-3.0-video, write cinematic shot prompts with clear camera direction, atmosphere, and continuity.',
@@ -765,7 +783,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
         'Build prompts as filmable shot directions: subject, precise motion, scene, camera/framing, lighting/atmosphere, and audio when sound is enabled.',
         'For image-to-video, let the frame carry appearance and focus the prompt on movement, camera path, and environmental motion.',
         'For multi-shot, keep each shot self-contained, duration-aware, and continuity-safe; avoid overloading short shots with multiple story beats.',
-        'When sound is enabled, use speaker-tag dialogue and the word "Immediately" for fast turn-taking between speakers.',
+        'When sound is enabled, name who speaks each line and put the action before the speech.',
       ],
       defaultSafeguards: [
         { code: 'duration_aware_motion', message: 'Keep Kling motion simple enough for the selected duration.' },
@@ -960,10 +978,12 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     compilerProfile: 'seedance',
     budget: { targetWords: [60, 250] },
     audioBehavior: 'optional',
+    inlineExclusions: true,
     strategyRules: [
-      'Treat Seedance 2 like a reference-driven video model: open with a one-to-three sentence global style block, then "Shot N:" beats — engineering-style instructions, not copywriting.',
-      'Never use timestamps on this generation — they can break the output; "Shot N:" and "Cut to" are the shot grammar.',
-      'Bind every attached asset by upload order with a purpose sentence ("@Image1 anchors the creator’s identity") plus carve-outs ("do not use the background from Image 1").',
+      'Treat Seedance 2 like a reference-driven video model: plain instructions in the order things happen — who, what they do, where, the light, the camera — not ad copy.',
+      'Do not rely on time stamps on this generation: exact timing is unreliable, so the order of the sentences carries the order of events.',
+      'One camera movement per shot — asking for a push, a pan and a track together makes the picture unstable — and slow, small, continuous movements over sprints and big jumps.',
+      'Name every attached file by its kind and its place in the upload order — Image 1, Image 2, Video 1, Audio 1 — with the one job it has ("Image 1 is the creator", "Video 1 gives the camera movement only") plus carve-outs ("do not use the background from Image 1"); keep any @handle the creator wrote exactly as written.',
       'Sound is a switch on this model, on by default. When the run has it on, script the soundscape — dialogue in quotes with a speaker and tone, named effects and music mood — or write "no BGM" explicitly; when the run has it off, write nothing about sound.',
       'Keep one fixed label per character and append an anti-duplicate constraint after casts ("Do not generate duplicate characters").',
       'Use edit verbs ("strictly edit", "change A to B") only for edit intents and "reference" only for style or motion transfer — the verb steers task routing.',
@@ -975,7 +995,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 works best when the plan stays tied to the connected reference assets and the final action beat remains easy to follow.',
-      'Close with positive constraints: no subtitles, no watermark, no duplicate characters, stable motion.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
     ],
     agent: {
       id: 'seedance-2-reference-director',
@@ -999,11 +1019,17 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     compilerProfile: 'seedance',
     budget: { targetWords: [40, 150] },
     audioBehavior: 'optional',
+    inlineExclusions: true,
     strategyRules: [
-      'Treat Seedance 2 Fast like a speed-oriented reference-driven model: the full Seedance 2 grammar with a tighter scope — at most three shots, one or two characters, one camera move.',
-      'Never use timestamps; "Shot N:" and "Cut to" only.',
-      'Skip heavy VFX, particles, and crowd scenes — the speed tier degrades on complex choreography first.',
-      'Do not promise fine texture ("pore-level detail") at this tier’s resolution; anchor style instead.',
+      // ByteDance documents one prompt grammar for the three Seedance 2.0 tiers (Fast and Mini
+      // differ in resolution, speed and price), so the rules are Seedance 2's, written tighter.
+      'Treat Seedance 2 Fast and Mini as Seedance 2 at a draft tier: the same grammar, written tighter — plain instructions in the order things happen, not ad copy.',
+      'Fit the action to the clip (a house rule from published tests, where a four-beat brief was squeezed at 5 seconds): up to about 6 seconds is one continuous moment of at most two beats; 10 seconds or more can hold three.',
+      'One camera movement for the clip — asking for a push, a pan and a track together makes the picture unstable on every Seedance 2 tier.',
+      'Prefer slow, small, continuous movements: name the body part and how far or how fast it moves, and show a feeling as something the person visibly does.',
+      'Do not rely on time stamps: exact timing is unreliable on this generation, so the order of the sentences carries the order of events.',
+      'Keep named people to three or fewer; past four the model loses count of who is who.',
+      'Name an attached file by its kind and its place in the upload order — Image 1, Image 2, Video 1, Audio 1 — with the one job it has ("Image 1 is the woman"), and keep any @handle the creator wrote exactly as written.',
       'Sound is a switch, on by default: with it on, script the sound briefly or write "no BGM"; with it off, write nothing about sound.',
       'Keep the prompt text portable so the user can re-render on Seedance 2 verbatim.',
     ],
@@ -1012,6 +1038,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'Seedance 2 Fast prefers compact instructions with just enough detail to preserve the reference assets and the intended motion.',
+      'Write no "Shot 1:" label in any field: a single clip is one shot, and the app writes the labels a sequence needs. The app also closes the prompt with "No subtitles, no watermark." where the creator asked for no on-screen text of their own, so write neither.',
     ],
     agent: {
       id: 'seedance-2-fast-reference-director',

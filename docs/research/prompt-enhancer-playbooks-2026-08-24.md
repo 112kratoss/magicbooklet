@@ -176,6 +176,72 @@ described a new portrait, under a file name the planner made up ("input_file_0.p
 Checked on live output (7 image cases, no hard failure): the jacket edit is 46 words, the removal
 53, the combine 31 to 36. Not checked: the pictures the models make from them.
 
+### Seedance 2 Fast and Mini, and Kling 3.0 Video, the same day
+
+Read in live output on main first (ten probes of Seedance 2 Mini, the default video model, and
+Kling 3.0 Video): a stray "Shot 1:" mid-paragraph in a single Seedance clip; a start frame described
+back to the model ("The subject is still as pictured in the initial frame."); the creator's "no
+text on screen, no logos" gone from a Kling prompt; the sound the planner scripted for a Kling
+clip with sound on never written; and one shot of a Kling multi-shot run at 809 characters, where
+Kie takes 500.
+
+Sources, each read 2026-12-14 and given here in our own words:
+
+- ByteDance, "Dreamina-Seedance-2.0 series prompt guide"
+  (docs.byteplus.com/en/docs/modelark/seedance-2-0-prompt-guide, updated 2026-12-10) and its
+  tutorial (docs.byteplus.com/en/docs/modelark/seedance-2-0, updated 2026-12-11). One grammar for
+  the three 2.0 tiers, which differ in resolution, speed and price. One camera movement per shot.
+  Slow, small, continuous movements with the body part and its degree, and feeling shown as
+  behaviour. Exact timing is unreliable, shots are given in order. A file is named by its kind
+  and its number within that kind, in request order (Image 1, Video 1, Audio 1). Exclusions are
+  written in the prompt, and the guide's own templates are subtitles and watermarks.
+- Kling, "Kling VIDEO 3.0 Model User Guide" (kling.ai/quickstart/klingai-video-3-model-user-guide,
+  2026-02-06), the prompt guide (kling.ai/blog/kling-ai-prompt-guide, 2026-08-07) and the
+  multi-shot guide (kling.ai/blog/kling-video-3-multi-shot-guide, 2026-07-28). Building blocks in
+  the order subject, action, scene, camera, lighting and mood; the setting first is advice for a
+  sequence. Each speaker is named and paired with their line, the delivery noted beside the name.
+  Speech is native in five languages, and an accent is tagged on the speaker. Ambient sound is
+  part of the scene. Kling's API page says a prompt may hold what is not wanted.
+- Kie, `kling-3.0/video` (docs.kie.ai/market/kling/kling-3-0; our figures are in
+  `ugc-mobile/lib/model-catalog/provider-prompt-limits.ts`): the prompt 2,500 characters, a
+  multi-shot run at most five shots, each a prompt of its own of at most 500 characters and 1 to
+  12 seconds, and each `@element` counted as 37 characters.
+
+What changed:
+
+- **Seedance 2 Fast and Mini lose the limits no source gives** ("at most three shots, one or two
+  characters", "skip heavy VFX", "no pore-level detail") and get ByteDance's rules for every 2.0
+  tier. The one rule of ours that stays is labelled as ours: fit the action to the clip, from
+  published tests in which a four-beat brief was squeezed at 5 seconds. Seedance 2 and its Fast
+  tier no longer say time stamps "break the output"; the guide says only that exact timing is
+  unreliable.
+- **No "Shot 1:" in a single clip.** The planner is told to write no shot label, and one at the
+  head of a field is dropped: a sequence's labels are the compiler's.
+- **A start frame is not described back.** With a frame attached, every video planner is told to
+  leave `startState` and `environment` empty: the frame is the start and the place.
+- **The creator's exclusions are kept**, for the models whose vendor takes an exclusion in the
+  prompt (`inlineExclusions`: Seedance 2, its Fast and Mini tiers, Kling 3.0 Video). Their plan
+  has an `exclusions` list, compiled as a closing sentence ("No on-screen text, no logos."). An
+  exclusion is kept only where the creator's prompt rules something out and names one of its
+  words, so the planner cannot add its own. Every other model's plan is as it was.
+- **A Seedance 2 prompt closes on "No subtitles, no watermark."** The subtitle half is added only
+  where nothing says the creator wants words on the picture (no word such as caption, text, sign
+  or logo in their prompt, and every string they quote is the spoken line).
+- **Kling 3.0 Video**: the playbook opens on the subject and calls no order official; the
+  multi-shot rule gives Kie's limits in place of "2 to 4 seconds"; dialogue is
+  `Speaker (delivery): "line"`; the unsourced "Immediately" for turn-taking is gone. The compiled
+  prompt is held to 2,500 characters, and one shot of a multi-shot run to 500, by what each
+  sentence is worth: the action, the creator's line and their exclusions stay, and the planner's
+  dressing goes first. A shot sent on its own no longer ends "Cut to shot 3.".
+- **A Kling clip that makes sound is written its sound.** The shot compiler wrote no `audioCue`,
+  so a clip with sound on got none of the planned ambience. It is written where the run has
+  sound on, and for Kling 4.0, whose clips always have audio.
+
+Not done here, each needing a paid run to settle: Seedance's `{line}` against quoted dialogue and
+its `<effect>` and `(music)` marks, "Shot N:" beats for a longer Seedance clip, and compiling the
+app's `@handle` legend to "Image 1" at the start. Kling O3's and Kling 4.0's own playbook rules
+are untouched.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and
