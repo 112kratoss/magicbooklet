@@ -158,6 +158,42 @@ it('lets the first of two clips started together go on playing: the second’s l
   expect(first.paused).toBe(false);
   expect(second.paused).toBe(true);
 });
+// Re-check of #1084: the hand-back gave the page to the clip queued last, so a shelf clip that
+// queued behind a clip the viewer played got it before the feed's clip, which had queued first.
+it('hands the page back to the feed clip before a shelf clip waiting with it', () => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /><AmbientPreview src="/shelf.mp4" /></>);
+  const [feed, viewer, shelf] = [...container.querySelectorAll('video')];
+  start(feed);
+  // The viewer plays another clip, and the feed's waits; a shelf step starts a clip, which waits too.
+  start(viewer); start(shelf);
+  expect(feed.paused).toBe(true);
+  expect(shelf.paused).toBe(true);
+  // The viewer pauses theirs: the feed's clip plays again, and the shelf's goes on waiting.
+  stop(viewer);
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(feed.paused).toBe(false);
+  expect(shelf.paused).toBe(true);
+});
+// Re-check of #1084: a shelf clip that started paused a clip the viewer had sent to picture-in-picture.
+it('leaves a clip playing in picture-in-picture alone: a shelf clip that starts waits behind it', () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" /><AmbientPreview src="/shelf.mp4" /></>);
+  const [feed, shelf] = [...container.querySelectorAll('video')];
+  start(feed);
+  Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: feed });
+  try {
+    // Its element in the page scrolls away; picture-in-picture goes on playing it.
+    observers[0].callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    start(shelf);
+    expect(feed.paused).toBe(false);
+    expect(shelf.paused).toBe(true);
+  } finally {
+    Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, value: null });
+  }
+});
 it('lets a shelf clip play while no clip that is not ambient plays on screen, and a feed clip that starts take the page', () => {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><AmbientPreview src="/shelf.mp4" /></>);

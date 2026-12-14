@@ -31,13 +31,15 @@ function handBackAfterFullscreen() {
 
 /**
  * Whether an ambient preview starting now gives way: to a preview that is not
- * ambient and plays on screen. How much of it must be in view is that
- * preview's own rule (the feed's carousel plays its clip from 45 %, and a clip
- * the viewer started plays wherever it is), so the two never disagree.
+ * ambient and plays on screen, or in picture-in-picture, where the viewer sent
+ * it. How much of it must be in view is that preview's own rule (the feed's
+ * carousel plays its clip from 45 %, and a clip the viewer started plays
+ * wherever it is), so the two never disagree.
  */
 function givesWay(media: HTMLMediaElement) {
   for (const [other, preview] of mountedPreviews) {
-    if (other !== media && !other.paused && !preview.ambient && preview.onScreen()) return true;
+    if (other === media || other.paused || preview.ambient) continue;
+    if (preview.onScreen() || document.pictureInPictureElement === other) return true;
   }
   return false;
 }
@@ -65,6 +67,14 @@ function handBackSoon() {
     // Full screen hides the page: the clip waiting there keeps its place until
     // it ends (`fullscreenchange` hands back again).
     if (document.fullscreenElement) return;
+    // A preview that is not ambient gets the page back before an ambient one,
+    // as the shelf's clips wait behind the feed's; within each, the one paused
+    // last goes first.
+    const ambientOnes = waiting.filter((media) => mountedPreviews.get(media)?.ambient);
+    if (ambientOnes.length) {
+      const others = waiting.filter((media) => !mountedPreviews.get(media)?.ambient);
+      waiting.splice(0, waiting.length, ...ambientOnes, ...others);
+    }
     for (let media = waiting.pop(); media; media = waiting.pop()) {
       if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
       try {
