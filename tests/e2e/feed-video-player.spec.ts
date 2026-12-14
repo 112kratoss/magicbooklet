@@ -166,6 +166,23 @@ async function pointerAway(page: Page) {
   await page.mouse.move(4, 880);
 }
 
+/** Scrolls the page, at once, until the bottom of a card's clip sits `top` pixels below the top of the window. */
+async function scrollClipBottomTo(page: Page, index: number, top: number) {
+  await player(page, index).evaluate((element, wanted) => {
+    const frame = element.closest('[data-showcase-media-viewport]') ?? element;
+    let scroller = frame.parentElement;
+    while (scroller && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) {
+      scroller = scroller.parentElement;
+    }
+    (scroller ?? window).scrollBy({ top: frame.getBoundingClientRect().bottom - wanted, behavior: 'instant' });
+  }, top);
+}
+
+/** The height of a card's media row: the frame the feed measures to pick the clip most in view. */
+function measuredFrameHeight(page: Page, index: number) {
+  return player(page, index).evaluate((element) => element.closest('[data-feed-card-inert]')?.getBoundingClientRect().height ?? -1);
+}
+
 test('the clip most in view plays by itself, one at a time, and comes back where it stopped', async ({ page }) => {
   test.slow();
   await answerHome(page);
@@ -230,6 +247,11 @@ test('the pointer over a clip shows its player bar, and the seek bar a picture o
   // Sound on: the button says so and the lightbox stays shut.
   await first.getByRole('button', { name: 'Unmute' }).click();
   await expect(first.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+  // The click left the button focused, but not as keyboard focus, which alone keeps it on a card that stops.
+  expect(await page.evaluate(() => {
+    const focused = document.activeElement;
+    return focused?.getAttribute('aria-label') === 'Mute' ? focused.matches(':focus-visible') : 'not focused';
+  })).toBe(false);
   expect(await player(page, 0).evaluate((element: HTMLVideoElement) => element.muted)).toBe(false);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
@@ -244,6 +266,45 @@ test('the pointer over a clip shows its player bar, and the seek bar a picture o
   await expect.poll(() => currentTime(player(page, 0))).toBeCloseTo(5, 0);
   await expect(seek).toHaveAttribute('aria-valuetext', /^0:05 of 0:08$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a clip the viewer plays full screen keeps playing, and the feed under it stays as it was', async ({ page }) => {
+  test.slow();
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+  // The first clip mostly above the window with its bar still in it, the second wholly in view: the feed plays the second.
+  await scrollClipBottomTo(page, 0, 140);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+  expect(await isPlaying(player(page, 0))).toBe(false);
+
+  // The viewer plays the first clip from its bar, then shows it full screen.
+  const first = card(page, 0);
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  const heightBefore = await measuredFrameHeight(page, 0);
+  expect(heightBefore).toBeGreaterThan(100);
+  await first.getByRole('button', { name: 'Full screen' }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+
+  // The clip leaves the page for the screen, and its place in the page stays: the feed under it is
+  // measured as it was, so nothing there starts and stops the clip being watched.
+  expect(await measuredFrameHeight(page, 0)).toBeCloseTo(heightBefore, 0);
+  await page.waitForTimeout(2_000);
+  expect(await isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  expect(await isPlaying(player(page, 2))).toBe(false);
+
+  // Back from full screen, the viewer's clip plays on.
+  await page.evaluate(() => document.exitFullscreen());
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await page.waitForTimeout(2_000);
+  expect(await isPlaying(player(page, 0))).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+  expect(await isPlaying(player(page, 2))).toBe(false);
 });
 
 test.describe('on a phone', () => {

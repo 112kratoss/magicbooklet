@@ -110,6 +110,20 @@ function stubMediaQueries({ hover = true, reducedMotion = false } = {}) {
 }
 
 /** A track 200 px wide starting 100 px from the window's left edge. */
+/**
+ * Focuses a button as the keyboard does (Tab), or as a click or a tap does in
+ * Chrome: focused either way, but `:focus-visible` only from the keyboard.
+ * Said outright, since jsdom guesses it from the events before, and earlier
+ * tests leave pointer events in the same document.
+ */
+function focusAs(button: HTMLElement, from: 'keyboard' | 'press') {
+  const matches = button.matches.bind(button);
+  vi.spyOn(button, 'matches').mockImplementation((selector: string) => (
+    selector === ':focus-visible' ? from === 'keyboard' : matches(selector)
+  ));
+  act(() => button.focus());
+}
+
 function layOutSlider(slider: HTMLElement) {
   slider.getBoundingClientRect = () => ({
     left: 100, right: 300, width: 200, top: 0, bottom: 16, height: 16, x: 100, y: 0, toJSON: () => ({}),
@@ -638,6 +652,86 @@ describe('the player under the feed', () => {
     expect(media.currentTime).toBe(7);
   });
 
+  it('shows where a drag let go while the seek there waits its turn', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    const media = fakeMedia(video, { readyState: 4, duration: 20, currentTime: 2 }, { seeksLand: 'when told' });
+    fireEvent.loadedMetadata(video);
+    const slider = screen.getByRole('slider', { name: 'Seek' });
+    layOutSlider(slider);
+
+    fireEvent.pointerDown(slider, { clientX: 150, pointerId: 7, button: 0 });
+    fireEvent.pointerMove(slider, { clientX: 260, pointerId: 7 });
+    fireEvent.pointerUp(slider, { pointerId: 7 });
+    // The seek to 0:05 is still landing and the one to 0:16 waits behind it: the bar says where the clip is going.
+    expect(media.currentTime).toBe(5);
+    expect(slider).toHaveAttribute('aria-valuenow', '16');
+    fireEvent(video, new Event('seeked'));
+    expect(media.currentTime).toBe(16);
+    fireEvent(video, new Event('seeked'));
+    expect(slider).toHaveAttribute('aria-valuenow', '16');
+  });
+
+  it('keeps its place in the page while its frame is shown full screen, and gives it back after', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    scrollTo('in');
+    const carousel = container.firstElementChild as HTMLElement;
+    vi.spyOn(carousel, 'getBoundingClientRect').mockReturnValue({ height: 358.875 } as DOMRect);
+    const viewport = viewportOf(container);
+    viewport.requestFullscreen = vi.fn().mockResolvedValue(undefined);
+
+    // The frame leaves the page's flow for the screen; the carousel would fold to nothing in its place.
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    expect(carousel.style.minHeight).toBe('358.875px');
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => viewport });
+    act(() => {
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    expect(carousel.style.minHeight).toBe('358.875px');
+
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null });
+    act(() => {
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    expect(carousel.style.minHeight).toBe('');
+  });
+
+  it('gives its place back at once when the browser refuses full screen', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    scrollTo('in');
+    const carousel = container.firstElementChild as HTMLElement;
+    vi.spyOn(carousel, 'getBoundingClientRect').mockReturnValue({ height: 358.875 } as DOMRect);
+    viewportOf(container).requestFullscreen = vi.fn().mockRejectedValue(new Error('refused'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    await act(async () => {});
+    expect(carousel.style.minHeight).toBe('');
+    expect(open).toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('lets a pressed sound button go with its clip: only focus from the keyboard keeps it', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    scrollTo('in');
+    const sound = screen.getByRole('button', { name: 'Unmute' });
+    focusAs(sound, 'press');
+
+    scrollTo('out');
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
+    // Left on a still card, it would set the sound of whichever clip plays now.
+    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
+  });
+
   it('drops a viewer’s play once the feed opens a post over it, and keeps it dropped after the post closes', () => {
     const props = { title: 'Clip title', inlineControls: true, mediaItems: [createVideoItem()] };
     const { container, rerender } = render(<ShowcaseMediaCarousel {...props} />);
@@ -696,13 +790,13 @@ describe('the player under the feed', () => {
     expect(media.currentTime).toBe(26);
   });
 
-  it('keeps the sound button while it has focus, though its clip lets go of its source', () => {
+  it('keeps the sound button while it has keyboard focus, though its clip lets go of its source', () => {
     const { container } = render(
       <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[createVideoItem()]} />,
     );
     scrollTo('in');
     const sound = screen.getByRole('button', { name: 'Unmute' });
-    act(() => sound.focus());
+    focusAs(sound, 'keyboard');
     scrollTo('out');
     expect(container.querySelector('video')).not.toHaveAttribute('src');
     expect(sound).toBeInTheDocument();

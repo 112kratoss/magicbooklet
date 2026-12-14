@@ -177,8 +177,10 @@ export default function InlineVideoControls({
   const [hover, setHover] = useState<{ time: number; x: number } | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
   const [dragTime, setDragTime] = useState<number | null>(null);
-  // Focus kept on the sound button keeps the button: removed under it, focus
-  // would fall back to the page.
+  // Keyboard focus on the sound button keeps the button: removed under it,
+  // focus would fall back to the page. A click or a tap focuses it too, in
+  // Chrome, but that keeps nothing: left on a still card, the button would set
+  // the sound of whichever clip plays now.
   const [soundFocused, setSoundFocused] = useState(false);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const thumbRef = useRef<HTMLDivElement | null>(null);
@@ -191,7 +193,8 @@ export default function InlineVideoControls({
       : 0;
   // A teaser is not the clip, and a length nobody knows yet gives the bar no scale.
   const seekable = canHover && !teaser && duration > 0;
-  const currentTime = Math.min(Math.max(dragTime ?? media.currentTime, 0), duration);
+  // Where a seek still landing, or waiting its turn, sends the clip: the bar does not jump back meanwhile.
+  const currentTime = Math.min(Math.max(dragTime ?? seekTarget?.() ?? media.currentTime, 0), duration);
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const playing = !media.paused;
   const isFullscreen = Boolean(controls && fullscreenElement?.contains(controls));
@@ -208,7 +211,8 @@ export default function InlineVideoControls({
     const follow = () => {
       // A source attached again reads 0 until its metadata is back (`readMediaSnapshot`).
       if (video.readyState >= HAVE_METADATA) {
-        const share = `${Math.min(1, Math.max(0, video.currentTime / duration)) * 100}%`;
+        const time = seekTarget?.() ?? video.currentTime;
+        const share = `${Math.min(1, Math.max(0, time / duration)) * 100}%`;
         if (fillRef.current) fillRef.current.style.width = share;
         if (thumbRef.current) thumbRef.current.style.left = share;
       }
@@ -216,7 +220,7 @@ export default function InlineVideoControls({
     };
     frame = window.requestAnimationFrame(follow);
     return () => window.cancelAnimationFrame(frame);
-  }, [duration, following, video]);
+  }, [duration, following, seekTarget, video]);
 
   const pointAt = (track: HTMLElement, clientX: number) => {
     const rect = track.getBoundingClientRect();
@@ -376,7 +380,7 @@ export default function InlineVideoControls({
                   event.stopPropagation();
                   onToggleSound();
                 }}
-                onFocus={() => setSoundFocused(true)}
+                onFocus={(event) => setSoundFocused(event.currentTarget.matches(':focus-visible'))}
                 onBlur={() => setSoundFocused(false)}
                 // Alone over the picture it carries a backdrop of its own; in the bar it sits on the scrim.
                 className={`ui-focus-ring pointer-events-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-white transition duration-200 ${

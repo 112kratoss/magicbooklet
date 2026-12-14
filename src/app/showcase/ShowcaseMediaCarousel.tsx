@@ -239,6 +239,8 @@ export default function ShowcaseMediaCarousel({
   // play also ends when the feed opens a post over its cards (`feed-overlay.ts`):
   // the clip stops under the post, and once the post closes the feed's own pick
   // plays rather than whichever press came last. A pause outlasts the post.
+  // The carousel's height while its frame is shown full screen (see the effect below).
+  const [fullscreenHeight, setFullscreenHeight] = useState<number | null>(null);
   const [viewerPress, setViewerPress] = useState<{ intent: 'play' | 'pause'; overlays: number } | null>(null);
   const feedOverlays = useFeedOverlayCount(inlineControls && viewerPress?.intent === 'play');
   const viewerIntent = viewerPress && (viewerPress.intent === 'pause' || viewerPress.overlays === feedOverlays)
@@ -455,6 +457,26 @@ export default function ShowcaseMediaCarousel({
     }
   }, [tileMediaItemId]);
 
+  // The frame shown full screen leaves the page's flow, and the carousel would
+  // fold to nothing in its place: the cards under it would move up, and what
+  // measures the carousel, its own view observer and the feed choosing the clip
+  // most in view, would find a box of no size, most often out of view, and stop
+  // the very clip being watched. Its place keeps its height until full screen
+  // is over: ended, or refused.
+  useEffect(() => {
+    if (fullscreenHeight === null) return;
+    const release = () => {
+      const shown = document.fullscreenElement;
+      if (!shown || !carouselRef.current?.contains(shown)) setFullscreenHeight(null);
+    };
+    document.addEventListener('fullscreenchange', release);
+    document.addEventListener('fullscreenerror', release);
+    return () => {
+      document.removeEventListener('fullscreenchange', release);
+      document.removeEventListener('fullscreenerror', release);
+    };
+  }, [fullscreenHeight]);
+
   useEffect(() => {
     const carousel = carouselRef.current;
     if (mode !== 'feed' || !carousel || typeof IntersectionObserver === 'undefined') {
@@ -590,14 +612,17 @@ export default function ShowcaseMediaCarousel({
   };
 
   const openFullscreen = () => {
-    const mediaViewport = carouselRef.current?.querySelector<HTMLElement>('[data-showcase-media-viewport]');
+    const carousel = carouselRef.current;
+    const mediaViewport = carousel?.querySelector<HTMLElement>('[data-showcase-media-viewport]');
 
-    if (!mediaViewport?.requestFullscreen) {
+    if (!carousel || !mediaViewport?.requestFullscreen) {
       window.open(activeItem?.url ?? '', '_blank', 'noopener,noreferrer');
       return;
     }
 
+    setFullscreenHeight(carousel.getBoundingClientRect().height);
     void mediaViewport.requestFullscreen().catch(() => {
+      setFullscreenHeight(null);
       window.open(activeItem?.url ?? '', '_blank', 'noopener,noreferrer');
     });
   };
@@ -704,7 +729,7 @@ export default function ShowcaseMediaCarousel({
   );
 
   return (
-    <div ref={carouselRef} className={className}>
+    <div ref={carouselRef} className={className} style={fullscreenHeight === null ? undefined : { minHeight: fullscreenHeight }}>
       <div
         data-showcase-media-viewport
         className={`group/carousel relative overflow-hidden bg-black ${isDetail ? 'rounded-ui-xl' : ''} ${isReel ? 'h-full' : ''} ${onOpen ? 'cursor-pointer' : ''} ${viewportClassName}`}
