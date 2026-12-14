@@ -288,6 +288,7 @@ export default function UnlockLibrary() {
     loading: isLoadingMore,
     failed: loadMoreError !== null,
     onLoadMore: () => void loadMore(),
+    cursor: nextOffset,
   });
 
   if (isLoading) {

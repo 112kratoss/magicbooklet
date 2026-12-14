@@ -87,6 +87,7 @@ export default function PostRemixes({ postId, remixCount }: { postId: string; re
     onLoadMore: () => {
       if (state.nextOffset !== null) runListAction(state.nextOffset);
     },
+    cursor: state.nextOffset,
     root: scrollBox,
   });
   const listAction = state.status === 'error'

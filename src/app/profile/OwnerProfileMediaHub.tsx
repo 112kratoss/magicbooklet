@@ -784,6 +784,7 @@ export default function OwnerProfileMediaHub({
     failed: Boolean(errors[activeTab]),
     held: isLoading,
     onLoadMore: () => void loadMore(),
+    cursor: activeCount,
   });
   const isReelPostLoaded = selectedPostId !== null && viewerItems.some((item) => item.id === selectedPostId);
 

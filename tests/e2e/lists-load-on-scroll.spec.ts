@@ -8,9 +8,9 @@ import creationPost from './fixtures/creation-post.json';
 // (`useLoadMoreOnScroll`), and each keeps its button for a failed page, for keyboard users and for a
 // browser without IntersectionObserver. back-keeps-loaded-lists.spec.ts and
 // studio-back-keeps-loaded-posts.spec.ts reach the second page of Studio's Creations, Post Library
-// and Unlocked recipes, the profile's posts, Templates and Help & Support's Updates by scrolling, and
-// come Back to all of it; this spec draws Search and a post's remixes, the wait for a scroll of the
-// reader's own, and a page that fails.
+// and Unlocked recipes, the profile's posts, Templates, Help & Support's Updates and Alerts by
+// scrolling, and come Back to all of it; this spec draws Search, a post's remixes and its comments,
+// the wait for a scroll of the reader's own, and a page that fails.
 
 const COLD_PAGE = { timeout: 60_000 };
 test.describe.configure({ timeout: 180_000 });
@@ -131,6 +131,58 @@ test("a post's remixes: the dialog's list brings its next page as the reader scr
   await scrollUntil(page, dialog.getByText('Remix 30', { exact: true }), { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 400);
   await expect(dialog.getByRole('button', { name: 'Show more' })).toHaveCount(0);
   expect(offsets).toEqual([0, 24]);
+});
+
+// The post page's thread, a panel in the rail whose list scrolls inside it (owner, 2026-12-14: web
+// comments load on scroll, as the app's sheet does). A feed card's thread keeps its press
+// (post-comments-component.test.tsx).
+test("a post's comments: the rail's thread brings its next comments as the reader scrolls it", async ({ page }) => {
+  const author = { id: 'e2e-commenter', username: 'commenter', displayName: 'Commenter', avatarUrl: null };
+  const thread = Array.from({ length: 45 }, (_, index) => ({
+    id: `e2e-scroll-comment-${pad(index + 1)}`,
+    parentId: null,
+    body: `Comment ${pad(index + 1)}`,
+    status: 'active',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    replyCount: 0,
+    author,
+    likeCount: 0,
+    viewerReaction: null,
+    editedAt: null,
+    hearted: false,
+    pinned: false,
+  }));
+  const offsets: number[] = [];
+  await page.route(`**/api/showcase/posts/${creationPost.post.id}/comments**`, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get('offset') ?? '0');
+    const limit = Number(params.get('limit') ?? '20');
+    offsets.push(offset);
+    const comments = thread.slice(offset, offset + limit);
+    const next = offset + comments.length;
+    const hasMore = next < thread.length;
+    return json(route, {
+      postId: creationPost.post.id,
+      postCreatorId: creationPost.creator.id,
+      commentCount: thread.length,
+      comments,
+      pageInfo: { hasMore, nextOffset: hasMore ? next : null, limit, offset },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/showcase/${creationPost.post.id}`, COLD_PAGE);
+  const panel = page.getByTestId('canonical-post-comments');
+  await expect(panel.getByText('Comment 20', { exact: true })).toBeAttached(COLD_PAGE);
+  await expect(panel.getByRole('button', { name: 'Load more comments' })).toBeAttached();
+  // The panel scrolls its own list here; the window does not.
+  expect(await panel.locator('.post-comments__scroll').evaluate((box) => getComputedStyle(box).overflowY)).toBe('auto');
+  await page.waitForTimeout(1_000);
+  expect(offsets).toEqual([0]);
+
+  const box = (await panel.boundingBox())!;
+  await scrollUntil(page, panel.getByText('Comment 45', { exact: true }), { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 400);
+  await expect(panel.getByRole('button', { name: 'Load more comments' })).toHaveCount(0);
+  expect(offsets).toEqual([0, 20, 40]);
 });
 
 // Home's phone sent 225 failing requests in 5.5 s before #878 gave its Load more these waits; every

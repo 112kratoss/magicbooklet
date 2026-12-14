@@ -21,6 +21,13 @@ export type LoadMoreOnScrollOptions = {
   held?: boolean;
   /** Asks for the next page, as the list's button does. */
   onLoadMore: () => void;
+  /**
+   * Where the next page starts: its offset or cursor, or how many rows are drawn. A page that lands
+   * moves it, and the end is looked at again from there. An observer speaks only of a change, and a
+   * quick read can land before React draws it as begun, so `loading` may never be seen to rise and
+   * fall: the end, still in reach, would then wait for the reader to scroll away and back.
+   */
+  cursor?: string | number | null;
   /** The box the list scrolls in, when that is not the page (a dialog's list). */
   root?: Element | null;
 };
@@ -51,6 +58,7 @@ export function useLoadMoreOnScroll({
   failed,
   held = false,
   onLoadMore,
+  cursor = null,
   root = null,
 }: LoadMoreOnScrollOptions): (node: Element | null) => void {
   const [listEnd, setListEnd] = useState<Element | null>(null);
@@ -106,7 +114,8 @@ export function useLoadMoreOnScroll({
       if (timer !== null) window.clearTimeout(timer);
       observer?.disconnect();
     };
-  }, [asks, listEnd, failed, root, connectionBack]);
+    // `cursor`: a page that landed is a fresh look at the end, which a new observer reports at once.
+  }, [asks, listEnd, failed, root, connectionBack, cursor]);
 
   return setListEnd;
 }

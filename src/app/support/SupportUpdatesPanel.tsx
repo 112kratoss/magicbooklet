@@ -241,6 +241,7 @@ export default function SupportUpdatesPanel({
     failed: more === 'failed',
     held: !active,
     onLoadMore: () => void showMore(),
+    cursor: state.status === 'ready' ? state.nextCursor : null,
   });
 
   if (state.status === 'loading') return <UpdatesSkeleton />;

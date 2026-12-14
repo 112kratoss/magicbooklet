@@ -98,6 +98,36 @@ function List({
 
 const pagesDrawn = () => Number(screen.getByLabelText('Pages drawn').textContent);
 
+/**
+ * A list whose pages land at once, in the render that asks for them, so `loading` is never drawn
+ * as up: what a read quicker than React's next render looks like to the list's end.
+ */
+function InstantList({ total = 4, withCursor, asked }: { total?: number; withCursor: boolean; asked: (page: number) => void }) {
+  const [loaded, setLoaded] = useState(1);
+  const hasMore = loaded < total;
+  const listEnd = useLoadMoreOnScroll({
+    list: 'instant',
+    hasMore,
+    loading: false,
+    failed: false,
+    onLoadMore: () => {
+      asked(loaded + 1);
+      setLoaded((count) => count + 1);
+    },
+    cursor: withCursor ? loaded : undefined,
+  });
+  return (
+    <>
+      <output aria-label="Pages drawn">{loaded}</output>
+      {hasMore ? (
+        <div ref={listEnd}>
+          <button type="button">Load more</button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** Moves the clock in small steps, each its own act(), so the list renders and runs its effects between reads. */
 async function advance(ms: number, step = 20) {
   for (let elapsed = 0; elapsed < ms; elapsed += step) {
@@ -126,6 +156,26 @@ describe('useLoadMoreOnScroll', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  // A post's comments in jsdom, where a read answers before React draws it as begun: the end, still
+  // in reach, stayed watched by an observer that had reported it once and spoke no more.
+  it('looks at the end again when a page lands with no loading drawn, by the cursor it moved', async () => {
+    const asked = vi.fn();
+    render(<InstantList withCursor asked={asked} />);
+    await turnTheWheel();
+    await advance(200);
+    expect(asked.mock.calls.map(([page]) => page)).toEqual([2, 3, 4]);
+    expect(pagesDrawn()).toBe(4);
+    cleanup();
+
+    // The positive control: without the cursor the same list stops after one page.
+    const stalled = vi.fn();
+    render(<InstantList withCursor={false} asked={stalled} />);
+    await turnTheWheel();
+    await advance(200);
+    expect(stalled.mock.calls.map(([page]) => page)).toEqual([2]);
+    expect(pagesDrawn()).toBe(2);
   });
 
   it('asks for nothing until the reader scrolls, then for each page while the end is in reach, until the list ends', async () => {

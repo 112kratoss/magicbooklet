@@ -1491,6 +1491,53 @@ describe('PostComments', () => {
         expect(threadItems()).toHaveLength(60);
     });
 
+    // Owner, 2026-12-14: where the thread ends what the reader scrolls (the post page, the reel), its
+    // next comments come by themselves; a feed card's thread sits between two posts and waits for
+    // the press. tests/e2e/lists-load-on-scroll.spec.ts draws it on the post page.
+    it('reads the next comments by itself after a scroll with loadMoreOnScroll, and only by the press without it', async () => {
+        const server = serveThread(numberedComments(45));
+        vi.stubGlobal('fetch', server.fetchMock);
+        // The list's end within reach the moment it is watched, as a browser reports a new target.
+        class EndInReach {
+            private open = true;
+            constructor(private readonly callback: IntersectionObserverCallback) {}
+            observe(target: Element) {
+                queueMicrotask(() => {
+                    if (this.open) {
+                        this.callback(
+                            [{ isIntersecting: true, target } as unknown as IntersectionObserverEntry],
+                            this as unknown as IntersectionObserver
+                        );
+                    }
+                });
+            }
+            unobserve() {}
+            disconnect() { this.open = false; }
+            takeRecords() { return []; }
+        }
+        vi.stubGlobal('IntersectionObserver', EndInReach);
+
+        const feedCard = render(<PostComments postId="post-1" postCreatorId="post-owner" commentCount={45} />);
+        await screen.findByText('Comment 20', undefined, { timeout: 5000 });
+        fireEvent.wheel(window);
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        expect(server.reads.map(({ offset }) => offset)).toEqual([0]);
+        expect(screen.getByRole('button', { name: 'Load more comments' })).toBeInTheDocument();
+        feedCard.unmount();
+
+        server.reads.length = 0;
+        render(<PostComments postId="post-1" postCreatorId="post-owner" commentCount={45} loadMoreOnScroll />);
+        await screen.findByText('Comment 20', undefined, { timeout: 5000 });
+        // Nothing before the reader scrolls, as on Back to a place near the end.
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        expect(server.reads.map(({ offset }) => offset)).toEqual([0]);
+
+        fireEvent.wheel(window);
+        await screen.findByText('Comment 45', undefined, { timeout: 5000 });
+        expect(server.reads.map(({ offset }) => offset)).toEqual([0, 20, 40]);
+        expect(screen.queryByRole('button', { name: 'Load more comments' })).not.toBeInTheDocument();
+    });
+
     it('keeps a new reply on screen when its parent has more replies than one page', async () => {
         signIn();
         const root = comment({ id: 'root-1', replyCount: 21 });

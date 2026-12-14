@@ -1468,6 +1468,7 @@ export default function CreationsPage() {
         failed: generationsLoadMoreError !== null,
         held: deletesInFlight > 0 || !accessToken || !userId,
         onLoadMore: () => void loadMoreGenerations(),
+        cursor: generationsNextCursor,
     });
     const postsListEnd = useLoadMoreOnScroll({
         list: 'studio-posts',
@@ -1476,6 +1477,7 @@ export default function CreationsPage() {
         failed: postsLoadMoreError !== null,
         held: postDeletesInFlight > 0 || !accessToken || !userId,
         onLoadMore: () => void loadMorePosts(),
+        cursor: postsNextOffset,
     });
 
     // The posts and the profile as they stand when it writes, beside the flags: the details of a

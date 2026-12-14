@@ -236,6 +236,7 @@ export default function TemplateCatalogClient({
     failed: loadMoreError !== null,
     held: isLoading,
     onLoadMore: () => void loadMore(),
+    cursor: nextCursor,
   });
 
   const shownPresets = isOwnerMode ? [] : presets;

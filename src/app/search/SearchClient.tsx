@@ -1465,6 +1465,7 @@ export default function SearchClient({
     failed: currentFailure !== null,
     held: pending || retryBlocked || followUpDelay !== null,
     onLoadMore: showMore,
+    cursor: nextCursor,
   });
 
   // Before a search, and for half a word that found no creator: ideas to

@@ -13,8 +13,8 @@ import longPage from './fixtures/creator-page-long.json';
 //
 // Since the same day each of these lists asks for its next page by itself as the reader scrolls
 // near its end (`useLoadMoreOnScroll`), with its button kept: so each test reaches its second page
-// by scrolling, with no press, and Alerts, whose older alerts still come by "Load older alerts", by
-// its button. tests/e2e/lists-load-on-scroll.spec.ts holds the rest of that rule.
+// by scrolling, with no press, Alerts too since the same day. tests/e2e/lists-load-on-scroll.spec.ts
+// holds the rest of that rule.
 
 const ORIGIN = 'http://127.0.0.1:3100';
 const USER_ID = 'workflow-user';
@@ -290,9 +290,8 @@ test('Alerts: Back from an alert keeps the older alerts loaded and the place', a
   await page.goto('/notifications', COLD_PAGE);
   await expect(page.getByText('Alert 01', { exact: true })).toBeVisible(COLD_PAGE);
   const loadMore = page.getByRole('button', { name: 'Load older alerts' });
-  await loadMore.click();
   const last = page.getByText('Alert 60', { exact: true });
-  await expect(last).toBeVisible();
+  await scrollUntilDrawn(page, last, loadMore);
 
   await leaveAndComeBack(page, {
     items: page.getByText(/^Alert \d+$/),
