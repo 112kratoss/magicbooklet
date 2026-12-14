@@ -4,6 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { CircleAlert, ChevronLeft, ChevronRight, Images, Maximize2, Play, RotateCcw } from 'lucide-react';
 
 import { useInlineMediaPlayback } from '@/components/useInlineMediaPlayback';
+import InlineVideoControls from '@/components/inline-video/InlineVideoControls';
+import SeekPreview from '@/components/inline-video/SeekPreview';
+import { createSeekCoalescer, type SeekCoalescer } from '@/components/inline-video/seek-preview';
+import { isFeedSoundMuted, setFeedSoundMuted, useFeedSoundMuted } from '@/components/inline-video/feed-sound';
+import { readFeedOverlayCount, useFeedOverlayCount } from '@/components/inline-video/feed-overlay';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
@@ -31,6 +36,15 @@ interface ShowcaseMediaCarouselProps {
   viewportClassName?: string;
   allowFullscreen?: boolean;
   autoPlayVideo?: boolean;
+  /**
+   * Home's feed player, for a video slide in feed mode: a bar along the frame's
+   * bottom with play or pause, a seek bar, the time and full screen, shown while
+   * the pointer is over the frame or focus is inside it, and a sound button that
+   * stays. The pointer no longer starts the clip: `autoPlayVideo` does, or the
+   * viewer's press. Off by default, so every other frame keeps the grid's hover
+   * preview and its Play badge.
+   */
+  inlineControls?: boolean;
   priority?: boolean;
   priorityPoster?: {
     mediaId: string;
@@ -70,6 +84,31 @@ interface ShowcaseMediaCarouselProps {
 
 const MEDIA_LOAD_TIMEOUT_MS = 15_000;
 const HAVE_METADATA = 1;
+/**
+ * A clip that stopped this close to its end, in seconds, starts again from the
+ * beginning when it comes back: put back there it would loop to the start at once.
+ */
+const RESUME_END_MARGIN_SECONDS = 0.5;
+
+/**
+ * Starts a clip. A feed player's clip with the feed's sound on that the browser
+ * will not start with sound (nothing on the page has been pressed yet) starts
+ * muted instead, and the feed's sound goes back to off, so the sound button
+ * says what plays. `stillWanted` is asked first, since the refusal arrives
+ * later: a clip whose start no longer stands by then is left as it is. Without
+ * it a refusal leaves the clip paused, as browsers decline autoplay until the
+ * page has been used.
+ */
+function playVideo(video: HTMLVideoElement, stillWanted: (() => boolean) | null = null) {
+  const playResult = video.play();
+  void playResult?.catch((error: unknown) => {
+    if (!stillWanted || video.muted || (error as { name?: unknown } | null)?.name !== 'NotAllowedError') return;
+    if (!stillWanted()) return;
+    video.muted = true;
+    setFeedSoundMuted(true);
+    void video.play()?.catch(() => {});
+  });
+}
 
 /**
  * A playback sample as a share of the post's own video. A feed may stream the
@@ -170,6 +209,7 @@ export default function ShowcaseMediaCarousel({
   viewportClassName = '',
   allowFullscreen = false,
   autoPlayVideo,
+  inlineControls = false,
   priority = false,
   priorityPoster = null,
   onOpen,
@@ -194,10 +234,51 @@ export default function ShowcaseMediaCarousel({
   const [isInViewport, setIsInViewport] = useState(mode !== 'feed');
   const [isNearViewport, setIsNearViewport] = useState(mode !== 'feed');
   const [isInteracting, setIsInteracting] = useState(false);
+  // What the viewer last pressed on the feed player's clip: it holds until the
+  // clip leaves the view or the slide changes, over what the feed asks for. A
+  // play also ends when the feed opens a post over its cards (`feed-overlay.ts`):
+  // the clip stops under the post, and once the post closes the feed's own pick
+  // plays rather than whichever press came last. A pause outlasts the post.
+  // The carousel's height while its frame is shown full screen (see the effect below).
+  const [fullscreenHeight, setFullscreenHeight] = useState<number | null>(null);
+  const [viewerPress, setViewerPress] = useState<{ intent: 'play' | 'pause'; overlays: number } | null>(null);
+  const feedOverlays = useFeedOverlayCount(inlineControls && viewerPress?.intent === 'play');
+  const viewerIntent = viewerPress && (viewerPress.intent === 'pause' || viewerPress.overlays === feedOverlays)
+    ? viewerPress.intent
+    : null;
+  const setViewerIntent = (intent: 'play' | 'pause' | null) => {
+    setViewerPress(intent ? { intent, overlays: readFeedOverlayCount() } : null);
+  };
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
   const attachVideo = useInlineMediaPlayback(activeVideoRef);
+  // The feed player draws from the element itself, so it is kept as state, and
+  // only where there is a player: no other frame re-renders for its element.
+  const [activeVideoElement, setActiveVideoElement] = useState<HTMLVideoElement | null>(null);
+  const tracksVideoElement = inlineControls && mode === 'feed';
+  // The player's seeks go one at a time (`createSeekCoalescer`): a drag along
+  // the bar asks for a new time every pointer move, and each seek started
+  // before the last landed would cancel it, leaving the picture still.
+  const seekCoalescerRef = useRef<SeekCoalescer | null>(null);
+  const attachActiveVideo = useCallback((media: HTMLVideoElement | null) => {
+    const detach = attachVideo(media);
+    if (!tracksVideoElement) return detach;
+    setActiveVideoElement(media);
+    const coalescer = media ? createSeekCoalescer(media, { holdBeforeEnd: false }) : null;
+    seekCoalescerRef.current = coalescer;
+    return () => {
+      detach?.();
+      coalescer?.dispose();
+      if (seekCoalescerRef.current === coalescer) seekCoalescerRef.current = null;
+      setActiveVideoElement((current) => (current === media ? null : current));
+    };
+  }, [attachVideo, tracksVideoElement]);
+  // Where each source stopped, by `activeSourceKey`: a feed detaches a clip that
+  // leaves the view, and attaching it again starts the element over at 0.
+  const resumePositionsRef = useRef<Map<string, number>>(new Map());
+  // Only a frame with the player plays the feed's sound, so only it is drawn again when that changes.
+  const feedSoundMuted = useFeedSoundMuted(tracksVideoElement);
   const lifecycleStatusRef = useRef<Map<string, 'ready' | 'error'>>(new Map());
   const [failedLoadKeys, setFailedLoadKeys] = useState<Set<string>>(new Set());
   // The failed loads whose retry waits on `onMediaUnavailable`'s answer, one
@@ -233,15 +314,29 @@ export default function ShowcaseMediaCarousel({
   // through it is measured against the source (`sourceVideoProgress`).
   const activeTeaserUrl = activeItem?.teaserUrl ?? null;
   const playingTeaser = Boolean(activeTeaserUrl) && activePlaybackUrl === activeTeaserUrl;
-  const shouldPlayVideo = Boolean(activePlaybackUrl) && canPlayMotion && (
+  // Home's feed player, on a slide with something to stream: a poster-only clip
+  // keeps the grid's Play badge, since its player would have nothing to play.
+  const inlineVideo = inlineControls
+    && mode === 'feed'
+    && activeItem?.mediaKind === 'video'
+    && !activeItem.sourceUnavailableAt
+    && Boolean(activePlaybackUrl);
+  // The grid's preview plays under the pointer; the player only shows its bar there.
+  const hoverPlays = isInteracting && !inlineVideo;
+  // A viewer's press plays even under reduced motion or Save-Data, which only
+  // keep motion from starting by itself.
+  const viewerPlays = inlineVideo && viewerIntent === 'play';
+  const viewerPauses = inlineVideo && viewerIntent === 'pause';
+  const autoPlays = canPlayMotion && !viewerPauses && (hoverPlays || (requestedAutoPlay && isInViewport));
+  const shouldPlayVideo = Boolean(activePlaybackUrl) && (
     mode === 'feed'
-      ? isInteracting || (requestedAutoPlay && isInViewport)
-      : requestedAutoPlay
+      ? viewerPlays || autoPlays
+      : canPlayMotion && requestedAutoPlay
   );
-  const shouldAttachVideo = Boolean(activePlaybackUrl) && (mode !== 'feed' || (
-    canPlayMotion
-    && (isInteracting || (requestedAutoPlay && isInViewport))
-  ));
+  // A clip the viewer paused keeps its source, so its frame stays and it can still be moved.
+  const shouldAttachVideo = Boolean(activePlaybackUrl) && (
+    mode !== 'feed' || viewerPlays || viewerPauses || autoPlays
+  );
   const placeholderUrl = useMemo(
     () => (mode === 'reel' ? null : decodeThumbhash(activeItem?.previewThumbhash)),
     [activeItem?.previewThumbhash, mode],
@@ -362,6 +457,26 @@ export default function ShowcaseMediaCarousel({
     }
   }, [tileMediaItemId]);
 
+  // The frame shown full screen leaves the page's flow, and the carousel would
+  // fold to nothing in its place: the cards under it would move up, and what
+  // measures the carousel, its own view observer and the feed choosing the clip
+  // most in view, would find a box of no size, most often out of view, and stop
+  // the very clip being watched. Its place keeps its height until full screen
+  // is over: ended, or refused.
+  useEffect(() => {
+    if (fullscreenHeight === null) return;
+    const release = () => {
+      const shown = document.fullscreenElement;
+      if (!shown || !carouselRef.current?.contains(shown)) setFullscreenHeight(null);
+    };
+    document.addEventListener('fullscreenchange', release);
+    document.addEventListener('fullscreenerror', release);
+    return () => {
+      document.removeEventListener('fullscreenchange', release);
+      document.removeEventListener('fullscreenerror', release);
+    };
+  }, [fullscreenHeight]);
+
   useEffect(() => {
     const carousel = carouselRef.current;
     if (mode !== 'feed' || !carousel || typeof IntersectionObserver === 'undefined') {
@@ -371,6 +486,8 @@ export default function ShowcaseMediaCarousel({
     const observer = new IntersectionObserver(
       ([entry]) => {
         setIsInViewport(Boolean(entry?.isIntersecting && entry.intersectionRatio >= 0.45));
+        // A viewer's play or pause holds until the clip has left the view.
+        if (!entry?.isIntersecting) setViewerPress(null);
       },
       { threshold: [0, 0.45, 1] }
     );
@@ -401,19 +518,18 @@ export default function ShowcaseMediaCarousel({
       return;
     }
 
+    let standing = true;
     if (shouldActuallyPlayVideo) {
-      const playResult = video.play();
-      void playResult?.catch(() => {
-        // Browsers can decline autoplay until the page has received interaction.
-      });
+      playVideo(video, inlineVideo ? () => standing : null);
     } else {
       video.pause();
     }
 
     return () => {
+      standing = false;
       video.pause();
     };
-  }, [activeIndex, activeLoadKey, shouldActuallyPlayVideo, shouldAttachVideo]);
+  }, [activeIndex, activeLoadKey, inlineVideo, shouldActuallyPlayVideo, shouldAttachVideo]);
 
   useEffect(() => {
     if (!activeItem || activeItem.mediaKind !== 'video' || !shouldAttachVideo) {
@@ -491,20 +607,88 @@ export default function ShowcaseMediaCarousel({
     }
 
     setActiveIndex(clamped);
+    setViewerPress(null);
     onIndexChange?.(clamped);
   };
 
   const openFullscreen = () => {
-    const mediaViewport = carouselRef.current?.querySelector<HTMLElement>('[data-showcase-media-viewport]');
+    const carousel = carouselRef.current;
+    const mediaViewport = carousel?.querySelector<HTMLElement>('[data-showcase-media-viewport]');
 
-    if (!mediaViewport?.requestFullscreen) {
+    if (!carousel || !mediaViewport?.requestFullscreen) {
       window.open(activeItem?.url ?? '', '_blank', 'noopener,noreferrer');
       return;
     }
 
+    setFullscreenHeight(carousel.getBoundingClientRect().height);
     void mediaViewport.requestFullscreen().catch(() => {
+      setFullscreenHeight(null);
       window.open(activeItem?.url ?? '', '_blank', 'noopener,noreferrer');
     });
+  };
+
+  const toggleInlinePlayback = () => {
+    const video = activeVideoRef.current;
+    if (video && !video.paused) {
+      setViewerIntent('pause');
+      video.pause();
+      return;
+    }
+    setViewerIntent('play');
+    // A clip another clip's start paused keeps its source and the feed's wish
+    // to play it, so nothing would restart it: it starts here, in the press,
+    // which also lets it play with sound. A clip without its source starts
+    // once the press has attached it (the play effect above).
+    if (video && shouldAttachVideo) playVideo(video, () => video.isConnected && video.hasAttribute('src'));
+  };
+
+  const seekInlineVideo = (seconds: number) => {
+    if (!activeSourceKey) return;
+    const target = Math.max(0, seconds);
+    resumePositionsRef.current.set(activeSourceKey, target);
+    if (!shouldAttachVideo) {
+      // Nothing is loaded to move yet: the clip starts there.
+      setViewerIntent('play');
+      return;
+    }
+    // An element without its metadata cannot move yet; it is put there once it
+    // has it (`restoreStopPosition`).
+    const video = activeVideoRef.current;
+    if (!video || video.readyState < HAVE_METADATA) return;
+    if (seekCoalescerRef.current) seekCoalescerRef.current.request(target);
+    else video.currentTime = target;
+  };
+
+  const toggleFeedSound = () => {
+    const muted = !isFeedSoundMuted();
+    // Set on the element in the press itself, where the browser counts it as the viewer's.
+    const video = activeVideoRef.current;
+    if (video) video.muted = muted;
+    setFeedSoundMuted(muted);
+  };
+
+  // Puts a returning clip back where it stopped, once the element can move:
+  // Home's player only. Explore's tiles and a profile's start from the top.
+  const restoreStopPosition = (video: HTMLVideoElement) => {
+    if (!inlineVideo || !activeSourceKey) return;
+    const positions = resumePositionsRef.current;
+    const stoppedAt = positions.get(activeSourceKey);
+    if (stoppedAt === undefined) return;
+    if (Number.isFinite(video.duration) && stoppedAt >= video.duration - RESUME_END_MARGIN_SECONDS) {
+      positions.delete(activeSourceKey);
+      return;
+    }
+    if (stoppedAt > 0) video.currentTime = stoppedAt;
+  };
+
+  const openFromFrame = (target: Element) => {
+    // A frame shown full screen covers the page the post would open over: a
+    // press on it plays or pauses the clip, as a player's does.
+    if (inlineVideo && target.closest('[data-showcase-media-viewport]') === document.fullscreenElement) {
+      toggleInlinePlayback();
+      return;
+    }
+    onOpen?.(activeIndex);
   };
 
   if (items.length === 0) {
@@ -545,7 +729,7 @@ export default function ShowcaseMediaCarousel({
   );
 
   return (
-    <div ref={carouselRef} className={className}>
+    <div ref={carouselRef} className={className} style={fullscreenHeight === null ? undefined : { minHeight: fullscreenHeight }}>
       <div
         data-showcase-media-viewport
         className={`group/carousel relative overflow-hidden bg-black ${isDetail ? 'rounded-ui-xl' : ''} ${isReel ? 'h-full' : ''} ${onOpen ? 'cursor-pointer' : ''} ${viewportClassName}`}
@@ -557,11 +741,16 @@ export default function ShowcaseMediaCarousel({
         onClick={(event) => {
           // `Element`: a click on a button's icon lands on an <svg> or a <path>,
           // which are not HTMLElements (the retry icon opened the media too).
-          if (!onOpen || event.target instanceof Element && event.target.closest('button, video[controls]')) {
+          // The feed player's bar is no click on the media either, gaps and all.
+          if (
+            !onOpen
+            || event.target instanceof Element
+            && event.target.closest('button, video[controls], [data-inline-video-controls]')
+          ) {
             return;
           }
 
-          onOpen(activeIndex);
+          openFromFrame(event.currentTarget);
         }}
         onTouchStart={(event) => {
           const touch = event.touches[0];
@@ -611,13 +800,17 @@ export default function ShowcaseMediaCarousel({
           ) : renderedActiveItem.mediaKind === 'video' ? (
             <>
               <video
-                ref={attachVideo}
+                ref={attachActiveVideo}
                 key={activeLoadKey}
                 src={shouldAttachVideo ? activePlaybackUrl : undefined}
                 poster={shouldLoadPoster ? posterUrl ?? undefined : undefined}
-                muted={!showControls || hasActiveMediaError}
+                // The feed player plays the feed's sound choice (`feed-sound.ts`);
+                // any other frame without controls is a preview, always muted.
+                muted={inlineVideo ? feedSoundMuted || hasActiveMediaError : !showControls || hasActiveMediaError}
                 controls={showControls && !hasActiveMediaError}
-                autoPlay={shouldActuallyPlayVideo}
+                // A clip the viewer started is theirs: when another clip's start
+                // pauses it, the hand-back (`useInlineMediaPlayback`) passes it by.
+                autoPlay={shouldActuallyPlayVideo && !viewerPlays}
                 loop
                 playsInline
                 aria-label={title}
@@ -625,14 +818,20 @@ export default function ShowcaseMediaCarousel({
                 tabIndex={hasActiveMediaError ? -1 : undefined}
                 preload={mode === 'feed' ? 'none' : 'metadata'}
                 onLoadedMetadata={(event) => {
+                  restoreStopPosition(event.currentTarget);
                   reportActiveVideoReady(event.currentTarget);
                 }}
                 onLoadedData={(event) => reportActiveVideoReady(event.currentTarget)}
                 onCanPlay={(event) => reportActiveVideoReady(event.currentTarget)}
                 onPlaying={(event) => reportActiveVideoReady(event.currentTarget)}
                 onTimeUpdate={(event) => {
-                  if (!onVideoProgress) return;
                   const media = event.currentTarget;
+                  // Only an element with its metadata is somewhere: one whose
+                  // source was just attached again reads 0 until then.
+                  if (inlineVideo && activeSourceKey && media.readyState >= HAVE_METADATA) {
+                    resumePositionsRef.current.set(activeSourceKey, media.currentTime);
+                  }
+                  if (!onVideoProgress) return;
                   const sample = sourceVideoProgress({
                     currentTime: media.currentTime,
                     streamDuration: media.duration,
@@ -644,7 +843,7 @@ export default function ShowcaseMediaCarousel({
                 onError={reportActiveMediaError}
                 className={`h-full w-full ${frameFit === 'cover' ? 'object-cover' : 'object-contain'}`}
               />
-              {!showControls && !hasFooter ? (
+              {!showControls && !hasFooter && !inlineVideo ? (
                 <span className="pointer-events-none absolute bottom-3 left-3 flex">{playBadge}</span>
               ) : null}
             </>
@@ -738,9 +937,37 @@ export default function ShowcaseMediaCarousel({
         {onOpen ? (
           <button
             type="button"
-            onClick={() => onOpen(activeIndex)}
+            onClick={(event) => openFromFrame(event.currentTarget)}
             className="absolute inset-0 z-[2] h-full w-full"
             aria-label={title}
+          />
+        ) : null}
+
+        {inlineVideo && !hasActiveMediaError ? (
+          <InlineVideoControls
+            video={activeVideoElement}
+            revealed={isInteracting}
+            active={shouldAttachVideo}
+            teaser={playingTeaser}
+            durationSeconds={renderedActiveItem.durationSeconds}
+            aboveDots={items.length > 1}
+            onTogglePlay={toggleInlinePlayback}
+            onSeek={seekInlineVideo}
+            seekTarget={() => seekCoalescerRef.current?.latest() ?? null}
+            onToggleSound={toggleFeedSound}
+            onFullscreen={openFullscreen}
+            renderSeekHover={(hover) => (
+              // A picture of the clip at the point under the pointer, with its
+              // time: the stream that plays, seeked by an element of its own.
+              <SeekPreview
+                src={activePlaybackUrl}
+                time={hover.time}
+                x={hover.x}
+                trackWidth={hover.trackWidth}
+                label={hover.label}
+                posterUrl={posterUrl}
+              />
+            )}
           />
         ) : null}
 
@@ -759,7 +986,7 @@ export default function ShowcaseMediaCarousel({
                 items.length > 1 ? 'bottom-12' : 'bottom-3'
               }`}
             >
-              {renderedActiveItem.mediaKind === 'video' && !renderedActiveItem.sourceUnavailableAt ? playBadge : null}
+              {renderedActiveItem.mediaKind === 'video' && !renderedActiveItem.sourceUnavailableAt && !inlineVideo ? playBadge : null}
               {footerStart}
             </div>
           </>
