@@ -181,3 +181,23 @@ it('blocks a delayed play event when a scroll container clips the preview', () =
   start(video);
   expect(video.paused).toBe(true);
 });
+
+// The hand-back waits 300 ms on a timer of the module, not of a component, so it can come due
+// after its page is gone: a test file's page is torn down while one is pending, and the callback's
+// `document.hidden` then threw "document is not defined", which vitest reports as an unhandled
+// error and fails the whole run for (Quality, 2026-12-14, in a run where every test had passed).
+it('does nothing when a hand-back comes due after its page is gone', () => {
+  vi.useFakeTimers();
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/shelf.mp4" autoPlay /></>);
+  const [feed, shelf] = [...container.querySelectorAll('video')];
+  start(feed); start(shelf);
+  stop(shelf);
+
+  const page = globalThis.document;
+  vi.stubGlobal('document', undefined);
+  try {
+    expect(() => vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS)).not.toThrow();
+  } finally {
+    vi.stubGlobal('document', page);
+  }
+});

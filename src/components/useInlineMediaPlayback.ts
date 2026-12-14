@@ -36,6 +36,12 @@ function handBackSoon() {
   if (handBackTimer !== null) clearTimeout(handBackTimer);
   handBackTimer = setTimeout(() => {
     handBackTimer = null;
+    // The timer is the module's, so it can come due after its page is gone (a test file's page
+    // torn down with one pending): nothing is left to hand back to.
+    if (typeof document === 'undefined') {
+      waiting.length = 0;
+      return;
+    }
     if ([...mountedPreviews.keys()].some((media) => !media.paused)) return;
     if (document.hidden) {
       waiting.length = 0;
