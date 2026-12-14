@@ -320,13 +320,16 @@ What changed:
   that says nobody speaks ("No dialogue.", "(no speech)", "Silent.") is dropped; any other
   field with neither is written as the sentence it is; and words for the picture, which the
   planner's own rule sends to `dialogue` when the creator quoted them ('The sign on the door
-  reads "OPEN TODAY"'), stay a sentence in straight quotes. None of the three counts as someone
+  reads "OPEN TODAY"'), stay a sentence in straight quotes: that is a lead whose subject is
+  something words are written on, so a person who shows, reads or stands by such a thing still
+  speaks ("The presenter, showing the bottle, says"). None of the three counts as someone
   speaking. A line written in its own language's marks (「…」, «…», „…“, single quotes, a
   full-width colon, or the planner's own `<d>` mark) is read as the line and marked once.
 - **Exclusions**: both Alibaba models keep the creator's own (`inlineExclusions`) and close as
   Seedance does (the creator's own bans, "No subtitles" for a talking clip under the narrow
   rule, "No watermark"). Wan 3.0 adds "No dialogue" only where the creator ruled speech out
-  and the run makes sound: the app does not judge a clip silent by itself, since most prompts in
+  ("no dialogue", "no talking", "nobody speaks"; not "no voice-over" or "no narration", whose
+  creator wants the people in the scene heard) and the run makes sound: the app does not judge a clip silent by itself, since most prompts in
   which people talk give no line and name no verb of speech.
 - **Budgets**: the word target follows the clip's length (`wordsBySeconds`; the figures are
   ours, the guides give none), and each prompt is held inside Kie's limit (HappyWan and Wan 3.0

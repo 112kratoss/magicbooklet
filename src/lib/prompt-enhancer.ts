@@ -1346,8 +1346,9 @@ function ensureSentence(value: string): string {
     return '';
   }
 
-  // A sentence that closes inside its quotes ('…reads "Fresh today."') has its full stop already.
-  return /[.!?]["”')]?$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  // A sentence that closes inside its quotes ('…reads "Fresh today."', '…says 「おはよう。」') has
+  // its full stop already.
+  return /[.!?。！？]["”')」』»]?$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /**
@@ -3297,36 +3298,57 @@ function dialogueSegments(dialogue: string): string[] {
 function withStraightSpeechMarks(field: string): string {
   let text = normalizeText(field)
     .replace(/<d>\s*(?:\[[^\]]*\]\s*)?([\s\S]*?)\s*<\/d>/g, '"$1"')
-    .replace(/\s*：\s*/g, ': ')
+    // Only the speaker's colon: one inside the line is the creator's own ("时间：三点").
+    .replace(/^([^：:"“「『«„‘']*)：\s*/, '$1: ')
     .replace(/„([^„“”"]+)[“”"]/g, '"$1"');
   if (!/["“”]/.test(text)) {
+    // 『…』 inside 「…」 is a quotation within the line, and stays as it is.
+    text = /「[^「」]+」/.test(text)
+      ? text.replace(/「([^「」]+)」/g, '"$1"')
+      : text.replace(/『([^『』]+)』/g, '"$1"');
     text = text
-      .replace(/「([^「」]+)」/g, '"$1"')
-      .replace(/『([^『』]+)』/g, '"$1"')
       .replace(/«\s*([^«»]+?)\s*»/g, '"$1"')
       .replace(/^([\s\S]*?[:,]\s+|)[‘']([^‘]+)[’']$/u, '$1"$2"');
   }
   return text;
 }
 
-/** A dialogue field that says nobody speaks ("No dialogue.", "(no speech)", "Silent."). */
-const NO_SPEECH_FIELD = /^\(?\s*(?:no|none|n\/a|nobody|no\s+one|silent|silence|without|mute)\b/i;
-/** The same after a label ("Dialogue: none"). A line may open on "No", so only these whole values. */
-const NO_SPEECH_VALUE = /^\(?(?:none|n\/a|no\s+(?:dialogue|dialog|speech|lines?|talking)|silent|silence)\)?[.!]?$/i;
-/** A lead that puts words on the picture: "The sign on the door reads", "On-screen text". */
-const SHOWS_WORDS = /\b(?:reads?|reading|shows?|showing|displays?|displaying|written|printed|spells?|spelled|on[-\s]screen|overlay)\b/i;
+/** A dialogue field that says nobody speaks ("No dialogue.", "(no speech)", "Silent.", "Not applicable."). */
+const NO_SPEECH_FIELD = /^[([]?\s*(?:no|none|n\/a|nil|nobody|no\s+one|not\s+applicable|silent|silence|wordless|without|mute)\b|\bno\s+(?:dialogue|dialog|speech|spoken)\b/i;
+/** The same after a speaker ("Baker: none", "Baker: (silent, smiling)"). A line may open on "No" or be "Silence!". */
+const NO_SPEECH_VALUE = /^(?:none|n\/a|no\s+(?:dialogue|dialog|speech|lines?|talking)\b.*|silent|silence)[.]?$|^[([]\s*(?:no|none|n\/a|silent|silence)\b/i;
+/** A lead that is a label for the field, not someone who speaks ("Dialogue: none in this shot"). */
+const SPEECH_LABEL = /^(?:dialogue|dialog|lines?|speech|spoken\s+lines?|audio|sound)$/i;
+/** Where the subject of a lead ends: at a comma or a word that begins what is said of it. */
+const AFTER_THE_SUBJECT = /,|\s(?:on|at|in|above|over|behind|by|with|of|near|under|beside|across|from|that|which|who|reads?|reading|shows?|showing|displays?|displaying|is|are)\b/i;
+
+/**
+ * Whether a lead puts words on the picture: its subject is something words are written on
+ * ("The sign on the door reads", "On-screen text", "A caption"). A person who shows, reads or
+ * stands by something written still speaks ("The presenter, showing the bottle, says", "The
+ * anchor reads the headlines", "The card dealer says"), which is the usual shape of an ad.
+ */
+function leadShowsWords(lead: string): boolean {
+  const named = lead.replace(/\([^)]*\)/g, ' ').trim();
+  const beforeTheVerb = named.search(SPEECH_VERB) >= 0 ? named.slice(0, named.search(SPEECH_VERB)) : named;
+  const subject = beforeTheVerb.split(AFTER_THE_SUBJECT)[0].trim().split(/\s+/);
+  const head = subject[subject.length - 1] ?? '';
+  return head.length > 0 && WRITTEN_THING.test(head);
+}
 
 /**
  * What a script's `dialogue` field holds, part by part.
  *
  * - A `line`: someone's words, with the lead that names the speaker. Only a field with a quoted
- *   line or the shape `Speaker: line` has one.
+ *   line or the shape `Speaker: line` has one. A quoted line is read as `readDialogue` reads
+ *   one: from its first mark to its last where the marks are odd in number ('It's 6" wide').
  * - A `sentence`: anything else that is not a statement that nobody speaks. It is written as
  *   the planner wrote it, in straight quotes, and never marked as speech. That is a field with
  *   neither quotes nor a colon ("The baker greets the first customer warmly"), and words for
  *   the picture, which the planner's rule 6 sends to `dialogue` when the creator quoted them
  *   ('The sign on the door reads "OPEN TODAY"'): marked as speech, a sign was spoken.
- * - Nothing, for "No dialogue.", "(no speech)", "Silent." and the like.
+ * - Nothing, for "No dialogue.", "(no speech)", "Silent.", "Dialogue: none in this shot" and the
+ *   like, and for a value with no letter in it ("Baker: —").
  */
 type ScriptedSpeech =
   | { kind: 'line'; lead: string; line: string; spoken: SpokenLine }
@@ -3334,26 +3356,33 @@ type ScriptedSpeech =
 
 function scriptedSpeech(field: string): ScriptedSpeech[] {
   return dialogueSegments(withStraightSpeechMarks(field)).flatMap((segment): ScriptedSpeech[] => {
-    const quote = /["“]([^"“”]+)["”]/.exec(segment);
+    const marks = [...segment.matchAll(/["“”]/g)].map((match) => match.index ?? 0);
+    // Two marks are one line; an odd number is a line with a mark of its own inside it.
+    const quoted = marks.length >= 2
+      ? { start: marks[0], end: marks.length % 2 === 1 ? marks[marks.length - 1] : marks[1] }
+      : null;
     const bare = segment.replace(/["“”„«»「」『』]/g, '').trim();
-    const colon = bare.indexOf(':');
-    const lead = (quote ? segment.slice(0, quote.index) : (colon >= 0 ? bare.slice(0, colon) : ''))
-      .replace(/[\s:,]+$/, '');
-    const line = (quote ? quote[1] : (colon >= 0 ? bare.slice(colon + 1) : '')).trim();
+    // A speaker's colon has a word before it and a space after: "At 9:30" has neither.
+    const shape = quoted ? null : /^([^:]*[^\d\s:])\s*:\s+(.+)$/.exec(bare);
+    const lead = (quoted ? segment.slice(0, quoted.start) : (shape?.[1] ?? '')).replace(/[\s:,]+$/, '');
+    const line = (quoted ? segment.slice(quoted.start + 1, quoted.end) : (shape?.[2] ?? '')).trim();
 
-    if (!quote && colon < 0) {
-      return NO_SPEECH_FIELD.test(bare) || !bare ? [] : [{ kind: 'sentence', text: bare }];
+    if (!quoted && !shape) {
+      return !/[\p{L}\p{N}]/u.test(bare) || NO_SPEECH_FIELD.test(bare) ? [] : [{ kind: 'sentence', text: bare }];
     }
-    if (!line || (!quote && NO_SPEECH_VALUE.test(line))) {
+    if (!/[\p{L}\p{N}]/u.test(line)) {
       return [];
     }
-    const spoken = readDialogue(`${lead}: "${line}"`);
-    const named = lead.replace(/\([^)]*\)/g, ' ');
-    const showsWords = named.trim().length > 0
-      && (SHOWS_WORDS.test(named) || (spoken.speaker.length === 0 && WRITTEN_THING.test(named)));
-    return showsWords
-      ? [{ kind: 'sentence', text: quote ? segment : `${lead}: "${line}"` }]
-      : [{ kind: 'line', lead, line, spoken }];
+    if (!quoted && SPEECH_LABEL.test(lead)) {
+      // A label, not a speaker: its value is no line, and "none" or "no dialogue" is nothing.
+      return NO_SPEECH_FIELD.test(line) ? [] : [{ kind: 'sentence', text: `${lead}: ${line}` }];
+    }
+    if (!quoted && NO_SPEECH_VALUE.test(line)) {
+      return [];
+    }
+    return leadShowsWords(lead)
+      ? [{ kind: 'sentence', text: quoted ? segment : `${lead}: "${line}"` }]
+      : [{ kind: 'line', lead, line, spoken: readDialogue(`${lead}: "${line}"`) }];
   });
 }
 
@@ -3457,8 +3486,9 @@ function statedClipSeconds(plan: VideoScenePlan, context?: EnhancerContext): num
     return context.duration;
   }
   const budget = plan.durationBudget;
-  const match = /(\d+(?:\.\d+)?)\s*[-–]?\s*(?:seconds?|secs?|s)\b/i.exec(budget) ?? /\b0?0?:(\d{2})\b/.exec(budget);
-  const parsed = match ? Number(match[1]) : NaN;
+  const clock = /\b(\d{1,2}):(\d{2})\b/.exec(budget);
+  const match = /(\d+(?:\.\d+)?)\s*[-–]?\s*(?:seconds?|secs?|s)\b/i.exec(budget);
+  const parsed = match ? Number(match[1]) : (clock ? Number(clock[1]) * 60 + Number(clock[2]) : NaN);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
@@ -3509,9 +3539,10 @@ const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {
 /**
  * A creator's prompt that rules speech out. The app does not judge a clip silent by itself: a
  * prompt gives no line for most clips in which people talk ("two friends catch up over coffee",
- * "a teacher explains fractions"), and a list of verbs of speech is never whole.
+ * "a teacher explains fractions"), and a list of verbs of speech is never whole. "No voice-over"
+ * and "no narration" do not rule it out: their creator wants the people in the scene heard.
  */
-const CREATOR_RULES_OUT_SPEECH = /\b(?:no|without|never)\s+(?:any\s+)?(?:dialogue|dialog|talking|speech|speaking|spoken\s+words?|voice-?overs?|voices?|narration)\b|\b(?:nobody|no\s+one)\s+(?:speaks|talks)\b/i;
+const CREATOR_RULES_OUT_SPEECH = /\b(?:no|without|never)\s+(?:any\s+)?(?:dialogue|dialog|talking|speech|spoken\s+words?|speaking(?=\s*(?:[,.;!?]|$)))\b|\b(?:nobody|no\s+one)\s+(?:speaks|talks)\b/i;
 
 /**
  * A clip as a director's brief, in the order HappyWan's and Wan 3.0's own guides give: what holds
@@ -3624,14 +3655,17 @@ function h3CutTime(seconds: number): string {
 /**
  * A start state that is a framing to cut to ("a close-up of the steaming loaf"), not a sentence:
  * the framing word ends the phrase or is followed by a comma or a colon, or, for a word that is
- * only ever a framing, by "of". "A close-up shows the baker's hands", "The view from the window
- * is grey" and "A shot of espresso sits on the counter" are sentences.
+ * only ever a framing, by "of" and a short thing framed. "A close-up shows the baker's hands",
+ * "The view from the window is grey", "A shot of espresso sits on the counter" and "A close-up of
+ * her hands shows flour falling" are sentences.
  */
 const FRAMING_PHRASE = new RegExp(
   '^(?:an?|the)\\s+'
   + '(?:(?:extreme|tight|slow|low|high|wide|medium|close|over-the-shoulder|overhead|top-down|aerial|handheld|static|profile|side|rear|front|two)[-\\s]?)*'
   + '(?:'
-  + '(?:close-?up|wide shot|medium shot|long shot|full shot|two-shot|insert|cutaway|pov|view)(?:$|\\s+of\\s[^.!?]*$|\\s*[,:][^.!?]*$)'
+  + '(?:close-?up|wide shot|medium shot|long shot|full shot|two-shot|insert|cutaway|pov|view)'
+  // After "of", what is framed: three words at most, then the end, a comma or a clause of its own.
+  + '(?:$|\\s+of(?:\\s+[^\\s,.!?]+){1,3}(?:$|\\s*,[^.!?]*$|\\s+(?:as|who|that|which|while)\\s[^.!?]*$)|\\s*[,:][^.!?]*$)'
   + '|(?:shot|angle|detail)(?:$|\\s*[,:][^.!?]*$)'
   + ')',
   'i',
@@ -3650,10 +3684,16 @@ const H3_LANGUAGES = ['English', 'Chinese', 'Cantonese', 'Japanese', 'Korean', '
  */
 function h3LanguageTag(planned: string, line: string): string {
   const named = normalizeText(planned).replace(/[^\p{L}\s-]/gu, ' ');
-  const listed = H3_LANGUAGES.find((language) => new RegExp(`\\b${language}\\b`, 'i').test(named));
-  if (listed) return listed;
+  // The first language named: "Spanish and English" is Spanish.
+  const listed = H3_LANGUAGES
+    .map((language) => ({ language, at: named.search(new RegExp(`\\b${language}\\b`, 'i')) }))
+    .filter((found) => found.at >= 0)
+    .sort((a, b) => a.at - b.at)[0];
+  if (listed) return listed.language;
+  const code = H3_LANGUAGE_CODES[named.trim().toLowerCase().split(/[-_\s]/)[0]];
+  if (code) return code;
   const words = named.split(/\s+/).filter((word) => word.length > 0);
-  if (words.length > 0 && words.length <= 2) {
+  if (words.length > 0 && words.length <= 2 && words.every((word) => word.length > 3)) {
     return words.map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`).join(' ');
   }
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line)) return 'Japanese';
@@ -3665,6 +3705,11 @@ function h3LanguageTag(planned: string, line: string): string {
   return 'English';
 }
 
+const H3_LANGUAGE_CODES: Record<string, string> = {
+  en: 'English', zh: 'Chinese', yue: 'Cantonese', ja: 'Japanese', ko: 'Korean', es: 'Spanish',
+  fr: 'French', de: 'German', pt: 'Portuguese', ru: 'Russian', ar: 'Arabic',
+};
+
 /**
  * An H3 plan as the timeline compiler reads one. The planner of an H3 run is briefed for the
  * three fields (a `music` field, a line in its shot's `dialogue`, `(S1)` voice ids), and a run
@@ -3674,22 +3719,33 @@ function h3LanguageTag(planned: string, line: string): string {
  */
 function h3PlanForTimeline(plan: VideoScenePlan): VideoScenePlan {
   const plain = (text: string) => text.replace(/\s*\(S\d+(?:\s*,\s*S\d+)*\)/g, '');
-  const held = comparableWords(plan.dialogue);
-  const shotLines = plan.shots
-    .map((shot) => normalizeText(plain(shot.dialogue)))
-    .filter((dialogue, index, all) => dialogue.length > 0 && all.indexOf(dialogue) === index)
-    .filter((dialogue) => scriptedSpeech(dialogue).some((speech) => (
-      speech.kind === 'sentence' || !held.includes(comparableWords(speech.line))
-    )));
+  // Each line once: a shot's line that the top-level field does not hold, as a line of its
+  // own. Lines are compared as lines, whole: "Fresh bread" is not held by "Fresh bread, every
+  // morning", nor "No." by a speaker who "knows".
+  const held = new Set(
+    scriptedSpeech(plain(plan.dialogue)).map((speech) => comparableWords(speech.kind === 'line' ? speech.line : speech.text)),
+  );
+  const fromShots: string[] = [];
+  for (const shot of plan.shots) {
+    for (const speech of scriptedSpeech(plain(shot.dialogue))) {
+      const key = comparableWords(speech.kind === 'line' ? speech.line : speech.text);
+      if (held.has(key)) continue;
+      held.add(key);
+      fromShots.push(speech.kind === 'line'
+        ? `${speech.lead ? `${capitalizeFirst(speech.lead)}: ` : ''}"${speech.line}"`
+        : ensureSentence(speech.text));
+    }
+  }
   const music = normalizeText(plan.music);
 
   return {
     ...plan,
     sceneGoal: plain(plan.sceneGoal),
     subjectAction: plain(plan.subjectAction),
-    dialogue: [normalizeText(plain(plan.dialogue)), ...shotLines].filter((part) => part.length > 0).join(' '),
+    cameraMovement: plain(plan.cameraMovement),
+    dialogue: [normalizeText(plain(plan.dialogue)), ...fromShots].filter((part) => part.length > 0).join(' '),
     audioCue: joinPromptSentences([
-      ensureSentence(plain(plan.audioCue)),
+      ensureSentence(plan.audioCue),
       music ? ensureSentence(`Music: ${music.charAt(0).toLowerCase()}${music.slice(1)}`) : '',
     ]),
     music: '',
@@ -3698,6 +3754,7 @@ function h3PlanForTimeline(plan: VideoScenePlan): VideoScenePlan {
       startState: capitalizeFirst(plain(shot.startState)),
       actionBeat: plain(shot.actionBeat),
       endState: plain(shot.endState),
+      camera: plain(shot.camera),
       dialogue: '',
     })),
   };
@@ -3785,7 +3842,8 @@ function compileH3FieldsPrompt(
   const soundscape = ASKS_FOR_SILENCE.test(withoutQuotedStretches(userPrompt))
     ? 'N/A'
     : (cue ? ensureSentence(capitalizeFirst(cue)) : 'Natural ambient sound of the scene.');
-  const music = normalizeText(plan.music);
+  const silenceAsked = ASKS_FOR_SILENCE.test(withoutQuotedStretches(userPrompt));
+  const music = silenceAsked ? '' : normalizeText(plan.music);
   const fields = (description: string) => [
     `integrated_multimodal_description: ${description}`,
     `overall_soundscape: ${soundscape}`,
