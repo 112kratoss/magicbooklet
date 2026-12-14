@@ -768,6 +768,14 @@ describe('re-check: the word list that clears a talking clip for "No subtitles" 
     expect(closingOf(userPrompt)).toBe('No watermark.');
   });
 
+  it.each([
+    'a baker says "Here you go, enjoy."',
+    'woman says "Here you go, enjoy."',
+    'she whispers "Here you go, enjoy."',
+  ])('a short English prompt with a verb of speech is English: %s', (userPrompt) => {
+    expect(closingOf(userPrompt)).toBe('No subtitles, no watermark.');
+  });
+
   it('an English prompt with an accented word is still English', () => {
     expect(closingOf('a barista in a café hands over a coffee and says "Here you go, enjoy."')).toBe('No subtitles, no watermark.');
   });
