@@ -8,6 +8,13 @@
  *
  *   npm run eval:enhancer            # live run
  *   npm run eval:enhancer -- --dry   # print system prompts only, no provider calls
+ *   npm run eval:enhancer -- --only seedance   # only the cases whose name or model contains the text
+ *
+ * It reaches Kie and nothing else. The enhancer's provider wrapper records each slow or failed
+ * call in `provider_dependency_events` wherever a Supabase service config is in the environment,
+ * and the `.env.local` this script is run with is often production's: on 2026-12-14 this eval's
+ * slow calls turned production's backend health to "warning" and failed a release. So the
+ * database config is dropped before the first call (`runWithoutADatabase`).
  */
 
 import {
@@ -174,14 +181,110 @@ const CASES: EvalCase[] = [
       },
     ],
   },
+  // What Enhance writes about sound follows what the run does with sound (2026-12-14):
+  // Kling 3.0 Turbo always returns an audio track, and Seedance 2's sound is a switch.
+  {
+    name: 'kling turbo keeps the spoken line',
+    medium: 'video',
+    selectedModel: 'kling-3.0-turbo',
+    prompt: 'a barista hands over a coffee and says "here you go, enjoy" with a smile',
+    context: { duration: 5 },
+    checks: [
+      {
+        label: 'spoken line preserved',
+        severity: 'fail',
+        test: (prompt) => /here you go, enjoy/i.test(prompt),
+      },
+      {
+        label: 'speech is not turned into mouthing or silence',
+        severity: 'fail',
+        test: (prompt) => !/mouths? the words|silent(ly)?\b|without sound/i.test(prompt),
+      },
+      {
+        label: 'sound is written (ambience, effect or no music)',
+        severity: 'warn',
+        test: (prompt) => /audio|ambien|sound|no music/i.test(prompt),
+      },
+    ],
+  },
+  {
+    name: 'seedance sound off writes nothing about sound',
+    medium: 'video',
+    selectedModel: 'seedance-2',
+    prompt: 'a barista hands a coffee across the counter in a busy morning cafe',
+    context: { duration: 5, sound: false },
+    checks: [
+      {
+        label: 'no audio, music or dialogue line in a silent run',
+        severity: 'fail',
+        test: (prompt) => !/\baudio\b|\bBGM\b|\bmusic\b|room tone|sound effect|\bsays?\b/i.test(prompt),
+      },
+      {
+        label: 'keeps the action',
+        severity: 'fail',
+        test: (prompt) => /barista/i.test(prompt) && /coffee|cup/i.test(prompt),
+      },
+    ],
+  },
+  {
+    name: 'seedance sound on scripts the sound',
+    medium: 'video',
+    selectedModel: 'seedance-2',
+    prompt: 'a barista hands a coffee across the counter and says "here you go"',
+    context: { duration: 5, sound: true },
+    checks: [
+      {
+        label: 'spoken line preserved',
+        severity: 'fail',
+        test: (prompt) => /here you go/i.test(prompt),
+      },
+      {
+        label: 'audio cues written',
+        severity: 'fail',
+        test: (prompt) => /audio cues:/i.test(prompt),
+      },
+    ],
+  },
+  {
+    name: 'seedance 2.5 sound off has no audio line',
+    medium: 'video',
+    selectedModel: 'seedance-2-5',
+    prompt: 'a product reveal: a hand lifts a perfume bottle out of silk fabric, then turns it to the light',
+    context: { duration: 10, sound: false },
+    checks: [
+      {
+        label: 'no audio line in a silent run',
+        severity: 'fail',
+        test: (prompt) => !/^audio:/im.test(prompt) && !/\bBGM\b|\bmusic\b/i.test(prompt),
+      },
+      {
+        label: 'timeline beats written',
+        severity: 'warn',
+        test: (prompt) => /\d+-\d+s:/.test(prompt),
+      },
+    ],
+  },
 ];
 
+/** Drops the Supabase config from this process, so no call of the eval can write a row anywhere. */
+function runWithoutADatabase() {
+  for (const name of ['SUPABASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']) {
+    delete process.env[name];
+  }
+}
+
 async function main() {
+  runWithoutADatabase();
   const dryRun = process.argv.includes('--dry');
+  const onlyIndex = process.argv.indexOf('--only');
+  const only = onlyIndex >= 0 ? (process.argv[onlyIndex + 1] ?? '').toLowerCase() : '';
+  const cases = only
+    ? CASES.filter((evalCase) => `${evalCase.name} ${evalCase.selectedModel}`.toLowerCase().includes(only))
+    : CASES;
   let hardFailures = 0;
   let warnings = 0;
 
-  for (const evalCase of CASES) {
+  for (const evalCase of cases) {
     const systemPrompt = buildEnhancerSystemPrompt(
       evalCase.medium,
       evalCase.selectedModel,
@@ -261,7 +364,7 @@ async function main() {
   }
 
   if (!dryRun) {
-    console.log(`\n${hardFailures} hard failure(s), ${warnings} warning(s) across ${CASES.length} cases.`);
+    console.log(`\n${hardFailures} hard failure(s), ${warnings} warning(s) across ${cases.length} cases.`);
     if (hardFailures > 0) {
       process.exitCode = 1;
     }

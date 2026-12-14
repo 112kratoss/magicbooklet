@@ -477,9 +477,28 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null): string | null {
   return ['Length budget:', ...lines].join('\n');
 }
 
-function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null): string | null {
+/**
+ * Whether a run's sound is off: where the model has a sound switch and the request does not turn
+ * it on. A request that says nothing (an agent's enhance_prompt) is read as off, as the start
+ * reads it (`sound = false` in startVideoGeneration): scripted sound for a run that then makes
+ * none is the worse mistake.
+ */
+function runHasSoundOff(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): boolean {
+  return playbook?.audioBehavior === 'optional' && context?.sound !== true;
+}
+
+function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null, context?: EnhancerContext): string | null {
   if (!playbook || playbook.medium !== 'video' || !playbook.audioBehavior) {
     return null;
+  }
+
+  if (runHasSoundOff(playbook, context)) {
+    return buildRuleBlock('Audio behavior:', [
+      // Nothing here for the planner to echo: "express emotion visually" came back in a live
+      // prompt as "atmosphere expressed visually". The creator's spoken line stays: left out, the
+      // safeguard put it back as on-screen text ("Include the exact text … verbatim").
+      'Sound is off for this run: write no sound effects, ambience or music, and leave audioCue empty. A line the creator wrote for someone to say still goes in dialogue, word for word.',
+    ]);
   }
 
   if (playbook.audioBehavior === 'always') {
@@ -641,7 +660,7 @@ export function buildPromptStrategyGuidance(options: PromptStrategyOptions): str
     buildRuleBlock('Model playbook guidance:', getPlaybookStrategyRules(options.selectedModel)),
     buildRuleBlock('Agent guidance:', getAgentStrategyRules(options.selectedModel)),
     buildBudgetBlock(playbook),
-    buildAudioBehaviorBlock(playbook),
+    buildAudioBehaviorBlock(playbook, options.context),
     buildRuleBlock('Text rendering guidance:', textRules),
     buildRuleBlock('Google Search guidance:', googleSearchRules),
     buildRuleBlock('Attached frame guidance:', visionRules),
@@ -774,18 +793,33 @@ function buildImagePlannerSchemaBlock(): string {
   ].join('\n');
 }
 
-function buildVideoPlannerSchemaBlock(context?: EnhancerContext): string {
+function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
+  // A timeline model's single clip is a run of beats, each a shots entry the compiler gives a
+  // time window. Told "at most one detailed shot entry", the planner wrote every beat, with time
+  // stamps of its own, into one shot, and the timeline came out as one window around them all.
+  const readsTimeline = playbook?.compilerProfile === 'timeline';
   const sequenceGuidance = context?.isMultiShot
     ? typeof context.shotIndex === 'number'
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
-    : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
+    : readsTimeline
+      ? 'This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3. Give each beat its own actionBeat and camera.'
+      : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
 
   return [
     'Return JSON only using this VideoScenePlan schema:',
     '{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"","shots":[{"index":1,"title":"","startState":"","actionBeat":"","endState":"","camera":"","transition":""}]}',
     sequenceGuidance,
     'Use 1-based shot indexes when you fill the shots array.',
+    'Field rules:',
+    '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
+    '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter (or on the @handle or bracket command the model\'s own rules ask for), or leave it empty. durationBudget is the clip\'s length and nothing more.',
+    ...(context?.isMultiShot || readsTimeline
+      ? []
+      : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
+    '- audioCue is sound other than speech: ambience, effects, music.',
+    '- continuityAnchors are short lowercase noun phrases, such as "the red ceramic cup".',
+    '- Write no time stamps: the app adds them.',
   ].join('\n');
 }
 
@@ -804,7 +838,7 @@ function buildPlannerTaskBlock(playbook: EnhancerPlaybook, scenario: PromptScena
       `Planner task: Build a VideoScenePlan for ${playbook.label} in the ${scenario} scenario.`,
       'The app will compile your JSON into the final prompt, so do not write the final prompt yourself.',
       ...playbook.plannerNotes.map((note) => `- ${note}`),
-      buildVideoPlannerSchemaBlock(context),
+      buildVideoPlannerSchemaBlock(context, playbook),
     ].join('\n');
   }
 
@@ -1002,7 +1036,531 @@ function ensureSentence(value: string): string {
     return '';
   }
 
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  // A sentence that closes inside its quotes ('…reads "Fresh today."') has its full stop already.
+  return /[.!?]["”')]?$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * A planner field that opens a sentence of its own: it starts on a capital or an @handle, as the
+ * planner writes most fields. One that starts in lowercase is a fragment of the sentence before.
+ */
+function opensSentence(part: string): boolean {
+  return /^["“'[(]?(?:\p{Lu}|@)/u.test(part);
+}
+
+/** A field that is the clip's length and nothing more ("5s", "5 seconds", "8-second clip"). */
+function isBareDuration(part: string): boolean {
+  return /^\d+(?:\.\d+)?[\s-]*(?:s|secs?|seconds?)(?:\s+clip)?$/i.test(part);
+}
+
+function capitalizeFirst(value: string): string {
+  // Not a first word that carries a capital of its own: "iPhone" stays "iPhone".
+  return value.replace(
+    /^(["“']?)(\p{Ll})(?=\p{Ll}*(?:[^\p{L}]|$))/u,
+    (_match, quote: string, letter: string) => `${quote}${letter.toUpperCase()}`,
+  );
+}
+
+/**
+ * The fields of a video plan as prose. A field that opens on a capital starts a sentence; one in
+ * lowercase joins the sentence before it with a comma, as a hand-written prompt's fragments
+ * always were. Joined with commas whatever they were, a prompt ran "…behind the counter, The
+ * barista glides…, Warm café light, Smooth and natural motion, 5s." through every field of the
+ * plan (read in live output, 2026-12-14).
+ */
+function proseFromParts(parts: Array<string | null | undefined>): string {
+  const cleaned = parts
+    .map((part) => normalizeText(part ?? '').replace(/[\s.,;:]+$/, ''))
+    .filter((part) => part.length > 0);
+  // The clip's length is a setting of the run: beside sentences it read "…, 5s." or "5s.". A
+  // plan of lowercase fragments keeps it, as it always has.
+  const written = cleaned.some(opensSentence) ? cleaned.filter((part) => !isBareDuration(part)) : cleaned;
+
+  const sentences: string[] = [];
+  for (const part of written) {
+    if (sentences.length === 0 || opensSentence(part)) {
+      sentences.push(part);
+    } else {
+      sentences[sentences.length - 1] += `, ${part}`;
+    }
+  }
+
+  return sentences.map((sentence) => ensureSentence(sentence)).join(' ');
+}
+
+/** Text as it is compared: lowercase words and numbers, nothing else. */
+function comparableWords(text: string): string {
+  // Marks stay with their letters: without them a Hindi or Thai word splits at each vowel sign.
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+}
+
+const SPEECH_VERB = /\b(?:say|says|saying|said|speak|speaks|speaking|spoke|ask|asks|asking|asked|reply|replies|replying|replied|answer|answers|answering|whisper|whispers|whispering|shout|shouts|shouting|exclaim|exclaims|exclaiming|tell|tells|telling|announce|announces|announcing|murmur|murmurs|murmuring|greet|greets|greeting|sing|sings|singing|repeat|repeats|repeating|narrates?|narrating)\b/gi;
+/** Things that carry words written on them: what "says" a line there is not a voice. */
+const WRITTEN_THING = /\b(?:signs?|signage|mugs?|cups?|shirts?|t-shirts?|tees?|hats?|caps?|cards?|notes?|boards?|chalkboards?|blackboards?|whiteboards?|billboards?|neons?|plaques?|tags?|stickers?|badges?|menus?|books?|covers?|pages?|letters?|words?|messages?|tattoos?|jerseys?|bags?|box(?:es)?|bottles?|cans?|jars?|tins?|labels?|captions?|texts?|titles?|banners?|posters?|screens?|subtitles?|headlines?|logos?|displays?|packaging|wrappers?|placards?|marquees?|windows?|walls?|doors?|phones?|laptops?|tablets?|monitors?|tvs?|overlays?|graphics?|lettering|writing|prints?|slogans?|taglines?|watermarks?)\b/i;
+/**
+ * Words for writing itself, wherever they stand: with one before the verb, what "says" the line
+ * may be the writing ("The barista pours as bold captions appear saying …").
+ */
+const TEXT_CARRIER = /\b(?:captions?|subtitles?|titles?|texts?|overlays?|banners?|signs?|signage|neons?|(?:chalk|black|white|bill)?boards?|posters?|letters?|lettering|words?|logos?|headlines?|placards?|marquees?|labels?|slogans?|taglines?|watermarks?|graphics?|writing|lower[\s-]thirds?)\b/i;
+/**
+ * All that may stand between a verb of speech and the quote it leads into: a manner, someone
+ * addressed, a language. "says softly", "says to the customer", "says warmly to the lens",
+ * "says in Spanish". Anything else is a second clause ("says hi, onscreen:", "says it reads",
+ * "says and holds up").
+ */
+const BEFORE_A_SPOKEN_QUOTE = /^(?:(?:\p{L}+ly|aloud|out loud|back|again|just)\s*)?(?:(?:to|into|toward|towards|at)\s+(?:(?:the|a|an|her|his|their|my|our|your)\s+)?\p{L}+)?(?:\s*in\s+\p{L}+)?$/iu;
+/** Where a speaker's description leaves the speaker: "Woman holding a sign", "Man on the left", "Chef, in her forties". */
+const SPEAKER_DESCRIPTION = /[,;]|\b(?:holding|wearing|carrying|with|in|on|at|behind|beside|near|next|who|that|which|while|as|from|of|under|over|by)\b/i;
+/** Words of a dialogue's lead that name the speaking, not the speaker: "Barista voice line:". */
+const SPEAKER_STOP_WORDS = new Set(['voice', 'line', 'lines', 'tone', 'dialogue', 'speech', 'quote', 'off', 'screen', 'onscreen']);
+/** The verbs of speech in the form a single speaker never takes: "watches a robot roll in and say". */
+const BARE_SPEECH_VERB = /^(?:say|speak|ask|reply|answer|whisper|shout|exclaim|tell|announce|murmur|greet|sing|repeat|narrate)$/i;
+/** Words that open a clause before a speaker who then speaks: "as the barista says", "and she says". */
+const BEFORE_A_SPEAKER = /^(?:and|as|while|when|but|before|after)$/i;
+/** Words that join a second clause on: with one in it, a sentence is not the speaker's one clause. */
+const SECOND_CLAUSE = /^(?:and|but|who|that|which|whose|while|as|before|after|when|where|until|because|since|if|though|although|unless|once|whenever|then|so|or|yet|plus|with)$/i;
+/**
+ * What a person does, with no noun of its own, between the speaker's clause and the verb:
+ * "smiling warmly", "leaning in". A thing can be "glowing" or "whistling", so the list is of
+ * what only a person does.
+ */
+const PERSONS_PARTICIPLE = /^(?:smiling|grinning|beaming|nodding|laughing|chuckling|winking|leaning|looking|glancing|gazing|gesturing|waving|pointing|turning|pausing)(?:\s+(?:\p{L}+ly|in|up|down|over|forward|back|away|out|along))*$/iu;
+/** What may follow the speaker's verb: its object, a direction, a manner. Another verb means the "verb" was a noun ("The barista bots dance"). */
+const AFTER_A_VERB = /^(?:the|a|an|her|his|their|its|it|him|them|up|in|on|at|to|toward|towards|into|onto|over|down|forward|back|out|off|across|behind|beside|through|around|away|closer|\p{L}+ly)$/iu;
+/** Verbs that take a clause of their own: "notices the tablet is glowing and says" may be the tablet. */
+const TAKES_A_CLAUSE = /^(?:ensures|notices|sees|checks|finds|shows|thinks|knows|hopes|realizes|realises|hears|watches|feels|believes|discovers|spots|observes|confirms|verifies|waits)$/i;
+/** Words in -s that are neither a verb nor a plural. */
+const NOT_A_VERB_IN_S = /^(?:towards|afterwards|upwards|downwards|forwards|backwards|besides|always|sometimes|perhaps|its|his|this|plus|yes)$/i;
+/** What stands before a plural: "her hands", "the cups". A word in -s after anything else may be a second verb. */
+const BEFORE_A_PLURAL = /^(?:the|a|an|her|his|their|its|my|our|your|two|three|four|five|six|some|both|these|those|several|many|few)$/i;
+/**
+ * What a person is called before their name: "the young barista", "a smiling barista". Only
+ * words for a person, since "the new model", "the old guide" and "the tall coach" may be
+ * things, and none that picks out a second person ("the other barista", "the older barista").
+ */
+const DESCRIBES_A_PERSON = /^(?:smiling|grinning|laughing|beaming|cheerful|friendly|young|elderly|tired|happy|excited|nervous|calm|confident|female|male)$/i;
+/** A gesture made while speaking: "with a smile", "with a warm grin". */
+const GESTURE = /^(?:smile|grin|nod|wink|laugh|wave|chuckle)$/i;
+/** What may close a clause that ", saying" follows: "leans in", "smiles warmly". With an object, the object may be what says it. */
+const CLOSES_A_BARE_CLAUSE = /^(?:up|in|on|over|down|forward|back|out|off|away|closer|around|\p{L}+ly)$/iu;
+/** What follows a quote that is shown, not said: '"Fresh today" flashes on the screen'. */
+const SHOWN_AFTER_THE_QUOTE = /^[\s,]*(?:appears?|is\s+(?:written|printed|shown|displayed|spelled)|flash(?:es)?|glows?|fades?|pops?|scrolls?|lights?\s+up|in\s+(?:bold|neon|chalk|big|large|white|black)|on\s+(?:screen|the\s+screen))\b/i;
+/** What of a person stands for the person: "The barista's hand slides the cup forward while saying". */
+const BODY_PART = /^(?:hands?|fingers?|arms?|face|lips|mouth|eyes|head|shoulders?|body|gaze)$/i;
+/** Adverbs that sit between a subject and its verb of speech: "she then says", "the barista softly says". */
+const SUBJECT_ADVERB = /^(?:then|also|just|now|simply|finally|softly|quietly|warmly|gently|calmly|cheerfully|brightly|happily|proudly|slowly|quickly|playfully|confidently|excitedly|casually)$/i;
+
+/**
+ * What a dialogue field says: the line someone speaks, as it is written there, and who speaks
+ * it. The line is what the field's quotes hold, else what follows its last colon. Two quoted
+ * lines (two speakers) give none: they are written as the field has them. An odd number of
+ * quote marks is one line with a mark of its own inside it ('It's 6" wide'), read from the
+ * first mark to the last.
+ *
+ * The speaker is the words before the line, as a phrase: without an article, a parenthesis or
+ * the verb, and up to where a description begins ("woman" of "Woman holding a sign says:").
+ * It is the phrase that speaks, or its last word, never another word of it: "Bakery owner" is
+ * "the bakery owner" and "the owner", not "the bakery". A phrase that names something words
+ * are written on gives no speaker.
+ */
+interface SpokenLine {
+  line: string;
+  speaker: string[];
+}
+
+function readDialogue(dialogue: string): SpokenLine {
+  const marks = [...dialogue.matchAll(/["“”]/g)].map((match) => match.index);
+  let line = '';
+  let lead = '';
+  if (marks.length === 0) {
+    const colon = dialogue.lastIndexOf(':');
+    line = dialogue.slice(colon + 1).trim();
+    lead = colon >= 0 ? dialogue.slice(0, colon) : '';
+  } else if (marks.length === 2 || marks.length % 2 === 1) {
+    line = marks.length === 1 ? '' : dialogue.slice(marks[0] + 1, marks[marks.length - 1]).trim();
+    lead = dialogue.slice(0, marks[0]);
+  }
+
+  const named = lead.replace(/\([^)]*\)/g, ' ').replace(/['’]s\b/g, '').replace(/[\s:,]+$/, '');
+  const description = SPEAKER_DESCRIPTION.exec(named);
+  const words = comparableWords((description ? named.slice(0, description.index) : named).replace(SPEECH_VERB, ' '))
+    .split(' ')
+    .filter((word) => word.length > 0 && !/^(?:the|a|an)$/.test(word) && !SPEAKER_STOP_WORDS.has(word));
+  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
+}
+
+function lastMatch(pattern: RegExp, text: string): RegExpMatchArray | null {
+  let last: RegExpMatchArray | null = null;
+  for (const match of text.matchAll(pattern)) {
+    last = match;
+  }
+  return last;
+}
+
+/** Quote marks that can only open or only close, and the straight and curly ones that an apostrophe shares. */
+const OPENING_QUOTES = new Set(['‘', '“', '„', '«', '「', '『']);
+const CLOSING_QUOTES = new Set(['”', '»', '」', '』']);
+const EITHER_WAY_QUOTES = new Set(["'", '"', '’']);
+const WORD_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
+
+/**
+ * Whether the quotation from `start` to `end` is the line's speaker saying it. Speech is the
+ * thing to prove, and three shapes prove it. Nothing else does:
+ *
+ * 1. A label that is the speaker or a voice and nothing else, as its whole sentence:
+ *    `Barista (warmly): "…"`, `The owner: "…"`, `VO: "…"`.
+ * 2. The speaker, a "she" or "he", or a voice right before the verb, at the head of the
+ *    sentence or of a clause: `She then says`, `…as the barista softly says`, `…, and the
+ *    voiceover says`.
+ * 3. A sentence that opens on the speaker and is one clause, then the verb joined on by "and",
+ *    by "while", "after" or "before" and a participle, or by a comma and a participle: `The
+ *    barista slides the cup forward and says`, `…glides the cup across the counter, smiling
+ *    warmly while saying`, `The barista smiles after saying`, `The barista leans in, saying`.
+ *
+ * The verb leads straight into the quote (`BEFORE_A_SPOKEN_QUOTE`). No sentence that names
+ * writing before the verb proves anything, and neither does a quote that is then shown
+ * ('"…" flashes on the screen').
+ *
+ * At the edges each shape closes toward writing the line twice. A pronoun is no label ("You:"
+ * heads a chat window), and inside a sentence it is whoever the sentence opened on ("The
+ * customer leans in and he says"). The one clause holds no clause of its own ("notices the
+ * tablet lights up and says"), and ", saying" follows only a clause with no object ("holds up
+ * a napkin, saying" may be the napkin).
+ *
+ * Six reviews found the line lost through every wider reading. A list of things that carry
+ * writing is never whole ("A napkin beside the barista says"). Reading a sentence as clauses
+ * misses the subject it cannot see ("then the screen behind her flashes and says", "and bright
+ * stickers pop up and say", "Behind the barista a screen lights up and says"). One word of a
+ * speaker's description is not the speaker ("The bakery says", for "Bakery owner says:"). So
+ * the shapes are exact, and speech in any other shape ("lifts the cup, takes a sip and says")
+ * is not proven. Captions usually repeat the spoken line: a copy wrongly taken is the creator's
+ * "X says:" sentence lost, and a copy missed is the line written twice, as it always was.
+ */
+function leadsIntoSpeech(text: string, start: number, end: number, spoken: SpokenLine): boolean {
+  if (SHOWN_AFTER_THE_QUOTE.test(text.slice(end, end + 40))) {
+    return false;
+  }
+  // The sentence the quote stands in, up to the quote. A sentence may close inside its quotes.
+  const lead = (text.slice(Math.max(0, start - 400), start).split(/[.!?;]["'”’)\]]*\s/).pop() ?? '').trim();
+  const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  const head = spoken.speaker[spoken.speaker.length - 1] ?? '';
+  // A voice with no body in the scene: what it "says" is speech whoever the dialogue names.
+  const isVoice = (words: string[]) => /^(?:vo|voiceover|voice over|narrator|narration|announcer)$/.test(words.join(' '));
+  // The speaker as these words name it: the whole phrase, its last word, or a "she" or "he".
+  const isSpeaker = (words: string[]) => (
+    (words.length === 1 && (/^(?:she|he|i|we|you)$/.test(words[0]) || (head.length > 0 && words[0] === head)))
+    || (spoken.speaker.length > 1 && words.join(' ') === spoken.speaker.join(' '))
+  );
+  const isPronoun = (word: string | undefined) => /^(?:she|he|i|we|you)$/.test(word ?? '');
+  const isArticle = (word: string | undefined) => /^(?:the|a|an)$/i.test(word ?? '');
+  const withoutArticle = (words: string[]) => (isArticle(words[0]) ? words.slice(1) : words);
+  // One word that describes the speaker, after an article: "the young barista".
+  const describes = (word: string | undefined) => DESCRIBES_A_PERSON.test(word ?? '');
+  // A word before a gesture: "a warm smile".
+  const plainWord = (word: string | undefined) => /^\p{L}+$/u.test(word ?? '') && !SECOND_CLAUSE.test(word ?? '');
+  // How many words open these on the speaker, 0 for none: "barista", "young barista" after an
+  // article, "barista's hand", "her hand", "she". `owning` also takes the speaker's anything
+  // ("barista's shirt"), for telling who a later "she" is.
+  const opensOnSpeaker = (words: string[], owning: 'body' | 'anything' = 'body'): number => {
+    const named = withoutArticle(words.map((word) => word.toLowerCase()));
+    const described = named.length < words.length && describes(named[0]) && !isSpeaker([bare(named[0])]) ? 1 : 0;
+    if (/^(?:her|his)$/.test(named[0] ?? '') && BODY_PART.test(named[1] ?? '')) {
+      return 2;
+    }
+    for (const skipped of [0, described]) {
+      for (const length of [spoken.speaker.length, 1]) {
+        const subject = named.slice(skipped, skipped + length);
+        if (length < 1 || subject.length < length) {
+          continue;
+        }
+        const owned = /['’]s$/.test(subject[length - 1]);
+        const names = subject.map((word, index) => bare(index === length - 1 ? word.replace(/['’]s$/, '') : word));
+        if (isSpeaker(names) && (!owned || owning === 'anything' || BODY_PART.test(named[skipped + length] ?? ''))) {
+          return skipped + (owned ? length + 1 : length);
+        }
+      }
+    }
+    return 0;
+  };
+
+  // 1. A label, alone in its sentence. A pronoun is no label: "You:" heads a chat window.
+  if (/:$/.test(lead) && !/[:"“”]/.test(lead.slice(0, -1))) {
+    const named = withoutArticle(comparableWords(lead.slice(0, -1).replace(/\([^)]*\)/g, ' ')).split(' ').filter((word) => word.length > 0));
+    if (named.length > 0 && ((isSpeaker(named) && !isPronoun(named[0])) || isVoice(named))) {
+      return true;
+    }
+  }
+
+  const verb = lastMatch(SPEECH_VERB, lead);
+  if (!verb || verb.index === undefined) {
+    return false;
+  }
+  const between = lead.slice(verb.index + verb[0].length).replace(/[\s,:—–-]+$/, '').trim();
+  if (!BEFORE_A_SPOKEN_QUOTE.test(between) || WRITTEN_THING.test(between)) {
+    return false;
+  }
+  const beforeVerb = lead.slice(0, verb.index).trim();
+  if (TEXT_CARRIER.test(beforeVerb)) {
+    return false;
+  }
+
+  // The words before the verb, without the adverbs that sit before a verb ("she then says").
+  const words = beforeVerb.split(/\s+/).filter((word) => word.length > 0);
+  while (words.length > 0 && SUBJECT_ADVERB.test(words[words.length - 1])) {
+    words.pop();
+  }
+  if (words.length === 0) {
+    return false;
+  }
+
+  // 2. The speaker right before the verb. The phrase is tried first, then its last word.
+  for (const length of [spoken.speaker.length, 2, 1]) {
+    if (length < 1 || length > words.length) {
+      continue;
+    }
+    const subject = words.slice(-length);
+    if (subject.some((word) => /[^\p{L}\p{M}\p{N}'’-]/u.test(word))) {
+      continue;
+    }
+    if (isSpeaker(subject.map(bare)) || isVoice(subject.map(bare))) {
+      const pronoun = length === 1 && isPronoun(bare(subject[0]));
+      let before = words.slice(0, -length);
+      // "the young barista": one describing word between an article and the speaker's name.
+      if (!pronoun && !isArticle(before[before.length - 1]) && isArticle(before[before.length - 2]) && describes(before[before.length - 1])) {
+        before = before.slice(0, -1);
+      }
+      const article = isArticle(before[before.length - 1]) ? 1 : 0;
+      const then = /^then$/i.test(before[before.length - 1 - article] ?? '') ? 1 : 0;
+      const opener = before[before.length - 1 - article - then];
+      // A "she" or "he" inside a sentence is whoever the sentence opened on: "The customer
+      // leans in and he says" is the customer.
+      if (pronoun && opener !== undefined && opensOnSpeaker(words, 'anything') === 0) {
+        return false;
+      }
+      // Head of the sentence, or of a clause: after a comma, or a word that opens one
+      // ("…, then she says"). "and the barista" may close a list of things ("a doodle of the
+      // customer and the barista says"), so there a comma has to come first; "and she" cannot.
+      if (opener === undefined || /,$/.test(opener)) {
+        return true;
+      }
+      if (/^(?:and|but)$/i.test(opener)) {
+        return pronoun || /,$/.test(before[before.length - 2 - article - then] ?? '');
+      }
+      return BEFORE_A_SPEAKER.test(opener);
+    }
+  }
+
+  // 3. One clause that opens on the speaker, and the verb joined on to it.
+  if (/[—–:;()"“”]|\s-\s/.test(beforeVerb)) {
+    return false;
+  }
+  const joiner = words[words.length - 1];
+  const participle = /ing$/i.test(verb[0]);
+  if (/^and$/i.test(joiner)) {
+    if (BARE_SPEECH_VERB.test(verb[0])) {
+      return false;
+    }
+    words.pop();
+  } else if (/^(?:while|after|before)$/i.test(joiner) && participle) {
+    words.pop();
+  } else if (/,$/.test(joiner) && participle) {
+    // ", saying" after a thing may be the thing's: "holds up a card, saying".
+    if (WRITTEN_THING.test(beforeVerb)) {
+      return false;
+    }
+    words[words.length - 1] = joiner.slice(0, -1);
+  } else {
+    return false;
+  }
+
+  const [clause, ...participles] = words.join(' ').split(/\s*,\s*/);
+  if (!participles.every((part) => PERSONS_PARTICIPLE.test(part))) {
+    return false;
+  }
+  // The clause opens on the speaker ("The barista slides…", "The young barista's hand
+  // slides…"), its next word is the speaker's verb ("slides", "gracefully glides": "The barista
+  // mug sits" is a mug, "The barista bots dance" are bots), and it holds no clause of its own.
+  const clauseWords = clause.split(/\s+/).filter((word) => word.length > 0);
+  const subjectLength = opensOnSpeaker(clauseWords);
+  if (subjectLength === 0) {
+    return false;
+  }
+  const rest = withoutArticle(clauseWords.map((word) => word.toLowerCase())).slice(subjectLength);
+  // "with a smile" is how the speaker says it, not a second clause.
+  const gesture = rest.findIndex((word, index) => word === 'with' && isArticle(rest[index + 1])
+    && (GESTURE.test(rest[index + 2] ?? '') || (plainWord(rest[index + 2]) && GESTURE.test(rest[index + 3] ?? ''))));
+  if (gesture >= 0) {
+    rest.splice(gesture, GESTURE.test(rest[gesture + 2]) ? 3 : 4);
+  }
+  const isVerb = (word: string | undefined) => word !== undefined && /^\p{L}+[^s]s$/u.test(word) && !NOT_A_VERB_IN_S.test(word);
+  const verbAt = isVerb(rest[0]) ? 0 : (/ly$/.test(rest[0] ?? '') && isVerb(rest[1]) ? 1 : -1);
+  if (verbAt < 0 || TAKES_A_CLAUSE.test(rest[verbAt])) {
+    return false;
+  }
+  const afterVerb = rest.slice(verbAt + 1);
+  if (afterVerb.length > 0 && !AFTER_A_VERB.test(afterVerb[0])) {
+    return false;
+  }
+  // ", saying" after an object may be the object's ("holds up a napkin, saying"): there the
+  // clause has to end on the verb, a direction or a manner ("leans in", "smiles warmly").
+  if (/,$/.test(joiner) && !afterVerb.every((word) => CLOSES_A_BARE_CLAUSE.test(word))) {
+    return false;
+  }
+  // A second word in -s that no "the" or "her" makes a plural is a second verb ("notices the
+  // tablet lights up and says"), and so is an "is" or "are" ("reveals the tablet is glowing and
+  // says"): the speaker's one clause holds neither.
+  return !afterVerb.some((word, index) => SECOND_CLAUSE.test(bare(word))
+    || /^(?:is|are|was|were|isnt|arent|wasnt|werent)$/.test(bare(word))
+    || (isVerb(word) && !BEFORE_A_PLURAL.test(afterVerb[index - 1] ?? rest[verbAt])));
+}
+
+/**
+ * Where a text quotes the line whole and as speech: a quoted stretch whose words are the line's
+ * words and nothing more, whatever quote marks, capitals and punctuation the planner gave it,
+ * that its speaker is saying (`leadsIntoSpeech`).
+ *
+ * Only such a copy counts. The line's words met loose in the text ("she waves hello", "nods a
+ * quick thank you") are not someone saying it, and a search for them rewrote innocent words and
+ * left a line's own edge character beside the new copy ("says '¡"¡Hola, amigos!" with a wave").
+ *
+ * A straight or curly mark that an apostrophe shares opens only after a non-word character and
+ * closes only before one, so "the barista's" and "can't" are neither. A copy runs over the
+ * closing marks that touch one another, so a line that ends on an inch mark is whole, and stops
+ * before the next quotation's opening mark.
+ */
+function quotedCopiesOfLine(
+  text: string,
+  spoken: SpokenLine,
+  // In an audio cue every quoted copy of the line is the line: nothing is written there to read.
+  { anyCopy = false }: { anyCopy?: boolean } = {},
+): Array<{ start: number; end: number; inner: string }> {
+  const words = comparableWords(spoken.line);
+  if (words.replace(/ /g, '').length < 3) {
+    return [];
+  }
+
+  const opens = (index: number) => OPENING_QUOTES.has(text[index])
+    || (EITHER_WAY_QUOTES.has(text[index]) && (index === 0 || !WORD_CHARACTER.test(text[index - 1])));
+  const closes = (index: number) => CLOSING_QUOTES.has(text[index]) || text[index] === '“'
+    || (EITHER_WAY_QUOTES.has(text[index]) && (index + 1 >= text.length || !WORD_CHARACTER.test(text[index + 1])));
+
+  const copies: Array<{ start: number; end: number; inner: string }> = [];
+  for (let start = 0; start < text.length; start += 1) {
+    if (!opens(start)) {
+      continue;
+    }
+    const furthest = Math.min(text.length - 1, start + spoken.line.length * 2 + 24);
+    let close = -1;
+    for (let index = start + 1; index <= furthest; index += 1) {
+      const said = comparableWords(text.slice(start + 1, index));
+      if (said !== words && !words.startsWith(said)) {
+        break;
+      }
+      if (said === words && closes(index)) {
+        // Past its first closing mark a copy takes only marks that touch it (the inch mark and
+        // the quote of `6""`), never the mark that opens the next quotation.
+        if (close >= 0 && index !== close + 1) {
+          break;
+        }
+        close = index;
+      }
+    }
+    if (close < 0) {
+      continue;
+    }
+    if (anyCopy || leadsIntoSpeech(text, start, close + 1, spoken)) {
+      copies.push({ start, end: close + 1, inner: text.slice(start + 1, close) });
+    }
+    start = close;
+  }
+  return copies;
+}
+
+/**
+ * A narrative with each spoken copy of the line written as the dialogue field has it, in double
+ * quotes, which the video models read as speech, or in none (Veo draws quoted speech as
+ * subtitles). The planner often gives the line other quotes, capitals or punctuation in the
+ * action than in `dialogue`; the creator's quoted words are held to the letter, so the field's
+ * wording wins.
+ */
+function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | ''): string {
+  const spoken = readDialogue(normalizeText(dialogue));
+  if (!spoken.line) {
+    return narrative;
+  }
+
+  let rewritten = narrative;
+  for (const copy of quotedCopiesOfLine(narrative, spoken).reverse()) {
+    // The sentence may have closed inside the quotes: keep its full stop where the line has none.
+    const closing = /[.!?…]$/.test(spoken.line) ? '' : (/[.!?…]$/.exec(copy.inner.trim())?.[0] ?? '');
+    rewritten = `${rewritten.slice(0, copy.start)}${quote}${spoken.line}${closing}${quote}${rewritten.slice(copy.end)}`;
+  }
+  return rewritten;
+}
+
+/**
+ * What a cue sentence says of the sound, without the clause that speaks the line: a sound named
+ * before that clause ("Soft rain while she says …") and one that plainly follows the line ("…
+ * over a gentle cafe murmur"). A speaker's label, the speaker's manner ("with a warm smile")
+ * and a stray tail ("… to camera") are not sounds and go with the line.
+ */
+function cueWithoutLine(sentence: string, copies: Array<{ start: number; end: number }>): string {
+  const lead = sentence.slice(0, copies[0].start);
+  const verb = lastMatch(SPEECH_VERB, lead);
+  let before = '';
+  if (verb && verb.index !== undefined) {
+    const clause = lead.slice(0, verb.index);
+    const connector = Math.max(...[' while ', ' as ', ' when '].map((word) => clause.lastIndexOf(word)));
+    before = connector >= 0 ? clause.slice(0, connector) : '';
+  }
+
+  const tail = sentence.slice(copies[copies.length - 1].end).replace(/^[\s,;:.]+/, '');
+  const after = /^(?:over|amid|amidst|against|under|beneath|above|accompanied by|followed by)\b/i.test(tail)
+    && tail.split(/\s+/).length >= 3
+    ? tail
+    : '';
+
+  return [before, after]
+    .map((part) => part.replace(/^[\s,;:.]+|[\s,;:]+$/g, ''))
+    .filter((part) => part.length > 0)
+    .map((part) => ensureSentence(capitalizeFirst(part)))
+    .join(' ');
+}
+
+/**
+ * The dialogue and the audio cue a compiler has still to write, given the narrative it wrote
+ * (as the planner worded it, before the line was requoted). The planner often puts the spoken
+ * line into the action and the audio cue as well as into `dialogue`; written three times, a
+ * video model may speak it three times.
+ */
+function soundStillToWrite(plan: VideoScenePlan, written: string): { dialogue: string; audioCue: string } {
+  const dialogue = normalizeText(plan.dialogue);
+  const audioCue = normalizeText(plan.audioCue);
+  const spoken = readDialogue(dialogue);
+  if (!spoken.line) {
+    return { dialogue, audioCue };
+  }
+
+  // A cue sentence that speaks the line keeps the sound it names beside it and goes where it
+  // names none. What then leads the cue opens on a capital, since the words before it are gone.
+  let lineTaken = false;
+  const cue = audioCue
+    .split(/(?<=[.!?]["”']?)\s+/)
+    .map((sentence) => {
+      const copies = quotedCopiesOfLine(sentence, spoken, { anyCopy: true });
+      if (copies.length === 0) {
+        return lineTaken ? capitalizeFirst(sentence) : sentence;
+      }
+      lineTaken = true;
+      return cueWithoutLine(sentence, copies);
+    })
+    .filter((sentence) => sentence.length > 0)
+    .join(' ');
+
+  return {
+    dialogue: quotedCopiesOfLine(written, spoken).length > 0 ? '' : dialogue,
+    audioCue: cue,
+  };
 }
 
 function sentenceFromParts(parts: Array<string | null | undefined>, separator = ', '): string {
@@ -1473,29 +2031,32 @@ function compileImagePrompt(
 
 // ─── Video compilers ─────────────────────────────────────────────────────────
 
+/**
+ * The shot as prose, in the planner's own wording. A compiler reads what is still to write from
+ * this (`soundStillToWrite`) and then requotes the spoken line for its model
+ * (`withSpokenLineQuoted`): once requoted, a copy may no longer be found.
+ */
 function buildShotNarrative(plan: VideoScenePlan, shot: VideoShotPlan | null): string {
-  if (shot) {
-    return sentenceFromParts([
+  return shot
+    ? proseFromParts([
       shot.startState,
       shot.actionBeat || plan.subjectAction,
       shot.endState,
       plan.environment,
+    ])
+    : proseFromParts([
+      plan.sceneGoal,
+      plan.subjectAction,
+      plan.environment,
     ]);
-  }
-
-  return sentenceFromParts([
-    plan.sceneGoal,
-    plan.subjectAction,
-    plan.environment,
-  ]);
 }
 
 function stripQuotedDialogue(dialogue: string): string {
   return normalizeWhitespace(dialogue.replace(/["“”]/g, ''));
 }
 
-function buildAlwaysOnAudioSentence(plan: VideoScenePlan): string {
-  const cue = normalizeText(plan.audioCue);
+function buildAlwaysOnAudioSentence(audioCue: string): string {
+  const cue = normalizeText(audioCue);
   if (cue) {
     return ensureSentence(`Audio: ${cue}`);
   }
@@ -1505,7 +2066,7 @@ function buildAlwaysOnAudioSentence(plan: VideoScenePlan): string {
 
 function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
   const shot = resolveVideoShot(plan, context);
-  const cameraSentence = sentenceFromParts([
+  const cameraSentence = proseFromParts([
     shot?.camera || plan.cameraMovement,
     plan.ambience,
     plan.pacing,
@@ -1514,18 +2075,24 @@ function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): stri
   const continuitySentence = plan.continuityAnchors.length > 0
     ? ensureSentence(`Maintain continuity with ${listWithAnd(plan.continuityAnchors)}`)
     : '';
-  const rawDialogue = normalizeText(plan.dialogue);
+  const planned = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, planned);
+  // A line the narrative already speaks is not written again; it loses its quotes there, as the
+  // dialogue sentence would, since Veo draws quoted speech as subtitles.
+  const spokenInNarrative = Boolean(normalizeText(plan.dialogue)) && !sound.dialogue;
+  const narrative = withSpokenLineQuoted(planned, plan.dialogue, '');
+  const rawDialogue = sound.dialogue;
   const dialogueSentence = rawDialogue
     ? (/no subtitles/i.test(rawDialogue)
       ? ensureSentence(stripQuotedDialogue(rawDialogue))
       : `${ensureSentence(stripQuotedDialogue(rawDialogue))} (no subtitles)`)
-    : '';
-  const audioSentence = normalizeText(plan.audioCue)
-    ? ensureSentence(`Ambient noise: ${normalizeText(plan.audioCue)}`)
+    : (spokenInNarrative && !/no subtitles/i.test(narrative) ? '(no subtitles)' : '');
+  const audioSentence = sound.audioCue
+    ? ensureSentence(`Ambient noise: ${sound.audioCue}`)
     : 'Ambient noise: natural environment sound, no music.';
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
+    narrative,
     cameraSentence,
     continuitySentence,
     dialogueSentence,
@@ -1542,23 +2109,29 @@ function compileSeedancePrompt(
   const cameraIntent = context?.fixedLens
     ? 'static locked camera'
     : (shot?.camera || plan.cameraMovement);
-  const audioAlways = playbook?.audioBehavior === 'always';
-  const audioEnabled = audioAlways || context?.sound === true;
+  // Seedance makes audio where the run has its sound switch on (`generate_audio`): such a run is
+  // scripted, or asked for quiet so that no score is added. A run with sound off gets no audio
+  // line. The creator's spoken line is written either way: it is theirs, and left out the
+  // safeguard would put it back as on-screen text.
+  const audioEnabled = !runHasSoundOff(playbook, context);
+  const planned = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, planned);
+  const narrative = withSpokenLineQuoted(planned, plan.dialogue, '"');
   const audioSentence = audioEnabled
-    ? (normalizeText(plan.audioCue)
-      ? ensureSentence(`Audio cues: ${normalizeText(plan.audioCue)}`)
-      : (audioAlways ? 'Audio cues: natural room tone only, no BGM.' : ''))
+    ? (sound.audioCue
+      ? ensureSentence(`Audio cues: ${sound.audioCue}`)
+      : 'Audio cues: natural room tone only, no BGM.')
     : '';
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
-    sentenceFromParts([
+    narrative,
+    proseFromParts([
       cameraIntent,
       plan.ambience,
       plan.pacing,
       plan.durationBudget,
     ]),
-    audioEnabled && normalizeText(plan.dialogue) ? ensureSentence(plan.dialogue) : '',
+    sound.dialogue ? ensureSentence(sound.dialogue) : '',
     audioSentence,
     plan.continuityAnchors.length > 0
       ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
@@ -1566,16 +2139,23 @@ function compileSeedancePrompt(
   ]);
 }
 
+/**
+ * A Kling shot as prose, in the planner's own wording. Not the shot's title: it is the planner's
+ * label for the shot, and it led the prompt as "@hero feature @serum, …" in a live run.
+ */
+function klingShotNarrative(plan: VideoScenePlan, shot: VideoShotPlan): string {
+  return proseFromParts([
+    shot.startState,
+    shot.actionBeat || plan.subjectAction,
+    shot.endState,
+    plan.environment,
+  ]);
+}
+
 function compileKlingShotPrompt(plan: VideoScenePlan, shot: VideoShotPlan): string {
   return joinPromptSentences([
-    sentenceFromParts([
-      shot.title,
-      shot.startState,
-      shot.actionBeat || plan.subjectAction,
-      shot.endState,
-      plan.environment,
-    ]),
-    sentenceFromParts([
+    withSpokenLineQuoted(klingShotNarrative(plan, shot), plan.dialogue, '"'),
+    proseFromParts([
       shot.camera || plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1600,17 +2180,17 @@ function compileKlingPrompt(plan: VideoScenePlan, context?: EnhancerContext): st
   const shot = resolveVideoShot(plan, context);
   if (shot) {
     const shotPrompt = compileKlingShotPrompt(plan, shot);
-    const dialogue = normalizeText(plan.dialogue);
+    const dialogue = soundStillToWrite(plan, klingShotNarrative(plan, shot)).dialogue;
     return dialogue ? joinPromptSentences([shotPrompt, ensureSentence(dialogue)]) : shotPrompt;
   }
 
   return joinPromptSentences([
-    sentenceFromParts([
+    proseFromParts([
       plan.sceneGoal,
       plan.subjectAction,
       plan.environment,
     ]),
-    sentenceFromParts([
+    proseFromParts([
       plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1628,19 +2208,23 @@ function compileSingleClipPrompt(
   playbook?: EnhancerPlaybook
 ): string {
   const shot = resolveVideoShot(plan, context);
+  // No playbook of this profile is a silent route today (Kling 3.0 Turbo was, until Kie's page
+  // was read). Should one be, it gets no speech and no sound.
   const silent = playbook?.audioBehavior === 'none';
-  const dialogueSentence = !silent && normalizeText(plan.dialogue)
-    ? ensureSentence(plan.dialogue)
-    : '';
+  const planned = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, planned);
+  const narrative = withSpokenLineQuoted(planned, plan.dialogue, '"');
+  const dialogueSentence = !silent && sound.dialogue ? ensureSentence(sound.dialogue) : '';
+  // A model that always makes audio is always scripted; one with a switch, when the run has it on.
   const audioSentence = playbook?.audioBehavior === 'always'
-    ? buildAlwaysOnAudioSentence(plan)
-    : (!silent && context?.sound && normalizeText(plan.audioCue)
-      ? ensureSentence(`Audio: ${normalizeText(plan.audioCue)}`)
+    ? buildAlwaysOnAudioSentence(sound.audioCue)
+    : (!silent && !runHasSoundOff(playbook, context) && context?.sound === true && sound.audioCue
+      ? ensureSentence(`Audio: ${sound.audioCue}`)
       : '');
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
-    sentenceFromParts([
+    narrative,
+    proseFromParts([
       shot?.camera || plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1664,9 +2248,46 @@ function parseSecondsBudget(plan: VideoScenePlan, context?: EnhancerContext): nu
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 8;
 }
 
+/**
+ * A beat without the time window the planner wrote at its head ("3-7s: …"): the timeline writes
+ * each beat's window itself, and a second one inside it reads as a timeline within a timeline.
+ */
+function withoutOwnTimeStamp(text: string): string {
+  // "0-3s", "5s-10s", "0-3 seconds", or a clip's clock, "0:00-0:03". The unit is a whole word
+  // (the "s" of "2-3 steps" is not one), and a clock past the first minutes is a time of day
+  // ("10:30-11:00"), not a stamp.
+  const short = '\\d+(?:\\.\\d+)?\\s*s?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*s\\b';
+  const long = '\\d+(?:\\.\\d+)?\\s*[-–]\\s*\\d+(?:\\.\\d+)?\\s*(?:secs?|seconds?)\\b';
+  const clock = '(?<![\\d:])0?[01]:\\d{2}\\s*[-–]\\s*0?[01]:\\d{2}(?!\\d)';
+  const clipClock = '(?<![\\d:])0?0:\\d{2}\\s*[-–]\\s*0?[01]:\\d{2}(?!\\d)';
+  const window = `(?:${short}|${long}|${clock})`;
+  // A stamp labels a beat, so it is one where it leads: the field, a sentence of it, or a
+  // clause set off by a comma or semicolon. There it goes in brackets or before a colon.
+  const leading = '(?:^|(?<=[.!?]["”\']?\\s)|(?<=[,;]\\s))';
+  return normalizeText(text)
+    .replace(new RegExp(`${leading}[\\[(]\\s*${window}\\s*[\\])]\\s*:?\\s*`, 'giu'), '')
+    .replace(new RegExp(`${leading}${window}\\s*:\\s*`, 'giu'), '')
+    // The bare "0-3s A bottle…" at the head of the field. "2-3s later the cup…" is prose.
+    .replace(new RegExp(`^${short}\\s+(?=\\p{Lu})`, 'u'), '')
+    // A stamp set off by nothing at all, as when the planner wrote each beat on a line of its
+    // own: it opens a new sentence. After a preposition or a word that measures it is prose
+    // ("At 3-5s: the hand…", "Over the next 2-3s: …", "lasting 2-3s: …"), and so is a clock
+    // that starts past the clip's first minute ("busiest 1:00-1:30: …").
+    .replace(
+      new RegExp(`(\\S+)\\s+(?:${short}|${clipClock})\\s*:\\s*(?=\\p{Lu})`, 'gu'),
+      (stamp, word: string) => (
+        /^(?:at|between|from|after|around|by|over|within|in|for|about|until|before|during|next|last|first|final|lasting|lasts?|takes?|taking|every|each|roughly|approximately|nearly|almost|only|just|another|the|an?|of)$/i.test(word)
+          ? stamp
+          : `${word}${/[.!?,;:]$/.test(word) ? '' : '.'} `
+      ),
+    )
+    .trim();
+}
+
 function compileTimelinePrompt(
   plan: VideoScenePlan,
-  context?: EnhancerContext
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook
 ): string {
   const totalSeconds = parseSecondsBudget(plan, context);
   const shots = plan.shots.length > 0 ? plan.shots : [{
@@ -1679,7 +2300,7 @@ function compileTimelinePrompt(
     transition: '',
   }];
 
-  const summary = sentenceFromParts([
+  const summary = proseFromParts([
     plan.sceneGoal || plan.subjectAction,
     plan.environment,
     plan.ambience,
@@ -1687,24 +2308,34 @@ function compileTimelinePrompt(
 
   const beatLength = totalSeconds / shots.length;
   let cursor = 0;
+  const plannedBeats: string[] = [];
   const beats = shots.map((shot, index) => {
     const start = Math.round(cursor);
     cursor += beatLength;
     const end = index === shots.length - 1 ? totalSeconds : Math.round(cursor);
-    const beat = sentenceFromParts([
-      shot.startState,
-      shot.actionBeat || plan.subjectAction,
-      shot.endState,
-      shot.camera || plan.cameraMovement,
+    // The camera is a sentence of its own: beside a short beat it read "A hand lifts the bottle,
+    // Slow tilt up.".
+    const beat = joinPromptSentences([
+      proseFromParts([
+        withoutOwnTimeStamp(shot.startState),
+        withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
+        withoutOwnTimeStamp(shot.endState),
+      ]),
+      ensureSentence(capitalizeFirst(normalizeText(shot.camera || plan.cameraMovement))),
     ]);
-    return `${start}-${end}s: ${beat}`;
+    plannedBeats.push(beat);
+    return `${start}-${end}s: ${withSpokenLineQuoted(beat, plan.dialogue, '"')}`;
   });
 
-  const dialogue = normalizeText(plan.dialogue);
-  const audioParts = [dialogue, normalizeText(plan.audioCue)].filter((part) => part.length > 0);
-  const audioLine = audioParts.length > 0
-    ? ensureSentence(`Audio: ${audioParts.join(' ')}`)
-    : 'Audio: natural ambient sound only, no music.';
+  const sound = soundStillToWrite(plan, [summary, ...plannedBeats].join(' '));
+  const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
+  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off; the
+  // creator's spoken line is still written.
+  const audioLine = runHasSoundOff(playbook, context)
+    ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
+    : audioParts.length > 0
+      ? ensureSentence(`Audio: ${audioParts.join(' ')}`)
+      : 'Audio: natural ambient sound only, no music.';
 
   const continuity = plan.continuityAnchors.length > 0
     ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
@@ -1719,15 +2350,14 @@ function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerCont
   const shot = resolveVideoShot(plan, context);
 
   return joinPromptSentences([
-    sentenceFromParts([
+    proseFromParts([
       shot?.startState,
       shot?.actionBeat || plan.subjectAction,
       shot?.endState,
     ]),
-    sentenceFromParts([
-      shot?.camera || plan.cameraMovement,
-      plan.ambience,
-    ]),
+    // The bracket command stands alone: joined to the ambience it read "[Push in], Soft light…".
+    proseFromParts([shot?.camera || plan.cameraMovement]),
+    capitalizeFirst(proseFromParts([plan.ambience])),
   ]);
 }
 
@@ -1745,7 +2375,7 @@ function compileVideoPrompt(
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
     case 'timeline':
-      return compileTimelinePrompt(plan, context);
+      return compileTimelinePrompt(plan, context, playbook);
     case 'bracket-camera':
       return compileBracketCameraPrompt(plan, context);
     case 'kling-shot':

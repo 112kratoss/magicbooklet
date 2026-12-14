@@ -559,7 +559,9 @@ describe('prompt enhancer strategy', () => {
       'Two-shot premium unboxing'
     );
 
-    expect(artifacts.compiledPrompt).toContain('Product reveal');
+    // The chosen shot by what it films; its title is the planner's label and is no longer written.
+    expect(artifacts.compiledPrompt).toContain('the device is revealed on velvet');
+    expect(artifacts.compiledPrompt).not.toContain('Product reveal');
     expect(artifacts.compiledPrompt).toContain('slow overhead glide');
     expect(artifacts.compiledPrompt).not.toContain('Shot 1:');
   });

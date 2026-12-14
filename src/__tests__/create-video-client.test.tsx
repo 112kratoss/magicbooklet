@@ -7824,6 +7824,12 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(screen.queryByRole('dialog', { name: 'Generation settings' })).toBeNull();
     });
 
+    it('says it of Kling 3 Turbo, whose clips Kie always returns with an audio track', async () => {
+      render(<CreateVideoClient prefill={{ model: 'kling-3.0-turbo' }} />);
+
+      expect(await screen.findByText(/This model always generates audio/)).toBeInTheDocument();
+    });
+
     it('offers single shot and multi-shot as a radio group, as the app\'s segmented control', async () => {
       render(<CreateVideoClient prefill={{}} />);
       const single = await screen.findByRole('radio', { name: 'Single shot' });

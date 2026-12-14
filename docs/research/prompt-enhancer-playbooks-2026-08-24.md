@@ -101,6 +101,55 @@ LLM comparison, and published prompt-rewriting evals).
   runs fixture prompts through the real provider and checks constraint
   obedience; not part of CI (costs money, needs `KIE_AI_API_KEY`).
 
+## Corrections, 2026-12-14
+
+From a re-read of each vendor's and Kie's current pages (one source line per rule: the page, the
+day it was read, what it says in our words) and from reading live output of
+`npm run eval:enhancer`.
+
+- **Kling 3.0 Turbo makes sound.** Kie's `kling/v3-turbo-text-to-video` and
+  `kling/v3-turbo-image-to-video` pages (docs.kie.ai, read 2026-12-14; our note of them is
+  `docs/model-api-references/kling-3-0-turbo.md`) say the output always has an audio track and
+  offer no switch for it. The playbook held the route silent, so Enhance took a
+  creator's spoken line out. It is now `audioBehavior: 'always'`: the line stays and the sound is
+  written, or quiet room tone and no music is asked for.
+- **Seedance 2, 2 Fast and 2.5 have a sound switch.** Kie's Seedance pages
+  (`docs/model-api-references/bytedance/seedance-2`) take `generate_audio`, and the start sends
+  the creator's switch, off where a request does not say. The playbooks held audio unconditional,
+  so a run with sound off was still given an audio line. They are now `audioBehavior: 'optional'`:
+  with sound on the sound is scripted as before; with sound off, or left unsaid, there is no audio
+  line. The creator's spoken line is written either way, once: it is theirs, and left out, the
+  safeguard that holds quoted words put it back as "Include the exact text … verbatim", which a
+  video model draws on the picture. The same reading of the switch holds for every model that has
+  one.
+- **A plan's sentences end as sentences.** The planner answers most fields as full, capitalised
+  sentences; joined with commas they read "…behind the counter, The barista glides…". A field of
+  six words or more that opens on a capital or an `@handle` is now its own sentence; short
+  lowercase fragments are joined with commas as before.
+- **A spoken line is written once.** The planner often wrote it into the action and the audio cue
+  as well as into `dialogue`. A single clip's planner is now told to keep it in `dialogue` alone,
+  and the compilers drop a repeat: where the narrative already speaks the line (its words after a
+  verb of speech, or in quotes that nothing calls writing), it is kept there, in the wording of
+  the `dialogue` field and in double quotes (none for Veo, which draws quoted speech as
+  subtitles). Words that only occur in the narrative ("she waves hello") or on a sign are not the
+  line being said.
+- **A timeline model gets a timeline.** A single clip was planned as "at most one detailed shot",
+  so Seedance 2.5 and MiniMax H3 got one time window around every beat, with the planner's own
+  stamps nested inside. Their planner is now asked for one `shots` entry per beat (about one per
+  3 to 5 seconds) and no time stamps, their playbook rules no longer ask for stamps, and a stamp
+  the planner writes anyway is dropped where it is plainly one.
+- **Left out of a compiled prompt:** a field that is only the clip's length ("5s"), which is a
+  setting of the run, and a Kling shot's title, which is the planner's label for the shot.
+- **The eval** has a live case for each of the sound rules and an `--only <text>` filter.
+- **The eval writes nowhere.** The enhancer's provider wrapper records slow and failed calls in
+  `provider_dependency_events` wherever a Supabase service config is in the environment, and the
+  `.env.local` the eval is run with is often production's. On 2026-12-14 this eval's slow calls
+  turned production's backend health to "warning" and a release failed on it. The script now
+  drops the Supabase config before its first call.
+
+Checked on live output on 2026-12-14 (11 cases, no hard failure). Not checked: what the video
+models make of the new prompts, which needs paid runs.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and

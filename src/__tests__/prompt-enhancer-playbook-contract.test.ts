@@ -138,11 +138,13 @@ describe('prompt enhancer playbook contract', () => {
     expect(hailuo).toContain('motion delta');
 
     const h3 = buildEnhancerSystemPrompt('video', 'minimax-h3', { duration: 10 }, 'product demo');
-    expect(h3).toContain('0-5s');
+    // The app stamps the beats; the planner is told of the timeline, not to write "0-5s:" itself.
+    expect(h3).toContain('timestamped-beat model');
+    expect(h3).toContain('The app stamps the beats');
     expect(h3).toContain('Audio:');
 
     const seedance25 = buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 30 }, 'story ad');
-    expect(seedance25).toContain('Timestamps are required here');
+    expect(seedance25).toContain('reads a timestamped timeline');
 
     const seedance2 = buildEnhancerSystemPrompt('video', 'seedance-2', { duration: 10 }, 'story ad');
     expect(seedance2).toContain('Never use timestamps');
@@ -158,7 +160,9 @@ describe('prompt enhancer playbook contract', () => {
         'generates audio unconditionally'
       );
     }
-    expect(getEnhancerPlaybookById('kling-3.0-turbo')?.audioBehavior).toBe('none');
+    // Kie's Turbo endpoints "always include an audio track" (read 2026-12-14); it was held silent
+    // until then, and Enhance took a creator's spoken line out (prompt-enhancer-audio-switch.test.ts).
+    expect(getEnhancerPlaybookById('kling-3.0-turbo')?.audioBehavior).toBe('always');
     expect(getEnhancerPlaybookById('hailuo-2.3')?.audioBehavior).toBe('none');
   });
 
@@ -378,10 +382,12 @@ describe('dialect compilers', () => {
     expect(artifacts.compiledPrompt).toContain('Audio: natural ambient sound only, no music.');
   });
 
-  it('drops dialogue on silent routes', () => {
+  // Hailuo 2.3 is the one silent route left, and its bracket prompt has no place for speech or
+  // sound; Kling 3.0 Turbo, which this ran on, always returns audio (prompt-enhancer-audio-switch.test.ts).
+  it('writes no speech and no sound into Hailuo\'s bracket prompt', () => {
     const artifacts = buildPromptEnhancementArtifacts(
       'video',
-      'kling-3.0-turbo',
+      'hailuo-2.3',
       JSON.stringify({
         sceneGoal: 'creator demo',
         subjectAction: 'a creator lifts the serum',
