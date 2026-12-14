@@ -1073,33 +1073,47 @@ function preserveNamedHandles(
 }
 
 /**
+ * What may stand between a verb that takes lettering away and the quoted words, for the words
+ * to be that lettering: a phrase that names lettering and nothing else ("the caption", "the old
+ * neon sign that says"), or a bare "the" where the noun follows the quote ('without the "Sale"
+ * sticker'). No comma, colon or dash, no second clause, no pronoun.
+ */
+const NAMES_LETTERING = new RegExp(
+  '^(?:(?:the|a|an|that|this|any|all|its)\\s+)?'
+  + '(?:(?!(?:and|then|while|as|or|but|add|write|put|with|to|plus|it|them|her|him|she|he|they)\\b)[\\p{L}-]+\\s+){0,2}'
+  + '(?:signs?|captions?|texts?|labels?|words?|headlines?|titles?|taglines?|slogans?|logos?|watermarks?|stickers?|banners?|lettering|writing|subtitles?|stamps?|tags?|badges?|inscriptions?)'
+  + '(?:\\s+(?:that|which)\\s+(?:says?|reads?)|\\s+(?:reading|saying|labell?ed|titled|called|marked))?$'
+  + '|^(?:the|a|an|that|this|any)?$',
+  'iu',
+);
+
+/**
  * Whether the request takes the quoted words away: it removes them ('remove the caption "Summer
  * Sale"', 'without the "Sale" sticker'), or they are the old state of a replacement ('change the
  * sign that reads "OPEN" to say "CLOSED"', 'replace "OPEN" with "CLOSED"').
+ *
+ * Lettering taken away is the thing to prove. Read the other way round, as "no verb of speech
+ * stands between", this dropped every line said after a "without" or a "remove" ('A woman
+ * without makeup saying "This is my real skin"') and every headline after one ('a poster
+ * without people, with the headline "Fresh Drop"'). Words not proven taken away are restored.
  */
 function quoteIsTakenAway(prompt: string, start: number, end: number): boolean {
   const clause = prompt.slice(0, start).split(/[.!?;]\s/).pop() ?? '';
   // Nothing quoted stands between the verb and these words: in 'change "OPEN" to "CLOSED"' the
   // second quote is the new state.
   const sinceLastQuote = clause.slice(Math.max(clause.lastIndexOf('"'), clause.lastIndexOf('”')) + 1);
-  // The words from the verb to the quote name lettering, not someone speaking: 'a man without
-  // a hat says "Hello"' keeps its line, 'remove the sign that says "OPEN"' loses its sign.
   const leadsToLettering = (verb: RegExp) => {
-    const found = verb.exec(sinceLastQuote);
-    if (!found) {
-      return false;
-    }
-    const between = sinceLastQuote.slice(found.index + found[0].length);
-    return between.length <= 60
-      && (!/\b(?:says?|said|asks?|asked|tells?|told|shouts?|whispers?|repl(?:y|ies|ied)|answers?|speaks?)\b/i.test(between)
-        || /\b(?:that|which)\s+(?:says?|reads?)\b|\b(?:reading|saying|labell?ed|titled|called|marked)\s*$/i.test(between));
+    const found = lastMatch(verb, sinceLastQuote);
+    return found !== null
+      && found.index !== undefined
+      && NAMES_LETTERING.test(sinceLastQuote.slice(found.index + found[0].length).trim());
   };
 
-  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:out|off|away)|drop|hide)\b/i)) {
+  if (leadsToLettering(/\b(?:remove|removing|delete|erase|without|get rid of|take (?:out|off|away)|drop|hide)\b/gi)) {
     return true;
   }
   // A replacement names its new state in a second quote: 'to say "CLOSED"', 'with "CLOSED"'.
-  return leadsToLettering(/\b(?:change|changing|replace|replacing|swap|swapping|turn|switch|update|rewrite)\b/i)
+  return leadsToLettering(/\b(?:change|changing|replace|replacing|swap|swapping|turn|switch|update|rewrite)\b/gi)
     && /^\s*,?\s*(?:to|into|with|for|so (?:it|that))\b[^"“.]{0,30}["“]/i.test(prompt.slice(end));
 }
 
@@ -1738,10 +1752,10 @@ const KEEP_THE_REST = new RegExp(
   'i',
 );
 /** An anchor that is the rest itself ("everything else"), which the closing sentence already keeps. */
-const IS_THE_REST = new RegExp(`^${THE_REST}$`, 'i');
+const IS_THE_REST = new RegExp(`^${THE_REST}(?:\\s+(?:exactly\\s+)?(?:the same|unchanged|identical|untouched|intact|as is))?$`, 'i');
 /** A change that opens on what to do, which reads on after "Using the provided image, ". */
 const IMPERATIVE_START = /^(?:change|make|remove|add|replace|turn|recolou?r|swap|put|set|give|brighten|darken|blur|crop|erase|delete|insert|place|move|restyle|relight|convert|extend|fill|paint|colou?r|lighten|sharpen|rotate|flip|shift|apply|adjust|transform|render|dress|open|close|clean|fix|enhance|increase|decrease|reduce|soften|straighten|tint|update|use|show|hide|retouch|smooth|widen|narrow|raise|lower|expand|shrink|trim|cut|blend|match|restore|repair|redraw|repaint)\b/i;
-const OWN_CONSTRAINT_START = /^(?:keep|maintain|preserve|retain|do not|don't|never|avoid|no|only|without|must|ensure|remove)\b/i;
+const OWN_CONSTRAINT_START = /^(?:keep|leave|maintain|preserve|retain|do not|don't|never|avoid|no|only|without|must|ensure|remove)\b/i;
 
 /**
  * A plan's anchors as what they are. The planner writes most as "Preserve the label…", which
@@ -1851,11 +1865,13 @@ function quotedWordsToWrite(userPrompt: string): string | undefined {
     return undefined;
   }
   const lead = userPrompt.slice(0, quote.index);
-  const clause = lead.split(/[.!?;]\s/).pop() ?? '';
+  // "with no caption", "not the headline": the lettering word itself is refused.
+  const refused = /\b(?:no|not|never|instead of)\s+(?:(?:the|a|an|any)\s+)?[\p{L}-]*\s*$/iu.test(lead.replace(/[\s:,]+$/, ' '));
   if (
     !/\b(?:says?|saying|reads?|reading|text|headline|caption|title|titled|label|labell?ed|sign|words?|slogan|tagline|written|lettering|typography|banner|logo|called|named)\b[^"“]{0,24}$/i.test(lead)
     || /\b(?:style of|vibe|mood|feel|feeling|aesthetic|inspired by|like(?: the| a| an)?)\s*$/i.test(lead)
-    || /\b(?:remove|removing|without|no|delete|erase|replace|instead of|not)\b/i.test(clause)
+    || refused
+    || quoteIsTakenAway(userPrompt, quote.index, quote.index + quote[0].length)
   ) {
     return undefined;
   }
@@ -2328,7 +2344,7 @@ function compileImageEditPrompt(profile: CompilerProfile, spec: ImagePromptSpec,
   // and a common word after it ("Remove the people…"). A change written another way stands as
   // its own sentence, capitals untouched: a name ("Paris at dusk replaces…", "Paint Shop sign…"),
   // a scene ("A woman wearing…"), capitals for the words themselves ("OPEN sign…").
-  const instruction = IMPERATIVE_START.test(change) && /^\p{Lu}\p{Ll}+\s+(?!\p{Lu})/u.test(change);
+  const instruction = IMPERATIVE_START.test(change) && /^\p{L}\p{Ll}+\s+(?!\p{Lu})/u.test(change);
   const changeSentence = !namesNoPicture
     ? ensureSentence(change)
     : instruction

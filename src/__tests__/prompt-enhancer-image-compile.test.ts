@@ -610,3 +610,89 @@ describe('a headline the plan wrote in other capitals', () => {
     expect(prompt.toLowerCase().split('fresh drop').length - 1).toBe(1);
   });
 });
+
+/**
+ * From the confirmation of 2026-12-14. Told only what speech looks like, the safeguard took any
+ * quote after "without" or "remove" for words to take away, and stopped restoring lines someone
+ * says and headlines someone wants ('A woman without makeup saying "This is my real skin"').
+ * Lettering that is taken away is the thing to prove: the words from the verb to the quote name
+ * lettering and nothing else. Everything unproven is restored, as it always was.
+ */
+describe('the safeguard for quoted words restores everything it cannot prove is taken away', () => {
+  // The stand-in holds no "no", "go" or "yes": the safeguard looks for the words anywhere in it.
+  const safeguarded = (original: string, enhanced = 'A quiet street at dusk.') => applyPromptEnhancementSafeguardsWithMetadata(original, enhanced, ONE_PICTURE).enhancedPrompt;
+
+  it.each([
+    ['A woman without makeup saying "This is my real skin"', ['This is my real skin']],
+    ['remove the hat and yell "Go"', ['Go']],
+    ['drop the mic, "Thank you"', ['Thank you']],
+    ['She tries to hide her face and goes "Boo"', ['Boo']],
+    ['She answers the phone without looking up: "Hello"', ['Hello']],
+    ['Voiceover without music: "Meet the new serum"', ['Meet the new serum']],
+    ['She walks off without a word, whispering "Goodbye"', ['Goodbye']],
+    ['change the mood as he yells "Stay" to "Go"', ['Stay', 'Go']],
+    ['Turn to camera: "Hi everyone" with a smile, then "Let us go"', ['Hi everyone', 'Let us go']],
+    ['Switch between her saying "Yes" for one beat and "No" for the next', ['Yes', 'No']],
+    ['remove the background and add the text "Fresh Drop" at the top', ['Fresh Drop']],
+    ['without changing anything else, add the text "SALE" at the top', ['SALE']],
+    ['a poster without people, with the headline "Fresh Drop"', ['Fresh Drop']],
+    ['a sign without a frame that says "OPEN"', ['OPEN']],
+    ['a label without a border reading "Calm Oil"', ['Calm Oil']],
+    ['hide the logo and write "Fresh Drop" on the cap', ['Fresh Drop']],
+    ['remove it and add text "Fresh Drop"', ['Fresh Drop']],
+  ])('%s', (original, wanted) => {
+    const result = safeguarded(original);
+
+    for (const words of wanted) {
+      expect(result).toContain(`"${words}"`);
+    }
+  });
+
+  it.each([
+    ['delete the old watermark "DRAFT"', 'DRAFT'],
+    ['erase the word "SALE" from the window', 'SALE'],
+    ['get rid of the caption that says "Limited"', 'Limited'],
+    ['swap the label "Calm Oil" for "Glow Oil"', 'Calm Oil'],
+    ['the same shot without the neon sign reading "OPEN"', 'OPEN'],
+  ])('%s: lettering that is taken away is not put back', (original, taken) => {
+    expect(safeguarded(original)).not.toContain(`"${taken}"`);
+  });
+
+  it('the new words of a replacement are still put back', () => {
+    expect(safeguarded('swap the label "Calm Oil" for "Glow Oil"')).toContain('"Glow Oil"');
+  });
+});
+
+describe('a headline after a clause that takes something else away', () => {
+  it('is written in the picture', () => {
+    const prompt = compile('seedream-5-pro', { operation: 'create', subject: 'A bold street poster on a brick wall', readableText: null }, {}, 'a poster without people, with the headline "Fresh Drop"');
+
+    expect(prompt).toContain('"Fresh Drop"');
+  });
+});
+
+describe('three small things from the confirmation', () => {
+  const edit = (plan: Record<string, unknown>) => compile('nano-banana-2', {
+    operation: 'edit',
+    change: 'Remove the tagline under the logo',
+    readableText: null,
+    referenceAnchors: [],
+    constraints: [],
+    ...plan,
+  }, ONE_PICTURE, 'remove the tagline');
+
+  it('"Leave all the windows lit" is its own sentence', () => {
+    const prompt = edit({ constraints: ['Leave all the windows lit'] });
+
+    expect(prompt).toContain('Leave all the windows lit.');
+    expect(prompt).not.toContain('Keep Leave');
+  });
+
+  it('an anchor that says "Keep everything else the same" is not listed', () => {
+    expect(edit({ referenceAnchors: ['her face', 'Keep everything else the same'] })).toMatch(/Keep everything else exactly the same, including her face\.$/);
+  });
+
+  it('a change written in lowercase still reads on from the opener', () => {
+    expect(edit({ change: 'change the wall colour to sage' }).startsWith('Using the provided image, change the wall colour to sage.')).toBe(true);
+  });
+});
