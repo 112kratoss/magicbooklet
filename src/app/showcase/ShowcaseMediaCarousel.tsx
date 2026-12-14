@@ -531,6 +531,36 @@ export default function ShowcaseMediaCarousel({
     };
   }, [activeIndex, activeLoadKey, inlineVideo, shouldActuallyPlayVideo, shouldAttachVideo]);
 
+  // Leaving the tab pauses the clip that plays (`useInlineMediaPlayback`), and
+  // nothing above changes as the viewer comes back: on Home's feed player that
+  // clip plays again then, from where it stopped. Only that one, read as the
+  // page goes, before the hook's own listener on the document pauses it (this
+  // one listens on the window, in the capture phase). A clip another's start
+  // had paused keeps the feed's wish to play it, and starting it too would have
+  // its start pause the one that played; a clip in picture-in-picture plays on
+  // in its window, where the viewer pauses or closes it (reviews of #1084 and
+  // #1088, 2026-12-15).
+  useEffect(() => {
+    if (!inlineVideo || !shouldActuallyPlayVideo) return;
+    let standing = true;
+    let playedAsPageWent = false;
+    const followPage = () => {
+      const video = activeVideoRef.current;
+      if (document.hidden) {
+        playedAsPageWent = Boolean(video && !video.paused && document.pictureInPictureElement !== video);
+        return;
+      }
+      const played = playedAsPageWent;
+      playedAsPageWent = false;
+      if (played && video?.paused) playVideo(video, () => standing);
+    };
+    window.addEventListener('visibilitychange', followPage, { capture: true });
+    return () => {
+      standing = false;
+      window.removeEventListener('visibilitychange', followPage, { capture: true });
+    };
+  }, [inlineVideo, shouldActuallyPlayVideo]);
+
   useEffect(() => {
     if (!activeItem || activeItem.mediaKind !== 'video' || !shouldAttachVideo) {
       return;

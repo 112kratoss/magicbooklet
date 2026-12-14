@@ -12,7 +12,8 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * one stops, and the feed's clip a shelf clip took over hands the page back to
  * it once the shelf has scrolled away. One that has left the view meanwhile is
  * dropped (returning never resumes), and so is one its owner no longer
- * autoplays, or one the viewer started by hand.
+ * autoplays, or one the viewer started by hand. One the browser refuses to
+ * start passes the turn to the next.
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -30,18 +31,24 @@ function handBackAfterFullscreen() {
 }
 
 /**
- * Whether an ambient preview starting now gives way: to a preview that is not
+ * What an ambient preview starting now gives way to: a preview that is not
  * ambient and plays on screen, or in picture-in-picture, where the viewer sent
- * it. How much of it must be in view is that preview's own rule (the feed's
- * carousel plays its clip from 45 %, and a clip the viewer started plays
- * wherever it is), so the two never disagree.
+ * it (`playing`); or one that waits for the hand-back now due to it, paused,
+ * set to autoplay and on screen (`due`), as when the shelf steps on inside the
+ * hand-back's delay. How much of a clip must be in view is that clip's own
+ * rule (the feed's carousel plays its clip from 45 %, and a clip the viewer
+ * started plays wherever it is), so the two never disagree.
  */
-function givesWay(media: HTMLMediaElement) {
+function givesWayTo(media: HTMLMediaElement): 'playing' | 'due' | null {
   for (const [other, preview] of mountedPreviews) {
     if (other === media || other.paused || preview.ambient) continue;
-    if (preview.onScreen() || document.pictureInPictureElement === other) return true;
+    if (preview.onScreen() || document.pictureInPictureElement === other) return 'playing';
   }
-  return false;
+  const due = waiting.some((other) => {
+    const preview = mountedPreviews.get(other);
+    return other !== media && !!preview && !preview.ambient && other.paused && other.autoplay && preview.onScreen();
+  });
+  return due ? 'due' : null;
 }
 
 function forget(media: HTMLMediaElement) {
@@ -78,9 +85,14 @@ function handBackSoon() {
     for (let media = waiting.pop(); media; media = waiting.pop()) {
       if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
       try {
-        void media.play()?.catch(() => {});
+        // A preview the browser will not start stays paused, and the next one
+        // waiting gets its turn: a shelf clip waiting behind it would otherwise
+        // wait with nothing playing (review of #1088, 2026-12-15).
+        void media.play()?.catch(() => {
+          if (waiting.length) handBackSoon();
+        });
       } catch {
-        // A preview the browser will not start again simply stays paused.
+        continue;
       }
       return;
     }
@@ -89,9 +101,12 @@ function handBackSoon() {
 
 /**
  * User-controlled inline playback: leaving the view pauses, returning never
- * resumes. One preview plays at a time: the one that starts pauses the
- * others, and once it stops the last autoplaying one it paused in view plays
- * again (`waiting`).
+ * resumes. Leaving the tab pauses too, and the hook gives nothing back as the
+ * viewer returns: an owner that wants its clip playing again then plays it
+ * itself, as Home's shelf (`HoverVideo`) and feed player
+ * (`ShowcaseMediaCarousel`) do. One preview plays at a time: the one that
+ * starts pauses the others, and once it stops the last autoplaying one it
+ * paused in view plays again (`waiting`).
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
  * every step of the row) gives way instead to a preview that is not ambient
@@ -139,10 +154,13 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         return;
       }
       forget(media);
-      if (ambient && givesWay(media)) {
+      const behind = ambient ? givesWayTo(media) : null;
+      if (behind) {
         // In the queue before its pause is heard, so that pause hands nothing back.
         waiting.push(media);
         media.pause();
+        // Behind a clip waiting for its hand-back, that hand-back must come.
+        if (behind === 'due') handBackSoon();
         return;
       }
       for (const other of mountedPreviews.keys()) {

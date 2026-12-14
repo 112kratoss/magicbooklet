@@ -177,7 +177,19 @@ afterEach(() => {
   vi.restoreAllMocks();
   setFeedSoundMuted(true);
   delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+  delete (document as { pictureInPictureElement?: Element | null }).pictureInPictureElement;
+  delete (document as { hidden?: boolean }).hidden;
+  delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
 });
+
+/** Sends the page to the background or brings it back, as a switch of tabs does. */
+function setPageHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
 
 describe('Home’s feed player (inlineControls)', () => {
   it('draws the bar only for a feed that asks for it, in place of the Play badge', () => {
@@ -879,6 +891,142 @@ describe('a feed clip that comes back', () => {
     Object.assign(media, { readyState: 1, currentTime: 0 });
     fireEvent.loadedMetadata(video);
     expect(media.currentTime).toBe(0);
+  });
+});
+
+// Review of #1084 (2026-12-15): leaving the tab paused the feed's clip, and nothing played it again
+// as the viewer came back. `feed-video-player.spec.ts` plays it in a browser.
+describe('the feed’s clip and the tab', () => {
+  function renderElectedAndPassedBy() {
+    const { container } = render(
+      <>
+        <ShowcaseMediaCarousel title="Elected" inlineControls autoPlayVideo mediaItems={[createVideoItem({ id: 'a', url: 'https://example.com/a.mp4' })]} />
+        <ShowcaseMediaCarousel title="Passed by" inlineControls mediaItems={[createVideoItem({ id: 'b', url: 'https://example.com/b.mp4' })]} />
+      </>,
+    );
+    const [elected, passedBy] = [...container.querySelectorAll('video')];
+    scrollTo('in', 0);
+    scrollTo('in', 1);
+    const electedState = fakeMedia(elected, { paused: false, readyState: 4, duration: 22 });
+    const passedByState = fakeMedia(passedBy, { readyState: 4, duration: 22 });
+    elected.pause = vi.fn(() => {
+      electedState.paused = true;
+    });
+    passedBy.pause = vi.fn(() => {
+      passedByState.paused = true;
+    });
+    fireEvent.play(elected);
+    return { elected, electedState, passedBy, passedByState };
+  }
+
+  /** Counts the starts from here on, each one playing its clip. */
+  function countPlays(video: HTMLVideoElement, state: FakeMedia) {
+    const play = vi.fn(async () => {
+      state.paused = false;
+    });
+    video.play = play;
+    return play;
+  }
+
+  it('plays the clip again as the viewer comes back', () => {
+    const { elected, electedState } = renderElectedAndPassedBy();
+
+    setPageHidden(true);
+    expect(elected.pause).toHaveBeenCalled();
+    fireEvent.pause(elected);
+
+    const plays = countPlays(elected, electedState);
+    setPageHidden(false);
+    expect(plays).toHaveBeenCalledOnce();
+  });
+
+  it('plays again only the clip that played as the viewer left: one another’s start had paused stays paused', () => {
+    const { elected, electedState, passedBy, passedByState } = renderElectedAndPassedBy();
+    // The viewer starts the other clip: the elected one waits behind it.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]);
+    passedByState.paused = false;
+    fireEvent.play(passedBy);
+    expect(elected.pause).toHaveBeenCalled();
+    fireEvent.pause(elected);
+
+    setPageHidden(true);
+    expect(passedBy.pause).toHaveBeenCalled();
+    fireEvent.pause(passedBy);
+
+    // Starting both would have the elected clip's start pause the viewer's.
+    const electedPlays = countPlays(elected, electedState);
+    const passedByPlays = countPlays(passedBy, passedByState);
+    setPageHidden(false);
+    expect(passedByPlays).toHaveBeenCalledOnce();
+    expect(electedPlays).not.toHaveBeenCalled();
+  });
+
+  it('leaves paused a clip already paused as the viewer left, though the feed still wishes it played', () => {
+    const { elected, electedState } = renderElectedAndPassedBy();
+    // Paused by the keyboard's media keys, say: no press on the bar, so the feed still elects it.
+    elected.pause();
+    fireEvent.pause(elected);
+
+    setPageHidden(true);
+    const plays = countPlays(elected, electedState);
+    setPageHidden(false);
+    expect(plays).not.toHaveBeenCalled();
+  });
+
+  it('leaves paused a clip the viewer paused in picture-in-picture while the tab was away', () => {
+    const { elected, electedState } = renderElectedAndPassedBy();
+    Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, get: () => elected });
+
+    // Picture-in-picture keeps playing in the background, until the viewer pauses it there.
+    setPageHidden(true);
+    expect(elected.pause).not.toHaveBeenCalled();
+    electedState.paused = true;
+    fireEvent.pause(elected);
+
+    const plays = countPlays(elected, electedState);
+    setPageHidden(false);
+    expect(plays).not.toHaveBeenCalled();
+  });
+
+  // Review of #1088: closing picture-in-picture while away let the hidden page's pause count as the page's.
+  it('leaves paused a clip whose picture-in-picture window the viewer closed while the tab was away', () => {
+    const { elected, electedState } = renderElectedAndPassedBy();
+    let pictureInPicture: Element | null = elected;
+    Object.defineProperty(document, 'pictureInPictureElement', { configurable: true, get: () => pictureInPicture });
+    setPageHidden(true);
+    expect(elected.pause).not.toHaveBeenCalled();
+
+    // The window closes: the clip leaves picture-in-picture, and the hidden page pauses it.
+    pictureInPicture = null;
+    fireEvent(elected, new Event('leavepictureinpicture'));
+    expect(elected.pause).toHaveBeenCalled();
+    fireEvent.pause(elected);
+
+    const plays = countPlays(elected, electedState);
+    setPageHidden(false);
+    expect(plays).not.toHaveBeenCalled();
+  });
+
+  // Review of #1088: every carousel played its clip again on return, the post page's included.
+  it('leaves to the viewer the clip of a carousel without the feed player: a post page’s stays paused', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Post" mode="detail" autoPlayVideo mediaItems={[createVideoItem()]} />,
+    );
+    const video = container.querySelector('video')!;
+    expect(playSpy.mock.contexts).toContain(video);
+    const state = fakeMedia(video, { paused: false, readyState: 4, duration: 22 });
+    video.pause = vi.fn(() => {
+      state.paused = true;
+    });
+    fireEvent.play(video);
+
+    setPageHidden(true);
+    expect(video.pause).toHaveBeenCalled();
+    fireEvent.pause(video);
+
+    const plays = countPlays(video, state);
+    setPageHidden(false);
+    expect(plays).not.toHaveBeenCalled();
   });
 });
 

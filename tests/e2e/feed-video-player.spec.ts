@@ -178,6 +178,26 @@ async function scrollClipBottomTo(page: Page, index: number, top: number) {
   }, top);
 }
 
+/**
+ * Lets the spec send the tab to the background and back, as post-views.spec.ts does: the page
+ * reads its visibility from a value the spec sets, and hears it change.
+ */
+async function controlPageVisibility(page: Page) {
+  await page.addInitScript(() => {
+    const state = window as unknown as { __e2ePageVisibility: string };
+    state.__e2ePageVisibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state.__e2ePageVisibility });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => state.__e2ePageVisibility === 'hidden' });
+  });
+}
+
+async function setPageVisibility(page: Page, visibility: 'visible' | 'hidden') {
+  await page.evaluate((next) => {
+    (window as unknown as { __e2ePageVisibility: string }).__e2ePageVisibility = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, visibility);
+}
+
 /** The height of a card's media row: the frame the feed measures to pick the clip most in view. */
 function measuredFrameHeight(page: Page, index: number) {
   return player(page, index).evaluate((element) => element.closest('[data-feed-card-inert]')?.getBoundingClientRect().height ?? -1);
@@ -209,6 +229,29 @@ test('the clip most in view plays by itself, one at a time, and comes back where
   await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
   const resumedAt = await currentTime(player(page, 0));
   expect(resumedAt).toBeGreaterThanOrEqual(Math.max(0, stoppedAt - 0.3));
+});
+
+// Review of #1084 (2026-12-15): leaving the tab paused every clip, and nothing played the feed's
+// clip again on return, so it stayed paused until the viewer scrolled or pressed play.
+test('the clip that played when the tab was left plays again when the viewer comes back', async ({ page }) => {
+  test.slow();
+  await controlPageVisibility(page);
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 0)).toBeVisible(SLOW_PAGE);
+  await pointerAway(page);
+  await centre(page, 0);
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+
+  // Another tab in front: the clip pauses.
+  await setPageVisibility(page, 'hidden');
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  const leftAt = await currentTime(player(page, 0));
+
+  // Back: it plays again by itself, from where it stopped.
+  await setPageVisibility(page, 'visible');
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+  expect(await currentTime(player(page, 0))).toBeGreaterThanOrEqual(Math.max(0, leftAt - 0.3));
 });
 
 test('the pointer over a clip shows its player bar, and the seek bar a picture of the clip', async ({ page }) => {
