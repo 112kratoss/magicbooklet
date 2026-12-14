@@ -157,8 +157,9 @@ Tests that name what is missing:
 - `model-catalog-client-parity.test.ts`: every input shape a video descriptor opens, on every option
   of its `mode` control (the other settings at their defaults), quotes with an input in each slot it
   opens. A quote rule that refuses a slot on some options of `mode` needs the descriptor's input mode
-  gated on the same options, as Veo 3.1's references are on its Lite and Fast variants
-  (`VEO_REFERENCE_MODES` in `src/lib/models.ts`, which the start reads too). The web creator reads
+  gated on the same options, as Veo 3.1's references are on the variants that take them
+  (`VEO_REFERENCE_MODES` in `src/lib/models.ts`, which the start reads too; Lite alone since Kie
+  retired Fast and Quality, release `veo-lite-only-20261214`). The web creator reads
   input-mode conditions with the run's `mode` and reference shape only, so a gate on another setting
   needs `src/lib/generation-model-affordances.ts` to carry that setting first; until then, such a rule
   refuses at the quote.

@@ -272,18 +272,15 @@ describe('Model Pricing', () => {
             expect(getVideoCost('gemini-omni-video', { resolution: '720p', durationSeconds: 4, hasReferenceVideo: true })).toBe(168);
             expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 4, hasReferenceVideo: true })).toBe(252);
         });
-        it('veo 3.1 fast has flat pricing', () => {
-            expect(getVideoCost('veo-3.1', { mode: 'veo3_fast' })).toBe(60);
-        });
-        it('veo 3.1 quality has flat pricing', () => {
-            expect(getVideoCost('veo-3.1', { mode: 'veo3' })).toBe(250);
-        });
-        it('prices Veo Lite and resolution-aware Veo output', () => {
+        it('veo 3.1 has one tier, Lite, priced by resolution', () => {
+            // Kie retired Fast and Quality on 2026-12-09 and lists Lite alone: 30 / 35 / 150 a video,
+            // with or without a picture (docs/model-api-references/veo-3-1.md, read 2026-12-14).
+            expect(getVideoCost('veo-3.1', { mode: 'veo3_lite' })).toBe(30);
             expect(getVideoCost('veo-3.1', { mode: 'veo3_lite', resolution: '1080p' })).toBe(35);
-            expect(getVideoCost('veo-3.1', { mode: 'veo3_fast', resolution: '4k' })).toBe(180);
-            // Kie lists one 4K quality figure (370) for text-to-video and image-to-video.
-            expect(getVideoCost('veo-3.1', { mode: 'veo3', resolution: '4k' })).toBe(370);
-            expect(getVideoCost('veo-3.1', { mode: 'veo3', resolution: '4k', hasReferenceImage: true })).toBe(370);
+            expect(getVideoCost('veo-3.1', { mode: 'veo3_lite', resolution: '4k' })).toBe(150);
+            expect(getVideoCost('veo-3.1', { mode: 'veo3_lite', resolution: '4k', hasReferenceImage: true })).toBe(150);
+            expect(VIDEO_MODELS['veo-3.1'].modeOptions).toEqual([{ value: 'veo3_lite', label: 'Lite' }]);
+            expect(Object.keys(VIDEO_MODELS['veo-3.1'].pricing)).toEqual(['veo3_lite']);
         });
         it('grok video scales by duration and resolution at Kie\'s 2.4 / 4.5 per-second rates', () => {
             expect(getVideoCost('grok-imagine-video', { resolution: '480p', durationSeconds: 6 })).toBe(15);

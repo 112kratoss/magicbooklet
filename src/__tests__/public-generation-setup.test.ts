@@ -215,7 +215,7 @@ describe('the settings a creation post shows everyone', () => {
   // The start stores `sound: false` for every model without the switch: Veo 3.1, Grok Imagine and
   // Gemini Omni clips carry their own audio, and the others say nothing of it.
   it.each([
-    ['Veo 3.1', 'veo-3.1', { mode: 'veo3_fast', aspectRatio: '16:9', resolution: '1080p', duration: 8 }, '16:9 · Fast · 1080P'],
+    ['Veo 3.1', 'veo-3.1', { mode: 'veo3_lite', aspectRatio: '16:9', resolution: '1080p', duration: 8 }, '16:9 · 1080P'],
     ['Grok Imagine Video', 'grok-imagine-video', { mode: 'fun', aspectRatio: '16:9', resolution: '720p', duration: 10 }, '16:9 · Fun · 720P · 10s'],
     ['Gemini Omni', 'gemini-omni-video', { mode: '', aspectRatio: '9:16', resolution: '4k', duration: 8 }, '9:16 · 4K · 8s'],
     ['Hailuo 2.3', 'hailuo-2.3', { mode: 'pro', aspectRatio: 'Auto', resolution: '1080P', duration: 6 }, 'Pro · 1080P · 6s'],
@@ -224,19 +224,21 @@ describe('the settings a creation post shows everyone', () => {
     expect(line({ category: 'video', model, workflow_settings: { model, ...settings, sound: false, fixedLens: false } })).toBe(expected);
   });
 
-  // Veo's Lite, Fast and Quality, Hailuo's Standard and Pro and Grok's Normal and Fun are priced
-  // choices of their own: the mode shows beside the resolution, in the catalog's words, and one
-  // length offered (Veo's 8 s) is no choice.
+  // Kling's Standard and Pro, Hailuo's Standard and Pro and Grok's Normal and Fun are priced
+  // choices of their own: the mode shows beside the resolution, in the catalog's words. One
+  // option offered is no choice: Veo's one length (8 s) and, since Kie retired Fast and Quality
+  // on 2026-12-09, its one tier, so a run shows no mode, whichever tier it stored.
   it("shows the video mode a model offered beside its resolution, in the catalog's words", () => {
-    expect(setup({
-      category: 'video',
-      model: 'veo-3.1',
-      workflow_settings: { model: 'veo-3.1', mode: 'veo3', aspectRatio: '9:16', resolution: '4k', duration: 8, sound: false },
-    })).toEqual([
-      { label: 'Aspect ratio', value: '9:16' },
-      { label: 'Mode', value: 'Quality' },
-      { label: 'Resolution', value: '4K' },
-    ]);
+    for (const mode of ['veo3_lite', 'veo3', 'veo3_fast']) {
+      expect(setup({
+        category: 'video',
+        model: 'veo-3.1',
+        workflow_settings: { model: 'veo-3.1', mode, aspectRatio: '9:16', resolution: '4k', duration: 8, sound: false },
+      }), mode).toEqual([
+        { label: 'Aspect ratio', value: '9:16' },
+        { label: 'Resolution', value: '4K' },
+      ]);
+    }
     expect(line({
       category: 'video',
       model: 'kling-3.0-video',

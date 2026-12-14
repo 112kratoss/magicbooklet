@@ -39,7 +39,7 @@ describe('advertised capabilities are reachable', () => {
     (modelId) => {
       const published = descriptorFor(modelId).inputs.imageReferences?.max ?? 0;
       // Veo gates references behind its own modes; ask in a mode that permits them.
-      const support = getVideoElementSupport(modelId, { mode: 'veo3_fast' });
+      const support = getVideoElementSupport(modelId, { mode: 'veo3_lite' });
       if (published > 0) {
         expect(support.enabled, `${modelId} publishes ${published} refs but the editor is disabled`).toBe(true);
         expect(support.maxElements).toBe(published);

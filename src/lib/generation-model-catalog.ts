@@ -636,8 +636,9 @@ function videoInputModes(
     const conditions: CatalogCondition[] = frameSlots.length > 0
       ? [{ source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' }]
       : [];
-    // Veo 3.1 takes reference pictures on its Lite and Fast variants only, as its quote says.
-    // Opened on every variant, the mode offered Quality a run the quote refused.
+    // Veo 3.1 takes reference pictures on the variants its quote names (Lite, the one left
+    // since 2026-12-09). Opened on every variant, the mode once offered Quality a run the
+    // quote refused; the gate stays so a retired variant a draft still names opens none.
     if (modelId === 'veo-3.1') {
       conditions.push({ source: 'setting', key: 'mode', operator: 'in', value: [...VEO_REFERENCE_MODES] });
     }

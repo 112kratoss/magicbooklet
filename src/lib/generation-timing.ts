@@ -545,9 +545,7 @@ export function estimateGenerationDurationMs(params: {
       params.resolution === '480p' ? -15_000 :
       0;
     const modeMs =
-      params.mode === 'pro' || params.mode === 'veo3' ? 90_000 :
-      params.mode === 'veo3_fast' ? 0 :
-      0;
+      params.mode === 'pro' ? 90_000 : 0;
     const soundMs = params.hasSound ? 30_000 : 0;
     const referenceMs = referenceCount > 0 ? 20_000 + Math.min(referenceCount, 8) * 10_000 : 0;
     const referenceVideoMs = params.hasReferenceVideo ? -30_000 : 0;

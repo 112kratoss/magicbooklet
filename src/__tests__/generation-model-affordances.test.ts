@@ -23,7 +23,7 @@ function descriptorFor(modelId: string) {
 describe('descriptor-driven affordances', () => {
   it.each(videoModelIds)('%s: descriptor and fallback agree on reference capacity', (modelId) => {
     // Veo only permits references in its lite/fast modes; ask both paths the same way.
-    const settings = { referenceMode: 'elements', mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined };
+    const settings = { referenceMode: 'elements', mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined };
     const fromDescriptor = getVideoInputAffordances(descriptorFor(modelId), modelId, settings);
     const fromFallback = getVideoInputAffordances(null, modelId, settings);
 
@@ -50,7 +50,7 @@ describe('descriptor-driven affordances', () => {
     // sit behind a condition, and the control that satisfied the condition was itself gated
     // on the capacity — so the references were unreachable in a fresh session. Capacity must
     // answer "can this model take references at all", independent of what is attached now.
-    const settings = { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined };
+    const settings = { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined };
     const fresh = getVideoInputAffordances(descriptorFor(modelId), modelId, { ...settings, referenceMode: 'frames' });
     const engaged = getVideoInputAffordances(descriptorFor(modelId), modelId, { ...settings, referenceMode: 'elements' });
 
@@ -89,7 +89,7 @@ describe('descriptor-driven affordances', () => {
     // question back (2026-10-03): Kling 3.0, Kling 3.0 Turbo and Hailuo 2.3 became
     // references runs with no slot for a reference, and the price quote refused them.
     // The capacity test above compared the two sources on everything but the shape.
-    const settings = { referenceMode: 'elements', mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined };
+    const settings = { referenceMode: 'elements', mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined };
 
     expect(getVideoInputAffordances(descriptorFor(modelId), modelId, settings).activeMode)
       .toBe(getVideoInputAffordances(null, modelId, settings).activeMode);
@@ -134,7 +134,7 @@ describe('descriptor-driven affordances', () => {
     ];
 
     it.each(videoModelIds)('%s: carries only the references the model has a slot for', (modelId) => {
-      const settings = { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined };
+      const settings = { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined };
       // Whether the model has a frame slot is read from its descriptor for both sources:
       // the built-in table lists a start frame for every model, Gemini Omni included.
       const { frames } = getVideoInputAffordances(descriptorFor(modelId), modelId, settings);
@@ -159,7 +159,7 @@ describe('descriptor-driven affordances', () => {
       // A model list with no model that takes nothing, or none that takes everything,
       // would let the test above pass without proving anything.
       const takes = (modelId: VideoModelId) => {
-        const capacity = getVideoInputAffordances(descriptorFor(modelId), modelId, { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined });
+        const capacity = getVideoInputAffordances(descriptorFor(modelId), modelId, { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined });
         return `${capacity.elements.enabled ? 'images' : '-'} ${capacity.referenceVideos.max > 0 ? 'clips' : '-'} ${capacity.referenceAudios.max > 0 ? 'tracks' : '-'}`;
       };
 
@@ -214,7 +214,7 @@ describe('descriptor-driven affordances', () => {
 
     it('is a frames run while the draft holds nothing', () => {
       for (const modelId of ['seedance-2', 'kling-o3', 'wan-2.7', 'veo-3.1'] as const) {
-        const run = getVideoRunAffordances(descriptorFor(modelId), modelId, { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined }, { images: 0, videos: 0, audios: 0 });
+        const run = getVideoRunAffordances(descriptorFor(modelId), modelId, { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined }, { images: 0, videos: 0, audios: 0 });
         expect(run.activeMode, modelId).toBe('frames');
         expect(run.combineFramesWithReferences, modelId).toBe(false);
       }
@@ -254,7 +254,7 @@ describe('descriptor-driven affordances', () => {
     const beside = (modelId: VideoModelId, descriptor: ReturnType<typeof descriptorFor> | null = descriptorFor(modelId)) => getVideoInputAffordances(
       descriptor,
       modelId,
-      { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined },
+      { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined },
     ).inputChoice.startBesideReferences;
 
     expect(videoModelIds.filter((modelId) => beside(modelId))).toEqual(['wan-2.7', 'grok-imagine-video-1.5']);
@@ -361,9 +361,9 @@ describe('descriptor-driven affordances', () => {
   it.each(videoModelIds)('%s: descriptor and fallback draw the same inputs card in every mode', (modelId) => {
     // The creator draws the card from the fallback before the catalog arrives and from the
     // descriptor after, so the two must draw the same sides, or the card changes shape as the
-    // catalog lands. Every mode is asked: Veo 3.1 takes reference pictures in Lite and Fast only,
-    // and its descriptor opens its references on those two alone (it offered them in Quality
-    // too, where the quote refuses them, until release veo-quality-references-20261030). The page
+    // catalog lands. Every mode is asked: Veo 3.1's references are gated on its variant (Lite,
+    // the one left since release veo-lite-only-20261214; before veo-quality-references-20261030
+    // its descriptor opened them on Quality too, where the quote refused them). The page
     // always asks with the mode chosen, so a model with modes is asked in each of them.
     const options = VIDEO_MODELS[modelId].modeOptions.map((option) => option.value);
     const modes = options.length > 0 ? options : [undefined];
@@ -383,7 +383,7 @@ describe('descriptor-driven affordances', () => {
   it.each(videoModelIds)('%s: the switch is offered exactly where the catalog publishes its referenceMode control', (modelId) => {
     const descriptor = descriptorFor(modelId);
     const published = Boolean(descriptor?.controls.some((control) => control.key === 'referenceMode'));
-    const affordances = getVideoInputAffordances(descriptor, modelId, { mode: modelId === 'veo-3.1' ? 'veo3_fast' : undefined });
+    const affordances = getVideoInputAffordances(descriptor, modelId, { mode: modelId === 'veo-3.1' ? 'veo3_lite' : undefined });
     const bothSides = (affordances.frames.start || affordances.frames.end) && affordances.elements.enabled;
     expect(affordances.inputChoice.labels !== null, `${modelId} labels`).toBe(published);
     expect(bothSides, `${modelId} has both sides`).toBe(published);

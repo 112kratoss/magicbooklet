@@ -698,3 +698,33 @@ in `src/lib/veo-provider-api.ts`; its tests pin every shape below.
   callback shape, and the market shape carries `data.state` and `data.resultJson`. The edge function
   and the webhook route key on `data.taskId`, which both carry; a Veo-shaped success callback is
   answered by polling `jobs/recordInfo`, so a 1080p/4k run is never imported from a callback's 720p list.
+
+## Fast and Quality retired (read 2026-12-14)
+
+Sources, both read on 2026-12-14: `https://docs.kie.ai/veo3-api/generate-veo-3-video.md` (the spec) and
+`https://kie.ai/veo-3-1` (the market page's `pricingDesc`). No run was made for this re-read.
+
+- **The tiers.** The spec's `input.model` keeps its three-value enum but defaults to `veo3_lite` and says:
+  "veo3_fast and veo3 are no longer available as of 2026-12-09; please use veo3_lite. The top-level
+  model stays "veo-3-1". REFERENCE_2_VIDEO supports veo3_lite." Everything above that names
+  `veo3_fast` as Kie's default, or Fast and Quality as tiers that run, describes the provider before
+  that date.
+- **The price.** `pricingDesc` prices one tier: "Lite mode (text-to-video / image-to-video/
+  reference-to-video): 720P — 30 credits (≈ $0.15) per video; 1080P — 35 credits (≈ $0.175) per
+  video; 4K — 150 credits (≈ $0.75) per video." Those are the credits the catalog already charges for
+  Lite. It lists no Fast and no Quality price, and by the onboarding rule an option with no price does
+  not ship. (`pricingDescCn` shows 15 / 22.5 / 75; the runbook says never to read it.)
+- **What the app does.** Since release `veo-lite-only-20261214` Veo 3.1 offers Lite alone: `modeOptions`,
+  the pricing table, the provider model map and `VEO_REFERENCE_MODES` in `src/lib/models.ts` and
+  `src/lib/generation-model-runtime.ts` name `veo3_lite` only. A start that names `veo3_fast` or `veo3`
+  (an installed app, an agent, or a client on a catalog release from before the retirement) is refused
+  before any hold with "Veo 3.1 Fast and Quality are no longer available. Choose Lite."
+  (`VEO_RETIRED_MODES`, `isRetiredVeoMode`). A workflow's or a template's step is not refused: its node
+  is read through `normalizeNodeData`, which moves a stored tier the model no longer offers to Lite
+  before the step is quoted, so it shows, is priced and runs as Lite. A creator's saved draft and a
+  remix of a Fast or Quality original open on Lite too, with the "Model settings changed" notice. A
+  post made on Fast or Quality no longer names its tier under Made with, which lists a setting only
+  while its control has two options or more. Rows from the old tiers are still read by the status
+  checks, which key on the stored model.
+- **Not checked.** Whether Kie now refuses a Fast or Quality request, or what it answers: asking would
+  start a paid task if Kie still accepted one.

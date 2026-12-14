@@ -301,7 +301,7 @@ describe('generation model quotes', () => {
     }));
   });
 
-  it('rejects reusable references when the selected Veo mode cannot use them', () => {
+  it('rejects reusable references on a Veo mode that cannot use them, a retired tier included', () => {
     expect(() => quoteGenerationModel({
       kind: 'video',
       modelId: 'veo-3.1',
@@ -316,7 +316,7 @@ describe('generation model quotes', () => {
     })).toThrowError(expect.objectContaining({
       code: 'INVALID_MODEL_SETTINGS',
       fieldErrors: expect.objectContaining({
-        images: 'Reusable references require Veo Lite or Fast.',
+        images: 'Reusable references require Veo Lite.',
       }),
     }));
   });

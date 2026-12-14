@@ -475,7 +475,7 @@ function formatMotionPrompt(shot: WorkflowShot, index: number): string {
 
 function getBlueprintVideoMode(model: WorkflowBlueprint['deliveryPlan']['primaryModel']): string {
   if (model === 'veo-3.1') {
-    return 'veo3_fast';
+    return 'veo3_lite';
   }
 
   if (model === 'grok-imagine-video') {

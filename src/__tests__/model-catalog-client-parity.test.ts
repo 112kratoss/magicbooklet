@@ -120,8 +120,8 @@ describe('the catalog publishes only what both creators render', () => {
 
   it('opens no input shape whose run its quote refuses, on any option of the tier control', () => {
     // Both creators draw the slots a descriptor opens, so a slot its own quote refuses is a run
-    // that cannot start: Veo 3.1 opened its reference pictures on every variant while the quote
-    // took them on Lite and Fast only ("Reusable references require Veo Lite or Fast."). Each
+    // that cannot start: Veo 3.1 once opened its reference pictures on every variant while the
+    // quote took them on Lite and Fast only (it has offered Lite alone since 2026-12-14). Each
     // shape is quoted on each option of the model's `mode` control, the one setting besides the
     // shape that the web creator reads a descriptor's input modes with, the others at their
     // defaults, with an input in every slot it opens. They go together, as an end frame needs a
@@ -175,12 +175,13 @@ describe('the catalog publishes only what both creators render', () => {
     }
     expect(refusals).toEqual([]);
     // A sweep that opened nothing would pass: it quoted a run on every offered video model, and
-    // Veo's pictures on the two variants that take them.
+    // Veo's frames and pictures on its one variant.
     expect([...quotedModels].sort()).toEqual(offered.map((model) => model.id).sort());
     expect(quoted).toEqual(expect.arrayContaining([
+      'veo-3.1, veo3_lite, frames, startFrame + endFrame',
       'veo-3.1, veo3_lite, elements, imageReferences',
-      'veo-3.1, veo3_fast, elements, imageReferences',
     ]));
+    expect(quoted.filter((run) => run.startsWith('veo-3.1, ')).every((run) => run.startsWith('veo-3.1, veo3_lite, '))).toBe(true);
   });
 
   it('uses only the shared constraint types', () => {

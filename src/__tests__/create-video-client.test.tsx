@@ -2748,8 +2748,10 @@ describe('CreateVideoClient Kling video elements', () => {
         ['MiniMax H3', 'minimax-h3', {}],
         ['HappyHorse 1.1', 'happyhorse-1.1', {}],
         ['Gemini Omni', 'gemini-omni-video', {}],
-        ['Veo 3.1 Fast', 'veo-3.1', { mode: 'veo3_fast' }],
         ['Veo 3.1 Lite', 'veo-3.1', { mode: 'veo3_lite' }],
+        // Tiers Kie retired on 2026-12-09: the remix opens on Lite, which takes the pictures.
+        ['Veo 3.1 Fast', 'veo-3.1', { mode: 'veo3_fast' }],
+        ['Veo 3.1 Quality', 'veo-3.1', { mode: 'veo3' }],
         ['Grok Imagine Video', 'grok-imagine-video', { mode: 'normal' }],
         ['Grok Imagine Video 1.5', 'grok-imagine-video-1.5', {}],
       ])('brings the image references of a %s run back under the handles its prompt mentions', async (_name, model, settings) => {
@@ -2761,6 +2763,17 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(screen.getByAltText('Umbrella')).toHaveAttribute('src', PROP.url);
         expect(promptBox()).toHaveValue(PROMPT);
         expect(screen.queryByText(/Unknown element mention/)).not.toBeInTheDocument();
+      });
+
+      it('says so when the remix opens on another tier than the original\'s, and only then', async () => {
+        const retired = renderRemix(referenceRun('veo-3.1', { settings: { mode: 'veo3_fast' } }));
+        await waitFor(() => expect(cardHandles(retired.container, IMAGE_RENAME)).toEqual(['@lead', '@prop']));
+        expect(screen.getByText(/Model settings changed\. Unsupported choices were reset/)).toBeInTheDocument();
+        retired.unmount();
+
+        const offered = renderRemix(referenceRun('veo-3.1', { settings: { mode: 'veo3_lite' } }));
+        await waitFor(() => expect(cardHandles(offered.container, IMAGE_RENAME)).toEqual(['@lead', '@prop']));
+        expect(screen.queryByText(/Model settings changed/)).not.toBeInTheDocument();
       });
 
       it('brings the one image reference of a Grok Imagine run back', async () => {
@@ -2891,9 +2904,9 @@ describe('CreateVideoClient Kling video elements', () => {
 
       it('brings back no more image references than the model takes, and says which mention is left without one', async () => {
         // A run holds no more than its model took, so this is a run whose model takes fewer
-        // since, as a release can lower a cap: Veo 3.1 Fast takes three image references.
+        // since, as a release can lower a cap: Veo 3.1 takes three image references.
         const view = renderRemix(referenceRun('veo-3.1', {
-          settings: { mode: 'veo3_fast' },
+          settings: { mode: 'veo3_lite' },
           video: { elements: [LEAD, keptImage('02', 'Quay', '@quay'), keptImage('03', 'Lamp', '@lamp'), PROP] },
         }));
 
@@ -5129,96 +5142,38 @@ describe('CreateVideoClient Kling video elements', () => {
     });
 
     /**
-     * Veo 3.1 takes reference pictures on Lite and Fast only (Kie's REFERENCE_2_VIDEO), and its
-     * quote refuses them on Quality. Its descriptor opened them on every variant until release
-     * veo-quality-references-20261030, so a saved picture made a Quality run a references run that
-     * the quote refused. Now the picture waits on Quality and comes back on the other two.
+     * Veo 3.1 has one variant, Lite: Kie retired Fast and Quality on 2026-12-09 (release
+     * veo-lite-only-20261214). Lite takes reference pictures (Kie's REFERENCE_2_VIDEO), so a saved
+     * picture no longer waits on a variant that takes none, as it did on Quality.
      */
-    describe('a saved picture on Veo 3.1, by variant', () => {
-      /** Picks a variant in the settings, opened if they are shut. */
-      function chooseVariant(name: 'Lite' | 'Fast' | 'Quality') {
-        openSettings();
-        const variants = screen.getByRole('radiogroup', { name: /^Model variant/ });
-        fireEvent.click(within(variants).getByRole('radio', { name: new RegExp(`^${name}`) }));
-      }
-
-      it('waits on Quality, says why, and the run is priced without it', async () => {
+    describe('a saved picture on Veo 3.1, which has one variant', () => {
+      it('goes with the run on Lite, and no other variant is offered', async () => {
         saveInTheBrowser({ images: 1 });
         render(<CreateVideoClient prefill={{ model: 'veo-3.1' }} />);
         await restored();
-        chooseVariant('Quality');
-
-        await waitFor(() => expect(lastQuoteRequest().settings.mode).toBe('veo3'));
-        const request = lastQuoteRequest();
-        expect(request.settings.referenceMode).toBe('frames');
-        expect(slotCount(request, 'imageReferences')).toBe(0);
-        expect(refusedByTheServer(request)).toBeNull();
-        expect(standbyCard()).toEqual([
-          'Your 1 saved image reference remains available. Reusable references require Veo Lite or Fast. Use start / end frames for this run, or choose a supported single-shot mode to use reusable references.',
-        ]);
-        // Frames are the one side Quality takes: no switch to references.
-        expect(screen.queryByRole('radio', { name: 'References' })).not.toBeInTheDocument();
-      });
-
-      it('comes back when the creator moves from Quality to Fast', async () => {
-        saveInTheBrowser({ images: 1 });
-        render(<CreateVideoClient prefill={{ model: 'veo-3.1' }} />);
-        await restored();
-        chooseVariant('Quality');
-        await waitFor(() => expect(lastQuoteRequest().settings.mode).toBe('veo3'));
-        expect(slotCount(lastQuoteRequest(), 'imageReferences')).toBe(0);
-        chooseVariant('Fast');
 
         await waitFor(() => expect(slotCount(lastQuoteRequest(), 'imageReferences')).toBe(1));
-        expect(lastQuoteRequest().settings).toMatchObject({ mode: 'veo3_fast', referenceMode: 'elements' });
+        expect(lastQuoteRequest().settings).toMatchObject({ mode: 'veo3_lite', referenceMode: 'elements' });
         expect(refusedByTheServer(lastQuoteRequest())).toBeNull();
         expect(standbyCard()).toBeNull();
-      });
-
-      it('prices the Quality option as the run it makes, without the picture', async () => {
-        // Each listed run at the server's own price, or refused where the server refuses it.
-        priceListStandIn.price = pricedBy((request) => {
-          try {
-            return serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits;
-          } catch {
-            return null;
-          }
-        });
-        saveInTheBrowser({ images: 1 });
-        render(<CreateVideoClient prefill={{ model: 'veo-3.1' }} />);
-        await restored();
-        chooseVariant('Fast');
-        await waitFor(() => expect(slotCount(lastQuoteRequest(), 'imageReferences')).toBe(1));
 
         openSettings();
-        const variants = screen.getByRole('radiogroup', { name: /^Model variant/ });
-        // Lite and Fast take the picture; Quality leaves it waiting and makes the frames run.
-        expect(await within(variants).findByRole('radio', { name: /^Quality, 250 credits/ })).toBeInTheDocument();
-        expect(within(variants).getByRole('radio', { name: /^Lite, 30 credits/ })).toBeInTheDocument();
-        expect(within(variants).getByRole('radio', { name: /^Fast, 60 credits/ })).toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name: /^Fast/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name: /^Quality/ })).not.toBeInTheDocument();
       });
 
-      it('prices a variant that takes the pictures as the page\'s own run, past the three it takes too', async () => {
-        // Four pictures are one more than Lite and Fast take: the run is refused on both until one
-        // goes, and Fast is not priced as a run of three the page would not send. Quality, which
-        // leaves them all waiting, makes its frames run.
-        priceListStandIn.price = pricedBy((request) => {
-          try {
-            return serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits;
-          } catch {
-            return null;
-          }
-        });
+      it('is priced as the page\'s own run, past the three pictures Lite takes too', async () => {
+        // Four pictures are one more than Lite takes: the page sends the run it holds, and the
+        // server refuses it until one goes, rather than pricing a run of three nobody sent.
         saveInTheBrowser({ images: 4 });
         render(<CreateVideoClient prefill={{ model: 'veo-3.1' }} />);
         await restored();
-        chooseVariant('Lite');
-        await waitFor(() => expect(slotCount(lastQuoteRequest(), 'imageReferences')).toBe(4));
 
-        openSettings();
-        const variants = screen.getByRole('radiogroup', { name: /^Model variant/ });
-        expect(await within(variants).findByRole('radio', { name: /^Quality, 250 credits/ })).toBeInTheDocument();
-        expect(within(variants).getByRole('radio', { name: 'Fast' })).toBeInTheDocument();
+        await waitFor(() => expect(slotCount(lastQuoteRequest(), 'imageReferences')).toBe(4));
+        expect(lastQuoteRequest().settings).toMatchObject({ mode: 'veo3_lite', referenceMode: 'elements' });
+        expect(refusedByTheServer(lastQuoteRequest())).toMatchObject({
+          imageReferences: 'Reference images supports up to 3.',
+        });
       });
     });
 

@@ -4458,7 +4458,7 @@ describe('generation services', () => {
       userId: 'user-1',
       prompt: 'Move smoothly between the supplied frames.',
       model: 'veo-3.1',
-      mode: 'veo3_fast',
+      mode: 'veo3_lite',
       aspectRatio: '16:9',
       startImageUrl: 'https://cdn.example.com/start.jpg',
       endImageUrl: 'https://cdn.example.com/end.jpg',
@@ -4469,7 +4469,7 @@ describe('generation services', () => {
     expect(providerBody).toMatchObject({
       model: 'veo-3-1',
       input: {
-        model: 'veo3_fast',
+        model: 'veo3_lite',
         generation_type: 'FIRST_AND_LAST_FRAMES_2_VIDEO',
         image_urls: [
           'https://cdn.example.com/start.jpg',
@@ -5997,37 +5997,51 @@ describe('generation services', () => {
     expect(generations[0].cost).toBe(35);
   });
 
-  it('refuses reference images on Veo Quality, which cannot do REFERENCE_2_VIDEO', async () => {
+  const RETIRED_VEO_RUNS: Array<[
+    mode: string,
+    what: string,
+    extra: Partial<Parameters<typeof import('@/lib/generation-services')['startVideoGeneration']>[0]>,
+  ]> = [
+    ['veo3_fast', 'with no picture', {}],
+    ['veo3', 'with no picture', {}],
+    ['veo3', 'with a reference picture', {
+      references: [{
+        url: 'asset-image-1',
+        handle: '@hero',
+        displayName: 'Hero',
+        storagePath: 'uploads/user-1/hero.png',
+        sourceGenerationId: null,
+      }],
+    }],
+  ];
+
+  it.each(RETIRED_VEO_RUNS)('refuses a Veo 3.1 run on %s, a tier Kie retired, %s, before any hold', async (mode, _what, extra) => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     vi.mocked(fetch).mockClear();
 
-    const { supabase } = createSupabaseMock();
-    // Only veo3_fast and veo3_lite accept REFERENCE_2_VIDEO; the flagship veo3
-    // does not. The catalog declares this rule, but nothing pinned it on the
-    // start path, so this asserts the request is actually refused end to end
-    // rather than reaching the provider as a paid-for request.
+    const { supabase, generations, rpcCalls } = createSupabaseMock();
+    // Kie ended Fast and Quality on 2026-12-09 (docs/model-api-references/veo-3-1.md). A catalog
+    // release published before then still quotes them, and a saved draft or workflow can still
+    // name one, so the start says which tier is left instead of sending a run Kie will not make
+    // or rendering Lite at another tier's price.
     await expect(startVideoGeneration({
       supabase,
       creditSupabase: supabase,
       userId: 'user-1',
       prompt: 'Use the supplied character reference.',
       model: 'veo-3.1',
-      mode: 'veo3',
+      mode,
       aspectRatio: '16:9',
       resolution: '720p',
-      references: [
-        {
-          url: 'asset-image-1',
-          handle: '@hero',
-          displayName: 'Hero',
-          storagePath: 'uploads/user-1/hero.png',
-          sourceGenerationId: null,
-        },
-      ],
-    })).rejects.toThrow('Reusable references require Veo Lite or Fast.');
+      ...extra,
+    })).rejects.toMatchObject({
+      message: 'Veo 3.1 Fast and Quality are no longer available. Choose Lite.',
+      status: 400,
+    });
 
-    // Rejected before any provider call, so no hold is placed for a request the
-    // provider would refuse.
+    // Refused before the reservation and before any provider call.
+    expect(rpcCalls).toEqual([]);
+    expect(generations).toHaveLength(0);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 
@@ -6089,7 +6103,7 @@ describe('generation services', () => {
         userId: 'user-1',
         prompt: '@lead walks along the harbour at dusk.',
         model: 'veo-3.1',
-        mode: 'veo3_fast',
+        mode: 'veo3_lite',
         aspectRatio: 'Auto',
         resolution: '720p',
         referenceMode: 'elements',
@@ -6139,11 +6153,11 @@ describe('generation services', () => {
     });
 
     it('sends a start frame alone as a one-image frames run', async () => {
-      const { calls, generations } = await startVeo({ mode: 'veo3_fast', aspectRatio: 'Auto', startImageUrl: START });
+      const { calls, generations } = await startVeo({ aspectRatio: 'Auto', startImageUrl: START });
 
       expect(calls[0].body.input).toEqual({
         prompt: 'A calm ocean at sunrise.',
-        model: 'veo3_fast',
+        model: 'veo3_lite',
         generation_type: 'FIRST_AND_LAST_FRAMES_2_VIDEO',
         image_urls: [START],
         aspect_ratio: 'Auto',
@@ -6154,9 +6168,8 @@ describe('generation services', () => {
       expect(generations[0].workflow_settings).toMatchObject({ referenceMode: 'frames', providerApi: 'jobs' });
     });
 
-    it('sends a start and an end frame in that order on Quality', async () => {
+    it('sends a start and an end frame in that order, at 4K', async () => {
       const { calls, generations } = await startVeo({
-        mode: 'veo3',
         resolution: '4k',
         aspectRatio: '9:16',
         startImageUrl: START,
@@ -6165,7 +6178,7 @@ describe('generation services', () => {
 
       expect(calls[0].body.input).toEqual({
         prompt: 'A calm ocean at sunrise.',
-        model: 'veo3',
+        model: 'veo3_lite',
         generation_type: 'FIRST_AND_LAST_FRAMES_2_VIDEO',
         image_urls: [START, END],
         aspect_ratio: '9:16',
@@ -6173,12 +6186,11 @@ describe('generation services', () => {
         duration: 8,
         enable_translation: true,
       });
-      expect(generations[0].cost).toBe(370);
+      expect(generations[0].cost).toBe(150);
     });
 
     it('sends named reference pictures as a REFERENCE_2_VIDEO run', async () => {
       const { calls, generations } = await startVeo({
-        mode: 'veo3_fast',
         resolution: '1080p',
         prompt: '@lead walks along the harbour at dusk.',
         referenceMode: 'elements',
@@ -6196,7 +6208,7 @@ describe('generation services', () => {
       expect(calls[0].body).toMatchObject({
         model: 'veo-3-1',
         input: {
-          model: 'veo3_fast',
+          model: 'veo3_lite',
           generation_type: 'REFERENCE_2_VIDEO',
           image_urls: [REFERENCE],
           aspect_ratio: '16:9',
@@ -6205,7 +6217,7 @@ describe('generation services', () => {
         },
       });
       expect(String(calls[0].body.input.prompt)).toContain('@lead = attached reference image 1');
-      expect(generations[0].cost).toBe(65);
+      expect(generations[0].cost).toBe(35);
     });
 
     it.each([
@@ -6251,24 +6263,24 @@ describe('generation services', () => {
 
     it.each([
       ['veo3_lite', '720p', 30], ['veo3_lite', '1080p', 35], ['veo3_lite', '4k', 150],
-      ['veo3_fast', '720p', 60], ['veo3_fast', '1080p', 65], ['veo3_fast', '4k', 180],
-      ['veo3', '720p', 250], ['veo3', '1080p', 255], ['veo3', '4k', 370],
     ] as const)('holds %s at %s at %i credits, Kie\'s price for the tier it is sent', async (mode, resolution, credits) => {
-      // kie.ai/veo-3-1 pricingDesc for model veo-3-1, read 2026-10-20.
+      // kie.ai/veo-3-1 pricingDesc for model veo-3-1, read 2026-12-14: Lite, the one tier listed.
       const { calls, generations } = await startVeo({ mode, resolution });
 
       expect(calls[0].body.input).toMatchObject({ model: mode, resolution, duration: 8 });
       expect(generations[0].cost).toBe(credits);
     });
 
-    it('sends the tier the published provider map names for the mode', async () => {
+    it('sends the tier the published provider map names for Lite', async () => {
       const { buildCodeGenerationModelOperations } = await import('@/lib/generation-model-runtime');
       const operationalConfig = buildCodeGenerationModelOperations().find((entry) => entry.modelId === 'veo-3.1')!;
+      expect(operationalConfig.providerModelMap).toEqual({ default: 'veo3_lite', veo3_lite: 'veo3_lite' });
+      // The map production published before 2026-12-14 names all three tiers, with Fast as its
+      // default: a Lite run reads its own key, never the default.
       const { calls } = await startVeo({
-        mode: 'veo3_fast',
         operationalConfig: {
           ...operationalConfig,
-          providerModelMap: { ...operationalConfig.providerModelMap, veo3_fast: 'veo3_lite' },
+          providerModelMap: { default: 'veo3_fast', veo3_lite: 'veo3_lite', veo3_fast: 'veo3_fast', veo3: 'veo3' },
         },
       });
 
@@ -6287,12 +6299,12 @@ describe('generation services', () => {
         userId: 'user-1',
         prompt: 'A calm ocean at sunrise.',
         model: 'veo-3.1',
-        mode: 'veo3_fast',
+        mode: 'veo3_lite',
         aspectRatio: '16:9',
         resolution: '720p',
         operationalConfig: {
           ...operationalConfig,
-          providerModelMap: { ...operationalConfig.providerModelMap, veo3_fast: 'veo-3-1' },
+          providerModelMap: { ...operationalConfig.providerModelMap, veo3_lite: 'veo-3-1' },
         },
       })).rejects.toThrow(/Veo 3\.1/);
       expect(client.rpcCalls).toEqual([]);
@@ -6393,12 +6405,6 @@ describe('generation services', () => {
         model: 'gemini-omni-video',
         settings: { duration: 6, resolution: '720p' },
         request: { model: 'gemini-omni-video', input: { image_urls: [REFERENCE] } },
-      },
-      {
-        label: 'Veo 3.1 Fast',
-        model: 'veo-3.1',
-        settings: { mode: 'veo3_fast', resolution: '720p' },
-        request: { model: 'veo-3-1', input: { model: 'veo3_fast', generation_type: 'REFERENCE_2_VIDEO', image_urls: [REFERENCE] } },
       },
       {
         label: 'Veo 3.1 Lite',
@@ -6637,10 +6643,10 @@ describe('generation services', () => {
         message: 'This video mode supports up to 2 image references.',
       },
       {
-        label: 'a picture on Veo 3.1 Quality, which takes none',
+        label: 'a picture on Veo 3.1 Quality, a tier Kie retired',
         model: 'veo-3.1',
         settings: { mode: 'veo3', resolution: '720p' },
-        message: 'Reusable references require Veo Lite or Fast.',
+        message: 'Veo 3.1 Fast and Quality are no longer available. Choose Lite.',
       },
       {
         label: 'a picture beside a start frame on HappyHorse 1.1, which takes one or the other',
