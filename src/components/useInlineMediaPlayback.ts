@@ -20,6 +20,12 @@ const waiting: HTMLMediaElement[] = [];
  */
 export const INLINE_MEDIA_HAND_BACK_DELAY_MS = 300;
 let handBackTimer: ReturnType<typeof setTimeout> | null = null;
+let watchingFullscreen = false;
+
+/** Once full screen ends, a clip that waited behind it may play again. */
+function handBackAfterFullscreen() {
+  if (!document.fullscreenElement && waiting.length) handBackSoon();
+}
 
 function forget(media: HTMLMediaElement) {
   const index = waiting.indexOf(media);
@@ -35,6 +41,9 @@ function handBackSoon() {
       waiting.length = 0;
       return;
     }
+    // Full screen hides the page: the clip waiting there keeps its place until
+    // it ends (`fullscreenchange` hands back again).
+    if (document.fullscreenElement) return;
     for (let media = waiting.pop(); media; media = waiting.pop()) {
       if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
       try {
@@ -57,10 +66,19 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(elementRef?: 
   const attach = useCallback((media: T | null) => {
     if (elementRef) elementRef.current = media;
     if (!media) return;
+    if (!watchingFullscreen) {
+      watchingFullscreen = true;
+      document.addEventListener('fullscreenchange', handBackAfterFullscreen);
+    }
     let isIntersecting: boolean | null = null;
     const pause = () => { if (!media.paused) media.pause(); };
     const inPictureInPicture = () => document.pictureInPictureElement === media;
     const visible = () => {
+      // Behind an element shown full screen nothing else on the page can be
+      // seen, though it keeps its place there: a clip the viewer pauses full
+      // screen hands nothing back to the feed's clip under it.
+      const fullscreen = document.fullscreenElement;
+      if (fullscreen && !fullscreen.contains(media)) return false;
       const rect = media.getBoundingClientRect();
       return isIntersecting !== false && rect.width > 0 && rect.height > 0
         && rect.bottom > 0 && rect.right > 0
