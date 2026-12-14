@@ -12,7 +12,8 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * one stops, and the feed's clip a shelf clip took over hands the page back to
  * it once the shelf has scrolled away. One that has left the view meanwhile is
  * dropped (returning never resumes), and so is one its owner no longer
- * autoplays, or one the viewer started by hand.
+ * autoplays, or one the viewer started by hand. One the browser refuses to
+ * start passes the turn to the next.
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -84,9 +85,14 @@ function handBackSoon() {
     for (let media = waiting.pop(); media; media = waiting.pop()) {
       if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
       try {
-        void media.play()?.catch(() => {});
+        // A preview the browser will not start stays paused, and the next one
+        // waiting gets its turn: a shelf clip waiting behind it would otherwise
+        // wait with nothing playing (review of #1088, 2026-12-15).
+        void media.play()?.catch(() => {
+          if (waiting.length) handBackSoon();
+        });
       } catch {
-        // A preview the browser will not start again simply stays paused.
+        continue;
       }
       return;
     }
@@ -95,9 +101,12 @@ function handBackSoon() {
 
 /**
  * User-controlled inline playback: leaving the view pauses, returning never
- * resumes. One preview plays at a time: the one that starts pauses the
- * others, and once it stops the last autoplaying one it paused in view plays
- * again (`waiting`).
+ * resumes. Leaving the tab pauses too, and the hook gives nothing back as the
+ * viewer returns: an owner that wants its clip playing again then plays it
+ * itself, as Home's shelf (`HoverVideo`) and feed player
+ * (`ShowcaseMediaCarousel`) do. One preview plays at a time: the one that
+ * starts pauses the others, and once it stops the last autoplaying one it
+ * paused in view plays again (`waiting`).
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
  * every step of the row) gives way instead to a preview that is not ambient

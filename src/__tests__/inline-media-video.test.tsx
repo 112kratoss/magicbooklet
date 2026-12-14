@@ -202,6 +202,33 @@ it('lets a shelf step inside the hand-back delay wait behind the feed clip the h
   expect(feed.paused).toBe(false);
   expect(shelf().paused).toBe(true);
 });
+// Review of #1088: the hand-back stopped at the clip it picked, so one the browser refused to start
+// left the shelf's clip waiting behind it, with nothing playing.
+it('passes the hand-back on to the next clip waiting when the browser refuses the one it picked', async () => {
+  vi.useFakeTimers();
+  answerPlay();
+  const page = (shelfSrc: string) => (
+    <><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /><AmbientPreview key={shelfSrc} src={shelfSrc} /></>
+  );
+  const { container, rerender } = render(page('/a.mp4'));
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  const shelf = () => container.querySelectorAll('video')[2];
+  start(feed);
+  start(viewer); start(shelf());
+  stop(viewer);
+  act(() => { vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS / 2); });
+  rerender(page('/b.mp4'));
+  start(shelf());
+  expect(shelf().paused).toBe(true);
+  // This time the browser will not start the feed's clip.
+  const refused = vi.fn(() => Promise.reject(new DOMException('Refused', 'NotAllowedError')));
+  feed.play = refused;
+  waitOutHandBack();
+  expect(refused).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(INLINE_MEDIA_HAND_BACK_DELAY_MS); });
+  expect(feed.paused).toBe(true);
+  expect(shelf().paused).toBe(false);
+});
 // Re-check of #1084: a shelf clip that started paused a clip the viewer had sent to picture-in-picture.
 it('leaves a clip playing in picture-in-picture alone: a shelf clip that starts waits behind it', () => {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
