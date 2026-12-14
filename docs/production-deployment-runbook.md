@@ -95,6 +95,15 @@ Optional alert delivery can be enabled with `BACKEND_ALERT_DELIVERY_URL`, plus o
 (`/api/mcp` and its posting-only form, `/api/mcp/posts`): `1` answers every call 503 with `Retry-After` before any token is
 read. Leave it unset; see `docs/mcp-server-operations.md`.
 
+`PROMPT_ENHANCER_FALLBACK_DISABLED` is the optional kill switch for the prompt enhancer's second
+writer. Enhance asks Gemini 3.6 Flash at Kie; when an ask fails on Kie's side (a server error, a
+dropped connection, an unreadable answer) it asks GPT 6.1 Terra, on Kie's Responses endpoint, with
+the same prompts, pictures and plan schema, and logs `promptenhancer_answered_by_fallback` when
+that answer is the one kept. `1` takes the second writer out, and a failed ask is asked of Gemini
+again, once, as before 2026-12-14. Leave it unset. Both writers bill the same Kie account and are
+recorded under the one provider service name, `KIE prompt enhancer`, so backend health reads them
+together.
+
 Vercel environment values are captured when a deployment is built. Adding,
 changing, or removing a Production environment value does not alter the running
 deployment: complete a verified configuration-only redeployment after every
