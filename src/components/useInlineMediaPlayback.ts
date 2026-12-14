@@ -30,18 +30,24 @@ function handBackAfterFullscreen() {
 }
 
 /**
- * Whether an ambient preview starting now gives way: to a preview that is not
+ * What an ambient preview starting now gives way to: a preview that is not
  * ambient and plays on screen, or in picture-in-picture, where the viewer sent
- * it. How much of it must be in view is that preview's own rule (the feed's
- * carousel plays its clip from 45 %, and a clip the viewer started plays
- * wherever it is), so the two never disagree.
+ * it (`playing`); or one that waits for the hand-back now due to it, paused,
+ * set to autoplay and on screen (`due`), as when the shelf steps on inside the
+ * hand-back's delay. How much of a clip must be in view is that clip's own
+ * rule (the feed's carousel plays its clip from 45 %, and a clip the viewer
+ * started plays wherever it is), so the two never disagree.
  */
-function givesWay(media: HTMLMediaElement) {
+function givesWayTo(media: HTMLMediaElement): 'playing' | 'due' | null {
   for (const [other, preview] of mountedPreviews) {
     if (other === media || other.paused || preview.ambient) continue;
-    if (preview.onScreen() || document.pictureInPictureElement === other) return true;
+    if (preview.onScreen() || document.pictureInPictureElement === other) return 'playing';
   }
-  return false;
+  const due = waiting.some((other) => {
+    const preview = mountedPreviews.get(other);
+    return other !== media && !!preview && !preview.ambient && other.paused && other.autoplay && preview.onScreen();
+  });
+  return due ? 'due' : null;
 }
 
 function forget(media: HTMLMediaElement) {
@@ -139,10 +145,13 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         return;
       }
       forget(media);
-      if (ambient && givesWay(media)) {
+      const behind = ambient ? givesWayTo(media) : null;
+      if (behind) {
         // In the queue before its pause is heard, so that pause hands nothing back.
         waiting.push(media);
         media.pause();
+        // Behind a clip waiting for its hand-back, that hand-back must come.
+        if (behind === 'due') handBackSoon();
         return;
       }
       for (const other of mountedPreviews.keys()) {

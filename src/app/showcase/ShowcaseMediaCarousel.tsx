@@ -253,6 +253,10 @@ export default function ShowcaseMediaCarousel({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
   const attachVideo = useInlineMediaPlayback(activeVideoRef);
+  // Whether the clip's last pause came as the page went to the background,
+  // where `useInlineMediaPlayback` pauses the clip that plays (one in
+  // picture-in-picture aside): that clip plays again as the viewer comes back.
+  const pausedWithPageRef = useRef(false);
   // The feed player draws from the element itself, so it is kept as state, and
   // only where there is a player: no other frame re-renders for its element.
   const [activeVideoElement, setActiveVideoElement] = useState<HTMLVideoElement | null>(null);
@@ -530,6 +534,27 @@ export default function ShowcaseMediaCarousel({
       video.pause();
     };
   }, [activeIndex, activeLoadKey, inlineVideo, shouldActuallyPlayVideo, shouldAttachVideo]);
+
+  // Leaving the tab pauses the clip that plays (`useInlineMediaPlayback`), and
+  // nothing above changes as the viewer comes back: that clip plays again then,
+  // from where it stopped. Only that one: a clip another's start had paused
+  // before keeps the feed's wish to play it, and starting it too would have its
+  // start pause the one that played (review of #1084, 2026-12-15).
+  useEffect(() => {
+    if (!shouldActuallyPlayVideo) return;
+    let standing = true;
+    const playOnReturn = () => {
+      const video = activeVideoRef.current;
+      if (document.hidden || !video?.paused || !pausedWithPageRef.current) return;
+      pausedWithPageRef.current = false;
+      playVideo(video, inlineVideo ? () => standing : null);
+    };
+    document.addEventListener('visibilitychange', playOnReturn);
+    return () => {
+      standing = false;
+      document.removeEventListener('visibilitychange', playOnReturn);
+    };
+  }, [inlineVideo, shouldActuallyPlayVideo]);
 
   useEffect(() => {
     if (!activeItem || activeItem.mediaKind !== 'video' || !shouldAttachVideo) {
@@ -824,6 +849,14 @@ export default function ShowcaseMediaCarousel({
                 onLoadedData={(event) => reportActiveVideoReady(event.currentTarget)}
                 onCanPlay={(event) => reportActiveVideoReady(event.currentTarget)}
                 onPlaying={(event) => reportActiveVideoReady(event.currentTarget)}
+                onPlay={() => {
+                  pausedWithPageRef.current = false;
+                }}
+                onPause={(event) => {
+                  // A pause in picture-in-picture is the viewer's own, made in its window.
+                  pausedWithPageRef.current = document.hidden
+                    && document.pictureInPictureElement !== event.currentTarget;
+                }}
                 onTimeUpdate={(event) => {
                   const media = event.currentTarget;
                   // Only an element with its metadata is somewhere: one whose
