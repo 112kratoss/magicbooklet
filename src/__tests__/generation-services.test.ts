@@ -895,6 +895,41 @@ describe('generation services', () => {
     expect(generations[0].workflow_settings?.model).toBe('text-to-speech-turbo-2-5');
   });
 
+  const VOICE_FIELD_CASES: Array<[
+    string,
+    'text-to-dialogue-v3' | 'text-to-speech-multilingual-v2' | 'text-to-speech-turbo-2-5',
+    { text?: string; dialogueTurns?: Array<{ text: string; voice: string }> },
+    Record<string, unknown>,
+    string[],
+  ]> = [
+    // Kie's pages for the three models (docs/model-api-references/elevenlabs/): a dialogue's
+    // stability is 0, 0.5 or 1, and Multilingual v2 is sent no language code.
+    ['Text-to-Dialogue v3', 'text-to-dialogue-v3', { dialogueTurns: [{ text: 'Hello there.', voice: 'Adam' }] }, { stability: 0.5, language_code: 'en' }, []],
+    ['Multilingual v2', 'text-to-speech-multilingual-v2', { text: 'Narrate this.' }, { stability: 0.4 }, ['language_code']],
+    ['Turbo 2.5', 'text-to-speech-turbo-2-5', { text: 'Narrate this.' }, { stability: 0.4, language_code: 'en' }, []],
+  ];
+
+  it.each(VOICE_FIELD_CASES)('sends %s the stability and language Kie takes for it, on the defaults', async (_label, model, content, sent, absent) => {
+    const { startVoiceoverGeneration } = await import('@/lib/generation-services');
+    let providerBody: { model?: string; input?: Record<string, unknown> } = {};
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      providerBody = JSON.parse(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-voice-fields-1' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+
+    await startVoiceoverGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      model,
+      ...content,
+    });
+
+    expect(providerBody.input).toMatchObject(sent);
+    for (const field of absent) expect(providerBody.input).not.toHaveProperty(field);
+  });
+
   it('reserves voiceover generations before provider submission and attaches the durable callback', async () => {
     const { startVoiceoverGeneration } = await import('@/lib/generation-services');
     let providerBody: Record<string, unknown> | null = null;
