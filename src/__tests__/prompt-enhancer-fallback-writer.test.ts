@@ -419,6 +419,59 @@ describe('the enhancer’s second writer', () => {
       expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
     });
 
+    it.each([
+      [['{"sceneGoal":', '"a red car"}'], '{"sceneGoal":"a red car"}'],
+      [['{"sceneGoal":"a red', ' car"}'], '{"sceneGoal":"a red car"}'],
+      [['in a busy ca', 'fe at dawn.'], 'in a busy cafe at dawn.'],
+    ])('one message whose text arrives in two parts is one text: %j', async (parts, whole) => {
+      stubFetch((_request, index) => (index === 0 ? new Response('first failure', { status: 500 }) : new Response(
+        JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'message', content: parts.map((text) => ({ type: 'output_text', text })) }],
+        }),
+        { status: 200 },
+      )));
+
+      await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
+        .resolves.toEqual({ enhancedPrompt: whole });
+    });
+
+    it('the wait on a silent second writer runs from when it was asked', async () => {
+      const sent = stubFetch((request, index) => {
+        if (index === 0) return after(5_000, () => new Response('first failure', { status: 500 }));
+        return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('Answered by Gemini');
+      });
+
+      const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
+      await vi.advanceTimersByTimeAsync(5_000 + PROMPT_ENHANCER_HEDGE_AFTER_MS - 1);
+      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Gemini' });
+      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+    });
+
+    it.each([
+      // [deadline, Gemini fails at, Gemini's second ask is sent at]
+      [25_000, 1_000, 12_000],
+      [25_000, 11_500, 12_000],
+      [45_000, 1_000, 13_000],
+    ])('near the deadline (%i ms, a failure at %i ms) the wait is cut so the second Gemini ask has room: sent at %i ms', async (deadlineMs, failsAt, sentAt) => {
+      const sentTimes: number[] = [];
+      const started = Date.now();
+      stubFetch((request, index) => {
+        sentTimes.push(Date.now() - started);
+        if (index === 0) return after(failsAt, () => new Response('first failure', { status: 500 }));
+        return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('Answered by Gemini');
+      });
+
+      const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs });
+      await vi.advanceTimersByTimeAsync(sentAt);
+
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Gemini' });
+      expect(sentTimes).toEqual([0, failsAt, sentAt]);
+    });
+
     it('two message items are read as two lines, not run together', async () => {
       stubFetch((_request, index) => (index === 0 ? new Response('first failure', { status: 500 }) : new Response(
         JSON.stringify({

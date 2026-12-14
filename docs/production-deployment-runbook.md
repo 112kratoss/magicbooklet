@@ -100,9 +100,10 @@ writer. Enhance asks Gemini 3.6 Flash at Kie; when an ask fails on Kie's side (a
 dropped connection, an unreadable answer) it asks GPT 6.1 Terra, on Kie's Responses endpoint, with
 the same prompts, pictures and plan schema, and logs `promptenhancer_answered_by_fallback` when
 that answer is the one kept. Gemini still gets its second ask, as before 2026-12-14: when Terra
-fails in its turn, when Terra has not answered in twelve seconds, and when under eight seconds
-of the wait are left, which is too little for Terra to answer in. So an Enhance makes three Kie
-calls at most. `1` or `true` (trimmed, any case) takes the second writer out. Leave it unset.
+fails in its turn, when Terra has not answered in twelve seconds (sooner where the deadline is
+near), and when under eight seconds of the wait are left, which is too little for Terra to
+answer in. So an Enhance makes three asks at most, each sent a second time without its schema
+where Kie refuses the schema, and can leave three provider rows where it left two. `1` or `true` (trimmed, any case) takes the second writer out. Leave it unset.
 Both writers bill the same Kie account and are recorded under the one provider service name,
 `KIE prompt enhancer`, so backend health reads them together. Two things an operator should
 know: a failure Kie answers inside an HTTP 200 leaves no provider row for either writer, so how

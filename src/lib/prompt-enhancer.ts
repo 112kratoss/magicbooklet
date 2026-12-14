@@ -225,6 +225,11 @@ const PROMPT_ENHANCER_MIN_SEND_MS = 2_000;
  * call that backend health counts. With less left the first writer is asked again instead.
  */
 const PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS = 8_000;
+/**
+ * The room the first writer's second ask is left when it follows a silent second writer: what
+ * the hedge leaves a second ask at the default deadline (25 s less the hedge's 12 s).
+ */
+const PROMPT_ENHANCER_SECOND_ASK_ROOM_MS = 13_000;
 
 /**
  * How long Kie may take for one request: what its caller states it waits, less
@@ -3033,7 +3038,11 @@ function buildFallbackRequestBody(
   return JSON.stringify(body);
 }
 
-/** The text of a Responses answer: its message items' `output_text` parts, in order. */
+/**
+ * The text of a Responses answer: its message items' `output_text` parts, in order. A message's
+ * parts are one text and are joined with nothing (a plan may arrive cut inside a string); two
+ * messages are two texts and are joined with a newline.
+ */
 function readFallbackAnswer(data: unknown): string {
   const output = (data as { output?: unknown } | null)?.output;
   if (!Array.isArray(output)) return '';
@@ -3041,9 +3050,10 @@ function readFallbackAnswer(data: unknown): string {
     .filter((item): item is { type: 'message'; content: unknown[] } => (
       isRecord(item) && item.type === 'message' && Array.isArray(item.content)
     ))
-    .flatMap((item) => item.content)
-    .map((part) => (isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' ? part.text : ''))
-    .filter((text) => text.length > 0)
+    .map((item) => item.content
+      .map((part) => (isRecord(part) && part.type === 'output_text' && typeof part.text === 'string' ? part.text : ''))
+      .join(''))
+    .filter((text) => text.trim().length > 0)
     .join('\n')
     .trim();
 }
@@ -3137,9 +3147,12 @@ async function askPromptEnhancer(
  *   met again.
  * - The first writer still gets its second ask, as it did before there was a second writer:
  *   when the second writer fails in its turn (whatever its failure, which says nothing of the
- *   first), when it has not answered in `PROMPT_ENHANCER_HEDGE_AFTER_MS`, and when it could
- *   not be asked (switched off, or too little of the deadline left for it). So no Enhance that
- *   two asks of the first writer answered is lost to the second.
+ *   first), when it has not answered in the hedge's wait, and when it could not be asked
+ *   (switched off, or too little of the deadline left for it). The wait on a silent second
+ *   writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS`, or less where the deadline is near, so that
+ *   the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`. That ask comes later than it did
+ *   when it followed the failure at once, so an Enhance whose second answer would have taken
+ *   most of a short deadline can still be lost to a silent second writer.
  *
  * So there are three asks at most, two of the first writer and one of the second. The first
  * answer is kept and the other asks let go; all end by the one deadline. Asking again is safe:
@@ -3215,13 +3228,13 @@ export async function callPromptEnhancer(
         launch('gemini');
       };
 
-      /** The first writer's second ask, once the newest ask has gone unanswered for the hedge's wait. */
-      const askAgainWhenSlow = () => {
+      /** The first writer's second ask, once the newest ask has gone unanswered for `waitMs`. */
+      const askAgainWhenSlow = (waitMs: number = PROMPT_ENHANCER_HEDGE_AFTER_MS) => {
         clearTimeout(hedge);
         hedge = setTimeout(() => {
           if (settled || askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
           askFirstWriterAgain('slow');
-        }, PROMPT_ENHANCER_HEDGE_AFTER_MS);
+        }, waitMs);
       };
 
       const askAfterFailure = (error: unknown, writer: EnhancerWriter) => {
@@ -3240,8 +3253,14 @@ export async function callPromptEnhancer(
             afterMs: Date.now() - startedAtMs,
           });
           launch('fallback');
-          // A second writer that hangs is not waited on alone.
-          if (!askedSameAgain) askAgainWhenSlow();
+          // A second writer that hangs is not waited on alone, nor for so long that the first
+          // writer's second ask could no longer be answered.
+          if (!askedSameAgain) {
+            askAgainWhenSlow(Math.max(0, Math.min(
+              PROMPT_ENHANCER_HEDGE_AFTER_MS,
+              remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS,
+            )));
+          }
           return;
         }
         if (askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
