@@ -136,8 +136,13 @@ describe('the language code a creator typed', () => {
     ['text-to-dialogue-v3', 'en-US', 'en'],
     ['text-to-dialogue-v3', 'pt_BR', 'pt'],
     ['text-to-dialogue-v3', 'fil', 'fil'],
+    // Another code for a language the page lists: sent as the page lists it.
+    ['text-to-dialogue-v3', 'tl', 'fil'],
+    ['text-to-dialogue-v3', 'nb-NO', 'no'],
+    ['text-to-dialogue-v3', 'iw', 'he'],
+    ['text-to-dialogue-v3', 'cmn', 'zh'],
     // Not on the dialogue page's list: left to Kie's detection.
-    ['text-to-dialogue-v3', 'tl', ''],
+    ['text-to-dialogue-v3', 'xx', ''],
     ['text-to-dialogue-v3', 'english', ''],
     ['text-to-speech-turbo-2-5', 'EN-gb', 'en'],
     ['text-to-speech-turbo-2-5', 'hi', 'hi'],
@@ -149,7 +154,7 @@ describe('the language code a creator typed', () => {
   });
 
   it('a code the model would not take is left out of the request', () => {
-    const input = buildVoiceoverProviderInput('text-to-dialogue-v3', { ...SPEECH, languageCode: 'tl', dialogueTurns: TURNS });
+    const input = buildVoiceoverProviderInput('text-to-dialogue-v3', { ...SPEECH, languageCode: 'xx', dialogueTurns: TURNS });
 
     expect(input).not.toHaveProperty('language_code');
   });

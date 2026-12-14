@@ -44,6 +44,15 @@ const DIALOGUE_LANGUAGE_CODES: ReadonlySet<string> = new Set([
   'vi', 'cy',
 ]);
 
+/** Codes a creator may well type for a language the dialogue page lists under another. */
+const DIALOGUE_CODE_ALIASES: Readonly<Record<string, string>> = {
+  tl: 'fil', // Tagalog
+  nb: 'no', // Norwegian Bokmål
+  nn: 'no', // Norwegian Nynorsk
+  iw: 'he', // Hebrew, its former code
+  cmn: 'zh', // Mandarin
+};
+
 /**
  * The language code a run sends, from what the creator typed in a free-text field: lowercase,
  * the language alone ("en-US" is "en"), and none where the model would not take it. Sent none,
@@ -52,7 +61,10 @@ const DIALOGUE_LANGUAGE_CODES: ReadonlySet<string> = new Set([
 export function voiceoverLanguageCode(model: VoiceoverModelId, typed: string): string {
   if (!voiceoverTakesLanguageCode(model)) return '';
   const code = typed.trim().toLowerCase().split(/[-_]/)[0];
-  if (model === 'text-to-dialogue-v3') return DIALOGUE_LANGUAGE_CODES.has(code) ? code : '';
+  if (model === 'text-to-dialogue-v3') {
+    const listed = DIALOGUE_CODE_ALIASES[code] ?? code;
+    return DIALOGUE_LANGUAGE_CODES.has(listed) ? listed : '';
+  }
   // ISO 639-1 is two letters; a few languages have only a three-letter code.
   return /^[a-z]{2,3}$/.test(code) ? code : '';
 }
