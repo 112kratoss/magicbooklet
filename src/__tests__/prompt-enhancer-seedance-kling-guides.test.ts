@@ -780,3 +780,60 @@ describe('re-check: the word list that clears a talking clip for "No subtitles" 
     expect(closingOf('a barista in a café hands over a coffee and says "Here you go, enjoy."')).toBe('No subtitles, no watermark.');
   });
 });
+
+/**
+ * From the last look at the re-check's fixes (2026-12-15, the same reviewer, at fba723221).
+ */
+describe('last look: what a creator asks for after "and" is not ruled out with what came before it', () => {
+  const silent = { ...SEEDANCE_PLAN, dialogue: '', exclusions: [] };
+  const closing = (userPrompt: string) => compile('seedance-2-mini', silent, { duration: 5, sound: true }, userPrompt);
+
+  it.each([
+    'A barista waves, no music and add subtitles',
+    'A barista waves, no voiceover and add captions',
+    'A barista waves, without makeup and with subtitles',
+    'A barista waves, no sound and subtitles on',
+    'A barista waves, no hat, and subtitles in English at the bottom',
+    'A barista waves, no music, add subtitles',
+    'A barista waves, no music but add subtitles',
+  ])('%s', (userPrompt) => {
+    expect(closing(userPrompt)).not.toMatch(/no (?:subtitles|captions)/i);
+    expect(closing(userPrompt)).toMatch(/No watermark\.$/);
+  });
+
+  it('"no cuts and put my watermark in the corner" bans no watermark', () => {
+    expect(closing('A barista waves, no cuts and put my watermark in the corner')).not.toMatch(/no watermark/i);
+  });
+
+  it.each([
+    ['A barista waves, no subtitles and watermarks', 'No subtitles, no watermark.'],
+    ['A barista waves, no text and logos', 'No on-screen text, no watermark.'],
+    ['A barista waves, no text please', 'No on-screen text, no watermark.'],
+    ['A barista waves, no text at all', 'No on-screen text, no watermark.'],
+    ['A barista waves, no text anywhere', 'No on-screen text, no watermark.'],
+  ])('"and" still carries a ban to a bare name, and plain wordings are read: %s', (userPrompt, expected) => {
+    expect(/[^.]*\.$/.exec(closing(userPrompt))?.[0].trim()).toBe(expected);
+  });
+
+  it('"no English text" is not a ban on every word on the picture', () => {
+    expect(closing('A shop sign in Hindi lettering behind a barista, no English text')).not.toMatch(/no on-screen text/i);
+  });
+
+  it.each([
+    [['no text'], 'A barista waves, no text', 'No text, no watermark.'],
+    [['no subs'], 'A barista waves, no subs', 'No subs, no watermark.'],
+  ] as Array<[string[], string, string]>)('the planner\'s echo %j and the app\'s wording of it are one ban', (exclusions, userPrompt, expected) => {
+    const prompt = compile('seedance-2-mini', { ...silent, exclusions }, { duration: 5, sound: true }, userPrompt);
+
+    expect(/[^.]*\.$/.exec(prompt)?.[0].trim()).toBe(expected);
+  });
+
+  it.each([
+    ['a runner at sunrise, no text, logos, watermarks', ['no text', 'no logos', 'no watermarks'], 'No text, no logos, no watermarks.'],
+    ['a runner at sunrise, no people and bright morning light', ['no people', 'no bright light'], 'No people.'],
+  ] as Array<[string, string[], string]>)('lists on Kling: %s', (userPrompt, exclusions, expected) => {
+    const prompt = compile('kling-3.0-video', { ...KLING_PLAN, dialogue: '', exclusions }, { duration: 5, sound: false }, userPrompt);
+
+    expect(prompt.endsWith(expected)).toBe(true);
+  });
+});
