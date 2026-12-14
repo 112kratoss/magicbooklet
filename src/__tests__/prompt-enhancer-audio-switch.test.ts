@@ -169,6 +169,7 @@ describe('models whose sound stays on at the provider', () => {
     const prompt = compile(model, { duration: 8, sound: false });
 
     expect(getEnhancerPlaybookById(model)?.audioBehavior).toBe('always');
-    expect(prompt).toContain('milk steaming and a soft door chime');
+    // MiniMax H3's soundscape field opens on a capital.
+    expect(prompt.toLowerCase()).toContain('milk steaming and a soft door chime');
   });
 });

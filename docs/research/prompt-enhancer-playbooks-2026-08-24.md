@@ -242,6 +242,65 @@ its `<effect>` and `(music)` marks, "Shot N:" beats for a longer Seedance clip, 
 app's `@handle` legend to "Image 1" at the start. Kling O3's and Kling 4.0's own playbook rules
 are untouched.
 
+### HappyWan, Wan 3.0 and MiniMax H3: their own grammars, the same day
+
+Each of the three publishes a prompt grammar of its own, and all three were written the Wan 2.2
+open-source rewriter's single paragraph (HappyWan, Wan 3.0) or a "0-5s:" timeline with one
+"Audio:" line (MiniMax H3). Read in live output on main: a 20-second HappyWan story as one
+paragraph of 200 words, the creator's "no subtitles" gone, two speakers' lines after the scene
+with no shot to say them in, and H3 told "accurate lip sync", a phrase no MiniMax page has.
+
+Sources, each read 2026-12-14 and given here in our own words:
+
+- Alibaba, "HappyWan: A Practical Guide" (the DingTalk document the owner linked,
+  alidocs.dingtalk.com/i/nodes/R1zknDm0WR6XzZ4LtdwoeGKlWBQEx5rG, last edited 2026-12-08) and its
+  Model Studio mirror. A prompt is an overview sentence, the overall setup, then shots by number
+  or time, each with its subject, action, camera and audio; exclusions are plain phrases in the
+  prompt. Speech goes in corner brackets after the speaker and the delivery, effects in braces,
+  and straight quotes are kept for words on the picture. At most about five English words a
+  second.
+- Alibaba, "wan3.0 Video Generation Prompt Guide" (Model Studio, updated 2026-12-11). An overall
+  description, then shots written `Shot 1 [0-3s]`, two to five seconds each and end to end; a
+  one-take clip says "Generate single shot" on its first line; a line is the speaker, "says",
+  the tone in parentheses and the line in quotes, followed by "Lip sync"; "No dialogue" is
+  written out where nobody is to speak, since the model may add speech; exclusions close the
+  prompt.
+- MiniMax, the H3 prompt-writing guide published with the open weights
+  (huggingface.co/MiniMaxAI/MiniMax-H3, `docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md`) and the
+  model card beside it. Three labelled fields: the shots (`[Shot 1]` with no time, each later one
+  opened by its cut time), the soundscape, and the score. A speaker has an id and the line sits
+  in a dialogue mark with its language. The model card says the form is what the model was built
+  to read. Kie's H3 pages expose no rewrite step and say audio cannot be turned off.
+
+What changed:
+
+- **Two compiler profiles.** `shot-script` (HappyWan, Wan 3.0): what holds for the whole clip,
+  then one numbered shot per beat with its seconds, the sound, and the closing exclusions; a clip
+  of one beat is one paragraph with no label. `h3-fields` (MiniMax H3): the three fields. The
+  planner writes the sentences. The labels, the seconds or cut times, the field names and the
+  marks around a spoken line are written by the compiler, in each model's own dialect.
+- **Each shot has its own `dialogue`** in these plans, and the compiler writes the line after
+  the shot's action: HappyWan's in corner brackets, Wan 3.0's in quotes with "Lip sync." after,
+  H3's in its dialogue mark with the language the planner names. A line the shot's text already
+  speaks, by the proof the other compilers use, is marked there and not written again; a form
+  that proof does not know leaves the line written twice at worst, never lost.
+- **Exclusions**: both Alibaba models keep the creator's own (`inlineExclusions`), close on "No
+  subtitles, no watermark." under the same narrow rule as Seedance, and Wan 3.0 adds "No
+  dialogue" where the run makes sound, nobody speaks and the creator's prompt has nobody talking.
+- **Budgets**: the word target follows the clip's length (`wordsBySeconds`; the figures are
+  ours, the guides give none), and each prompt is held inside Kie's limit (HappyWan and Wan 3.0
+  19,000 of 20,000 characters, H3 6,500 of 7,000).
+- **Gone**, with no source: "at most four aesthetic settings", "one beat per five seconds", "a
+  single unbroken scene", "rewrite legible in-video text and word-accurate lip-sync" (HappyWan,
+  Wan 3.0, from the Wan 2.2 rewriter); "accurate lip sync for [speaker] only" and "this model
+  honors closing exclusion sentences" (H3); "no server-side extender runs" (Wan 3.0, unproven).
+
+Kept as it was, each for want of a paid run: how an attached file is named (`Image1`; HappyWan's
+guide says `@Image1`, which the start would refuse as an unknown mention, and Wan 3.0's says
+`Image 1`); and an H3 run from a frame or from reference files, which has more grammar in
+MiniMax's guide (an alignment line, subject definitions) that nothing has shown Kie's endpoints
+to read. Those H3 runs compile to the timeline they had.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and
