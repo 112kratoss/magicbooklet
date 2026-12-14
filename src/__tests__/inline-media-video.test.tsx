@@ -193,11 +193,14 @@ it('does nothing when a hand-back comes due after its page is gone', () => {
   start(feed); start(shelf);
   stop(shelf);
 
-  const page = globalThis.document;
-  vi.stubGlobal('document', undefined);
+  // Gone as a torn-down page's is: the name itself is removed, so reading it throws a
+  // ReferenceError, where a `document` that is merely undefined would let `document?.hidden` pass.
+  const holder = globalThis as { document?: Document };
+  const page = holder.document;
+  delete holder.document;
   try {
     expect(() => vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS)).not.toThrow();
   } finally {
-    vi.stubGlobal('document', page);
+    holder.document = page;
   }
 });
