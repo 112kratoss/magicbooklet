@@ -38,6 +38,7 @@ import {
   reportPostAfterConfirmation,
   toastSafetyOutcome,
 } from '@/lib/feed-safety-actions';
+import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
 import { getBundleAccessLabel, type PostResourceKind } from '@/lib/post-resource-bundles';
 import type { OwnerProfileStats } from '@/lib/profile';
@@ -51,6 +52,7 @@ import {
 import { releaseReelOpening } from '@/lib/reel-opening-restore';
 import { buildShowcaseDetailPath } from '@/lib/share';
 import { requestShowcaseRemix } from '@/lib/showcase-remix-client';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import ReelHostMark from '@/components/ReelHostMark';
 import PostViewCount from '@/components/PostViewCount';
 import type {
@@ -141,6 +143,19 @@ interface OwnerProfileMediaHubProps {
 
 const PAGE_SIZE = 24;
 const EMPTY_SHOWCASE_ITEMS: ShowcaseFeedItem[] = [];
+
+/** Both libraries as drawn, every page loaded, for Back or Forward to the profile to draw again. */
+interface ProfileLibraries {
+  ownerPosts: OwnerPost[];
+  postItems: ShowcaseFeedItem[];
+  postsPageInfo: OffsetPageInfo;
+  savedItems: ShowcaseFeedItem[];
+  savedItemIds: string[];
+  savedPageInfo: OffsetPageInfo;
+}
+
+const PROFILE_LIBRARIES_KEY = 'profile:libraries';
+const idOf = (item: { id: string }) => item.id;
 
 function ReelLoadingFallback() {
   return (
@@ -368,16 +383,25 @@ export default function OwnerProfileMediaHub({
   const userId = user?.id ?? null;
   const initialTab = isProfileMediaTab(searchParams.get('tab')) ? searchParams.get('tab') as ProfileMediaTab : 'posts';
   const [activeTab, setActiveTab] = useState<ProfileMediaTab>(initialTab);
-  const [ownerPosts, setOwnerPosts] = useState<OwnerPost[]>([]);
+  // Back or Forward to the profile draws both libraries as they were left, every page loaded (owner,
+  // 2026-12-14: Back came to the first 24 under Load more; `list-return.ts`). Both are read again
+  // behind them, and the pages after the first stay.
+  const [returnedLibraries] = useState(() => readReturnPages<ProfileLibraries>(PROFILE_LIBRARIES_KEY));
+  const [ownerPosts, setOwnerPosts] = useState<OwnerPost[]>(() => returnedLibraries?.ownerPosts ?? []);
+  const ownerPostsRef = useRef<OwnerPost[]>(ownerPosts);
   const [selectedPostId, setSelectedPostId] = useState<string | null>(() => searchParams.get('post'));
   const [selectedMediaIndex, setSelectedMediaIndex] = useState(() => {
     const value = Number(searchParams.get('media'));
     return Number.isInteger(value) && value >= 0 ? value : 0;
   });
-  const [loadingTabs, setLoadingTabs] = useState<Set<ProfileMediaTab>>(() => new Set([initialTab]));
+  const [loadingTabs, setLoadingTabs] = useState<Set<ProfileMediaTab>>(() => new Set(returnedLibraries ? [] : [initialTab]));
   const [loadingMoreTab, setLoadingMoreTab] = useState<ProfileMediaTab | null>(null);
-  const [postsPageInfo, setPostsPageInfo] = useState<OffsetPageInfo>({ hasMore: false, nextOffset: null });
-  const [savedPageInfo, setSavedPageInfo] = useState<OffsetPageInfo>({ hasMore: false, nextOffset: null });
+  const [postsPageInfo, setPostsPageInfo] = useState<OffsetPageInfo>(
+    () => returnedLibraries?.postsPageInfo ?? { hasMore: false, nextOffset: null },
+  );
+  const [savedPageInfo, setSavedPageInfo] = useState<OffsetPageInfo>(
+    () => returnedLibraries?.savedPageInfo ?? { hasMore: false, nextOffset: null },
+  );
   const [errors, setErrors] = useState<Partial<Record<ProfileMediaTab, string>>>({});
   // The libraries are the account's, not the token's: a refreshed token (about
   // hourly, and on coming back to a long-idle tab) keeps every page loaded and
@@ -405,7 +429,7 @@ export default function OwnerProfileMediaHub({
   }, [router]);
 
   const postSaveState = useOptimisticPostSave<ShowcaseFeedItem>({
-    initialItems: EMPTY_SHOWCASE_ITEMS,
+    initialItems: returnedLibraries?.postItems ?? EMPTY_SHOWCASE_ITEMS,
     accessToken,
     isSignedIn: Boolean(user && accessToken),
     onAuthRequired: authRequired,
@@ -414,7 +438,7 @@ export default function OwnerProfileMediaHub({
     sourceSurface: 'creator-profile',
   });
   const savedSaveState = useOptimisticPostSave<ShowcaseFeedItem>({
-    initialItems: EMPTY_SHOWCASE_ITEMS,
+    initialItems: returnedLibraries?.savedItems ?? EMPTY_SHOWCASE_ITEMS,
     accessToken,
     isSignedIn: Boolean(user && accessToken),
     onAuthRequired: authRequired,
@@ -443,11 +467,16 @@ export default function OwnerProfileMediaHub({
     const payload = await readJsonResponse(response, { unreadableSuccess: 'Could not load your posts.' });
     if (!response.ok) throw new Error(payload?.error || 'Could not load your posts.');
     const posts = Array.isArray(payload.posts) ? payload.posts as OwnerPost[] : [];
-    setOwnerPosts((current) => append ? appendUnique(current, posts) : posts);
+    const hasMore = Boolean(payload.pageInfo?.hasMore);
+    // The first page read again under pages already drawn (Back drew them, or Load more added them)
+    // keeps them after it, and Load more goes on after them.
+    const keepsLaterPages = !append && withLaterPages(ownerPostsRef.current, posts, idOf, hasMore).length > posts.length;
+    setOwnerPosts((current) => append ? appendUnique(current, posts) : withLaterPages(current, posts, idOf, hasMore));
     const feedItems = posts.map((post) => mapOwnerPostToFeedItem(post, creator));
-    setProfilePostItems((current) => append ? appendUnique(current, feedItems) : feedItems);
+    setProfilePostItems((current) => append ? appendUnique(current, feedItems) : withLaterPages(current, feedItems, idOf, hasMore));
+    if (keepsLaterPages) return;
     setPostsPageInfo({
-      hasMore: Boolean(payload.pageInfo?.hasMore),
+      hasMore,
       nextOffset: typeof payload.pageInfo?.nextOffset === 'number' ? payload.pageInfo.nextOffset : null,
     });
   }, [authHeaders, creator, setProfilePostItems]);
@@ -457,14 +486,18 @@ export default function OwnerProfileMediaHub({
     const payload = await readJsonResponse(response, { unreadableSuccess: 'Could not load saved posts.' });
     if (!response.ok) throw new Error(payload?.error || 'Could not load saved posts.');
     const items = Array.isArray(payload.items) ? payload.items as ShowcaseFeedItem[] : [];
-    setProfileSavedItems((current) => append ? appendUnique(current, items) : items);
+    const hasMore = Boolean(payload.pageInfo?.hasMore);
+    // As the posts above: the pages already drawn after the first stay.
+    const keepsLaterPages = !append && withLaterPages(savedItemsRef.current, items, idOf, hasMore).length > items.length;
+    setProfileSavedItems((current) => append ? appendUnique(current, items) : withLaterPages(current, items, idOf, hasMore));
     setProfileSavedItemIds((current) => {
-      const next = append ? new Set(current) : new Set<string>();
+      const next = append || keepsLaterPages ? new Set(current) : new Set<string>();
       items.forEach((item) => next.add(item.id));
       return next;
     });
+    if (keepsLaterPages) return;
     setSavedPageInfo({
-      hasMore: Boolean(payload.pageInfo?.hasMore),
+      hasMore,
       nextOffset: typeof payload.pageInfo?.nextOffset === 'number' ? payload.pageInfo.nextOffset : null,
     });
   }, [authHeaders, setProfileSavedItemIds, setProfileSavedItems]);
@@ -492,8 +525,23 @@ export default function OwnerProfileMediaHub({
   }, [loadPosts, loadSaved]);
 
   useEffect(() => {
+    ownerPostsRef.current = ownerPosts;
+  }, [ownerPosts]);
+
+  // The saved marks of what Back drew: the saved library's items do not carry them.
+  useEffect(() => {
+    if (returnedLibraries) setProfileSavedItemIds(new Set(returnedLibraries.savedItemIds));
+  }, [returnedLibraries, setProfileSavedItemIds]);
+
+  useEffect(() => {
     if (!userId || !accessToken || loadedUserRef.current === userId) return;
     loadedUserRef.current = userId;
+    if (returnedLibraries) {
+      // Drawn from Back: both read again behind what is drawn, and a read that fails leaves it so.
+      void loadPosts().catch((error) => console.error('Profile posts refresh failed:', error));
+      void loadSaved().catch((error) => console.error('Profile saved refresh failed:', error));
+      return;
+    }
     setLoadingTabs(new Set<ProfileMediaTab>([initialTab]));
     setErrors({});
 
@@ -501,7 +549,34 @@ export default function OwnerProfileMediaHub({
       await runTabLoad(initialTab);
       await runTabLoad(initialTab === 'posts' ? 'saved' : 'posts');
     })();
-  }, [accessToken, initialTab, runTabLoad, userId]);
+  }, [accessToken, initialTab, loadPosts, loadSaved, returnedLibraries, runTabLoad, userId]);
+
+  // What both libraries show, kept for Back or Forward to the profile (`list-return.ts`).
+  useEffect(() => {
+    // Not while a library is loading, nor one that failed: Back would draw it empty.
+    if (!userId || loadingTabs.size > 0 || errors.posts || errors.saved) return;
+    keepListPages<ProfileLibraries>(PROFILE_LIBRARIES_KEY, userId, {
+      ownerPosts,
+      postItems: postSaveState.items,
+      postsPageInfo,
+      savedItems: savedSaveState.items,
+      savedItemIds: [...savedSaveState.savedItemIds],
+      savedPageInfo,
+    });
+  }, [
+    errors.posts,
+    errors.saved,
+    loadingTabs,
+    ownerPosts,
+    postSaveState.items,
+    postsPageInfo,
+    savedPageInfo,
+    savedSaveState.items,
+    savedSaveState.savedItemIds,
+    userId,
+  ]);
+  // The place, put back once the open library is drawn: at once when Back drew it as it was left.
+  usePlaceOnReturn(!loadingTabs.has(activeTab));
 
   const updateLocation = useCallback((updates: {
     tab?: ProfileMediaTab;

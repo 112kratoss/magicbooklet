@@ -1,7 +1,7 @@
 'use client';
 
 import { readJsonResponse } from '@/lib/read-json-response';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Archive, CheckCircle2, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Link2, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
@@ -16,17 +16,15 @@ import PostVisibilityMenu from '@/components/PostVisibilityMenu';
 import StudioOverflowMenu, { type StudioOverflowMenuItem } from '@/components/StudioOverflowMenu';
 import {
     forgetStudioReturnedPost,
-    forgetStudioTraversal,
     getCreationsWorkspaceCacheKey,
-    isStudioPath,
     parseCreationMediaFilter,
     parseStudioPostFilter,
     parseStudioWorkspaceView,
     readStudioReturnedPost,
-    readStudioReturnPlace,
-    rememberStudioPlace,
     type StudioWorkspaceView,
 } from '@/lib/creations-workspace-cache';
+import { spendReturn, withLaterPages } from '@/lib/list-return';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import SkeletonLoader from '@/components/SkeletonLoader';
 import {
     usePostLifecycle,
@@ -754,28 +752,6 @@ function mergePostAppend(previousPosts: OwnerPost[], incomingPosts: OwnerPost[])
     ];
 }
 
-/**
- * The posts list after a refresh read its first page again while later pages are loaded, as
- * `mergeGenerationRefresh` keeps the creations': the fresh page in place of the posts it reaches,
- * and the posts loaded after it, as they were. A post the fresh page no longer has from inside its
- * own reach was deleted, and stays gone. The places are the list's own (every post, archived ones
- * too, newest first), so the posts kept are those listed after the last one the fresh page still
- * holds; with none of them in it (that many posts made since), there is nothing to place them
- * after, and the fresh page is the list.
- */
-function mergePostRefresh(previousPosts: OwnerPost[], freshFirstPage: OwnerPost[]): OwnerPost[] {
-    const freshIds = new Set(freshFirstPage.map((post) => post.id));
-    let lastReached = -1;
-    previousPosts.forEach((post, index) => {
-        if (freshIds.has(post.id)) lastReached = index;
-    });
-    if (lastReached < 0) return freshFirstPage;
-    return [
-        ...freshFirstPage,
-        ...previousPosts.slice(lastReached + 1).filter((post) => !freshIds.has(post.id)),
-    ];
-}
-
 const WORKSPACE_TABS: ReadonlyArray<{ key: WorkspaceView; label: string; lede: string }> = [
     { key: 'creations', label: 'Creations', lede: 'Preview private outputs, then turn the strongest ones into posts.' },
     { key: 'posts', label: 'Post Library', lede: 'Use Post Library for full post edits, archive state, and cleanup after publishing.' },
@@ -1272,7 +1248,11 @@ export default function CreationsPage() {
                 // it, after Back from View live and after every refresh (owner, 2026-12-14). A page
                 // on its way still lands after them, at the place it was asked from.
                 const keepsLaterPages = loadedPostPagesRef.current > 1 && freshPostsOffset !== null;
-                nextPosts = keepsLaterPages ? mergePostRefresh(postsRef.current, loadedPosts) : loadedPosts;
+                // The fresh page in place of the posts it reaches, and the posts loaded after it as they
+                // were (`withLaterPages`); a post gone from inside its reach stays gone.
+                nextPosts = keepsLaterPages
+                    ? withLaterPages(postsRef.current, loadedPosts, (post) => post.id, true)
+                    : loadedPosts;
                 // In the ref at once, as the profile below: a post's change that lands before the
                 // next render moves the totals from this list, not from the one it replaced.
                 postsRef.current = nextPosts;
@@ -1717,7 +1697,7 @@ export default function CreationsPage() {
         previewHistoryModeRef.current = readCurrentReelHistoryMode('generation');
         const handlePopState = (event: PopStateEvent) => {
             // Studio's own entries traversed while it stays: no return for a later mount to put back.
-            forgetStudioTraversal();
+            spendReturn();
             const params = new URLSearchParams(window.location.search);
             previewHistoryModeRef.current = readReelHistoryMode('generation', params, event.state);
             const generationId = params.get('generation');
@@ -1746,50 +1726,11 @@ export default function CreationsPage() {
         };
     }, []);
 
-    // Studio's place, for Back or Forward to it to put back (rememberStudioPlace): the browser's
-    // own restore comes at the popstate, before Studio has drawn its list from its snapshot, and was
-    // cut short to the height of the page then (owner, 2026-12-14: Back from View live came back at
-    // the end of the list). Read as the page mounts, while the traversal that brought it back, if
-    // one did, is still noted, and spent once it has mounted.
-    const [returnPlace] = useState(readStudioReturnPlace);
-    useEffect(() => {
-        forgetStudioTraversal();
-        const here = () => `${window.location.pathname}${window.location.search}`;
-        let place = { address: here(), scrollY: window.scrollY };
-        let frame = 0;
-        const note = () => {
-            // Only while the address is Studio's: once a link has named the next page, the window's
-            // scroll is that page's.
-            if (isStudioPath(window.location.pathname)) place = { address: here(), scrollY: window.scrollY };
-        };
-        const noteSoon = () => {
-            if (frame) return;
-            frame = window.requestAnimationFrame(() => {
-                frame = 0;
-                note();
-            });
-        };
-        // A press on a link can leave the page: noted then, before the next page scrolls the window.
-        const noteOnLink = (event: MouseEvent) => {
-            if (event.target instanceof Element && event.target.closest('a[href]')) note();
-        };
-        window.addEventListener('scroll', noteSoon, { passive: true });
-        document.addEventListener('click', noteOnLink, true);
-        return () => {
-            window.removeEventListener('scroll', noteSoon);
-            document.removeEventListener('click', noteOnLink, true);
-            if (frame) window.cancelAnimationFrame(frame);
-            rememberStudioPlace(place.address, place.scrollY);
-        };
-    }, []);
-    // Put back once the workspace is drawn (from the snapshot, or the first answer without one), in
-    // the commit that draws it, before it is painted.
-    const returnPlaceTakenRef = useRef(false);
-    useLayoutEffect(() => {
-        if (returnPlace === null || returnPlaceTakenRef.current || isLoading) return;
-        returnPlaceTakenRef.current = true;
-        window.scrollTo({ top: returnPlace, behavior: 'auto' });
-    }, [isLoading, returnPlace]);
+    // Studio's place, put back once the workspace is drawn (from the snapshot, or the first answer
+    // without one) when Back or Forward brings Studio back (owner, 2026-12-14: Back from View live
+    // came back at the end of the list; `usePlaceOnReturn` says why the browser's restore fell short).
+    // Unlocked recipes draws its own list, kept the same way (`UnlockLibrary`).
+    usePlaceOnReturn(!isLoading);
 
     // Publish opens the full composer for a creation with no post yet, as the
     // app's does. Edits and recipe changes on an existing post link to the

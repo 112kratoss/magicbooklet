@@ -11,7 +11,9 @@ import {
   useHasHydratedSupabaseAuthCookieHint,
   useSupabaseAuthCookieHint,
 } from '@/components/useSupabaseAuthCookieHint';
+import { keepListPages, readReturnPages } from '@/lib/list-return';
 import { supabase } from '@/lib/supabase';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import { resolveWebNotificationPath } from '@/lib/web-notification-links';
 import { AlertsErrorCard } from './AlertsErrorCard';
 import { MARK_ALL_READ_AT_REST, MARK_ALL_READ_SHAPE } from './mark-all-read-look';
@@ -146,6 +148,8 @@ interface AlertsInbox {
   hasOlder: boolean;
 }
 
+const ALERTS_LIST_KEY = 'alerts';
+
 /**
  * The newest page replaces the head of the list. Alerts already read below it
  * stay when the page reaches them, that is when its last row is one the list
@@ -186,14 +190,20 @@ async function readRefusalDetail(response: Response): Promise<string | null> {
 
 export default function NotificationsPage() {
   const router = useRouter();
-  const [inbox, setInbox] = useState<AlertsInbox>({ items: [], hasOlder: false });
+  // Back or Forward to Alerts, from an alert it opened, draws every page it had loaded (owner,
+  // 2026-12-14: the older alerts were gone, and so was the place; `list-return.ts`). The newest page
+  // is read again and joins them as it always has (`withNewestPage`).
+  const [returnedInbox] = useState(() => readReturnPages<AlertsInbox>(ALERTS_LIST_KEY));
+  const [inbox, setInbox] = useState<AlertsInbox>(() => returnedInbox ?? { items: [], hasOlder: false });
   const notifications = inbox.items;
+  // The account the inbox was read for, kept with it so it is drawn for no one else.
+  const inboxViewerRef = useRef<string | null>(null);
   // null until a list read answers. The shell's badge keeps its own count
   // until then: publishing the initial 0 blanked every badge on each visit,
   // and left it at 0 when the read failed.
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
   const unreadCountRef = useRef<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(returnedInbox === null);
   // null until the session check answers: a signed-in visitor used to see
   // "Sign in required" for the first few hundred milliseconds of every visit.
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -247,6 +257,7 @@ export default function NotificationsPage() {
         return;
       }
       setIsAuthenticated(true);
+      inboxViewerRef.current = session.user?.id ?? null;
 
       const response = await fetch(`/api/mobile/notifications?limit=${ALERTS_PAGE_SIZE}`, {
         headers: {
@@ -300,6 +311,13 @@ export default function NotificationsPage() {
       window.clearInterval(interval);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || loading || !inboxViewerRef.current) return;
+    keepListPages(ALERTS_LIST_KEY, inboxViewerRef.current, inbox);
+  }, [inbox, isAuthenticated, loading]);
+  // The place, put back once the list is drawn: after the session check, which the list waits for.
+  usePlaceOnReturn(isAuthenticated === true && !loading);
 
   const handleMarkAllRead = async () => {
     if (!unreadCount || isMarkingAll) return;

@@ -4,6 +4,7 @@ import { afterAll, afterEach, vi } from 'vitest';
 
 import { resetFeedbackState } from '@/components/feedback-state';
 import { forgetAccountReads } from '@/lib/browser-account-reads';
+import { forgetListReturns } from '@/lib/list-return';
 
 // The async queries' default wait is one second. A loaded runner (main's
 // Quality job, which shares capacity with the PR runs) took longer than that to
@@ -74,6 +75,8 @@ if (typeof Element !== 'undefined') {
 afterEach(() => {
   resetFeedbackState();
   forgetAccountReads();
+  // The lists and places Back gives back are the document's, which every test of a file shares.
+  forgetListReturns();
 });
 
 // Razorpay's checkout.js never loads in jsdom, so the timer that gives up on it after 20 s

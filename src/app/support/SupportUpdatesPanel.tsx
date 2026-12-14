@@ -7,7 +7,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Pill, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import SkeletonLoader from '@/components/SkeletonLoader';
+import { keepListPages, listReturnViewerHint, readReturnPages, withLaterPages } from '@/lib/list-return';
 import { markSupportUpdatesSeen, noteSupportUpdatesLatest } from '@/lib/support-updates-unread';
+import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 
 import {
   SUPPORT_HUB_WORDS,
@@ -35,6 +37,11 @@ type UpdatesState =
   };
 
 const SIGN_IN_HREF = supportHubSignInHref('updates');
+
+type ReadyUpdates = Extract<UpdatesState, { status: 'ready' }>;
+
+const UPDATES_LIST_KEY = 'support:updates';
+const updateIdOf = (update: SupportUpdate) => update.id;
 
 /** The post an update is: its page holds the comments. */
 function updatePath(update: Pick<SupportUpdate, 'id'>) {
@@ -145,7 +152,9 @@ export default function SupportUpdatesPanel({
   }, [accessToken]);
   const getAccessToken = useCallback(() => tokenRef.current, []);
 
-  const [state, setState] = useState<UpdatesState>({ status: 'loading' });
+  // Back or Forward to Updates draws every update it had loaded (owner, 2026-12-14: Back came to the
+  // first page, the place cut short; `list-return.ts`). The first page is read again behind it.
+  const [state, setState] = useState<UpdatesState>(() => readReturnPages<ReadyUpdates>(UPDATES_LIST_KEY) ?? { status: 'loading' });
   // Each Try again reads the first page anew.
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<'idle' | 'loading' | 'failed'>('idle');
@@ -154,12 +163,19 @@ export default function SupportUpdatesPanel({
     const controller = new AbortController();
     fetchSupportUpdatesPage({ accessToken: tokenRef.current, signal: controller.signal })
       .then((page) => {
-        setState({
-          status: 'ready',
-          updates: page.updates,
-          nextCursor: page.nextCursor,
-          latestAt: page.latestAt,
-          readAt: Date.now(),
+        const readAt = Date.now();
+        setState((current) => {
+          // The pages drawn after the first (Back drew them) stay after it, and Show more goes on after them.
+          const updates = current.status === 'ready'
+            ? withLaterPages(current.updates, page.updates, updateIdOf, page.nextCursor !== null)
+            : page.updates;
+          return {
+            status: 'ready',
+            updates,
+            nextCursor: current.status === 'ready' && updates.length > page.updates.length ? current.nextCursor : page.nextCursor,
+            latestAt: page.latestAt,
+            readAt,
+          };
         });
         noteSupportUpdatesLatest(page.latestAt);
       })
@@ -189,6 +205,12 @@ export default function SupportUpdatesPanel({
       : current));
   }, []);
   const { react, pending } = useSupportHubReaction({ kind: 'update', getAccessToken, patch });
+
+  // Kept for Back or Forward to Updates, for the account that read them (their reactions are theirs).
+  useEffect(() => {
+    if (state.status === 'ready') keepListPages<ReadyUpdates>(UPDATES_LIST_KEY, listReturnViewerHint(), state);
+  }, [state]);
+  usePlaceOnReturn(state.status === 'ready');
 
   const retry = () => {
     setState({ status: 'loading' });

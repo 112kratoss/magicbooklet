@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, ArrowRight, BadgeCheck, EyeOff, Loader2, PackageOpen, Sparkles, UserX } from 'lucide-react';
 
 import StudioCard, { STUDIO_GRID_CLASS, StudioChip, StudioKindBadge } from '@/app/creations/StudioCard';
 import { formatMoney, type SupportedCurrency } from '@/lib/currency';
+import { keepListPages, readReturnPages, withLaterPages } from '@/lib/list-return';
 import { formatPostResourceCreditAmount } from '@/lib/post-resource-bundles';
 import { supabase } from '@/lib/supabase';
 
@@ -51,6 +52,16 @@ type UnlockPage = {
     nextOffset: number | null;
   };
 };
+
+/** What the library shows: every page loaded, and where the next one starts. */
+type UnlockList = {
+  items: UnlockItem[];
+  total: number;
+  nextOffset: number | null;
+};
+
+const UNLOCKS_LIST_KEY = 'studio:unlocks';
+const unlockIdOf = (item: UnlockItem) => item.unlockId;
 
 function formatPurchaseDate(value: string): string {
   const parsed = new Date(value);
@@ -176,10 +187,15 @@ function UnlockMedia({ src, isNsfw }: { src: string | null; isNsfw: boolean }) {
 }
 
 export default function UnlockLibrary() {
-  const [items, setItems] = useState<UnlockItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Back or Forward to the library draws what it had loaded, every page, at once (`list-return.ts`;
+  // owner, 2026-12-14: Back from a recipe drew its first 24 under Load more). The first page is read
+  // again behind it, and the pages after it stay.
+  const [returned] = useState(() => readReturnPages<UnlockList>(UNLOCKS_LIST_KEY));
+  const [list, setList] = useState<UnlockList>(() => returned ?? { items: [], total: 0, nextOffset: null });
+  const { items, total, nextOffset } = list;
+  // The account the pages were asked for, kept with them so they are drawn for no one else.
+  const viewerRef = useRef<string | null | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(returned === null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
@@ -197,21 +213,29 @@ export default function UnlockLibrary() {
       throw new Error('Failed to load your unlocked recipes.');
     }
 
+    viewerRef.current = session?.user?.id ?? null;
     return await response.json() as UnlockPage;
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setIsLoading(true);
+    // A library drawn from Back stays drawn while its first page is read again.
+    if (returned === null) setIsLoading(true);
     setError(null);
 
     (async () => {
       try {
         const page = await loadPage(0);
         if (cancelled) return;
-        setItems(page.items);
-        setTotal(page.pageInfo.total);
-        setNextOffset(page.pageInfo.nextOffset);
+        setList((current) => {
+          const shown = withLaterPages(current.items, page.items, unlockIdOf, page.pageInfo.nextOffset !== null);
+          return {
+            items: shown,
+            total: page.pageInfo.total,
+            // Load more goes on after the pages kept, or after this one when it is all there is.
+            nextOffset: shown.length > page.items.length ? current.nextOffset : page.pageInfo.nextOffset,
+          };
+        });
       } catch (loadError) {
         if (!cancelled) {
           setError(loadError instanceof Error ? loadError.message : 'Failed to load your unlocked recipes.');
@@ -226,7 +250,12 @@ export default function UnlockLibrary() {
     return () => {
       cancelled = true;
     };
-  }, [loadPage, reloadKey]);
+  }, [loadPage, reloadKey, returned]);
+
+  useEffect(() => {
+    if (isLoading || viewerRef.current === undefined) return;
+    keepListPages(UNLOCKS_LIST_KEY, viewerRef.current, list);
+  }, [isLoading, list]);
 
   const loadMore = async () => {
     if (nextOffset === null || isLoadingMore) return;
@@ -234,8 +263,14 @@ export default function UnlockLibrary() {
     setLoadMoreError(null);
     try {
       const page = await loadPage(nextOffset);
-      setItems((current) => [...current, ...page.items]);
-      setNextOffset(page.pageInfo.nextOffset);
+      setList((current) => {
+        const shownIds = new Set(current.items.map(unlockIdOf));
+        return {
+          ...current,
+          items: [...current.items, ...page.items.filter((item) => !shownIds.has(unlockIdOf(item)))],
+          nextOffset: page.pageInfo.nextOffset,
+        };
+      });
     } catch (loadError) {
       // Kept apart from the first-load error: that one replaces the grid,
       // and a failed page 2 used to wipe the unlocks already on screen.
@@ -254,7 +289,7 @@ export default function UnlockLibrary() {
     );
   }
 
-  if (error) {
+  if (error && items.length === 0) {
     return (
       <div role="alert" className="flex flex-col items-start gap-4 rounded-2xl border border-red-400/20 bg-red-500/5 px-4 py-6 text-sm text-red-200">
         {error}
