@@ -100,6 +100,18 @@ LLM comparison, and published prompt-rewriting evals).
 - **Live eval harness**: `npm run eval:enhancer` (scripts/ops/enhancer-eval.ts)
   runs fixture prompts through the real provider and checks constraint
   obedience; not part of CI (costs money, needs `KIE_AI_API_KEY`).
+- **Scorecard** (2026-12-15): `npm run eval:enhancer:scorecard`
+  (scripts/ops/enhancer-scorecard.ts, cases in `enhancer-scorecard-cases.ts`, checks in
+  `enhancer-scorecard-checks.ts`). A fixed prompt set with a case or more for every playbook,
+  each answer scored by code: the plan follows its schema, exact text and a spoken line are
+  kept (the line once), the creator's handles are kept and none is invented, what was asked for
+  is still there, nothing is drawn that was not asked for, a silent run has no sound, the word
+  budget and the provider's character cap hold, and the prompt is in its profile's grammar. The
+  same cases every run, so two branches, two writers (`--writer gemini-3.6-flash,gpt-6.1-terra`)
+  or two days compare, and an ask the provider fails is counted, not skipped. `--dry` calls
+  nothing. It needs only `KIE_AI_API_KEY`, spends language-model calls and no media run, and
+  records nothing in any database. Read the summary's "Failed checks" by eye before acting on a
+  number: a check is a pattern, and the eval above is still where a change is read.
 
 ## Corrections, 2026-12-14
 
