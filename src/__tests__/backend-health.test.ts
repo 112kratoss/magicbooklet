@@ -1033,9 +1033,10 @@ describe('collectBackendHealth', () => {
   /**
    * The prompt enhancer asks Kie twice when the first ask is slow (after 12 s) and takes whichever
    * answers first; the ask it lets go is recorded as a `timeout` named `AbandonedSlowRequest`. Its
-   * ordinary answers take 10 to 20 s of a 45 s budget. Counted like any other provider call, one
-   * creator's Enhance on a slow minute turned health to "warning" for an hour, and this health
-   * gates the production release: on 2026-12-14 a release failed on exactly the rows below.
+   * ordinary answers take 10 to 20 s of a budget of up to 45 s. Counted like any other provider
+   * call, one creator's Enhance on a slow minute turned health to "warning" for an hour, and this
+   * health gates the production release: on 2026-12-14 a release failed with the first three rows
+   * below in its hour, and the other four were recorded minutes after it.
    */
   describe('the prompt enhancer, which hedges and answers slowly by nature', () => {
     const now = new Date('2026-06-21T10:00:00.000Z');
@@ -1064,7 +1065,7 @@ describe('collectBackendHealth', () => {
       return { dependencies: health.providerDependencies, codes, db };
     }
 
-    it('is healthy on the rows that failed the release of 2026-12-14', async () => {
+    it('is healthy on the rows recorded around the release that failed on 2026-12-14', async () => {
       const { dependencies, codes } = await providerHealth([
         letGo(19_100), letGo(24_500), answered(16_300), letGo(18_400), letGo(17_000), letGo(17_700), answered(15_500),
       ]);
@@ -1125,9 +1126,30 @@ describe('collectBackendHealth', () => {
     it('is the service name the enhancer records its calls under', async () => {
       const { readFileSync } = await import('node:fs');
       const { PROMPT_ENHANCER_PROVIDER_SERVICE } = await import('@/lib/provider-dependency-rules');
+      const enhancer = readFileSync('src/lib/prompt-enhancer.ts', 'utf8');
 
-      expect(readFileSync('src/lib/prompt-enhancer.ts', 'utf8')).toContain(`'${PROMPT_ENHANCER_PROVIDER_SERVICE}'`);
-      expect(readFileSync('src/lib/provider-fetch.ts', 'utf8')).toContain('ABANDONED_SLOW_REQUEST');
+      // The enhancer's fetch is handed the constant itself, so a rename moves both, and the
+      // name is written out nowhere else in the file to drift from it.
+      expect(enhancer).toMatch(/fetch,\s+PROMPT_ENHANCER_PROVIDER_SERVICE,\s+\{ cancelSignal \}/);
+      expect(enhancer).not.toContain(`'${PROMPT_ENHANCER_PROVIDER_SERVICE}'`);
+      expect(readFileSync('src/lib/provider-fetch.ts', 'utf8')).toContain('name: ABANDONED_SLOW_REQUEST');
+    });
+
+    it('records a call as slow from the age health counts it as slow', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { PROVIDER_SLOW_FETCH_WARNING_MS } = await import('@/lib/provider-fetch');
+      const { PROMPT_ENHANCER_PROVIDER_SERVICE, PROVIDER_SLOW_CALL_AFTER_MS, providerSlowAfterMs } = await import(
+        '@/lib/provider-dependency-rules'
+      );
+
+      // The let-go rule matches a row only under its service's slow line. Were another service
+      // recorded from an earlier age than it is counted from, its let-go rows would slip through.
+      expect(PROVIDER_SLOW_FETCH_WARNING_MS).toBe(PROVIDER_SLOW_CALL_AFTER_MS);
+      expect(providerSlowAfterMs('KIE task status')).toBe(PROVIDER_SLOW_CALL_AFTER_MS);
+      expect(providerSlowAfterMs(PROMPT_ENHANCER_PROVIDER_SERVICE)).toBe(30_000);
+      expect(readFileSync('src/lib/backend-health.ts', 'utf8')).toContain(
+        'const PROVIDER_DEPENDENCY_SLOW_AFTER_MS = PROVIDER_SLOW_CALL_AFTER_MS;',
+      );
     });
   });
 

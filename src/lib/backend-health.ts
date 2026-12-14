@@ -30,7 +30,7 @@ import {
   type GenerationOutputImportWindowFields,
 } from '@/lib/generation-output-import-window';
 import { PAYMENT_WEBHOOK_PROCESSING_SERVICE_NAMES } from '@/lib/provider-dependency-telemetry';
-import { providerSlowAfterMs, wasLetGoBeforeSlow } from '@/lib/provider-dependency-rules';
+import { PROVIDER_SLOW_CALL_AFTER_MS, providerSlowAfterMs, wasLetGoBeforeSlow } from '@/lib/provider-dependency-rules';
 
 export type BackendHealthStatus = 'ok' | 'warning' | 'degraded';
 
@@ -420,7 +420,7 @@ const AI_USAGE_RECENT_WINDOW_MINUTES = 60;
  */
 export const AI_USAGE_STALE_PENDING_AFTER_MINUTES = 35;
 const PROVIDER_DEPENDENCY_RECENT_WINDOW_MINUTES = 60;
-const PROVIDER_DEPENDENCY_SLOW_AFTER_MS = 15_000;
+const PROVIDER_DEPENDENCY_SLOW_AFTER_MS = PROVIDER_SLOW_CALL_AFTER_MS;
 const PROVIDER_DEPENDENCY_FAILURE_DEGRADED_COUNT = 5;
 const PROVIDER_DEPENDENCY_TIMEOUT_DEGRADED_COUNT = 3;
 const PROVIDER_DEPENDENCY_SLOW_DEGRADED_COUNT = 5;

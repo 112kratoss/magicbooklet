@@ -7,6 +7,7 @@ import {
   inspectPromptQuality,
   type PromptEnhancementWarning,
 } from '@/lib/prompt-quality';
+import { PROMPT_ENHANCER_PROVIDER_SERVICE } from '@/lib/provider-dependency-rules';
 import {
   fetchWithProviderTimeout,
   isExternalServiceTimeoutError,
@@ -1965,7 +1966,7 @@ async function askPromptEnhancer(
     },
     remainingMs(),
     fetch,
-    'KIE prompt enhancer',
+    PROMPT_ENHANCER_PROVIDER_SERVICE,
     { cancelSignal },
   );
 
