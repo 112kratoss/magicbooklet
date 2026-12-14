@@ -72,6 +72,14 @@ function runNode(args: string[], script: string, env: Record<string, string> = {
 // the E2E job has to fail only for a reason in the code. The local gate's --e2e
 // runs the same config, so a run anywhere is the job's run.
 describe('E2E smoke job', () => {
+  // The E2E job of the Quality workflow, up to the job that follows it.
+  function e2eJob(): string {
+    const workflow = read('.github/workflows/quality.yml');
+    const start = workflow.indexOf('\n  e2e:');
+    expect(start).toBeGreaterThan(-1);
+    return workflow.slice(start, workflow.indexOf('\n  mobile:', start));
+  }
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -205,23 +213,45 @@ describe('E2E smoke job', () => {
   // threshold once or twice a run and failed the test in flight (2026-11-17). Two shards, each a runner
   // with a server of its own, take half the routes and half the time; neither cancels the other.
   // By 2026-12-14 the two had grown back to an hour and the restart (main at 2a5c68e0e, twice), so
-  // there are four. The matrix is the one place that says so: the name and the --shard argument read
-  // its length (strategy.job-total), and a count typed into either would split the suite wrongly the
-  // next time a shard is added, running some tests twice or not at all.
-  it('splits the suite across four runners that run every shard to the end', () => {
-    const workflow = read('.github/workflows/quality.yml');
-    const start = workflow.indexOf('\n  e2e:');
-    // The job, up to the job that follows it.
-    const job = workflow.slice(start, workflow.indexOf('\n  mobile:', start));
-
-    expect(start).toBeGreaterThan(-1);
-    expect(job).toContain('name: E2E smoke (${{ matrix.shard }}/${{ strategy.job-total }})');
+  // there are four. The matrix is the one place that sets the split: the name and the --shard
+  // argument read its length (strategy.job-total), and this test reads the list, so a fifth shard is
+  // one edit. A count typed into the name or the argument would split the suite wrongly the next
+  // time a shard is added, running some tests twice or not at all.
+  it('splits the suite across runners that run every shard to the end', () => {
+    const job = e2eJob();
     // The shard list is the matrix's only key (the job's next key follows it), with nothing added
     // or left out, so the matrix's job count is the shard count.
-    expect(job).toMatch(/strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}shard: \[1, 2, 3, 4\]\n {4}timeout-minutes:/);
+    const list = /strategy:\n {6}fail-fast: false\n {6}matrix:\n {8}shard: \[([\d, ]+)\]\n {4}timeout-minutes:/.exec(job);
+
+    expect(list).not.toBeNull();
+    const shards = list![1].split(', ').map(Number);
+    // Playwright counts shards from 1: one left out or repeated would skip or repeat its tests.
+    expect(shards).toEqual(shards.map((_, index) => index + 1));
+    // Two took an hour each on 2026-12-14.
+    expect(shards.length).toBeGreaterThanOrEqual(4);
+    expect(job).toContain('name: E2E smoke (${{ matrix.shard }}/${{ strategy.job-total }})');
     expect(job).toContain('run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
     // No shard is named by a typed total anywhere in the job.
     expect(job).not.toMatch(/--shard=[^\n]*\/\d/);
+  });
+
+  // How long a shard runs is how near its dev server is to the memory restart, and nobody reads a
+  // green job's duration: the step after the run says it in the run's annotations from 45 minutes,
+  // whether the tests passed or not, and is skipped when they never started.
+  it('says in the run\'s annotations when a shard runs long', () => {
+    const job = e2eJob();
+    const started = job.indexOf('run: echo "E2E_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"');
+    const run = job.indexOf('run: npm run test:e2e');
+    const say = job.indexOf('- name: Say when this shard runs long');
+    const step = job.slice(say, job.indexOf('- name: Upload the traces of failed tests'));
+
+    expect(started).toBeGreaterThan(-1);
+    expect(run).toBeGreaterThan(started);
+    expect(say).toBeGreaterThan(run);
+    expect(step).toContain("if: ${{ always() && env.E2E_STARTED_AT != '' }}");
+    expect(step).toContain('minutes=$(( ($(date +%s) - E2E_STARTED_AT) / 60 ))');
+    expect(step).toContain('if [ "$minutes" -ge 45 ]; then');
+    expect(step).toContain('echo "::warning title=E2E shard ${{ matrix.shard }} of ${{ strategy.job-total }} ran $minutes minutes::');
   });
 
   // The dev server answers the server-side Supabase reads of the pages specs draw (the creator
