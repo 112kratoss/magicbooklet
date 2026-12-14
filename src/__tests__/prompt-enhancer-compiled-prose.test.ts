@@ -151,6 +151,19 @@ describe('a field that opens on a reference handle', () => {
   });
 });
 
+describe('a bracket camera command (Hailuo 2.3)', () => {
+  it('stands as its own sentence, apart from the ambience', () => {
+    const prompt = compile('hailuo-2.3', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      ambience: 'Soft ambient light subtle shifts',
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista glides the coffee cup forward across the counter', camera: '[Push in]' }],
+    }, { duration: 6, hasStartImage: true });
+
+    expect(prompt).toContain('[Push in]. Soft ambient light subtle shifts.');
+  });
+});
+
 describe('short lowercase fragments', () => {
   it('are still joined with commas, as a hand-written prompt is', () => {
     const prompt = compile('kling-3.0-turbo', {

@@ -101,6 +101,41 @@ LLM comparison, and published prompt-rewriting evals).
   runs fixture prompts through the real provider and checks constraint
   obedience; not part of CI (costs money, needs `KIE_AI_API_KEY`).
 
+## Corrections, 2026-12-14
+
+From a re-read of each vendor's and Kie's current pages (one source line per rule: the page, the
+day it was read, what it says in our words) and from reading live output of
+`npm run eval:enhancer`.
+
+- **Kling 3.0 Turbo makes sound.** Kie's `kling/v3-turbo-text-to-video` and
+  `kling/v3-turbo-image-to-video` pages (docs.kie.ai, read 2026-12-14) say the output always has an
+  audio track and offer no switch for it. The playbook held the route silent, so Enhance took a
+  creator's spoken line out. It is now `audioBehavior: 'always'`: the line stays and the sound is
+  written, or quiet room tone and no music is asked for.
+- **Seedance 2, 2 Fast and 2.5 have a sound switch.** Kie's Seedance pages (read 2026-12-14) take
+  `generate_audio`, on by default, and the start sends the creator's switch. The playbooks held
+  audio unconditional, so a run with sound off was still given dialogue and an audio line. They are
+  now `audioBehavior: 'optional'`: sound off writes nothing about sound; sound on, or a request
+  that does not say, is scripted as before.
+- **A plan's sentences end as sentences.** The planner answers most fields as full, capitalised
+  sentences; joined with commas they read "…behind the counter, The barista glides…". A field of
+  six words or more that opens on a capital or an `@handle` is now its own sentence; short
+  lowercase fragments are joined with commas as before.
+- **A spoken line is written once.** The planner often wrote it into the action and the audio cue
+  as well as into `dialogue`. A single clip's planner is now told to keep it in `dialogue` alone,
+  and the compilers drop a repeat: where the narrative already speaks the line, it is kept there,
+  in double quotes (none for Veo, which draws quoted speech as subtitles).
+- **A timeline model gets a timeline.** A single clip was planned as "at most one detailed shot",
+  so Seedance 2.5 and MiniMax H3 got one time window around every beat, with the planner's own
+  stamps nested inside. Their planner is now asked for one `shots` entry per beat (about one per
+  3 to 5 seconds) and no time stamps, and a stamp it writes anyway is dropped.
+- **Left out of a compiled prompt:** a field that is only the clip's length ("5s"), which is a
+  setting of the run, and a Kling shot's title, which is the planner's label for the shot.
+- **The eval** has a live case for each of the sound rules and an `--only <text>` filter.
+
+Checked on live output on 2026-12-14 (11 cases, no hard failure). Not checked: what the video
+models make of the new prompts, which needs paid runs.
+
 ## Per-model quick reference
 
 See `src/lib/prompt-enhancer-playbooks.ts` (the registry is the reference) and

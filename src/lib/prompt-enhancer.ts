@@ -1890,10 +1890,9 @@ function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerCont
       shot?.actionBeat || plan.subjectAction,
       shot?.endState,
     ]),
-    proseFromParts([
-      shot?.camera || plan.cameraMovement,
-      plan.ambience,
-    ]),
+    // The bracket command stands alone: joined to the ambience it read "[Push in], Soft light…".
+    proseFromParts([shot?.camera || plan.cameraMovement]),
+    proseFromParts([plan.ambience]),
   ]);
 }
 
