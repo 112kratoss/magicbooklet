@@ -367,9 +367,9 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     id: 'kling-3.0-video/one-shot-of-three',
     medium: 'video',
     model: 'kling-3.0-video',
-    prompt: 'a waiter in a black vest carries the pasta bowl out of the kitchen and says "table four"',
+    prompt: 'a waiter in a black vest carries the pasta bowl out of the kitchen and says "coming through"',
     context: { duration: 5, sound: true, isMultiShot: true, shotCount: 3, shotIndex: 1 },
-    expect: { speaks: ['table four'], mentions: [['waiter'], ['pasta', 'bowl']] },
+    expect: { speaks: ['coming through'], mentions: [['waiter'], ['pasta', 'bowl']] },
   },
   {
     id: 'kling-3.0-video/start-frame',
@@ -399,9 +399,9 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     id: 'kling-4.0/dialogue',
     medium: 'video',
     model: 'kling-4.0',
-    prompt: 'a street musician plays violin in the rain and a passer-by says "beautiful"',
+    prompt: 'a street musician plays violin in the rain and a passer-by says "play it again"',
     context: { duration: 10 },
-    expect: { speaks: ['beautiful'], mentions: [['violin'], ['rain']] },
+    expect: { speaks: ['play it again'], mentions: [['violin'], ['rain']] },
   },
 
   // ─── Video: Google ──────────────────────────────────────────────────────────

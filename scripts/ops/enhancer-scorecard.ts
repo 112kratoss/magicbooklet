@@ -29,8 +29,9 @@ import {
   getPlannerResponseSchema,
 } from '../../src/lib/prompt-enhancer';
 import { getEnhancerPlaybookById } from '../../src/lib/prompt-enhancer-playbooks';
+import { ENHANCER_PLAYBOOKS } from '../../src/lib/prompt-enhancer-playbooks';
 import { SCORECARD_CASES } from './enhancer-scorecard-cases';
-import { scoreAnswer, summarize, type ScorecardCase, type ScorecardRow } from './enhancer-scorecard-checks';
+import { casesForEveryPlaybook, scoreAnswer, summarize, type ScorecardCase, type ScorecardRow } from './enhancer-scorecard-checks';
 
 /** How long one ask may take: the enhancer's own longest budget. */
 const ASK_TIMEOUT_MS = 45_000;
@@ -111,15 +112,20 @@ const WRITERS: Record<string, Writer> = {
         reasoning: { effort: 'none' },
         ...(schema ? { text: { format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema } } } : {}),
       });
+      // Read as the app reads this writer (readFallbackAnswer, on the branch that adds it): a
+      // message's parts are one text, two messages are two lines, and an error object beside a
+      // text is a failure. Once that reader is on main, this should call it.
       const output = (data as { output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } | null)?.output ?? [];
       const text = output
         .filter((item) => item.type === 'message')
-        .flatMap((item) => item.content ?? [])
-        .map((part) => (part.type === 'output_text' ? part.text ?? '' : ''))
-        .join('')
+        .map((item) => (item.content ?? []).map((part) => (part.type === 'output_text' ? part.text ?? '' : '')).join(''))
+        .filter((message) => message.trim().length > 0)
+        .join('\n')
         .trim();
       const answerStatus = (data as { status?: unknown } | null)?.status;
       const cutShort = typeof answerStatus === 'string' && answerStatus !== 'completed';
+      const failed = typeof (data as { error?: unknown } | null)?.error === 'object' && (data as { error?: unknown }).error !== null;
+      if (status === 'ok' && failed) return { status: 'error', text: '', credits: creditsOf(data) };
       return { status: status === 'ok' && (!text || cutShort) ? (cutShort ? 'incomplete' : 'empty') : status, text, credits: creditsOf(data) };
     },
   },
@@ -174,9 +180,13 @@ async function main() {
   if (unknown.length > 0) {
     throw new Error(`Unknown writer ${unknown.join(', ')}. Known: ${Object.keys(WRITERS).join(', ')}.`);
   }
+  const everyCase = casesForEveryPlaybook(SCORECARD_CASES, ENHANCER_PLAYBOOKS, (model) => getEnhancerPlaybookById(model)?.modelId);
   const cases = only
-    ? SCORECARD_CASES.filter((evalCase) => `${evalCase.id} ${evalCase.model}`.toLowerCase().includes(only))
-    : SCORECARD_CASES;
+    ? everyCase.filter((evalCase) => `${evalCase.id} ${evalCase.model}`.toLowerCase().includes(only))
+    : everyCase;
+  if (cases.length === 0) {
+    throw new Error(`No case's id or model holds "${only}".`);
+  }
 
   if (process.argv.includes('--dry')) {
     printDryRun(cases, writers, repeat);
@@ -207,9 +217,11 @@ async function main() {
         let results: ScorecardRow['results'] = [];
         if (answer.status === 'ok') {
           const artifacts = buildPromptEnhancementArtifacts(evalCase.medium, evalCase.model, answer.text, evalCase.context, evalCase.prompt);
-          // As the service does: the safeguards run on the compiled prompt before a creator sees it.
+          // As the service does: the safeguards run on the compiled prompt before a creator sees
+          // it. What the writer kept is read before them (`compiledPrompt`), since they put back
+          // what it lost.
           prompt = applyPromptEnhancementSafeguardsWithMetadata(evalCase.prompt, artifacts.compiledPrompt, evalCase.context).enhancedPrompt;
-          results = scoreAnswer(evalCase, playbook, { rawPlan: answer.text, prompt }, requiredPlanFields);
+          results = scoreAnswer(evalCase, playbook, { rawPlan: answer.text, prompt, compiledPrompt: artifacts.compiledPrompt }, requiredPlanFields);
         }
         const row: ScorecardRow = { caseId: evalCase.id, profile: profileOf(evalCase), writer, repeat: run, status: answer.status, latencyMs, results };
         rows.push(row);

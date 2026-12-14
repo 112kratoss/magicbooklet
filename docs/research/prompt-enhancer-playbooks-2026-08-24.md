@@ -110,8 +110,11 @@ LLM comparison, and published prompt-rewriting evals).
   same cases every run, so two branches, two writers (`--writer gemini-3.6-flash,gpt-6.1-terra`)
   or two days compare, and an ask the provider fails is counted, not skipped. `--dry` calls
   nothing. It needs only `KIE_AI_API_KEY`, spends language-model calls and no media run, and
-  records nothing in any database. Read the summary's "Failed checks" by eye before acting on a
-  number: a check is a pattern, and the eval above is still where a change is read.
+  records nothing in any database. What a writer kept (exact text, a spoken line, handles) is
+  read on the compiled prompt, before the safeguards put back what it lost. A playbook the set
+  has no case for is scored by a generic case (its id ends in "/generic") until it gets its
+  own. Read the summary's "Failed checks" by eye before acting on a number: a check is a
+  pattern, and the eval above is still where a change is read.
 
 ## Corrections, 2026-12-14
 

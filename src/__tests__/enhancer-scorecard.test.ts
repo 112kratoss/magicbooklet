@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ENHANCER_PLAYBOOKS, getEnhancerPlaybookById } from '@/lib/prompt-enhancer-playbooks';
 import { SCORECARD_CASES } from '../../scripts/ops/enhancer-scorecard-cases';
 import {
+  casesForEveryPlaybook,
   median,
   scoreAnswer,
   summarize,
@@ -38,10 +39,23 @@ describe('the fixed prompt set', () => {
     }
   });
 
-  it('has a case for every playbook', () => {
-    const covered = new Set(SCORECARD_CASES.map((evalCase) => getEnhancerPlaybookById(evalCase.model)?.modelId));
+  const resolve = (model: string) => getEnhancerPlaybookById(model)?.modelId;
+
+  it('scores every playbook: by its own cases, or by a generic one where it has none yet', () => {
+    const scored = casesForEveryPlaybook(SCORECARD_CASES, ENHANCER_PLAYBOOKS, resolve);
+    const covered = new Set(scored.map((evalCase) => resolve(evalCase.model)));
 
     expect(Object.keys(ENHANCER_PLAYBOOKS).filter((id) => !covered.has(id))).toEqual([]);
+    expect(new Set(scored.map((evalCase) => evalCase.id)).size).toBe(scored.length);
+  });
+
+  it('a playbook added elsewhere gets a generic case of its medium, named so', () => {
+    const added = { ...ENHANCER_PLAYBOOKS, 'a-new-model': { ...playbook('veo-3.1'), modelId: 'a-new-model' } };
+    const scored = casesForEveryPlaybook(SCORECARD_CASES, added, (model) => (model === 'a-new-model' ? model : resolve(model)));
+    const generic = scored.filter((evalCase) => evalCase.id.endsWith('/generic'));
+
+    expect(generic.map((evalCase) => evalCase.id)).toContain('a-new-model/generic');
+    expect(generic.find((evalCase) => evalCase.model === 'a-new-model')).toMatchObject({ medium: 'video' });
   });
 
   it('expects only what the creator\'s own prompt holds', () => {
@@ -76,7 +90,9 @@ describe('the checks every case gets', () => {
 
   it('fail an empty prompt, and a handle nobody declared', () => {
     expect(failed(score(plain, '   '))).toContain('prompt_not_empty');
-    expect(failed(score(plain, '@Dog runs along a wide beach.'))).toContain('invents_no_handle');
+    expect(failed(score(plain, '@dog runs along a wide beach.'))).toContain('invents_no_handle');
+    // A handle is lower case to the app: "@Dog" names nothing, so it invents nothing.
+    expect(failed(score(plain, '@Dog runs along a wide beach.'))).not.toContain('invents_no_handle');
   });
 
   it('fail a prompt far past the playbook\'s word target, and one past its character cap', () => {
@@ -226,5 +242,50 @@ describe('the summary', () => {
     expect(median([9000, 3000, 6000])).toBe(6000);
     expect(median([4000, 6000])).toBe(5000);
     expect(median([])).toBeNull();
+  });
+});
+
+describe('what the writer kept is read before the safeguards', () => {
+  const line: ScorecardCase = {
+    id: 'x/line-lost', medium: 'video', model: 'seedance-2', prompt: 'she says "here you go"', context: { duration: 5, sound: true }, expect: { speaks: ['here you go'], keeps: ['here you go'] },
+  };
+  const handles: ScorecardCase = {
+    id: 'x/handle-lost', medium: 'video', model: 'kling-3.0-video', prompt: '@hero lifts @serum', context: { duration: 5, elementReferences: [{ handle: '@hero', displayName: 'Hero' }, { handle: '@serum', displayName: 'Serum' }] },
+  };
+  const scored = (evalCase: ScorecardCase, compiledPrompt: string, prompt: string) => (
+    failed(scoreAnswer(evalCase, playbook(evalCase.model), { rawPlan: prompt, prompt, compiledPrompt }, []))
+  );
+
+  it('a line the writer lost fails, though the safeguard wrote it back as text to draw', () => {
+    const compiled = 'A barista hands a cup across the counter and speaks.';
+    const guarded = `${compiled} Include the exact text "here you go" verbatim.`;
+
+    expect(scored(line, compiled, guarded)).toEqual(expect.arrayContaining(['spoken_line_once', 'keeps_exact_text']));
+    expect(scored(line, 'She says "here you go" and smiles.', 'She says "here you go" and smiles.')).toEqual([]);
+  });
+
+  it('a handle the writer lost fails, though the safeguard named it again', () => {
+    const compiled = '@hero lifts the bottle toward the light.';
+    const guarded = `${compiled} Preserve the named reference elements @serum exactly as referenced.`;
+
+    expect(scored(handles, compiled, guarded)).toContain('keeps_handles');
+    expect(scored(handles, '@hero lifts @serum toward the light.', '@hero lifts @serum toward the light.')).not.toContain('keeps_handles');
+  });
+
+  it('a line is spoken where it stands in speech marks, not where its words describe something', () => {
+    const evalCase: ScorecardCase = {
+      id: 'x/described', medium: 'video', model: 'kling-4.0', prompt: 'a passer-by says "beautiful"', context: { duration: 10 }, expect: { speaks: ['beautiful'] },
+    };
+    const spoken = (prompt: string) => failed(scoreAnswer(evalCase, playbook(evalCase.model), { rawPlan: prompt, prompt }, []));
+
+    expect(spoken('The violinist plays a beautiful, aching melody. A passer-by says: "Beautiful."')).not.toContain('spoken_line_once');
+    expect(spoken('The violinist plays a beautiful melody as a passer-by nods and walks on.')).toContain('spoken_line_once');
+    expect(spoken('A passer-by says 「Beautiful」 and walks on.')).not.toContain('spoken_line_once');
+  });
+
+  it.each(['Sound: crashing waves and a happy bark.', 'The dog runs as we hear waves crash.'])('a silent run that writes plain sound fails: %s', (prompt) => {
+    const evalCase: ScorecardCase = { id: 'x/silent', medium: 'video', model: 'seedance-2', prompt: 'a dog on a beach', context: { duration: 5, sound: false }, expect: { silent: true } };
+
+    expect(failed(scoreAnswer(evalCase, playbook(evalCase.model), { rawPlan: prompt, prompt }, []))).toContain('silent_run_has_no_sound');
   });
 });

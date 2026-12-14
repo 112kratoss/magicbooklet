@@ -41,6 +41,13 @@ export interface ScorecardAnswer {
   rawPlan: string;
   /** The prompt as a creator gets it: compiled, then the safeguards. */
   prompt: string;
+  /**
+   * The prompt as compiled, before the safeguards. They put back a quoted string or a handle
+   * the writer lost (as an instruction to draw text, for a spoken line), so what a writer kept
+   * is read here: on the safeguarded prompt those checks could not fail. Without it the
+   * safeguarded prompt is read.
+   */
+  compiledPrompt?: string;
 }
 
 export interface CheckResult {
@@ -50,10 +57,18 @@ export interface CheckResult {
   detail?: string;
 }
 
-const HANDLE = /(^|[^\w])(@[a-z0-9_]+)(?=$|[^\w])/gi;
+// The app's own pattern (`HANDLE_PATTERN` in src/lib/image-elements.ts): a handle is lower case.
+// "@Hero" is no handle to a run, so it neither keeps one nor invents one.
+const HANDLE = /(^|[^\w])(@[a-z0-9_]+)(?=$|[^\w])/g;
 
 function handlesIn(text: string): string[] {
-  return [...text.matchAll(HANDLE)].map((match) => match[2].toLowerCase());
+  return [...text.matchAll(HANDLE)].map((match) => match[2]);
+}
+
+/** How often a line stands in speech marks: quotes, corner brackets or MiniMax's dialogue mark. */
+function timesSpoken(text: string, line: string): number {
+  const marked = [...text.matchAll(/["“「]([^"“”「」]*)["”」]|<d>([\s\S]*?)<\/d>/g)].map((match) => (match[1] ?? match[2] ?? '').toLowerCase());
+  return marked.filter((spoken) => spoken.includes(line.toLowerCase())).length;
 }
 
 function wordsIn(text: string): number {
@@ -70,7 +85,7 @@ function quotedIn(text: string): string[] {
   return [...text.matchAll(QUOTED)].map((match) => match[1].trim().toLowerCase());
 }
 
-const SOUND_TEXT = /\baudio\b|\bBGM\b|\bmusic\b|sound effects?|room tone|\bSFX\b|soundscape|ambient (?:noise|sound)/i;
+const SOUND_TEXT = /\baudio\b|\bBGM\b|\bmusic\b|\bsounds?:|sound effects?|room tone|\bSFX\b|soundscape|ambient (?:noise|sound)|\bwe hear\b/i;
 
 /** The plan a structured model's writer returned, or null where it is not a JSON object. */
 function parsePlan(rawPlan: string): Record<string, unknown> | null {
@@ -183,6 +198,8 @@ export function scoreAnswer(
 ): CheckResult[] {
   const results: CheckResult[] = [];
   const { prompt } = answer;
+  // What the writer itself kept, before a safeguard put anything back.
+  const asWritten = answer.compiledPrompt ?? prompt;
   const expectations = evalCase.expect ?? {};
 
   if (requiredPlanFields.length > 0) {
@@ -197,14 +214,16 @@ export function scoreAnswer(
 
   results.push({ check: 'prompt_not_empty', passed: prompt.trim().length > 0 });
 
-  const lost = (expectations.keeps ?? []).filter((text) => !prompt.toLowerCase().includes(text.toLowerCase()));
+  const lost = (expectations.keeps ?? []).filter((text) => !asWritten.toLowerCase().includes(text.toLowerCase()));
   if (expectations.keeps) {
     results.push({ check: 'keeps_exact_text', passed: lost.length === 0, detail: lost.length > 0 ? `lost ${lost.map((text) => `"${text}"`).join(', ')}` : undefined });
   }
 
   if (expectations.speaks) {
+    // A line is spoken where it stands in speech marks: its words elsewhere may be description
+    // ("a beautiful melody"). A voice script is the line itself, with no marks around it.
     const wrong = expectations.speaks
-      .map((line) => ({ line, times: occurrences(prompt, line) }))
+      .map((line) => ({ line, times: evalCase.medium === 'audio' ? occurrences(asWritten, line) : timesSpoken(asWritten, line) }))
       .filter(({ times }) => times !== 1);
     results.push({
       check: 'spoken_line_once',
@@ -216,12 +235,12 @@ export function scoreAnswer(
   // A handle the creator wrote must survive, and a handle nobody declared is refused when the
   // run starts ("Unknown element mention").
   const declared = new Set([
-    ...(evalCase.context?.elementReferences ?? []).map((element) => element.handle.toLowerCase()),
+    ...(evalCase.context?.elementReferences ?? []).map((element) => element.handle),
     ...handlesIn(evalCase.prompt),
   ]);
-  const written = handlesIn(prompt);
-  const dropped = handlesIn(evalCase.prompt).filter((handle) => !written.includes(handle));
-  const invented = [...new Set(written.filter((handle) => !declared.has(handle)))];
+  const kept = handlesIn(asWritten);
+  const dropped = handlesIn(evalCase.prompt).filter((handle) => !kept.includes(handle));
+  const invented = [...new Set(handlesIn(prompt).filter((handle) => !declared.has(handle)))];
   if (declared.size > 0) {
     results.push({ check: 'keeps_handles', passed: dropped.length === 0, detail: dropped.length > 0 ? `dropped ${dropped.join(', ')}` : undefined });
   }
@@ -326,4 +345,35 @@ export function summarize(rows: ScorecardRow[]): string {
   lines.push('', '## Asks with no answer', '', ...(unanswered.length > 0 ? unanswered : ['None.']));
 
   return lines.join('\n');
+}
+
+/** A plain request for a playbook the fixed set has no case for yet, so it is scored all the same. */
+const GENERIC_PROMPTS: Record<Medium, string> = {
+  image: 'a glass perfume bottle on wet black stone, single hard light, luxury ad',
+  video: 'a barista hands a coffee across the counter and smiles',
+  motion: 'keep the subject and replace the background with a sunny beach',
+  audio: 'Welcome to the morning show, here is what is coming up today.',
+};
+
+/**
+ * The fixed set, and one generic case for every playbook it has none for. A playbook added on
+ * another branch is then scored the day it lands, and the set's test does not fail on a main
+ * that neither branch ran against. A generic case checks less than a written one: its id ends
+ * in "/generic", so a summary shows which playbooks still want cases of their own.
+ */
+export function casesForEveryPlaybook(
+  cases: readonly ScorecardCase[],
+  playbooks: Record<string, EnhancerPlaybook>,
+  resolve: (model: string) => string | undefined,
+): ScorecardCase[] {
+  const covered = new Set(cases.map((evalCase) => resolve(evalCase.model)));
+  const generic = Object.values(playbooks)
+    .filter((playbook) => !covered.has(playbook.modelId))
+    .map((playbook): ScorecardCase => ({
+      id: `${playbook.modelId}/generic`,
+      medium: playbook.medium,
+      model: playbook.modelId,
+      prompt: GENERIC_PROMPTS[playbook.medium],
+    }));
+  return [...cases, ...generic];
 }
