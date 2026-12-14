@@ -68,9 +68,6 @@ describe('prompt enhancer playbook contract', () => {
       // `background`), from the same OpenAI model family.
       'gpt-image-2.5-flare': 'gpt-image-2',
       'gpt-image-2.5-sunburst': 'gpt-image-2',
-      // docs.kie.ai/market/seedream/5-flash-*.md, read 2026-10-08: Seedream's grammar with
-      // Lite's budget; the body differs by one field name (`size`).
-      'seedream-5-flash': 'seedream-5-lite',
       // docs.kie.ai/market/qwen2-1/*.md, read 2026-10-08: the Qwen-Image family's rules;
       // `aspect_ratio` where Qwen 3 says `image_size`, plus unsent background/seed/mask.
       'qwen-image-2.1': 'qwen3',
@@ -89,9 +86,6 @@ describe('prompt enhancer playbook contract', () => {
       // docs.kie.ai/market/pixverse/v6-max-{text,image}-to-video.md, read 2026-11-05: V6's
       // text and image bodies without generate_multi_clip_switch, prompt 1–5,000.
       'pixverse-v6-max': 'pixverse-v6',
-      // docs.kie.ai/market/seedream/5-5-*.md, read 2026-11-14: Seedream 5 Flash's body plus an
-      // unsent `background`; prompt 5–5,000.
-      'seedream-5.5': 'seedream-5-lite',
       // docs.kie.ai/market/gpt/gpt-image-2-6-economy-*.md, read 2026-11-14: GPT Image 2's
       // prompt / aspect_ratio / input_urls body without `resolution`, the same model family.
       'gpt-image-2.6': 'gpt-image-2',
