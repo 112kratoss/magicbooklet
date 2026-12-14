@@ -476,9 +476,26 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null): string | null {
   return ['Length budget:', ...lines].join('\n');
 }
 
-function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null): string | null {
+/**
+ * Whether a run's sound is off: only where the model has a sound switch and the request says so.
+ * A request that says nothing (the agents' enhance_prompt, a workflow's Enhance) is taken as on,
+ * the providers' default.
+ */
+function runHasSoundOff(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): boolean {
+  return playbook?.audioBehavior === 'optional' && context?.sound === false;
+}
+
+function buildAudioBehaviorBlock(playbook: EnhancerPlaybook | null, context?: EnhancerContext): string | null {
   if (!playbook || playbook.medium !== 'video' || !playbook.audioBehavior) {
     return null;
+  }
+
+  if (runHasSoundOff(playbook, context)) {
+    return buildRuleBlock('Audio behavior:', [
+      // Nothing here for the planner to echo: "express emotion visually" came back in a live
+      // prompt as "atmosphere expressed visually".
+      'Sound is off for this run. Write no dialogue, sound effects or music, and leave audioCue and dialogue empty.',
+    ]);
   }
 
   if (playbook.audioBehavior === 'always') {
@@ -640,7 +657,7 @@ export function buildPromptStrategyGuidance(options: PromptStrategyOptions): str
     buildRuleBlock('Model playbook guidance:', getPlaybookStrategyRules(options.selectedModel)),
     buildRuleBlock('Agent guidance:', getAgentStrategyRules(options.selectedModel)),
     buildBudgetBlock(playbook),
-    buildAudioBehaviorBlock(playbook),
+    buildAudioBehaviorBlock(playbook, options.context),
     buildRuleBlock('Text rendering guidance:', textRules),
     buildRuleBlock('Google Search guidance:', googleSearchRules),
     buildRuleBlock('Attached frame guidance:', visionRules),
@@ -773,18 +790,32 @@ function buildImagePlannerSchemaBlock(): string {
   ].join('\n');
 }
 
-function buildVideoPlannerSchemaBlock(context?: EnhancerContext): string {
+function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
+  // A timeline model's single clip is a run of beats, each a shots entry the compiler gives a
+  // time window. Told "at most one detailed shot entry", the planner wrote every beat, with time
+  // stamps of its own, into one shot, and the timeline came out as one window around them all.
+  const readsTimeline = playbook?.compilerProfile === 'timeline';
   const sequenceGuidance = context?.isMultiShot
     ? typeof context.shotIndex === 'number'
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
-    : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
+    : readsTimeline
+      ? 'This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3. Give each beat its own actionBeat and camera.'
+      : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
 
   return [
     'Return JSON only using this VideoScenePlan schema:',
     '{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"","shots":[{"index":1,"title":"","startState":"","actionBeat":"","endState":"","camera":"","transition":""}]}',
     sequenceGuidance,
     'Use 1-based shot indexes when you fill the shots array.',
+    'Field rules:',
+    '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
+    ...(context?.isMultiShot || readsTimeline
+      ? []
+      : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
+    '- audioCue is sound other than speech: ambience, effects, music.',
+    '- continuityAnchors are short lowercase noun phrases, such as "the red ceramic cup".',
+    '- Write no time stamps: the app adds them.',
   ].join('\n');
 }
 
@@ -803,7 +834,7 @@ function buildPlannerTaskBlock(playbook: EnhancerPlaybook, scenario: PromptScena
       `Planner task: Build a VideoScenePlan for ${playbook.label} in the ${scenario} scenario.`,
       'The app will compile your JSON into the final prompt, so do not write the final prompt yourself.',
       ...playbook.plannerNotes.map((note) => `- ${note}`),
-      buildVideoPlannerSchemaBlock(context),
+      buildVideoPlannerSchemaBlock(context, playbook),
     ].join('\n');
   }
 
@@ -996,12 +1027,124 @@ function normalizeText(value: string): string {
 }
 
 function ensureSentence(value: string): string {
-  const trimmed = normalizeText(value);
+  // A planner field can end on the comma or colon of a list it never finished.
+  const trimmed = normalizeText(value).replace(/[\s,;:]+$/, '');
   if (!trimmed) {
     return '';
   }
 
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  return /[.!?]["”')]?$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * A planner field written as a sentence of its own: it opens on a capital and runs to six words
+ * or more. The planner mostly answers this way; a short or lowercase field is a fragment.
+ */
+function readsAsSentence(part: string): boolean {
+  return /^["“']?(?:\p{Lu}|@)/u.test(part) && part.split(/\s+/).length >= 6;
+}
+
+/** A field that is the clip's length and nothing more ("5s", "5 seconds", "8-second clip"). */
+function isBareDuration(part: string): boolean {
+  return /^\d+(?:\.\d+)?[\s-]*(?:s|secs?|seconds?)(?:\s+clip)?$/i.test(part);
+}
+
+function capitalizeFirst(value: string): string {
+  return value.replace(/^(["“']?)(\p{Ll})/u, (_match, quote: string, letter: string) => `${quote}${letter.toUpperCase()}`);
+}
+
+/**
+ * The fields of a video plan as prose. Fragments are joined with commas, as before; a field that
+ * reads as a sentence ends as one, so a prompt no longer runs "…behind the counter, The barista
+ * glides…" through every field of the plan (read in live output, 2026-12-14).
+ */
+function proseFromParts(parts: Array<string | null | undefined>): string {
+  const cleaned = parts
+    .map((part) => normalizeText(part ?? '').replace(/[\s.,;:]+$/, ''))
+    .filter((part) => part.length > 0);
+
+  if (!cleaned.some(readsAsSentence)) {
+    return ensureSentence(cleaned.join(', '));
+  }
+
+  const sentences: string[] = [];
+  let fragments: string[] = [];
+  const closeFragments = () => {
+    if (fragments.length > 0) {
+      sentences.push(fragments.join(', '));
+      fragments = [];
+    }
+  };
+
+  for (const part of cleaned) {
+    // The clip's length is a setting of the run: beside sentences it read as "…, 5s." or "5s.".
+    if (isBareDuration(part)) {
+      continue;
+    }
+    if (readsAsSentence(part)) {
+      closeFragments();
+      sentences.push(part);
+    } else {
+      fragments.push(part);
+    }
+  }
+  closeFragments();
+
+  return sentences.map((sentence) => ensureSentence(capitalizeFirst(sentence))).join(' ');
+}
+
+/** Text as it is compared: lowercase words and numbers, nothing else. */
+function comparableWords(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** The words a dialogue field has someone say: what its quotes hold, else what follows its last colon. */
+function spokenWords(dialogue: string): string {
+  const quoted = [...dialogue.matchAll(/["“]([^"”]{2,})["”]/g)].map((match) => match[1]);
+  return comparableWords(quoted.length > 0 ? quoted.join(' ') : dialogue.slice(dialogue.lastIndexOf(':') + 1));
+}
+
+/** Whether a text already carries the spoken line. */
+function alreadySays(text: string, dialogue: string): boolean {
+  const words = spokenWords(dialogue);
+  return words.length >= 3 && ` ${comparableWords(text)} `.includes(` ${words} `);
+}
+
+/**
+ * A narrative with the spoken line it carries in double quotes, which the video models read as
+ * speech, or in none (Veo draws quoted speech as subtitles). The planner often writes it in
+ * single quotes.
+ */
+function withSpokenLineQuoted(narrative: string, dialogue: string, quote: '"' | ''): string {
+  const words = spokenWords(dialogue);
+  if (words.length < 3) {
+    return narrative;
+  }
+
+  return narrative.replace(/(['‘"“])([^'‘’"“”]{3,}?)(['’"”])/g, (match, _open: string, said: string) => (
+    comparableWords(said) === words ? `${quote}${said}${quote}` : match
+  ));
+}
+
+/**
+ * The dialogue and the audio cue a compiler has still to write, given what it has written. The
+ * planner often puts the spoken line into the action and the audio cue as well as into
+ * `dialogue`; written three times, a video model may speak it three times.
+ */
+function soundStillToWrite(plan: VideoScenePlan, written: string): { dialogue: string; audioCue: string } {
+  const dialogue = normalizeText(plan.dialogue);
+  const audioCue = normalizeText(plan.audioCue);
+  if (!dialogue) {
+    return { dialogue, audioCue };
+  }
+
+  return {
+    dialogue: alreadySays(written, dialogue) ? '' : dialogue,
+    audioCue: audioCue
+      .split(/(?<=[.!?]["”']?)\s+/)
+      .filter((sentence) => !alreadySays(sentence, dialogue))
+      .join(' '),
+  };
 }
 
 function sentenceFromParts(parts: Array<string | null | undefined>, separator = ', '): string {
@@ -1473,28 +1616,28 @@ function compileImagePrompt(
 // ─── Video compilers ─────────────────────────────────────────────────────────
 
 function buildShotNarrative(plan: VideoScenePlan, shot: VideoShotPlan | null): string {
-  if (shot) {
-    return sentenceFromParts([
+  const narrative = shot
+    ? proseFromParts([
       shot.startState,
       shot.actionBeat || plan.subjectAction,
       shot.endState,
       plan.environment,
+    ])
+    : proseFromParts([
+      plan.sceneGoal,
+      plan.subjectAction,
+      plan.environment,
     ]);
-  }
 
-  return sentenceFromParts([
-    plan.sceneGoal,
-    plan.subjectAction,
-    plan.environment,
-  ]);
+  return withSpokenLineQuoted(narrative, plan.dialogue, '"');
 }
 
 function stripQuotedDialogue(dialogue: string): string {
   return normalizeWhitespace(dialogue.replace(/["“”]/g, ''));
 }
 
-function buildAlwaysOnAudioSentence(plan: VideoScenePlan): string {
-  const cue = normalizeText(plan.audioCue);
+function buildAlwaysOnAudioSentence(audioCue: string): string {
+  const cue = normalizeText(audioCue);
   if (cue) {
     return ensureSentence(`Audio: ${cue}`);
   }
@@ -1504,7 +1647,7 @@ function buildAlwaysOnAudioSentence(plan: VideoScenePlan): string {
 
 function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
   const shot = resolveVideoShot(plan, context);
-  const cameraSentence = sentenceFromParts([
+  const cameraSentence = proseFromParts([
     shot?.camera || plan.cameraMovement,
     plan.ambience,
     plan.pacing,
@@ -1513,18 +1656,23 @@ function compileVeoPrompt(plan: VideoScenePlan, context?: EnhancerContext): stri
   const continuitySentence = plan.continuityAnchors.length > 0
     ? ensureSentence(`Maintain continuity with ${listWithAnd(plan.continuityAnchors)}`)
     : '';
-  const rawDialogue = normalizeText(plan.dialogue);
+  const narrative = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, narrative);
+  // A line the narrative already speaks is not written again; it loses its quotes there, as the
+  // dialogue sentence would, since Veo draws quoted speech as subtitles.
+  const spokenInNarrative = Boolean(normalizeText(plan.dialogue)) && !sound.dialogue;
+  const rawDialogue = sound.dialogue;
   const dialogueSentence = rawDialogue
     ? (/no subtitles/i.test(rawDialogue)
       ? ensureSentence(stripQuotedDialogue(rawDialogue))
       : `${ensureSentence(stripQuotedDialogue(rawDialogue))} (no subtitles)`)
-    : '';
-  const audioSentence = normalizeText(plan.audioCue)
-    ? ensureSentence(`Ambient noise: ${normalizeText(plan.audioCue)}`)
+    : (spokenInNarrative && !/no subtitles/i.test(narrative) ? '(no subtitles)' : '');
+  const audioSentence = sound.audioCue
+    ? ensureSentence(`Ambient noise: ${sound.audioCue}`)
     : 'Ambient noise: natural environment sound, no music.';
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
+    spokenInNarrative ? withSpokenLineQuoted(narrative, plan.dialogue, '') : narrative,
     cameraSentence,
     continuitySentence,
     dialogueSentence,
@@ -1541,23 +1689,27 @@ function compileSeedancePrompt(
   const cameraIntent = context?.fixedLens
     ? 'static locked camera'
     : (shot?.camera || plan.cameraMovement);
-  const audioAlways = playbook?.audioBehavior === 'always';
-  const audioEnabled = audioAlways || context?.sound === true;
+  // Seedance makes audio unless the run switches it off (`generate_audio`, default true), so a
+  // run with sound on is scripted, or asked for quiet so that no score is added, and a run with
+  // sound off says nothing of sound.
+  const audioEnabled = !runHasSoundOff(playbook, context);
+  const narrative = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, narrative);
   const audioSentence = audioEnabled
-    ? (normalizeText(plan.audioCue)
-      ? ensureSentence(`Audio cues: ${normalizeText(plan.audioCue)}`)
-      : (audioAlways ? 'Audio cues: natural room tone only, no BGM.' : ''))
+    ? (sound.audioCue
+      ? ensureSentence(`Audio cues: ${sound.audioCue}`)
+      : 'Audio cues: natural room tone only, no BGM.')
     : '';
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
-    sentenceFromParts([
+    narrative,
+    proseFromParts([
       cameraIntent,
       plan.ambience,
       plan.pacing,
       plan.durationBudget,
     ]),
-    audioEnabled && normalizeText(plan.dialogue) ? ensureSentence(plan.dialogue) : '',
+    audioEnabled && sound.dialogue ? ensureSentence(sound.dialogue) : '',
     audioSentence,
     plan.continuityAnchors.length > 0
       ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
@@ -1567,14 +1719,15 @@ function compileSeedancePrompt(
 
 function compileKlingShotPrompt(plan: VideoScenePlan, shot: VideoShotPlan): string {
   return joinPromptSentences([
-    sentenceFromParts([
-      shot.title,
+    // Not the shot's title: it is the planner's label for the shot, and it led the prompt as
+    // "@hero feature @serum, …" in a live run.
+    withSpokenLineQuoted(proseFromParts([
       shot.startState,
       shot.actionBeat || plan.subjectAction,
       shot.endState,
       plan.environment,
-    ]),
-    sentenceFromParts([
+    ]), plan.dialogue, '"'),
+    proseFromParts([
       shot.camera || plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1599,17 +1752,17 @@ function compileKlingPrompt(plan: VideoScenePlan, context?: EnhancerContext): st
   const shot = resolveVideoShot(plan, context);
   if (shot) {
     const shotPrompt = compileKlingShotPrompt(plan, shot);
-    const dialogue = normalizeText(plan.dialogue);
+    const dialogue = soundStillToWrite(plan, shotPrompt).dialogue;
     return dialogue ? joinPromptSentences([shotPrompt, ensureSentence(dialogue)]) : shotPrompt;
   }
 
   return joinPromptSentences([
-    sentenceFromParts([
+    proseFromParts([
       plan.sceneGoal,
       plan.subjectAction,
       plan.environment,
     ]),
-    sentenceFromParts([
+    proseFromParts([
       plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1628,18 +1781,20 @@ function compileSingleClipPrompt(
 ): string {
   const shot = resolveVideoShot(plan, context);
   const silent = playbook?.audioBehavior === 'none';
-  const dialogueSentence = !silent && normalizeText(plan.dialogue)
-    ? ensureSentence(plan.dialogue)
+  const narrative = buildShotNarrative(plan, shot);
+  const sound = soundStillToWrite(plan, narrative);
+  const dialogueSentence = !silent && sound.dialogue
+    ? ensureSentence(sound.dialogue)
     : '';
   const audioSentence = playbook?.audioBehavior === 'always'
-    ? buildAlwaysOnAudioSentence(plan)
-    : (!silent && context?.sound && normalizeText(plan.audioCue)
-      ? ensureSentence(`Audio: ${normalizeText(plan.audioCue)}`)
+    ? buildAlwaysOnAudioSentence(sound.audioCue)
+    : (!silent && context?.sound && sound.audioCue
+      ? ensureSentence(`Audio: ${sound.audioCue}`)
       : '');
 
   return joinPromptSentences([
-    buildShotNarrative(plan, shot),
-    sentenceFromParts([
+    narrative,
+    proseFromParts([
       shot?.camera || plan.cameraMovement,
       plan.ambience,
       plan.pacing,
@@ -1663,9 +1818,18 @@ function parseSecondsBudget(plan: VideoScenePlan, context?: EnhancerContext): nu
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 8;
 }
 
+/**
+ * A beat without the time window the planner wrote at its head ("3-7s: …"): the timeline writes
+ * each beat's window itself, and a second one inside it reads as a timeline within a timeline.
+ */
+function withoutOwnTimeStamp(text: string): string {
+  return normalizeText(text).replace(/^\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\s*s(?:ec(?:onds?)?)?\s*:\s*/i, '');
+}
+
 function compileTimelinePrompt(
   plan: VideoScenePlan,
-  context?: EnhancerContext
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook
 ): string {
   const totalSeconds = parseSecondsBudget(plan, context);
   const shots = plan.shots.length > 0 ? plan.shots : [{
@@ -1678,7 +1842,7 @@ function compileTimelinePrompt(
     transition: '',
   }];
 
-  const summary = sentenceFromParts([
+  const summary = proseFromParts([
     plan.sceneGoal || plan.subjectAction,
     plan.environment,
     plan.ambience,
@@ -1690,20 +1854,23 @@ function compileTimelinePrompt(
     const start = Math.round(cursor);
     cursor += beatLength;
     const end = index === shots.length - 1 ? totalSeconds : Math.round(cursor);
-    const beat = sentenceFromParts([
-      shot.startState,
-      shot.actionBeat || plan.subjectAction,
-      shot.endState,
+    const beat = proseFromParts([
+      withoutOwnTimeStamp(shot.startState),
+      withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
+      withoutOwnTimeStamp(shot.endState),
       shot.camera || plan.cameraMovement,
     ]);
-    return `${start}-${end}s: ${beat}`;
+    return `${start}-${end}s: ${withSpokenLineQuoted(beat, plan.dialogue, '"')}`;
   });
 
-  const dialogue = normalizeText(plan.dialogue);
-  const audioParts = [dialogue, normalizeText(plan.audioCue)].filter((part) => part.length > 0);
-  const audioLine = audioParts.length > 0
-    ? ensureSentence(`Audio: ${audioParts.join(' ')}`)
-    : 'Audio: natural ambient sound only, no music.';
+  const sound = soundStillToWrite(plan, [summary, ...beats].join(' '));
+  const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
+  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off.
+  const audioLine = runHasSoundOff(playbook, context)
+    ? ''
+    : audioParts.length > 0
+      ? ensureSentence(`Audio: ${audioParts.join(' ')}`)
+      : 'Audio: natural ambient sound only, no music.';
 
   const continuity = plan.continuityAnchors.length > 0
     ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
@@ -1718,12 +1885,12 @@ function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerCont
   const shot = resolveVideoShot(plan, context);
 
   return joinPromptSentences([
-    sentenceFromParts([
+    proseFromParts([
       shot?.startState,
       shot?.actionBeat || plan.subjectAction,
       shot?.endState,
     ]),
-    sentenceFromParts([
+    proseFromParts([
       shot?.camera || plan.cameraMovement,
       plan.ambience,
     ]),
@@ -1744,7 +1911,7 @@ function compileVideoPrompt(
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
     case 'timeline':
-      return compileTimelinePrompt(plan, context);
+      return compileTimelinePrompt(plan, context, playbook);
     case 'bracket-camera':
       return compileBracketCameraPrompt(plan, context);
     case 'kling-shot':

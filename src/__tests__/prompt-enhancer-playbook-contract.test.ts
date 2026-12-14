@@ -158,7 +158,9 @@ describe('prompt enhancer playbook contract', () => {
         'generates audio unconditionally'
       );
     }
-    expect(getEnhancerPlaybookById('kling-3.0-turbo')?.audioBehavior).toBe('none');
+    // Kie's Turbo endpoints "always include an audio track" (read 2026-12-14); it was held silent
+    // until then, and Enhance took a creator's spoken line out (prompt-enhancer-audio-switch.test.ts).
+    expect(getEnhancerPlaybookById('kling-3.0-turbo')?.audioBehavior).toBe('always');
     expect(getEnhancerPlaybookById('hailuo-2.3')?.audioBehavior).toBe('none');
   });
 
@@ -381,7 +383,7 @@ describe('dialect compilers', () => {
   it('drops dialogue on silent routes', () => {
     const artifacts = buildPromptEnhancementArtifacts(
       'video',
-      'kling-3.0-turbo',
+      'hailuo-2.3',
       JSON.stringify({
         sceneGoal: 'creator demo',
         subjectAction: 'a creator lifts the serum',

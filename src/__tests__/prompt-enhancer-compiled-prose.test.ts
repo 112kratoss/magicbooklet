@@ -1,0 +1,243 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildEnhancerSystemPrompt, buildPromptEnhancementArtifacts, type EnhancerContext } from '@/lib/prompt-enhancer';
+
+/**
+ * How a video plan reads once compiled. The plans below have the shape the planner really
+ * returns (read from a live run of `npm run eval:enhancer` on 2026-12-14): each field a full,
+ * capitalised sentence, and the spoken line written into the action as well as into `dialogue`.
+ * Compiled as they were, a prompt read "…behind the counter, The barista glides…" and said its
+ * line two or three times, which a video model may speak as often.
+ */
+
+const LINE = 'Here you go, enjoy.';
+
+const SPOKEN_PLAN = {
+  sceneGoal: 'A barista hands a coffee to a customer',
+  subjectAction: 'The barista slides the cup across the counter and speaks',
+  environment: 'A cozy, dimly lit modern coffee shop with exposed brick in the background and a dark wood counter.',
+  cameraMovement: 'Eye-level medium shot making a subtle continuous push-in towards the mug',
+  continuityAnchors: ['the dark apron', 'the ceramic cup'],
+  ambience: 'Warm ambient light with soft shadows across the counter',
+  audioCue: 'The soft clink of the ceramic mug touching the wood counter,',
+  pacing: 'Smooth, steady, natural motion',
+  dialogue: `Barista says: "${LINE}"`,
+  durationBudget: '5s',
+  shots: [{
+    index: 1,
+    title: 'Hand-off',
+    startState: 'Barista holding a coffee cup behind the wooden counter, starting to move it forward',
+    actionBeat: `The barista gracefully glides the coffee cup forward across the counter, smiling warmly while saying '${LINE}'`,
+    endState: 'The coffee cup rests near the front of the frame with steam gently rising',
+    camera: 'Eye-level medium shot making a subtle continuous push-in towards the mug',
+    transition: '',
+  }],
+};
+
+function compile(model: string, plan: Record<string, unknown>, context: EnhancerContext = { duration: 5, sound: true }): string {
+  return buildPromptEnhancementArtifacts('video', model, JSON.stringify(plan), context, 'barista hands over a coffee')
+    .compiledPrompt;
+}
+
+function count(text: string, needle: string): number {
+  return text.toLowerCase().split(needle.toLowerCase()).length - 1;
+}
+
+describe.each([
+  'kling-3.0-turbo',
+  'seedance-2',
+  'seedance-2-5',
+  'kling-3.0-video',
+  'veo-3.1',
+])('a compiled %s prompt', (model) => {
+  const prompt = compile(model, SPOKEN_PLAN);
+
+  it('says the spoken line once', () => {
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+  });
+
+  it('ends each planner sentence instead of splicing it to the next with a comma', () => {
+    expect(prompt).not.toMatch(/, (The barista|The coffee cup|A cozy)/);
+    expect(prompt).toContain('starting to move it forward. The barista gracefully glides');
+    expect(prompt).toContain('The coffee cup rests near the front of the frame with steam gently rising.');
+  });
+
+  it('leaves no comma or colon hanging before a full stop', () => {
+    expect(prompt).not.toMatch(/[,;:]\s*\./);
+  });
+});
+
+describe('a line the planner also wrote into the audio cue', () => {
+  it.each(['seedance-2', 'kling-3.0-turbo', 'seedance-2-5'])('is spoken once by %s, and the rest of the cue stays', (model) => {
+    const prompt = compile(model, {
+      ...SPOKEN_PLAN,
+      audioCue: `Barista speaking cheerfully: "${LINE}" Gentle cafe murmur and a quiet espresso machine.`,
+    });
+
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+    expect(prompt).toContain('Gentle cafe murmur and a quiet espresso machine.');
+  });
+
+  it('is written once from dialogue when nothing else carries it', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'The barista glides the coffee cup forward across the counter and smiles' }],
+    });
+
+    expect(prompt).toContain(`Barista says: "${LINE}"`);
+    expect(count(prompt, 'Here you go, enjoy')).toBe(1);
+  });
+});
+
+describe('the line where the narrative speaks it', () => {
+  it.each(['kling-3.0-turbo', 'seedance-2', 'seedance-2-5', 'kling-3.0-video'])('%s reads it in double quotes', (model) => {
+    expect(compile(model, SPOKEN_PLAN)).toContain(`while saying "${LINE}"`);
+  });
+
+  it('Veo reads it in no quotes, and is told to draw no subtitles', () => {
+    const prompt = compile('veo-3.1', SPOKEN_PLAN);
+
+    expect(prompt).toContain(`while saying ${LINE}`);
+    expect(prompt).not.toMatch(/["'“”]Here you go/);
+    expect(prompt).toContain('(no subtitles)');
+  });
+
+  it('leaves an apostrophe and another quotation alone', () => {
+    const prompt = compile('seedance-2', {
+      ...SPOKEN_PLAN,
+      environment: "The cafe's chalkboard reads 'Fresh today' above the barista's counter in warm morning light",
+    });
+
+    expect(prompt).toContain("The cafe's chalkboard reads 'Fresh today' above the barista's counter");
+  });
+});
+
+describe('what a compiled prompt leaves out', () => {
+  it.each(['kling-3.0-turbo', 'seedance-2', 'kling-3.0-video', 'veo-3.1'])('%s has no sentence that is only the clip length', (model) => {
+    expect(compile(model, SPOKEN_PLAN)).not.toMatch(/(^|\. )5s\./);
+    expect(compile(model, { ...SPOKEN_PLAN, durationBudget: '5 seconds' })).not.toContain('5 seconds.');
+    expect(compile(model, { ...SPOKEN_PLAN, durationBudget: '5-second clip' })).not.toMatch(/5-second clip/i);
+  });
+
+  it('a Kling shot does not open on the shot\'s title', () => {
+    const prompt = compile('kling-3.0-video', SPOKEN_PLAN);
+
+    expect(prompt).not.toContain('Hand-off');
+    expect(prompt.startsWith('Barista holding a coffee cup')).toBe(true);
+  });
+});
+
+describe('a field that opens on a reference handle', () => {
+  it('is a sentence like any other', () => {
+    const prompt = compile('kling-3.0-video', {
+      ...SPOKEN_PLAN,
+      dialogue: '',
+      shots: [{
+        index: 1,
+        title: '',
+        startState: '@hero stands behind a sleek vanity with @serum resting on the marble',
+        actionBeat: '@hero lifts @serum into frame while turning to smile into the camera',
+        endState: '@hero holds @serum steadily near shoulder height',
+        camera: 'Medium close-up slow push-in',
+        transition: '',
+      }],
+    }, {
+      duration: 5,
+      sound: false,
+      elementReferences: [{ handle: '@hero', displayName: 'Creator' }, { handle: '@serum', displayName: 'Serum' }],
+    });
+
+    expect(prompt).toContain('resting on the marble. @hero lifts @serum into frame while turning to smile into the camera. @hero holds @serum steadily near shoulder height.');
+  });
+});
+
+describe('short lowercase fragments', () => {
+  it('are still joined with commas, as a hand-written prompt is', () => {
+    const prompt = compile('kling-3.0-turbo', {
+      sceneGoal: 'creator demo in a kitchen',
+      subjectAction: 'a creator lifts the frother and shows it to camera',
+      environment: 'inside a bright modern kitchen',
+      cameraMovement: 'steady medium shot',
+      ambience: 'warm daylight',
+      pacing: 'clear and paced',
+      durationBudget: '5-second clip',
+    });
+
+    expect(prompt).toContain('a creator lifts the frother and shows it to camera, inside a bright modern kitchen.');
+    expect(prompt).toContain('steady medium shot, warm daylight, clear and paced, 5-second clip.');
+  });
+});
+
+describe('a timeline prompt (Seedance 2.5, MiniMax H3)', () => {
+  const BEATS = {
+    ...SPOKEN_PLAN,
+    dialogue: '',
+    audioCue: 'silk rustling',
+    shots: [
+      { index: 1, title: '', startState: '', actionBeat: 'A perfume bottle lies half hidden in burgundy silk', endState: '', camera: 'Close-up, static', transition: '' },
+      { index: 2, title: '', startState: '', actionBeat: 'A hand lifts the bottle clear of the fabric', endState: '', camera: 'Slow tilt up', transition: '' },
+      { index: 3, title: '', startState: '', actionBeat: 'The bottle turns into a beam of light', endState: '', camera: 'Hold', transition: '' },
+    ],
+  };
+
+  it('gives each beat its own time window', () => {
+    const prompt = compile('seedance-2-5', BEATS, { duration: 9, sound: true });
+
+    expect(prompt).toContain('0-3s: A perfume bottle lies half hidden in burgundy silk');
+    expect(prompt).toContain('3-6s: A hand lifts the bottle clear of the fabric');
+    expect(prompt).toContain('6-9s: The bottle turns into a beam of light');
+  });
+
+  it('drops the time stamps a planner wrote inside a beat, so none is nested in ours', () => {
+    const prompt = compile('seedance-2-5', {
+      ...BEATS,
+      shots: [{
+        index: 1,
+        title: '',
+        startState: '0-3s: Close-up on burgundy silk with a bottle half hidden in the folds',
+        actionBeat: '3-7s: A hand lifts the perfume bottle into the clear air above the silk',
+        endState: '7 - 10 s: The bottle turns toward a bright key light',
+        camera: 'Close-up, panning upward',
+        transition: '',
+      }],
+    }, { duration: 10, sound: true });
+
+    expect(prompt).toContain('0-10s: Close-up on burgundy silk');
+    expect(prompt).not.toMatch(/\d+\s*-\s*\d+\s*s:.*\d+\s*-\s*\d+\s*s:/);
+    expect(prompt).not.toContain('3-7s');
+  });
+
+  it.each(['seedance-2-5', 'minimax-h3'])('asks the %s planner for one shot per beat, without time stamps', (model) => {
+    const system = buildEnhancerSystemPrompt('video', model, { duration: 10, sound: true }, 'a perfume reveal');
+
+    expect(system).toContain('one entry in shots per beat');
+    expect(system).not.toContain('use at most one detailed shot entry');
+    expect(system).toContain('Write no time stamps');
+  });
+});
+
+describe('what the planner is told about its fields', () => {
+  it('a single clip keeps the spoken line in dialogue alone', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-3.0-turbo', { duration: 5 }, 'she says "hi"');
+
+    expect(system).toContain('Field rules:');
+    expect(system).toContain('only in dialogue');
+    expect(system).toContain('audioCue is sound other than speech');
+  });
+
+  it('a multi-shot run is not told to move its lines out of their shots', () => {
+    const system = buildEnhancerSystemPrompt(
+      'video',
+      'kling-3.0-video',
+      { duration: 10, isMultiShot: true, shotCount: 2 },
+      'shot one she says "hi", shot two he waves',
+    );
+
+    expect(system).toContain('Field rules:');
+    expect(system).not.toContain('only in dialogue');
+  });
+
+  it('an image plan is told nothing about video fields', () => {
+    expect(buildEnhancerSystemPrompt('image', 'gpt-image-2', {}, 'a product still')).not.toContain('Field rules:');
+  });
+});
