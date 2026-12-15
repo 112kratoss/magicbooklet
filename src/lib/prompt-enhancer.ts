@@ -2649,13 +2649,20 @@ function trimToMaxChars(
     return prompt;
   }
 
-  // A sentence may close inside its quotes ('…every morning." No logos.' is two).
-  const sentences = prompt.split(/(?<=[.!?]["”']?)\s+/);
-  while (sentences.length > 1 && measure(sentences.join(' ')) > maxChars) {
-    sentences.pop();
+  // A sentence may close inside its quotes ('…every morning." No logos.' is two); a Chinese or
+  // Japanese one closes on its own mark, with no space after it, and is joined back with none.
+  const pieces = prompt.split(/((?<=[.!?。！？]["”'」』]?)\s+|(?<=[。！？]["”'」』]?)(?=[^\s"”'」』]))/);
+  const sentences = pieces.filter((_, index) => index % 2 === 0);
+  const joiners = pieces.filter((_, index) => index % 2 === 1).map((space) => (space ? ' ' : ''));
+  const firstSentences = (count: number) => sentences
+    .slice(1, count)
+    .reduce((text, sentence, index) => `${text}${joiners[index]}${sentence}`, sentences[0]);
+  let count = sentences.length;
+  while (count > 1 && measure(firstSentences(count)) > maxChars) {
+    count -= 1;
   }
 
-  let trimmed = sentences.join(' ');
+  let trimmed = firstSentences(count);
   if (measure(trimmed) > maxChars) {
     // The longest start of it the provider's count lets through. What that count adds (an
     // element mention at its figure, a Chinese character counted twice) depends on what the cut
@@ -3348,7 +3355,7 @@ function compileSingleClipPrompt(
 }
 
 // A cut by its kind alone ("hard cut", "a match cut to"), and an opening that names its own.
-const BARE_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)(?:\s+to)?$/i;
+const BARE_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)(?:\s+(?:in)?to)?$/i;
 // "The cut flowers" and "Cuts of meat" name none.
 const OPENS_ON_CUT = /^(?:(?:(?:a|an|the)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)s?(?:\s+(?:to|into|in|out|from|back)\b|\s*[.,:;]|$)|(?:the\s+)?(?:camera|scene|shot|view|picture|edit)\s+(?:then\s+)?(?:cuts|dissolves|fades|switches|jumps)\b)/i;
 
@@ -3369,7 +3376,7 @@ function cutIntoShot(transition: string, opening: string): string {
   // planner spelled it; standing alone, any transition drops the "to" it would join with.
   const bare = BARE_CUT.test(kind);
   const lead = (bare && !/^(?:a|an)\s/i.test(kind) ? `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}` : kind)
-    .replace(/\s+to$/i, '');
+    .replace(/\s+(?:in)?to$/i, '');
   if (bare && open && FRAMING_PHRASE.test(open.replace(/[\s.]+$/, ''))) {
     return ensureSentence(`${capitalizeFirst(lead)} to ${open.charAt(0).toLowerCase()}${open.slice(1)}`);
   }

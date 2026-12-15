@@ -77,6 +77,17 @@ describe('HappyHorse counts a Chinese character as two, as Alibaba does', () => 
     expect(han(zh)).toBeGreaterThan(2300);
   });
 
+  it('keeps an English sentence and cuts the Chinese block after it at a full stop, not drops it whole', () => {
+    const sentence = '一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。';
+    const mixed = compile(`The grandmother tells a story. ${sentence.repeat(70)}`);
+    expect(mixed.startsWith('The grandmother tells a story. 一只纸船')).toBe(true);
+    expect(mixed.length + han(mixed)).toBeLessThanOrEqual(4800);
+    expect(han(mixed)).toBeGreaterThan(2000);
+    expect(mixed.endsWith('。')).toBe(true);
+    // Chinese sentences are joined back as written, with no space between them.
+    expect(mixed).not.toContain('。 一');
+  });
+
   it('holds an English prompt to 4,800 characters as written', () => {
     const en = compile(Array.from({ length: 80 }, () => 'A paper boat drifts down a rain gutter while drops ripple the water around it.').join(' '));
     expect(en.length).toBeLessThanOrEqual(4800);

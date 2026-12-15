@@ -639,6 +639,10 @@ describe('review: a shot label is dropped only where the compiler owns the label
       .toContain('A hard cut. A close-up of the barista\'s flour-dusted hands.');
     expect(compile('ltx-2.5-fast', shots({ startState: 'A close-up of the cup.', transition: 'whip pan to' }), { duration: 8 }))
       .toContain('Whip pan. A close-up of the cup.');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'A close-up of the cup.', transition: 'dissolve into' }), { duration: 8 }))
+      .toContain('A dissolve to a close-up of the cup.');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'The barista leans in.', transition: 'dissolve into' }), { duration: 8 }))
+      .toContain('A dissolve. The barista leans in.');
     // An action that opens on its own cut is not cut into twice; "the cut flowers" is no cut.
     const cutInAction = compile('ltx-2.5-fast', shots({ actionBeat: 'Cut to the steam curling up from the cup.' }), { duration: 8 });
     expect(cutInAction).toContain('Static frame. Cut to the steam curling up from the cup.');
