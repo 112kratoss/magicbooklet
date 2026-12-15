@@ -15,6 +15,8 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * autoplays, or one the viewer started by hand. One the browser refuses to
  * start passes the turn to the next. A hidden page keeps the queue as it is,
  * for the hand-back that runs as the viewer comes back (`handBackOnReturn`).
+ * One an open dialog covers is passed by and keeps its place
+ * (`coveredByDialog`).
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -61,13 +63,28 @@ function handBackOnReturn() {
 }
 
 /**
+ * Whether an open modal dialog that does not hold the clip is drawn over it:
+ * the remix page's original creation over its result, an input's full-size
+ * layer over the details view's clip on /creations. The hand-back passes such
+ * a clip by and keeps its place, as it keeps it behind full screen: started
+ * there, it played behind the dialog, with sound (review of #1096,
+ * 2026-12-16). Closing the dialog takes the clip it holds with it, and that
+ * clip's going hands back again; one that holds no clip (a question) hands
+ * nothing back as it closes, and the next stop does. `aria-modal` dialogs are
+ * drawn only while open; the toasts go by the same rule (`FeedbackViewport`).
+ */
+function coveredByDialog(media: HTMLMediaElement) {
+  return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((dialog) => !dialog.contains(media));
+}
+
+/**
  * What an ambient preview starting now gives way to: a preview that is not
  * ambient and plays on screen, or in picture-in-picture, where the viewer sent
  * it (`playing`); or one that waits for the hand-back now due to it, paused,
- * set to autoplay and on screen (`due`), as when the shelf steps on inside the
- * hand-back's delay. How much of a clip must be in view is that clip's own
- * rule (the feed's carousel plays its clip from 45 %, and a clip the viewer
- * started plays wherever it is), so the two never disagree.
+ * set to autoplay, on screen and under no dialog (`due`), as when the shelf
+ * steps on inside the hand-back's delay. How much of a clip must be in view is
+ * that clip's own rule (the feed's carousel plays its clip from 45 %, and a
+ * clip the viewer started plays wherever it is), so the two never disagree.
  */
 function givesWayTo(media: HTMLMediaElement): 'playing' | 'due' | null {
   for (const [other, preview] of mountedPreviews) {
@@ -76,7 +93,8 @@ function givesWayTo(media: HTMLMediaElement): 'playing' | 'due' | null {
   }
   const due = waiting.some((other) => {
     const preview = mountedPreviews.get(other);
-    return other !== media && !!preview && !preview.ambient && other.paused && other.autoplay && preview.onScreen();
+    return other !== media && !!preview && !preview.ambient && other.paused && other.autoplay && preview.onScreen()
+      && !coveredByDialog(other);
   });
   return due ? 'due' : null;
 }
@@ -114,19 +132,29 @@ function handBackSoon() {
       const others = waiting.filter((media) => !mountedPreviews.get(media)?.ambient);
       waiting.splice(0, waiting.length, ...ambientOnes, ...others);
     }
-    for (let media = waiting.pop(); media; media = waiting.pop()) {
-      if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
-      try {
-        // A preview the browser will not start stays paused, and the next one
-        // waiting gets its turn: a shelf clip waiting behind it would otherwise
-        // wait with nothing playing (review of #1088, 2026-12-15).
-        void media.play()?.catch(() => {
-          if (waiting.length) handBackSoon();
-        });
-      } catch {
-        continue;
+    // One a dialog covers keeps its place, in the order it waited in.
+    const covered: HTMLMediaElement[] = [];
+    try {
+      for (let media = waiting.pop(); media; media = waiting.pop()) {
+        if (!media.paused || !media.autoplay || !mountedPreviews.get(media)?.onScreen()) continue;
+        if (coveredByDialog(media)) {
+          covered.unshift(media);
+          continue;
+        }
+        try {
+          // A preview the browser will not start stays paused, and the next one
+          // waiting gets its turn: a shelf clip waiting behind it would otherwise
+          // wait with nothing playing (review of #1088, 2026-12-15).
+          void media.play()?.catch(() => {
+            if (waiting.length) handBackSoon();
+          });
+        } catch {
+          continue;
+        }
+        return;
       }
-      return;
+    } finally {
+      waiting.push(...covered);
     }
   }, INLINE_MEDIA_HAND_BACK_DELAY_MS);
 }
@@ -142,7 +170,8 @@ function handBackSoon() {
  * clip just before leaving, or in picture-in-picture) runs as they return
  * (`handBackOnReturn`). One preview plays at a time: the one that
  * starts pauses the others, and once it stops the last autoplaying one it
- * paused in view plays again (`waiting`).
+ * paused in view plays again (`waiting`), unless an open dialog covers that
+ * one (`coveredByDialog`).
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
  * every step of the row) gives way instead to a preview that is not ambient

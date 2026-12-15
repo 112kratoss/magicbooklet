@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InlineMediaVideo from '@/components/InlineMediaVideo';
+import { StudioMediaPreviewModal } from '@/components/StudioMediaPreviewModal';
 import { INLINE_MEDIA_HAND_BACK_DELAY_MS, useInlineMediaPlayback } from '@/components/useInlineMediaPlayback';
 let observers: Array<{ callback: IntersectionObserverCallback; disconnect: ReturnType<typeof vi.fn> }>;
 beforeEach(() => {
@@ -330,7 +331,8 @@ it('takes a tab switch for no stop: the clip the viewer watched keeps the page a
     start(this as HTMLVideoElement);
     return Promise.resolve();
   });
-  // Shaped like the details view on /creations with an input video opened over the creation's clip.
+  // Shaped like the details view on /creations with an input video opened over the creation's clip,
+  // the full-size layer it opens in left out: under that dialog the last step hands nothing back.
   const { container } = render(<><InlineMediaVideo src="/details.mp4" autoPlay loop /><InlineMediaVideo src="/expanded.mp4" autoPlay /></>);
   const [details, expanded] = [...container.querySelectorAll('video')];
   start(details); start(expanded);
@@ -475,6 +477,70 @@ it('hands nothing back to a preview hidden behind another shown full screen unti
   } finally {
     delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
   }
+});
+// Review of #1096 (2026-12-16): on the remix page (/create-video) the viewer watches their result,
+// opens the original creation over it (its clip pauses the result's) and pauses that clip, or
+// scrolls it out of view in the dialog's panel. The hand-back started the result behind the
+// dialog, with sound.
+it.each([
+  ['pauses it', (clip: HTMLVideoElement) => stop(clip)],
+  ['scrolls it out of view in the dialog', (clip: HTMLVideoElement) => {
+    observers.at(-1)!.callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    fireEvent.pause(clip);
+  }],
+])('hands nothing back to a clip under an open dialog as the viewer %s: it plays once the dialog closes', (_way, stopDialogClip) => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const page = (open: boolean) => (
+    <>
+      <InlineMediaVideo src="/result.mp4" controls autoPlay loop />
+      <StudioMediaPreviewModal isOpen={open} onClose={() => undefined} mediaType="video" src="/original.mp4" alt="Original creation" title="Original Creation" />
+    </>
+  );
+  const { rerender } = render(page(false));
+  const result = document.querySelector('video')!;
+  start(result);
+  rerender(page(true));
+  const original = document.querySelectorAll('video')[1];
+  start(original);
+  expect(result.paused).toBe(true);
+  stopDialogClip(original);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(result.paused).toBe(true);
+  // Closed, the dialog takes its clip with it: the result plays again, as it does when the viewer
+  // closes the dialog with that clip still playing.
+  rerender(page(false));
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(result.paused).toBe(false);
+});
+// The same review: no hand-back comes to a clip an open dialog covers, so it is not due one, and a
+// shelf clip that starts meanwhile does not give way to it.
+it('counts no clip an open dialog covers as due a hand-back: a shelf clip that starts does not wait for it', () => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const page = (open: boolean) => (
+    <>
+      <InlineMediaVideo src="/feed.mp4" autoPlay />
+      <AmbientPreview src="/shelf.mp4" />
+      {open ? <div role="dialog" aria-modal="true"><InlineMediaVideo src="/post.mp4" autoPlay /></div> : null}
+    </>
+  );
+  const { container, rerender } = render(page(false));
+  const [feed, shelf] = [...container.querySelectorAll('video')];
+  start(feed);
+  rerender(page(true));
+  const post = container.querySelectorAll('video')[2];
+  start(post);
+  stop(post);
+  waitOutHandBack();
+  start(shelf);
+  waitOutHandBack();
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(shelf.paused).toBe(false);
+  expect(feed.paused).toBe(true);
 });
 it('gives playback to the latest inline preview without pausing unrelated players', () => {
   const { container } = render(<><InlineMediaVideo src="/first.mp4" /><InlineMediaVideo src="/second.mp4" /><video src="/unrelated.mp4" /></>);

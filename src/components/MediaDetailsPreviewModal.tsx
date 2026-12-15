@@ -159,6 +159,7 @@ function MediaDetailsPreviewDialog({
   const portalRoot = typeof document === 'undefined' ? null : document.body;
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const layerRef = useRef<HTMLDivElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const trimmedPrompt = prompt?.trim() ?? '';
   const trimmedBody = body?.trim() ?? '';
@@ -208,8 +209,9 @@ function MediaDetailsPreviewDialog({
         return;
       }
 
-      // Tab goes round the viewer's own controls, never on to the page under it.
-      keepTabInside(event, dialogRef.current);
+      // Tab goes round the viewer's own controls, never on to the page under it, and
+      // round the full-size layer's while it is up.
+      keepTabInside(event, activeMediaPreview ? layerRef.current : dialogRef.current);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -217,6 +219,21 @@ function MediaDetailsPreviewDialog({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [activeMediaPreview, onClose]);
+
+  // The full-size layer is a dialog over the viewer's: it takes the focus as it opens and hands
+  // it back to what opened it as it goes, as the viewer does.
+  const layerOpen = activeMediaPreview !== null;
+  useEffect(() => {
+    if (!layerOpen) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFrame = window.requestAnimationFrame(() => {
+      if (!layerRef.current?.contains(document.activeElement)) layerRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [layerOpen]);
 
   useEffect(() => {
     return () => {
@@ -593,8 +610,15 @@ function MediaDetailsPreviewDialog({
             className="fixed inset-0 z-[90] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
             onClick={() => setActiveMediaPreview(null)}
           >
+            {/* A modal dialog of its own, over the viewer's: a clip of the viewer that an input's
+                clip paused is not handed the page back under it (`useInlineMediaPlayback`). */}
             <div
-              className="relative flex max-h-full w-[calc(100vw-2rem)] max-w-6xl items-center justify-center"
+              ref={layerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Full media preview"
+              tabIndex={-1}
+              className="relative flex max-h-full w-[calc(100vw-2rem)] max-w-6xl items-center justify-center outline-none"
               onClick={(event) => event.stopPropagation()}
             >
               <button
