@@ -257,6 +257,124 @@ it('lets a shelf clip play while no clip that is not ambient plays on screen, an
   expect(shelf.paused).toBe(true);
   expect(feed.paused).toBe(false);
 });
+// Re-check of #1088 (2026-12-15): the hand-back that came due while the tab was hidden emptied
+// the queue, so a clip waiting behind the viewer's own lost its place, and stayed paused once the
+// viewer, back on the tab, paused theirs.
+it('keeps a waiting clip’s place over a tab switch: it plays once the viewer pauses their own clip', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /></>);
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  start(feed); start(viewer);
+  expect(feed.paused).toBe(true);
+  // Another tab in front: the viewer's clip pauses, and its hand-back comes due while hidden.
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.pause(viewer);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // Back: the viewer's clip plays again (its owner plays it, as Home's feed player does), and the
+  // clip that waits keeps waiting behind it for longer than the hand-back's delay.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  start(viewer);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(feed.paused).toBe(true);
+  // The viewer pauses theirs: the clip that waited plays.
+  stop(viewer);
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(feed.paused).toBe(false);
+});
+// Review of #1094 (2026-12-15): the hand-back that came due while the tab was hidden kept its queue
+// but never ran again, so with nothing playing as the viewer came back (they had paused their clip
+// just before leaving, or in picture-in-picture) the clip that waited stayed paused.
+it('runs a hand-back that came due while the tab was hidden once the viewer is back with nothing playing', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /></>);
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  start(feed); start(viewer);
+  expect(feed.paused).toBe(true);
+  // The viewer pauses their clip, and inside the hand-back's delay another tab comes in front.
+  stop(viewer);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // Back with nothing playing: once the delay has passed, the clip that waited plays.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(play).not.toHaveBeenCalled();
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(feed.paused).toBe(false);
+});
+// Re-check of #1094's fix (2026-12-15): the hand-back as the viewer came back took the hook's own
+// pause, as the tab went, for the viewer stopping their clip. Where nothing plays that clip again
+// (every InlineMediaVideo: the details view on /creations, the creators' previews), the clip it had
+// displaced started on return, with sound, behind the one the viewer was watching.
+it('takes a tab switch for no stop: the clip the viewer watched keeps the page as they come back', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  // Shaped like the details view on /creations with an input video opened over the creation's clip.
+  const { container } = render(<><InlineMediaVideo src="/details.mp4" autoPlay loop /><InlineMediaVideo src="/expanded.mp4" autoPlay /></>);
+  const [details, expanded] = [...container.querySelectorAll('video')];
+  start(details); start(expanded);
+  expect(details.paused).toBe(true);
+  // Another tab in front: the hook pauses the clip the viewer watches.
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(expanded.paused).toBe(true);
+  fireEvent.pause(expanded);
+  waitOutHandBack();
+  // Back on the tab: nothing here plays it again, and the clip it displaced keeps waiting.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(details.paused).toBe(true);
+  // The viewer plays theirs again and pauses it: the clip that waited plays then.
+  start(expanded);
+  stop(expanded);
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(details.paused).toBe(false);
+});
+it('hands nothing back for a tab switch shorter than the hand-back’s delay', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/details.mp4" autoPlay loop /><InlineMediaVideo src="/expanded.mp4" autoPlay /></>);
+  const [details, expanded] = [...container.querySelectorAll('video')];
+  start(details); start(expanded);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.pause(expanded);
+  act(() => { vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS / 3); });
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(details.paused).toBe(true);
+});
 it('leaves paused a preview that left the view meanwhile, or one the viewer started by hand', () => {
   vi.useFakeTimers();
   const play = answerPlay();
