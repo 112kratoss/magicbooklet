@@ -11,6 +11,7 @@ import { isVideoGenerationPreview } from '@/lib/generation-media-preview';
 import { createVideoPosterBuffer } from '@/lib/video-poster';
 import { createPostMediaPreview } from '@/lib/post-media-preview';
 import { createPostMediaRendition, type PostMediaTeaserOutcome } from '@/lib/post-media-rendition';
+import { postMediaRenditionSkipError } from '@/lib/skipped-rendition-requeue';
 import type { VideoProbeResult } from '@/lib/video-rendition';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { downloadAllowlistedRemoteMedia } from '@/lib/remote-media-security';
@@ -713,7 +714,7 @@ async function repairPostMediaRendition(
       let skipQuery = supabase.from('post_media').update({
         rendition_status: 'skipped',
         rendition_attempt_count: reservedAttempt,
-        rendition_error: `Rendition skipped: ${rendition.reason}.`,
+        rendition_error: postMediaRenditionSkipError(rendition.reason),
         // The source plays in the rendition's place. A not-smaller skip still
         // encoded it, and the encoder's output size gives its card a ratio.
         ...measuredSizeUpdate(rendition.width, rendition.height),

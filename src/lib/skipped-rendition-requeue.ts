@@ -1,0 +1,74 @@
+import { isMp4ContentType } from '@/lib/post-video-limits';
+
+/**
+ * Which videos that skipped their rendition go back in the rendition queue,
+ * for `scripts/backfills/backfill-skipped-video-renditions.ts`.
+ *
+ * Until 2026-12-15 a not-smaller skip was decided on bytes alone, so a lean
+ * HEVC .mov or VP9 .webm kept no rendition and played its raw file, which many
+ * browsers and phones cannot decode. The sweep now keeps the H.264 MP4 copy of
+ * any source that is not one (`sourcePlaysEverywhere`), and a row put back in
+ * its queue is given one.
+ *
+ * Only the rows that are not MP4s go back: a requeued row is pending until the
+ * sweep reaches it, and a pending row's feed card has no full-length copy, so a
+ * short MP4 that plays today would show its poster for that while. An HEVC
+ * stream stored as `video/mp4` stays as it is, the residual.
+ *
+ * Kept free of the encoder's modules (`server-only`) so the backfill loads
+ * under tsx.
+ */
+
+/** What the repair sweep records of a skip: its reason, which the plan reads. */
+export function postMediaRenditionSkipError(reason: 'not-video' | 'too-large' | 'not-smaller'): string {
+  return `Rendition skipped: ${reason}.`;
+}
+
+export type SkippedRenditionRow = {
+  id: string;
+  content_type: string | null;
+  rendition_error: string | null;
+};
+
+export type SkippedRenditionRequeuePlan = {
+  requeueIds: string[];
+  keptMp4Count: number;
+  otherReasonCount: number;
+  /** The rows a not-smaller skip left, by stored type (`(none)` for no type). */
+  countsByContentType: Record<string, number>;
+};
+
+/** A fresh row for the sweep: pending, no attempt spent, no error. */
+export const SKIPPED_RENDITION_REQUEUE_UPDATE = {
+  rendition_status: 'pending',
+  rendition_attempt_count: 0,
+  rendition_error: null,
+} as const;
+
+const NOT_SMALLER = postMediaRenditionSkipError('not-smaller');
+
+export function planSkippedRenditionRequeue(rows: readonly SkippedRenditionRow[]): SkippedRenditionRequeuePlan {
+  const plan: SkippedRenditionRequeuePlan = {
+    requeueIds: [],
+    keptMp4Count: 0,
+    otherReasonCount: 0,
+    countsByContentType: {},
+  };
+  for (const row of rows) {
+    // A skip at publish records no reason; under the 250 MB upload cap
+    // (`POST_VIDEO_MAX_UPLOAD_BYTES`) the only skip a video can have is not
+    // smaller. Another one put back would only be skipped again.
+    if (row.rendition_error !== null && row.rendition_error !== NOT_SMALLER) {
+      plan.otherReasonCount += 1;
+      continue;
+    }
+    const type = row.content_type ?? '(none)';
+    plan.countsByContentType[type] = (plan.countsByContentType[type] ?? 0) + 1;
+    if (isMp4ContentType(row.content_type)) {
+      plan.keptMp4Count += 1;
+    } else {
+      plan.requeueIds.push(row.id);
+    }
+  }
+  return plan;
+}

@@ -295,15 +295,20 @@ export default function ShowcaseMediaCarousel({
   // ~23 Mbps a stream. Downloads and remixes still read `url` directly.
   //
   // In a feed the server has already decided what may stream (the rendition, a
-  // provably lean source, a long clip's teaser until either is ready, or
-  // nothing): `feedStreamUrl` is that contract, and `url` must never autoplay
-  // there. A page from before the field (undefined) keeps the fallback chain;
-  // null means poster only.
+  // provably lean source, a long clip's teaser while it has no full-length copy
+  // it can stream, or nothing): `feedStreamUrl` is that contract, and `url`
+  // must never autoplay there. A page from before the field (undefined) keeps
+  // the fallback chain; null means poster only.
+  //
+  // Under Save-Data, as under Reduce Motion, nothing starts by itself
+  // (`canPlayMotion`), and a press, the viewer's own choice to spend the data,
+  // plays what the server sends: the whole clip where there is one (owner,
+  // 2026-12-15).
   //
   // Keying on the played URL matters: a rendition can appear mid-session, and
   // reusing the source key would leave the element's terminal error state
   // attached to what is now a different source.
-  const streamUrl = activeItem
+  const activePlaybackUrl = activeItem
     ? (mode === 'feed' && activeItem.feedStreamUrl !== undefined
       ? activeItem.feedStreamUrl ?? ''
       : resolvePlaybackUrl({
@@ -314,12 +319,6 @@ export default function ShowcaseMediaCarousel({
   // The server's teaser is the head of a long clip, not the clip: progress
   // through it is measured against the source (`sourceVideoProgress`).
   const activeTeaserUrl = activeItem?.teaserUrl ?? null;
-  // A feed streams a long clip whole since 2026-12-15 (owner). Under Save-Data
-  // it keeps to the clip's 8-second teaser, as before, and only where the
-  // server lets the clip stream at all; the post's own page plays it whole.
-  const activePlaybackUrl = mode === 'feed' && saveData && streamUrl && activeTeaserUrl
-    ? activeTeaserUrl
-    : streamUrl;
   const playingTeaser = Boolean(activeTeaserUrl) && activePlaybackUrl === activeTeaserUrl;
   // Home's feed player, on a slide with something to stream: a poster-only clip
   // keeps the grid's Play badge, since its player would have nothing to play.

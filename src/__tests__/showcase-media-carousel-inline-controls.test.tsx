@@ -529,8 +529,8 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
-  // The teaser plays only while a long clip's full-length copy is not ready yet
-  // (`resolvePostVideoFeedStreamUrl`), and under Save-Data.
+  // The teaser plays only while a long clip has no full-length copy it can
+  // stream (`resolvePostVideoFeedStreamUrl`).
   it('draws no seek bar, no time and no sound button for a teaser, the silent head of a longer clip', () => {
     render(
       <ShowcaseMediaCarousel
@@ -567,7 +567,9 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument();
   });
 
-  it('keeps a long clip to its teaser under Save-Data, played on a press', () => {
+  // Owner, 2026-12-15: under Save-Data nothing starts by itself, and a press,
+  // the viewer's own choice to spend the data, plays the whole clip.
+  it('plays the whole of a long clip on a press under Save-Data, and nothing before it', () => {
     stubSaveData(true);
     const { container } = render(
       <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[longClip()]} />,
@@ -578,10 +580,11 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(video).not.toHaveAttribute('src');
 
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    expect(video).toHaveAttribute('src', LONG_CLIP_TEASER);
+    expect(video).toHaveAttribute('src', LONG_CLIP_RENDITION);
+    expect(video).not.toHaveAttribute('src', LONG_CLIP_TEASER);
     expect(playSpy).toHaveBeenCalled();
-    expect(screen.queryByRole('slider')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
+    expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument();
   });
 
   it('plays what the server sends under Save-Data for a clip with no teaser', () => {

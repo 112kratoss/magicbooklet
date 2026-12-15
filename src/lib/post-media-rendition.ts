@@ -2,6 +2,7 @@ import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getMediaContentHash } from '@/lib/media-preview-metadata';
+import { isMp4ContentType } from '@/lib/post-video-limits';
 import { SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL } from '@/lib/showcase-media-cache';
 import { toStorageUploadBody } from '@/lib/storage-upload-body';
 import {
@@ -63,6 +64,23 @@ export function buildPostMediaTeaserPath(storagePath: string, contentHash: strin
     ? storagePath.slice(0, extensionIndex)
     : storagePath;
   return `${basePath}.teaser.${contentHash}.mp4`;
+}
+
+/**
+ * Whether a source may play in its rendition's place: 8-bit 4:2:0 H.264 in an
+ * MP4, which every browser and phone decodes. A not-smaller skip is decided on
+ * bytes alone, so without this an HEVC .mov or a VP9 .webm too lean to shrink
+ * was left to play as it is, and failed in Firefox, in Chrome without hardware
+ * HEVC and on some phones (owner, 2026-12-15). Any other source keeps its H.264
+ * MP4 copy whatever its size (`keepWhenNotSmaller`).
+ */
+export function sourcePlaysEverywhere(
+  probe: Pick<VideoProbeResult, 'videoCodec' | 'pixelFormat'>,
+  contentType: string | null | undefined,
+): boolean {
+  return probe.videoCodec === 'h264'
+    && (probe.pixelFormat === 'yuv420p' || probe.pixelFormat === 'yuvj420p')
+    && isMp4ContentType(contentType);
 }
 
 export function isRenditionEligibleVideo(
@@ -155,7 +173,11 @@ export async function createPostMediaRendition({
         onTeaserOutcome?.({ status: 'not-needed' });
       }
 
-      const rendition = await createVideoRenditionFromFile(inputPath, sourceBytes, { sourceLeaseFd });
+      const rendition = await createVideoRenditionFromFile(inputPath, sourceBytes, {
+        sourceLeaseFd,
+        keepWhenNotSmaller: !sourcePlaysEverywhere(inputProbe, resolvedContentType),
+        durationSeconds: inputProbe.durationSeconds,
+      });
 
       const renditionStoragePath = buildPostMediaRenditionPath(
         storagePath,

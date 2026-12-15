@@ -2,16 +2,26 @@ import { describe, expect, it, vi } from 'vitest';
 
 const encode = vi.hoisted(() => vi.fn());
 const encodeTeaser = vi.hoisted(() => vi.fn());
-const probe = vi.hoisted(() => ({ durationSeconds: 2 }));
+const probe = vi.hoisted(() => ({
+  durationSeconds: 2,
+  videoCodec: 'h264' as string | null,
+  pixelFormat: 'yuv420p' as string | null,
+}));
 vi.mock('@/lib/video-rendition', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/video-rendition')>(),
   withVideoInputFile: async (_body: Blob, work: (path: string, bytes: number, lease: number) => unknown) => work('/tmp/fixture.mp4', 1024, 99),
-  probeVideoFile: async () => ({ width: 640, height: 360, durationSeconds: probe.durationSeconds }),
+  probeVideoFile: async () => ({
+    width: 640,
+    height: 360,
+    durationSeconds: probe.durationSeconds,
+    videoCodec: probe.videoCodec,
+    pixelFormat: probe.pixelFormat,
+  }),
   createVideoRenditionFromFile: encode,
   createVideoTeaserFromFile: encodeTeaser,
 }));
 
-import { createPostMediaRendition } from '@/lib/post-media-rendition';
+import { createPostMediaRendition, sourcePlaysEverywhere } from '@/lib/post-media-rendition';
 import { VideoRenditionSkipped } from '@/lib/video-rendition';
 
 const renditionOf = () => createPostMediaRendition({
@@ -38,6 +48,61 @@ describe('createPostMediaRendition skips', () => {
     encode.mockRejectedValueOnce(new VideoRenditionSkipped('too-large', 'Source bytes are outside the rendition budget.'));
 
     await expect(renditionOf()).resolves.toEqual({ status: 'skipped', reason: 'too-large', width: null, height: null });
+  });
+});
+
+// A not-smaller skip leaves the source to play in the rendition's place, and
+// a skip is decided on bytes alone. Only a source every player decodes may be
+// left so; any other keeps its H.264 MP4 copy whatever its size.
+describe('createPostMediaRendition keeps a copy for a source not every player decodes', () => {
+  const renditionFor = (contentType: string, codec: string | null, pixelFormat: string | null) => {
+    probe.durationSeconds = 95;
+    probe.videoCodec = codec;
+    probe.pixelFormat = pixelFormat;
+    encode.mockRejectedValueOnce(new VideoRenditionSkipped('not-smaller', 'Not smaller.'));
+    return createPostMediaRendition({
+      body: new Blob(['clip'], { type: contentType }),
+      contentType,
+      storagePath: 'posts/post-1/0/clip',
+      supabase: {} as never,
+      existingTeaserPath: 'posts/post-1/0/clip.teaser.abc.mp4',
+    });
+  };
+
+  it.each([
+    ['an iPhone HEVC .mov', 'video/quicktime', 'hevc', 'yuv420p10le'],
+    ['an H.264 .mov', 'video/quicktime', 'h264', 'yuv420p'],
+    ['a VP9 .webm', 'video/webm', 'vp9', 'yuv420p'],
+    ['an HEVC .mp4', 'video/mp4', 'hevc', 'yuv420p'],
+    ['a 10-bit H.264 .mp4', 'video/mp4', 'h264', 'yuv420p10le'],
+    ['an .mp4 whose stream could not be read', 'video/mp4', null, null],
+  ])('asks the encoder to keep its copy of %s', async (_name, contentType, codec, pixelFormat) => {
+    encode.mockClear();
+    await renditionFor(contentType, codec, pixelFormat);
+    expect(encode).toHaveBeenCalledWith('/tmp/fixture.mp4', 1024, expect.objectContaining({
+      keepWhenNotSmaller: true,
+      durationSeconds: 95,
+    }));
+  });
+
+  it.each([
+    ['an H.264 .mp4', 'video/mp4', 'h264', 'yuv420p'],
+    ['a full-range H.264 .mp4', 'video/mp4', 'h264', 'yuvj420p'],
+  ])('lets %s be skipped, its source playing in the copy’s place', async (_name, contentType, codec, pixelFormat) => {
+    encode.mockClear();
+    await expect(renditionFor(contentType, codec, pixelFormat)).resolves.toMatchObject({
+      status: 'skipped',
+      reason: 'not-smaller',
+    });
+    expect(encode).toHaveBeenCalledWith('/tmp/fixture.mp4', 1024, expect.objectContaining({
+      keepWhenNotSmaller: false,
+    }));
+  });
+
+  it('reads every player-safe source as one', () => {
+    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv420p' }, 'Video/MP4; codecs="avc1"')).toBe(true);
+    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv420p' }, null)).toBe(false);
+    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv422p' }, 'video/mp4')).toBe(false);
   });
 });
 

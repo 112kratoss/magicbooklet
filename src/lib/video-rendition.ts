@@ -40,9 +40,8 @@ export const RENDITION_CONTENT_TYPE = 'video/mp4';
  * Sources longer than this also get a teaser: a short head of the clip, cut
  * without its audio. Until 2026-12-15 the feed streamed it in place of the full
  * rendition; since then a feed plays a long clip whole once a full-length copy
- * is ready, and the teaser is what it streams until then, what the web streams
- * under Save-Data, and what the Home shelf loops
- * (`resolvePostVideoFeedStreamUrl`).
+ * is ready, and the teaser is what it streams until then and what the Home
+ * shelf loops (`resolvePostVideoFeedStreamUrl`).
  */
 export const TEASER_MIN_SOURCE_SECONDS = 30;
 /**
@@ -76,7 +75,24 @@ export type VideoProbeResult = {
   width: number | null;
   height: number | null;
   durationSeconds: number | null;
+  /** The video stream's codec as ffmpeg names it: `h264`, `hevc`, `vp9`, `av1`. */
+  videoCodec: string | null;
+  /** Its pixel format: `yuv420p` is 8-bit 4:2:0, `yuv420p10le` 10-bit. */
+  pixelFormat: string | null;
 };
+
+/**
+ * The most a rendition can weigh for a clip of this length: its video and
+ * audio bitrate caps, with a quarter more for the encoder's buffer and the
+ * container, and a megabyte so a very short clip has room for its headers.
+ * The bound on a copy kept whatever its size (`keepWhenNotSmaller`), which
+ * the source's own size cannot bound. In whole KiB, as the encoder's output
+ * limit takes it.
+ */
+export function renditionOutputBudgetBytes(durationSeconds: number): number {
+  const bitsPerSecond = (Number.parseInt(RENDITION_MAX_BITRATE, 10) + Number.parseInt(RENDITION_AUDIO_BITRATE, 10)) * 1000;
+  return Math.ceil(durationSeconds * bitsPerSecond / 8 * 1.25 / 1024) * 1024 + 1024 * 1024;
+}
 
 export class VideoRenditionSkipped extends Error {
   readonly reason: 'too-large' | 'not-smaller';
@@ -174,6 +190,8 @@ export function parseVideoProbeOutput(output: string): VideoProbeResult {
   const videoStreamMatch = /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?:\s*Video:.*/.exec(output);
   let width: number | null = null;
   let height: number | null = null;
+  let videoCodec: string | null = null;
+  let pixelFormat: string | null = null;
   if (videoStreamMatch) {
     // Skip any `WxH` inside a bracketed hint such as [SAR 1:1 DAR 16:9].
     const dimensionMatch = /,\s*(\d{2,5})x(\d{2,5})(?:[,\s[]|$)/.exec(videoStreamMatch[0]);
@@ -181,9 +199,16 @@ export function parseVideoProbeOutput(output: string): VideoProbeResult {
       width = Number(dimensionMatch[1]);
       height = Number(dimensionMatch[2]);
     }
+    // `Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, …), …`: the
+    // codec, then, after the codec's own notes, the pixel format.
+    const formatMatch = /Video:\s*([A-Za-z0-9_]+)[^,]*,\s*([A-Za-z0-9_]+)/.exec(videoStreamMatch[0]);
+    if (formatMatch) {
+      videoCodec = formatMatch[1].toLowerCase();
+      pixelFormat = formatMatch[2].toLowerCase();
+    }
   }
 
-  return { width, height, durationSeconds };
+  return { width, height, durationSeconds, videoCodec, pixelFormat };
 }
 
 /**
@@ -316,14 +341,31 @@ export async function probeMediaDurationSeconds(input: string, signal?: AbortSig
 export async function createVideoRenditionFromFile(
   inputPath: string,
   sourceBytes: number,
-  options: { signal?: AbortSignal; sourceLeaseFd?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    sourceLeaseFd?: number;
+    /**
+     * Keep the copy even when it is no smaller than the source: for a source
+     * not every player decodes, which must not play in the copy's place. Its
+     * output is bounded by the clip's length instead, so a length must be
+     * known; without one the copy is skipped as not smaller, as before.
+     */
+    keepWhenNotSmaller?: boolean;
+    durationSeconds?: number | null;
+  } = {},
 ): Promise<VideoRenditionResult> {
   options.signal?.throwIfAborted();
   if (!Number.isSafeInteger(sourceBytes) || sourceBytes <= 0 || sourceBytes > RENDITION_MAX_INPUT_BYTES) {
     throw new VideoRenditionSkipped('too-large', 'Source bytes are outside the rendition budget.');
   }
-  // Anything at/above the savings threshold would already be discarded.
-  const maxOutputBytes = Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
+  const keepWhatever = options.keepWhenNotSmaller === true
+    && typeof options.durationSeconds === 'number'
+    && options.durationSeconds > 0;
+  // Anything at/above the savings threshold would already be discarded, unless
+  // the copy is kept whatever its size, when its length bounds it instead.
+  const maxOutputBytes = keepWhatever
+    ? renditionOutputBudgetBytes(options.durationSeconds as number)
+    : Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
   const workspace = await createMediaScratchWorkspace(maxOutputBytes);
   const outputPath = path.join(workspace.mediaDirectory, 'rendition.mp4');
   // A not-smaller skip takes its size from here, not from probing the file:
@@ -338,7 +380,7 @@ export async function createVideoRenditionFromFile(
       encoderLog);
 
     const { size } = await stat(outputPath);
-    if (size >= sourceBytes * RENDITION_MIN_SAVING_RATIO) {
+    if (!keepWhatever && size >= sourceBytes * RENDITION_MIN_SAVING_RATIO) {
       throw new VideoRenditionSkipped(
         'not-smaller',
         `Rendition (${size} bytes) is not meaningfully smaller than the source (${sourceBytes} bytes).`,
@@ -370,8 +412,8 @@ export async function createVideoRenditionFromFile(
 
 /**
  * Encodes the short silent head of a long clip: what a feed streams until the
- * clip's full-length copy is ready, in place of a skipped source that is not
- * an MP4, and on the web under Save-Data, and what the Home shelf loops
+ * clip's full-length copy is ready, and in place of a source skipped before
+ * 2026-12-15 that is not an MP4, and what the Home shelf loops
  * (`resolvePostVideoFeedStreamUrl`). Same encode ladder as the full
  * rendition, but capped at TEASER_SECONDS and without an audio stream.
  * Deliberately no `not-smaller` check: a trim is always worth keeping — its

@@ -58,9 +58,13 @@ export const POST_VIDEO_UPLOAD_BYTES_MESSAGE = 'Videos must be 250 MB or smaller
  *   someone watches, at most about 11 MB a minute at the rendition's caps,
  *   where the teaser held a clip to 8s; a glance costs roughly what a teaser
  *   did, since a player fetches only a little ahead of what it shows (the app
- *   8s, `FEED_PREVIEW_FORWARD_BUFFER_SECONDS`). The web still plays the teaser
- *   under Save-Data (`ShowcaseMediaCarousel`), and the Home shelf, whose clips
- *   are muted ambient loops, keeps it (`toHomeShelfCreation`).
+ *   8s, `FEED_PREVIEW_FORWARD_BUFFER_SECONDS`). Under Save-Data the web starts
+ *   nothing by itself, and a press plays the whole clip (`ShowcaseMediaCarousel`).
+ *   The Home shelf, whose clips are muted ambient loops, keeps the teaser
+ *   (`toHomeShelfCreation`).
+ * - Since 2026-12-15 a lean source is skipped only when it is H.264 in an
+ *   MP4 (`sourcePlaysEverywhere`); any other gets its H.264 MP4 rendition
+ *   whatever its size. The MP4 gate below holds for the rows skipped before.
  * - The teaser is the fallback while no full-length copy is ready: a long
  *   clip's rendition takes minutes, its teaser seconds.
  * - Returning null (poster-only) rather than falling back to `url` is the
@@ -88,6 +92,6 @@ export function resolvePostVideoFeedStreamUrl(input: {
 }
 
 /** `video/mp4`, whatever its case and parameters. */
-function isMp4ContentType(contentType: string | null): boolean {
+export function isMp4ContentType(contentType: string | null | undefined): boolean {
   return contentType?.split(';')[0]?.trim().toLowerCase() === 'video/mp4';
 }

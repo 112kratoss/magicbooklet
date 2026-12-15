@@ -29,6 +29,7 @@
     "backfill:generation-video-previews": "npm run backfill:media-previews",
     "backfill:generation-preview-dimensions": "tsx --env-file-if-exists=.env.local scripts/backfills/backfill-generation-preview-dimensions.ts",
     "backfill:media-display-renditions": "tsx --env-file-if-exists=.env.local scripts/backfills/backfill-media-display-renditions.ts",
+    "backfill:skipped-video-renditions": "tsx --env-file-if-exists=.env.local scripts/backfills/backfill-skipped-video-renditions.ts",
     "backfill:generation-display-renditions": "tsx --env-file-if-exists=.env.local scripts/backfills/backfill-generation-display-renditions.ts",
     "backfill:post-media-thumbs": "tsx --env-file-if-exists=.env.local scripts/backfills/backfill-post-media-thumbs.ts",
     "backfill:post-media-previews": "npm run backfill:media-previews",

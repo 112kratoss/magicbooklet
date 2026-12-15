@@ -15,6 +15,7 @@ import {
   RENDITION_MAX_HEIGHT,
   RENDITION_MAX_WIDTH,
   RENDITION_MIN_SAVING_RATIO,
+  renditionOutputBudgetBytes,
   TEASER_MIN_SOURCE_SECONDS,
   TEASER_SECONDS,
   VideoRenditionSkipped,
@@ -153,7 +154,23 @@ describe('probing ffmpeg stderr', () => {
       width: null,
       height: null,
       durationSeconds: null,
+      videoCodec: null,
+      pixelFormat: null,
     });
+  });
+
+  // Whether a lean source may play in its rendition's place (`sourcePlaysEverywhere`).
+  it("reads the video stream's codec and pixel format", () => {
+    expect(parseVideoProbeOutput(portraitOutput)).toMatchObject({ videoCodec: 'h264', pixelFormat: 'yuv420p' });
+    // An iPhone recording at a low bitrate: 10-bit HEVC.
+    expect(parseVideoProbeOutput(`
+  Duration: 00:01:35.00, start: 0.000000, bitrate: 980 kb/s
+  Stream #0:0[0x1](und): Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67), 1080x1920, 900 kb/s, 30 fps, 30 tbr, 600 tbn (default)
+`)).toMatchObject({ videoCodec: 'hevc', pixelFormat: 'yuv420p10le' });
+    expect(parseVideoProbeOutput(`
+  Duration: 00:00:45.12, start: 0.000000, bitrate: 600 kb/s
+  Stream #0:0: Video: vp9 (Profile 0), yuv420p(tv, progressive), 1280x720, SAR 1:1 DAR 16:9, 30 fps, 30 tbr, 1k tbn (default)
+`)).toMatchObject({ videoCodec: 'vp9', pixelFormat: 'yuv420p' });
   });
 
   it('handles durations past an hour', () => {
@@ -263,6 +280,47 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
       expect(outcome).toBeInstanceOf(VideoRenditionSkipped);
       expect(outcome).toMatchObject({ reason: 'not-smaller', width: 360, height: 640 });
     }, 60_000);
+
+    // A source not every player decodes keeps the copy that every one does.
+    it('keeps its copy whatever its size when asked to, within the budget its length gives', async () => {
+      const { size } = await stat(phoneClip);
+
+      const rendition = await createVideoRenditionFromFile(phoneClip, size, {
+        keepWhenNotSmaller: true,
+        durationSeconds: 2,
+      });
+
+      // Control: the copy is no smaller, so without the ask it would be skipped.
+      expect(rendition.bytes).toBeGreaterThanOrEqual(size * RENDITION_MIN_SAVING_RATIO);
+      expect(rendition.bytes).toBeLessThanOrEqual(renditionOutputBudgetBytes(2));
+      expect(rendition).toMatchObject({ width: 360, height: 640 });
+    }, 60_000);
+
+    it('skips as before when the length that bounds a kept copy is unknown', async () => {
+      const { size } = await stat(phoneClip);
+
+      const outcome = await createVideoRenditionFromFile(phoneClip, size, {
+        keepWhenNotSmaller: true,
+        durationSeconds: null,
+      }).then(() => 'a rendition was kept', (error: unknown) => error);
+
+      expect(outcome).toMatchObject({ reason: 'not-smaller' });
+    }, 60_000);
+  });
+});
+
+describe('the budget of a copy kept whatever its size', () => {
+  it("holds the rendition's video and audio caps for the clip's length, with room to spare", () => {
+    // 1.4 Mbps of video and 64 kbps of audio for ten minutes is about 110 MB.
+    const tenMinutes = renditionOutputBudgetBytes(600);
+    expect(tenMinutes).toBeGreaterThan(600 * (1_400_000 + 64_000) / 8);
+    expect(tenMinutes).toBeLessThan(160 * 1024 * 1024);
+    // A very short clip still has room for its headers.
+    expect(renditionOutputBudgetBytes(0.5)).toBeGreaterThanOrEqual(1024 * 1024);
+    // In whole KiB, as the encoder's output limit takes it.
+    for (const seconds of [0.5, 2, 37.97, 95.5, 600]) {
+      expect(renditionOutputBudgetBytes(seconds) % 1024).toBe(0);
+    }
   });
 });
 
