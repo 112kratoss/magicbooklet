@@ -451,8 +451,21 @@ describe('prompt enhancer strategy', () => {
     expect(artifacts.compiledPrompt).toContain('Subject: a ChatGPT-style product campaign still');
     expect(artifacts.compiledPrompt).toContain('Preserve: the exact product shape.');
     expect(artifacts.compiledPrompt).toContain('Text: Include readable text "Glow Faster"');
-    expect(artifacts.compiledPrompt).toContain('Use case:');
+    // OpenAI's order is scene, subject, details, constraints: no "Use case:" section, and with no
+    // stated purpose no filler ("Use case: polished creative image." closed every brief).
+    expect(artifacts.compiledPrompt).not.toContain('Use case');
+    expect(artifacts.compiledPrompt).not.toContain('Intended for');
     expect(artifacts.compiledPrompt).toContain('Constraints: no watermark.');
+  });
+
+  it('says a GPT Image brief’s stated purpose in its Scene line', () => {
+    const plan = JSON.stringify({ subject: 'a serum bottle on wet stone', setting: 'a mossy riverbank at dawn' });
+    const withPurpose = buildPromptEnhancementArtifacts('image', 'gpt-image-2', plan, { creativeIntent: 'ugc-ad' }, 'serum on a riverbank');
+    expect(withPurpose.compiledPrompt).toContain('Scene: a mossy riverbank at dawn. Intended for a creator-style social ad.');
+    expect(withPurpose.compiledPrompt).not.toContain('Use case');
+
+    const noScene = buildPromptEnhancementArtifacts('image', 'gpt-image-2', JSON.stringify({ subject: 'a serum bottle' }), { creativeIntent: 'product-video' }, 'serum');
+    expect(noScene.compiledPrompt.split('\n')[0]).toBe('Scene: Intended for a product marketing visual.');
   });
 
   it('compiles Veo prompts without quoted dialogue and keeps one scene per clip', () => {

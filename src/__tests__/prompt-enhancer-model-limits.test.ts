@@ -3,6 +3,7 @@ import path, { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { buildPromptEnhancementArtifacts } from '@/lib/prompt-enhancer';
 import {
   ENHANCER_PROMPT_LIMITS,
   MODEL_ALIASES,
@@ -48,6 +49,49 @@ describe('prompt limits the browser reads', () => {
     ]);
     expect(reached.has(join(SRC_ROOT, 'lib/prompt-quality.ts'))).toBe(true);
     expect([...reached].filter((file) => file.endsWith('prompt-enhancer-playbooks.ts'))).toEqual([]);
+  });
+});
+
+describe('HappyHorse counts a Chinese character as two, as Alibaba does', () => {
+  const han = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  const compile = (subjectAction: string) => buildPromptEnhancementArtifacts(
+    'video',
+    'happyhorse-1.1',
+    JSON.stringify({ subjectAction, environment: '', cameraMovement: '', shots: [] }),
+    { duration: 5 },
+    'a paper boat',
+  ).compiledPrompt;
+
+  it('cuts a long Chinese prompt close to 2,400 characters, at a full stop', () => {
+    const sentence = '一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。';
+    const zh = compile(sentence.repeat(80));
+    expect(zh.length + han(zh)).toBeLessThanOrEqual(4800);
+    // Within one sentence of the cap: taken off the whole, the room was 1,600 characters.
+    expect(zh.length + han(zh)).toBeGreaterThan(4800 - 2 * sentence.length);
+    expect(zh.endsWith('。')).toBe(true);
+  });
+
+  it('cuts 5,000 Chinese characters with no mark in them to fit, not to one character', () => {
+    const zh = compile('雨'.repeat(5000));
+    expect(zh.length + han(zh)).toBeLessThanOrEqual(4800);
+    expect(han(zh)).toBeGreaterThan(2300);
+  });
+
+  it('keeps an English sentence and cuts the Chinese block after it at a full stop, not drops it whole', () => {
+    const sentence = '一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。';
+    const mixed = compile(`The grandmother tells a story. ${sentence.repeat(70)}`);
+    expect(mixed.startsWith('The grandmother tells a story. 一只纸船')).toBe(true);
+    expect(mixed.length + han(mixed)).toBeLessThanOrEqual(4800);
+    expect(han(mixed)).toBeGreaterThan(2000);
+    expect(mixed.endsWith('。')).toBe(true);
+    // Chinese sentences are joined back as written, with no space between them.
+    expect(mixed).not.toContain('。 一');
+  });
+
+  it('holds an English prompt to 4,800 characters as written', () => {
+    const en = compile(Array.from({ length: 80 }, () => 'A paper boat drifts down a rain gutter while drops ripple the water around it.').join(' '));
+    expect(en.length).toBeLessThanOrEqual(4800);
+    expect(en.length).toBeGreaterThan(4600);
   });
 });
 
