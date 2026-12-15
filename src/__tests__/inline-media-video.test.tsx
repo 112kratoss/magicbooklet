@@ -375,6 +375,66 @@ it('hands nothing back for a tab switch shorter than the hand-back’s delay', (
   expect(play).not.toHaveBeenCalled();
   expect(details.paused).toBe(true);
 });
+// Re-check of #1094 (2026-12-15): a clip held over a tab switch kept its hold until it played
+// again or went. Where nothing plays it again (a preset page's result over its muted demo), the
+// clip waiting behind it stayed still once the held clip was scrolled away, or after the viewer
+// had moved on to another clip.
+it('ends a hold as its clip leaves the view: the clip that waited behind it plays', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  // Shaped like a preset page: its muted demo plays by itself, and the viewer plays the result.
+  const { container } = render(<><InlineMediaVideo src="/demo.mp4" autoPlay muted loop /><InlineMediaVideo src="/result.mp4" /></>);
+  const [demo, result] = [...container.querySelectorAll('video')];
+  start(demo); start(result);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.pause(result);
+  waitOutHandBack();
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // The viewer scrolls the result away: it gives up the page, as a clip playing there does.
+  act(() => { observers[1].callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver); });
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(demo.paused).toBe(false);
+});
+it('ends a hold once another clip takes the page: a later return hands back', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/demo.mp4" autoPlay muted loop /><InlineMediaVideo src="/result.mp4" /><InlineMediaVideo src="/other.mp4" /></>);
+  const [demo, result, other] = [...container.querySelectorAll('video')];
+  start(demo); start(result);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.pause(result);
+  waitOutHandBack();
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // The viewer plays another clip and pauses it just before leaving again.
+  start(other);
+  stop(other);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  // Back with nothing playing: the result no longer holds the page, and the demo plays.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(demo.paused).toBe(false);
+});
 it('leaves paused a preview that left the view meanwhile, or one the viewer started by hand', () => {
   vi.useFakeTimers();
   const play = answerPlay();
