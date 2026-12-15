@@ -1055,7 +1055,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? ['- For this model a later shot\'s startState may be a framing with no verb ("a close-up of the steaming loaf"): the app writes "the camera cuts to" in front of it.']
       : []),
     ...(writesProseCuts
-      ? ['- A later shot\'s startState opens on its framing ("A close-up of the steaming bowl."): the app writes its cut in front of it ("A hard cut to a close-up of the steaming bowl.").']
+      ? ['- A later shot\'s startState may be a framing with no verb ("a close-up of the steaming bowl"): the app writes its cut in front of it ("A hard cut to a close-up of the steaming bowl."). A startState that is a sentence follows the cut as a sentence of its own.']
       : []),
     readsH3Fields
       ? '- audioCue is the sound of the scene other than speech and music; music is a score from outside the scene, or empty.'
@@ -3336,23 +3336,27 @@ const OPENS_ON_CUT = /^(?:(?:a|an|the)\s+)?(?:(?:hard|quick|smash|jump|match|str
 
 /**
  * How a later shot of LTX's paragraph opens: its cut named in prose, as Lightricks' guides write
- * one ("A hard cut to a close-up of…"). A cut the planner named by its kind is joined to the
- * shot's opening where that opens on an article; any other transition stands as a sentence of
- * its own; an opening that already names its cut is written as it is; a shot with no transition
- * is a hard cut.
+ * one ("A hard cut to a close-up of…"). A cut the planner named by its kind is joined to an
+ * opening that is a framing with no verb (`FRAMING_PHRASE`, the rule H3's "the camera cuts to"
+ * uses); an opening that is a sentence, and any other transition, follow as sentences of their
+ * own, since "A match cut to the customer sits at the counter" says nothing; an opening that
+ * already names its cut is written as it is; a shot with no transition is a hard cut.
  */
 function cutIntoShot(transition: string, opening: string): string {
   const open = normalizeText(opening);
   if (OPENS_ON_CUT.test(open)) return ensureSentence(open);
   const named = normalizeText(transition).replace(/[\s.,;:]+$/, '');
   const kind = named ? `${named.charAt(0).toLowerCase()}${named.slice(1)}` : 'a hard cut';
-  if (!open) return ensureSentence(capitalizeFirst(kind));
-  if (BARE_CUT.test(kind) && /^(?:a|an|the)\s/i.test(open)) {
-    const lead = /^(?:a|an)\s/i.test(kind) ? kind : `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}`;
-    const into = /\sto$/i.test(lead) ? lead : `${lead} to`;
-    return ensureSentence(`${capitalizeFirst(into)} ${open.charAt(0).toLowerCase()}${open.slice(1)}`);
+  // A cut named by its kind reads as one with its article ("a match cut"), however the
+  // planner spelled it; standing alone it drops the "to" it would join with.
+  const bare = BARE_CUT.test(kind);
+  const lead = bare
+    ? (/^(?:a|an)\s/i.test(kind) ? kind : `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}`).replace(/\s+to$/i, '')
+    : kind;
+  if (bare && open && FRAMING_PHRASE.test(open.replace(/[\s.]+$/, ''))) {
+    return ensureSentence(`${capitalizeFirst(lead)} to ${open.charAt(0).toLowerCase()}${open.slice(1)}`);
   }
-  return joinPromptSentences([ensureSentence(capitalizeFirst(kind)), ensureSentence(open)]);
+  return joinPromptSentences([ensureSentence(capitalizeFirst(lead)), open ? ensureSentence(open) : '']);
 }
 
 /**

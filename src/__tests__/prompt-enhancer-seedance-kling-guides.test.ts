@@ -593,7 +593,7 @@ describe('review: a shot label is dropped only where the compiler owns the label
       dialogue: 'The customer: "So good."',
       shots: [
         { index: 1, title: '', startState: 'A wide shot of the stall with umbrellas passing in front.', actionBeat: 'Steam rolls out under the lanterns.', endState: '', camera: 'Static frame.', transition: '', dialogue: '' },
-        { index: 2, title: '', startState: 'A close-up of the chef\'s floured hands.', actionBeat: 'He stretches a rope of noodles until it whips through the steam.', endState: '', camera: 'The camera holds still.', transition: 'hard cut', dialogue: '' },
+        { index: 2, title: '', startState: 'A close-up of the chef\'s hands.', actionBeat: 'He stretches a rope of noodles until it whips through the steam.', endState: '', camera: 'The camera holds still.', transition: 'hard cut', dialogue: '' },
         { index: 3, title: '', startState: 'The customer in a yellow raincoat sits at the counter.', actionBeat: 'She lifts the first bite and closes her eyes.', endState: '', camera: 'A slow push-in.', transition: 'Match cut', dialogue: 'The customer: "So good."' },
       ],
     };
@@ -603,9 +603,10 @@ describe('review: a shot label is dropped only where the compiler owns the label
     const order = [
       'A wide shot of the stall',
       'Static frame.',
-      'A hard cut to a close-up of the chef\'s floured hands.',
+      'A hard cut to a close-up of the chef\'s hands.',
       'The camera holds still.',
-      'A match cut to the customer in a yellow raincoat sits at the counter.',
+      // A sentence is never joined to its cut: "A match cut to the customer … sits" says nothing.
+      'A match cut. The customer in a yellow raincoat sits at the counter.',
       'She lifts the first bite and closes her eyes.',
       'A slow push-in.',
       'The customer: "So good."',
@@ -627,7 +628,8 @@ describe('review: a shot label is dropped only where the compiler owns the label
       ],
     });
     expect(compile('ltx-2.5-fast', shots({ startState: 'Cut to a macro of the cup.' }), { duration: 8 })).toContain('Cut to a macro of the cup. Steam curls up');
-    expect(compile('ltx-2.5-fast', shots({ startState: 'A macro of the cup.' }), { duration: 8 })).toContain('A hard cut to a macro of the cup.');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'A close-up of the cup.' }), { duration: 8 })).toContain('A hard cut to a close-up of the cup.');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'The barista leans in.' }), { duration: 8 })).toContain('A hard cut. The barista leans in.');
     expect(compile('ltx-2.5-fast', shots({ startState: 'Macro detail, cup rim.', transition: 'A slow dissolve' }), { duration: 8 })).toContain('A slow dissolve. Macro detail, cup rim.');
   });
 
