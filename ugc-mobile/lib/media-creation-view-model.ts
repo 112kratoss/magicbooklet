@@ -1769,9 +1769,14 @@ export function getVideoElementSupport(model: VideoModelId, options: { mode?: st
   if (model === 'kling-o3') return { enabled: true, maxElements: 7, reason: null };
   if (model === 'happyhorse-1.1') return { enabled: true, maxElements: 9, reason: null };
   if (model === 'gemini-omni-video') return { enabled: true, maxElements: 7, reason: null };
-  // Lite, the one tier left, takes up to three pictures. A draft still holding a retired tier is
-  // moved to Lite by applyModelDefaults, so its pictures are kept for the tier it will run on.
-  if (model === 'veo-3.1') return { enabled: true, maxElements: 3, reason: null };
+  // Lite, the one tier left, takes up to three pictures, as the web's and the server's
+  // VEO_REFERENCE_MODES say. A draft still holding a retired tier is moved to Lite by
+  // applyModelDefaults first, so its pictures are kept for the tier it will run on.
+  if (model === 'veo-3.1') {
+    return options.mode === 'veo3_lite'
+      ? { enabled: true, maxElements: 3, reason: null }
+      : { enabled: false, maxElements: 0, reason: 'Reusable references require Veo Lite.' };
+  }
   if (model === 'grok-imagine-video') return { enabled: true, maxElements: 1, reason: null };
   if (model === 'kling-3.0-video') return { enabled: false, maxElements: 0, reason: 'Reusable image references are not available for Kling yet.' };
   return { enabled: false, maxElements: 0, reason: 'Reusable references are not available for this model yet.' };
@@ -2495,10 +2500,11 @@ export function applyModelDefaults(draft: CreationDraft): CreationDraft {
   if (draft.tool === 'video') {
     const config = bundledVideoModel(draft.model);
     const duration = isValidVideoDuration(draft.model, draft.duration) ? draft.duration : getDefaultVideoDuration(draft.model);
+    const mode = config.modeOptions.length === 0 || config.modeOptions.some((option) => option.value === draft.mode) ? draft.mode : defaultVideoMode(draft.model);
     return {
       ...draft,
       aspectRatio: asStringList(config.aspectRatios).includes(draft.aspectRatio) ? draft.aspectRatio : config.aspectRatios[0],
-      mode: config.modeOptions.length === 0 || config.modeOptions.some((option) => option.value === draft.mode) ? draft.mode : defaultVideoMode(draft.model),
+      mode,
       duration,
       resolution: config.resolutions.length === 0 || asStringList(config.resolutions).includes(draft.resolution) ? draft.resolution : config.resolutions[0],
       sound: config.supportsSound ? draft.sound : false,
@@ -2509,7 +2515,9 @@ export function applyModelDefaults(draft: CreationDraft): CreationDraft {
       preparedAudioIds: draft.model === 'gemini-omni-video' ? preparedVideoAudioIds(draft).slice(0, 3) : [],
       characterIds: draft.model === 'gemini-omni-video' ? preparedVideoCharacterIds(draft).slice(0, 3) : [],
       referenceMode: videoDraftReferenceMode(draft),
-      references: draft.references.slice(0, getVideoElementSupport(draft.model, { mode: draft.mode, isMultiShot: draft.isMultiShot }).maxElements),
+      // Counted for the tier the draft opens on: one moved off a retired Veo tier keeps the
+      // pictures Lite takes.
+      references: draft.references.slice(0, getVideoElementSupport(draft.model, { mode, isMultiShot: draft.isMultiShot }).maxElements),
     };
   }
 

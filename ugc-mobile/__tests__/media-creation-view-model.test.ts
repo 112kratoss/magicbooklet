@@ -1063,8 +1063,11 @@ describe('Veo 3.1 before the catalog arrives', () => {
     expect(draft.references.map((reference) => reference.fileName)).toEqual(['a.png', 'b.png', 'c.png']);
   });
 
-  it('takes up to three pictures on Lite', () => {
+  it('takes up to three pictures on Lite, and none on a retired tier, as the server says', () => {
     expect(getVideoElementSupport('veo-3.1', { mode: 'veo3_lite' })).toEqual({ enabled: true, maxElements: 3, reason: null });
+    for (const mode of ['veo3_fast', 'veo3']) {
+      expect(getVideoElementSupport('veo-3.1', { mode })).toEqual({ enabled: false, maxElements: 0, reason: 'Reusable references require Veo Lite.' });
+    }
   });
 });
 

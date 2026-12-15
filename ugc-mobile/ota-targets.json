@@ -26,7 +26,7 @@
         "production",
         "alpha"
       ],
-      "$note": "Build 86 (EAS build aa2562c1 from main 5a98258d0, store run 49169174440) went to the alpha track on 2026-12-14, Google approved the alpha at about 05:00 IST, and it was promoted to production with a 100% rollout at about 05:05 IST (managed publishing is off, so it published on Google's approval); Play's public listing reads version 0.2.1, \"Updated on Dec 14, 2026\" (read 2026-12-15 10:00 IST). Its runtime c04c4cd5 is the one EAS recorded for the build, so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.2.0 (85, cab12f41) keep update group df700a41 (main 7f4a943d6) and are reached by no update from main, whose 0.2.1 tree (#1072) moved the runtime; they move by the store update."
+      "$note": "Build 86 (EAS build aa2562c1 from main 5a98258d0, store run 49169174440) went to the alpha track on 2026-12-14, Google approved the alpha at about 05:00 IST, and it was sent to production review with a 100% rollout at about 05:05 IST (managed publishing is off, so it went live once Google approved it); Play's public listing reads version 0.2.1, \"Updated on Dec 14, 2026\" (read 2026-12-15 10:00 IST). Its runtime c04c4cd5 is the one EAS recorded for the build, so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.2.0 (85, cab12f41) keep update group df700a41 (main 7f4a943d6) and are reached by no update from main, whose 0.2.1 tree (#1072) moved the runtime; they move by the store update."
     },
     "ios": {
       "fingerprint": "8f956ee733d279374783740087103715c375d81e",
