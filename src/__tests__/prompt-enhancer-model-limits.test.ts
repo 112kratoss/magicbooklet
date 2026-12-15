@@ -53,26 +53,34 @@ describe('prompt limits the browser reads', () => {
 });
 
 describe('HappyHorse counts a Chinese character as two, as Alibaba does', () => {
-  it('holds a Chinese prompt to 2,400 characters and an English one to 4,800', () => {
-    const sentence = (text: string) => text;
-    const chinese = Array.from({ length: 80 }, () => sentence('一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。')).join('');
-    const english = Array.from({ length: 80 }, () => 'A paper boat drifts down a rain gutter while drops ripple the water around it.').join(' ');
-    const compile = (subjectAction: string) => buildPromptEnhancementArtifacts(
-      'video',
-      'happyhorse-1.1',
-      JSON.stringify({ subjectAction, environment: '', cameraMovement: '', shots: [] }),
-      { duration: 5 },
-      'a paper boat',
-    ).compiledPrompt;
+  const han = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  const compile = (subjectAction: string) => buildPromptEnhancementArtifacts(
+    'video',
+    'happyhorse-1.1',
+    JSON.stringify({ subjectAction, environment: '', cameraMovement: '', shots: [] }),
+    { duration: 5 },
+    'a paper boat',
+  ).compiledPrompt;
 
-    const han = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
-    const zh = compile(chinese);
-    expect(chinese.length + han(chinese)).toBeGreaterThan(4800);
+  it('cuts a long Chinese prompt close to 2,400 characters, at a full stop', () => {
+    const sentence = '一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。';
+    const zh = compile(sentence.repeat(80));
     expect(zh.length + han(zh)).toBeLessThanOrEqual(4800);
-    expect(han(zh)).toBeGreaterThan(1200);
-    const en = compile(english);
+    // Within one sentence of the cap: taken off the whole, the room was 1,600 characters.
+    expect(zh.length + han(zh)).toBeGreaterThan(4800 - 2 * sentence.length);
+    expect(zh.endsWith('。')).toBe(true);
+  });
+
+  it('cuts 5,000 Chinese characters with no mark in them to fit, not to one character', () => {
+    const zh = compile('雨'.repeat(5000));
+    expect(zh.length + han(zh)).toBeLessThanOrEqual(4800);
+    expect(han(zh)).toBeGreaterThan(2300);
+  });
+
+  it('holds an English prompt to 4,800 characters as written', () => {
+    const en = compile(Array.from({ length: 80 }, () => 'A paper boat drifts down a rain gutter while drops ripple the water around it.').join(' '));
     expect(en.length).toBeLessThanOrEqual(4800);
-    expect(en.length).toBeGreaterThan(4000);
+    expect(en.length).toBeGreaterThan(4600);
   });
 });
 

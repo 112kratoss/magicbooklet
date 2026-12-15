@@ -2657,13 +2657,28 @@ function trimToMaxChars(
 
   let trimmed = sentences.join(' ');
   if (measure(trimmed) > maxChars) {
-    // What the mentions add to the count comes off the slice, so the cut prompt still fits.
-    const room = Math.max(1, maxChars - (measure(trimmed) - trimmed.length));
-    const sliceEnd = trimmed.lastIndexOf(' ', room - 1);
-    trimmed = trimmed.slice(0, sliceEnd > 0 ? sliceEnd : room).trimEnd();
-    trimmed = trimmed.replace(/[,;:\-\s]+$/, '');
-    if (!/[.!?]$/.test(trimmed)) {
-      trimmed = `${trimmed}.`;
+    // The longest start of it the provider's count lets through. What that count adds (an
+    // element mention at its figure, a Chinese character counted twice) depends on what the cut
+    // keeps, so the room is found by the count: taken off the whole, a prompt of 4,800 Chinese
+    // characters was cut to one.
+    let room = 1;
+    for (let low = 1, high = trimmed.length; low <= high;) {
+      const middle = Math.floor((low + high) / 2);
+      if (measure(trimmed.slice(0, middle)) <= maxChars) {
+        room = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    // At a word, with room left for the full stop; text written without spaces (Chinese,
+    // Japanese) after its last sentence or clause mark, which the full stop then replaces.
+    const wordEnd = trimmed.lastIndexOf(' ', room - 1);
+    const markEnd = Math.max(...['。', '！', '？', '；', '，', '、'].map((mark) => trimmed.lastIndexOf(mark, room - 1))) + 1;
+    const end = Math.max(wordEnd, markEnd);
+    trimmed = trimmed.slice(0, end > 0 ? end : Math.max(1, room - 1)).replace(/[,;:\-\s，；、：]+$/, '');
+    if (!/[.!?。！？]$/.test(trimmed)) {
+      trimmed = `${trimmed}${/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(trimmed) ? '。' : '.'}`;
     }
   }
 
@@ -3302,9 +3317,11 @@ function compileSingleClipPrompt(
   const planned = buildShotNarrative(plan, shot);
   const sound = soundStillToWrite(plan, planned);
   const narrative = withSpokenLineQuoted(planned, plan.dialogue, '"');
-  // A line no one will hear is not written: with the sound off it is drawn as mouthing or as
-  // a caption.
-  const dialogueSentence = !silent && !runHasSoundOff(playbook, context) && sound.dialogue
+  // A line no one will hear is not written: with the sound switched off it is drawn as
+  // mouthing or as a caption. Only a switch said to be off counts: an agent's enhance_prompt
+  // sends none, and its creator's line is kept.
+  const soundSwitchedOff = playbook?.audioBehavior === 'optional' && context?.sound === false;
+  const dialogueSentence = !silent && !soundSwitchedOff && sound.dialogue
     ? ensureSentence(sound.dialogue)
     : '';
   // A model that always makes audio is always scripted; one with a switch, when the run has it on.
@@ -3332,7 +3349,8 @@ function compileSingleClipPrompt(
 
 // A cut by its kind alone ("hard cut", "a match cut to"), and an opening that names its own.
 const BARE_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)(?:\s+to)?$/i;
-const OPENS_ON_CUT = /^(?:(?:a|an|the)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)s?\b/i;
+// "The cut flowers" and "Cuts of meat" name none.
+const OPENS_ON_CUT = /^(?:(?:(?:a|an|the)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)s?(?:\s+(?:to|into|in|out|from|back)\b|\s*[.,:;]|$)|(?:the\s+)?(?:camera|scene|shot|view|picture|edit)\s+(?:then\s+)?(?:cuts|dissolves|fades|switches|jumps)\b)/i;
 
 /**
  * How a later shot of LTX's paragraph opens: its cut named in prose, as Lightricks' guides write
@@ -3348,39 +3366,46 @@ function cutIntoShot(transition: string, opening: string): string {
   const named = normalizeText(transition).replace(/[\s.,;:]+$/, '');
   const kind = named ? `${named.charAt(0).toLowerCase()}${named.slice(1)}` : 'a hard cut';
   // A cut named by its kind reads as one with its article ("a match cut"), however the
-  // planner spelled it; standing alone it drops the "to" it would join with.
+  // planner spelled it; standing alone, any transition drops the "to" it would join with.
   const bare = BARE_CUT.test(kind);
-  const lead = bare
-    ? (/^(?:a|an)\s/i.test(kind) ? kind : `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}`).replace(/\s+to$/i, '')
-    : kind;
+  const lead = (bare && !/^(?:a|an)\s/i.test(kind) ? `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}` : kind)
+    .replace(/\s+to$/i, '');
   if (bare && open && FRAMING_PHRASE.test(open.replace(/[\s.]+$/, ''))) {
     return ensureSentence(`${capitalizeFirst(lead)} to ${open.charAt(0).toLowerCase()}${open.slice(1)}`);
   }
-  return joinPromptSentences([ensureSentence(capitalizeFirst(lead)), open ? ensureSentence(open) : '']);
+  return joinPromptSentences([ensureSentence(capitalizeFirst(lead)), open ? ensureSentence(capitalizeFirst(open)) : '']);
 }
 
 /**
- * LTX 2.5's one paragraph, in Lightricks' order (archive memo 14): the scene with its light and
- * atmosphere, then each shot in turn — from the second on its cut named in prose, its action,
- * its camera and the line said in it — and the sound last. Lightricks' own enhancer writes no
+ * LTX 2.5's one paragraph, in Lightricks' order (archive memo 14): the first shot's scale and
+ * viewpoint, the scene with its light and atmosphere, then each shot's action in turn — from the
+ * second on its cut named in prose, its action, its camera and the line said in it — and the
+ * sound last. Lightricks' own enhancer writes no
  * section labels, so the sound is a sentence of its own with no "Audio:" before it. On Kie a
  * labelled shot list invented a spoken line where the prose form spoke nothing (paid test T6,
  * 2026-12-15).
  */
 function compileProseCutsPrompt(plan: VideoScenePlan): string {
+  const scene = proseFromParts([plan.environment, plan.ambience]);
   const parts = plan.shots.length > 0
-    ? plan.shots.map((shot, index) => ({
-      text: joinPromptSentences([
-        index === 0 ? proseFromParts([shot.startState]) : cutIntoShot(shot.transition, shot.startState),
-        proseFromParts([index === 0 ? shot.actionBeat || plan.subjectAction : shot.actionBeat, shot.endState]),
-        proseFromParts([shot.camera || (index === 0 ? plan.cameraMovement : '')]),
-      ]),
-      dialogue: shot.dialogue,
-    }))
-    : [{ text: joinPromptSentences([proseFromParts([plan.sceneGoal, plan.subjectAction]), proseFromParts([plan.cameraMovement])]), dialogue: '' }];
+    ? plan.shots.map((shot, index) => {
+      // A later shot whose action opens on its own cut ("Cut to the chef…") is not cut into twice.
+      const cutInAction = !normalizeText(shot.startState) && OPENS_ON_CUT.test(normalizeText(shot.actionBeat));
+      return {
+        text: joinPromptSentences([
+          index === 0
+            ? joinPromptSentences([proseFromParts([shot.startState]), scene])
+            : cutInAction ? '' : cutIntoShot(shot.transition, shot.startState),
+          proseFromParts([index === 0 ? shot.actionBeat || plan.subjectAction : shot.actionBeat, shot.endState]),
+          proseFromParts([shot.camera || (index === 0 ? plan.cameraMovement : '')]),
+        ]),
+        dialogue: shot.dialogue,
+      };
+    })
+    : [{ text: joinPromptSentences([scene, proseFromParts([plan.sceneGoal, plan.subjectAction]), proseFromParts([plan.cameraMovement])]), dialogue: '' }];
   // Each shot's line after its action, in plain quotes; a line of the plan no shot holds, after all.
   const spoken = writeSpokenLines(parts, plan.dialogue, ['"', '"']);
-  const written = joinPromptSentences([proseFromParts([plan.environment, plan.ambience]), ...spoken.parts]);
+  const written = joinPromptSentences(spoken.parts);
   const cue = normalizeText(soundStillToWrite(plan, written).audioCue).replace(/^(?:audio|sound)\s*:\s*/i, '');
 
   return joinPromptSentences([

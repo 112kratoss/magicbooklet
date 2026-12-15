@@ -457,18 +457,21 @@ Video:
   for a shot-script compiler, since the planner is told the app writes no time stamps), one
   continuous camera path unless the creator asks for a cut, an Audio line tying each sound to
   its source and "no music" unless music is wanted. Cap 19,000.
-- LTX 2.5: the `prose-cuts` profile, one paragraph in Lightricks' order — the scene and its light,
-  then each planned shot in turn (from the second on its cut named in prose, "A hard cut to a
-  close-up of…", then its action, its camera and the line said in it), then the sound as a
-  sentence with no "Audio:" label. The planner is asked for one shot, or two to four when the
+- LTX 2.5: the `prose-cuts` profile, one paragraph in Lightricks' order — the first shot's scale
+  and viewpoint, the scene and its light, then each planned shot in turn (from the second on its
+  cut named in prose, "A hard cut to a close-up of…" where the shot opens on a framing, "A match
+  cut." before a shot that opens on a sentence, then its action, its camera and the line said in
+  it), then the sound as a sentence with no "Audio:" label. The planner is asked for one shot, or two to four when the
   creator asks for cuts. On Kie the "Shot 1/2/3" form invented a spoken line and moved one
   character's raincoat onto another (paid test T6). Word target 100 to 220.
-- A run whose sound is off no longer gets its spoken line written as a sentence (a line no one
-  hears is drawn as mouthing or a caption).
+- A run whose sound the creator switched off no longer gets its spoken line written as a sentence
+  (a line no one hears is drawn as mouthing or a caption). A request that says nothing of the
+  sound, as an agent's `enhance_prompt` does, keeps the line.
 - Veo 3.1: "one primary subject" had no source and is gone; "one scene per clip" is Google's.
 - Hailuo 2.3: "at most two camera phases" had no source; moves run in the order written.
 - HappyHorse 1.1: cap 4,800 with a Chinese character counted as two (Alibaba and Kie take
-  5,000 characters, or 2,500 of Chinese).
+  5,000 characters, or 2,500 of Chinese). The trim finds its cut by that count and cuts text
+  written without spaces at its last sentence or clause mark.
 - Kling 3.0 Motion Control: the "official stabilizer sentence" is Kie's default prompt text,
   not Kling's guidance, and may close a short prompt but never replace the scene.
 - Wan 2.7, Grok Imagine Video, Kling 4.0 and Kling O3: the beat rates and O3's four-shot cap are
