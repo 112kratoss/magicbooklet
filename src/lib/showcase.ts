@@ -101,14 +101,14 @@ export interface ShowcaseMediaItem {
     sourceUnavailableAt?: string | null;
     /**
      * 8s head of a long clip, cut without its audio; feed-only. What a feed
-     * streams while the clip's full-length copy is not ready, and on the web
-     * under Save-Data. Absent until encoded.
+     * streams while the clip has no full-length copy it can stream, and on the
+     * web under Save-Data. Absent until encoded.
      */
     teaserUrl?: string | null;
     /**
-     * Server-computed feed-stream decision (the rendition, a provably-lean
-     * source, a long clip's teaser until either is ready, or null for
-     * poster-only; `resolvePostVideoFeedStreamUrl`). Clients that understand it
+     * Server-computed feed-stream decision (the rendition; a provably-lean
+     * source, which for a long clip must be an MP4; else a long clip's teaser;
+     * or null for poster-only; `resolvePostVideoFeedStreamUrl`). Clients that understand it
      * must not re-derive the fallback chain — and must never autoplay `url` in a
      * feed.
      */
