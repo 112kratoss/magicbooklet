@@ -543,10 +543,48 @@ describe('review: a shot label is dropped only where the compiler owns the label
     shots: [{ ...SEEDANCE_PLAN.shots[0], startState, camera: 'Close-up.' }],
   }, { duration: 5, sound: false });
 
-  it.each(['kling-o3', 'seedance-1.5-pro', 'ltx-2.5-fast'])('%s, whose own rules ask for labels in the text, keeps the planner\'s', (model) => {
+  it.each(['kling-o3', 'seedance-1.5-pro'])('%s, whose own rules ask for labels in the text, keeps the planner\'s', (model) => {
     expect(withStart(model, 'Shot 1 (2s): A barista steams milk. Cut to Shot 2 (3s): She pours a leaf into the cup.'))
       .toContain('Shot 1 (2s): A barista steams milk. Cut to Shot 2 (3s): She pours a leaf into the cup.');
     expect(buildEnhancerSystemPrompt('video', model, { duration: 5 }, 'a barista')).not.toContain('"Shot 1:" label');
+  });
+
+  it('LTX 2.5 is asked for cuts as sentences, never numbered shots (Lightricks\' guides; paid test T6)', () => {
+    const system = buildEnhancerSystemPrompt('video', 'ltx-2.5-fast', { duration: 8 }, 'a noodle stall in the rain, three shots');
+
+    expect(system).toContain('name each transition in a sentence ("A hard cut to a close-up of…")');
+    expect(system).toContain('Never number the shots ("Shot 1:", "Shot 2:")');
+    expect(system).not.toContain('for deliberate cuts write "Shot 1:"');
+    expect(system).not.toContain('"Shot 1:" label');
+  });
+
+  it('LTX 2.5 compiles one paragraph: scene and light, action, camera, then the sound with no label', () => {
+    const plan = {
+      ...SEEDANCE_PLAN,
+      dialogue: '',
+      shots: [{
+        ...SEEDANCE_PLAN.shots[0],
+        startState: 'A wide shot finds the counter in morning light.',
+        actionBeat: 'The barista sets a cup down. A hard cut to a close-up of the cup as steam rises from it.',
+        endState: '',
+        camera: 'Static frame, then a slow push-in on the close-up.',
+      }],
+    };
+    const prompt = compile('ltx-2.5-fast', plan, { duration: 8 });
+
+    expect(prompt.startsWith('A modern, sunlit coffee shop interior with warm wooden accents.')).toBe(true);
+    expect(prompt.indexOf('Warm natural morning light')).toBeLessThan(prompt.indexOf('The barista sets a cup down.'));
+    expect(prompt).toContain('A hard cut to a close-up of the cup as steam rises from it.');
+    expect(prompt.indexOf('A hard cut')).toBeLessThan(prompt.indexOf('Static frame, then a slow push-in'));
+    expect(prompt).not.toMatch(/Audio:|Shot \d/);
+    expect(prompt.endsWith('Gentle espresso machine hum and soft cafe murmur in the background.')).toBe(true);
+  });
+
+  it('LTX 2.5 gives a clip with no sound written a quiet bed, never silence', () => {
+    const prompt = compile('ltx-2.5-fast', { ...SEEDANCE_PLAN, dialogue: '', audioCue: '' }, { duration: 8 });
+
+    expect(prompt.endsWith('Natural ambient sound only, with no music.')).toBe(true);
+    expect(prompt).not.toMatch(/no audio|silen/i);
   });
 
   it('a field that holds a sequence of its own keeps every label', () => {

@@ -1064,7 +1064,8 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     ...(context?.hasStartImage && !(isOneShotOfMany(context) && (context.shotIndex ?? 0) > 0)
       ? ['- A start frame is attached, and it is the start and the place: leave startState and environment empty unless the creator asked for the place to change.']
       : []),
-    // Kling O3, Seedance 1.5 Pro and LTX 2.5 are asked by their own rules for labels in the text.
+    // Kling O3 and Seedance 1.5 Pro are asked by their own rules for labels in the text; LTX 2.5's
+    // rules ask for cuts written as sentences instead.
     playbook?.ownsShotLabels
       ? '- Write no time stamps, and no "Shot 1:" label at the head of a field: where a prompt needs them, the app adds them.'
       : '- Write no time stamps: the app adds them.',
@@ -2114,19 +2115,26 @@ function buildReadableTextSentence(
   const exactText = quoteExactText(readableText.exactText);
   const placement = normalizeText(readableText.placement);
   const treatment = normalizeText(readableText.treatment);
-
-  if (detailLevel === 'brief') {
-    return sentenceFromParts([
-      `Include readable text ${exactText}`,
-      placement ? `placed ${placement}` : '',
-      treatment ? treatment : '',
-    ]);
-  }
-
-  return sentenceFromParts([
+  // A writer may give the place or the style as an instruction ("Place the title at the top", "Use
+  // a bold serif"): that stands as a sentence of its own, where "placed Place the title…" or
+  // "with Use a bold serif" does not read (the second writer's plans, 2026-12-15).
+  const placementIsInstruction = IMPERATIVE_START.test(placement)
+    || /^(?:position|align|centre|center)\s+(?:the|it|this|that|each|all|a|an)\b/i.test(placement);
+  const treatmentIsInstruction = IMPERATIVE_START.test(treatment);
+  // "placed Centered at the top" reads as "placed centered at the top".
+  const placementPhrase = /^(?:centered|centred|top|bottom|upper|lower|left|right|across|along|above|below|beneath|under|over|in|on|at|near|inside|middle)\b/i.test(placement)
+    ? `${placement.charAt(0).toLowerCase()}${placement.slice(1)}`
+    : placement;
+  const include = sentenceFromParts([
     `Include readable text ${exactText}`,
-    placement ? `placed ${placement}` : '',
-    treatment ? `with ${treatment}` : '',
+    placement && !placementIsInstruction ? `placed ${placementPhrase}` : '',
+    treatment && !treatmentIsInstruction ? (detailLevel === 'brief' ? treatment : `with ${treatment}`) : '',
+  ]);
+
+  return joinPromptSentences([
+    include,
+    placementIsInstruction ? ensureSentence(capitalizeFirst(placement)) : '',
+    treatmentIsInstruction ? ensureSentence(capitalizeFirst(treatment)) : '',
   ]);
 }
 
@@ -2723,8 +2731,15 @@ function labeledSectionLines(spec: ImagePromptSpec, context?: EnhancerContext, l
 
   const subject = proseFromParts([spec.subject, spec.cameraFraming]);
   const details = proseFromParts([spec.composition, spec.lighting, spec.materialDetail, spec.finish], '; ');
+  // OpenAI's image guide orders a brief scene, subject, details, constraints, and says where the
+  // picture will be used inside the brief, not as a section of its own (read 2026-12-14,
+  // archive memo 03): a run with a stated purpose says it in the Scene line, and one with none
+  // says nothing, where a "Use case: polished creative image." line used to close every brief.
+  const intent = getCreativeIntent(context);
+  const purpose = intent === 'general' ? '' : `Intended for a ${INTENT_USE_CASE[intent]}.`;
+  const scene = [spec.setting ? ensureSentence(spec.setting) : '', purpose].filter(Boolean).join(' ');
   const lines = [
-    spec.setting ? `Scene: ${ensureSentence(spec.setting)}` : '',
+    scene ? `Scene: ${scene}` : '',
     subject || !leavingOutEmpty ? `Subject: ${subject}` : '',
     details || !leavingOutEmpty ? `Details: ${details}` : '',
     spec.readableText
@@ -2733,7 +2748,6 @@ function labeledSectionLines(spec: ImagePromptSpec, context?: EnhancerContext, l
     anchors.kept.length > 0
       ? `Preserve: ${ensureSentence(listWithAnd(anchors.kept))}`
       : '',
-    `Use case: ${ensureSentence(INTENT_USE_CASE[getCreativeIntent(context)])}`,
     `Constraints: ${ensureSentence(listWithAnd(constraints))}`,
   ];
 
@@ -3297,6 +3311,34 @@ function compileSingleClipPrompt(
       : '',
     dialogueSentence,
     audioSentence,
+  ]);
+}
+
+/**
+ * LTX 2.5's one paragraph, in Lightricks' order (archive memo 14): the scene with its light and
+ * atmosphere, then the action and who does it, the camera, and the sound. Lightricks' own
+ * enhancer writes no section labels, so the sound is a sentence of its own with no "Audio:"
+ * before it, and a cut is the planner's sentence ("A hard cut to…"). On Kie a labelled shot list
+ * invented a spoken line where the prose form spoke nothing (paid test T6, 2026-12-15).
+ */
+function compileProseCutsPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
+  const shot = resolveVideoShot(plan, context);
+  const action = shot
+    ? proseFromParts([shot.startState, shot.actionBeat || plan.subjectAction, shot.endState])
+    : proseFromParts([plan.sceneGoal, plan.subjectAction]);
+  const planned = joinPromptSentences([proseFromParts([plan.environment, plan.ambience]), action]);
+  const sound = soundStillToWrite(plan, planned);
+  const cue = normalizeText(sound.audioCue).replace(/^(?:audio|sound)\s*:\s*/i, '');
+
+  return joinPromptSentences([
+    withSpokenLineQuoted(planned, plan.dialogue, '"'),
+    proseFromParts([shot?.camera || plan.cameraMovement, plan.pacing, plan.durationBudget]),
+    plan.continuityAnchors.length > 0
+      ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
+      : '',
+    sound.dialogue ? ensureSentence(sound.dialogue) : '',
+    // Audio is always made: a clip with no sound written gets a quiet bed, never silence.
+    cue ? ensureSentence(capitalizeFirst(cue)) : 'Natural ambient sound only, with no music.',
   ]);
 }
 
@@ -4068,6 +4110,8 @@ function compileVideoPrompt(
       return compileH3FieldsPrompt(plan, context, playbook, userPrompt);
     case 'bracket-camera':
       return compileBracketCameraPrompt(plan, context);
+    case 'prose-cuts':
+      return compileProseCutsPrompt(plan, context);
     case 'kling-shot':
     default:
       return compileKlingPrompt(plan, context, playbook, userPrompt);

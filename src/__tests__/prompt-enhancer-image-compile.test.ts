@@ -713,3 +713,23 @@ describe('quoted words that are also ordinary words of the plan', () => {
     expect(prompt).toContain('"NEW"');
   });
 });
+
+describe('readable text whose place or style the writer gave as an instruction', () => {
+  it('keeps the instruction a sentence of its own and the phrase in place', () => {
+    const plan = (placement: string, treatment: string) => JSON.stringify({
+      subject: 'a menu card for a noodle bar',
+      readableText: { exactText: 'Lantern Street', placement, treatment },
+    });
+    const instructed = buildPromptEnhancementArtifacts('image', 'qwen3', plan('Place it centered at the top', 'Use an elegant serif'), {}, 'a menu card')
+      .compiledPrompt;
+    expect(instructed).toContain('Include readable text "Lantern Street".');
+    expect(instructed).toContain('Place it centered at the top.');
+    expect(instructed).toContain('Use an elegant serif.');
+    expect(instructed).not.toMatch(/placed Place|with Use/);
+
+    const phrased = buildPromptEnhancementArtifacts('image', 'qwen3', plan('Centered at the top', 'an elegant serif'), {}, 'a menu card')
+      .compiledPrompt;
+    expect(phrased).toContain('Include readable text "Lantern Street", placed centered at the top, with an elegant serif.');
+  });
+});
+
