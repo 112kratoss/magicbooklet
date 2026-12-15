@@ -18,6 +18,16 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  */
 const waiting: HTMLMediaElement[] = [];
 /**
+ * Previews the hook paused itself as the page went hidden. Leaving the tab is
+ * no stop: such a clip keeps its place, so its pause hands nothing back, and
+ * the viewer's return hands nothing back while it is still in view. It plays
+ * again only if its owner plays it, as Home's feed player and shelf do, and
+ * leaves the set as it starts or goes (re-check of #1094's fix, 2026-12-15:
+ * where nothing played it again, the clip it had displaced started on return,
+ * with sound, behind the one the viewer was watching).
+ */
+const pausedAsPageWent = new Set<HTMLMediaElement>();
+/**
  * How long a stop waits for the next start before it hands back: the shelf and
  * the feed's carousels swap one preview for the next by unmounting the first,
  * and the next starts a frame or two later.
@@ -34,13 +44,16 @@ function handBackAfterFullscreen() {
 /**
  * Once the viewer is back on the tab, a hand-back that came due while it was
  * hidden runs after all: with nothing playing (the viewer paused their clip
- * just before leaving, or in picture-in-picture), the clip waiting plays. Its
- * delay lets an owner play its own clip again first, as Home's feed player
- * does with the one that played as the page went, and the clip waiting then
- * keeps waiting behind that one (review of #1094, 2026-12-15).
+ * just before leaving, or in picture-in-picture, or it went), the clip waiting
+ * plays (review of #1094, 2026-12-15). Not while a clip the page's going
+ * paused is still in view: that one keeps the page (`pausedAsPageWent`).
  */
 function handBackOnReturn() {
-  if (!document.hidden && waiting.length) handBackSoon();
+  if (document.hidden || !waiting.length) return;
+  for (const media of pausedAsPageWent) {
+    if (media.paused && mountedPreviews.get(media)?.onScreen()) return;
+  }
+  handBackSoon();
 }
 
 /**
@@ -82,9 +95,9 @@ function handBackSoon() {
     if ([...mountedPreviews.keys()].some((media) => !media.paused)) return;
     // A hidden page plays nothing, and the queue keeps its order: a clip waiting
     // behind the viewer's own still gets the page once the viewer, back on the
-    // tab, pauses theirs, or as they come back if nothing plays then
-    // (`handBackOnReturn`). Emptying the queue here left it paused for good
-    // (re-check of #1088, 2026-12-15).
+    // tab, pauses theirs, or as they come back if no clip the page's going
+    // paused holds it (`handBackOnReturn`). Emptying the queue here left it
+    // paused for good (re-check of #1088, 2026-12-15).
     if (document.hidden) return;
     // Full screen hides the page: the clip waiting there keeps its place until
     // it ends (`fullscreenchange` hands back again).
@@ -116,11 +129,13 @@ function handBackSoon() {
 
 /**
  * User-controlled inline playback: leaving the view pauses, returning never
- * resumes. Leaving the tab pauses too, and as the viewer returns the hook
- * plays only a clip waiting its turn, once the hand-back's delay has passed
- * with nothing playing: an owner that wants its own clip playing again plays
- * it itself, as Home's shelf (`HoverVideo`) and feed player
- * (`ShowcaseMediaCarousel`) do. One preview plays at a time: the one that
+ * resumes. Leaving the tab pauses too, and is no stop: the clip keeps its
+ * place, and one waiting behind it keeps waiting as the viewer returns. An
+ * owner that wants its clip playing again then plays it itself, as Home's
+ * shelf (`HoverVideo`) and feed player (`ShowcaseMediaCarousel`) do. A
+ * hand-back that came due while the page was hidden (the viewer paused their
+ * clip just before leaving, or in picture-in-picture) runs as they return
+ * (`handBackOnReturn`). One preview plays at a time: the one that
  * starts pauses the others, and once it stops the last autoplaying one it
  * paused in view plays again (`waiting`).
  *
@@ -160,7 +175,14 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
     mountedPreviews.set(media, { onScreen: visible, ambient });
     const pauseIfAway = () => {
       // A viewer who explicitly enters picture-in-picture chose background viewing.
-      if (!inPictureInPicture() && (document.hidden || !visible())) pause();
+      if (inPictureInPicture()) return;
+      if (document.hidden) {
+        // The tab went, not the viewer's wish: the clip keeps its place.
+        if (!media.paused) pausedAsPageWent.add(media);
+        pause();
+      } else if (!visible()) {
+        pause();
+      }
     };
     const claimPlayback = () => {
       // A play event dispatched after its clip was paused: clips started in
@@ -171,6 +193,7 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         pause();
         return;
       }
+      pausedAsPageWent.delete(media);
       forget(media);
       const behind = ambient ? givesWayTo(media) : null;
       if (behind) {
@@ -188,9 +211,10 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         other.pause();
       }
     };
-    // A preview another's start paused waits for that one to stop instead.
+    // A preview another's start paused waits for that one to stop instead, and
+    // one the page's going paused has not stopped (`pausedAsPageWent`).
     const handBackOnStop = () => {
-      if (!waiting.includes(media)) handBackSoon();
+      if (!waiting.includes(media) && !pausedAsPageWent.has(media)) handBackSoon();
     };
     media.addEventListener('play', claimPlayback);
     media.addEventListener('pause', handBackOnStop);
@@ -212,6 +236,7 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
       document.removeEventListener('visibilitychange', pauseIfAway);
       if (elementRef?.current === media) elementRef.current = null;
       mountedPreviews.delete(media);
+      pausedAsPageWent.delete(media);
       forget(media);
       pause();
       // Whether or not it still played: one paused as it left the view and
