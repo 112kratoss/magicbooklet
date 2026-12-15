@@ -1492,7 +1492,12 @@ export default function CreationsPage() {
     // delete moves the place the next page starts from, and never by itself for a reader whose
     // session has gone, which Load more answers with the sign-in page.
     const generationsListEnd = useLoadMoreOnScroll({
-        list: 'studio-creations',
+        // Each filter a list of its own, so a scroll under one does not count under the next. Under
+        // Failed, each page too: failures are few, so a page that lands rarely moves the end out of
+        // reach, and one scroll read the whole library a page after another (review of #1091).
+        list: filter === 'failed'
+            ? `studio-creations:failed:${generationsNextCursor ?? 'end'}`
+            : `studio-creations:${filter}`,
         hasMore: generationsNextCursor !== null,
         loading: isLoadingMoreGenerations,
         failed: generationsLoadMoreError !== null,

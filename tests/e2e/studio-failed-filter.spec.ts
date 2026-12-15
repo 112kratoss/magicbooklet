@@ -139,4 +139,78 @@ test.describe("Studio's failed runs, behind the Failed filter", () => {
     await expect(failedCard(page)).toBeVisible();
     await expect(page.getByText(FINISHED.title, { exact: true })).toHaveCount(0);
   });
+
+  // Review of #1091: Studio's list asks for its next page by itself once the reader has scrolled
+  // (`useLoadMoreOnScroll`), and its scroll gate was one list for every filter. Failures are few, so
+  // under Failed a page that lands rarely moves the list's end out of reach: a scroll under All,
+  // then Failed, read the whole library a page after another, about 28 requests for 1,000 runs.
+  test.describe('in a library of many pages', () => {
+    const LAST_PAGE = 6;
+    const run = (index: number, status: 'succeeded' | 'failed') => ({
+      ...(status === 'failed' ? FAILED : FINISHED),
+      id: `gen-e2e-studio-many-${index}`,
+      title: `${status === 'failed' ? 'Failed run' : 'Library still'} ${index}`,
+      created_at: new Date(Date.UTC(2026, 11, 14, 12) - index * 60_000).toISOString(),
+    });
+    // The first page: 33 finished and the library's 3 failed runs; then pages of finished ones only.
+    const pageRuns = (page: number) => (page === 1
+      ? [...Array.from({ length: 33 }, (_, i) => run(i, 'succeeded')), ...[33, 34, 35].map((i) => run(i, 'failed'))]
+      : Array.from({ length: 36 }, (_, i) => run((page - 1) * 36 + i, 'succeeded')));
+    let pagesAsked: string[] = [];
+
+    test.beforeEach(async ({ page }) => {
+      pagesAsked = [];
+      await page.route('**/api/profile', (route) => json(route, {
+        ...PROFILE,
+        stats: { ...PROFILE.stats, creations: 33 + (LAST_PAGE - 1) * 36, failedCreations: 3 },
+      }));
+      await page.route('**/api/generations?**', (route) => {
+        const cursor = new URL(route.request().url()).searchParams.get('cursor');
+        if (cursor) pagesAsked.push(cursor);
+        const number = cursor ? Number(cursor.replace('e2e-page-', '')) : 1;
+        return json(route, {
+          generations: pageRuns(number),
+          pagination: number < LAST_PAGE
+            ? { limit: 36, hasMore: true, nextCursor: `e2e-page-${number + 1}` }
+            : { limit: 36, hasMore: false, nextCursor: null },
+        });
+      });
+    });
+
+    test('a scroll under All does not page the Failed filter by itself', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.goto('/creations');
+      await expect(page.getByText('Library still 0', { exact: true })).toBeVisible(COLD_PAGE);
+      // A turn of the wheel of the reader's own, far from All's end.
+      await page.mouse.move(640, 500);
+      await page.mouse.wheel(0, 400);
+      await page.getByRole('link', { name: 'Failed (3)' }).click();
+      await expect.poll(() => address(page)).toBe('/creations?media=failed');
+      await expect(page.getByTestId('failed-card-gen-e2e-studio-many-33')).toBeVisible();
+      // Failed's end is in reach, and stays there whatever a page of finished runs brings.
+      await page.waitForTimeout(3_000);
+      expect(pagesAsked).toEqual([]);
+    });
+
+    test('under Failed, each page waits for a scroll of the reader\'s own', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.goto('/creations?media=failed');
+      await expect(page.getByTestId('failed-card-gen-e2e-studio-many-33')).toBeVisible(COLD_PAGE);
+      await page.waitForTimeout(1_500);
+      expect(pagesAsked).toEqual([]);
+
+      await page.mouse.move(640, 500);
+      await page.mouse.wheel(0, 200);
+      await expect.poll(() => pagesAsked).toEqual(['e2e-page-2']);
+      // The page brought no failed run, so the end is still in reach: no page more without a scroll.
+      await page.waitForTimeout(3_000);
+      expect(pagesAsked).toEqual(['e2e-page-2']);
+
+      await page.mouse.wheel(0, 200);
+      await expect.poll(() => pagesAsked).toEqual(['e2e-page-2', 'e2e-page-3']);
+      // The button still asks for one page.
+      await page.getByRole('button', { name: 'Load more creations' }).click();
+      await expect.poll(() => pagesAsked).toEqual(['e2e-page-2', 'e2e-page-3', 'e2e-page-4']);
+    });
+  });
 });
