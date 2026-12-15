@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import {
   getShowcaseFeedStreamUrl,
   getShowcasePlaybackUrl,
   getShowcaseMediaRenditionUrl,
+  getShowcaseReturnStreamUrl,
 } from '@/lib/showcase-media';
 import type { ShowcaseMediaItem } from '@/lib/types';
 
@@ -103,6 +105,19 @@ describe('showcase feed stream source', () => {
     expect(getShowcaseFeedStreamUrl(mediaItem({
       renditionUrl: 'https://cdn.test/clip.feed.abc.mp4',
     }))).toBe('https://cdn.test/clip.feed.abc.mp4');
+  });
+
+  // Owner, 2026-12-15: a feed plays a long clip whole once its rendition is ready. The app takes the
+  // server's word, so the contract's long clip plays whole with no change of the app's own, and the
+  // tile can lend its player to the reel, which plays that same file.
+  it('plays the contract’s long clip whole, the file the reel plays too', () => {
+    const clip = mobileApiContract.endpoints.getShowcaseFeed.response.items[0].mediaItems[1] as unknown as ShowcaseMediaItem;
+    expect(clip.durationSeconds).toBeGreaterThan(30);
+    expect(clip.teaserUrl).toEqual(expect.any(String));
+    expect(getShowcaseFeedStreamUrl(clip)).toBe(clip.renditionUrl);
+    expect(getShowcasePlaybackUrl(clip)).toBe(clip.renditionUrl);
+    // Nothing to take back from the reel in the teaser's place: the tile streams the reel's own file.
+    expect(getShowcaseReturnStreamUrl(clip)).toBeNull();
   });
 
   it('never returns the raw source, unlike the viewer helper', () => {

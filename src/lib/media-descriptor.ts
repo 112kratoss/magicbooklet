@@ -13,15 +13,16 @@ export interface VisualMediaDescriptor {
    */
   renditionUrl: string | null;
   /**
-   * 8s muted head of a long clip, encoded so the feed can autoplay a bounded
-   * amount of a video whose full length would be pure egress. Feed-only —
+   * 8s head of a long clip, cut without its audio, so a feed has something to
+   * autoplay while the clip's full-length copy is not ready. Feed-only —
    * viewers keep streaming the rendition.
    */
   teaserUrl: string | null;
   /**
    * The server-computed decision of what an autoplaying feed card may stream:
-   * teaser, rendition, source (only when provably lean), or null for
-   * poster-only. Clients should not re-derive this.
+   * rendition, source (only when provably lean), a long clip's teaser until
+   * either is ready, or null for poster-only. Clients should not re-derive
+   * this.
    */
   feedStreamUrl: string | null;
   previewUrl: string | null;

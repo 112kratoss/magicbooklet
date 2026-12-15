@@ -364,7 +364,11 @@ These are not open findings, and they are not capacity proof:
 
 - Feed video admission prefers an eight-second teaser for long sources, then a
   bounded rendition, and returns poster-only rather than raw source while a
-  transcode is unresolved.
+  transcode is unresolved. Changed 2026-12-15 (owner): a feed now streams a
+  long source's bounded rendition, or a skipped lean source, once there is one;
+  the teaser is what it streams until then, what the web streams under
+  Save-Data and what the Home shelf loops. Poster-only rather than raw source
+  is unchanged (`resolvePostVideoFeedStreamUrl` in `src/lib/post-video-limits.ts`).
 - Media repair uses leases, byte admission, sequential ffmpeg and a dedicated
   Vercel cron.
 - Web feed cursor continuation and list windowing remain covered.

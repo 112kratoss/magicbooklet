@@ -37,9 +37,12 @@ export const RENDITION_GOP = 60;
 export const RENDITION_CONTENT_TYPE = 'video/mp4';
 
 /**
- * Sources longer than this also get a teaser: a short, muted head of the clip
- * that the feed streams instead of the full rendition. Feed previews are
- * glanced at, not watched, so beyond ~30s the extra length is pure egress.
+ * Sources longer than this also get a teaser: a short head of the clip, cut
+ * without its audio. Until 2026-12-15 the feed streamed it in place of the full
+ * rendition; since then a feed plays a long clip whole once a full-length copy
+ * is ready, and the teaser is what it streams until then, what the web streams
+ * under Save-Data, and what the Home shelf loops
+ * (`resolvePostVideoFeedStreamUrl`).
  */
 export const TEASER_MIN_SOURCE_SECONDS = 30;
 /**

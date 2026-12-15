@@ -33,16 +33,43 @@ describe('feed stream policy', () => {
     durationSeconds: 12,
   };
 
-  it('prefers the teaser so long-video feed egress is bounded at 8s', () => {
-    expect(resolvePostVideoFeedStreamUrl({
-      ...base,
-      teaserUrl: 'https://cdn.example.com/source.teaser.abc.mp4',
-      durationSeconds: 95,
-    })).toBe('https://cdn.example.com/source.teaser.abc.mp4');
-  });
+  const teaserUrl = 'https://cdn.example.com/source.teaser.abc.mp4';
 
   it('streams the rendition for normal clips', () => {
     expect(resolvePostVideoFeedStreamUrl(base)).toBe(base.renditionUrl);
+  });
+
+  // Owner, 2026-12-15: Home plays one clip at a time, so a long clip plays in
+  // full there, with its sound, its seek bar and its time, not its 8s teaser.
+  it('streams the whole rendition of a long clip once it is ready, not its teaser', () => {
+    expect(resolvePostVideoFeedStreamUrl({ ...base, teaserUrl, durationSeconds: 95 })).toBe(base.renditionUrl);
+    expect(resolvePostVideoFeedStreamUrl({
+      ...base,
+      teaserUrl,
+      durationSeconds: POST_VIDEO_MAX_DURATION_SECONDS,
+    })).toBe(base.renditionUrl);
+  });
+
+  it('streams a lean long source in full, the copy that stands in for its rendition', () => {
+    expect(resolvePostVideoFeedStreamUrl({
+      ...base,
+      renditionUrl: null,
+      renditionStatus: 'skipped',
+      teaserUrl,
+      durationSeconds: 95,
+    })).toBe(base.url);
+  });
+
+  it('falls back to the teaser while no full-length copy is ready', () => {
+    for (const renditionStatus of ['pending', 'processing', 'failed'] as const) {
+      expect(resolvePostVideoFeedStreamUrl({
+        ...base,
+        renditionUrl: null,
+        renditionStatus,
+        teaserUrl,
+        durationSeconds: 95,
+      })).toBe(teaserUrl);
+    }
   });
 
   it('never lets a raw source autoplay just because the rendition failed', () => {
@@ -75,5 +102,26 @@ describe('feed stream policy', () => {
       ...base,
       durationSeconds: POST_VIDEO_MAX_DURATION_SECONDS + 1,
     })).toBeNull();
+    expect(resolvePostVideoFeedStreamUrl({
+      ...base,
+      renditionUrl: null,
+      renditionStatus: 'skipped',
+      durationSeconds: POST_VIDEO_MAX_DURATION_SECONDS + 1,
+    })).toBeNull();
+  });
+
+  it('never streams an over-ceiling video in full: its teaser at most', () => {
+    expect(resolvePostVideoFeedStreamUrl({
+      ...base,
+      teaserUrl,
+      durationSeconds: POST_VIDEO_MAX_DURATION_SECONDS + 1,
+    })).toBe(teaserUrl);
+    expect(resolvePostVideoFeedStreamUrl({
+      ...base,
+      renditionUrl: null,
+      renditionStatus: 'skipped',
+      teaserUrl,
+      durationSeconds: POST_VIDEO_MAX_DURATION_SECONDS + 1,
+    })).toBe(teaserUrl);
   });
 });

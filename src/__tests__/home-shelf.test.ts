@@ -172,6 +172,32 @@ describe('toHomeShelfCreation', () => {
     expect(card?.makeHref).toBe('/create-image?remix=generation-1&remixPost=post-1');
   });
 
+  // The feed plays a long clip in full (owner, 2026-12-15) because it plays one
+  // clip at a time, with sound. The shelf's clips are muted ambient loops, two
+  // at once in the app, so a long one keeps looping its 8s head.
+  it('loops a long clip’s teaser, where the feed streams the whole clip', () => {
+    const card = toHomeShelfCreation(post({
+      mediaItems: [media({
+        durationSeconds: 95,
+        renditionUrl: 'https://cdn.example.test/source.feed.mp4',
+        teaserUrl: 'https://cdn.example.test/source.teaser.mp4',
+        feedStreamUrl: 'https://cdn.example.test/source.feed.mp4',
+      })],
+    }), { postId: 'post-1' }, facts);
+
+    expect(card?.clipUrl).toBe('https://cdn.example.test/source.teaser.mp4');
+  });
+
+  it('plays nothing on the shelf where the server left the feed a poster, teaser or not', () => {
+    for (const teaserUrl of [null, 'https://cdn.example.test/source.teaser.mp4']) {
+      const card = toHomeShelfCreation(post({
+        mediaItems: [media({ durationSeconds: 95, teaserUrl, feedStreamUrl: null })],
+      }), { postId: 'post-1' }, facts);
+
+      expect(card?.clipUrl).toBeNull();
+    }
+  });
+
   it('offers "free to try" only when the price fits the welcome credits', () => {
     const pin = { postId: 'post-1' };
 

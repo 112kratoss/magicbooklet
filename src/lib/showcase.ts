@@ -99,12 +99,18 @@ export interface ShowcaseMediaItem {
     renditionUrl?: string | null;
     /** Present when the media's only source is gone; render an explicit unavailable state, never the address. */
     sourceUnavailableAt?: string | null;
-    /** 8s muted head of a long clip; feed-only. Absent until encoded. */
+    /**
+     * 8s head of a long clip, cut without its audio; feed-only. What a feed
+     * streams while the clip's full-length copy is not ready, and on the web
+     * under Save-Data. Absent until encoded.
+     */
     teaserUrl?: string | null;
     /**
-     * Server-computed feed-stream decision (teaser, rendition, provably-lean
-     * source, or null for poster-only). Clients that understand it must not
-     * re-derive the fallback chain — and must never autoplay `url` in a feed.
+     * Server-computed feed-stream decision (the rendition, a provably-lean
+     * source, a long clip's teaser until either is ready, or null for
+     * poster-only; `resolvePostVideoFeedStreamUrl`). Clients that understand it
+     * must not re-derive the fallback chain — and must never autoplay `url` in a
+     * feed.
      */
     feedStreamUrl?: string | null;
     previewUrl?: string | null;

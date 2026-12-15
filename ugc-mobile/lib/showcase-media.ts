@@ -147,9 +147,11 @@ export function getShowcaseFeedStreamUrl(item: ShowcaseMediaItem): string | null
 
 /**
  * The file a reel closing into a feed tile may hand back to it, where the tile
- * streams another: a long clip's tile streams its teaser, and the reel plays
- * the whole rendition the teaser was cut from. The tile carries on with that
- * player (lib/returned-long-clip.ts).
+ * streams another: a tile that streams a long clip's teaser (one over the
+ * length ceiling, or a page from before 2026-12-15, when the server began to
+ * send the whole rendition), while the reel plays the whole rendition the
+ * teaser was cut from. The tile carries on with that player
+ * (lib/returned-long-clip.ts).
  *
  * Null where the tile streams the reel's own file, which it lends and takes
  * back as it is; where the server left the tile a poster, so a feed streams
