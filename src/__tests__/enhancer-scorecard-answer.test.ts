@@ -92,6 +92,8 @@ describe('the scorecard runner', () => {
   it('makes its prompt with promptsFromPlan, and scores the compiled prompt it returns', () => {
     expect(runner).toContain("import { promptsFromPlan, readSecondWriterAnswer } from './enhancer-scorecard-answer';");
     expect(runner).toContain('const prompts = promptsFromPlan(evalCase, answer.text);');
+    // The prompt it scores and writes to rows.jsonl is the creator's, after the safeguards.
+    expect(runner).toContain('prompt = prompts.prompt;');
     expect(runner).toContain('compiledPrompt: prompts.compiledPrompt');
     expect(runner).not.toContain('applyPromptEnhancementSafeguards');
     expect(runner).not.toContain('buildPromptEnhancementArtifacts');
