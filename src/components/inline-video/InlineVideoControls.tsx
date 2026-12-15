@@ -125,7 +125,10 @@ interface InlineVideoControlsProps {
   active: boolean;
   /** The pointer is over the frame, or focus is inside it: the bar shows. */
   revealed: boolean;
-  /** What plays is the server's teaser, the head of a longer clip, not the clip: no seek bar and no time. */
+  /**
+   * What plays is the server's teaser, the head of a longer clip, not the clip:
+   * no seek bar, no time, and no sound button, as a teaser has no sound.
+   */
   teaser: boolean;
   /** The clip's length as the server recorded it, until the element reads its own. */
   durationSeconds: number | null;
@@ -372,7 +375,8 @@ export default function InlineVideoControls({
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             ) : null}
-            {active || soundFocused ? (
+            {/* A teaser is cut without its audio track: a sound button there would turn on nothing. */}
+            {!teaser && (active || soundFocused) ? (
               <button
                 type="button"
                 aria-label={muted ? 'Unmute' : 'Mute'}

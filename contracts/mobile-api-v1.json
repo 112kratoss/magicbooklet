@@ -806,7 +806,7 @@
                 "url": "https://cdn.example.test/post-1-clip.mp4",
                 "renditionUrl": "https://cdn.example.test/post-1-clip.feed.abc123.mp4",
                 "teaserUrl": "https://cdn.example.test/post-1-clip.teaser.abc123.mp4",
-                "feedStreamUrl": "https://cdn.example.test/post-1-clip.teaser.abc123.mp4",
+                "feedStreamUrl": "https://cdn.example.test/post-1-clip.feed.abc123.mp4",
                 "previewUrl": "https://cdn.example.test/post-1-clip-preview.jpg",
                 "previewThumbhash": null,
                 "previewStatus": "ready",

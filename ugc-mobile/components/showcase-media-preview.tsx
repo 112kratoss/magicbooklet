@@ -360,11 +360,13 @@ function ShowcaseMediaSlide({
           url={item.url}
           streamUrl={streamUrl}
           // The reel plays the full rendition. Where the feed streams that same
-          // file — anything too short to have a teaser — the tile's player can
-          // carry on into the reel; a teaser is a different file and cannot.
+          // file — a short clip, and since 2026-12-15 a long one once its
+          // rendition is ready — the tile's player can carry on into the reel;
+          // a teaser is a different file and cannot.
           lendableStreamUrl={streamUrl && streamUrl === getShowcasePlaybackUrl(item) ? streamUrl : null}
-          // A teaser tile lends nothing, and still takes the reel's player back:
-          // the whole clip carries on in it from the reel's frame.
+          // A tile still on a teaser (lib/returned-long-clip.ts says which)
+          // lends nothing, and still takes the reel's player back: the whole
+          // clip carries on in it from the reel's frame.
           returnStreamUrl={getShowcaseReturnStreamUrl(item)}
           previewUrl={usablePreviewUrl}
           previewCacheKey={previewCacheKey}

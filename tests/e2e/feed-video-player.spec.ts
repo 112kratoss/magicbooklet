@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 
+import { resolvePostVideoFeedStreamUrl } from '../../src/lib/post-video-limits';
+
 // Home's feed plays its clips the way a desktop video feed does (owner, 2026-12-14, after a
 // recording of Reddit's): the clip most in view plays by itself, muted, one at a time, with
 // no pointer over it; a clip scrolled away pauses and comes back where it stopped; the
@@ -22,6 +24,9 @@ test.afterEach(async ({ page }) => {
 const SLOW_PAGE = { timeout: 30_000 };
 const CLIP = fs.readFileSync(path.join(__dirname, 'fixtures/feed-clip-8s.webm'));
 const CLIP_SECONDS = 8;
+// A clip longer than the 30 seconds past which the server also cuts a teaser, with sound.
+const LONG_CLIP = fs.readFileSync(path.join(__dirname, 'fixtures/feed-clip-36s.webm'));
+const LONG_CLIP_SECONDS = 36;
 
 // 1×1 PNG: the clip's poster.
 const PIXEL = Buffer.from(
@@ -35,11 +40,13 @@ const POSTS = [
   { id: '0f1c2d3e-0000-4000-8000-0000000000a3', title: 'Third clip in the feed' },
 ] as const;
 
+const LONG_POST = { id: '0f1c2d3e-0000-4000-8000-0000000000b1', title: 'A long clip in the feed' } as const;
+
 function mediaPath(postId: string, file: string) {
   return `/api/media?${new URLSearchParams({ bucket: 'post_media', path: `private-posts/${postId}/${file}` })}`;
 }
 
-function feedItem({ id, title }: (typeof POSTS)[number]) {
+function feedItem({ id, title }: { id: string; title: string }) {
   const clip = mediaPath(id, 'clip.webm');
   return {
     isNsfw: false,
@@ -90,6 +97,37 @@ function feedItem({ id, title }: (typeof POSTS)[number]) {
   };
 }
 
+/**
+ * A clip longer than its teaser, as the server sends it: its source, its whole rendition once
+ * that is ready, the silent 8-second teaser cut from its head, and what the feed streams, as
+ * the server's own policy decides it.
+ */
+function longClipItem(renditionStatus: 'ready' | 'pending') {
+  const item = feedItem(LONG_POST);
+  const url = mediaPath(LONG_POST.id, 'long.webm');
+  const renditionUrl = renditionStatus === 'ready' ? mediaPath(LONG_POST.id, 'long.feed.webm') : null;
+  const teaserUrl = mediaPath(LONG_POST.id, 'long.teaser.webm');
+  return {
+    ...item,
+    mediaUrl: url,
+    mediaItems: [{
+      ...item.mediaItems[0],
+      url,
+      renditionUrl,
+      teaserUrl,
+      feedStreamUrl: resolvePostVideoFeedStreamUrl({
+        url,
+        renditionUrl,
+        teaserUrl,
+        renditionStatus,
+        durationSeconds: LONG_CLIP_SECONDS,
+        contentType: item.mediaItems[0].contentType,
+      }),
+      durationSeconds: LONG_CLIP_SECONDS,
+    }],
+  };
+}
+
 /** Answers a byte range as Storage does, so the player can seek; the whole file otherwise. */
 function fulfillMedia(route: Route, body: Buffer, contentType: string) {
   const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '');
@@ -114,28 +152,50 @@ function fulfillMedia(route: Route, body: Buffer, contentType: string) {
   });
 }
 
-async function answerHome(page: Page) {
+/** Answers Home's feed with `items` and their media; returns the media files the page asked for, as it asks. */
+async function answerHome(page: Page, items: object[] = POSTS.map(feedItem)) {
+  const asked: string[] = [];
   await page.route('**/api/showcase/feed?*', (route) => route.fulfill({
     json: {
-      items: POSTS.map(feedItem),
+      items,
       pageInfo: { hasMore: false, nextOffset: null, nextCursor: null, limit: 12, offset: 0 },
     },
   }));
   await page.route((url) => url.pathname === '/api/media', (route) => {
     const file = new URL(route.request().url()).searchParams.get('path') ?? '';
+    asked.push(file.split('/').pop() ?? file);
     if (file.endsWith('/clip.webm')) return fulfillMedia(route, CLIP, 'video/webm');
+    // The long clip's whole rendition, with sound; the 8-second clip, which has none, is its teaser.
+    if (file.endsWith('/long.feed.webm')) return fulfillMedia(route, LONG_CLIP, 'video/webm');
+    if (file.endsWith('/long.teaser.webm')) return fulfillMedia(route, CLIP, 'video/webm');
     if (file.endsWith('/poster.png')) return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL });
     return route.fulfill({ status: 404, json: { error: 'Media not found' } });
   });
+  return asked;
+}
+
+function cardTitled(page: Page, title: string) {
+  return page.locator('article').filter({ has: page.getByRole('heading', { name: title }) });
 }
 
 function card(page: Page, index: number) {
-  return page.locator('article').filter({ has: page.getByRole('heading', { name: POSTS[index].title }) });
+  return cardTitled(page, POSTS[index].title);
 }
 
 /** The card's own player: the seek bar's picture is a second <video> in the card while it shows. */
+function playerTitled(page: Page, title: string) {
+  return cardTitled(page, title).locator(`video[aria-label="${title}"]`);
+}
+
 function player(page: Page, index: number) {
-  return card(page, index).locator(`video[aria-label="${POSTS[index].title}"]`);
+  return playerTitled(page, POSTS[index].title);
+}
+
+/** The file a player streams, by name. */
+function streamedFile(video: Locator) {
+  return video.evaluate((element: HTMLVideoElement) => (
+    new URL(element.currentSrc).searchParams.get('path')?.split('/').pop() ?? ''
+  ));
 }
 
 function isPlaying(video: Locator) {
@@ -148,7 +208,11 @@ function currentTime(video: Locator) {
 
 /** Puts a card's clip in the middle of the window, where it is the one most in view. */
 async function centre(page: Page, index: number) {
-  await card(page, index).locator('video').first().evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await centreVideo(card(page, index).locator('video').first());
+}
+
+async function centreVideo(video: Locator) {
+  await video.evaluate((element) => element.scrollIntoView({ block: 'center' }));
 }
 
 /**
@@ -156,8 +220,12 @@ async function centre(page: Page, index: number) {
  * full-frame open button lies over the <video>, as it should.
  */
 async function pointAt(page: Page, index: number, x = 0.5, y = 0.4) {
-  const box = await player(page, index).boundingBox();
-  if (!box) throw new Error(`clip ${index} has no box`);
+  await pointAtVideo(page, player(page, index), x, y);
+}
+
+async function pointAtVideo(page: Page, video: Locator, x = 0.5, y = 0.4) {
+  const box = await video.boundingBox();
+  if (!box) throw new Error('the clip has no box');
   await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
 }
 
@@ -348,6 +416,70 @@ test('a clip the viewer plays full screen keeps playing, and the feed under it s
   expect(await isPlaying(player(page, 0))).toBe(true);
   expect(await isPlaying(player(page, 1))).toBe(false);
   expect(await isPlaying(player(page, 2))).toBe(false);
+});
+
+// Owner, 2026-12-15: Home plays one clip at a time, so a clip longer than 30 seconds plays in full
+// there, not the 8-second silent teaser the server cut from its head. The feed answer here carries
+// what the server's own policy streams (`resolvePostVideoFeedStreamUrl`).
+test.describe('a clip longer than its teaser', () => {
+  const longCard = (page: Page) => cardTitled(page, LONG_POST.title);
+  const longPlayer = (page: Page) => playerTitled(page, LONG_POST.title);
+
+  test('plays whole, with its seek bar, its time and its sound', async ({ page }) => {
+    test.slow();
+    const asked = await answerHome(page, [longClipItem('ready'), ...POSTS.map(feedItem)]);
+    await page.goto('/');
+    await expect(longCard(page)).toBeVisible(SLOW_PAGE);
+    await pointerAway(page);
+    await centreVideo(longPlayer(page));
+    await expect.poll(() => isPlaying(longPlayer(page)), SLOW_PAGE).toBe(true);
+    expect(await streamedFile(longPlayer(page))).toBe('long.feed.webm');
+
+    const longOne = longCard(page);
+    await pointAtVideo(page, longPlayer(page));
+    const seek = longOne.getByRole('slider', { name: 'Seek' });
+    await expect(seek).toBeVisible();
+    await expect(seek).toHaveAttribute('aria-valuemax', String(LONG_CLIP_SECONDS));
+    await expect(longOne.getByText(/^\d:\d\d \/ 0:36$/)).toBeVisible();
+
+    // Its sound, which a teaser has none of, comes on with the button.
+    await longOne.getByRole('button', { name: 'Unmute' }).click();
+    await expect(longOne.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+    expect(await longPlayer(page).evaluate((element: HTMLVideoElement) => element.muted)).toBe(false);
+
+    // And it goes on past the eight seconds a teaser holds: three steps of five from the start.
+    await seek.focus();
+    await page.keyboard.press('Home');
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press('ArrowRight');
+    await expect.poll(() => currentTime(longPlayer(page))).toBeGreaterThan(CLIP_SECONDS + 4);
+    expect(asked).not.toContain('long.teaser.webm');
+    expect(asked).not.toContain('long.webm');
+  });
+
+  test('keeps to its teaser under Save-Data, on a press, with no seek bar and no sound button', async ({ page }) => {
+    test.slow();
+    // Save-Data as Chrome reports it (`navigator.connection.saveData`), switched on.
+    await page.addInitScript(() => {
+      const connection = Object.assign(new EventTarget(), { saveData: true });
+      Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => connection });
+    });
+    const asked = await answerHome(page, [longClipItem('ready'), ...POSTS.map(feedItem)]);
+    await page.goto('/');
+    await expect(longCard(page)).toBeVisible(SLOW_PAGE);
+    await pointerAway(page);
+    await centreVideo(longPlayer(page));
+
+    // Save-Data starts nothing by itself (the bar offers Play); a press plays the teaser.
+    const longOne = longCard(page);
+    await pointAtVideo(page, longPlayer(page));
+    await longOne.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(() => isPlaying(longPlayer(page)), SLOW_PAGE).toBe(true);
+    expect(await streamedFile(longPlayer(page))).toBe('long.teaser.webm');
+    await expect(longOne.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+    await expect(longOne.getByRole('slider', { name: 'Seek' })).toHaveCount(0);
+    await expect(longOne.getByRole('button', { name: /^(Unmute|Mute)$/ })).toHaveCount(0);
+    expect(asked).not.toContain('long.feed.webm');
+  });
 });
 
 test.describe('on a phone', () => {

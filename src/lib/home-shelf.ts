@@ -1,7 +1,7 @@
 import { getPublicPostQualityError } from '@/lib/marketplace-trust';
 import { getPostFeedRemixAccess } from '@/lib/post-feed-presentation';
 import { remixToolCreatePath, type RemixTool } from '@/lib/remix-tools';
-import { getShowcaseItemMediaItems, type ShowcaseFeedItem } from '@/lib/showcase';
+import { getShowcaseItemMediaItems, type ShowcaseFeedItem, type ShowcaseMediaItem } from '@/lib/showcase';
 
 /**
  * The "Make this" shelf that opens Home on the web and in the app: real
@@ -135,6 +135,19 @@ export function homeShelfPostTakesFreeRecipe(
 }
 
 /**
+ * What a shelf card's clip streams: what the feed may stream of it
+ * (`feedStreamUrl`, the server's `resolvePostVideoFeedStreamUrl`), and for a
+ * clip long enough to have a teaser, that teaser. The feed plays a long clip in
+ * full since 2026-12-15, one clip at a time and with sound; a shelf clip is a
+ * muted ambient loop, two at once in the app, so it keeps the 8-second head.
+ * Nothing plays where the server left the feed a poster.
+ */
+function homeShelfClipUrl(media: ShowcaseMediaItem): string | null {
+  if (media.mediaKind !== 'video' || !media.feedStreamUrl) return null;
+  return media.teaserUrl ?? media.feedStreamUrl;
+}
+
+/**
  * One pinned post as a shelf card, or null when it should not be on the shelf.
  *
  * A pin is checked again on every build rather than trusted: a post can be
@@ -174,7 +187,7 @@ export function toHomeShelfCreation(
     tool: shelfTool,
     posterUrl: media.previewUrl,
     posterThumbhash: media.previewThumbhash ?? null,
-    clipUrl: media.mediaKind === 'video' ? media.feedStreamUrl ?? null : null,
+    clipUrl: homeShelfClipUrl(media),
     modelName: facts.modelName,
     price,
     fitsWelcomeCredits: price?.kind === 'credits'

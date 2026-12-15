@@ -32,6 +32,7 @@ import { getPostMediaRouteResponse } from '@/lib/post-media-route-adapter-servic
 import { POST_RESOURCE_FILE_URL_BATCH_LIMIT } from '@/lib/post-resource-bundles';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
 import { createPostResourceFileReadUrlForRoute } from '@/lib/post-resource-file-url-service';
+import { resolvePostVideoFeedStreamUrl } from '@/lib/post-video-limits';
 import { sanitizeProfileRecord } from '@/lib/profile';
 import {
   PUBLIC_SEARCH_PROBE_PARAM,
@@ -507,6 +508,27 @@ describe('shared mobile API v1 contract fixture', () => {
       expect(shape.viewCount).toBe(128);
       expect(postViewCountLabels(shape)).toEqual({ count: 128, compact: '128', visible: '128 views', spoken: '128 views' });
     }
+  });
+
+  // Owner, 2026-12-15: a feed plays a long clip whole once its rendition is ready, not the 8-second
+  // teaser cut from its head. The feed's example clip runs over 30 seconds and has its teaser.
+  it('pins the feed’s long clip to the stream the server picks: its whole rendition, not its teaser', () => {
+    const feed = contract.endpoints.getShowcaseFeed.response as {
+      items: Array<{ mediaItems: Array<{ url: string; contentType: string | null; renditionUrl?: string; teaserUrl?: string; feedStreamUrl?: string; durationSeconds: number | null }> }>;
+    };
+    const clip = feed.items[0].mediaItems[1];
+    expect(clip.durationSeconds).toBeGreaterThan(30);
+    expect(clip.teaserUrl).toEqual(expect.any(String));
+    expect(clip.feedStreamUrl).toBe(resolvePostVideoFeedStreamUrl({
+      url: clip.url,
+      renditionUrl: clip.renditionUrl ?? null,
+      teaserUrl: clip.teaserUrl ?? null,
+      // A rendition is served only once it is ready (`post-media.ts`).
+      renditionStatus: 'ready',
+      durationSeconds: clip.durationSeconds,
+      contentType: clip.contentType,
+    }));
+    expect(clip.feedStreamUrl).toBe(clip.renditionUrl);
   });
 
   // "Anyone with the link" (owner, 2026-12-02): the owner reads say a post's visibility in one of
