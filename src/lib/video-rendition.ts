@@ -10,6 +10,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { LOCAL_VIDEO_INPUT_OPTIONS, REFERENCE_MEDIA_DEMUXERS } from '@/lib/media-demuxers';
 import { getFfmpegPath } from '@/lib/video-poster';
 import { mediaEncoderCommand, MediaOutputLimitError } from '@/lib/media-encoder-limit';
+import { POST_VIDEO_MAX_DURATION_SECONDS } from '@/lib/post-video-limits';
 
 // Generous headroom above the eight-second teaser bitrate, while bounding disk.
 export const VIDEO_TEASER_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -40,9 +41,8 @@ export const RENDITION_CONTENT_TYPE = 'video/mp4';
  * Sources longer than this also get a teaser: a short head of the clip, cut
  * without its audio. Until 2026-12-15 the feed streamed it in place of the full
  * rendition; since then a feed plays a long clip whole once a full-length copy
- * is ready, and the teaser is what it streams until then, what the web streams
- * under Save-Data, and what the Home shelf loops
- * (`resolvePostVideoFeedStreamUrl`).
+ * is ready, and the teaser is what it streams until then and what the Home
+ * shelf loops (`resolvePostVideoFeedStreamUrl`).
  */
 export const TEASER_MIN_SOURCE_SECONDS = 30;
 /**
@@ -76,10 +76,60 @@ export type VideoProbeResult = {
   width: number | null;
   height: number | null;
   durationSeconds: number | null;
+  /** The video stream's codec as ffmpeg names it: `h264`, `hevc`, `vp9`, `av1`. */
+  videoCodec: string | null;
+  /** Its pixel format: `yuv420p` is 8-bit 4:2:0, `yuv420p10le` 10-bit. */
+  pixelFormat: string | null;
+  /** The first audio stream's codec (`aac`, `ac3`, `opus`); null for a silent clip. */
+  audioCodec: string | null;
+  /** The video stream's frame rate, as its `fps` figure reads. */
+  frameRate: number | null;
 };
 
+/**
+ * The most a rendition can weigh for a clip of this length: its video and
+ * audio bitrate caps, with a quarter more for the encoder's buffer and the
+ * container, and a megabyte so a very short clip has room for its headers.
+ * The bound on a copy kept whatever the source's size (`keepWhenNotSmaller`),
+ * which the source's own size cannot bound. In whole KiB, as the encoder's
+ * output limit takes it.
+ *
+ * The length is the header's word, so it is held to the 10-minute ceiling,
+ * and an unknown one budgets the ceiling (about 138 MB): a header claiming
+ * hours would otherwise reserve gigabytes of scratch, be refused, refund its
+ * attempt and come back every run (review of #1095).
+ */
+export function renditionOutputBudgetBytes(durationSeconds: number | null): number {
+  const seconds = durationSeconds !== null && Number.isFinite(durationSeconds) && durationSeconds > 0
+    ? Math.min(durationSeconds, POST_VIDEO_MAX_DURATION_SECONDS)
+    : POST_VIDEO_MAX_DURATION_SECONDS;
+  const bitsPerSecond = (Number.parseInt(RENDITION_MAX_BITRATE, 10) + Number.parseInt(RENDITION_AUDIO_BITRATE, 10)) * 1000;
+  return Math.ceil(seconds * bitsPerSecond / 8 * 1.25 / 1024) * 1024 + 1024 * 1024;
+}
+
+/**
+ * `too-large`: the source is outside the rendition's byte budget.
+ * `not-smaller`: the copy would not be meaningfully smaller than the source,
+ * which then plays in its place.
+ */
+export type VideoRenditionSkipReason = 'too-large' | 'not-smaller';
+
+/**
+ * A copy kept whatever the source's size (`keepWhenNotSmaller`) outgrew every
+ * budget: the header understated a lean source's length. A failure, never a
+ * skip, which would let a feed stream a source not every player decodes and
+ * read as lean to the requeue backfill; final at once in the repair sweep,
+ * since the same file fails the same way (review and re-checks of #1095).
+ */
+export class VideoRenditionOverBudget extends Error {
+  constructor(maxOutputBytes: number) {
+    super(`Rendition outgrew its ${maxOutputBytes}-byte budget; the source's header understates its length.`);
+    this.name = 'VideoRenditionOverBudget';
+  }
+}
+
 export class VideoRenditionSkipped extends Error {
-  readonly reason: 'too-large' | 'not-smaller';
+  readonly reason: VideoRenditionSkipReason;
   /**
    * The encoded output's frame size, when the encoder got as far as writing
    * one (a `not-smaller` skip). The source then plays in the rendition's
@@ -90,7 +140,7 @@ export class VideoRenditionSkipped extends Error {
   readonly height: number | null;
 
   constructor(
-    reason: 'too-large' | 'not-smaller',
+    reason: VideoRenditionSkipReason,
     message: string,
     size: { width: number | null; height: number | null } | null = null,
   ) {
@@ -174,6 +224,8 @@ export function parseVideoProbeOutput(output: string): VideoProbeResult {
   const videoStreamMatch = /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?:\s*Video:.*/.exec(output);
   let width: number | null = null;
   let height: number | null = null;
+  let videoCodec: string | null = null;
+  let pixelFormat: string | null = null;
   if (videoStreamMatch) {
     // Skip any `WxH` inside a bracketed hint such as [SAR 1:1 DAR 16:9].
     const dimensionMatch = /,\s*(\d{2,5})x(\d{2,5})(?:[,\s[]|$)/.exec(videoStreamMatch[0]);
@@ -181,9 +233,20 @@ export function parseVideoProbeOutput(output: string): VideoProbeResult {
       width = Number(dimensionMatch[1]);
       height = Number(dimensionMatch[2]);
     }
+    // `Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, …), …`: the
+    // codec, then, after the codec's own notes, the pixel format.
+    const formatMatch = /Video:\s*([A-Za-z0-9_]+)[^,]*,\s*([A-Za-z0-9_]+)/.exec(videoStreamMatch[0]);
+    if (formatMatch) {
+      videoCodec = formatMatch[1].toLowerCase();
+      pixelFormat = formatMatch[2].toLowerCase();
+    }
   }
+  const frameRateMatch = videoStreamMatch ? /,\s*(\d+(?:\.\d+)?)\s*fps\b/.exec(videoStreamMatch[0]) : null;
+  const frameRate = frameRateMatch ? Number(frameRateMatch[1]) : null;
+  const audioStreamMatch = /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?:\s*Audio:\s*([A-Za-z0-9_]+)/.exec(output);
+  const audioCodec = audioStreamMatch ? audioStreamMatch[1].toLowerCase() : null;
 
-  return { width, height, durationSeconds };
+  return { width, height, durationSeconds, videoCodec, pixelFormat, audioCodec, frameRate };
 }
 
 /**
@@ -256,12 +319,16 @@ async function runFfmpeg(
 
 export async function probeVideoFile(inputPath: string, signal?: AbortSignal, sourceLeaseFd?: number): Promise<VideoProbeResult> {
   // `-i` with no output makes ffmpeg exit non-zero after printing stream info.
+  // Parse the whole stderr, never the error's message: that keeps the last
+  // 2000 characters, and a phone clip's tracks can push its Duration and
+  // Video lines out of them (review of #1095).
+  const log = { stderr: '' };
   try {
-    const output = await runFfmpeg(['-hide_banner', ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath], signal, sourceLeaseFd === undefined ? [] : [sourceLeaseFd]);
+    const output = await runFfmpeg(['-hide_banner', ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath], signal, sourceLeaseFd === undefined ? [] : [sourceLeaseFd], undefined, log);
     return parseVideoProbeOutput(output);
   } catch (error) {
     signal?.throwIfAborted();
-    return parseVideoProbeOutput(error instanceof Error ? error.message : '');
+    return parseVideoProbeOutput(log.stderr || (error instanceof Error ? error.message : ''));
   }
 }
 
@@ -316,14 +383,33 @@ export async function probeMediaDurationSeconds(input: string, signal?: AbortSig
 export async function createVideoRenditionFromFile(
   inputPath: string,
   sourceBytes: number,
-  options: { signal?: AbortSignal; sourceLeaseFd?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    sourceLeaseFd?: number;
+    /**
+     * Keep the copy even when it is no smaller than the source: for a source
+     * not every player decodes, which must not play in the copy's place. Its
+     * output is bounded by the budget the clip's length gives instead
+     * (`renditionOutputBudgetBytes`: the 10-minute ceiling's when the length
+     * is unknown), or the not-smaller limit when that is larger, so a header
+     * that understates the length never costs a large source the copy it had
+     * before. A copy that outgrows both fails (`VideoRenditionOverBudget`).
+     */
+    keepWhenNotSmaller?: boolean;
+    durationSeconds?: number | null;
+  } = {},
 ): Promise<VideoRenditionResult> {
   options.signal?.throwIfAborted();
   if (!Number.isSafeInteger(sourceBytes) || sourceBytes <= 0 || sourceBytes > RENDITION_MAX_INPUT_BYTES) {
     throw new VideoRenditionSkipped('too-large', 'Source bytes are outside the rendition budget.');
   }
-  // Anything at/above the savings threshold would already be discarded.
-  const maxOutputBytes = Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
+  const keepWhatever = options.keepWhenNotSmaller === true;
+  // Anything at/above the savings threshold would already be discarded, unless
+  // the copy is kept whatever its size, when its length bounds it instead.
+  const notSmallerLimitBytes = Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
+  const maxOutputBytes = keepWhatever
+    ? Math.max(renditionOutputBudgetBytes(options.durationSeconds ?? null), notSmallerLimitBytes)
+    : notSmallerLimitBytes;
   const workspace = await createMediaScratchWorkspace(maxOutputBytes);
   const outputPath = path.join(workspace.mediaDirectory, 'rendition.mp4');
   // A not-smaller skip takes its size from here, not from probing the file:
@@ -338,7 +424,7 @@ export async function createVideoRenditionFromFile(
       encoderLog);
 
     const { size } = await stat(outputPath);
-    if (size >= sourceBytes * RENDITION_MIN_SAVING_RATIO) {
+    if (!keepWhatever && size >= sourceBytes * RENDITION_MIN_SAVING_RATIO) {
       throw new VideoRenditionSkipped(
         'not-smaller',
         `Rendition (${size} bytes) is not meaningfully smaller than the source (${sourceBytes} bytes).`,
@@ -356,6 +442,7 @@ export async function createVideoRenditionFromFile(
     };
   } catch (error) {
     if (error instanceof MediaOutputLimitError) {
+      if (keepWhatever) throw new VideoRenditionOverBudget(maxOutputBytes);
       throw new VideoRenditionSkipped(
         'not-smaller',
         'Rendition exceeded its useful output size.',
@@ -370,8 +457,8 @@ export async function createVideoRenditionFromFile(
 
 /**
  * Encodes the short silent head of a long clip: what a feed streams until the
- * clip's full-length copy is ready, in place of a skipped source that is not
- * an MP4, and on the web under Save-Data, and what the Home shelf loops
+ * clip's full-length copy is ready, and in place of a source skipped before
+ * 2026-12-15 that is not an MP4, and what the Home shelf loops
  * (`resolvePostVideoFeedStreamUrl`). Same encode ladder as the full
  * rendition, but capped at TEASER_SECONDS and without an audio stream.
  * Deliberately no `not-smaller` check: a trim is always worth keeping — its

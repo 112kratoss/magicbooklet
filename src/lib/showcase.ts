@@ -101,8 +101,8 @@ export interface ShowcaseMediaItem {
     sourceUnavailableAt?: string | null;
     /**
      * 8s head of a long clip, cut without its audio; feed-only. What a feed
-     * streams while the clip has no full-length copy it can stream, and on the
-     * web under Save-Data. Absent until encoded.
+     * streams while the clip has no full-length copy it can stream. Absent
+     * until encoded.
      */
     teaserUrl?: string | null;
     /**

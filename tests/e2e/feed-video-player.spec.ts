@@ -555,7 +555,9 @@ test.describe('a clip longer than its teaser', () => {
     expect(asked).not.toContain('long.webm');
   });
 
-  test('keeps to its teaser under Save-Data, on a press, with no seek bar and no sound button', async ({ page }) => {
+  // Owner, 2026-12-15: under Save-Data nothing starts by itself, and a press, the viewer's own
+  // choice to spend the data, plays the whole clip.
+  test('waits for a press under Save-Data, then plays whole, with its seek bar and its sound', async ({ page }) => {
     test.slow();
     // Save-Data as Chrome reports it (`navigator.connection.saveData`), switched on.
     await page.addInitScript(() => {
@@ -568,16 +570,20 @@ test.describe('a clip longer than its teaser', () => {
     await pointerAway(page);
     await centreVideo(longPlayer(page));
 
-    // Save-Data starts nothing by itself (the bar offers Play); a press plays the teaser.
+    // Save-Data starts nothing by itself (the bar offers Play) and fetches none of the clip.
     const longOne = longCard(page);
     await pointAtVideo(page, longPlayer(page));
+    expect(await isPlaying(longPlayer(page))).toBe(false);
+    expect(asked).not.toContain('long.feed.webm');
+
+    // A press plays the whole clip, as without Save-Data.
     await longOne.getByRole('button', { name: 'Play', exact: true }).click();
     await expect.poll(() => isPlaying(longPlayer(page)), SLOW_PAGE).toBe(true);
-    expect(await streamedFile(longPlayer(page))).toBe('long.teaser.webm');
+    expect(await streamedFile(longPlayer(page))).toBe('long.feed.webm');
     await expect(longOne.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
-    await expect(longOne.getByRole('slider', { name: 'Seek' })).toHaveCount(0);
-    await expect(longOne.getByRole('button', { name: /^(Unmute|Mute)$/ })).toHaveCount(0);
-    expect(asked).not.toContain('long.feed.webm');
+    await expect(longOne.getByRole('slider', { name: 'Seek' })).toHaveAttribute('aria-valuemax', String(LONG_CLIP_SECONDS));
+    await expect(longOne.getByRole('button', { name: 'Unmute' })).toBeVisible();
+    expect(asked).not.toContain('long.teaser.webm');
   });
 });
 

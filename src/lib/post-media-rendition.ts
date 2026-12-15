@@ -2,6 +2,7 @@ import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getMediaContentHash } from '@/lib/media-preview-metadata';
+import { isMp4ContentType } from '@/lib/post-video-limits';
 import { SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL } from '@/lib/showcase-media-cache';
 import { toStorageUploadBody } from '@/lib/storage-upload-body';
 import {
@@ -13,6 +14,7 @@ import {
   VideoRenditionSkipped,
   withVideoInputFile,
   type VideoProbeResult,
+  type VideoRenditionSkipReason,
 } from '@/lib/video-rendition';
 
 
@@ -29,7 +31,7 @@ export type PostMediaRenditionOutcome =
     }
   | {
       status: 'skipped';
-      reason: 'not-video' | 'too-large' | 'not-smaller';
+      reason: 'not-video' | VideoRenditionSkipReason;
       /**
        * The encoded output's size when the encoder ran (a `not-smaller` skip):
        * the source plays instead, and its card still needs a ratio.
@@ -63,6 +65,45 @@ export function buildPostMediaTeaserPath(storagePath: string, contentHash: strin
     ? storagePath.slice(0, extensionIndex)
     : storagePath;
   return `${basePath}.teaser.${contentHash}.mp4`;
+}
+
+/**
+ * H.264 level 5.1, the level of 4K at 30 fps, in 16×16 macroblocks: the
+ * largest frame and the most a second it allows. 4K at 60, and DCI 4K at 30,
+ * need level 5.2, past what many phones' decoders take (re-check of #1095).
+ */
+const LEVEL_5_1_MAX_FRAME_MACROBLOCKS = 36_864;
+const LEVEL_5_1_MAX_MACROBLOCKS_PER_SECOND = 983_040;
+/** 1080p's frame: the largest taken when the frame rate is unknown. */
+const FULL_HD_FRAME_MACROBLOCKS = 120 * 68;
+
+function frameFitsEverywhere(width: number, height: number, frameRate: number | null): boolean {
+  const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  if (frameRate === null) return macroblocks <= FULL_HD_FRAME_MACROBLOCKS;
+  return macroblocks <= LEVEL_5_1_MAX_FRAME_MACROBLOCKS
+    && macroblocks * frameRate <= LEVEL_5_1_MAX_MACROBLOCKS_PER_SECOND;
+}
+
+/**
+ * Whether a source may play in its rendition's place: 8-bit 4:2:0 H.264
+ * within level 5.1 (4K at 30 fps, `frameFitsEverywhere`), silent or with AAC
+ * sound, in an MP4, which browsers and phones decode. A not-smaller skip is
+ * decided on bytes alone, so without this an HEVC .mov or a VP9 .webm too
+ * lean to shrink was left to play as it is, and failed in Firefox, in Chrome
+ * without hardware HEVC and on some phones (owner, 2026-12-15); the sound and
+ * the frame size count too (review of #1095). Any other source keeps its
+ * H.264 MP4 copy whatever its size (`keepWhenNotSmaller`).
+ */
+export function sourcePlaysEverywhere(
+  probe: Pick<VideoProbeResult, 'videoCodec' | 'pixelFormat' | 'audioCodec' | 'width' | 'height' | 'frameRate'>,
+  contentType: string | null | undefined,
+): boolean {
+  if (probe.width === null || probe.height === null) return false;
+  return probe.videoCodec === 'h264'
+    && (probe.pixelFormat === 'yuv420p' || probe.pixelFormat === 'yuvj420p')
+    && (probe.audioCodec === null || probe.audioCodec === 'aac')
+    && frameFitsEverywhere(probe.width, probe.height, probe.frameRate)
+    && isMp4ContentType(contentType);
 }
 
 export function isRenditionEligibleVideo(
@@ -155,7 +196,11 @@ export async function createPostMediaRendition({
         onTeaserOutcome?.({ status: 'not-needed' });
       }
 
-      const rendition = await createVideoRenditionFromFile(inputPath, sourceBytes, { sourceLeaseFd });
+      const rendition = await createVideoRenditionFromFile(inputPath, sourceBytes, {
+        sourceLeaseFd,
+        keepWhenNotSmaller: !sourcePlaysEverywhere(inputProbe, resolvedContentType),
+        durationSeconds: inputProbe.durationSeconds,
+      });
 
       const renditionStoragePath = buildPostMediaRenditionPath(
         storagePath,
