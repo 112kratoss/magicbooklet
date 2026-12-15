@@ -147,7 +147,7 @@ async function answerStudio(page: Page) {
   });
 }
 
-/** The media filters' labels, in their order. */
+/** The creation filters' labels, in their order: the media filters, then Failed, which holds the failed runs. */
 async function filterLabels(page: Page) {
   const all = page.getByRole('link', { name: /^All( \(\d+\))?$/ });
   await expect(all).toBeVisible(COLD_PAGE);
@@ -181,7 +181,7 @@ test.describe('Studio with more creations than its first page', () => {
 
     await expect(header(page)).toHaveText('54 CREATIONS TOTAL');
     // The sweep's "All (29)" and "Images (29)": the loaded page, not the library.
-    expect(await filterLabels(page)).toEqual(['All (54)', 'Images']);
+    expect(await filterLabels(page)).toEqual(['All (54)', 'Images', 'Failed (5)']);
 
     await page.getByRole('button', { name: 'Load more creations' }).click();
     await expect(page.getByText('Studio video 60', { exact: true })).toBeVisible(COLD_PAGE);
@@ -189,7 +189,7 @@ test.describe('Studio with more creations than its first page', () => {
 
     // Every page loaded: each number is the library's.
     await expect(header(page)).toHaveText('54 CREATIONS TOTAL');
-    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)', 'Videos (7)']);
+    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)', 'Videos (7)', 'Failed (5)']);
   });
 
   // owner_profile_counts counts each kind too since 20261117192621 (the owner's ask of 2026-11-17):
@@ -205,11 +205,11 @@ test.describe('Studio with more creations than its first page', () => {
 
     await expect(header(page)).toHaveText('54 CREATIONS TOTAL');
     // A kind with nothing loaded is still no filter.
-    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)']);
+    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)', 'Failed (5)']);
 
     await page.getByRole('button', { name: 'Load more creations' }).click();
     await expect(page.getByText('Studio video 60', { exact: true })).toBeVisible(COLD_PAGE);
-    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)', 'Videos (7)']);
+    expect(await filterLabels(page)).toEqual(['All (54)', 'Images (47)', 'Videos (7)', 'Failed (5)']);
   });
 
   test('on a phone, a creation shows in the first screen', async ({ page }) => {
