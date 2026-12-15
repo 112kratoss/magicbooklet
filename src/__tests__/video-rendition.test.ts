@@ -19,6 +19,7 @@ import {
   renditionOutputBudgetBytes,
   TEASER_MIN_SOURCE_SECONDS,
   TEASER_SECONDS,
+  VideoRenditionOverBudget,
   VideoRenditionSkipped,
 } from '@/lib/video-rendition';
 import {
@@ -158,6 +159,7 @@ describe('probing ffmpeg stderr', () => {
       videoCodec: null,
       pixelFormat: null,
       audioCodec: null,
+      frameRate: null,
     });
   });
 
@@ -182,11 +184,15 @@ describe('probing ffmpeg stderr', () => {
     expect(parseVideoProbeOutput(`
   Duration: 00:01:35.00, start: 0.000000, bitrate: 980 kb/s
   Stream #0:0[0x1](und): Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67), 1080x1920, 900 kb/s, 30 fps, 30 tbr, 600 tbn (default)
-`)).toMatchObject({ videoCodec: 'hevc', pixelFormat: 'yuv420p10le' });
+`)).toMatchObject({ videoCodec: 'hevc', pixelFormat: 'yuv420p10le', frameRate: 30 });
     expect(parseVideoProbeOutput(`
   Duration: 00:00:45.12, start: 0.000000, bitrate: 600 kb/s
   Stream #0:0: Video: vp9 (Profile 0), yuv420p(tv, progressive), 1280x720, SAR 1:1 DAR 16:9, 30 fps, 30 tbr, 1k tbn (default)
-`)).toMatchObject({ videoCodec: 'vp9', pixelFormat: 'yuv420p' });
+`)).toMatchObject({ videoCodec: 'vp9', pixelFormat: 'yuv420p', frameRate: 30 });
+    expect(parseVideoProbeOutput(`
+  Duration: 00:02:00.00, start: 0.000000, bitrate: 2000 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 3840x2160, 1900 kb/s, 59.94 fps, 59.94 tbr, 60k tbn (default)
+`)).toMatchObject({ width: 3840, height: 2160, frameRate: 59.94 });
   });
 
   it('handles durations past an hour', () => {
@@ -251,6 +257,7 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
     let phoneClip = '';
     let manyTracksClip = '';
     let noisyClip = '';
+    let hissClip = '';
 
     beforeAll(async () => {
       directory = await mkdtemp(path.join(os.tmpdir(), 'magicbooklet-rendition-skip-'));
@@ -258,6 +265,7 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
       phoneClip = path.join(directory, 'phone.mp4');
       manyTracksClip = path.join(directory, 'tracks.mov');
       noisyClip = path.join(directory, 'noisy.mp4');
+      hissClip = path.join(directory, 'hiss.mp4');
       // A phone clip carries several tracks after its video, each with its own
       // lines: fourteen of them push the Duration and Video lines past the
       // 2000 characters of output an ffmpeg failure keeps.
@@ -273,6 +281,11 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
         // Noise no encoder can squeeze, so a copy runs at the bitrate cap.
         ['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30,noise=alls=80:allf=t+u', '-t', '12', '-c:v', 'libx264', '-crf', '12',
           '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', noisyClip],
+        // Lean and long: five still minutes whose hiss the copy's 64 kbps sound
+        // cannot squeeze, so the copy outweighs the source more than twice.
+        ['-f', 'lavfi', '-i', 'color=c=gray:s=320x240:r=30', '-f', 'lavfi', '-i', 'anoisesrc=color=white:sample_rate=48000:amplitude=0.5',
+          '-t', '300', '-c:v', 'libx264', '-crf', '51', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '16k',
+          '-ac', '1', hissClip],
       ]) {
         const encoded = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
           encoding: 'utf8',
@@ -348,23 +361,33 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
       expect(rendition).toMatchObject({ width: 360, height: 640 });
     }, 60_000);
 
-    // Review of #1095: a copy that outgrows the budget its length gave (a
-    // header that understates the length) is not a lean source, and must not
-    // read as one: the requeue backfill would pick it again.
-    it('skips a kept copy that outgrows its budget as too long, never as not smaller', async () => {
+    // Re-check of #1095: a header that understates the length must not cost a
+    // large source the copy it had before keep mode: its budget is never less
+    // than the not-smaller limit.
+    it('keeps the copy of a large source whose header understates its length, as before', async () => {
       const { size } = await stat(noisyClip);
-      // Control: with the length it has, the copy fits its budget.
-      await expect(createVideoRenditionFromFile(noisyClip, size, { keepWhenNotSmaller: true, durationSeconds: 12 }))
-        .resolves.toMatchObject({ width: 640, height: 360 });
 
-      const outcome = await createVideoRenditionFromFile(noisyClip, size, {
+      await expect(createVideoRenditionFromFile(noisyClip, size, { keepWhenNotSmaller: true, durationSeconds: 0.1 }))
+        .resolves.toMatchObject({ width: 640, height: 360 });
+    }, 60_000);
+
+    // A lean source whose copy outgrows every budget fails, as any failed
+    // encode: a skip would stream the source a feed cannot trust, and read
+    // as lean to the requeue backfill (review and re-check of #1095).
+    it('fails, never skips, a kept copy that outgrows every budget', async () => {
+      const { size } = await stat(hissClip);
+      // Control: with the length it has, the copy fits.
+      await expect(createVideoRenditionFromFile(hissClip, size, { keepWhenNotSmaller: true, durationSeconds: 300 }))
+        .resolves.toMatchObject({ width: 320, height: 240 });
+
+      const outcome = await createVideoRenditionFromFile(hissClip, size, {
         keepWhenNotSmaller: true,
         durationSeconds: 0.1,
       }).then(() => 'a rendition was kept', (error: unknown) => error);
 
-      expect(outcome).toBeInstanceOf(VideoRenditionSkipped);
-      expect(outcome).toMatchObject({ reason: 'too-long' });
-    }, 60_000);
+      expect(outcome).toBeInstanceOf(VideoRenditionOverBudget);
+      expect(outcome).not.toBeInstanceOf(VideoRenditionSkipped);
+    }, 90_000);
   });
 });
 

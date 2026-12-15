@@ -82,6 +82,8 @@ export type VideoProbeResult = {
   pixelFormat: string | null;
   /** The first audio stream's codec (`aac`, `ac3`, `opus`); null for a silent clip. */
   audioCodec: string | null;
+  /** The video stream's frame rate, as its `fps` figure reads. */
+  frameRate: number | null;
 };
 
 /**
@@ -109,11 +111,21 @@ export function renditionOutputBudgetBytes(durationSeconds: number | null): numb
  * `too-large`: the source is outside the rendition's byte budget.
  * `not-smaller`: the copy would not be meaningfully smaller than the source,
  * which then plays in its place.
- * `too-long`: a copy kept whatever the source's size outgrew the budget its
- * length gave, so the header understated the length: never `not-smaller`,
- * which the requeue backfill reads as a lean source.
  */
-export type VideoRenditionSkipReason = 'too-large' | 'not-smaller' | 'too-long';
+export type VideoRenditionSkipReason = 'too-large' | 'not-smaller';
+
+/**
+ * A copy kept whatever the source's size (`keepWhenNotSmaller`) outgrew every
+ * budget: the header understated a lean source's length. A failure, retried
+ * as any: a skip would let a feed stream a source not every player decodes,
+ * and read as lean to the requeue backfill (review and re-check of #1095).
+ */
+export class VideoRenditionOverBudget extends Error {
+  constructor(maxOutputBytes: number) {
+    super(`Rendition outgrew its ${maxOutputBytes}-byte budget; the source's header understates its length.`);
+    this.name = 'VideoRenditionOverBudget';
+  }
+}
 
 export class VideoRenditionSkipped extends Error {
   readonly reason: VideoRenditionSkipReason;
@@ -228,10 +240,12 @@ export function parseVideoProbeOutput(output: string): VideoProbeResult {
       pixelFormat = formatMatch[2].toLowerCase();
     }
   }
+  const frameRateMatch = videoStreamMatch ? /,\s*(\d+(?:\.\d+)?)\s*fps\b/.exec(videoStreamMatch[0]) : null;
+  const frameRate = frameRateMatch ? Number(frameRateMatch[1]) : null;
   const audioStreamMatch = /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?:\s*Audio:\s*([A-Za-z0-9_]+)/.exec(output);
   const audioCodec = audioStreamMatch ? audioStreamMatch[1].toLowerCase() : null;
 
-  return { width, height, durationSeconds, videoCodec, pixelFormat, audioCodec };
+  return { width, height, durationSeconds, videoCodec, pixelFormat, audioCodec, frameRate };
 }
 
 /**
@@ -376,7 +390,9 @@ export async function createVideoRenditionFromFile(
      * not every player decodes, which must not play in the copy's place. Its
      * output is bounded by the budget the clip's length gives instead
      * (`renditionOutputBudgetBytes`: the 10-minute ceiling's when the length
-     * is unknown), and a copy that outgrows it is skipped as `too-long`.
+     * is unknown), or the not-smaller limit when that is larger, so a header
+     * that understates the length never costs a large source the copy it had
+     * before. A copy that outgrows both fails (`VideoRenditionOverBudget`).
      */
     keepWhenNotSmaller?: boolean;
     durationSeconds?: number | null;
@@ -389,9 +405,10 @@ export async function createVideoRenditionFromFile(
   const keepWhatever = options.keepWhenNotSmaller === true;
   // Anything at/above the savings threshold would already be discarded, unless
   // the copy is kept whatever its size, when its length bounds it instead.
+  const notSmallerLimitBytes = Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
   const maxOutputBytes = keepWhatever
-    ? renditionOutputBudgetBytes(options.durationSeconds ?? null)
-    : Math.max(1024, Math.ceil(sourceBytes * RENDITION_MIN_SAVING_RATIO / 1024) * 1024);
+    ? Math.max(renditionOutputBudgetBytes(options.durationSeconds ?? null), notSmallerLimitBytes)
+    : notSmallerLimitBytes;
   const workspace = await createMediaScratchWorkspace(maxOutputBytes);
   const outputPath = path.join(workspace.mediaDirectory, 'rendition.mp4');
   // A not-smaller skip takes its size from here, not from probing the file:
@@ -424,17 +441,12 @@ export async function createVideoRenditionFromFile(
     };
   } catch (error) {
     if (error instanceof MediaOutputLimitError) {
-      throw keepWhatever
-        ? new VideoRenditionSkipped(
-          'too-long',
-          'Rendition outgrew the budget its length gave.',
-          parseEncodedFrameSize(encoderLog.stderr),
-        )
-        : new VideoRenditionSkipped(
-          'not-smaller',
-          'Rendition exceeded its useful output size.',
-          parseEncodedFrameSize(encoderLog.stderr),
-        );
+      if (keepWhatever) throw new VideoRenditionOverBudget(maxOutputBytes);
+      throw new VideoRenditionSkipped(
+        'not-smaller',
+        'Rendition exceeded its useful output size.',
+        parseEncodedFrameSize(encoderLog.stderr),
+      );
     }
     throw error;
   } finally {

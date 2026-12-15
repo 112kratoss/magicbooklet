@@ -84,7 +84,7 @@ async function main() {
 
   console.log(`Skipped video rows: ${rows.length}.`);
   console.log(`Skipped as not smaller, by stored type: ${JSON.stringify(plan.countsByContentType)}.`);
-  console.log(`MP4s left as they are: ${plan.keptMp4Count}. Skipped for another reason: ${plan.otherReasonCount}.`);
+  console.log(`MP4s left as they are: ${plan.keptMp4Count}. Stored with no type, left as they are: ${plan.untypedCount}. Skipped for another reason: ${plan.otherReasonCount}.`);
 
   // Newest first: a recent post is the likeliest to be watched.
   const createdAt = new Map(rows.map((row) => [row.id, row.created_at]));

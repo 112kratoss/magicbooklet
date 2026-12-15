@@ -18,16 +18,24 @@ describe('which skipped videos go back in the rendition queue', () => {
     rendition_error: renditionError,
   });
 
-  it('takes every one that is not an MP4, an unknown type included', () => {
+  it('takes every one stored as a type that is not an MP4', () => {
     const plan = planSkippedRenditionRequeue([
       row('mov', 'video/quicktime'),
       row('webm', 'video/webm'),
-      row('unknown', null),
       row('mp4', 'video/mp4'),
       row('mp4-with-codecs', 'Video/MP4; codecs="avc1"'),
     ]);
 
-    expect(plan.requeueIds).toEqual(['mov', 'webm', 'unknown']);
+    expect(plan.requeueIds).toEqual(['mov', 'webm']);
+  });
+
+  // Re-check of #1095: the sweep reads an untyped row's type off the stored
+  // file, so a lean MP4 stored untyped is skipped again, and every pass would
+  // pick it again. Untyped rows stay as they are, counted.
+  it('leaves a row stored with no type as it is, and counts it', () => {
+    const plan = planSkippedRenditionRequeue([row('untyped', null), row('blank', '')]);
+    expect(plan.requeueIds).toEqual([]);
+    expect(plan.untypedCount).toBe(2);
   });
 
   // A rendition skipped at publish records no reason: under the 250 MB upload
@@ -40,12 +48,9 @@ describe('which skipped videos go back in the rendition queue', () => {
     const plan = planSkippedRenditionRequeue([
       row('too-large', 'video/quicktime', postMediaRenditionSkipError('too-large')),
       row('not-video', 'video/webm', postMediaRenditionSkipError('not-video')),
-      // A kept copy that outgrew its budget: put back, it would only outgrow
-      // it again (review of #1095).
-      row('too-long', 'video/quicktime', postMediaRenditionSkipError('too-long')),
     ]);
     expect(plan.requeueIds).toEqual([]);
-    expect(plan.otherReasonCount).toBe(3);
+    expect(plan.otherReasonCount).toBe(2);
   });
 
   // Requeued, a row is pending until the sweep reaches it, and a pending row's
