@@ -21,10 +21,14 @@ const waiting: HTMLMediaElement[] = [];
  * Previews the hook paused itself as the page went hidden. Leaving the tab is
  * no stop: such a clip keeps its place, so its pause hands nothing back, and
  * the viewer's return hands nothing back while it is still in view. It plays
- * again only if its owner plays it, as Home's feed player and shelf do, and
- * leaves the set as it starts or goes (re-check of #1094's fix, 2026-12-15:
- * where nothing played it again, the clip it had displaced started on return,
- * with sound, behind the one the viewer was watching).
+ * again only if its owner plays it, as Home's feed player and shelf do (re-check
+ * of #1094's fix, 2026-12-15: where nothing played it again, the clip it had
+ * displaced started on return, with sound, behind the one the viewer was
+ * watching). The hold lasts only as long as that place: it ends as the clip
+ * starts or goes, as it leaves the view (which hands back, as a playing clip's
+ * pause there would), and as another clip takes the page. Kept longer, it held
+ * a waiting clip still after the viewer had scrolled away or moved on (second
+ * re-check, 2026-12-15).
  */
 const pausedAsPageWent = new Set<HTMLMediaElement>();
 /**
@@ -130,7 +134,8 @@ function handBackSoon() {
 /**
  * User-controlled inline playback: leaving the view pauses, returning never
  * resumes. Leaving the tab pauses too, and is no stop: the clip keeps its
- * place, and one waiting behind it keeps waiting as the viewer returns. An
+ * place until it leaves the view or another clip starts, and one waiting
+ * behind it keeps waiting as the viewer returns. An
  * owner that wants its clip playing again then plays it itself, as Home's
  * shelf (`HoverVideo`) and feed player (`ShowcaseMediaCarousel`) do. A
  * hand-back that came due while the page was hidden (the viewer paused their
@@ -204,6 +209,10 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
         if (behind === 'due') handBackSoon();
         return;
       }
+      // This clip takes the page, so a clip the page's going paused no longer
+      // keeps it: the viewer has moved on, and their next return hands back as
+      // one with no tab switch before it would.
+      pausedAsPageWent.clear();
       for (const other of mountedPreviews.keys()) {
         if (other === media || other.paused) continue;
         forget(other);
@@ -223,7 +232,12 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
     const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
       for (const entry of entries) {
         isIntersecting = entry.isIntersecting;
-        if (!entry.isIntersecting && !inPictureInPicture()) pause();
+        if (entry.isIntersecting || inPictureInPicture()) continue;
+        pause();
+        // A clip the page's going paused keeps the page only while in view.
+        // Scrolled away, it gives the page up as a playing clip does by its
+        // pause; this one is paused already, so no pause is heard.
+        if (pausedAsPageWent.delete(media) && waiting.length) handBackSoon();
       }
     });
     observer?.observe(media);
