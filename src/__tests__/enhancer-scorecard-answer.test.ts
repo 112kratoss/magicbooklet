@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import * as enhancer from '@/lib/prompt-enhancer';
-import { countedPromptLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 import { promptsFromPlan, readSecondWriterAnswer } from '../../scripts/ops/enhancer-scorecard-answer';
 import { SCORECARD_CASES } from '../../scripts/ops/enhancer-scorecard-cases';
 
@@ -22,7 +24,7 @@ vi.mock('@/lib/prompt-enhancer', async (importOriginal) => {
 
 const KLING_SHOT = SCORECARD_CASES.find((evalCase) => evalCase.id === 'kling-3.0-video/one-shot-of-three')!;
 
-const KLING_PLAN = JSON.stringify({
+const klingPlan = (dialogue: string) => JSON.stringify({
   sceneGoal: 'A waiter carries pasta out of a busy kitchen.',
   subjectAction: 'A waiter in a black vest carries a white pasta bowl.',
   environment: 'A warm, busy trattoria at dinner time.',
@@ -31,7 +33,7 @@ const KLING_PLAN = JSON.stringify({
   ambience: 'Warm candlelight.',
   audioCue: 'Clatter of plates and lively chatter.',
   pacing: 'Brisk.',
-  dialogue: 'Waiter (briskly): "coming through"',
+  dialogue,
   durationBudget: '5s',
   exclusions: [],
   shots: [1, 2, 3].map((index) => ({
@@ -45,24 +47,60 @@ const KLING_PLAN = JSON.stringify({
   })),
 });
 
+/** A plan that keeps the creator's line, and one that drops it, so the safeguards write it back. */
+const KEEPS_THE_LINE = klingPlan('Waiter (briskly): "coming through"');
+const DROPS_THE_LINE = klingPlan('');
+
 describe('the prompt a plan becomes', () => {
-  it('passes the case\'s model to the safeguards, as the service does, so a Kling shot is held to Kie\'s cap', () => {
+  // Today the compiler already leaves room for what the safeguards add, so on the plans tried
+  // the prompt is the same with or without the model (measured 2026-12-15): what is held here
+  // is the call itself, which is the service's.
+  it('passes the case\'s model to the safeguards, as the service does', () => {
     const safeguards = vi.mocked(enhancer.applyPromptEnhancementSafeguardsWithMetadata);
     safeguards.mockClear();
 
-    const { compiledPrompt, prompt } = promptsFromPlan(KLING_SHOT, KLING_PLAN);
+    const { compiledPrompt } = promptsFromPlan(KLING_SHOT, DROPS_THE_LINE);
 
     expect(safeguards).toHaveBeenCalledTimes(1);
     expect(safeguards).toHaveBeenCalledWith(KLING_SHOT.prompt, compiledPrompt, KLING_SHOT.context, 'kling-3.0-video');
-    expect(countedPromptLength(prompt, 37, [])).toBeLessThanOrEqual(500);
   });
 
-  it('is the compiled prompt with the safeguards applied, and the compiled prompt is read before them', () => {
-    const { compiledPrompt, prompt } = promptsFromPlan(KLING_SHOT, KLING_PLAN);
-    const expected = enhancer.buildPromptEnhancementArtifacts('video', 'kling-3.0-video', KLING_PLAN, KLING_SHOT.context, KLING_SHOT.prompt);
+  it('reads what the writer kept before the safeguards put back what it lost', () => {
+    const { compiledPrompt, prompt } = promptsFromPlan(KLING_SHOT, DROPS_THE_LINE);
 
-    expect(compiledPrompt).toBe(expected.compiledPrompt);
+    // The plan has no line: the compiled prompt lacks it, and the safeguards write it back.
+    expect(compiledPrompt).not.toContain('coming through');
+    expect(prompt).toContain('Include the exact text "coming through" verbatim.');
+    expect(compiledPrompt).toBe(enhancer.buildPromptEnhancementArtifacts('video', 'kling-3.0-video', DROPS_THE_LINE, KLING_SHOT.context, KLING_SHOT.prompt).compiledPrompt);
     expect(prompt).toBe(enhancer.applyPromptEnhancementSafeguardsWithMetadata(KLING_SHOT.prompt, compiledPrompt, KLING_SHOT.context, 'kling-3.0-video').enhancedPrompt);
+  });
+
+  it('leaves a prompt that kept the line as it was compiled', () => {
+    const { compiledPrompt, prompt } = promptsFromPlan(KLING_SHOT, KEEPS_THE_LINE);
+
+    expect(compiledPrompt).toContain('"coming through"');
+    expect(prompt).toBe(compiledPrompt);
+  });
+});
+
+// The runner (`enhancer-scorecard.ts`) runs on import, so no test can load it: this holds that it
+// makes its prompt and reads the second writer with the two helpers above, and keeps no copy of
+// either step of its own.
+describe('the scorecard runner', () => {
+  const runner = readFileSync(path.join(process.cwd(), 'scripts/ops/enhancer-scorecard.ts'), 'utf8');
+
+  it('makes its prompt with promptsFromPlan, and scores the compiled prompt it returns', () => {
+    expect(runner).toContain("import { promptsFromPlan, readSecondWriterAnswer } from './enhancer-scorecard-answer';");
+    expect(runner).toContain('const prompts = promptsFromPlan(evalCase, answer.text);');
+    expect(runner).toContain('compiledPrompt: prompts.compiledPrompt');
+    expect(runner).not.toContain('applyPromptEnhancementSafeguards');
+    expect(runner).not.toContain('buildPromptEnhancementArtifacts');
+  });
+
+  it('reads the second writer with readSecondWriterAnswer, and parses no Responses answer itself', () => {
+    expect(runner).toContain('readSecondWriterAnswer(status, data)');
+    expect(runner).not.toContain('output_text');
+    expect(runner).not.toMatch(/\.output\b/);
   });
 });
 
