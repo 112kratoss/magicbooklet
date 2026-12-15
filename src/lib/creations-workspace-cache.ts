@@ -1,4 +1,4 @@
-import type { CreationMediaFilter, StudioPostFilter } from '@/lib/creation-workspace';
+import type { CreationMediaFilter, StudioCreationsFilter, StudioPostFilter } from '@/lib/creation-workspace';
 
 /**
  * Studio keeps what it last read (its creations, posts and profile) in the tab's
@@ -69,6 +69,11 @@ export function parseCreationMediaFilter(value: string | null): CreationMediaFil
   return value === 'images' || value === 'videos' || value === 'audio' ? value : 'all';
 }
 
+/** Studio's creation filter as the address names it (`media`): a media filter or Failed, All when none. */
+export function parseStudioCreationsFilter(value: string | null): StudioCreationsFilter {
+  return value === 'failed' ? value : parseCreationMediaFilter(value);
+}
+
 /**
  * Whether two addresses are the same Studio view as Studio reads them: the
  * same section and filters, whatever a default left out or a link added (the
@@ -79,7 +84,7 @@ export function isSameStudioView(a: URL, b: URL): boolean {
   if (a.origin !== b.origin || a.pathname !== '/creations' || b.pathname !== '/creations') return false;
   return parseStudioWorkspaceView(a.searchParams.get('view')) === parseStudioWorkspaceView(b.searchParams.get('view'))
     && parseStudioPostFilter(a.searchParams.get('visibility')) === parseStudioPostFilter(b.searchParams.get('visibility'))
-    && parseCreationMediaFilter(a.searchParams.get('media')) === parseCreationMediaFilter(b.searchParams.get('media'));
+    && parseStudioCreationsFilter(a.searchParams.get('media')) === parseStudioCreationsFilter(b.searchParams.get('media'));
 }
 
 // In memory, so it reaches only the Studio this document draws next (the

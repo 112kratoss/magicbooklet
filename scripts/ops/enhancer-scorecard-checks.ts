@@ -135,6 +135,10 @@ function grammarFault(
         : 'no bracket camera command';
     case 'timeline':
       return timelineIsContiguous(prompt, context.duration);
+    case 'prose-cuts':
+      // Lightricks' form: cuts as sentences and no section labels.
+      if (/\bShot \d+\s*[:(\[]/.test(prompt)) return 'a numbered shot';
+      return /(?:^|[.!?]\s+)Audio:/.test(prompt) ? 'an Audio: label' : null;
     case 'h3-fields': {
       if (!fromTextAlone) return timelineIsContiguous(prompt, context.duration);
       if (!/^integrated_multimodal_description: \[Shot 1\] [\s\S]+\n\noverall_soundscape: \S[\s\S]*\n\nnon_diegetic_music: \S/.test(prompt)) {

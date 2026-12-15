@@ -71,6 +71,26 @@ function createVideoItem(overrides: Partial<ShowcaseMediaItem> = {}): ShowcaseMe
   };
 }
 
+const LONG_CLIP_RENDITION = 'https://example.com/clip.feed.mp4';
+const LONG_CLIP_TEASER = 'https://example.com/clip.teaser.mp4';
+
+/** A 95-second clip as the server sends it once its rendition is ready: whole, with its teaser beside it. */
+function longClip(overrides: Partial<ShowcaseMediaItem> = {}): ShowcaseMediaItem {
+  return createVideoItem({
+    durationSeconds: 95,
+    renditionUrl: LONG_CLIP_RENDITION,
+    teaserUrl: LONG_CLIP_TEASER,
+    feedStreamUrl: LONG_CLIP_RENDITION,
+    ...overrides,
+  });
+}
+
+/** The browser's Save-Data switch (`navigator.connection.saveData`), which jsdom does not have. */
+function stubSaveData(saveData: boolean) {
+  const connection = Object.assign(new EventTarget(), { saveData });
+  Object.defineProperty(navigator, 'connection', { configurable: true, get: () => connection });
+}
+
 interface FakeMedia {
   currentTime: number;
   duration: number;
@@ -180,6 +200,7 @@ afterEach(() => {
   delete (document as { pictureInPictureElement?: Element | null }).pictureInPictureElement;
   delete (document as { hidden?: boolean }).hidden;
   delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+  delete (navigator as { connection?: unknown }).connection;
 });
 
 /** Sends the page to the background or brings it back, as a switch of tabs does. */
@@ -508,7 +529,9 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('draws no seek bar and no time for a teaser, the head of a longer clip', () => {
+  // The teaser plays only while a long clip's full-length copy is not ready yet
+  // (`resolvePostVideoFeedStreamUrl`), and under Save-Data.
+  it('draws no seek bar, no time and no sound button for a teaser, the silent head of a longer clip', () => {
     render(
       <ShowcaseMediaCarousel
         title="Clip title"
@@ -526,7 +549,64 @@ describe('Home’s feed player (inlineControls)', () => {
     expect(screen.queryByText(/\d:\d\d \/ \d:\d\d/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument();
+    // A teaser has no sound to turn on.
+    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mute' })).toBeNull();
+  });
+
+  it('plays the whole of a long clip the server sends in full, with its seek bar, its time and its sound', () => {
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[longClip()]} />,
+    );
+    scrollTo('in');
+    expect(container.querySelector('video')).toHaveAttribute('src', LONG_CLIP_RENDITION);
+    expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
+    expect(screen.getByText('0:00 / 1:35')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute' }));
+    expect(container.querySelector('video')!.muted).toBe(false);
+    expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument();
+  });
+
+  it('keeps a long clip to its teaser under Save-Data, played on a press', () => {
+    stubSaveData(true);
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls autoPlayVideo mediaItems={[longClip()]} />,
+    );
+    const video = container.querySelector('video')!;
+    scrollTo('in');
+    // Save-Data starts nothing by itself.
+    expect(video).not.toHaveAttribute('src');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(video).toHaveAttribute('src', LONG_CLIP_TEASER);
+    expect(playSpy).toHaveBeenCalled();
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unmute' })).toBeNull();
+  });
+
+  it('plays what the server sends under Save-Data for a clip with no teaser', () => {
+    stubSaveData(true);
+    const stream = 'https://example.com/clip.feed.mp4';
+    const { container } = render(
+      <ShowcaseMediaCarousel
+        title="Clip title"
+        inlineControls
+        mediaItems={[createVideoItem({ renditionUrl: stream, teaserUrl: null, feedStreamUrl: stream })]}
+      />,
+    );
+    scrollTo('in');
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(container.querySelector('video')).toHaveAttribute('src', stream);
+    expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
+  });
+
+  it('streams nothing under Save-Data where the server left a long clip a poster', () => {
+    stubSaveData(true);
+    const { container } = render(
+      <ShowcaseMediaCarousel title="Clip title" inlineControls mediaItems={[longClip({ feedStreamUrl: null })]} />,
+    );
+    expect(controlsOf(container)).toBeNull();
+    expect(container.querySelector('video')).not.toHaveAttribute('src');
   });
 
   it('keeps the Play badge, and no player, for a clip with nothing to stream', () => {

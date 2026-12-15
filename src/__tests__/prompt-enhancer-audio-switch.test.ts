@@ -173,3 +173,26 @@ describe('models whose sound stays on at the provider', () => {
     expect(prompt.toLowerCase()).toContain('milk steaming and a soft door chime');
   });
 });
+
+describe('a spoken line in a run whose sound is off', () => {
+  it('is not written as a sentence where the sound is switched off (review of PR 1092)', () => {
+    const plan = JSON.stringify({
+      subjectAction: 'A street magician makes a coin vanish in front of a laughing kid.',
+      environment: 'A sunny sidewalk.',
+      cameraMovement: 'A slow push-in on his hands.',
+      dialogue: 'The magician: "Gone!"',
+      audioCue: 'Street ambience.',
+      shots: [],
+    });
+    const off = buildPromptEnhancementArtifacts('video', 'pixverse-v6', plan, { duration: 5, sound: false }, 'a magician').compiledPrompt;
+    const on = buildPromptEnhancementArtifacts('video', 'pixverse-v6', plan, { duration: 5, sound: true }, 'a magician').compiledPrompt;
+
+    expect(off).not.toContain('Gone');
+    expect(off).not.toContain('Audio:');
+    expect(on).toContain('Gone!');
+    // An agent's enhance_prompt says nothing of the sound: the creator's line is kept.
+    const unsaid = buildPromptEnhancementArtifacts('video', 'pixverse-v6', plan, { duration: 5 }, 'a magician').compiledPrompt;
+    expect(unsaid).toContain('Gone!');
+  });
+});
+

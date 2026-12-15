@@ -37,9 +37,12 @@ export const RENDITION_GOP = 60;
 export const RENDITION_CONTENT_TYPE = 'video/mp4';
 
 /**
- * Sources longer than this also get a teaser: a short, muted head of the clip
- * that the feed streams instead of the full rendition. Feed previews are
- * glanced at, not watched, so beyond ~30s the extra length is pure egress.
+ * Sources longer than this also get a teaser: a short head of the clip, cut
+ * without its audio. Until 2026-12-15 the feed streamed it in place of the full
+ * rendition; since then a feed plays a long clip whole once a full-length copy
+ * is ready, and the teaser is what it streams until then, what the web streams
+ * under Save-Data, and what the Home shelf loops
+ * (`resolvePostVideoFeedStreamUrl`).
  */
 export const TEASER_MIN_SOURCE_SECONDS = 30;
 /**
@@ -366,11 +369,14 @@ export async function createVideoRenditionFromFile(
 }
 
 /**
- * Encodes the short muted head of a long clip for feed autoplay. Same encode
- * ladder as the full rendition, but capped at TEASER_SECONDS and without an
- * audio stream (the feed always plays muted). Deliberately no `not-smaller`
- * check: a trim is always worth keeping — its entire point is bounding what
- * the feed streams, not saving bytes over the source.
+ * Encodes the short silent head of a long clip: what a feed streams until the
+ * clip's full-length copy is ready, in place of a skipped source that is not
+ * an MP4, and on the web under Save-Data, and what the Home shelf loops
+ * (`resolvePostVideoFeedStreamUrl`). Same encode ladder as the full
+ * rendition, but capped at TEASER_SECONDS and without an audio stream.
+ * Deliberately no `not-smaller` check: a trim is always worth keeping — its
+ * point is a short head every player can decode, not saving bytes over the
+ * source.
  */
 export async function createVideoTeaserFromFile(inputPath: string, sourceLeaseFd?: number): Promise<VideoRenditionResult> {
   const workspace = await createMediaScratchWorkspace(VIDEO_TEASER_MAX_OUTPUT_BYTES);

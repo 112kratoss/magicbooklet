@@ -3923,7 +3923,115 @@ describe('CreationsPage', () => {
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === NEXT_GENERATIONS_PAGE_URL)).toHaveLength(1);
   });
 
+  // Owner, 2026-12-15: "make the failed ones behind a filter like we did for mobile ones". The
+  // Failed strip under the grid read as more creations than the header counted (49 against 65
+  // tiles on the owner's Studio), and the app keeps failed runs behind a chip of their own.
+  describe('failed runs, behind the Failed filter', () => {
+    const finished = makeGeneration({ id: 'gen-done', title: 'Finished one' });
+    const failedRun = { ...failedVideoFixture, title: 'Neon street' };
+    const STATS = { creations: 1, failedCreations: 3, archivedCreations: 0, posts: 0, archivedPosts: 0, saved: 0 };
+    const studioWith = (
+      generations: unknown[],
+      stats: Record<string, unknown>,
+      pagination?: Record<string, unknown>,
+    ) => stubStudioFetch((url) => {
+      if (url === GENERATIONS_PAGE_URL) {
+        return Promise.resolve(jsonResponse({ generations, ...(pagination ? { pagination } : {}) }));
+      }
+      if (url === '/api/profile') {
+        return Promise.resolve(jsonResponse({ username: 'creator-user1', stats }));
+      }
+      return null;
+    });
+
+    it("keeps failed runs out of All, and names them in a Failed filter with the server's total", async () => {
+      studioWith([finished, failedRun], STATS);
+      render(<CreationsPage />);
+
+      expect(await screen.findByText('Finished one')).toBeInTheDocument();
+      expect(screen.queryByTestId('failed-card-failed-video-1')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^Failed/ })).not.toBeInTheDocument();
+      const failedFilter = await screen.findByRole('link', { name: 'Failed (3)' });
+      expect(failedFilter).toHaveAttribute('href', '/creations?media=failed');
+      expect(failedFilter).not.toHaveAttribute('aria-current');
+    });
+
+    it('shows the failed runs alone under the Failed filter', async () => {
+      navigationState.searchParams = new URLSearchParams('media=failed');
+      studioWith([finished, failedRun], STATS);
+      render(<CreationsPage />);
+
+      expect(await screen.findByTestId('failed-card-failed-video-1')).toBeInTheDocument();
+      expect(screen.queryByText('Finished one')).not.toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: 'Failed (3)' })).toHaveAttribute('aria-current', 'true');
+      expect(screen.getByRole('link', { name: 'All (1)' })).not.toHaveAttribute('aria-current');
+    });
+
+    it('offers no Failed filter while nothing has failed', async () => {
+      studioWith([finished], { ...STATS, failedCreations: 0 });
+      render(<CreationsPage />);
+
+      expect(await screen.findByText('Finished one')).toBeInTheDocument();
+      await act(flushPromises);
+      expect(screen.queryByRole('link', { name: /^Failed/ })).not.toBeInTheDocument();
+    });
+
+    it('starts an account whose every run failed at its first-creation state, with its runs under Failed', async () => {
+      studioWith([failedRun], { ...STATS, creations: 0, failedCreations: 1 });
+      render(<CreationsPage />);
+
+      expect(await screen.findByText('Start your portfolio loop')).toBeInTheDocument();
+      expect(screen.queryByTestId('failed-card-failed-video-1')).not.toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: 'Failed (1)' })).toBeInTheDocument();
+    });
+
+    it('says so under Failed while the pages loaded hold none of them, and keeps Load more', async () => {
+      navigationState.searchParams = new URLSearchParams('media=failed');
+      studioWith([finished], STATS, { limit: 36, hasMore: true, nextCursor: '36' });
+      render(<CreationsPage />);
+
+      expect(await screen.findByText('No failed creations on the pages loaded yet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /load more creations/i })).toBeInTheDocument();
+      expect(screen.queryByText('Finished one')).not.toBeInTheDocument();
+    });
+
+    it('moves the Failed count with a failed run deleted under it, before the refresh lands', async () => {
+      navigationState.searchParams = new URLSearchParams('media=failed');
+      let pageReads = 0;
+      let profileReads = 0;
+      stubStudioFetch((url, init) => {
+        if (url === GENERATIONS_PAGE_URL) {
+          pageReads += 1;
+          // The refresh after the delete is held, so what moves the count is the page itself.
+          return pageReads === 1
+            ? Promise.resolve(jsonResponse({ generations: [finished, failedRun] }))
+            : new Promise<Response>(() => undefined);
+        }
+        if (url === '/api/profile') {
+          profileReads += 1;
+          return profileReads === 1
+            ? Promise.resolve(jsonResponse({ username: 'creator-user1', stats: STATS }))
+            : new Promise<Response>(() => undefined);
+        }
+        if (url === '/api/generations/failed-video-1' && init?.method === 'DELETE') {
+          return Promise.resolve(jsonResponse({ success: true, deleted: true }));
+        }
+        return null;
+      });
+      render(<><CreationsPage /><FeedbackViewport /></>);
+
+      expect(await screen.findByRole('link', { name: 'Failed (3)' })).toBeInTheDocument();
+      await chooseCardAction('Neon street', 'Delete creation');
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete this creation?' }))
+        .getByRole('button', { name: 'Delete' }));
+
+      expect(await screen.findByRole('link', { name: 'Failed (2)' })).toBeInTheDocument();
+      expect(screen.queryByTestId('failed-card-failed-video-1')).not.toBeInTheDocument();
+    });
+  });
+
   it('says a refunded failure gave its credits back and why it failed, and keeps the cost of one that did not', async () => {
+    navigationState.searchParams = new URLSearchParams('media=failed');
     stubStudioFetch((url) => (url === GENERATIONS_PAGE_URL
       ? Promise.resolve(jsonResponse({
         generations: [
@@ -3982,8 +4090,11 @@ describe('CreationsPage', () => {
 
   // A failed run's alert opened `?generation=`, and the modal rendered nothing
   // for a run with no media; the run's card sat below the whole Completed
-  // grid, and a first page that arrived after it dropped it.
-  it('explains the failed run an alert opened, keeps it through the first page, and rings and scrolls to its card', async () => {
+  // grid, and a first page that arrived after it dropped it. Since failed runs
+  // went behind the Failed filter (owner, 2026-12-15), the alert opens it.
+  it('explains the failed run an alert opened, opens the Failed filter for it, keeps it through the first page, and rings and scrolls to its card', async () => {
+    const addressBefore = window.location.href;
+    window.history.replaceState(null, '', '/creations?generation=failed-video-1');
     navigationState.searchParams = new URLSearchParams('generation=failed-video-1');
     const scrollIntoView = vi.fn();
     const ownScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
@@ -4007,7 +4118,7 @@ describe('CreationsPage', () => {
     });
 
     try {
-      render(<CreationsPage />);
+      const { rerender } = render(<CreationsPage />);
 
       const dialog = await screen.findByRole('dialog', { name: 'Neon street' });
       expect(within(dialog).getByText('Failed')).toBeInTheDocument();
@@ -4017,17 +4128,25 @@ describe('CreationsPage', () => {
       expect(within(dialog).queryByRole('link', { name: 'Publish' })).not.toBeInTheDocument();
       expect(within(dialog).getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/create-video?remix=failed-video-1');
 
+      // Its card is under the Failed filter: the address opens it, and keeps the run.
+      const address = new URLSearchParams(window.location.search);
+      expect(address.get('media')).toBe('failed');
+      expect(address.get('generation')).toBe('failed-video-1');
+      navigationState.searchParams = address;
+      rerender(<CreationsPage />);
+
       await act(async () => {
         releaseFirstPage();
         await flushPromises();
       });
-      expect(await screen.findByText('Newer creation')).toBeInTheDocument();
 
-      const card = screen.getByTestId('failed-card-failed-video-1');
+      const card = await screen.findByTestId('failed-card-failed-video-1');
       expect(card).toHaveAttribute('data-highlighted', 'true');
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(scrollIntoView.mock.contexts[0]).toBe(card);
+      expect(screen.queryByText('Newer creation')).not.toBeInTheDocument();
     } finally {
+      window.history.replaceState(null, '', addressBefore);
       if (ownScrollIntoView) {
         Object.defineProperty(Element.prototype, 'scrollIntoView', ownScrollIntoView);
       } else {

@@ -302,6 +302,7 @@ async function resolvePostMediaDbRows(
             teaserUrl,
             renditionStatus,
             durationSeconds: row.duration_seconds,
+            contentType: row.content_type,
           })
           : null;
         const preview = buildVisualMediaDescriptor({

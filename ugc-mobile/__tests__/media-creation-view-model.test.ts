@@ -1042,6 +1042,35 @@ describe('media creation view model', () => {
   });
 });
 
+// Kie ended Veo 3.1 Fast and Quality on 2026-12-09; the web's code catalog and the published
+// catalog (veo-lite-only-20261214) offer Lite alone, and the start refuses the other two. The
+// bundled table answers before the catalog's descriptor arrives, so it must not offer them either.
+describe('Veo 3.1 before the catalog arrives', () => {
+  it('offers Lite alone', () => {
+    expect(VIDEO_MODELS['veo-3.1'].modeOptions).toEqual([{ value: 'veo3_lite', label: 'Lite' }]);
+  });
+
+  it.each(['veo3_fast', 'veo3'])('opens a draft saved on %s on Lite, its pictures kept', (retired) => {
+    const pictures = ['a', 'b', 'c'].map((name) => imageReference({
+      url: `https://cdn.example.com/${name}.png`,
+      storagePath: `uploads/user/${name}.png`,
+      displayName: `Picture ${name}`,
+      fileName: `${name}.png`,
+    }));
+    const draft = applyModelDefaults({ ...createDefaultCreationDraft('video'), model: 'veo-3.1', mode: retired, references: pictures }) as VideoCreationDraft;
+
+    expect(draft.mode).toBe('veo3_lite');
+    expect(draft.references.map((reference) => reference.fileName)).toEqual(['a.png', 'b.png', 'c.png']);
+  });
+
+  it('takes up to three pictures on Lite, and none on a retired tier, as the server says', () => {
+    expect(getVideoElementSupport('veo-3.1', { mode: 'veo3_lite' })).toEqual({ enabled: true, maxElements: 3, reason: null });
+    for (const mode of ['veo3_fast', 'veo3']) {
+      expect(getVideoElementSupport('veo-3.1', { mode })).toEqual({ enabled: false, maxElements: 0, reason: 'Reusable references require Veo Lite.' });
+    }
+  });
+});
+
 // The same prompts, with the same answers, as the tests of the server's reader
 // (src/__tests__/image-elements.test.ts).
 describe('extractPromptHandles', () => {

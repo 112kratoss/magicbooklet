@@ -230,7 +230,7 @@ const CLOSE_CHROME_HOLD = 0.95;
 const CLOSE_CHROME_GONE = 0.3;
 /**
  * Where on the close's clock a video the tile will not take back starts to
- * dissolve into the tile. Such a tile — a long clip's, which plays a teaser, or
+ * dissolve into the tile. Such a tile — one that plays a long clip's teaser, or
  * one that never lent its player — shows its poster, the clip's first frame,
  * and starts its own clip over. A reel left standing over it until it let go
  * ended on a cut from wherever the reader had got to, which on a moving clip
