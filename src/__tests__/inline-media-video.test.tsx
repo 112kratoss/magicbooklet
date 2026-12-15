@@ -257,6 +257,36 @@ it('lets a shelf clip play while no clip that is not ambient plays on screen, an
   expect(shelf.paused).toBe(true);
   expect(feed.paused).toBe(false);
 });
+// Re-check of #1088 (2026-12-15): the hand-back that came due while the tab was hidden emptied
+// the queue, so a clip waiting behind the viewer's own lost its place, and stayed paused once the
+// viewer, back on the tab, paused theirs.
+it('keeps a waiting clip’s place over a tab switch: it plays once the viewer pauses their own clip', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /></>);
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  start(feed); start(viewer);
+  expect(feed.paused).toBe(true);
+  // Another tab in front: the viewer's clip pauses, and its hand-back comes due while hidden.
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent.pause(viewer);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // Back: the viewer's clip plays again (its owner plays it, as Home's feed player does), and then
+  // the viewer pauses it.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  start(viewer);
+  stop(viewer);
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(feed.paused).toBe(false);
+});
 it('leaves paused a preview that left the view meanwhile, or one the viewer started by hand', () => {
   vi.useFakeTimers();
   const play = answerPlay();

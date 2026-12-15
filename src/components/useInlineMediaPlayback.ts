@@ -13,7 +13,7 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * it once the shelf has scrolled away. One that has left the view meanwhile is
  * dropped (returning never resumes), and so is one its owner no longer
  * autoplays, or one the viewer started by hand. One the browser refuses to
- * start passes the turn to the next.
+ * start passes the turn to the next. A hidden page keeps the queue as it is.
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -67,10 +67,11 @@ function handBackSoon() {
       return;
     }
     if ([...mountedPreviews.keys()].some((media) => !media.paused)) return;
-    if (document.hidden) {
-      waiting.length = 0;
-      return;
-    }
+    // A hidden page plays nothing, and the queue keeps its order: a clip waiting
+    // behind the viewer's own still gets the page once the viewer, back on the
+    // tab, pauses theirs. Emptying the queue here left it paused for good
+    // (re-check of #1088, 2026-12-15).
+    if (document.hidden) return;
     // Full screen hides the page: the clip waiting there keeps its place until
     // it ends (`fullscreenchange` hands back again).
     if (document.fullscreenElement) return;
@@ -110,9 +111,10 @@ function handBackSoon() {
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
  * every step of the row) gives way instead to a preview that is not ambient
- * and plays on screen: it waits behind that one and plays once it stops. Without that, a window tall enough to show the shelf and the
- * feed's clip together saw the feed's clip paused at each step of the shelf,
- * and given back for a moment between two of its clips (owner, 2026-12-14).
+ * and plays on screen: it waits behind that one and plays once it stops.
+ * Without that, a window tall enough to show the shelf and the feed's clip
+ * together saw the feed's clip paused at each step of the shelf, and given
+ * back for a moment between two of its clips (owner, 2026-12-14).
  */
 export function useInlineMediaPlayback<T extends HTMLMediaElement>(
   elementRef?: RefObject<T | null>,

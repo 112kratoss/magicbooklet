@@ -311,6 +311,43 @@ test('the pointer over a clip shows its player bar, and the seek bar a picture o
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+// Re-check of #1088 (2026-12-15): while the tab was hidden the hand-back emptied its queue, so the
+// clip the feed had waiting behind the viewer's own lost its place, and stayed paused once the
+// viewer came back and paused theirs.
+test('a clip waiting behind the one the viewer plays keeps its place over a tab switch', async ({ page }) => {
+  test.slow();
+  await controlPageVisibility(page);
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+  // The first clip mostly above the window with its bar still in it, the second wholly in view: the feed plays the second.
+  await scrollClipBottomTo(page, 0, 140);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+
+  // The viewer plays the first clip from its bar: the second waits behind it.
+  const first = card(page, 0);
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+  await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
+
+  // Another tab in front for longer than the hand-back's delay, then back: the viewer's clip plays again.
+  await setPageVisibility(page, 'hidden');
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  await page.waitForTimeout(1_000);
+  await setPageVisibility(page, 'visible');
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+  expect(await isPlaying(player(page, 1))).toBe(false);
+
+  // The viewer pauses theirs: the clip that waited plays again.
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+});
+
 test('a clip the viewer plays full screen keeps playing, and the feed under it stays as it was', async ({ page }) => {
   test.slow();
   await answerHome(page);
