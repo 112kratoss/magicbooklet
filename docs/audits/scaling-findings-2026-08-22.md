@@ -369,9 +369,10 @@ These are not open findings, and they are not capacity proof:
   when that is an MP4; the teaser is what it streams otherwise (before the
   rendition is ready, and for a skipped source of any other type) and what
   the Home shelf loops. Under Save-Data the web starts nothing by itself and a
-  press plays the whole clip. A lean source is skipped only when it is H.264
-  in an MP4 (`sourcePlaysEverywhere`); any other gets its rendition whatever
-  its size, bounded by its length. Poster-only rather than raw source
+  press plays the whole clip. A lean source is skipped only when it is 1080p
+  or smaller 8-bit H.264 with AAC or no sound in an MP4
+  (`sourcePlaysEverywhere`); any other gets its rendition whatever its size,
+  bounded by its length held to the 10-minute ceiling. Poster-only rather than raw source
   is unchanged (`resolvePostVideoFeedStreamUrl` in `src/lib/post-video-limits.ts`).
 - Media repair uses leases, byte admission, sequential ffmpeg and a dedicated
   Vercel cron.

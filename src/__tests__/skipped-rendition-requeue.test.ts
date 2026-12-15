@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  parseRequeueLimit,
   planSkippedRenditionRequeue,
   postMediaRenditionSkipError,
   SKIPPED_RENDITION_REQUEUE_UPDATE,
@@ -39,9 +40,12 @@ describe('which skipped videos go back in the rendition queue', () => {
     const plan = planSkippedRenditionRequeue([
       row('too-large', 'video/quicktime', postMediaRenditionSkipError('too-large')),
       row('not-video', 'video/webm', postMediaRenditionSkipError('not-video')),
+      // A kept copy that outgrew its budget: put back, it would only outgrow
+      // it again (review of #1095).
+      row('too-long', 'video/quicktime', postMediaRenditionSkipError('too-long')),
     ]);
     expect(plan.requeueIds).toEqual([]);
-    expect(plan.otherReasonCount).toBe(2);
+    expect(plan.otherReasonCount).toBe(3);
   });
 
   // Requeued, a row is pending until the sweep reaches it, and a pending row's
@@ -75,5 +79,23 @@ describe('which skipped videos go back in the rendition queue', () => {
       rendition_attempt_count: 0,
       rendition_error: null,
     });
+  });
+});
+
+// The repair sweep takes 12 rows a run, oldest first, so a requeued row (old)
+// runs ahead of a fresh upload: one run's worth a pass keeps that wait to one
+// run (review of #1095).
+describe('how many rows one pass requeues', () => {
+  it('is one sweep run by default, and takes the limit in either spelling', () => {
+    expect(parseRequeueLimit([])).toBe(12);
+    expect(parseRequeueLimit(['--limit=40'])).toBe(40);
+    expect(parseRequeueLimit(['--execute', '--limit', '40'])).toBe(40);
+  });
+
+  it('caps a pass at 500 and refuses a limit it cannot read', () => {
+    expect(parseRequeueLimit(['--limit=5000'])).toBe(500);
+    expect(() => parseRequeueLimit(['--limit=many'])).toThrow('--limit');
+    expect(() => parseRequeueLimit(['--limit'])).toThrow('--limit');
+    expect(() => parseRequeueLimit(['--limit=0'])).toThrow('--limit');
   });
 });

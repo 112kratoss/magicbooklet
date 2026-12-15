@@ -15,13 +15,38 @@ import { isMp4ContentType } from '@/lib/post-video-limits';
  * short MP4 that plays today would show its poster for that while. An HEVC
  * stream stored as `video/mp4` stays as it is, the residual.
  *
+ * A row put back cannot come back as not smaller, so a second pass never picks
+ * it again: a source that is not an MP4 always keeps its copy, and a copy that
+ * outgrows its budget is skipped as `too-long`, which this plan leaves alone.
+ *
  * Kept free of the encoder's modules (`server-only`) so the backfill loads
  * under tsx.
  */
 
 /** What the repair sweep records of a skip: its reason, which the plan reads. */
-export function postMediaRenditionSkipError(reason: 'not-video' | 'too-large' | 'not-smaller'): string {
+export function postMediaRenditionSkipError(reason: 'not-video' | 'too-large' | 'not-smaller' | 'too-long'): string {
   return `Rendition skipped: ${reason}.`;
+}
+
+/** One repair-sweep run's worth (`RENDITION_REPAIR_BATCH_SIZE`). */
+export const DEFAULT_REQUEUE_LIMIT = 12;
+const MAX_REQUEUE_LIMIT = 500;
+
+/**
+ * How many rows one pass requeues: `--limit=<n>` or `--limit <n>`, one sweep
+ * run's worth by default. The sweep claims the oldest pending rows first, and
+ * a requeued row keeps its old `created_at`, so it runs ahead of a fresh
+ * upload: a small pass keeps that wait to about one run (review of #1095).
+ */
+export function parseRequeueLimit(argv: readonly string[]): number {
+  const index = argv.findIndex((argument) => argument === '--limit' || argument.startsWith('--limit='));
+  if (index < 0) return DEFAULT_REQUEUE_LIMIT;
+  const raw = argv[index] === '--limit' ? argv[index + 1] : argv[index].slice('--limit='.length);
+  const parsed = raw !== undefined && /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    throw new Error(`--limit takes a whole number of rows, 1 or more; got ${raw === undefined ? 'nothing' : JSON.stringify(raw)}.`);
+  }
+  return Math.min(parsed, MAX_REQUEUE_LIMIT);
 }
 
 export type SkippedRenditionRow = {

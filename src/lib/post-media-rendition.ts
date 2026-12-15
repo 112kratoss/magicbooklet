@@ -14,6 +14,7 @@ import {
   VideoRenditionSkipped,
   withVideoInputFile,
   type VideoProbeResult,
+  type VideoRenditionSkipReason,
 } from '@/lib/video-rendition';
 
 
@@ -30,7 +31,7 @@ export type PostMediaRenditionOutcome =
     }
   | {
       status: 'skipped';
-      reason: 'not-video' | 'too-large' | 'not-smaller';
+      reason: 'not-video' | VideoRenditionSkipReason;
       /**
        * The encoded output's size when the encoder ran (a `not-smaller` skip):
        * the source plays instead, and its card still needs a ratio.
@@ -66,20 +67,30 @@ export function buildPostMediaTeaserPath(storagePath: string, contentHash: strin
   return `${basePath}.teaser.${contentHash}.mp4`;
 }
 
+/** The largest frame every phone's H.264 decoder takes: 1080p, either way up. */
+const EVERYWHERE_MAX_LONG_SIDE = 1920;
+const EVERYWHERE_MAX_SHORT_SIDE = 1080;
+
 /**
- * Whether a source may play in its rendition's place: 8-bit 4:2:0 H.264 in an
- * MP4, which every browser and phone decodes. A not-smaller skip is decided on
- * bytes alone, so without this an HEVC .mov or a VP9 .webm too lean to shrink
- * was left to play as it is, and failed in Firefox, in Chrome without hardware
- * HEVC and on some phones (owner, 2026-12-15). Any other source keeps its H.264
- * MP4 copy whatever its size (`keepWhenNotSmaller`).
+ * Whether a source may play in its rendition's place: 8-bit 4:2:0 H.264 of at
+ * most 1080p, silent or with AAC sound, in an MP4, which every browser and
+ * phone decodes. A not-smaller skip is decided on bytes alone, so without this
+ * an HEVC .mov or a VP9 .webm too lean to shrink was left to play as it is,
+ * and failed in Firefox, in Chrome without hardware HEVC and on some phones
+ * (owner, 2026-12-15); the sound and the frame size count too (review of
+ * #1095). Any other source keeps its H.264 MP4 copy whatever its size, within
+ * the budget its length gives (`keepWhenNotSmaller`).
  */
 export function sourcePlaysEverywhere(
-  probe: Pick<VideoProbeResult, 'videoCodec' | 'pixelFormat'>,
+  probe: Pick<VideoProbeResult, 'videoCodec' | 'pixelFormat' | 'audioCodec' | 'width' | 'height'>,
   contentType: string | null | undefined,
 ): boolean {
+  if (probe.width === null || probe.height === null) return false;
   return probe.videoCodec === 'h264'
     && (probe.pixelFormat === 'yuv420p' || probe.pixelFormat === 'yuvj420p')
+    && (probe.audioCodec === null || probe.audioCodec === 'aac')
+    && Math.max(probe.width, probe.height) <= EVERYWHERE_MAX_LONG_SIDE
+    && Math.min(probe.width, probe.height) <= EVERYWHERE_MAX_SHORT_SIDE
     && isMp4ContentType(contentType);
 }
 

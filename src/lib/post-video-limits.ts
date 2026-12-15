@@ -62,9 +62,11 @@ export const POST_VIDEO_UPLOAD_BYTES_MESSAGE = 'Videos must be 250 MB or smaller
  *   nothing by itself, and a press plays the whole clip (`ShowcaseMediaCarousel`).
  *   The Home shelf, whose clips are muted ambient loops, keeps the teaser
  *   (`toHomeShelfCreation`).
- * - Since 2026-12-15 a lean source is skipped only when it is H.264 in an
- *   MP4 (`sourcePlaysEverywhere`); any other gets its H.264 MP4 rendition
- *   whatever its size. The MP4 gate below holds for the rows skipped before.
+ * - Since 2026-12-15 a lean source is skipped only when it is 1080p or
+ *   smaller 8-bit H.264, silent or with AAC sound, in an MP4
+ *   (`sourcePlaysEverywhere`); any other gets its H.264 MP4 rendition whatever
+ *   its size, within the budget its length gives (`renditionOutputBudgetBytes`).
+ *   The MP4 gate below holds for the rows skipped before.
  * - The teaser is the fallback while no full-length copy is ready: a long
  *   clip's rendition takes minutes, its teaser seconds.
  * - Returning null (poster-only) rather than falling back to `url` is the

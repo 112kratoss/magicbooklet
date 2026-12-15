@@ -1,21 +1,33 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const encode = vi.hoisted(() => vi.fn());
 const encodeTeaser = vi.hoisted(() => vi.fn());
+const PROBE_DEFAULTS = {
+  durationSeconds: 2,
+  videoCodec: 'h264' as string | null,
+  pixelFormat: 'yuv420p' as string | null,
+  audioCodec: 'aac' as string | null,
+  width: 640 as number | null,
+  height: 360 as number | null,
+};
 const probe = vi.hoisted(() => ({
   durationSeconds: 2,
   videoCodec: 'h264' as string | null,
   pixelFormat: 'yuv420p' as string | null,
+  audioCodec: 'aac' as string | null,
+  width: 640 as number | null,
+  height: 360 as number | null,
 }));
 vi.mock('@/lib/video-rendition', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/video-rendition')>(),
   withVideoInputFile: async (_body: Blob, work: (path: string, bytes: number, lease: number) => unknown) => work('/tmp/fixture.mp4', 1024, 99),
   probeVideoFile: async () => ({
-    width: 640,
-    height: 360,
+    width: probe.width,
+    height: probe.height,
     durationSeconds: probe.durationSeconds,
     videoCodec: probe.videoCodec,
     pixelFormat: probe.pixelFormat,
+    audioCodec: probe.audioCodec,
   }),
   createVideoRenditionFromFile: encode,
   createVideoTeaserFromFile: encodeTeaser,
@@ -55,10 +67,15 @@ describe('createPostMediaRendition skips', () => {
 // a skip is decided on bytes alone. Only a source every player decodes may be
 // left so; any other keeps its H.264 MP4 copy whatever its size.
 describe('createPostMediaRendition keeps a copy for a source not every player decodes', () => {
-  const renditionFor = (contentType: string, codec: string | null, pixelFormat: string | null) => {
-    probe.durationSeconds = 95;
-    probe.videoCodec = codec;
-    probe.pixelFormat = pixelFormat;
+  afterEach(() => { Object.assign(probe, PROBE_DEFAULTS); });
+
+  const renditionFor = (
+    contentType: string,
+    codec: string | null,
+    pixelFormat: string | null,
+    extra: Partial<typeof PROBE_DEFAULTS> = {},
+  ) => {
+    Object.assign(probe, { durationSeconds: 95, videoCodec: codec, pixelFormat, ...extra });
     encode.mockRejectedValueOnce(new VideoRenditionSkipped('not-smaller', 'Not smaller.'));
     return createPostMediaRendition({
       body: new Blob(['clip'], { type: contentType }),
@@ -75,10 +92,15 @@ describe('createPostMediaRendition keeps a copy for a source not every player de
     ['a VP9 .webm', 'video/webm', 'vp9', 'yuv420p'],
     ['an HEVC .mp4', 'video/mp4', 'hevc', 'yuv420p'],
     ['a 10-bit H.264 .mp4', 'video/mp4', 'h264', 'yuv420p10le'],
-    ['an .mp4 whose stream could not be read', 'video/mp4', null, null],
-  ])('asks the encoder to keep its copy of %s', async (_name, contentType, codec, pixelFormat) => {
+    ['an .mp4 whose stream could not be read', 'video/mp4', null, null, {}],
+    // Review of #1095: the sound and the size matter too.
+    ['an H.264 .mp4 with AC-3 sound', 'video/mp4', 'h264', 'yuv420p', { audioCodec: 'ac3' }],
+    ['a 4K H.264 .mp4', 'video/mp4', 'h264', 'yuv420p', { width: 3840, height: 2160 }],
+    ['an H.264 .mp4 of unknown size', 'video/mp4', 'h264', 'yuv420p', { width: null, height: null }],
+    ['an H.264 .mp4 with MP3 sound', 'video/mp4', 'h264', 'yuv420p', { audioCodec: 'mp3' }],
+  ] as Array<[string, string, string | null, string | null, Partial<typeof PROBE_DEFAULTS>?]>)('asks the encoder to keep its copy of %s', async (_name, contentType, codec, pixelFormat, extra) => {
     encode.mockClear();
-    await renditionFor(contentType, codec, pixelFormat);
+    await renditionFor(contentType, codec, pixelFormat, extra);
     expect(encode).toHaveBeenCalledWith('/tmp/fixture.mp4', 1024, expect.objectContaining({
       keepWhenNotSmaller: true,
       durationSeconds: 95,
@@ -87,10 +109,11 @@ describe('createPostMediaRendition keeps a copy for a source not every player de
 
   it.each([
     ['an H.264 .mp4', 'video/mp4', 'h264', 'yuv420p'],
-    ['a full-range H.264 .mp4', 'video/mp4', 'h264', 'yuvj420p'],
-  ])('lets %s be skipped, its source playing in the copy’s place', async (_name, contentType, codec, pixelFormat) => {
+    ['a full-range H.264 .mp4', 'video/mp4', 'h264', 'yuvj420p', {}],
+    ['a silent portrait 1080p H.264 .mp4', 'video/mp4', 'h264', 'yuv420p', { audioCodec: null, width: 1080, height: 1920 }],
+  ] as Array<[string, string, string | null, string | null, Partial<typeof PROBE_DEFAULTS>?]>)('lets %s be skipped, its source playing in the copy’s place', async (_name, contentType, codec, pixelFormat, extra) => {
     encode.mockClear();
-    await expect(renditionFor(contentType, codec, pixelFormat)).resolves.toMatchObject({
+    await expect(renditionFor(contentType, codec, pixelFormat, extra)).resolves.toMatchObject({
       status: 'skipped',
       reason: 'not-smaller',
     });
@@ -100,9 +123,12 @@ describe('createPostMediaRendition keeps a copy for a source not every player de
   });
 
   it('reads every player-safe source as one', () => {
-    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv420p' }, 'Video/MP4; codecs="avc1"')).toBe(true);
-    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv420p' }, null)).toBe(false);
-    expect(sourcePlaysEverywhere({ videoCodec: 'h264', pixelFormat: 'yuv422p' }, 'video/mp4')).toBe(false);
+    const safe = { videoCodec: 'h264', pixelFormat: 'yuv420p', audioCodec: 'aac', width: 1920, height: 1080 };
+    expect(sourcePlaysEverywhere(safe, 'Video/MP4; codecs="avc1"')).toBe(true);
+    expect(sourcePlaysEverywhere(safe, null)).toBe(false);
+    expect(sourcePlaysEverywhere({ ...safe, pixelFormat: 'yuv422p' }, 'video/mp4')).toBe(false);
+    expect(sourcePlaysEverywhere({ ...safe, audioCodec: 'opus' }, 'video/mp4')).toBe(false);
+    expect(sourcePlaysEverywhere({ ...safe, width: 2560, height: 1440 }, 'video/mp4')).toBe(false);
   });
 });
 

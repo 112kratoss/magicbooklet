@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import {
+  parseRequeueLimit,
   planSkippedRenditionRequeue,
   SKIPPED_RENDITION_REQUEUE_UPDATE,
   type SkippedRenditionRow,
@@ -25,11 +26,15 @@ import {
  * Until the sweep reaches it a requeued row is pending: a long clip streams its
  * teaser, as it does today, and a short one shows its poster in a feed where it
  * played its raw file. The sweep takes 12 rows a run, a run every 10 minutes,
- * so `--limit` (default 50, at most 500) bounds how many wait at once.
+ * oldest first, and a requeued row keeps its old date, so it runs ahead of a
+ * fresh upload: `--limit` (default 12, one run's worth, at most 500; written
+ * `--limit=<n>` or `--limit <n>`) bounds how many wait at once. Rows whose
+ * source is gone stay as they are.
  *
  * Dry run by default: it reads every skipped video row and prints what it
  * would requeue. `--execute --project-ref=<ref>` requeues the newest `--limit`
- * of them; run it again for the next ones.
+ * of them; run it again, a run or more later, for the next ones. A row put
+ * back never comes back as not smaller (`planSkippedRenditionRequeue`).
  */
 
 const PAGE_SIZE = 500;
@@ -46,12 +51,6 @@ const supabase = createClient(supabaseUrl, serviceRoleKey);
 const executionMode = parseBackfillExecutionMode({ supabaseUrl });
 logBackfillExecutionMode(executionMode);
 
-function readLimit(): number {
-  const inline = process.argv.slice(2).find((argument) => argument.startsWith('--limit='));
-  const parsed = inline ? Number.parseInt(inline.slice('--limit='.length), 10) : Number.NaN;
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 500) : 50;
-}
-
 type ScannedRow = SkippedRenditionRow & { created_at: string };
 
 /** Every skipped video row, a page at a time by id. */
@@ -65,6 +64,7 @@ async function readSkippedVideoRows(): Promise<ScannedRow[]> {
       .eq('media_kind', 'video')
       .eq('rendition_status', 'skipped')
       .not('storage_path', 'is', null)
+      .is('source_unavailable_at', null)
       .order('id', { ascending: true })
       .limit(PAGE_SIZE);
     if (after) query = query.gt('id', after);
@@ -78,7 +78,7 @@ async function readSkippedVideoRows(): Promise<ScannedRow[]> {
 }
 
 async function main() {
-  const limit = readLimit();
+  const limit = parseRequeueLimit(process.argv.slice(2));
   const rows = await readSkippedVideoRows();
   const plan = planSkippedRenditionRequeue(rows);
 
