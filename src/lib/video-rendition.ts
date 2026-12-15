@@ -369,11 +369,14 @@ export async function createVideoRenditionFromFile(
 }
 
 /**
- * Encodes the short muted head of a long clip for feed autoplay. Same encode
- * ladder as the full rendition, but capped at TEASER_SECONDS and without an
- * audio stream (the feed always plays muted). Deliberately no `not-smaller`
- * check: a trim is always worth keeping — its entire point is bounding what
- * the feed streams, not saving bytes over the source.
+ * Encodes the short silent head of a long clip: what a feed streams until the
+ * clip's full-length copy is ready, in place of a skipped source that is not
+ * an MP4, and on the web under Save-Data, and what the Home shelf loops
+ * (`resolvePostVideoFeedStreamUrl`). Same encode ladder as the full
+ * rendition, but capped at TEASER_SECONDS and without an audio stream.
+ * Deliberately no `not-smaller` check: a trim is always worth keeping — its
+ * point is a short head every player can decode, not saving bytes over the
+ * source.
  */
 export async function createVideoTeaserFromFile(inputPath: string, sourceLeaseFd?: number): Promise<VideoRenditionResult> {
   const workspace = await createMediaScratchWorkspace(VIDEO_TEASER_MAX_OUTPUT_BYTES);

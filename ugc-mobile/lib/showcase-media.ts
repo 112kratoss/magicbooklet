@@ -156,7 +156,9 @@ export function getShowcaseFeedStreamUrl(item: ShowcaseMediaItem): string | null
  * Null where the tile streams the reel's own file, which it lends and takes
  * back as it is; where the server left the tile a poster, so a feed streams
  * nothing of that clip; and where the reel plays the source for want of a
- * rendition, which a feed never streams.
+ * rendition. A feed streams such a source itself only where it is a lean MP4,
+ * the reel's own file again, and keeps a long clip of any other type to its
+ * teaser, since that source may not play at all.
  */
 export function getShowcaseReturnStreamUrl(item: ShowcaseMediaItem): string | null {
   const streamUrl = getShowcaseFeedStreamUrl(item);

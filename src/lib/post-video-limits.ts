@@ -43,10 +43,16 @@ export const POST_VIDEO_UPLOAD_BYTES_MESSAGE = 'Videos must be 250 MB or smaller
  *   — this is the one case where `url` may autoplay.
  * - `durationSeconds` — client-reported until the sweep's input probe
  *   overwrites it; may be null for unprobed legacy rows.
+ * - `contentType` — the source's stored type. A skip is decided on bytes
+ *   alone, never on the codec, so a skipped `.mov` or `.webm` may be HEVC or
+ *   VP9, which many browsers and phones cannot decode; the teaser is always
+ *   our own H.264 MP4.
  *
  * Trade-offs encoded here:
  * - A full-length copy, once there is one (the ready rendition, or the lean
- *   source of a skipped one), wins over the teaser. Home's feeds play one clip
+ *   source of a skipped one that is an MP4), wins over the teaser. A long
+ *   skipped source of any other type keeps its teaser, as it did before the
+ *   switch, since its whole file may not play at all. Home's feeds play one clip
  *   at a time, so a long clip plays in full there, with its sound, its seek bar
  *   and its time (owner, 2026-12-15). That costs Storage egress for as long as
  *   someone watches, at most about 11 MB a minute at the rendition's caps,
@@ -69,11 +75,19 @@ export function resolvePostVideoFeedStreamUrl(input: {
   teaserUrl: string | null;
   renditionStatus: 'pending' | 'processing' | 'ready' | 'failed' | 'skipped';
   durationSeconds: number | null;
+  contentType: string | null;
 }): string | null {
   if (input.durationSeconds !== null && input.durationSeconds > POST_VIDEO_MAX_DURATION_SECONDS) {
     return input.teaserUrl;
   }
   if (input.renditionUrl) return input.renditionUrl;
-  if (input.renditionStatus === 'skipped') return input.url;
+  if (input.renditionStatus === 'skipped') {
+    return input.teaserUrl && !isMp4ContentType(input.contentType) ? input.teaserUrl : input.url;
+  }
   return input.teaserUrl;
+}
+
+/** `video/mp4`, whatever its case and parameters. */
+function isMp4ContentType(contentType: string | null): boolean {
+  return contentType?.split(';')[0]?.trim().toLowerCase() === 'video/mp4';
 }

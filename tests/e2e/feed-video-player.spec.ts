@@ -121,6 +121,7 @@ function longClipItem(renditionStatus: 'ready' | 'pending') {
         teaserUrl,
         renditionStatus,
         durationSeconds: LONG_CLIP_SECONDS,
+        contentType: item.mediaItems[0].contentType,
       }),
       durationSeconds: LONG_CLIP_SECONDS,
     }],

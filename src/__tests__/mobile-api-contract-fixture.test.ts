@@ -514,7 +514,7 @@ describe('shared mobile API v1 contract fixture', () => {
   // teaser cut from its head. The feed's example clip runs over 30 seconds and has its teaser.
   it('pins the feed’s long clip to the stream the server picks: its whole rendition, not its teaser', () => {
     const feed = contract.endpoints.getShowcaseFeed.response as {
-      items: Array<{ mediaItems: Array<{ url: string; renditionUrl?: string; teaserUrl?: string; feedStreamUrl?: string; durationSeconds: number | null }> }>;
+      items: Array<{ mediaItems: Array<{ url: string; contentType: string | null; renditionUrl?: string; teaserUrl?: string; feedStreamUrl?: string; durationSeconds: number | null }> }>;
     };
     const clip = feed.items[0].mediaItems[1];
     expect(clip.durationSeconds).toBeGreaterThan(30);
@@ -526,6 +526,7 @@ describe('shared mobile API v1 contract fixture', () => {
       // A rendition is served only once it is ready (`post-media.ts`).
       renditionStatus: 'ready',
       durationSeconds: clip.durationSeconds,
+      contentType: clip.contentType,
     }));
     expect(clip.feedStreamUrl).toBe(clip.renditionUrl);
   });
