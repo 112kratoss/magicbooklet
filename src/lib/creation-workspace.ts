@@ -366,6 +366,9 @@ export type CreationMediaFilter = 'all' | 'images' | 'videos' | 'audio';
 /** A media filter of one kind: every one but All. */
 export type CreationMediaKindFilter = Exclude<CreationMediaFilter, 'all'>;
 
+/** Studio's creation filters: the media filters, and Failed, the runs that failed (`?media=failed`). */
+export type StudioCreationsFilter = CreationMediaFilter | 'failed';
+
 /** The number each media filter shows: its total, or null where Studio does not know it. */
 export type CreationMediaTotals = Record<CreationMediaFilter, number | null>;
 
@@ -528,6 +531,47 @@ export function moveStudioCreationTotals(
       ? { creationsByKind: { ...stats.creationsByKind, [kind]: Math.max(0, stats.creationsByKind[kind] + delta) } }
       : {}),
   };
+}
+
+/**
+ * Studio's Failed filter. Failed runs sat in a strip under the grid, so the
+ * owner's Studio drew 65 cards under "49 CREATIONS TOTAL"; they go behind a
+ * filter of their own, as the app's Failed chip keeps them
+ * (`getProfileCreationsScopeOptions`, owner 2026-12-15). It is offered while a
+ * run has failed: the server counts one (`stats.failedCreations`), or the pages
+ * hold one it has not counted yet; and it stays, at 0, while it is the one
+ * chosen, as a media filter does. Its number is the server's total, never
+ * fewer than the failures on screen, or, with no server total, the loaded
+ * ones' once every page is loaded; otherwise none.
+ */
+export function getStudioFailedFilter({
+  loaded,
+  serverTotal,
+  listComplete,
+  chosen,
+}: {
+  /** The failed runs the loaded pages hold, archived ones aside. */
+  loaded: number;
+  /** `stats.failedCreations` from `/api/profile`, or null where it is unread or uncounted. */
+  serverTotal: number | null;
+  /** Whether the list's last page is loaded. */
+  listComplete: boolean;
+  /** Whether Failed is the filter chosen. */
+  chosen: boolean;
+}): { key: 'failed'; label: string } | null {
+  if (!chosen && loaded === 0 && !(serverTotal !== null && serverTotal > 0)) return null;
+  const total = serverTotal !== null ? Math.max(serverTotal, loaded) : listComplete ? loaded : null;
+  return { key: 'failed', label: formatStudioFilterLabel('Failed', total) };
+}
+
+/**
+ * The server's failed total Studio holds, moved by a failed run deleted there,
+ * so the Failed filter's number moves with its card before the refresh lands.
+ */
+export function moveStudioFailedTotal(stats: OwnerProfileStats, delta: number): OwnerProfileStats {
+  return typeof stats.failedCreations === 'number'
+    ? { ...stats, failedCreations: Math.max(0, stats.failedCreations + delta) }
+    : stats;
 }
 
 /** The Post Library's filters: every live post, one per visibility, and the archived ones. */

@@ -5,13 +5,16 @@ import {
   getCreationMediaFilters,
   getCreationMediaKindFilter,
   getStudioCreationCounts,
+  getStudioFailedFilter,
   getStudioListCounts,
   getStudioPostCounts,
   getStudioPostFilters,
   moveStudioCreationTotals,
+  moveStudioFailedTotal,
   moveStudioPostTotals,
   resolveCreationWorkspaceCardState,
 } from '@/lib/creation-workspace';
+import { isSameStudioView, parseStudioCreationsFilter } from '@/lib/creations-workspace-cache';
 
 const baseGeneration = {
   id: 'gen-1',
@@ -444,6 +447,63 @@ describe('moveStudioCreationTotals', () => {
   it('moves the total alone where the server counts no kinds', () => {
     const older = { creations: 54, posts: 3, archivedPosts: 1, saved: 2 };
     expect(moveStudioCreationTotals(older, 'images', -1)).toEqual({ ...older, creations: 53 });
+  });
+});
+
+// Owner, 2026-12-15: failed runs behind a filter, as the app keeps them (its Failed chip over
+// Creations, `getProfileCreationsScopeOptions`), not in a strip under the grid.
+describe('getStudioFailedFilter', () => {
+  it("is offered while a run has failed, with the server's total", () => {
+    expect(getStudioFailedFilter({ loaded: 2, serverTotal: 12, listComplete: false, chosen: false }))
+      .toEqual({ key: 'failed', label: 'Failed (12)' });
+  });
+
+  it('counts the loaded runs, where the server sends no total, only once every page is loaded', () => {
+    expect(getStudioFailedFilter({ loaded: 2, serverTotal: null, listComplete: true, chosen: false })?.label).toBe('Failed (2)');
+    expect(getStudioFailedFilter({ loaded: 2, serverTotal: null, listComplete: false, chosen: false })?.label).toBe('Failed');
+  });
+
+  it('is not offered while nothing has failed, but stays at 0 while it is the one chosen', () => {
+    expect(getStudioFailedFilter({ loaded: 0, serverTotal: 0, listComplete: true, chosen: false })).toBeNull();
+    expect(getStudioFailedFilter({ loaded: 0, serverTotal: null, listComplete: false, chosen: false })).toBeNull();
+    expect(getStudioFailedFilter({ loaded: 0, serverTotal: 0, listComplete: true, chosen: true }))
+      .toEqual({ key: 'failed', label: 'Failed (0)' });
+  });
+
+  it('is offered for a failure the pages hold that the server has not counted yet', () => {
+    expect(getStudioFailedFilter({ loaded: 1, serverTotal: 0, listComplete: true, chosen: false })).not.toBeNull();
+  });
+});
+
+describe('moveStudioFailedTotal', () => {
+  const stats = { creations: 49, failedCreations: 12, archivedCreations: 4, posts: 3, archivedPosts: 1, saved: 2 };
+
+  it("moves the server's failed total with a failed run deleted here, never below 0", () => {
+    expect(moveStudioFailedTotal(stats, -1)).toEqual({ ...stats, failedCreations: 11 });
+    expect(moveStudioFailedTotal({ ...stats, failedCreations: 0 }, -1).failedCreations).toBe(0);
+  });
+
+  it('leaves stats with no failed total as they are', () => {
+    const older = { creations: 49, posts: 3, archivedPosts: 1, saved: 2 };
+    expect(moveStudioFailedTotal(older, -1)).toEqual(older);
+  });
+});
+
+describe('parseStudioCreationsFilter', () => {
+  it('reads Failed from the address beside the media filters, and All for anything else', () => {
+    expect(parseStudioCreationsFilter('failed')).toBe('failed');
+    expect(parseStudioCreationsFilter('videos')).toBe('videos');
+    expect(parseStudioCreationsFilter('everything')).toBe('all');
+    expect(parseStudioCreationsFilter(null)).toBe('all');
+  });
+
+  it('makes the Failed filter a Studio view of its own', () => {
+    const origin = 'https://magicbooklet.com';
+    expect(isSameStudioView(new URL(`${origin}/creations?media=failed`), new URL(`${origin}/creations`))).toBe(false);
+    expect(isSameStudioView(
+      new URL(`${origin}/creations?media=failed&generation=gen-1`),
+      new URL(`${origin}/creations?media=failed`),
+    )).toBe(true);
   });
 });
 

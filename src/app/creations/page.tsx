@@ -4,7 +4,7 @@ import { readJsonResponse } from '@/lib/read-json-response';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Archive, CheckCircle2, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Link2, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
+import { Archive, CheckCircle2, CircleAlert, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Link2, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { Button } from '@/components/DesignSystem';
 import MediaDetailsPreviewModal, {
@@ -18,7 +18,7 @@ import {
     forgetStudioReturnedPost,
     getCreationsWorkspaceCacheKey,
     isStudioPath,
-    parseCreationMediaFilter,
+    parseStudioCreationsFilter,
     parseStudioPostFilter,
     parseStudioWorkspaceView,
     readStudioReturnedPost,
@@ -51,16 +51,18 @@ import {
     getCreationMediaFilters,
     getCreationMediaKindFilter,
     getStudioCreationCounts,
+    getStudioFailedFilter,
     getStudioPostCounts,
     getStudioPostFilters,
     moveStudioCreationTotals,
+    moveStudioFailedTotal,
     moveStudioPostTotals,
     resolveCreationWorkspaceCardState,
-    type CreationMediaFilter,
     type CreationWorkspaceCardState,
     type CreationWorkspaceMonetizationKind,
     type CreationWorkspacePublishBadge,
     type StudioPostFilter,
+    type StudioCreationsFilter,
     type StudioPostPlace,
     type StudioTotal,
 } from '@/lib/creation-workspace';
@@ -157,7 +159,7 @@ interface Generation {
     } | null;
 }
 
-type FilterType = CreationMediaFilter;
+type FilterType = StudioCreationsFilter;
 type WorkspaceView = StudioWorkspaceView;
 type OwnerPostVisibilityFilter = StudioPostFilter;
 
@@ -776,7 +778,7 @@ export default function CreationsPage() {
     const postVisibilityFilter = parseStudioPostFilter(searchParams.get('visibility'));
     // The creations' media filter is in the address too (owner's report, 2026-11-15: a
     // filter left by Back or a refresh came back as All).
-    const filter = parseCreationMediaFilter(searchParams.get('media'));
+    const filter = parseStudioCreationsFilter(searchParams.get('media'));
     // Each section's filter rides along through the others, so a section left and opened again
     // is as it was left (review of #815: the media filter, kept in a state of the page before,
     // came back as All once it moved to the address).
@@ -1070,10 +1072,21 @@ export default function CreationsPage() {
         setProfile(moved);
     }, []);
 
+    // As the finished totals, the failed one: the Failed filter's number moves with the card it counts.
+    const moveHeldFailedTotal = useCallback((delta: number) => {
+        const moved = (current: ProfileApiResponse | null) => (current?.stats
+            ? { ...current, stats: moveStudioFailedTotal(current.stats, delta) }
+            : current);
+        profileRef.current = moved(profileRef.current);
+        setProfile(moved);
+    }, []);
+
     const dropGeneration = useCallback((generationId: string) => {
         const dropped = generationsRef.current.find((generation) => generation.id === generationId);
         if (dropped && !dropped.archived_at && isFinishedCreation(dropped)) {
             moveHeldCreationsTotal(-1, dropped);
+        } else if (dropped && !dropped.archived_at && dropped.status === 'failed') {
+            moveHeldFailedTotal(-1);
         }
         const nextGenerations = generationsRef.current.filter((generation) => generation.id !== generationId);
         generationsRef.current = nextGenerations;
@@ -1083,7 +1096,7 @@ export default function CreationsPage() {
             posts: postsRef.current,
             profile: profileRef.current,
         });
-    }, [moveHeldCreationsTotal, writeWorkspaceSnapshot]);
+    }, [moveHeldCreationsTotal, moveHeldFailedTotal, writeWorkspaceSnapshot]);
 
     // Archived or restored on the server, so here too: the refresh that follows rereads only the
     // first page, and keeps a later page's rows as they were (mergeGenerationRefresh), so a row
@@ -1479,7 +1492,12 @@ export default function CreationsPage() {
     // delete moves the place the next page starts from, and never by itself for a reader whose
     // session has gone, which Load more answers with the sign-in page.
     const generationsListEnd = useLoadMoreOnScroll({
-        list: 'studio-creations',
+        // Each filter a list of its own, so a scroll under one does not count under the next. Under
+        // Failed, each page too: failures are few, so a page that lands rarely moves the end out of
+        // reach, and one scroll read the whole library a page after another (review of #1091).
+        list: filter === 'failed'
+            ? `studio-creations:failed:${generationsNextCursor ?? 'end'}`
+            : `studio-creations:${filter}`,
         hasMore: generationsNextCursor !== null,
         loading: isLoadingMoreGenerations,
         failed: generationsLoadMoreError !== null,
@@ -1593,6 +1611,19 @@ export default function CreationsPage() {
                 if (requestedGenerationRef.current === requestedGenerationId) {
                     setPreviewGen(generation);
                     setHighlightedGenerationId(generation.id);
+                    // A failed run's card is under the Failed filter (owner, 2026-12-15): the
+                    // address an alert opened chooses it, in place, so the card the preview
+                    // closes onto is on screen, and Back and a refresh keep it.
+                    const params = new URLSearchParams(window.location.search);
+                    if (
+                        generation.status === 'failed'
+                        && !generation.archived_at
+                        && params.get('generation') === generation.id
+                        && params.get('media') !== 'failed'
+                    ) {
+                        params.set('media', 'failed');
+                        replaceReelEntry(`${window.location.pathname}?${params.toString()}${window.location.hash}`);
+                    }
                 }
             })
             .catch(() => {
@@ -1615,7 +1646,7 @@ export default function CreationsPage() {
         }
         scrolledToGenerationRef.current = highlightedGenerationId;
         card.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    }, [generations, highlightedGenerationId, isLoading]);
+    }, [filter, generations, highlightedGenerationId, isLoading]);
 
     useEffect(() => {
         if (!highlightedGenerationId || previewGen?.id === highlightedGenerationId) {
@@ -2437,8 +2468,11 @@ export default function CreationsPage() {
     const successfulGenerations = activeGenerations.filter(isFinishedCreation);
     const processingGenerations = activeGenerations.filter(g => isActiveGenerationStatus(g.status));
     const failedGenerations = activeGenerations.filter(g => g.status === 'failed');
+    // Failed runs sit behind a filter of their own, as the app keeps them (owner, 2026-12-15):
+    // under it, they alone; under the others, never.
+    const showingFailed = filter === 'failed';
 
-    const filteredSuccessful = successfulGenerations.filter(g => {
+    const filteredSuccessful = showingFailed ? [] : successfulGenerations.filter(g => {
         const mediaKind = getMediaKind(g);
         if (filter === 'images') return mediaKind === 'image';
         if (filter === 'videos') return mediaKind === 'video';
@@ -2466,6 +2500,17 @@ export default function CreationsPage() {
         ? <><span aria-hidden="true">—</span><span className="sr-only">Counting</span></>
         : `${total}${totalIsAtLeast ? '+' : ''}`);
     const creationTotalLabel = formatStudioTotal(creationCounts);
+    const failedFilter = getStudioFailedFilter({
+        loaded: failedGenerations.length,
+        serverTotal: profile?.stats?.failedCreations ?? null,
+        listComplete: generationsComplete,
+        chosen: showingFailed,
+    });
+    const creationFilters: Array<{ key: StudioCreationsFilter; label: string }> = [
+        // Under Failed no media filter is chosen: none is kept at 0 for it.
+        ...getCreationMediaFilters(loadedCreationCounts, showingFailed ? 'all' : filter, creationCounts.filterTotals),
+        ...(failedFilter ? [failedFilter] : []),
+    ];
     const visiblePosts = useMemo(() => {
         if (postVisibilityFilter === 'archived') {
             return posts.filter((post) => Boolean(post.archivedAt));
@@ -2744,9 +2789,9 @@ export default function CreationsPage() {
                 ) : null}
 
                 {/* Filter Tabs */}
-                {activeView === 'creations' && !isLoading && successfulGenerations.length > 0 && (
+                {activeView === 'creations' && !isLoading && (successfulGenerations.length > 0 || failedFilter) && (
                     <div className="mb-5 flex gap-2 overflow-x-auto pb-1 sm:mb-8">
-                        {getCreationMediaFilters(loadedCreationCounts, filter, creationCounts.filterTotals).map(tab => (
+                        {creationFilters.map(tab => (
                             // As the post filters below: a refinement of the section, so it
                             // replaces the history entry, and Back and a refresh keep it.
                             <Link
@@ -2821,7 +2866,7 @@ export default function CreationsPage() {
                 ) : null}
 
                 {/* Empty State */}
-                {activeView === 'creations' && !isLoading && !loadError && activeGenerations.length === 0 && archivedGenerations.length === 0 && (
+                {activeView === 'creations' && !isLoading && !loadError && !showingFailed && successfulGenerations.length === 0 && processingGenerations.length === 0 && archivedGenerations.length === 0 && (
                     <div className="flex flex-col items-center justify-center gap-6 py-24">
                         <div className="rounded-full border border-white/5 bg-zinc-900/50 p-6">
                             <Film className="w-12 h-12 text-zinc-600" />
@@ -2861,7 +2906,7 @@ export default function CreationsPage() {
                     </div>
                 )}
 
-                {activeView === 'creations' && !isLoading && successfulGenerations.length > 0 && filteredSuccessful.length === 0 && (
+                {activeView === 'creations' && !isLoading && !showingFailed && successfulGenerations.length > 0 && filteredSuccessful.length === 0 && (
                     <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
                         <div className="rounded-full border border-white/8 bg-zinc-900/60 p-5">
                             {filter === 'audio' ? (
@@ -2885,8 +2930,26 @@ export default function CreationsPage() {
                     </div>
                 )}
 
+                {/* Failed's empty state: none loaded, or none at all. Its runs come in the
+                    creations' own pages, so older ones may wait on Load more. */}
+                {activeView === 'creations' && !isLoading && !loadError && showingFailed && failedGenerations.length === 0 && (
+                    <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
+                        <div className="rounded-full border border-white/8 bg-zinc-900/60 p-5">
+                            <CircleAlert className="h-9 w-9 text-zinc-600" />
+                        </div>
+                        <div>
+                            <h2 className="text-lg font-semibold text-zinc-300">
+                                {generationsNextCursor ? 'No failed creations on the pages loaded yet' : 'No failed creations'}
+                            </h2>
+                            <p className="mt-2 text-sm text-zinc-500">
+                                {generationsNextCursor ? 'Load more to look further back.' : 'Choose another filter to keep browsing your Studio.'}
+                            </p>
+                        </div>
+                    </div>
+                )}
+
                 {/* Processing */}
-                {activeView === 'creations' && processingGenerations.length > 0 && (
+                {activeView === 'creations' && !showingFailed && processingGenerations.length > 0 && (
                     <div className="mb-10">
                         {/* On a phone one row, the heading and Refresh now, so the runs come into
                             the first screen; each card says when it started. */}
@@ -3218,10 +3281,9 @@ export default function CreationsPage() {
                     </div>
                 )}
 
-                {/* Failed */}
-                {activeView === 'creations' && failedGenerations.length > 0 && (
+                {/* Failed: under its own filter, which names it */}
+                {activeView === 'creations' && showingFailed && failedGenerations.length > 0 && (
                     <div className="mb-10">
-                        <h2 className="text-xs font-bold text-red-400/80 uppercase tracking-widest mb-4">Failed ({failedGenerations.length})</h2>
                         <div className={STUDIO_GRID_CLASS}>
                             {failedGenerations.map((gen) => {
                                 const failedTitle = getPreviewTitle(gen);
@@ -3282,7 +3344,7 @@ export default function CreationsPage() {
                     </div>
                 )}
 
-                {activeView === 'creations' && archivedGenerations.length > 0 && (
+                {activeView === 'creations' && !showingFailed && archivedGenerations.length > 0 && (
                     <div className="mb-10">
                         <div className="mb-4">
                             <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-400">Archived creations ({archivedGenerations.length})</h2>
