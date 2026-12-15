@@ -266,6 +266,28 @@ async function setPageVisibility(page: Page, visibility: 'visible' | 'hidden') {
   }, visibility);
 }
 
+/**
+ * Whether a clip starts at any moment in the next `ms` milliseconds. A read taken once, right
+ * away, cannot see a start the coordinator's hand-back makes 300 ms later (review of #1094).
+ */
+function startsWithin(video: Locator, ms: number) {
+  return video.evaluate((element: HTMLVideoElement, wait) => new Promise<boolean>((resolve) => {
+    if (!element.paused) {
+      resolve(true);
+      return;
+    }
+    const started = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      element.removeEventListener('play', started);
+      resolve(false);
+    }, wait);
+    element.addEventListener('play', started, { once: true });
+  }), ms);
+}
+
 /** The height of a card's media row: the frame the feed measures to pick the clip most in view. */
 function measuredFrameHeight(page: Page, index: number) {
   return player(page, index).evaluate((element) => element.closest('[data-feed-card-inert]')?.getBoundingClientRect().height ?? -1);
@@ -377,6 +399,83 @@ test('the pointer over a clip shows its player bar, and the seek bar a picture o
   await expect.poll(() => currentTime(player(page, 0))).toBeCloseTo(5, 0);
   await expect(seek).toHaveAttribute('aria-valuetext', /^0:05 of 0:08$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+// Re-check of #1088 (2026-12-15): while the tab was hidden the hand-back emptied its queue, so the
+// clip the feed had waiting behind the viewer's own lost its place, and stayed paused once the
+// viewer came back and paused theirs.
+test('a clip waiting behind the one the viewer plays keeps its place over a tab switch', async ({ page }) => {
+  test.slow();
+  await controlPageVisibility(page);
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+  // The first clip mostly above the window with its bar still in it, the second wholly in view: the feed plays the second.
+  await scrollClipBottomTo(page, 0, 140);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+
+  // The viewer plays the first clip from its bar: the second waits behind it.
+  const first = card(page, 0);
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+  await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
+
+  // Another tab in front for longer than the hand-back's delay, then back: the viewer's clip plays again.
+  await setPageVisibility(page, 'hidden');
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  await page.waitForTimeout(1_000);
+  await setPageVisibility(page, 'visible');
+  await expect.poll(() => isPlaying(player(page, 0)), SLOW_PAGE).toBe(true);
+  // ...and the clip that waits stays paused for longer than the hand-back's delay.
+  expect(await startsWithin(player(page, 1), 1_000)).toBe(false);
+
+  // The viewer pauses theirs: the clip that waited plays again.
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+});
+
+// Review of #1094 (2026-12-15): the hand-back that came due while the tab was hidden kept its
+// queue but never ran again, so with nothing playing as the viewer came back (they had paused
+// their clip just before leaving, or in picture-in-picture) the clip that waited stayed paused.
+test('a clip waiting behind the viewer’s plays on their return when they paused theirs just before leaving', async ({ page }) => {
+  test.slow();
+  await controlPageVisibility(page);
+  await answerHome(page);
+  await page.goto('/');
+  await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+  await scrollClipBottomTo(page, 0, 140);
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+
+  const first = card(page, 0);
+  await pointAt(page, 0, 0.5, 0.85);
+  await first.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+  await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
+
+  // The viewer pauses theirs and another tab comes in front, in one task, so the hand-back's
+  // delay is sure to run out while the page is hidden.
+  await pointAt(page, 0, 0.5, 0.85);
+  const pause = first.getByRole('button', { name: 'Pause', exact: true });
+  await expect(pause).toBeVisible();
+  await pause.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    (window as unknown as { __e2ePageVisibility: string }).__e2ePageVisibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await pointerAway(page);
+  await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+  expect(await startsWithin(player(page, 1), 1_000)).toBe(false);
+
+  // Back, with nothing playing: the clip that waited plays.
+  await setPageVisibility(page, 'visible');
+  await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+  expect(await isPlaying(player(page, 0))).toBe(false);
 });
 
 test('a clip the viewer plays full screen keeps playing, and the feed under it stays as it was', async ({ page }) => {
