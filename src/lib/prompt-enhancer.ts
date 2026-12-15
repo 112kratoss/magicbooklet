@@ -555,7 +555,7 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null, context?: EnhancerC
       : `- Target length: ${minWords}–${maxWords} words.`,
   ];
   if (playbook.budget.maxChars) {
-    lines.push(`- Hard cap: ${playbook.budget.maxChars} characters — the app trims anything longer.`);
+    lines.push(`- Hard cap: ${playbook.budget.maxChars} characters${playbook.budget.hanCharsCountTwice ? ' (a Chinese character counts as two)' : ''} — the app trims anything longer.`);
   }
 
   return ['Length budget:', ...lines].join('\n');
@@ -928,6 +928,7 @@ export function getPlannerResponseSchema(selectedModel: string): Record<string, 
         ? VIDEO_SCENE_PLAN_FOR_SHOT_SCRIPT_JSON_SCHEMA
         : VIDEO_SCENE_PLAN_WITH_SHOT_DIALOGUE_JSON_SCHEMA;
     }
+    if (playbook?.compilerProfile === 'prose-cuts') return VIDEO_SCENE_PLAN_WITH_SHOT_DIALOGUE_JSON_SCHEMA;
     return playbook?.inlineExclusions
       ? VIDEO_SCENE_PLAN_WITH_EXCLUSIONS_JSON_SCHEMA
       : VIDEO_SCENE_PLAN_JSON_SCHEMA;
@@ -1021,15 +1022,19 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     || playbook?.compilerProfile === 'shot-script'
     || playbook?.compilerProfile === 'h3-fields';
   const readsH3Fields = playbook?.compilerProfile === 'h3-fields';
-  // These two compilers write each shot's speech themselves, in the model's own marks.
-  const placesSpeech = playbook?.compilerProfile === 'shot-script' || readsH3Fields;
+  // LTX 2.5's paragraph writes its shots one after another, each cut named in prose.
+  const writesProseCuts = playbook?.compilerProfile === 'prose-cuts';
+  // These compilers write each shot's speech themselves, in the model's own marks.
+  const placesSpeech = playbook?.compilerProfile === 'shot-script' || readsH3Fields || writesProseCuts;
   const sequenceGuidance = context?.isMultiShot
     ? typeof context.shotIndex === 'number'
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
     : readsTimeline
       ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
-      : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
+      : writesProseCuts
+        ? 'This model reads one clip as one paragraph. Return one shots entry for a single take, or two to four when the creator asks for cuts or for separate views: in order, each with its own actionBeat and camera, and from the second on a transition naming how it cuts in ("hard cut", "match cut", "dissolve").'
+        : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
 
   const takesExclusions = playbook?.inlineExclusions === true;
 
@@ -1048,6 +1053,9 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
         : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
     ...(readsH3Fields
       ? ['- For this model a later shot\'s startState may be a framing with no verb ("a close-up of the steaming loaf"): the app writes "the camera cuts to" in front of it.']
+      : []),
+    ...(writesProseCuts
+      ? ['- A later shot\'s startState opens on its framing ("A close-up of the steaming bowl."): the app writes its cut in front of it ("A hard cut to a close-up of the steaming bowl.").']
       : []),
     readsH3Fields
       ? '- audioCue is the sound of the scene other than speech and music; music is a score from outside the scene, or empty.'
@@ -2118,11 +2126,13 @@ function buildReadableTextSentence(
   // A writer may give the place or the style as an instruction ("Place the title at the top", "Use
   // a bold serif"): that stands as a sentence of its own, where "placed Place the title…" or
   // "with Use a bold serif" does not read (the second writer's plans, 2026-12-15).
-  const placementIsInstruction = IMPERATIVE_START.test(placement)
-    || /^(?:position|align|centre|center)\s+(?:the|it|this|that|each|all|a|an)\b/i.test(placement);
-  const treatmentIsInstruction = IMPERATIVE_START.test(treatment);
+  // A placing verb with its object ("Place the title…", "Put it…"); "Lower left corner" and
+  // "Close to the edge" are places, not orders.
+  const placementIsInstruction = /^(?:place|put|position|set|align|centre|center|move|write|show|display|add)\s+(?:the|it|this|that|these|those|them|each|all|a|an|["“])/i.test(placement);
+  const treatmentIsInstruction = /^(?:use|apply|render|style)\b/i.test(treatment)
+    || /^(?:set|make|give|write)\s+(?:the|it|this|that|these|those|them|each|all|a|an|["“])/i.test(treatment);
   // "placed Centered at the top" reads as "placed centered at the top".
-  const placementPhrase = /^(?:centered|centred|top|bottom|upper|lower|left|right|across|along|above|below|beneath|under|over|in|on|at|near|inside|middle)\b/i.test(placement)
+  const placementPhrase = /^(?:centered|centred|top|bottom|upper|lower|left|right|across|along|above|below|beneath|under|over|in|on|at|near|inside|outside|middle|close|next|beside|between|behind|around|against|within|front|back|corner)\b/i.test(placement)
     ? `${placement.charAt(0).toLowerCase()}${placement.slice(1)}`
     : placement;
   const include = sentenceFromParts([
@@ -2601,7 +2611,9 @@ type PromptMeasure = (prompt: string) => number;
 function promptMeasure(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): PromptMeasure {
   const mentionChars = playbook?.budget.elementMentionChars;
   const handles = (context?.elementReferences ?? []).map((element) => element.handle);
-  return (prompt) => countedPromptLength(prompt, mentionChars, handles);
+  const hanTwice = playbook?.budget.hanCharsCountTwice === true;
+  return (prompt) => countedPromptLength(prompt, mentionChars, handles)
+    + (hanTwice ? (prompt.match(/\p{Script=Han}/gu)?.length ?? 0) : 0);
 }
 
 /**
@@ -3290,7 +3302,11 @@ function compileSingleClipPrompt(
   const planned = buildShotNarrative(plan, shot);
   const sound = soundStillToWrite(plan, planned);
   const narrative = withSpokenLineQuoted(planned, plan.dialogue, '"');
-  const dialogueSentence = !silent && sound.dialogue ? ensureSentence(sound.dialogue) : '';
+  // A line no one will hear is not written: with the sound off it is drawn as mouthing or as
+  // a caption.
+  const dialogueSentence = !silent && !runHasSoundOff(playbook, context) && sound.dialogue
+    ? ensureSentence(sound.dialogue)
+    : '';
   // A model that always makes audio is always scripted; one with a switch, when the run has it on.
   const audioSentence = playbook?.audioBehavior === 'always'
     ? buildAlwaysOnAudioSentence(sound.audioCue)
@@ -3314,29 +3330,62 @@ function compileSingleClipPrompt(
   ]);
 }
 
+// A cut by its kind alone ("hard cut", "a match cut to"), and an opening that names its own.
+const BARE_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)(?:\s+to)?$/i;
+const OPENS_ON_CUT = /^(?:(?:a|an|the)\s+)?(?:(?:hard|quick|smash|jump|match|straight)\s+)?(?:cut|dissolve|cross-?fade|fade|wipe)s?\b/i;
+
+/**
+ * How a later shot of LTX's paragraph opens: its cut named in prose, as Lightricks' guides write
+ * one ("A hard cut to a close-up of…"). A cut the planner named by its kind is joined to the
+ * shot's opening where that opens on an article; any other transition stands as a sentence of
+ * its own; an opening that already names its cut is written as it is; a shot with no transition
+ * is a hard cut.
+ */
+function cutIntoShot(transition: string, opening: string): string {
+  const open = normalizeText(opening);
+  if (OPENS_ON_CUT.test(open)) return ensureSentence(open);
+  const named = normalizeText(transition).replace(/[\s.,;:]+$/, '');
+  const kind = named ? `${named.charAt(0).toLowerCase()}${named.slice(1)}` : 'a hard cut';
+  if (!open) return ensureSentence(capitalizeFirst(kind));
+  if (BARE_CUT.test(kind) && /^(?:a|an|the)\s/i.test(open)) {
+    const lead = /^(?:a|an)\s/i.test(kind) ? kind : `${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}`;
+    const into = /\sto$/i.test(lead) ? lead : `${lead} to`;
+    return ensureSentence(`${capitalizeFirst(into)} ${open.charAt(0).toLowerCase()}${open.slice(1)}`);
+  }
+  return joinPromptSentences([ensureSentence(capitalizeFirst(kind)), ensureSentence(open)]);
+}
+
 /**
  * LTX 2.5's one paragraph, in Lightricks' order (archive memo 14): the scene with its light and
- * atmosphere, then the action and who does it, the camera, and the sound. Lightricks' own
- * enhancer writes no section labels, so the sound is a sentence of its own with no "Audio:"
- * before it, and a cut is the planner's sentence ("A hard cut to…"). On Kie a labelled shot list
- * invented a spoken line where the prose form spoke nothing (paid test T6, 2026-12-15).
+ * atmosphere, then each shot in turn — from the second on its cut named in prose, its action,
+ * its camera and the line said in it — and the sound last. Lightricks' own enhancer writes no
+ * section labels, so the sound is a sentence of its own with no "Audio:" before it. On Kie a
+ * labelled shot list invented a spoken line where the prose form spoke nothing (paid test T6,
+ * 2026-12-15).
  */
-function compileProseCutsPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
-  const shot = resolveVideoShot(plan, context);
-  const action = shot
-    ? proseFromParts([shot.startState, shot.actionBeat || plan.subjectAction, shot.endState])
-    : proseFromParts([plan.sceneGoal, plan.subjectAction]);
-  const planned = joinPromptSentences([proseFromParts([plan.environment, plan.ambience]), action]);
-  const sound = soundStillToWrite(plan, planned);
-  const cue = normalizeText(sound.audioCue).replace(/^(?:audio|sound)\s*:\s*/i, '');
+function compileProseCutsPrompt(plan: VideoScenePlan): string {
+  const parts = plan.shots.length > 0
+    ? plan.shots.map((shot, index) => ({
+      text: joinPromptSentences([
+        index === 0 ? proseFromParts([shot.startState]) : cutIntoShot(shot.transition, shot.startState),
+        proseFromParts([index === 0 ? shot.actionBeat || plan.subjectAction : shot.actionBeat, shot.endState]),
+        proseFromParts([shot.camera || (index === 0 ? plan.cameraMovement : '')]),
+      ]),
+      dialogue: shot.dialogue,
+    }))
+    : [{ text: joinPromptSentences([proseFromParts([plan.sceneGoal, plan.subjectAction]), proseFromParts([plan.cameraMovement])]), dialogue: '' }];
+  // Each shot's line after its action, in plain quotes; a line of the plan no shot holds, after all.
+  const spoken = writeSpokenLines(parts, plan.dialogue, ['"', '"']);
+  const written = joinPromptSentences([proseFromParts([plan.environment, plan.ambience]), ...spoken.parts]);
+  const cue = normalizeText(soundStillToWrite(plan, written).audioCue).replace(/^(?:audio|sound)\s*:\s*/i, '');
 
   return joinPromptSentences([
-    withSpokenLineQuoted(planned, plan.dialogue, '"'),
-    proseFromParts([shot?.camera || plan.cameraMovement, plan.pacing, plan.durationBudget]),
+    written,
+    proseFromParts([plan.pacing, plan.durationBudget]),
     plan.continuityAnchors.length > 0
       ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
       : '',
-    sound.dialogue ? ensureSentence(sound.dialogue) : '',
+    ...spoken.unspoken,
     // Audio is always made: a clip with no sound written gets a quiet bed, never silence.
     cue ? ensureSentence(capitalizeFirst(cue)) : 'Natural ambient sound only, with no music.',
   ]);
@@ -4111,7 +4160,7 @@ function compileVideoPrompt(
     case 'bracket-camera':
       return compileBracketCameraPrompt(plan, context);
     case 'prose-cuts':
-      return compileProseCutsPrompt(plan, context);
+      return compileProseCutsPrompt(plan);
     case 'kling-shot':
     default:
       return compileKlingPrompt(plan, context, playbook, userPrompt);

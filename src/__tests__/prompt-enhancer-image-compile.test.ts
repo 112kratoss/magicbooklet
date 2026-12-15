@@ -730,6 +730,12 @@ describe('readable text whose place or style the writer gave as an instruction',
     const phrased = buildPromptEnhancementArtifacts('image', 'qwen3', plan('Centered at the top', 'an elegant serif'), {}, 'a menu card')
       .compiledPrompt;
     expect(phrased).toContain('Include readable text "Lantern Street", placed centered at the top, with an elegant serif.');
+
+    // A place that opens on a word that is also a verb is still a place.
+    for (const place of ['Lower left corner', 'Close to the right edge']) {
+      const compiled = buildPromptEnhancementArtifacts('image', 'qwen3', plan(place, 'an elegant serif'), {}, 'a menu card').compiledPrompt;
+      expect(compiled).toContain(`placed ${place.charAt(0).toLowerCase()}${place.slice(1)}`);
+    }
   });
 });
 

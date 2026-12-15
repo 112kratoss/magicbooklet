@@ -3,6 +3,7 @@ import path, { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { buildPromptEnhancementArtifacts } from '@/lib/prompt-enhancer';
 import {
   ENHANCER_PROMPT_LIMITS,
   MODEL_ALIASES,
@@ -48,6 +49,30 @@ describe('prompt limits the browser reads', () => {
     ]);
     expect(reached.has(join(SRC_ROOT, 'lib/prompt-quality.ts'))).toBe(true);
     expect([...reached].filter((file) => file.endsWith('prompt-enhancer-playbooks.ts'))).toEqual([]);
+  });
+});
+
+describe('HappyHorse counts a Chinese character as two, as Alibaba does', () => {
+  it('holds a Chinese prompt to 2,400 characters and an English one to 4,800', () => {
+    const sentence = (text: string) => text;
+    const chinese = Array.from({ length: 80 }, () => sentence('一只纸船顺着雨水沟缓缓漂流，雨滴落在水面上激起细小的涟漪，镜头贴近水面跟随纸船前进。')).join('');
+    const english = Array.from({ length: 80 }, () => 'A paper boat drifts down a rain gutter while drops ripple the water around it.').join(' ');
+    const compile = (subjectAction: string) => buildPromptEnhancementArtifacts(
+      'video',
+      'happyhorse-1.1',
+      JSON.stringify({ subjectAction, environment: '', cameraMovement: '', shots: [] }),
+      { duration: 5 },
+      'a paper boat',
+    ).compiledPrompt;
+
+    const han = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
+    const zh = compile(chinese);
+    expect(chinese.length + han(chinese)).toBeGreaterThan(4800);
+    expect(zh.length + han(zh)).toBeLessThanOrEqual(4800);
+    expect(han(zh)).toBeGreaterThan(1200);
+    const en = compile(english);
+    expect(en.length).toBeLessThanOrEqual(4800);
+    expect(en.length).toBeGreaterThan(4000);
   });
 });
 

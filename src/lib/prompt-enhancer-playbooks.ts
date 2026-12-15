@@ -67,6 +67,11 @@ export interface EnhancerPlaybookBudget {
    * prompt of its own (Kie's `multi_prompt`).
    */
   maxShotChars?: number;
+  /**
+   * The provider counts a Chinese (Han) character as two against the cap, as Alibaba's
+   * "5,000 characters, or 2,500 of Chinese" reads (HappyHorse).
+   */
+  hanCharsCountTwice?: boolean;
   /** What the provider counts each mention of a named element as, however short its handle. */
   elementMentionChars?: number;
   /**
@@ -271,8 +276,9 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     plannerMode: 'structured-image',
     compilerProfile: 'labeled-sections',
     // Kie's GPT Image endpoints take up to 20,000 characters (docs/model-api-references/
-    // gpt-image-2-*.md); OpenAI publishes no length guidance, so the word target is ours.
-    budget: { targetWords: [60, 250], maxChars: 20000 },
+    // gpt-image-2-*.md), and the cap stays under it, since a safeguard's restored text may follow
+    // the trim; OpenAI publishes no length guidance, so the word target is ours.
+    budget: { targetWords: [60, 250], maxChars: 19000 },
     strategyRules: [
       'Treat GPT Image 2 as a high-instruction-following image model: deliver a compact, unambiguous brief that reads as final, not flowery elaboration.',
       'Order the brief as OpenAI’s image guide does: scene, subject, details, constraints. Say where the picture will be used (an ad, a thumbnail, a poster) inside the scene, never as a section of its own.',
@@ -416,14 +422,14 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     // (paid test T4, 2026-12-15).
     budget: { targetWords: [80, 200], maxChars: 4800 },
     strategyRules: [
-      'Treat FLUX.3 Klein as a fast model whose provider expands the prompt before it renders: write a short, literal brief, subject first, and leave adjectives and atmosphere to that expansion.',
+      'Treat FLUX.3 Klein as a fast model that reads a whole caption: write literal prose, subject first, every object with its place and the light, and no adjective the picture would not show.',
       'Order it subject, action, setting, then one lighting clause and one style or camera note; one image idea per prompt.',
       'Say every exclusion as a positive state; there is no negative-prompt field.',
       'With references, give each picture one job and name it by place and a visible attribute ("the red sneaker in image 2"), and say what stays unchanged in an edit.',
       'Keep any words that must appear in the image in quotes, word for word, so the expansion cannot paraphrase them.',
     ],
     workflowRules: [
-      'If stillImageModel is flux-3-klein, write a short literal brief with the subject first and clear reference roles.',
+      'If stillImageModel is flux-3-klein, write a literal caption with the subject first, every object placed, and clear reference roles.',
     ],
     plannerNotes: [
       'Write the whole caption: every object, its place and the light, in plain sentences. The provider-side rewrite keeps a full caption, so never pad it with adjectives.',
@@ -555,7 +561,7 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'A server-side extender already expands short prompts — deliver final-form precision so it has nothing to invent.',
-      'A scene stays within the word budget; a layout (a poster, a menu, a slide, an infographic) may run to about 800 words, every block of text and its place written out. A menu, price list or sign asked for without its words gets real ones: write each item and price and quote it, never "names left unspecified".',
+      'A scene stays within the word budget; a layout (a poster, a menu, a slide, an infographic) may run to about 600 words, under the 4,800-character cap, every block of text and its place written out. A menu, price list or sign asked for without its words gets real ones: write each item and price and quote it, never "names left unspecified".',
     ],
     textRenderingRules: [
       'Enclose in-image text in quotes with a position (top-left, bottom-right) and a described type style; never translate or reword quoted text.',
@@ -682,7 +688,7 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Fold avoidances into positive phrasing; there is no negative-prompt field.',
     ],
     workflowRules: [
-      'If stillImageModel is minimax-h3-image, write a concise subject-scene-light-style brief and, for edits, an imperative with a keep-clause.',
+      'If stillImageModel is minimax-h3-image, write a full subject-scene-light-style brief and, for edits, an imperative with a keep-clause.',
     ],
     plannerNotes: [
       'A server-side rewriter expands the prompt into detailed English before generating — give it precise facts, not padding.',
@@ -1240,9 +1246,9 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'single-clip',
-    // Alibaba and Kie take 5,000 characters (provider-prompt-limits.ts; 2,500 of Chinese, which no
-    // limit in the app models yet). The word target stays short: short prompts work best.
-    budget: { targetWords: [40, 160], maxChars: 4800 },
+    // Alibaba and Kie take 5,000 characters, or 2,500 of Chinese (archive memo 01): a Chinese
+    // character is counted as two. The word target stays short: short prompts work best.
+    budget: { targetWords: [40, 160], maxChars: 4800, hanCharsCountTwice: true },
     audioBehavior: 'always',
     strategyRules: [
       'Treat HappyHorse 1.1 as a one-shot dialogue model: one shot, one action arc, one camera move per generation, written as Kling-style prose (setting, subject, action, camera, light).',
@@ -1355,14 +1361,14 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     plannerMode: 'structured-video',
     compilerProfile: 'single-clip',
     // PixVerse's own guide: 50 to 80 words in three sentences; Kie takes up to 5,000 characters.
-    budget: { targetWords: [50, 80], maxChars: 5000 },
+    budget: { targetWords: [50, 80], maxChars: 4800 },
     audioBehavior: 'optional',
     strategyRules: [
       'Write three plain sentences, the way PixVerse’s guide does: the subject with two or three visible traits, its one action and the place; then one camera move with where it starts and ends, plus one light or lens cue; then what stays steady, said as a result ("the lighting stays the same").',
       'Put the core action in the first sentence. Keep one subject transformation at most and one scene; a longer clip is a simple progression ("first…, then…"), never timestamps.',
       'In reference runs keep every @name the user wrote exactly as written, with a space or a mark after it: the provider matches @name to the attached picture; describe what the named subject does, not what it looks like.',
       'For a start frame or a frame pair describe only what changes and the path between the frames; never restate the pictures.',
-      'When audio is on, close with one Audio line of named sounds; a spoken line goes as its language, the speaker, the tone in brackets and the words in quotes ("English dialogue: the chef (warm): \"Coming right up!\""), short, one speaker. When it is off, write nothing about sound.',
+      'When audio is on, close with one Audio line of named sounds; a spoken line goes in dialogue as its language, the speaker, the tone in brackets and the words in quotes ("English dialogue: the chef (warm): \"Coming right up!\""), short, one speaker, and the app writes it as its own sentence before the Audio line. When it is off, write nothing about sound.',
       'Write a style as visible traits (flat cel shading, thick outlines, film grain), never a bare style word; replace "cinematic", "epic", "stunning", "fast", "8k" and other praise with what is seen.',
       'No negative list; phrase what must not happen as the result that holds.',
     ],
@@ -1432,15 +1438,15 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     compilerProfile: 'single-clip',
     // Vidu and Kie cap a prompt at 20,000 characters; published Q4 prompts run 250 to 400 words
     // with timed beats (archive memo 13), so the target leaves room for a long clip's beats.
-    budget: { targetWords: [60, 200], maxChars: 20000 },
+    budget: { targetWords: [60, 200], maxChars: 19000 },
     audioBehavior: 'optional',
     strategyRules: [
       'Treat Vidu Q4 as an image-led single-clip director: every run starts from a start frame or reference pictures, so the prompt carries motion, camera and sound, not appearance.',
       'With a start frame, describe only what moves and changes from it and the camera path; never restate the picture.',
       'With reference pictures, say what each named subject does and how they meet in one scene; keep every @name exactly as written, since the legend sent beside the prompt binds it to its picture, and say once which details must stay recognisable.',
-      'Q4 may cut by itself: either keep one continuous camera path ("one connected move, no cuts") or name each cut — never both.',
-      'For a clip over six seconds place the beats with "at N seconds", one action each, five beats at most; a short clip is one beat in order.',
-      'When sound is on, close with one Audio line tying each effect to what makes it, any spoken line as the speaker, the words in quotes and the tone, one speaker at a time, and "no music" unless music is wanted; when it is off, write nothing about sound.',
+      'Q4 may cut by itself: keep one continuous camera path ("one connected move, no cuts") unless the creator asks for a cut, and then write the cut inside the action as a sentence.',
+      'Write the beats in the order they happen with "then", one action each, five at most for a long clip; no time stamps.',
+      'When sound is on, close with one Audio line tying each effect to what makes it, and "no music" unless music is wanted; a spoken line goes in dialogue (the speaker, the words in quotes and the tone, one speaker at a time), which the app writes as its own sentence before that line. When it is off, write nothing about sound.',
       'Write a style as visible traits (cel shading, thick outlines, 35mm film grain), never a bare style word; give the light a direction.',
       'Phrase avoidances positively; there is no negative-prompt field. A closing "No text or captions." is the one negative line worth writing.',
     ],
@@ -1526,8 +1532,8 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     strategyRules: [
       'Write one flowing paragraph in the present tense, in Lightricks’ order: the shot (scale and viewpoint), the scene (place, the light and where it comes from, palette, textures, atmosphere), the action from start to finish with a verb in every sentence, the characters with two or three fixed traits, the camera movement, then the sound.',
       'State the camera in every shot, "static frame" included, and keep the camera’s move and the subject’s move in separate clauses.',
-      'For deliberate cuts, two to four at most: name each transition in a sentence ("A hard cut to a close-up of…"), then restate the scale, angle, subjects and light, repeating each character’s traits word for word, since a pronoun does not carry anyone across a cut. Never number the shots ("Shot 1:", "Shot 2:").',
-      'Audio is always generated and cannot be switched off: name each sound with the visible thing that makes it; a spoken line goes in quotation marks with who says it, how, and the language or accent when it is not English, stays inside one shot, and comes after a short pause. For quiet, write it into the scene ("a beat of silence", "the music drops"), never "no audio".',
+      'For deliberate cuts, two to four at most, make each cut a shot of its own with its action and camera, and name how it cuts in ("hard cut", "match cut", "dissolve"): the app writes it as a sentence ("A hard cut to a close-up of…"). After a cut restate the scale, angle, subjects and light, repeating each character’s traits word for word, since a pronoun does not carry anyone across a cut. Never number the shots ("Shot 1:", "Shot 2:").',
+      'Audio is always generated and cannot be switched off: name each sound with the visible thing that makes it; a spoken line goes in the dialogue of the shot it is said in, with who says it, how, and the language or accent when it is not English, after a short pause. For quiet, write it into the scene ("a beat of silence", "the music drops"), never "no audio".',
       'With a start frame describe only what moves, the camera and the sound, as one continuous take with no cuts unless the creator asked for one; never re-describe the picture.',
       'Keep any on-screen text short and prominent: LTX does not hold letters steady.',
       'Fold avoidances into positive phrasing; there is no negative-prompt field.',
@@ -1670,8 +1676,9 @@ const AUDIO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     label: 'ElevenLabs Text-to-Dialogue V3',
     medium: 'audio',
     plannerMode: 'legacy-text',
-    // ElevenLabs calls about 2,000 characters per request reliable (archive memo 15); Kie takes 5,000.
-    budget: { targetWords: [40, 350], maxChars: 4900 },
+    // The creator's script is tagged, never shortened, so the target spans a long one; Kie takes
+    // 5,000 characters (ElevenLabs calls about 2,000 a request reliable, archive memo 15).
+    budget: { targetWords: [40, 700], maxChars: 4900 },
     strategyRules: [
       'Enhance dialogue for the v3 tag grammar: sparse lowercase bracket tags matched to each voice’s character — [whispers], [sighs], [laughs], [sarcastic], [excited] — never stacked.',
       'Punctuation is the pacing control: ellipses add weight and pauses, capitals add emphasis.',

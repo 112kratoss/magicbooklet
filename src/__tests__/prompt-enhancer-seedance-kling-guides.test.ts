@@ -552,7 +552,8 @@ describe('review: a shot label is dropped only where the compiler owns the label
   it('LTX 2.5 is asked for cuts as sentences, never numbered shots (Lightricks\' guides; paid test T6)', () => {
     const system = buildEnhancerSystemPrompt('video', 'ltx-2.5-fast', { duration: 8 }, 'a noodle stall in the rain, three shots');
 
-    expect(system).toContain('name each transition in a sentence ("A hard cut to a close-up of…")');
+    expect(system).toContain('name how it cuts in ("hard cut", "match cut", "dissolve")');
+    expect(system).toContain('two to four when the creator asks for cuts');
     expect(system).toContain('Never number the shots ("Shot 1:", "Shot 2:")');
     expect(system).not.toContain('for deliberate cuts write "Shot 1:"');
     expect(system).not.toContain('"Shot 1:" label');
@@ -578,6 +579,56 @@ describe('review: a shot label is dropped only where the compiler owns the label
     expect(prompt.indexOf('A hard cut')).toBeLessThan(prompt.indexOf('Static frame, then a slow push-in'));
     expect(prompt).not.toMatch(/Audio:|Shot \d/);
     expect(prompt.endsWith('Gentle espresso machine hum and soft cafe murmur in the background.')).toBe(true);
+  });
+
+  it('LTX 2.5 writes every planned shot in order, each with its cut, camera and line', () => {
+    const plan = {
+      ...SEEDANCE_PLAN,
+      sceneGoal: '',
+      subjectAction: '',
+      environment: 'A narrow noodle stall on a rainy night under red paper lanterns.',
+      ambience: 'Warm lantern light against the blue street.',
+      cameraMovement: '',
+      audioCue: 'Rain drums on the canvas awning and a pot bubbles.',
+      dialogue: 'The customer: "So good."',
+      shots: [
+        { index: 1, title: '', startState: 'A wide shot of the stall with umbrellas passing in front.', actionBeat: 'Steam rolls out under the lanterns.', endState: '', camera: 'Static frame.', transition: '', dialogue: '' },
+        { index: 2, title: '', startState: 'A close-up of the chef\'s floured hands.', actionBeat: 'He stretches a rope of noodles until it whips through the steam.', endState: '', camera: 'The camera holds still.', transition: 'hard cut', dialogue: '' },
+        { index: 3, title: '', startState: 'The customer in a yellow raincoat sits at the counter.', actionBeat: 'She lifts the first bite and closes her eyes.', endState: '', camera: 'A slow push-in.', transition: 'Match cut', dialogue: 'The customer: "So good."' },
+      ],
+    };
+    const prompt = compile('ltx-2.5-fast', plan, { duration: 8 });
+
+    expect(prompt.startsWith('A narrow noodle stall on a rainy night under red paper lanterns. Warm lantern light')).toBe(true);
+    const order = [
+      'A wide shot of the stall',
+      'Static frame.',
+      'A hard cut to a close-up of the chef\'s floured hands.',
+      'The camera holds still.',
+      'A match cut to the customer in a yellow raincoat sits at the counter.',
+      'She lifts the first bite and closes her eyes.',
+      'A slow push-in.',
+      'The customer: "So good."',
+      'Rain drums on the canvas awning and a pot bubbles.',
+    ].map((text) => prompt.indexOf(text));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(prompt.split('So good').length - 1).toBe(1);
+    expect(prompt).not.toMatch(/Audio:|Shot \d/);
+  });
+
+  it('LTX 2.5 keeps an opening that names its own cut, and names a missing one a hard cut', () => {
+    const shots = (second: Record<string, string>) => ({
+      ...SEEDANCE_PLAN,
+      dialogue: '',
+      shots: [
+        { ...SEEDANCE_PLAN.shots[0], startState: 'A wide shot of the counter.', actionBeat: 'The barista sets a cup down.', camera: 'Static frame.' },
+        { index: 2, title: '', startState: '', actionBeat: 'Steam curls up from the cup.', endState: '', camera: 'Macro, still.', transition: '', dialogue: '', ...second },
+      ],
+    });
+    expect(compile('ltx-2.5-fast', shots({ startState: 'Cut to a macro of the cup.' }), { duration: 8 })).toContain('Cut to a macro of the cup. Steam curls up');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'A macro of the cup.' }), { duration: 8 })).toContain('A hard cut to a macro of the cup.');
+    expect(compile('ltx-2.5-fast', shots({ startState: 'Macro detail, cup rim.', transition: 'A slow dissolve' }), { duration: 8 })).toContain('A slow dissolve. Macro detail, cup rim.');
   });
 
   it('LTX 2.5 gives a clip with no sound written a quiet bed, never silence', () => {

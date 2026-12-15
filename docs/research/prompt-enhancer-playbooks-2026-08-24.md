@@ -428,18 +428,19 @@ Images:
   no longer closes every brief with "Use case: polished creative image."; a run with a stated
   purpose says it in the Scene line ("Intended for a creator-style social ad."). The rules add
   OpenAI's photography wording, numbered pictures with one role each, and that masks,
-  transparency, resolution, quality and image counts are settings, never words. Cap 20,000
-  characters, Kie's.
+  transparency, resolution, quality and image counts are settings, never words. Cap 19,000
+  characters, under Kie's 20,000 (a safeguard's restored text may follow the trim).
 - Seedream 5 Pro (and Flash and 5.5, which read its rules): flaws named in positive words; an
   exclusion is a plain fact of the picture, never "unless specified" or a note to the app.
 - Seedream 5 Lite: "Generate four images: Scene 1…" returned one picture split into a 2×2 grid
-  with "SCENE 1" to "SCENE 4" drawn on it (paid test T7). The rule now says each run makes one
-  picture and scene labels are drawn as text.
+  with "SCENE 1" to "SCENE 4" drawn on it (paid test T7). Asked for a set, the planner now
+  describes one picture of unlabelled panels.
 - FLUX.3 Klein: 80 to 200 words (BFL's guide reads whole captions). A 170-word caption was
   followed nearly item by item with Kie's rewrite on and off (paid test T4).
 - MiniMax H3 Image: 120 to 350 words, as MiniMax's examples run.
 - Qwen 3: edit references are "image 1", "image 2" (Alibaba's wording; "Picture N" had no
-  source); a layout may run to about 800 words.
+  source); a layout may run to about 600 words, under the 4,800-character cap, with real words
+  for a menu or sign the creator left unwritten.
 - Wan 2.7 Image: "text renders in 12 languages" was a press release's figure; the rule now keeps
   the creator's language and script.
 - Ideogram Character: no source says hair is inside the identity mask; the rule now says to
@@ -451,21 +452,31 @@ Video:
 
 - PixVerse V6: its own guide's three sentences in 50 to 80 words (subject and action; one camera
   move with a light or lens cue; what stays steady), dialogue as language, speaker, tone and
-  quoted line, styles as visible traits, praise words replaced by what is seen. Cap 5,000.
-- Vidu Q4: 60 to 200 words, beats placed "at N seconds" past six seconds, one continuous camera
-  path or named cuts (never both), a Sound sentence tying each sound to its source and "no
-  music" unless music is wanted. Cap 20,000.
+  quoted line, styles as visible traits, praise words replaced by what is seen. Cap 4,800.
+- Vidu Q4: 60 to 200 words, beats in order with "then" (its guide's "at N seconds" beats wait
+  for a shot-script compiler, since the planner is told the app writes no time stamps), one
+  continuous camera path unless the creator asks for a cut, an Audio line tying each sound to
+  its source and "no music" unless music is wanted. Cap 19,000.
+- LTX 2.5: the `prose-cuts` profile, one paragraph in Lightricks' order — the scene and its light,
+  then each planned shot in turn (from the second on its cut named in prose, "A hard cut to a
+  close-up of…", then its action, its camera and the line said in it), then the sound as a
+  sentence with no "Audio:" label. The planner is asked for one shot, or two to four when the
+  creator asks for cuts. On Kie the "Shot 1/2/3" form invented a spoken line and moved one
+  character's raincoat onto another (paid test T6). Word target 100 to 220.
+- A run whose sound is off no longer gets its spoken line written as a sentence (a line no one
+  hears is drawn as mouthing or a caption).
 - Veo 3.1: "one primary subject" had no source and is gone; "one scene per clip" is Google's.
 - Hailuo 2.3: "at most two camera phases" had no source; moves run in the order written.
-- HappyHorse 1.1: cap 4,800 (Alibaba and Kie take 5,000; Chinese 2,500, which no limit in the
-  app models yet).
+- HappyHorse 1.1: cap 4,800 with a Chinese character counted as two (Alibaba and Kie take
+  5,000 characters, or 2,500 of Chinese).
 - Kling 3.0 Motion Control: the "official stabilizer sentence" is Kie's default prompt text,
   not Kling's guidance, and may close a short prompt but never replace the scene.
 - Wan 2.7, Grok Imagine Video, Kling 4.0 and Kling O3: the beat rates and O3's four-shot cap are
   labelled house pacing rules.
 
-Audio: Text-to-Dialogue V3 aims at 40 to 350 words (ElevenLabs calls about 2,000 characters a
-request reliable); the 4,900 cap stays.
+Audio: Text-to-Dialogue V3 keeps its 40 to 700-word target and 4,900 cap: the creator's script
+is tagged, never shortened, even where ElevenLabs calls about 2,000 characters a request
+reliable.
 
 What the paid tests settled besides (archive `paid-tests-2026-12-15`): Kie's rewrite switches
 did no harm to a full prompt (FLUX.3 Klein's `enhance_prompt` and Qwen 3's `prompt_extend`,

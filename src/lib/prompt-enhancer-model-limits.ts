@@ -77,7 +77,7 @@ export interface EnhancerPromptLimit {
 export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'imagen-4': { label: 'Imagen 4', maxChars: 1800 },
   'seedream-5-pro': { label: 'Seedream 5 Pro', maxChars: 4800 },
-  'gpt-image-2': { label: 'GPT Image 2', maxChars: 20000 },
+  'gpt-image-2': { label: 'GPT Image 2', maxChars: 19000 },
   'seedream-5-lite': { label: 'Seedream 5 Lite', maxChars: 2900 },
   // Not aliases of Lite: ByteDance writes both as Seedream 5.0 Pro, and Kie takes 5,000
   // characters from each (seedream5ProGrammarTier in prompt-enhancer-playbooks.ts).
@@ -98,8 +98,8 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'happywan': { label: 'HappyWan', maxChars: 19000 },
   'wan-3.0': { label: 'Wan 3.0', maxChars: 19000 },
   'minimax-h3': { label: 'MiniMax H3', maxChars: 6500 },
-  'pixverse-v6': { label: 'PixVerse V6', maxChars: 5000 },
-  'vidu-q4': { label: 'Vidu Q4', maxChars: 20000 },
+  'pixverse-v6': { label: 'PixVerse V6', maxChars: 4800 },
+  'vidu-q4': { label: 'Vidu Q4', maxChars: 19000 },
   'ltx-2.5-fast': { label: 'LTX 2.5', maxChars: 4800 },
   'kling-2.6': { label: 'Kling 2.6 Motion Control', maxChars: 2400 },
   'kling-3.0': { label: 'Kling 3.0 Motion Control', maxChars: 2400 },
