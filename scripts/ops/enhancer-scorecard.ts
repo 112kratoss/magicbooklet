@@ -22,14 +22,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import {
-  applyPromptEnhancementSafeguardsWithMetadata,
-  buildEnhancerSystemPrompt,
-  buildPromptEnhancementArtifacts,
-  getPlannerResponseSchema,
-} from '../../src/lib/prompt-enhancer';
+import { buildEnhancerSystemPrompt, getPlannerResponseSchema } from '../../src/lib/prompt-enhancer';
 import { getEnhancerPlaybookById } from '../../src/lib/prompt-enhancer-playbooks';
 import { ENHANCER_PLAYBOOKS } from '../../src/lib/prompt-enhancer-playbooks';
+import { promptsFromPlan, readSecondWriterAnswer } from './enhancer-scorecard-answer';
 import { SCORECARD_CASES } from './enhancer-scorecard-cases';
 import { casesForEveryPlaybook, scoreAnswer, summarize, type ScorecardCase, type ScorecardRow } from './enhancer-scorecard-checks';
 
@@ -112,21 +108,8 @@ const WRITERS: Record<string, Writer> = {
         reasoning: { effort: 'none' },
         ...(schema ? { text: { format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema } } } : {}),
       });
-      // Read as the app reads this writer (readFallbackAnswer, on the branch that adds it): a
-      // message's parts are one text, two messages are two lines, and an error object beside a
-      // text is a failure. Once that reader is on main, this should call it.
-      const output = (data as { output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } | null)?.output ?? [];
-      const text = output
-        .filter((item) => item.type === 'message')
-        .map((item) => (item.content ?? []).map((part) => (part.type === 'output_text' ? part.text ?? '' : '')).join(''))
-        .filter((message) => message.trim().length > 0)
-        .join('\n')
-        .trim();
-      const answerStatus = (data as { status?: unknown } | null)?.status;
-      const cutShort = typeof answerStatus === 'string' && answerStatus !== 'completed';
-      const failed = typeof (data as { error?: unknown } | null)?.error === 'object' && (data as { error?: unknown }).error !== null;
-      if (status === 'ok' && failed) return { status: 'error', text: '', credits: creditsOf(data) };
-      return { status: status === 'ok' && (!text || cutShort) ? (cutShort ? 'incomplete' : 'empty') : status, text, credits: creditsOf(data) };
+      // Read as the app reads this writer, with its own function.
+      return { ...readSecondWriterAnswer(status, data), credits: creditsOf(data) };
     },
   },
 };
@@ -216,12 +199,9 @@ async function main() {
         let prompt = '';
         let results: ScorecardRow['results'] = [];
         if (answer.status === 'ok') {
-          const artifacts = buildPromptEnhancementArtifacts(evalCase.medium, evalCase.model, answer.text, evalCase.context, evalCase.prompt);
-          // As the service does: the safeguards run on the compiled prompt before a creator sees
-          // it. What the writer kept is read before them (`compiledPrompt`), since they put back
-          // what it lost.
-          prompt = applyPromptEnhancementSafeguardsWithMetadata(evalCase.prompt, artifacts.compiledPrompt, evalCase.context).enhancedPrompt;
-          results = scoreAnswer(evalCase, playbook, { rawPlan: answer.text, prompt, compiledPrompt: artifacts.compiledPrompt }, requiredPlanFields);
+          const prompts = promptsFromPlan(evalCase, answer.text);
+          prompt = prompts.prompt;
+          results = scoreAnswer(evalCase, playbook, { rawPlan: answer.text, prompt, compiledPrompt: prompts.compiledPrompt }, requiredPlanFields);
         }
         const row: ScorecardRow = { caseId: evalCase.id, profile: profileOf(evalCase), writer, repeat: run, status: answer.status, latencyMs, results };
         rows.push(row);

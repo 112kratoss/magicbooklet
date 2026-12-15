@@ -4323,6 +4323,25 @@ function readFallbackAnswer(data: unknown): string {
     .trim();
 }
 
+/** Why a second-writer answer is not one the app takes. */
+export type FallbackAnswerFailure = 'error' | 'incomplete' | 'empty';
+
+/**
+ * A Responses answer of the second writer as the app reads it: its text (`readFallbackAnswer`),
+ * and why it is not an answer, if it is not. Kie answers a failure of this endpoint as
+ * {"code", "msg"} or {"error": {…}}, either of them possibly in an HTTP 200, and an answer cut
+ * short as a status other than "completed". Exported so the enhancer's scorecard reads this
+ * writer as the app does (`scripts/ops/enhancer-scorecard-answer.ts`).
+ */
+export function judgeFallbackAnswer(data: unknown): { text: string; failure: FallbackAnswerFailure | null } {
+  const text = readFallbackAnswer(data);
+  const status = (data as { status?: unknown } | null)?.status;
+  if (isRecord((data as { error?: unknown } | null)?.error)) return { text, failure: 'error' };
+  if (typeof status === 'string' && status !== 'completed') return { text, failure: 'incomplete' };
+  if (!text) return { text, failure: 'empty' };
+  return { text, failure: null };
+}
+
 async function askPromptEnhancer(
   apiKey: string,
   systemPrompt: string,
@@ -4378,18 +4397,15 @@ async function askPromptEnhancer(
   const data = await response.json();
 
   if (writer === 'fallback') {
-    // Kie answers a failure of this endpoint as {"code", "msg"} or {"error": {…}}, either of
-    // them possibly in an HTTP 200, and an answer cut short as a status other than "completed".
-    const content = readFallbackAnswer(data);
-    const status = (data as { status?: unknown } | null)?.status;
-    if (!content || isRecord((data as { error?: unknown } | null)?.error) || (typeof status === 'string' && status !== 'completed')) {
+    const answer = judgeFallbackAnswer(data);
+    if (answer.failure) {
       logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });
       throw new PromptEnhancerProviderError(
         'Invalid response from Kie API: no completed answer from the second writer',
         readEnvelopeStatus(data),
       );
     }
-    return { enhancedPrompt: content };
+    return { enhancedPrompt: answer.text };
   }
 
   const content = data?.choices?.[0]?.message?.content;
