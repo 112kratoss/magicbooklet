@@ -294,7 +294,10 @@ describe('a not-smaller skip still reports the size the encoder wrote', () => {
           throw new Error(`Could not build the rendition fixture: ${encoded.stderr}`);
         }
       }
-    });
+      // About 2 s on the dev Mac, the five-minute clip most of it, but past
+      // vitest's 10 s hook limit on a CI runner under the whole suite (run
+      // 49561756498); media-edit.test.ts gives its fixtures 60 s as well.
+    }, 60_000);
 
     // The encode's scratch workspace lands under this test's own directory.
     beforeEach(() => {
