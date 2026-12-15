@@ -13,7 +13,8 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * it once the shelf has scrolled away. One that has left the view meanwhile is
  * dropped (returning never resumes), and so is one its owner no longer
  * autoplays, or one the viewer started by hand. One the browser refuses to
- * start passes the turn to the next. A hidden page keeps the queue as it is.
+ * start passes the turn to the next. A hidden page keeps the queue as it is,
+ * for the hand-back that runs as the viewer comes back (`handBackOnReturn`).
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -23,11 +24,23 @@ const waiting: HTMLMediaElement[] = [];
  */
 export const INLINE_MEDIA_HAND_BACK_DELAY_MS = 300;
 let handBackTimer: ReturnType<typeof setTimeout> | null = null;
-let watchingFullscreen = false;
+let watchingDocument = false;
 
 /** Once full screen ends, a clip that waited behind it may play again. */
 function handBackAfterFullscreen() {
   if (!document.fullscreenElement && waiting.length) handBackSoon();
+}
+
+/**
+ * Once the viewer is back on the tab, a hand-back that came due while it was
+ * hidden runs after all: with nothing playing (the viewer paused their clip
+ * just before leaving, or in picture-in-picture), the clip waiting plays. Its
+ * delay lets an owner play its own clip again first, as Home's feed player
+ * does with the one that played as the page went, and the clip waiting then
+ * keeps waiting behind that one (review of #1094, 2026-12-15).
+ */
+function handBackOnReturn() {
+  if (!document.hidden && waiting.length) handBackSoon();
 }
 
 /**
@@ -69,7 +82,8 @@ function handBackSoon() {
     if ([...mountedPreviews.keys()].some((media) => !media.paused)) return;
     // A hidden page plays nothing, and the queue keeps its order: a clip waiting
     // behind the viewer's own still gets the page once the viewer, back on the
-    // tab, pauses theirs. Emptying the queue here left it paused for good
+    // tab, pauses theirs, or as they come back if nothing plays then
+    // (`handBackOnReturn`). Emptying the queue here left it paused for good
     // (re-check of #1088, 2026-12-15).
     if (document.hidden) return;
     // Full screen hides the page: the clip waiting there keeps its place until
@@ -102,9 +116,10 @@ function handBackSoon() {
 
 /**
  * User-controlled inline playback: leaving the view pauses, returning never
- * resumes. Leaving the tab pauses too, and the hook gives nothing back as the
- * viewer returns: an owner that wants its clip playing again then plays it
- * itself, as Home's shelf (`HoverVideo`) and feed player
+ * resumes. Leaving the tab pauses too, and as the viewer returns the hook
+ * plays only a clip waiting its turn, once the hand-back's delay has passed
+ * with nothing playing: an owner that wants its own clip playing again plays
+ * it itself, as Home's shelf (`HoverVideo`) and feed player
  * (`ShowcaseMediaCarousel`) do. One preview plays at a time: the one that
  * starts pauses the others, and once it stops the last autoplaying one it
  * paused in view plays again (`waiting`).
@@ -123,9 +138,10 @@ export function useInlineMediaPlayback<T extends HTMLMediaElement>(
   const attach = useCallback((media: T | null) => {
     if (elementRef) elementRef.current = media;
     if (!media) return;
-    if (!watchingFullscreen) {
-      watchingFullscreen = true;
+    if (!watchingDocument) {
+      watchingDocument = true;
       document.addEventListener('fullscreenchange', handBackAfterFullscreen);
+      document.addEventListener('visibilitychange', handBackOnReturn);
     }
     let isIntersecting: boolean | null = null;
     const pause = () => { if (!media.paused) media.pause(); };

@@ -277,12 +277,44 @@ it('keeps a waiting clip’s place over a tab switch: it plays once the viewer p
   fireEvent.pause(viewer);
   waitOutHandBack();
   expect(play).not.toHaveBeenCalled();
-  // Back: the viewer's clip plays again (its owner plays it, as Home's feed player does), and then
-  // the viewer pauses it.
+  // Back: the viewer's clip plays again (its owner plays it, as Home's feed player does), and the
+  // clip that waits keeps waiting behind it for longer than the hand-back's delay.
   hidden.mockReturnValue(false);
   fireEvent(document, new Event('visibilitychange'));
   start(viewer);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(feed.paused).toBe(true);
+  // The viewer pauses theirs: the clip that waited plays.
   stop(viewer);
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(feed.paused).toBe(false);
+});
+// Review of #1094 (2026-12-15): the hand-back that came due while the tab was hidden kept its queue
+// but never ran again, so with nothing playing as the viewer came back (they had paused their clip
+// just before leaving, or in picture-in-picture) the clip that waited stayed paused.
+it('runs a hand-back that came due while the tab was hidden once the viewer is back with nothing playing', () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const { container } = render(<><InlineMediaVideo src="/feed.mp4" autoPlay /><InlineMediaVideo src="/viewer.mp4" /></>);
+  const [feed, viewer] = [...container.querySelectorAll('video')];
+  start(feed); start(viewer);
+  expect(feed.paused).toBe(true);
+  // The viewer pauses their clip, and inside the hand-back's delay another tab comes in front.
+  stop(viewer);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // Back with nothing playing: once the delay has passed, the clip that waited plays.
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(play).not.toHaveBeenCalled();
   waitOutHandBack();
   expect(play).toHaveBeenCalledOnce();
   expect(feed.paused).toBe(false);
