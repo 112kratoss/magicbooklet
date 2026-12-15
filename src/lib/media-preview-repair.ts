@@ -12,7 +12,7 @@ import { createVideoPosterBuffer } from '@/lib/video-poster';
 import { createPostMediaPreview } from '@/lib/post-media-preview';
 import { createPostMediaRendition, type PostMediaTeaserOutcome } from '@/lib/post-media-rendition';
 import { postMediaRenditionSkipError } from '@/lib/skipped-rendition-requeue';
-import type { VideoProbeResult } from '@/lib/video-rendition';
+import { VideoRenditionOverBudget, type VideoProbeResult } from '@/lib/video-rendition';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { downloadAllowlistedRemoteMedia } from '@/lib/remote-media-security';
 import { invalidateShowcaseFeedAndRefreshEveryPage } from '@/lib/showcase-feed-cache';
@@ -752,7 +752,11 @@ async function repairPostMediaRendition(
   } catch (error) {
     const failure = supabase.from('post_media').update({
       rendition_status: 'failed',
-      rendition_attempt_count: Math.min(MAX_RENDITION_ATTEMPTS, mediaRepairAttemptAfterFailure(error, reservedAttempt)),
+      // The same file gives the same budget and the same copy: a retry would
+      // download and encode it again only to fail the same way.
+      rendition_attempt_count: error instanceof VideoRenditionOverBudget
+        ? MAX_RENDITION_ATTEMPTS
+        : Math.min(MAX_RENDITION_ATTEMPTS, mediaRepairAttemptAfterFailure(error, reservedAttempt)),
       rendition_error: summarizeMediaToolError(error, 'Rendition generation failed.'),
       // The whole point of teaser-first: a timeout here must not lose the
       // teaser that already uploaded, nor the probed duration.

@@ -116,9 +116,10 @@ export type VideoRenditionSkipReason = 'too-large' | 'not-smaller';
 
 /**
  * A copy kept whatever the source's size (`keepWhenNotSmaller`) outgrew every
- * budget: the header understated a lean source's length. A failure, retried
- * as any: a skip would let a feed stream a source not every player decodes,
- * and read as lean to the requeue backfill (review and re-check of #1095).
+ * budget: the header understated a lean source's length. A failure, never a
+ * skip, which would let a feed stream a source not every player decodes and
+ * read as lean to the requeue backfill; final at once in the repair sweep,
+ * since the same file fails the same way (review and re-checks of #1095).
  */
 export class VideoRenditionOverBudget extends Error {
   constructor(maxOutputBytes: number) {

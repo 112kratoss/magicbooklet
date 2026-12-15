@@ -1176,6 +1176,23 @@ describe('showcase feed rendition repair', () => {
     ]));
   });
 
+  // Re-check of #1095: the same file gives the same budget and the same copy,
+  // so a kept copy over its budget is final at once, not downloaded and
+  // encoded twice more only to fail the same way.
+  it('makes a rendition that outgrew its budget fail for good at once', async () => {
+    const { repairPostMediaRenditions, MAX_RENDITION_ATTEMPTS } = await import('@/lib/media-preview-repair');
+    const { VideoRenditionOverBudget } = await import('@/lib/video-rendition');
+    const { supabase, updates } = createRenditionClient([pendingVideoRow]);
+    renditionMocks.createPostMediaRendition.mockRejectedValueOnce(new VideoRenditionOverBudget(1_073_152));
+
+    await repairPostMediaRenditions(withAdmissionFallback(supabase) as never);
+
+    expect(updates.at(-1)?.payload).toMatchObject({
+      rendition_status: 'failed',
+      rendition_attempt_count: MAX_RENDITION_ATTEMPTS,
+    });
+  });
+
   it('does not consume a rendition attempt when shared disk admission refuses encoding', async () => {
     const { repairPostMediaRenditions } = await import('@/lib/media-preview-repair');
     const { StagingCapacityError } = await import('@/lib/staging-workspace');
