@@ -3,7 +3,7 @@
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { feedChipClassName, HOME_FEED_COLUMN_CLASS, HOME_FEED_DETAIL_CONTEXT } from '@/components/HomeFeedSkeleton';
@@ -228,6 +228,26 @@ interface FeedClientProps {
         mediaId: string;
         dataUrl: string;
     } | null;
+    /**
+     * The moment the server drew `initialFeed`'s ages at (`relativeTimeLabelsInstant`). The cards
+     * are drawn at it while React hydrates the server's HTML, and at the browser's clock from the
+     * render after: the signed-out `/` is cached for up to 15 minutes, and a card whose age had
+     * moved on by the visit ("now" drawn as "15m") failed the hydration (React's #418).
+     */
+    renderedAt?: number | null;
+}
+
+/** Nothing changes this store: it tells the hydration render apart from every render after it. */
+function subscribeToNothing() {
+    return () => undefined;
+}
+
+function isBrowserRender() {
+    return true;
+}
+
+function isServerHtmlRender() {
+    return false;
 }
 
 function toggleInSet(current: Set<string>, id: string) {
@@ -241,6 +261,7 @@ export default function FeedClient({
     initialChipId,
     detailContext = HOME_FEED_DETAIL_CONTEXT,
     initialPriorityPreview = null,
+    renderedAt = null,
 }: FeedClientProps) {
     const router = useRouter();
     const { session, user, isLoading: authLoading } = useAuth();
@@ -426,7 +447,13 @@ export default function FeedClient({
     // its render: a save re-renders the saved card alone, and a page only its
     // own cards.
     const [buildCards] = useState(() => createPostFeedCardBuilder());
-    const cards = useMemo(() => buildCards(items), [buildCards, items]);
+    // False on the server and while React hydrates its HTML, true from the render after (React
+    // renders once more when the browser's answer differs) and on a lane first drawn in the browser.
+    const drawnInBrowser = useSyncExternalStore(subscribeToNothing, isBrowserRender, isServerHtmlRender);
+    const cards = useMemo(
+        () => buildCards(items, drawnInBrowser || renderedAt === null ? new Date() : new Date(renderedAt)),
+        [buildCards, drawnInBrowser, items, renderedAt],
+    );
 
     const fetchPage = useCallback(async (
         targetChipId: FeedChipId,

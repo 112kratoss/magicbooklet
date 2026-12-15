@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatRelativeTime, relativeTimeLabelInstant } from '@/lib/post-feed-presentation';
+import { formatRelativeTime, relativeTimeLabelInstant, relativeTimeLabelsInstant } from '@/lib/post-feed-presentation';
 
 // A post page drew its age at the moment it was rendered, so every refresh of an
 // unchanged post wrote different HTML, and Vercel writes the cache again for any
@@ -60,5 +60,37 @@ describe('the moment a post page draws its age at', () => {
   it('falls back to now for a date it cannot read or one in the future', () => {
     expect(relativeTimeLabelInstant('not a date', 1_000)).toBe(1_000);
     expect(relativeTimeLabelInstant(CREATED, created - 5 * SECOND)).toBe(created - 5 * SECOND);
+  });
+});
+
+// Home's feed draws a page of ages, which the browser must draw the same while it hydrates the
+// server's HTML, however long after the render it comes (the signed-out `/` is cached for 15 minutes).
+describe('the moment a page of ages is drawn at', () => {
+  const NOW = created + 3 * DAY + 5 * HOUR;
+  // Seconds, minutes, hours and days old at NOW.
+  const PAGE = [NOW - 20 * SECOND, NOW - 3 * MINUTE - 10 * SECOND, NOW - 40 * MINUTE, NOW - 5 * HOUR - MINUTE, NOW - 2 * DAY]
+    .map((at) => new Date(at).toISOString());
+
+  it('draws every label of the page as now does', () => {
+    for (const later of [0, 59 * SECOND, 14 * MINUTE, 3 * HOUR]) {
+      const now = NOW + later;
+      const instant = relativeTimeLabelsInstant(PAGE, now);
+      expect(instant, `${later} ms on`).toBeLessThanOrEqual(now + 500);
+      for (const value of PAGE) {
+        expect(formatRelativeTime(value, new Date(instant)), `${value}, ${later} ms on`).toBe(formatRelativeTime(value, new Date(now)));
+      }
+    }
+  });
+
+  it('is the latest of its posts\' own moments, the same until one of their labels moves', () => {
+    expect(relativeTimeLabelsInstant(PAGE, NOW)).toBe(Math.max(...PAGE.map((value) => relativeTimeLabelInstant(value, NOW))));
+    // Twenty seconds on, every label reads as it did: the same moment, and the same page.
+    expect(relativeTimeLabelsInstant(PAGE, NOW + 20 * SECOND)).toBe(relativeTimeLabelsInstant(PAGE, NOW));
+    // A minute on, "3m" reads "4m".
+    expect(relativeTimeLabelsInstant(PAGE, NOW + MINUTE)).not.toBe(relativeTimeLabelsInstant(PAGE, NOW));
+  });
+
+  it('is now for a page with no posts', () => {
+    expect(relativeTimeLabelsInstant([], 1_000)).toBe(1_000);
   });
 });
