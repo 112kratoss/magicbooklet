@@ -36,6 +36,7 @@ import {
 import type { OwnerPostsResponse } from '@/lib/types';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { adjustProfileStats, creationStatsDelta, invalidateProfileStats } from '@/lib/profile-stats';
+import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { creatorFollowStateQueryKey } from '@/lib/use-creator-follow';
 import {
   buildShareUrl,
@@ -218,7 +219,7 @@ export function useViewerActionHandlers({
   onPending,
   authReturnTo,
 }: ViewerActionCallbacks & { item: ImmersivePreviewItem; onClose?: () => void }) {
-  const { api, user, isGuest, identityUserId } = useAuth();
+  const { api, user, isGuest, identityUserId, updateCredits } = useAuth();
   // Whose library and caches these are: a guest's own creations are its
   // library too (02-1), keyed by its identity, as an account's are by its id.
   const viewerId = user?.id ?? (isGuest ? identityUserId ?? undefined : undefined);
@@ -365,7 +366,12 @@ export function useViewerActionHandlers({
       item.id,
       { resolution: option.resolution, expectedCostCredits: option.costCredits },
       key,
-    ).then(() => null, (error: unknown) => ({ error }));
+    ).then((started) => {
+      // The hold moved the balance, and the tab bar's ring counts the new run, as after any start.
+      if (typeof started?.remainingCredits === 'number') updateCredits(started.remainingCredits);
+      invalidateActiveGenerations(queryClient, identityUserId);
+      return null;
+    }, (error: unknown) => ({ error }));
     onPending?.(null);
     finishingRef.current = false;
     if (!failure) {
