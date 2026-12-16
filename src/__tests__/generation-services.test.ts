@@ -5742,6 +5742,190 @@ describe('generation services', () => {
     });
   });
 
+  describe('a Seedance 2.5 preview (Kie draft mode, docs/model-api-references/seedance-2-5-draft-2026-12-16.md)', () => {
+    async function startSeedance25(resolution: string) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      let providerBody: { model?: string; input: Record<string, unknown> } | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-seedance-25-preview' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A lighthouse in a storm, the camera circling.',
+        model: 'seedance-2-5',
+        duration: 5,
+        aspectRatio: '16:9',
+        resolution: resolution as never,
+        referenceMode: 'elements',
+        referenceVideoUrls: ['https://cdn.example.com/clip-1.mp4', 'https://cdn.example.com/clip-2.mp4'],
+        referenceVideos: [
+          { kind: 'video', label: 'Waves', storagePath: 'uploads/user-1/waves.mp4', sourceGenerationId: null, durationSeconds: 4.2 },
+          { kind: 'video', label: 'Gulls', storagePath: 'uploads/user-1/gulls.mp4', sourceGenerationId: null },
+        ],
+      });
+      const start = rpcCalls.find((call) => call.fn === 'start_generation');
+      return {
+        body: providerBody as unknown as { model?: string; input: Record<string, unknown> },
+        settings: (start?.args.p_workflow_settings ?? {}) as Record<string, unknown>,
+      };
+    }
+
+    it('is sent to Kie as a 480p draft and stored under Preview', async () => {
+      const { body, settings } = await startSeedance25('preview');
+
+      expect(body).toMatchObject({ model: 'bytedance/seedance-2-5', input: { resolution: '480p', draft: true } });
+      expect(settings).toMatchObject({ resolution: 'preview' });
+    });
+
+    it("keeps each clip's measured seconds in order, a clip it could not measure as null", async () => {
+      // A finish is billed on the clips' seconds; one it cannot read is refused, never priced as clipless.
+      const { settings } = await startSeedance25('preview');
+
+      expect(settings.seedancePreviewClipSeconds).toEqual([4.2, null]);
+    });
+
+    it('sends no draft, and keeps no clip seconds, at any other resolution', async () => {
+      const { body, settings } = await startSeedance25('1080p');
+
+      expect(body.input).toMatchObject({ resolution: '1080p' });
+      expect(body.input).not.toHaveProperty('draft');
+      expect(settings).not.toHaveProperty('seedancePreviewClipSeconds');
+    });
+  });
+
+  describe("a Seedance 2.5 preview's finish", () => {
+    const preview = {
+      id: 'preview-1',
+      predictionId: 'kie-draft-task-1',
+      prompt: 'A lighthouse in a storm, the camera circling.',
+      duration: 5,
+      workflowSettings: {
+        model: 'seedance-2-5',
+        catalogRevision: 'catalog-rev-0',
+        resolution: 'preview',
+        aspectRatio: '16:9',
+        sound: true,
+        referenceMode: 'elements',
+        seedancePreviewClipSeconds: [4.2],
+      },
+      inputs: [],
+    };
+
+    async function finish() {
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      const created = createSupabaseMock();
+      const result = startSeedancePreviewFinishGeneration({
+        creditSupabase: created.supabase,
+        userId: 'user-1',
+        preview,
+        providerModelId: 'bytedance/seedance-2-5-draft',
+        resolution: '4k',
+        cost: 1426,
+        catalogRevision: 'catalog-rev-1',
+      });
+      return { ...created, result };
+    }
+
+    it("sends Kie the draft's task id and the resolution alone, and keeps the preview's recipe at it", async () => {
+      let providerBody: { model?: string; input?: Record<string, unknown> } | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }) } as Response;
+      });
+
+      const { result, rpcCalls, generations } = await finish();
+
+      await expect(result).resolves.toMatchObject({ predictionId: 'kie-finish-task-1', cost: 1426 });
+      // Kie refuses the preview's prompt, inputs, length, ratio or sound sent again.
+      expect(providerBody).toMatchObject({ model: 'bytedance/seedance-2-5-draft' });
+      expect(providerBody!.input).toEqual({ draft_task_id: 'kie-draft-task-1', resolution: '4k', return_last_frame: false });
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'seedance-2-5', p_cost: 1426, p_prompt: preview.prompt });
+      expect(start.args.p_workflow_settings).toEqual({
+        model: 'seedance-2-5',
+        catalogRevision: 'catalog-rev-1',
+        resolution: '4k',
+        aspectRatio: '16:9',
+        sound: true,
+        referenceMode: 'elements',
+        seedancePreviewGenerationId: 'preview-1',
+      });
+      expect(generations[0]).toMatchObject({ prediction_id: 'kie-finish-task-1' });
+    });
+
+    it('names the preview as its source, so a remix keeps its terms and its credit', async () => {
+      // Review of #1102, finding 2: the remix triggers read terms and credit from the source alone.
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }),
+      } as Response);
+
+      const { result, rpcCalls } = await finish();
+
+      await expect(result).resolves.toMatchObject({ predictionId: 'kie-finish-task-1' });
+      expect(rpcCalls.find((call) => call.fn === 'start_generation')!.args)
+        .toMatchObject({ p_source_generation_id: 'preview-1' });
+    });
+
+    it("holds the preview's prompt to the finishing surface's rules before anything is held", async () => {
+      // Review of #1102, finding 5: Kie is sent only the draft, so no payload gate sees a prompt.
+      const moderate = vi.fn(async (_content: { prompts?: string[]; mode?: string }) => ({ outcome: 'allowed' as const }));
+      contentModeration.answer = moderate as never;
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }),
+      } as Response);
+      const run = (surface: 'app' | 'web') => {
+        const created = createSupabaseMock();
+        const result = withGenerationSafetySurface(surface, () => startSeedancePreviewFinishGeneration({
+          creditSupabase: created.supabase,
+          userId: 'user-1',
+          preview: { ...preview, prompt: 'Make it more seductive' },
+          providerModelId: 'bytedance/seedance-2-5-draft',
+          resolution: '1080p',
+          cost: 790,
+          catalogRevision: 'catalog-rev-1',
+        }));
+        return { ...created, result };
+      };
+
+      // A preview the website made from text alone, finished from the app: the app's rules.
+      const app = run('app');
+      await expect(app.result).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      expect(app.rpcCalls).toEqual([]);
+
+      // Finished on the website, it is asked what the preview was asked: minors only.
+      const web = run('web');
+      await expect(web.result).resolves.toMatchObject({ predictionId: 'kie-finish-task-1' });
+      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({
+        prompts: ['Make it more seductive'],
+        mode: 'minors_only',
+      }));
+    });
+
+    it('refunds the hold when Kie refuses the draft', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        json: async () => ({ code: 422, msg: 'The draft task has expired.' }),
+      } as Response);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const { result, rpcCalls, generations } = await finish();
+
+      await expect(result).rejects.toThrow('The draft task has expired.');
+      expect(rpcCalls.map((call) => call.fn)).toContain('settle_generation_start_failed');
+      expect(generations[0]).toMatchObject({ status: 'failed', refunded: true });
+    });
+  });
+
   it('still holds Seedance 2 to its own three clips, naming the model', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ code: 200, data: { taskId: 'unused' } }) }) as Response);

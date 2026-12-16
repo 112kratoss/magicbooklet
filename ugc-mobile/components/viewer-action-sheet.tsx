@@ -18,6 +18,7 @@ import {
   Pencil,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserRoundX,
   Wand2,
@@ -33,6 +34,7 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
+import { SEEDANCE_PREVIEW_WORDS } from '@/lib/seedance-preview/seedance-preview';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -199,6 +201,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   'report-ai-output': ShieldAlert,
   'delete-creation': Trash2,
   'open-run': Workflow,
+  'make-final': Sparkles,
 };
 
 function getViewerActionIcon(action: string) {
@@ -260,6 +263,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
       return 'Permanently remove this creation and its media.';
     case 'open-run':
       return 'Open the template run that made this.';
+    case 'make-final':
+      return SEEDANCE_PREVIEW_WORDS.actionHint;
     default:
       return 'Choose this action for the current media.';
   }

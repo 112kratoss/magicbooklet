@@ -20,6 +20,7 @@ import {
   type GenerationModelValidationRuleType,
 } from '@/lib/generation-model-runtime';
 import { referenceMediaSlotMinSeconds } from '@/lib/provider-input-limits';
+import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export const GENERATION_MODEL_CATALOG_SCHEMA_VERSION = 3;
 // Stored releases still use schema-v2 descriptors. Schema v3 is a compact
@@ -252,8 +253,14 @@ export class CatalogError extends Error {
   }
 }
 
+// A choice whose value is not its own best name. Seedance 2.5's 'preview' resolution is Kie's
+// 480p draft, which both creators call Preview (ugc-mobile/lib/seedance-preview).
+const CHOICE_OPTION_LABELS: Readonly<Record<string, string>> = {
+  [SEEDANCE_PREVIEW_RESOLUTION]: SEEDANCE_PREVIEW_WORDS.optionLabel,
+};
+
 function labelForValue(value: string | number): string {
-  return String(value);
+  return CHOICE_OPTION_LABELS[String(value)] ?? String(value);
 }
 
 function choiceControl(

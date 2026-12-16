@@ -1117,9 +1117,17 @@ export const VIDEO_MODELS = {
         // 2.5 generates twice as long as Seedance 2. Its 4k tier (H.265 10-bit, as Seedance 2's
         // 4k is H.265) was added on Kie after 2026-10-20: 251 / 155 credits a second without and
         // with a clip (kie.ai/pricing, read 2026-12-16).
-        resolutions: ['480p', '720p', '1080p', '4k'] as const,
+        // 'preview' is Kie's draft mode: a 480p run sent `draft: true`, which a later run on
+        // bytedance/seedance-2-5-draft finishes at 1080p or 4k from its task id. Last, so the
+        // default stays 480p. ByteDance bills a draft as a normal 480p video; Kie publishes no
+        // draft price (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
+        resolutions: ['480p', '720p', '1080p', '4k', 'preview'] as const,
         pricing: {
             '480p': {
+                noVideo: 28,
+                withVideo: 17,
+            },
+            preview: {
                 noVideo: 28,
                 withVideo: 17,
             },

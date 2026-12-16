@@ -195,6 +195,12 @@ import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions'
 import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns';
 import { SOUND_EFFECT_DEFAULT_DURATION_SECONDS, soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
 import { buildVoiceoverProviderInput } from '@/lib/voiceover-provider-input';
+import {
+  SEEDANCE_FINISHED_PREVIEW_KEY,
+  SEEDANCE_PREVIEW_CLIP_SECONDS_KEY,
+  SEEDANCE_PREVIEW_RESOLUTION,
+  type SeedanceFinishResolution,
+} from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -3854,9 +3860,12 @@ export async function startVideoGeneration(params: {
       };
     } else if (selectedModel.provider === 'seedance') {
       if (isSeedance2Family) {
+        // A Seedance 2.5 preview is Kie's draft mode: 480p, which is all `draft` allows. Its
+        // row keeps 'preview', which is how a finish finds it (seedance-preview-finish-service.ts).
+        const isSeedancePreview = model === 'seedance-2-5' && resolution === SEEDANCE_PREVIEW_RESOLUTION;
         const input: Record<string, unknown> = {
           prompt: compiledPrompt,
-          resolution,
+          resolution: isSeedancePreview ? '480p' : resolution,
           aspect_ratio: aspectRatio,
           duration,
           generate_audio: soundEnabled,
@@ -3864,6 +3873,7 @@ export async function startVideoGeneration(params: {
           // Still listed for 2.5; `deprecated: true` for Seedance 2 and Fast, and gone
           // from Mini's spec, so only 2.5 is sent it.
           ...(model === 'seedance-2-5' ? { return_last_frame: false } : {}),
+          ...(isSeedancePreview ? { draft: true } : {}),
         };
 
         if (effectiveReferenceMode === 'frames') {
@@ -4307,6 +4317,16 @@ export async function startVideoGeneration(params: {
         resolution,
         fixedLens,
         referenceMode: recipeReferenceMode,
+        // What a finish of this preview is priced on: Kie bills a finish at its resolution's
+        // with-clip rate over these clips' seconds and the output, as a direct run
+        // (seedance-preview-finish-service.ts). Empty for a preview sent no clip.
+        ...(model === 'seedance-2-5' && resolution === SEEDANCE_PREVIEW_RESOLUTION
+          ? {
+              [SEEDANCE_PREVIEW_CLIP_SECONDS_KEY]: resolvedReferenceVideoUrls.map(
+                (_url, index) => referenceVideos?.[index]?.durationSeconds ?? null,
+              ),
+            }
+          : {}),
         ...(providerReferenceImageUrls.length > 0
           ? { referenceImageUrls: providerReferenceImageUrls }
           : {}),
@@ -4550,6 +4570,162 @@ export async function startVideoGeneration(params: {
       }
     }
     throw error;
+  }
+}
+
+/**
+ * Finishes a Seedance 2.5 preview: a creation of its own, rendered by Kie's
+ * `bytedance/seedance-2-5-draft` from the preview's task id at 1080p or 4k. The provider takes
+ * nothing else: it keeps the preview's prompt, inputs, length, ratio and sound, refusing any of
+ * them sent again (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). So this run's
+ * recipe is the preview's at the finish's resolution, and its inputs are copies of the
+ * preview's, which is what a remix and Made with read.
+ *
+ * The caller has checked the preview (the account's own, succeeded, inside Kie's window) and
+ * priced the finish from the published catalog (`seedance-preview-finish-service.ts`). The hold,
+ * the admission queue, the callback and the refund of a start that fails are a video start's.
+ */
+export async function startSeedancePreviewFinishGeneration(params: {
+  creditSupabase: SupabaseClient;
+  userId: string;
+  clientRequestKeyHash?: string | null;
+  preview: {
+    id: string;
+    /** The preview's Kie task id: what `draft_task_id` names. */
+    predictionId: string;
+    prompt: string | null;
+    duration: number;
+    workflowSettings: Record<string, unknown>;
+    /** Copies of the preview's kept inputs, for this run's recipe. */
+    inputs: PersistGenerationInputCandidate[];
+  };
+  /** The published `finish` provider id (`bytedance/seedance-2-5-draft`). */
+  providerModelId: string;
+  resolution: SeedanceFinishResolution;
+  cost: number;
+  catalogRevision: string;
+}): Promise<GenerationStartResult> {
+  requireKieGenerationConfiguration();
+  const {
+    creditSupabase,
+    userId,
+    clientRequestKeyHash = null,
+    preview,
+    providerModelId,
+    resolution,
+    cost,
+    catalogRevision,
+  } = params;
+  if (!Number.isInteger(cost) || cost < 0) {
+    throw new GenerationServiceError('The finish has no valid price.', 500);
+  }
+  const model: VideoModelId = 'seedance-2-5';
+  const body: Record<string, unknown> = {
+    model: providerModelId,
+    input: {
+      draft_task_id: preview.predictionId,
+      resolution,
+      return_last_frame: false,
+    },
+  };
+  // Kie is sent only the draft's task id, so no gate on the payload reads a prompt: the preview's
+  // is held here to this surface's rules, before anything is held. A preview the website made from
+  // text alone was asked about minors only; finished from the app, it is asked what an app's start is.
+  await assertSeedanceFinishPromptAllowed(preview.prompt, { userId, hasMediaInputs: preview.inputs.length > 0 });
+  // The preview's recipe without the clip lengths its finish was priced from, which belong to it alone.
+  const previewRecipe = Object.fromEntries(
+    Object.entries(preview.workflowSettings).filter(([key]) => key !== SEEDANCE_PREVIEW_CLIP_SECONDS_KEY),
+  );
+
+  let generationId: string | null = null;
+  let predictionId: string | null = null;
+  try {
+    const reservation = await startGenerationRecord(creditSupabase, {
+      user_id: userId,
+      model,
+      cost,
+      duration: preview.duration,
+      client_request_key_hash: clientRequestKeyHash,
+      prompt: preview.prompt,
+      category: 'video',
+      // The preview is the source: a remix's terms and credit pass on from it (remix_terms_for's
+      // own-source path), and a preview that remixed nothing passes on none.
+      source_generation_id: preview.id,
+      workflow_settings: {
+        ...previewRecipe,
+        model,
+        catalogRevision,
+        resolution,
+        [SEEDANCE_FINISHED_PREVIEW_KEY]: preview.id,
+      },
+    });
+    generationId = reservation.generationId;
+    if (reservation.predictionId) {
+      return {
+        predictionId: reservation.predictionId,
+        remainingCredits: reservation.remainingCredits,
+        cost: reservation.cost,
+        generationId,
+        idempotentReplay: reservation.idempotentReplay,
+      };
+    }
+
+    const submission = await submitOrQueueKieTask(generationId, body, KIE_CREATE_TASK_ENDPOINT, { modelId: model });
+    predictionId = submission.runId;
+    if (!submission.queued) await markGenerationProviderStarted(creditSupabase, generationId, predictionId);
+
+    await persistGenerationInputMedia({
+      supabase: creditSupabase,
+      generationId,
+      userId,
+      candidates: preview.inputs,
+    });
+
+    return {
+      predictionId,
+      remainingCredits: reservation.remainingCredits,
+      cost: reservation.cost,
+      generationId,
+    };
+  } catch (error) {
+    if (!predictionId && generationId) {
+      await settleGenerationStartFailureQuietly({
+        creditSupabase,
+        error,
+        generationId,
+        userId,
+        cost,
+      });
+    }
+    throw error;
+  }
+}
+
+/**
+ * The word gate and the moderation model on a finish's prompt (the preview's), by this start's
+ * surface, as `assertGenerationPromptsAllowed` and `assertGenerationContentModerated` hold a start
+ * whose payload carries it. Its pictures were checked when the preview ran.
+ */
+async function assertSeedanceFinishPromptAllowed(
+  prompt: string | null,
+  context: { userId: string; hasMediaInputs: boolean },
+): Promise<void> {
+  if (!prompt || !prompt.trim()) return;
+  const model = 'seedance-2-5';
+  assertGenerationPromptsAllowed([prompt], { userId: context.userId, model, hasMediaInputs: context.hasMediaInputs });
+  const textOnlyWebStart = currentGenerationSafetySurface() === 'web' && !context.hasMediaInputs;
+  const verdict = await moderateGenerationContent({
+    prompts: [prompt],
+    imageUrls: [],
+    mode: textOnlyWebStart ? 'minors_only' : 'full',
+  });
+  if (verdict.outcome === 'refused') {
+    logBackendWarning('generation_content_moderation_refused', {
+      category: verdict.category,
+      input: verdict.input,
+      model,
+    });
+    throw new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked');
   }
 }
 
