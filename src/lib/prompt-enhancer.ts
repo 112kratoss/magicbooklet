@@ -3511,10 +3511,12 @@ function compileTimelinePrompt(
     dialogue: '',
   }];
 
+  const writesCuts = playbook?.writesCuts === true;
   const summary = proseFromParts([
     plan.sceneGoal || plan.subjectAction,
     plan.environment,
     plan.ambience,
+    writesCuts ? plan.pacing : '',
   ]);
 
   const beatLength = totalSeconds / shots.length;
@@ -3526,9 +3528,13 @@ function compileTimelinePrompt(
     const end = index === shots.length - 1 ? totalSeconds : Math.round(cursor);
     // The camera is a sentence of its own: beside a short beat it read "A hand lifts the bottle,
     // Slow tilt up.".
+    // A later beat opens on the cut the planner named into it, where the playbook asks for cuts.
+    const cutsIn = writesCuts && index > 0 && normalizeText(shot.transition).length > 0;
+    const opening = withoutOwnTimeStamp(shot.startState);
     const beat = joinPromptSentences([
+      cutsIn ? cutIntoShot(shot.transition, opening) : '',
       proseFromParts([
-        withoutOwnTimeStamp(shot.startState),
+        cutsIn ? '' : opening,
         withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
         withoutOwnTimeStamp(shot.endState),
       ]),

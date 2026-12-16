@@ -108,6 +108,12 @@ export interface EnhancerPlaybook {
    * the text (Kling O3, Seedance 1.5 Pro, LTX 2.5).
    */
   ownsShotLabels?: boolean;
+  /**
+   * The timeline compiler opens each later beat on the cut the planner names for it ("A hard cut to
+   * a medium shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take
+   * note lands: for a playbook whose rules ask the planner for both (Kling 4.5 Preview).
+   */
+  writesCuts?: boolean;
   strategyRules: string[];
   workflowRules: string[];
   plannerNotes: string[];
@@ -1574,6 +1580,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     budget: { targetWords: [60, 450], maxChars: 19000 },
     audioBehavior: 'always',
     inlineExclusions: true,
+    writesCuts: true,
     ownsShotLabels: true,
     strategyRules: [
       'Write Kling 4.5 Preview a timed brief: open on the overall setting (the place, the light and where it comes from, the palette, the look of the film), then the beats in order, then the sound, and close on what to leave out.',

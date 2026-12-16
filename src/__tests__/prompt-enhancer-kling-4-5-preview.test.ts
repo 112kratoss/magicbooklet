@@ -88,6 +88,22 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toMatch(/^Audio: .*"best in the city"/m);
   });
 
+  it('names the cut into each later beat, and the pacing, as the playbook asks the planner for them', () => {
+    // Review of #1104, gap sweep: the timeline wrote neither, so the cuts asked for were lost.
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, string>, index: number) => (
+      index === 1 ? { ...shot, transition: 'hard cut', startState: 'A medium shot of the bowl' } : shot
+    ));
+    const prompt = compiled(plan({ shots, pacing: 'Quick, with a beat of stillness before the line.' }));
+    expect(prompt).toMatch(/^5-10s: A hard cut to a medium shot of the bowl\. /m);
+    expect(prompt.split('\n')[0]).toContain('Quick, with a beat of stillness before the line.');
+  });
+
+  it('writes one continuous take as the pacing says it', () => {
+    const prompt = compiled(plan({ pacing: 'One continuous shot, no cuts.' }));
+    expect(prompt.split('\n')[0]).toContain('One continuous shot, no cuts.');
+    expect(prompt).not.toMatch(/\bhard cut\b/i);
+  });
+
   it('leaves Seedance 2.5\'s timeline without a leave-out line', () => {
     const prompt = compiled(plan(), { duration: 15, sound: true }, 'seedance-2-5');
     expect(prompt).not.toMatch(/no watermark/i);
