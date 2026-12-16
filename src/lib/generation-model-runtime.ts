@@ -1594,6 +1594,9 @@ function pricingExpression(value: unknown): PricingExpression {
 
 function roundCost(value: number, rounding: unknown): number {
   if (rounding === 'none') return value;
+  // Floating point lands some whole products a hair over (25 × 8.8 = 220.00000000000003), which
+  // rounding up would bill a credit more: snap to a millionth first. models.ts's creditsUp agrees.
+  value = Math.round(value * 1e6) / 1e6;
   if (rounding === 'round') return Math.round(value);
   if (rounding === 'floor') return Math.floor(value);
   return Math.ceil(value);

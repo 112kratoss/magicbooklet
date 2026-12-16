@@ -1570,7 +1570,7 @@ describe('generation services', () => {
         resolution: '480p',
         aspectRatio: '16:9',
         endImageUrl: 'https://cdn.example.com/end.jpg',
-      })).rejects.toThrow();
+      })).rejects.toThrow('Add a start frame to use an end frame with this model.');
       expect(fetch).not.toHaveBeenCalledWith('https://api.kie.ai/api/v1/jobs/createTask', expect.anything());
     });
   });

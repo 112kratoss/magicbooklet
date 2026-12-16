@@ -1541,13 +1541,25 @@ function readDialogue(dialogue: string): SpokenLine {
   const named = lead.replace(/\([^)]*\)/g, ' ').replace(/['’]s\b/g, '').replace(/[\s:,]+$/, '');
   // Whom the line is said to follows the verb ("The chef tells the camera"): the speaker is what
   // comes before it, or a later "The chef says" reads as someone else's line and it is written twice.
-  const verbAt = named.search(SPEECH_VERB);
-  const speaking = verbAt > 0 && named.slice(0, verbAt).trim().length > 0 ? named.slice(0, verbAt) : named;
-  const description = SPEAKER_DESCRIPTION.exec(speaking);
-  const words = comparableWords((description ? speaking.slice(0, description.index) : speaking).replace(SPEECH_VERB, ' '))
+  // The verb is the first one with a speaker before it: in "The singing teacher says", "singing"
+  // only describes the teacher.
+  let words = speakerWords(named);
+  for (const verb of named.matchAll(SPEECH_VERB)) {
+    const before = speakerWords(named.slice(0, verb.index));
+    if (before.length > 0) {
+      words = before;
+      break;
+    }
+  }
+  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
+}
+
+/** The speaker's words of a lead: up to where a description begins, without articles or speech verbs. */
+function speakerWords(lead: string): string[] {
+  const description = SPEAKER_DESCRIPTION.exec(lead);
+  return comparableWords((description ? lead.slice(0, description.index) : lead).replace(SPEECH_VERB, ' '))
     .split(' ')
     .filter((word) => word.length > 0 && !/^(?:the|a|an)$/.test(word) && !SPEAKER_STOP_WORDS.has(word));
-  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
 }
 
 function lastMatch(pattern: RegExp, text: string): RegExpMatchArray | null {
@@ -3091,10 +3103,14 @@ function closingExclusionSentence(
   plan: VideoScenePlan,
   written: string,
   userPrompt: string,
-  { someoneSpeaks, alsoExcluded = [] }: { someoneSpeaks: boolean; alsoExcluded?: string[] },
+  { someoneSpeaks, alsoExcluded = [], dropStated = false }: { someoneSpeaks: boolean; alsoExcluded?: string[]; dropStated?: boolean },
 ): string {
   const creatorsBans = creatorsBurnInBans(userPrompt);
-  const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded];
+  // With `dropStated`, a ban the prompt already says in so many words is not said again: Kling 4.5
+  // Preview's Audio line's "with no background music" and a closing "No background music".
+  const stated = ` ${comparableWords(written)} `;
+  const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded]
+    .filter((exclusion) => !dropStated || !stated.includes(` ${comparableWords(exclusion)} `));
   const banned = `${written} ${exclusions.join(' ')}`;
   const subtitlesBanned = /\b(?:no|without)\s+(?:any\s+)?(?:subtitles?|captions?|on[-\s]screen\s+text)\b|subtitle-free/i.test(banned);
 
@@ -3542,7 +3558,7 @@ function compileTimelinePrompt(
   // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; Seedance
   // 2.5's timeline has no such line, so only a playbook with `inlineExclusions` gets one.
   const leaveOut = playbook?.inlineExclusions
-    ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0 })
+    ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0, dropStated: true })
     : '';
   return [written, leaveOut].filter((line) => line.length > 0).join('\n');
 }

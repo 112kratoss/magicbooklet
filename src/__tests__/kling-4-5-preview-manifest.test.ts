@@ -174,10 +174,16 @@ describe('kling-4-5-preview-20261216 release', () => {
     expect(credits(quote({ aspectRatio: '9:16', resolution: '480p', duration: 3 }))).toBe(27);
     expect(credits(quote({ aspectRatio: '21:9', resolution: '1080p', duration: 5 }))).toBe(177);
     expect(credits(quote({ aspectRatio: '1:1', resolution: '1080p', duration: 45 }))).toBe(1593);
+    // The release's per-second rule charges the exact product rounded up at every length, not
+    // one credit more where floating point lands a hair over a whole number (25 × 8.8).
+    for (let duration = 3; duration <= 45; duration += 1) {
+      expect(credits(quote({ aspectRatio: '16:9', resolution: '480p', duration }))).toBe(Math.ceil((88 * duration) / 10));
+      expect(credits(quote({ aspectRatio: '16:9', resolution: '1080p', duration }))).toBe(Math.ceil((354 * duration) / 10));
+    }
     const frames = { aspectRatio: '16:9', resolution: '480p', duration: 3, referenceMode: 'frames' };
     expect(credits(quote(frames, { startFrame: 1 }))).toBe(27);
     expect(credits(quote(frames, { startFrame: 1, endFrame: 1 }))).toBe(27);
-    // No reference pictures, no 4K, nothing outside 3–45 s.
+    // No reference pictures, no resolution but 480p and 1080p, nothing outside 3–45 s.
     expect(() => credits(quote(frames, { imageReferences: 1 }))).toThrow();
     expect(() => credits(quote({ ...frames, resolution: '720p' }))).toThrow();
     expect(() => credits(quote({ ...frames, duration: 2 }))).toThrow();

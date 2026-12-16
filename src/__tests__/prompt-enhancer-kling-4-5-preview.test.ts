@@ -52,11 +52,30 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toMatch(/^0-5s: /m);
     expect(prompt).toMatch(/^10-15s: /m);
     expect(prompt).toMatch(/^Audio: /m);
-    expect(prompt.split('\n').at(-1)).toMatch(/^No background music\b/);
+    expect(prompt.split('\n').at(-1)).toMatch(/^No subtitles, no watermark\.$/);
+  });
+
+  it('leaves out of the closing line a ban the prompt already states', () => {
+    // The Audio line already says "with no background music" (review of #1104, finding 3).
+    const prompt = compiled(plan());
+    expect(prompt.match(/no background music/gi)).toHaveLength(1);
+    expect(prompt.split('\n').at(-1)).not.toMatch(/background music/i);
+  });
+
+  it('closes on the creator\'s ban when nothing else states it', () => {
+    const prompt = compiled(plan({ audioCue: 'Street ambience and cooking sounds tied to the noodle preparation.' }));
+    expect(prompt.match(/no background music/gi)).toHaveLength(1);
+    expect(prompt.split('\n').at(-1)).toBe('No background music, no subtitles, no watermark.');
   });
 
   it('speaks the creator\'s line once when a beat already says it', () => {
     const prompt = compiled(plan());
+    expect(prompt.match(/best in the city/gi)).toHaveLength(1);
+  });
+
+  it('knows the speaker an -ing word describes, so the line is spoken once', () => {
+    // "singing" is a speech verb, and the speaker is not the words before it (review of #1104, finding 2).
+    const prompt = compiled(plan({ dialogue: 'The singing chef says, "best in the city"' }));
     expect(prompt.match(/best in the city/gi)).toHaveLength(1);
   });
 

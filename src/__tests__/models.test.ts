@@ -431,6 +431,12 @@ describe('Model Pricing', () => {
             expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 5 })).toBe(177);
             expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 3 })).toBe(27);
             expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 45 })).toBe(1593);
+            // 25 × 8.8 is 220.00000000000003 in floating point: the exact product, rounded up, is
+            // what every length costs (review of #1104, finding 1). Tenths of a credit stay whole.
+            for (let seconds = 3; seconds <= 45; seconds += 1) {
+                expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((88 * seconds) / 10));
+                expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((354 * seconds) / 10));
+            }
             // The lowest resolution and the 5-second default when the run names neither.
             expect(getVideoCost('kling-4.5-preview', {})).toBe(44);
             expect(getVideoDurationRange('kling-4.5-preview')).toEqual({ min: 3, max: 45, default: 5 });

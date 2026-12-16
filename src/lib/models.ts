@@ -1898,7 +1898,7 @@ export function getMotionCost(
 ): number {
     const model = MOTION_MODELS[modelId];
     const perSecond = model.pricing[resolution];
-    return Math.ceil(durationSeconds * perSecond);
+    return creditsUp(durationSeconds * perSecond);
 }
 
 /** Calculate credits for an image generation. */
@@ -1982,7 +1982,7 @@ export function getVideoCost(
         const durationSeconds = options.durationSeconds ?? 0;
         const pricing = VIDEO_MODELS['kling-3.0-video'].pricing[mode];
         const perSecond = options.sound ? pricing.withSound : pricing.noSound;
-        return Math.ceil(durationSeconds * perSecond);
+        return creditsUp(durationSeconds * perSecond);
     }
 
     if (modelId === 'seedance-1.5-pro') {
@@ -2004,7 +2004,7 @@ export function getVideoCost(
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const pricing = pricingTable[resolution];
         const perSecond = options.hasReferenceVideo ? pricing.withVideo : pricing.noVideo;
-        return Math.ceil(durationSeconds * perSecond);
+        return creditsUp(durationSeconds * perSecond);
     }
 
     if (modelId === 'kling-o3') {
@@ -2014,7 +2014,7 @@ export function getVideoCost(
             : '720p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const pricing = pricingTable[resolution];
-        return Math.ceil(durationSeconds * (options.sound ? pricing.withSound : pricing.noSound));
+        return creditsUp(durationSeconds * (options.sound ? pricing.withSound : pricing.noSound));
     }
 
     if (modelId === 'minimax-h3') {
@@ -2023,7 +2023,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '768P';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'kling-3.0-turbo' || modelId === 'wan-2.7') {
@@ -2032,7 +2032,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '720p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'happyhorse-1.1') {
@@ -2067,7 +2067,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'veo-3.1') {
@@ -2106,7 +2106,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480P';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'grok-imagine-video-1.5') {
@@ -2115,7 +2115,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'pixverse-v6' || modelId === 'pixverse-v6-max') {
@@ -2125,7 +2125,7 @@ export function getVideoCost(
             : '360p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const rates = table[resolution];
-        return Math.ceil(durationSeconds * (options.sound ? rates.withSound : rates.noSound));
+        return creditsUp(durationSeconds * (options.sound ? rates.withSound : rates.noSound));
     }
 
     // Kling 4.0 and its Flash tier take no clip here, so every run bills the no-video rate on
@@ -2148,12 +2148,21 @@ export function getVideoCost(
             ? options.resolution
             : VIDEO_MODELS[modelId].resolutions[0];
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     // Every model must be matched explicitly. This used to fall through to Veo
     // pricing, which silently billed unmatched models at 30-250 credits/gen.
     throw new Error(`getVideoCost has no pricing branch for video model: ${modelId satisfies never}`);
+}
+
+/**
+ * Whole credits for a per-second price, rounded up. Floating point lands some whole products a
+ * hair over (25 × 8.8 = 220.00000000000003), which Math.ceil would bill a credit more, so the
+ * product is snapped to a millionth first, as the catalog runtime's roundCost does.
+ */
+function creditsUp(credits: number): number {
+    return Math.ceil(Math.round(credits * 1e6) / 1e6);
 }
 
 /** Calculate credits for a voiceover generation. */
