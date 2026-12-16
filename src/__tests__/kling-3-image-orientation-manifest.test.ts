@@ -15,12 +15,12 @@ import {
   motionImageOrientationRefusal,
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
-import { getMotionCost } from '@/lib/models';
 import { catalogMotionInputSlots, catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
 import productionMotion from '../../contracts/production-motion-descriptors-v1.json';
 import { validateCatalogManifest } from '../../scripts/ops/generation-model-catalog';
 
 import { isImageOrientationCap } from './fixtures/kling-3-image-orientation-2026-11-05';
+import { catalogBeforeKieSync, motionCostBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-11-05-kling-3-image-orientation: Kling 3.0 motion takes a clip of at most 10 seconds
@@ -71,8 +71,8 @@ const base = read('2026-11-01-image-models-reemit.json');
 const kling3Release = read('2026-11-01-kling-3-motion-inputs.json');
 const ID = 'kling-3.0';
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operations = buildCodeGenerationModelOperations();
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const operations = operationsBeforeKieSync(buildCodeGenerationModelOperations());
 const operation = operations.find((candidate) => candidate.modelId === ID)!;
 const released = manifest.entries.find((entry) => entry.modelId === ID)!;
 const previous = kling3Release.entries.find((entry) => entry.modelId === ID)!;
@@ -219,7 +219,7 @@ describe('kling-3-image-orientation release', () => {
       const prices = runs(published.slots, settings).map((run) => published.quote(run));
       const pricesBefore = runs(before.slots, settings).map((run) => before.quote(run));
       // The entry it builds on prices every setting, as production's entry did.
-      expect(pricesBefore, label).toEqual(Array(3).fill(getMotionCost(ID, settings.resolution as '720p' | '1080p', settings.duration)));
+      expect(pricesBefore, label).toEqual(Array(3).fill(motionCostBeforeKieSync(ID, settings.resolution as '720p' | '1080p', settings.duration)));
       if (settings.characterOrientation === 'image' && settings.duration > 10) {
         refused += 1;
         expect(prices, label).toEqual(Array(3).fill({ refused: { duration: REFUSAL } }));

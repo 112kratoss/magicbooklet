@@ -9,6 +9,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-11-14-kie-models: Seedream 5.5, GPT Image 2.6 and MiniMax H3 Image (images),
@@ -57,10 +58,10 @@ const ADDED = ['seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image', 'kling-4.0-f
 const IMAGES = ['seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image'];
 const VIDEOS = ['kling-4.0-flash', 'gemini-omni-1.2-flash'];
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const mobileCatalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
 const operations = new Map(
-  buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieSync(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
 );
 
 function entryFor(modelId: string): ManifestEntry {

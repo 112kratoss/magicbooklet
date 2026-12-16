@@ -145,9 +145,11 @@ export async function startVideoGenerationForRoute({
     && normalizedSettings.resolution.trim()
   )
     ? normalizedSettings.resolution
-    : normalizedSettings.mode === 'pro'
-      ? '1080p'
-      : '720p';
+    : normalizedSettings.mode === '4K'
+      ? '4k'
+      : normalizedSettings.mode === 'pro'
+        ? '1080p'
+        : '720p';
   const result = await withGenerationStartIdempotency({
     client: adminSupabase,
     userId,

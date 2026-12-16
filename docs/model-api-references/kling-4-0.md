@@ -107,3 +107,16 @@ The app's bodies at 720p, 3 s, ran once per id; each charged 85.5 credits (`cred
 
 Both carry an AAC track with no audio field sent (the always-on audio above), from
 `tempfile.aiquickdraw.com` (`archive/kie-models-2026-11-05/probe-results.txt`).
+
+## 4K and two shapes (2026-12-16)
+
+Re-read on 2026-12-16 (`kie-sync-2026-12-16.md`). Both endpoints now take `resolution: 4k`
+("3840×2160 (16:9) … Sizes for other aspect ratios scale accordingly … about 160 seconds for a
+5-second video"; "If a `4k` or `hdr` task cannot get a result at that spec, the task fails"), and
+`aspect_ratio` adds `4:3` and `3:4`. A new `dynamic_range` (`sdr` default, `hdr` at 1080p or 4k
+only) is not sent.
+
+`pricingDesc`, both endpoints: "4K: 99 credits/s ($0.495) — billed on the output duration (3–30
+s)" (keyframe) and "4K: 59 credits/s ($0.295/s, with video) | 99 credits/s ($0.495/s, no video)"
+(reference). HDR adds 8.5 / s at 1080P and 14 / s at 4K. The app offers 4k at 99 a second; a 5 s
+4K run is 495 credits, 30 s is 2,970. HDR is left out. Release `kie-sync-20261216`.

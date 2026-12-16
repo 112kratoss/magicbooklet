@@ -22,6 +22,7 @@ import {
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 import { descriptorBeforeKlingElementMinimum } from './fixtures/kling-element-min-duration-2026-10-30';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-10-30-kling-element-min-duration: Kling 3.0's video elements publish the shortest
@@ -69,8 +70,8 @@ const base = read('2026-10-30-veo-quality-references.json');
 // Production's entry until this release: the last release that carried Kling 3.0.
 const previous = read('2026-10-28-mini-default-video.json').entries.find((entry) => entry.modelId === 'kling-3.0-video')!;
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operations = buildCodeGenerationModelOperations();
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const operations = operationsBeforeKieSync(buildCodeGenerationModelOperations());
 const released = manifest.entries.find((entry) => entry.modelId === 'kling-3.0-video')!;
 
 /** An entry as production's catalog store reads it back, and quotes with it. */

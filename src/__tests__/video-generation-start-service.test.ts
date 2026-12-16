@@ -191,7 +191,7 @@ describe('startVideoGenerationForRoute', () => {
       resolution: '720p',
       fixedLens: false,
       referenceMode: 'frames',
-      quotedCostCredits: 70,
+      quotedCostCredits: 76,
       sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
       // Read once (`readSourcePostId`) and handed on: the key to a creation shared by link.
       sourcePostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',

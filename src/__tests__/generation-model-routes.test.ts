@@ -105,7 +105,7 @@ describe('POST /api/generation-models/quote', () => {
       p_limit: 240,
       p_window_seconds: 600,
     });
-    expect(body.costCredits).toBe(180);
+    expect(body.costCredits).toBe(202);
   });
 
   it('returns structured validation errors', async () => {
@@ -223,7 +223,7 @@ describe('POST /api/generation-models/quotes', () => {
     });
     expect(body.quotes.map((entry: { ok: boolean; quote?: { costCredits: number }; code?: string }) => (
       entry.ok ? entry.quote?.costCredits : entry.code
-    ))).toEqual([180, expect.any(Number), 'INVALID_MODEL_SETTINGS']);
-    expect(body.quotes[1].quote.costCredits).toBeLessThan(180);
+    ))).toEqual([202, expect.any(Number), 'INVALID_MODEL_SETTINGS']);
+    expect(body.quotes[1].quote.costCredits).toBeLessThan(202);
   });
 });

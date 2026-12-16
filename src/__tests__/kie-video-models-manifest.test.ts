@@ -13,6 +13,7 @@ import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runti
 import { descriptorBeforeKieCatalogInputs, operationBeforeKieCatalogInputs } from './fixtures/kie-catalog-inputs-2026-10-29';
 import { descriptorBeforeKieCheckup, operationBeforeKieCheckup } from './fixtures/kie-checkup-2026-10-20';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-10-08-kie-video-models: Gemini Omni 1.1 Flash, Wan 3.0, Wan 3.0 Prime, Grok
@@ -61,10 +62,10 @@ const base = read('2026-10-08-seedream-5-flash-qwen-2-1.json');
 
 const ADDED = ['gemini-omni-1.1-flash', 'grok-imagine-video-1.5', 'pixverse-v6', 'wan-3.0', 'wan-3.0-prime'];
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const mobileCatalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
 const operations = new Map(
-  buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieSync(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
 );
 
 function entryFor(modelId: string): ManifestEntry {
@@ -112,7 +113,7 @@ function videoQuote(
 }
 
 function credits(input: GenerationModelQuoteInput): number {
-  return quoteGenerationModel(input, { catalog }).costCredits;
+  return quoteGenerationModel(input, { catalog, operations }).costCredits;
 }
 
 describe('kie-video-models release', () => {

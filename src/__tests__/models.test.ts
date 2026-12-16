@@ -4,19 +4,19 @@ import { VIDEO_MODELS, getDefaultVideoDuration, getMotionCost, getImageCost, get
 describe('Model Pricing', () => {
     describe('getMotionCost', () => {
         it('calculates Kling 2.6 720p cost', () => {
-            expect(getMotionCost('kling-2.6', '720p', 10)).toBe(110);
+            expect(getMotionCost('kling-2.6', '720p', 10)).toBe(126);
         });
         it('calculates Kling 2.6 1080p cost', () => {
-            expect(getMotionCost('kling-2.6', '1080p', 10)).toBe(180);
+            expect(getMotionCost('kling-2.6', '1080p', 10)).toBe(202);
         });
         it('calculates Kling 3.0 720p cost', () => {
-            expect(getMotionCost('kling-3.0', '720p', 10)).toBe(200);
+            expect(getMotionCost('kling-3.0', '720p', 10)).toBe(227);
         });
         it('calculates Kling 3.0 1080p cost', () => {
-            expect(getMotionCost('kling-3.0', '1080p', 10)).toBe(270);
+            expect(getMotionCost('kling-3.0', '1080p', 10)).toBe(302);
         });
         it('rounds up fractional costs', () => {
-            expect(getMotionCost('kling-2.6', '720p', 3.5)).toBe(39); // 3.5 * 11 = 38.5
+            expect(getMotionCost('kling-2.6', '720p', 3.5)).toBe(45); // 3.5 * 12.6 = 44.1
         });
     });
 
@@ -179,20 +179,25 @@ describe('Model Pricing', () => {
 
     describe('getVideoCost', () => {
         it('std mode without sound', () => {
-            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: false, durationSeconds: 5 })).toBe(70);
+            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: false, durationSeconds: 5 })).toBe(76);
         });
         it('std mode with sound', () => {
-            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: true, durationSeconds: 5 })).toBe(100);
+            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: true, durationSeconds: 5 })).toBe(114);
         });
         it('pro mode without sound', () => {
-            expect(getVideoCost('kling-3.0-video', { mode: 'pro', sound: false, durationSeconds: 10 })).toBe(180);
+            expect(getVideoCost('kling-3.0-video', { mode: 'pro', sound: false, durationSeconds: 10 })).toBe(202);
         });
         it('pro mode with sound', () => {
-            expect(getVideoCost('kling-3.0-video', { mode: 'pro', sound: true, durationSeconds: 10 })).toBe(270);
+            expect(getVideoCost('kling-3.0-video', { mode: 'pro', sound: true, durationSeconds: 10 })).toBe(302);
+        });
+        it('4K mode bills 75.5 a second with or without sound', () => {
+            // Kie's Kling 3.0 page, re-read 2026-12-16 (docs/model-api-references/kie-sync-2026-12-16.md).
+            expect(getVideoCost('kling-3.0-video', { mode: '4K', sound: false, durationSeconds: 5 })).toBe(378);
+            expect(getVideoCost('kling-3.0-video', { mode: '4K', sound: true, durationSeconds: 15 })).toBe(1133);
         });
         it('supports variable Kling durations within the allowed range', () => {
             expect(isValidVideoDuration('kling-3.0-video', 7)).toBe(true);
-            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: false, durationSeconds: 7 })).toBe(98);
+            expect(getVideoCost('kling-3.0-video', { mode: 'std', sound: false, durationSeconds: 7 })).toBe(106);
         });
         it('seedance 720p 8s without sound', () => {
             expect(getVideoCost('seedance-1.5-pro', { resolution: '720p', sound: false, durationSeconds: 8 })).toBe(28);
@@ -230,12 +235,12 @@ describe('Model Pricing', () => {
             expect(getVideoCost('seedance-2-5', { resolution: '480p', durationSeconds: 30 })).toBe(840);
         });
         it('prices kling o3 by resolution and native audio', () => {
-            expect(getVideoCost('kling-o3', { resolution: '720p', durationSeconds: 3 })).toBe(42);
-            expect(getVideoCost('kling-o3', { resolution: '1080p', durationSeconds: 10, sound: true })).toBe(230);
-            expect(getVideoCost('kling-o3', { resolution: '1080p', durationSeconds: 10 })).toBe(180);
+            expect(getVideoCost('kling-o3', { resolution: '720p', durationSeconds: 3 })).toBe(46);
+            expect(getVideoCost('kling-o3', { resolution: '1080p', durationSeconds: 10, sound: true })).toBe(252);
+            expect(getVideoCost('kling-o3', { resolution: '1080p', durationSeconds: 10 })).toBe(202);
             // 4K bills the same with or without audio.
-            expect(getVideoCost('kling-o3', { resolution: '4k', durationSeconds: 5, sound: true })).toBe(335);
-            expect(getVideoCost('kling-o3', { resolution: '4k', durationSeconds: 5 })).toBe(335);
+            expect(getVideoCost('kling-o3', { resolution: '4k', durationSeconds: 5, sound: true })).toBe(378);
+            expect(getVideoCost('kling-o3', { resolution: '4k', durationSeconds: 5 })).toBe(378);
         });
         it('undercuts kling 3.0 at 1080p with sound, which is why o3 exists', () => {
             const o3 = getVideoCost('kling-o3', { resolution: '1080p', durationSeconds: 10, sound: true });
@@ -259,7 +264,7 @@ describe('Model Pricing', () => {
             // re-read 2026-10-20).
             expect(getVideoCost('seedance-2-mini', { resolution: '720p', durationSeconds: 10 })).toBe(82);
             expect(getVideoCost('seedance-2-mini', { resolution: '480p', durationSeconds: 10, hasReferenceVideo: true })).toBe(24);
-            expect(getVideoCost('kling-3.0-turbo', { resolution: '1080p', durationSeconds: 5 })).toBe(113);
+            expect(getVideoCost('kling-3.0-turbo', { resolution: '1080p', durationSeconds: 5 })).toBe(126);
             expect(getVideoCost('wan-2.7', { resolution: '720p', durationSeconds: 5 })).toBe(80);
             expect(getVideoCost('hailuo-2.3', { mode: 'standard', resolution: '768P', durationSeconds: 10 })).toBe(50);
             expect(getVideoCost('hailuo-2.3', { mode: 'pro', resolution: '1080P', durationSeconds: 6 })).toBe(80);
@@ -267,8 +272,8 @@ describe('Model Pricing', () => {
         it('prices HappyHorse per second and Gemini Omni by input mode', () => {
             expect(getVideoCost('happyhorse-1.1', { resolution: '720p', durationSeconds: 5 })).toBe(113);
             expect(getVideoCost('happyhorse-1.1', { resolution: '1080p', durationSeconds: 5 })).toBe(145);
-            expect(getVideoCost('gemini-omni-video', { resolution: '1080p', durationSeconds: 8 })).toBe(105);
-            expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 10 })).toBe(210);
+            expect(getVideoCost('gemini-omni-video', { resolution: '1080p', durationSeconds: 8 })).toBe(80);
+            expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 10 })).toBe(220);
             expect(getVideoCost('gemini-omni-video', { resolution: '720p', durationSeconds: 4, hasReferenceVideo: true })).toBe(168);
             expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 4, hasReferenceVideo: true })).toBe(252);
         });
@@ -286,11 +291,12 @@ describe('Model Pricing', () => {
             expect(getVideoCost('grok-imagine-video', { resolution: '480p', durationSeconds: 6 })).toBe(15);
             expect(getVideoCost('grok-imagine-video', { resolution: '720p', durationSeconds: 10 })).toBe(45);
         });
-        it('prices Gemini Omni 1.1 Flash from its table, 360p like 720p, and flat with a clip', () => {
-            // docs/model-api-references/gemini-omni-1-1-flash.md (2026-10-08).
-            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '360p', durationSeconds: 4 })).toBe(63);
-            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '1080p', durationSeconds: 10 })).toBe(126);
-            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 6 })).toBe(168);
+        it('prices Gemini Omni 1.1 Flash per second without a clip, and flat with one', () => {
+            // Kie's per-second rates, re-read 2026-12-16: 4 / 9 / 10 / 22 a second at 360P / 720P /
+            // 1080P / 4K (docs/model-api-references/kie-sync-2026-12-16.md).
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '360p', durationSeconds: 4 })).toBe(16);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '1080p', durationSeconds: 10 })).toBe(100);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 6 })).toBe(132);
             expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '720p', durationSeconds: 8, hasReferenceVideo: true })).toBe(168);
             expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 8, hasReferenceVideo: true })).toBe(252);
         });

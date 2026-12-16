@@ -7898,9 +7898,9 @@ describe('generation services', () => {
       quotedCostCredits,
     });
 
-    // 70 is Kling 3.0 Standard's price for 5 s; the two shots run 10 s, which is 140.
+    // 76 is Kling 3.0 Standard's price for 5 s (15.1 a second); the two shots run 10 s, which is 151.
     const underQuoted = createSupabaseMock();
-    await expect(run(underQuoted.supabase, 70)).rejects.toMatchObject({
+    await expect(run(underQuoted.supabase, 76)).rejects.toMatchObject({
       status: 409,
       failureCode: 'cost_changed',
       message: 'The price of this run changed. Check the updated cost and generate again.',
@@ -7909,13 +7909,13 @@ describe('generation services', () => {
     expect(fetch).not.toHaveBeenCalled();
 
     const quoted = createSupabaseMock();
-    await run(quoted.supabase, 140);
-    expect(quoted.generations[0].cost).toBe(140);
+    await run(quoted.supabase, 151);
+    expect(quoted.generations[0].cost).toBe(151);
 
     // Otherwise the quote is the price.
     const overQuoted = createSupabaseMock();
-    await run(overQuoted.supabase, 150);
-    expect(overQuoted.generations[0].cost).toBe(150);
+    await run(overQuoted.supabase, 160);
+    expect(overQuoted.generations[0].cost).toBe(160);
   });
 
   // 05-9: the shared limit held image and single-shot video prompts only. Since 2026-12-13 a

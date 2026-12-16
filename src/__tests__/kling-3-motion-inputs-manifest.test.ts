@@ -16,7 +16,6 @@ import {
   buildCodeGenerationModelOperations,
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
-import { getMotionCost } from '@/lib/models';
 import { referenceMediaMinSeconds, referenceMediaSlotNoun } from '@/lib/provider-input-limits';
 import {
   buildUnifiedGenerationQuoteInput,
@@ -36,6 +35,7 @@ import { validateCatalogManifest } from '../../scripts/ops/generation-model-cata
 
 import { operationBeforeKling3ImageOrientation } from './fixtures/kling-3-image-orientation-2026-11-05';
 import productionKling3 from './fixtures/production-kling-3-motion-entry-2026-11-01.json';
+import { catalogBeforeKieSync, motionCostBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-11-01-kling-3-motion-inputs: Kling 3.0 motion, which production served as the
@@ -85,10 +85,10 @@ const manifest = read('2026-11-01-kling-3-motion-inputs.json');
 const base = read('2026-10-31-slot-min-durations.json');
 const ID = 'kling-3.0';
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
 /** The code build as this release shipped it, before kling-3-image-orientation-20261105's cap. */
 const operation = operationBeforeKling3ImageOrientation(
-  buildCodeGenerationModelOperations().find((candidate) => candidate.modelId === ID)!,
+  operationsBeforeKieSync(buildCodeGenerationModelOperations()).find((candidate) => candidate.modelId === ID)!,
 );
 const released = manifest.entries.find((entry) => entry.modelId === ID)!;
 /** Production's row until this release, read from the active release (the fixture says when). */
@@ -273,7 +273,7 @@ describe('kling-3-motion-inputs release', () => {
     };
     expect(settingsGrid).toHaveLength(120);
     for (const settings of settingsGrid) {
-      const cost = getMotionCost(ID, settings.resolution as '720p' | '1080p', settings.duration);
+      const cost = motionCostBeforeKieSync(ID, settings.resolution as '720p' | '1080p', settings.duration);
       for (const [side, entry] of [['production', before], ['release', published]] as const) {
         for (const [shape, run] of Object.entries(runs(entry.slots, settings))) {
           expect(entry.quote(run), `${side} ${shape} ${JSON.stringify(settings)}`).toBe(cost);
