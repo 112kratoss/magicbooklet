@@ -86,7 +86,7 @@ export const IMAGE_MODELS = {
     maxImages: 16,
     supportsGoogleSearch: false,
     supportsOutputFormat: false,
-    aspectRatios: ['auto', '1:1', '5:4', '9:16', '21:9', '16:9', '4:3', '3:2', '4:5', '3:4', '2:3'] as const,
+    aspectRatios: ['auto', '1:1', '5:4', '9:16', '21:9', '16:9', '4:3', '3:2', '4:5', '3:4', '2:3', '2:1', '1:2', '3:1', '1:3', '9:21'] as const,
     resolutions: ['1K', '2K', '4K'] as const,
     outputFormats: ['jpg'] as const,
   },
@@ -401,10 +401,13 @@ export type ImageResolution = '1K' | '2K' | '3K' | '4K';
 export type ImageOutputFormat = 'jpg' | 'png';
 export type ImageQualityMode = 'standard' | 'turbo' | 'balanced' | 'quality';
 
-const GPT_IMAGE_2_AUTO_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
+const GPT_IMAGE_2_ONE_K_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
 const GPT_IMAGE_2_SQUARE_RESOLUTIONS = ['1K', '2K'] as const satisfies readonly ImageResolution[];
-// Mirrors @/lib/models: Kie renders 5:4 and 4:5 at 1K only.
-const GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS: readonly string[] = ['auto', '5:4', '4:5'];
+const GPT_IMAGE_2_NO_2K_RESOLUTIONS = ['1K', '4K'] as const satisfies readonly ImageResolution[];
+// Mirrors @/lib/models (which quotes Kie's rules): 3:1, 1:3, 9:21 and `auto` at 1K only,
+// 5:4 and 4:5 at 1K or 4K, 1:1 at 1K or 2K.
+const GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS: readonly string[] = ['auto', '3:1', '1:3', '9:21'];
+const GPT_IMAGE_2_NO_2K_ASPECT_RATIOS: readonly string[] = ['5:4', '4:5'];
 
 const GPT_IMAGE_2_5_MODEL_IDS: readonly string[] = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'];
 const GPT_IMAGE_2_5_ONE_K_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
@@ -428,7 +431,8 @@ export function getImageResolutionOptions(
   if (modelId === 'grok-imagine-image') return IMAGE_MODELS[modelId].resolutions;
   if (GPT_IMAGE_2_5_MODEL_IDS.includes(modelId)) return getGptImage25ResolutionOptions(selectedAspectRatio);
   if (modelId !== 'gpt-image-2') return IMAGE_MODELS[modelId].resolutions;
-  if (GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_AUTO_RESOLUTIONS;
+  if (GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_ONE_K_RESOLUTIONS;
+  if (GPT_IMAGE_2_NO_2K_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_NO_2K_RESOLUTIONS;
   if (selectedAspectRatio === '1:1') return GPT_IMAGE_2_SQUARE_RESOLUTIONS;
   return IMAGE_MODELS[modelId].resolutions;
 }
@@ -594,7 +598,7 @@ export const VIDEO_MODELS = {
     aspectRatios: ['2:3', '3:2', '1:1', '9:16', '16:9'] as const,
     durations: [6, 10, 15, 30] as const,
     singleShotDurationRange: { min: 6, max: 30, default: 6 } as const,
-    resolutions: ['480p', '720p'] as const,
+    resolutions: ['480p', '720p', '1080p'] as const,
     modeOptions: [
       { value: 'normal', label: 'Normal' },
       { value: 'fun', label: 'Fun' },
@@ -688,7 +692,7 @@ export const VIDEO_MODELS = {
     aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3', '4:3', '3:4'] as const,
     durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
     singleShotDurationRange: { min: 1, max: 15, default: 8 } as const,
-    resolutions: ['480p', '720p'] as const,
+    resolutions: ['480p', '720p', '1080p'] as const,
     modeOptions: [] as const,
   },
   'pixverse-v6': {

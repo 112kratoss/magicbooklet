@@ -1,5 +1,7 @@
 # Gpt Image 2 Text To Image API Documentation
 
+> **Superseded 2026-12-16 for shapes and resolutions:** the page now lists `2:1`, `1:2`, `3:1`, `1:3` and `9:21`; 2K does not take 5:4, 4:5, 3:1, 1:3 or 9:21, and 4K does not take 3:1, 1:3 or 9:21. See `kie-resolution-rules-2026-12-16.md`.
+
 > Generate content using the Gpt Image 2 Text To Image model
 
 ## Overview

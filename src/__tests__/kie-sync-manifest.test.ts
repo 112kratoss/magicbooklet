@@ -21,6 +21,7 @@ import {
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+import { catalogBeforeKieRules, operationsBeforeKieRules } from './fixtures/kie-rules-2026-12-16';
 
 /**
  * Release 2026-12-16-kie-sync: every live model was compared with Kie on 2026-12-16
@@ -72,12 +73,13 @@ const CHANGED = [
   'seedream-5.5', 'grok-imagine-video-1.5',
 ] as const;
 
-// Read through the build before seedance-preview-20261216, which changed Seedance 2.5 after it.
+// Today's build, read as it stood before the releases after this one: kie-rules-20261216 first
+// (the newest), then seedance-preview-20261216. Kling 4.5 Preview only adds a model this test never reads.
 const catalogs = {
-  web: catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })),
-  mobile: catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })),
+  web: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))),
+  mobile: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }))),
 };
-const operations = operationsBeforeSeedancePreview(buildCodeGenerationModelOperations());
+const operations = operationsBeforeSeedancePreview(operationsBeforeKieRules(buildCodeGenerationModelOperations()));
 const entry = (modelId: string) => manifest.entries.find((candidate) => candidate.modelId === modelId)!;
 
 // Each entry as production's catalog store reads it back, then quotes it.

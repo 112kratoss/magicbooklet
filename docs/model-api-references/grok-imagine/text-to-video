@@ -1,5 +1,7 @@
 # Text To Video API Documentation
 
+> **Superseded 2026-12-16 for 1080p:** offered at 8 credits a second, one picture. See `kie-resolution-rules-2026-12-16.md`.
+
 > **Superseded 2026-09-04 for pricing (now 2.4 / 4.5 / 8 credits per second) and the 1080p tier.** See `reference-audit-2026-09-04.md`.
 
 > Generate content using the Text To Video model
