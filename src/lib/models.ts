@@ -18,10 +18,13 @@ export const MOTION_MODELS = {
         maxDuration: 30,
         characterOrientations: ['video', 'image'] as const,
         resolutions: ['720p', '1080p'] as const,
-        /** Credits per second of output video */
+        /**
+         * Credits per second of output video. Kie raised both tiers after 2026-10-20 (12.6 /
+         * 20.2, "about 10% below Kling's official pricing", re-read 2026-12-16).
+         */
         pricing: {
-            '720p': 11,
-            '1080p': 18,
+            '720p': 12.6,
+            '1080p': 20.2,
         },
     },
     'kling-3.0': {
@@ -34,9 +37,10 @@ export const MOTION_MODELS = {
         maxDuration: 30,
         characterOrientations: ['video', 'image'] as const,
         resolutions: ['720p', '1080p'] as const,
+        /** Credits per second of output; Kie's 22.7 / 30.2 since after 2026-10-20 (re-read 2026-12-16). */
         pricing: {
-            '720p': 20,
-            '1080p': 27,
+            '720p': 22.7,
+            '1080p': 30.2,
         },
     },
 } as const;
@@ -541,11 +545,14 @@ export const IMAGE_MODELS = {
         supportsGoogleSearch: false,
         supportsOutputFormat: true,
         aspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16', '2:3', '3:2', '21:9'] as const,
-        resolutions: ['1K', '2K'] as const,
+        // 3K (14.2 credits) was added on Kie after 2026-11-14 (market page re-read 2026-12-16);
+        // 1.5K costs what 1K costs and is not an ImageResolution, so it stays out.
+        resolutions: ['1K', '2K', '3K'] as const,
         outputFormats: ['jpg', 'png'] as const,
         pricing: {
             '1K': 3.6,
             '2K': 6.3,
+            '3K': 14.2,
         },
         additionalReferenceCredit: 1.44,
         referenceCreditIncludesFirst: true,
@@ -766,11 +773,17 @@ export const VIDEO_MODELS = {
         modeOptions: [
             { value: 'std', label: 'Standard (720p)' },
             { value: 'pro', label: 'Pro (1080p, High Quality)' },
+            { value: '4K', label: '4K' },
         ] as const,
-        /** Credits per second, keyed by mode + sound */
+        /**
+         * Credits per second, keyed by mode + sound. Kie's market page, re-read 2026-12-16:
+         * 720P (Standard) 15.1 / 22.7, 1080P (Pro) 20.2 / 30.2, "4K: 75.5 credits/s … with or
+         * without audio" (the `4K` mode, added on Kie after 2026-10-20).
+         */
         pricing: {
-            std: { noSound: 14, withSound: 20 },
-            pro: { noSound: 18, withSound: 27 },
+            std: { noSound: 15.1, withSound: 22.7 },
+            pro: { noSound: 20.2, withSound: 30.2 },
+            '4K': { noSound: 75.5, withSound: 75.5 },
         },
     },
     'kling-3.0-turbo': {
@@ -792,9 +805,10 @@ export const VIDEO_MODELS = {
         } as const,
         resolutions: ['720p', '1080p'] as const,
         modeOptions: [] as const,
+        /** Credits per second; Kie's 20.2 / 25.2 since after 2026-10-20 (re-read 2026-12-16). */
         pricing: {
-            '720p': 18,
-            '1080p': 22.5,
+            '720p': 20.2,
+            '1080p': 25.2,
         },
     },
     'seedance-1.5-pro': {
@@ -989,10 +1003,14 @@ export const VIDEO_MODELS = {
         durations: [4, 6, 8, 10] as const,
         resolutions: ['720p', '1080p', '4k'] as const,
         modeOptions: [] as const,
+        // Kie moved Gemini Omni Video to per-second billing after 2026-10-20 (market page re-read
+        // 2026-12-16): 9 / 10 / 22 credits a second at 720P / 1080P / 4K for text and image runs,
+        // so each length below is that rate times the seconds. A run with a clip keeps its flat
+        // figure until clip runs are re-checked: Kie now bills an edit by the clip's length.
         pricing: {
-            '720p': { 4: 63, 6: 84, 8: 105, 10: 126 },
-            '1080p': { 4: 63, 6: 84, 8: 105, 10: 126 },
-            '4k': { 4: 147, 6: 168, 8: 189, 10: 210 },
+            '720p': { 4: 36, 6: 54, 8: 72, 10: 90 },
+            '1080p': { 4: 40, 6: 60, 8: 80, 10: 100 },
+            '4k': { 4: 88, 6: 132, 8: 176, 10: 220 },
             withVideo: { standard: 168, '4k': 252 },
         },
     },
@@ -1096,10 +1114,20 @@ export const VIDEO_MODELS = {
             default: 5,
         } as const,
         modeOptions: [] as const,
-        // 2.5 reaches 1080p but not the 4k tier of Seedance 2, and generates twice as long.
-        resolutions: ['480p', '720p', '1080p'] as const,
+        // 2.5 generates twice as long as Seedance 2. Its 4k tier (H.265 10-bit, as Seedance 2's
+        // 4k is H.265) was added on Kie after 2026-10-20: 251 / 155 credits a second without and
+        // with a clip (kie.ai/pricing, read 2026-12-16).
+        // 'preview' is Kie's draft mode: a 480p run sent `draft: true`, which a later run on
+        // bytedance/seedance-2-5-draft finishes at 1080p or 4k from its task id. Last, so the
+        // default stays 480p. ByteDance bills a draft as a normal 480p video; Kie publishes no
+        // draft price (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
+        resolutions: ['480p', '720p', '1080p', '4k', 'preview'] as const,
         pricing: {
             '480p': {
+                noVideo: 28,
+                withVideo: 17,
+            },
+            preview: {
                 noVideo: 28,
                 withVideo: 17,
             },
@@ -1113,6 +1141,10 @@ export const VIDEO_MODELS = {
             '1080p': {
                 noVideo: 158,
                 withVideo: 95,
+            },
+            '4k': {
+                noVideo: 251,
+                withVideo: 155,
             },
         },
     },
@@ -1135,11 +1167,14 @@ export const VIDEO_MODELS = {
         } as const,
         modeOptions: [] as const,
         resolutions: ['720p', '1080p', '4k'] as const,
-        /** Credits per second, keyed by resolution + native audio. */
+        /**
+         * Credits per second, keyed by resolution + native audio. Kie raised every tier after
+         * 2026-10-20 (re-read 2026-12-16): 720p 15.1 / 20.2, 1080p 20.2 / 25.2, 4K 75.5.
+         */
         pricing: {
-            '720p': { noSound: 14, withSound: 18 },
-            '1080p': { noSound: 18, withSound: 23 },
-            '4k': { noSound: 67, withSound: 67 },
+            '720p': { noSound: 15.1, withSound: 20.2 },
+            '1080p': { noSound: 20.2, withSound: 25.2 },
+            '4k': { noSound: 75.5, withSound: 75.5 },
         },
     },
     'minimax-h3': {
@@ -1183,14 +1218,15 @@ export const VIDEO_MODELS = {
         durations: [4, 6, 8, 10] as const,
         resolutions: ['360p', '720p', '1080p', '4k'] as const,
         modeOptions: [] as const,
-        // docs/model-api-references/gemini-omni-1-1-flash.md (read 2026-10-08): Gemini Omni
-        // Video's table with 360p priced like 720p and 1080p; a reference clip bills one
-        // flat figure because the model then picks the length itself.
+        // docs/model-api-references/gemini-omni-1-1-flash.md (read 2026-10-08, re-read
+        // 2026-12-16): Kie now bills per second, 4 / 9 / 10 / 22 credits at 360P / 720P / 1080P /
+        // 4K, so each length below is that rate times the seconds. A reference clip keeps its
+        // flat figure until clip runs are re-checked: Kie now bills an edit by the clip's length.
         pricing: {
-            '360p': { 4: 63, 6: 84, 8: 105, 10: 126 },
-            '720p': { 4: 63, 6: 84, 8: 105, 10: 126 },
-            '1080p': { 4: 63, 6: 84, 8: 105, 10: 126 },
-            '4k': { 4: 147, 6: 168, 8: 189, 10: 210 },
+            '360p': { 4: 16, 6: 24, 8: 32, 10: 40 },
+            '720p': { 4: 36, 6: 54, 8: 72, 10: 90 },
+            '1080p': { 4: 40, 6: 60, 8: 80, 10: 100 },
+            '4k': { 4: 88, 6: 132, 8: 176, 10: 220 },
             withVideo: { standard: 168, '4k': 252 },
         },
     },
@@ -1260,7 +1296,7 @@ export const VIDEO_MODELS = {
         supportsMultiShot: false,
         supportsSound: false,
         supportsFixedLens: false,
-        aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+        aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3', '4:3', '3:4'] as const,
         durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
         singleShotDurationRange: {
             min: 1,
@@ -1337,10 +1373,12 @@ export const VIDEO_MODELS = {
             '1080p': { noSound: 17.6, withSound: 22.4 },
         },
     },
-    // docs/model-api-references/kling-4-0.md (read 2026-11-05): text and reference pictures on
-    // kling-4.0/reference-to-video, a frame pair on kling-4.0/keyframe-to-video. Audio is always
-    // generated, so there is no sound toggle. Clips are left out: Kie bills a run with a clip
-    // `rate × (output + max(output, input))`, which the catalog's pricing cannot express yet.
+    // docs/model-api-references/kling-4-0.md (read 2026-11-05, re-read 2026-12-16): text and
+    // reference pictures on kling-4.0/reference-to-video, a frame pair on
+    // kling-4.0/keyframe-to-video. Audio is always generated, so there is no sound toggle. Clips
+    // are left out: Kie bills a run with a clip `rate × (output + max(output, input))`, which the
+    // catalog's pricing cannot express yet. 4K (99 credits/s) and the 4:3 and 3:4 shapes were
+    // added on Kie after 2026-11-05; HDR (`dynamic_range`) is not offered.
     'kling-4.0': {
         id: 'kling-4.0' as const,
         displayName: 'Kling 4.0',
@@ -1351,19 +1389,20 @@ export const VIDEO_MODELS = {
         supportsMultiShot: false,
         supportsSound: false,
         supportsFixedLens: false,
-        aspectRatios: ['16:9', '9:16', '1:1', '21:9'] as const,
+        aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
         durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] as const,
         singleShotDurationRange: {
             min: 3,
             max: 30,
             default: 5,
         } as const,
-        resolutions: ['720p', '1080p'] as const,
+        resolutions: ['720p', '1080p', '4k'] as const,
         modeOptions: [] as const,
         /** Credits per second of output with no clip attached, both endpoints. */
         pricing: {
             '720p': 28.5,
             '1080p': 42.5,
+            '4k': 99,
         },
     },
     // docs/model-api-references/vidu-q4.md (read 2026-11-05): a start frame on
@@ -1398,8 +1437,8 @@ export const VIDEO_MODELS = {
         },
     },
     // docs/model-api-references/kling-4-0-flash.md (read 2026-11-14): Kling 4.0's two endpoints
-    // with less in them — 720p only, 3–20 s, a first frame and no last. Audio is always
-    // generated. Clips stay out for Kling 4.0's reason (their billing has a floor the catalog
+    // with less in them — 720p only, 3–20 s, a first frame and no last (4:3 and 3:4 added on Kie
+    // by 2026-12-16). Audio is always generated. Clips stay out for Kling 4.0's reason (their billing has a floor the catalog
     // cannot express).
     'kling-4.0-flash': {
         id: 'kling-4.0-flash' as const,
@@ -1411,7 +1450,7 @@ export const VIDEO_MODELS = {
         supportsMultiShot: false,
         supportsSound: false,
         supportsFixedLens: false,
-        aspectRatios: ['16:9', '9:16', '1:1', '21:9'] as const,
+        aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
         durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const,
         singleShotDurationRange: {
             min: 3,
@@ -1558,6 +1597,40 @@ export const VIDEO_MODELS = {
         pricing: {
             '720p': 14.4,
             '1080p': 20.4,
+        },
+    },
+    // docs/model-api-references/kling-4-5-preview.md (read 2026-12-16): text on
+    // kling-4.5-preview/text-to-video, a start frame (and optionally an end frame) on
+    // kling-4.5-preview/image-to-video, which takes the first frame's shape and no aspect_ratio.
+    // Audio is always generated, so there is no sound toggle. Kie's `auto` shape and an omitted
+    // duration are not offered: neither can be priced before the run. The rates are Kie's
+    // limited-time figures, pinned by the owner on 2026-12-16 until the offer ends.
+    'kling-4.5-preview': {
+        id: 'kling-4.5-preview' as const,
+        displayName: 'Kling 4.5 Preview',
+        description: 'Kling 4.5 Preview with native audio from text or a start and end frame, clips up to 45 seconds',
+        provider: 'kling' as const,
+        apiModelId: 'kling-4.5-preview/text-to-video',
+        enhancerModelId: 'kling-4.5-preview',
+        supportsMultiShot: false,
+        supportsSound: false,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
+        durations: [
+            3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+        ] as const,
+        singleShotDurationRange: {
+            min: 3,
+            max: 45,
+            default: 5,
+        } as const,
+        resolutions: ['480p', '1080p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, text and frames alike. */
+        pricing: {
+            '480p': 8.8,
+            '1080p': 35.4,
         },
     },
 } as const;
@@ -1825,7 +1898,7 @@ export function getMotionCost(
 ): number {
     const model = MOTION_MODELS[modelId];
     const perSecond = model.pricing[resolution];
-    return Math.ceil(durationSeconds * perSecond);
+    return creditsUp(durationSeconds * perSecond);
 }
 
 /** Calculate credits for an image generation. */
@@ -1879,6 +1952,15 @@ export function getImageCost(
 }
 
 /** Calculate credits for a video generation. */
+/**
+ * The resolution a Kling 3.0 Cinematic run renders at. Its `mode` decides the size (std 720p, pro
+ * 1080p, 4K 4k: Kie's Kling 3.0 page, re-read 2026-12-16) and the run sends no resolution, so every
+ * start path stores this one.
+ */
+export function kling3VideoResolution(mode: unknown): '720p' | '1080p' | '4k' {
+    return mode === '4K' ? '4k' : mode === 'pro' ? '1080p' : '720p';
+}
+
 export function getVideoCost(
     modelId: VideoModelId,
     options: {
@@ -1896,11 +1978,11 @@ export function getVideoCost(
     }
 ): number {
     if (modelId === 'kling-3.0-video') {
-        const mode = options.mode === 'pro' ? 'pro' : 'std';
+        const mode = options.mode === 'pro' || options.mode === '4K' ? options.mode : 'std';
         const durationSeconds = options.durationSeconds ?? 0;
         const pricing = VIDEO_MODELS['kling-3.0-video'].pricing[mode];
         const perSecond = options.sound ? pricing.withSound : pricing.noSound;
-        return Math.ceil(durationSeconds * perSecond);
+        return creditsUp(durationSeconds * perSecond);
     }
 
     if (modelId === 'seedance-1.5-pro') {
@@ -1922,7 +2004,7 @@ export function getVideoCost(
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const pricing = pricingTable[resolution];
         const perSecond = options.hasReferenceVideo ? pricing.withVideo : pricing.noVideo;
-        return Math.ceil(durationSeconds * perSecond);
+        return creditsUp(durationSeconds * perSecond);
     }
 
     if (modelId === 'kling-o3') {
@@ -1932,7 +2014,7 @@ export function getVideoCost(
             : '720p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const pricing = pricingTable[resolution];
-        return Math.ceil(durationSeconds * (options.sound ? pricing.withSound : pricing.noSound));
+        return creditsUp(durationSeconds * (options.sound ? pricing.withSound : pricing.noSound));
     }
 
     if (modelId === 'minimax-h3') {
@@ -1941,7 +2023,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '768P';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'kling-3.0-turbo' || modelId === 'wan-2.7') {
@@ -1950,7 +2032,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '720p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'happyhorse-1.1') {
@@ -1985,7 +2067,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'veo-3.1') {
@@ -2024,7 +2106,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480P';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'grok-imagine-video-1.5') {
@@ -2033,7 +2115,7 @@ export function getVideoCost(
             ? options.resolution as keyof typeof pricingTable
             : '480p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     if (modelId === 'pixverse-v6' || modelId === 'pixverse-v6-max') {
@@ -2043,14 +2125,15 @@ export function getVideoCost(
             : '360p';
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
         const rates = table[resolution];
-        return Math.ceil(durationSeconds * (options.sound ? rates.withSound : rates.noSound));
+        return creditsUp(durationSeconds * (options.sound ? rates.withSound : rates.noSound));
     }
 
     // Kling 4.0 and its Flash tier take no clip here, so every run bills the no-video rate on
     // the output seconds; Vidu Q4 bills one rate per resolution, audio or not, and Gemini Omni
     // 1.2 Flash one rate per second of output.
     // LTX 2.5 Fast and Pro bill one rate per second of output by resolution, text and start
-    // frame alike (docs/model-api-references/ltx-2-5.md).
+    // frame alike (docs/model-api-references/ltx-2-5.md). Kling 4.5 Preview bills one rate per
+    // second of output by resolution, text and frames alike (kling-4-5-preview.md).
     if (
         modelId === 'kling-4.0'
         || modelId === 'kling-4.0-flash'
@@ -2058,18 +2141,28 @@ export function getVideoCost(
         || modelId === 'gemini-omni-1.2-flash'
         || modelId === 'ltx-2.5-fast'
         || modelId === 'ltx-2.5-pro'
+        || modelId === 'kling-4.5-preview'
     ) {
         const pricingTable: Readonly<Record<string, number>> = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
             ? options.resolution
             : VIDEO_MODELS[modelId].resolutions[0];
         const durationSeconds = options.durationSeconds ?? getDefaultVideoDuration(modelId);
-        return Math.ceil(durationSeconds * pricingTable[resolution]);
+        return creditsUp(durationSeconds * pricingTable[resolution]);
     }
 
     // Every model must be matched explicitly. This used to fall through to Veo
     // pricing, which silently billed unmatched models at 30-250 credits/gen.
     throw new Error(`getVideoCost has no pricing branch for video model: ${modelId satisfies never}`);
+}
+
+/**
+ * Whole credits for a per-second price, rounded up. Floating point lands some whole products a
+ * hair over (25 × 8.8 = 220.00000000000003), which Math.ceil would bill a credit more, so the
+ * product is snapped to a millionth first, as the catalog runtime's roundCost does.
+ */
+function creditsUp(credits: number): number {
+    return Math.ceil(Math.round(credits * 1e6) / 1e6);
 }
 
 /** Calculate credits for a voiceover generation. */

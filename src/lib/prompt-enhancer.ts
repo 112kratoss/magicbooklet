@@ -1016,7 +1016,8 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
   // A shot-script or H3 clip is a run of beats, each a shots entry the compiler numbers and gives
   // its seconds or its cut time. Told "at most one detailed shot entry", a planner wrote every
   // beat, with time stamps of its own, into one shot, and the clip came out as one long beat.
-  const readsTimeline = playbook?.compilerProfile === 'shot-script'
+  const readsTimeline = playbook?.compilerProfile === 'timeline'
+    || playbook?.compilerProfile === 'shot-script'
     || playbook?.compilerProfile === 'h3-fields';
   const readsH3Fields = playbook?.compilerProfile === 'h3-fields';
   // LTX 2.5's paragraph writes its shots one after another, each cut named in prose.
@@ -1028,7 +1029,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
     : readsTimeline
-      ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3, and a clip of 5 seconds or less, or one the creator wants as a single take, has 1. Give each beat its own actionBeat and camera.`
+      ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
       : writesProseCuts
         ? 'This model reads one clip as one paragraph. Return one shots entry for a single take, or two to four when the creator asks for cuts or for separate views: in order, each with its own actionBeat and camera, and from the second on a transition naming how it cuts in ("hard cut", "match cut", "dissolve").'
         : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
@@ -1536,11 +1537,27 @@ function readDialogue(dialogue: string): SpokenLine {
   }
 
   const named = lead.replace(/\([^)]*\)/g, ' ').replace(/['’]s\b/g, '').replace(/[\s:,]+$/, '');
-  const description = SPEAKER_DESCRIPTION.exec(named);
-  const words = comparableWords((description ? named.slice(0, description.index) : named).replace(SPEECH_VERB, ' '))
+  // Whom the line is said to follows the verb ("The chef tells the camera"): the speaker is what
+  // comes before it, or a later "The chef says" reads as someone else's line and it is written twice.
+  // The verb is the first one with a speaker before it: in "The singing teacher says", "singing"
+  // only describes the teacher.
+  let words = speakerWords(named);
+  for (const verb of named.matchAll(SPEECH_VERB)) {
+    const before = speakerWords(named.slice(0, verb.index));
+    if (before.length > 0) {
+      words = before;
+      break;
+    }
+  }
+  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
+}
+
+/** The speaker's words of a lead: up to where a description begins, without articles or speech verbs. */
+function speakerWords(lead: string): string[] {
+  const description = SPEAKER_DESCRIPTION.exec(lead);
+  return comparableWords((description ? lead.slice(0, description.index) : lead).replace(SPEECH_VERB, ' '))
     .split(' ')
     .filter((word) => word.length > 0 && !/^(?:the|a|an)$/.test(word) && !SPEAKER_STOP_WORDS.has(word));
-  return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
 }
 
 function lastMatch(pattern: RegExp, text: string): RegExpMatchArray | null {
@@ -3084,10 +3101,14 @@ function closingExclusionSentence(
   plan: VideoScenePlan,
   written: string,
   userPrompt: string,
-  { someoneSpeaks, alsoExcluded = [] }: { someoneSpeaks: boolean; alsoExcluded?: string[] },
+  { someoneSpeaks, alsoExcluded = [], dropStated = false }: { someoneSpeaks: boolean; alsoExcluded?: string[]; dropStated?: boolean },
 ): string {
   const creatorsBans = creatorsBurnInBans(userPrompt);
-  const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded];
+  // With `dropStated`, a ban the prompt already says in so many words is not said again: Kling 4.5
+  // Preview's Audio line's "with no background music" and a closing "No background music".
+  const stated = ` ${comparableWords(written)} `;
+  const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded]
+    .filter((exclusion) => !dropStated || !stated.includes(` ${comparableWords(exclusion)} `));
   const banned = `${written} ${exclusions.join(' ')}`;
   const subtitlesBanned = /\b(?:no|without)\s+(?:any\s+)?(?:subtitles?|captions?|on[-\s]screen\s+text)\b|subtitle-free/i.test(banned);
 
@@ -3473,7 +3494,8 @@ function withoutOwnTimeStamp(text: string): string {
 function compileTimelinePrompt(
   plan: VideoScenePlan,
   context?: EnhancerContext,
-  playbook?: EnhancerPlaybook
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
 ): string {
   const totalSeconds = parseSecondsBudget(plan, context);
   const shots = plan.shots.length > 0 ? plan.shots : [{
@@ -3487,10 +3509,12 @@ function compileTimelinePrompt(
     dialogue: '',
   }];
 
+  const writesCuts = playbook?.writesCuts === true;
   const summary = proseFromParts([
     plan.sceneGoal || plan.subjectAction,
     plan.environment,
     plan.ambience,
+    writesCuts ? plan.pacing : '',
   ]);
 
   const beatLength = totalSeconds / shots.length;
@@ -3502,9 +3526,13 @@ function compileTimelinePrompt(
     const end = index === shots.length - 1 ? totalSeconds : Math.round(cursor);
     // The camera is a sentence of its own: beside a short beat it read "A hand lifts the bottle,
     // Slow tilt up.".
+    // A later beat opens on the cut the planner named into it, where the playbook asks for cuts.
+    const cutsIn = writesCuts && index > 0 && normalizeText(shot.transition).length > 0;
+    const opening = withoutOwnTimeStamp(shot.startState);
     const beat = joinPromptSentences([
+      cutsIn ? cutIntoShot(shot.transition, opening) : '',
       proseFromParts([
-        withoutOwnTimeStamp(shot.startState),
+        cutsIn ? '' : opening,
         withoutOwnTimeStamp(shot.actionBeat || plan.subjectAction),
         withoutOwnTimeStamp(shot.endState),
       ]),
@@ -3517,8 +3545,8 @@ function compileTimelinePrompt(
   const sound = soundStillToWrite(plan, [summary, ...plannedBeats].join(' '));
   const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
   // A model with a sound switch gets no audio line on a run that has it off; the creator's spoken
-  // line is still written. (MiniMax H3, its one user since Seedance 2.5 took a shot list, always
-  // makes sound.)
+  // line is still written. (Kling 4.5 Preview and MiniMax H3, whose runs from a frame fall back to
+  // this timeline, always make sound.)
   const audioLine = runHasSoundOff(playbook, context)
     ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
     : audioParts.length > 0
@@ -3529,9 +3557,15 @@ function compileTimelinePrompt(
     ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
     : '';
 
-  return [summary, ...beats, audioLine, continuity]
+  const written = [summary, ...beats, audioLine, continuity]
     .filter((line) => line.length > 0)
     .join('\n');
+  // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; only a
+  // playbook with `inlineExclusions` gets one.
+  const leaveOut = playbook?.inlineExclusions
+    ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0, dropStated: true })
+    : '';
+  return [written, leaveOut].filter((line) => line.length > 0).join('\n');
 }
 
 function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
@@ -4282,6 +4316,8 @@ function compileVideoPrompt(
       return compileSeedancePrompt(plan, context, playbook, userPrompt);
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
+    case 'timeline':
+      return compileTimelinePrompt(plan, context, playbook, userPrompt);
     case 'shot-script':
       return compileShotScriptPrompt(plan, context, playbook, userPrompt);
     case 'h3-fields':

@@ -23,6 +23,7 @@ import { buildMediaProxyUrl } from '@/lib/media-urls';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { isTemplateResultGeneration, TEMPLATE_RESULT_MODEL } from '@/lib/template-result';
+import { isSeedancePreviewRun } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export type OwnerGenerationsRouteClient = SupabaseClient;
 
@@ -176,6 +177,12 @@ function parseArchivedFilter(value: string | null): OwnerGenerationsArchivedFilt
   }
   // Ignoring it would answer `archived=none` with archived runs as if it were filtered.
   throw new OwnerGenerationsQueryError(`archived must be one of: ${OWNER_GENERATIONS_ARCHIVED_FILTERS.join(', ')}.`);
+}
+
+function readStringSetting(settings: unknown, key: string): string | null {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const value = (settings as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : null;
 }
 
 function withoutWorkflowSettings<T extends { workflow_settings?: unknown }>(value: T): Omit<T, 'workflow_settings'> {
@@ -959,6 +966,11 @@ export async function listOwnerGenerationsForRoute({
         input_media: inputMedia,
         paywallPrefill,
       }),
+      // A Seedance 2.5 preview, which both clients offer a finish (ugc-mobile/lib/seedance-preview);
+      // its offer and prices are asked of /api/generations/:id/finish. Sent only when true.
+      ...(isSeedancePreviewRun({ model: generation.model, resolution: readStringSetting(workflowSettings, 'resolution') })
+        ? { seedance_preview: true }
+        : {}),
       // The composers lock a remix's recipe to the terms it carries (remix plan, phase 2).
       remix_recipe_mode: isRemixRecipeMode(generation.remix_recipe_mode) ? generation.remix_recipe_mode : null,
       linked_post_id: linkedPost?.id ?? null,

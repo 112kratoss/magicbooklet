@@ -18,6 +18,8 @@ import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-
 import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
+import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
 
 /**
  * Release 2026-09-04-reference-audit: the fixes from
@@ -44,9 +46,9 @@ const manifest = JSON.parse(fs.readFileSync(path.resolve(
 };
 
 // Models offered nowhere too: this release carried Seedance 1.5 Pro, which Kie has since retired.
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true });
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true })));
 const operations = new Map(
-  buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieSync(operationsBeforeSeedancePreview(buildCodeGenerationModelOperations())).map((operation) => [operation.modelId, operation]),
 );
 
 function descriptor(modelId: string) {

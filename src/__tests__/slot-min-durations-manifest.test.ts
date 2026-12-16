@@ -24,6 +24,8 @@ import productionMotion from '../../contracts/production-motion-descriptors-v1.j
 import { validateCatalogManifest } from '../../scripts/ops/generation-model-catalog';
 
 import { descriptorBeforeSlotMinDurations, SLOT_MIN_DURATION_SLOTS } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
+import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
 
 /**
  * Release 2026-10-31-slot-min-durations: the clip and track slots whose files the start holds to
@@ -91,8 +93,8 @@ const PREVIOUS_RELEASE: Record<string, string> = {
 };
 const MODEL_IDS = Object.keys(PREVIOUS_RELEASE);
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operations = buildCodeGenerationModelOperations();
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(buildCodeGenerationModelOperations()));
 const released = (modelId: string) => manifest.entries.find((entry) => entry.modelId === modelId)!;
 const previous = (modelId: string) => read(PREVIOUS_RELEASE[modelId]).entries.find((entry) => entry.modelId === modelId)!;
 

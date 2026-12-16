@@ -3,7 +3,7 @@
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { feedChipClassName, HOME_FEED_COLUMN_CLASS, HOME_FEED_DETAIL_CONTEXT } from '@/components/HomeFeedSkeleton';
@@ -174,6 +174,24 @@ function feedFromSnapshot(snapshot: ShowcaseClientSnapshot): ShowcaseFeedPage {
     };
 }
 
+/** A kept page as a lane to show: where it goes on from, its session, when it was kept. */
+function laneFromKept({ feed, cachedAt }: { feed: ShowcaseFeedPage; cachedAt: number }): LaneCacheEntry {
+    return {
+        items: feed.items,
+        nextOffset: feed.pageInfo.hasMore ? feed.pageInfo.nextOffset : null,
+        nextCursor: feed.pageInfo.hasMore ? feed.pageInfo.nextCursor ?? null : null,
+        nextSeedBucket: feed.pageInfo.seedBucket ?? null,
+        feedSessionId: getShowcaseFeedSessionId(feed),
+        cachedAt,
+        // Kept after its page one came, so its page is no younger.
+        fetchedAt: cachedAt,
+    };
+}
+
+function savedItemIdsOf(items: readonly ShowcaseFeedItem[]): string[] {
+    return items.filter((item) => item.isSaved).map((item) => item.id);
+}
+
 /** Keeps `?chip=` in step with the lane, so a reload or Back lands on it. */
 function writeLaneToUrl(laneId: FeedChipId) {
     if (typeof window === 'undefined') return;
@@ -228,6 +246,26 @@ interface FeedClientProps {
         mediaId: string;
         dataUrl: string;
     } | null;
+    /**
+     * The moment the server drew `initialFeed`'s ages at (`relativeTimeLabelsInstant`). The cards
+     * are drawn at it while React hydrates the server's HTML, and at the browser's clock from the
+     * render after: the signed-out `/` is cached for up to 15 minutes, and a card whose age had
+     * moved on by the visit ("now" drawn as "15m") failed the hydration (React's #418).
+     */
+    renderedAt?: number | null;
+}
+
+/** Nothing changes this store: it tells the hydration render apart from every render after it. */
+function subscribeToNothing() {
+    return () => undefined;
+}
+
+function isBrowserRender() {
+    return true;
+}
+
+function isServerHtmlRender() {
+    return false;
 }
 
 function toggleInSet(current: Set<string>, id: string) {
@@ -241,6 +279,7 @@ export default function FeedClient({
     initialChipId,
     detailContext = HOME_FEED_DETAIL_CONTEXT,
     initialPriorityPreview = null,
+    renderedAt = null,
 }: FeedClientProps) {
     const router = useRouter();
     const { session, user, isLoading: authLoading } = useAuth();
@@ -276,13 +315,26 @@ export default function FeedClient({
         });
     }, [viewerId]);
     const cacheKey = useMemo(() => buildLaneCacheKey(chipId), [buildLaneCacheKey, chipId]);
+    // False on the server and while React hydrates its HTML, true from the render after (React
+    // renders once more when the browser's answer differs) and on a feed first drawn in the browser.
+    const drawnInBrowser = useSyncExternalStore(subscribeToNothing, isBrowserRender, isServerHtmlRender);
     // Read once: a later read could pick up a snapshot this component just wrote
     // and clobber live state with a stale copy of itself.
-    const [restoredSnapshot] = useState(() => {
+    const [keptLane] = useState(() => {
         const snapshot = readShowcaseClientSnapshotToRestore(buildLaneCacheKey(initialChipId));
         if (!snapshot || snapshot.feed.items.length <= (initialFeed?.items.length ?? 0)) return null;
         return { feed: feedFromSnapshot(snapshot), cachedAt: snapshot.cachedAt };
     });
+    // A feed mounted in the browser (Back to Home inside the app) opens on the kept lane, so the
+    // reader is among their posts from its first frame. A feed React takes over from the server's
+    // HTML (Home's address loaded again, Back from another site) opens on the lane the server drew,
+    // and the kept lane is drawn over it before the browser paints again (the layout effect below):
+    // drawn in its place, the longer lane failed the hydration (React's #418), and React drew the
+    // whole page again.
+    const [restoredSnapshot] = useState(() => (drawnInBrowser ? keptLane : null));
+    // The server's lane is on screen in the kept lane's place: nothing pages it, keeps it or asks
+    // for its page one again.
+    const [keptLaneWaits, setKeptLaneWaits] = useState(() => keptLane !== null && !drawnInBrowser);
     const restoredFeed = restoredSnapshot?.feed ?? null;
     // The viewer the feed mounted for: signing in or out elsewhere must not
     // swap the seed, which would reset the lane under the reader.
@@ -293,7 +345,13 @@ export default function FeedClient({
         const items = feed.items.filter((item) => !isHiddenFromLane(removedAtMount, item));
         return items.length === feed.items.length ? feed : { ...feed, items };
     }, [initialFeed, removedAtMount, restoredFeed]);
-    const needsInitialFetch = initialFeed === null && !restoredFeed;
+    // Page one is asked for when the server could not read it and no kept lane stands in for it.
+    const needsInitialFetch = initialFeed === null && !keptLane;
+    // The posts whose saves are read from the server as the feed mounts. A kept lane's hearts are
+    // the ones it was kept with, so a post saved on its own page since then would draw an empty
+    // heart: the kept lane is read, also when it is drawn over the server's page rather than
+    // seeding the feed.
+    const savedStateItems = keptLane && !restoredSnapshot ? keptLane.feed.items : seedFeed.items;
 
     const [nextOffset, setNextOffset] = useState<number | null>(
         seedFeed.pageInfo.hasMore ? seedFeed.pageInfo.nextOffset : null
@@ -319,7 +377,8 @@ export default function FeedClient({
     // feed page rather than the item, so it has to be carried forward as pages
     // load or every event after the first page lands in a stale session.
     const [feedSessionId, setFeedSessionId] = useState(() => getShowcaseFeedSessionId(seedFeed));
-    const [switching, setSwitching] = useState(needsInitialFetch);
+    // A lane the server could not read is drawn loading, by the server and by the hydration.
+    const [switching, setSwitching] = useState(initialFeed === null && !restoredFeed);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [feedbackNotice, setFeedbackNotice] = useState<FeedbackNotice>(null);
     // When the lane's page one was fetched, for the "New posts" probe (D2): a
@@ -392,6 +451,7 @@ export default function FeedClient({
         // through `setItems` — otherwise loading page 2 would roll back a save the
         // viewer just made on page 1.
         initialItems: seedFeed.items,
+        savedStateItems,
         accessToken,
         isSignedIn: Boolean(user),
         // With the way back: a bare /login landed the viewer on /create afterwards.
@@ -426,7 +486,10 @@ export default function FeedClient({
     // its render: a save re-renders the saved card alone, and a page only its
     // own cards.
     const [buildCards] = useState(() => createPostFeedCardBuilder());
-    const cards = useMemo(() => buildCards(items), [buildCards, items]);
+    const cards = useMemo(
+        () => buildCards(items, drawnInBrowser || renderedAt === null ? new Date() : new Date(renderedAt)),
+        [buildCards, drawnInBrowser, items, renderedAt],
+    );
 
     const fetchPage = useCallback(async (
         targetChipId: FeedChipId,
@@ -589,17 +652,19 @@ export default function FeedClient({
     // request lets the re-run ask again.
     useEffect(() => {
         if (authLoading || viewerId || chipId !== 'for-you' || feedSessionId) return;
-        if (switching || loadError || forYouFetchedRef.current) return;
+        // The server's page in a kept lane's place: the run after it sees the kept lane's session.
+        if (switching || loadError || forYouFetchedRef.current || keptLaneWaits) return;
         // Another lane the address names is switched to after mount, and this
         // run still sees For you.
         if (readLaneFromUrl() !== chipId) return;
         void fetchPage('for-you', 0, 'merge');
-    }, [authLoading, chipId, feedSessionId, fetchPage, loadError, switching, viewerId]);
+    }, [authLoading, chipId, feedSessionId, fetchPage, keptLaneWaits, loadError, switching, viewerId]);
 
     useEffect(() => {
         // An empty list is the transient state mid chip-switch, never a
-        // snapshot worth coming back to.
-        if (items.length === 0) return;
+        // snapshot worth coming back to, and the server's page is not the lane
+        // kept over it.
+        if (items.length === 0 || keptLaneWaits) return;
 
         pendingFeedSnapshotRef.current = {
             key: cacheKey,
@@ -628,7 +693,7 @@ export default function FeedClient({
             FEED_SNAPSHOT_QUIET_PERIOD_MS,
             FEED_SNAPSHOT_IDLE_TIMEOUT_MS,
         );
-    }, [cacheKey, feedSessionId, flushFeedSnapshot, items, nextCursor, nextOffset, nextSeedBucket, savedItemIds, seedFeed]);
+    }, [cacheKey, feedSessionId, flushFeedSnapshot, items, keptLaneWaits, nextCursor, nextOffset, nextSeedBucket, savedItemIds, seedFeed]);
 
     useEffect(() => flushFeedSnapshot, [flushFeedSnapshot]);
 
@@ -663,6 +728,7 @@ export default function FeedClient({
             !sentinel
             || switching
             || loadingMore
+            || keptLaneWaits
             || (nextOffset === null && nextCursor === null)
         ) return;
 
@@ -690,7 +756,27 @@ export default function FeedClient({
             if (timer !== null) window.clearTimeout(timer);
             observer?.disconnect();
         };
-    }, [chipId, fetchPage, loadError, loadingMore, nextCursor, nextOffset, nextSeedBucket, switching]);
+    }, [chipId, fetchPage, keptLaneWaits, loadError, loadingMore, nextCursor, nextOffset, nextSeedBucket, switching]);
+
+    // A lane drawn as it was kept, with no spinner, in place of the one on
+    // screen: a request still in flight for that one lands nowhere.
+    const showKeptLane = useCallback((kept: LaneCacheEntry) => {
+        requestIdRef.current += 1;
+        activeRequestRef.current?.abort();
+        activeRequestRef.current = null;
+        pagingBlockedRef.current = false;
+        setSwitching(false);
+        setLoadingMore(false);
+        setLoadError(null);
+        loadMoreFailuresRef.current = 0;
+        // A post removed from another lane since this one was kept stays gone.
+        setItems(kept.items.filter((item) => !isHiddenFromLane(removedForViewer, item)));
+        setNextOffset(kept.nextOffset);
+        setNextCursor(kept.nextCursor);
+        setNextSeedBucket(kept.nextSeedBucket);
+        setFeedSessionId(kept.feedSessionId);
+        setLaneFetchedAt(kept.fetchedAt);
+    }, [removedForViewer, setItems]);
 
     // `snapshot`: the lane as an earlier mount of the feed left it, shown when
     // this mount has no fresher copy of its own.
@@ -724,25 +810,11 @@ export default function FeedClient({
             : snapshot;
         if (kept && kept.items.length > 0) {
             // Back to a lane seen minutes ago: show it as it was, no spinner.
-            requestIdRef.current += 1;
-            activeRequestRef.current?.abort();
-            activeRequestRef.current = null;
-            pagingBlockedRef.current = false;
-            setSwitching(false);
-            setLoadingMore(false);
-            setLoadError(null);
-            loadMoreFailuresRef.current = 0;
-            // A post removed from another lane since this one was left stays
-            // gone. Its saves need no adding back: the saved set is shared by
-            // every lane and already holds what this lane's pages brought,
-            // while the posts' own flags are as old as the cache and would
-            // bring back a save undone since.
-            setItems(kept.items.filter((item) => !isHiddenFromLane(removedForViewer, item)));
-            setNextOffset(kept.nextOffset);
-            setNextCursor(kept.nextCursor);
-            setNextSeedBucket(kept.nextSeedBucket);
-            setFeedSessionId(kept.feedSessionId);
-            setLaneFetchedAt(kept.fetchedAt);
+            // Its saves need no adding back: the saved set is shared by every
+            // lane and already holds what this lane's pages brought, while the
+            // posts' own flags are as old as the cache and would bring back a
+            // save undone since.
+            showKeptLane(kept);
             return;
         }
         setItems([]);
@@ -750,7 +822,7 @@ export default function FeedClient({
         setNextCursor(null);
         setNextSeedBucket(null);
         void fetchPage(nextChipId, 0, 'replace');
-    }, [chipId, feedSessionId, fetchPage, items, laneFetchedAt, nextCursor, nextOffset, nextSeedBucket, removedForViewer, setItems]);
+    }, [chipId, feedSessionId, fetchPage, items, laneFetchedAt, nextCursor, nextOffset, nextSeedBucket, setItems, showKeptLane]);
 
     // The address names the lane the reader is on, and the page can have drawn
     // another: the static `/` renders For you whatever `?chip=` says, and Back
@@ -759,29 +831,32 @@ export default function FeedClient({
     // opened from Notes came back to For you, by Back and by "Back to Home").
     // So the address's lane is shown after mount, as it was left when its
     // snapshot is still fresh. Before the first paint: a frame of the other
-    // lane would flash under the lane's chip.
+    // lane would flash under the lane's chip. The lane kept over the one the
+    // server drew comes back here too, once React has taken over the server's
+    // HTML: on screen, or for its chip when the address names another lane.
     useLayoutEffect(() => {
         const urlLaneId = readLaneFromUrl();
-        if (urlLaneId === initialChipId) return;
+        const kept = keptLaneWaits ? keptLane : null;
+        if (kept) {
+            addSavedItemIds(savedItemIdsOf(kept.feed.items));
+            setKeptLaneWaits(false);
+        }
+        if (urlLaneId === initialChipId) {
+            if (kept) showKeptLane(laneFromKept(kept));
+            return;
+        }
 
         const snapshot = readShowcaseClientSnapshotToRestore(buildLaneCacheKey(urlLaneId));
         if (!snapshot || snapshot.feed.items.length === 0) {
             selectChip(urlLaneId);
-            return;
+        } else {
+            const feed = feedFromSnapshot(snapshot);
+            lanePageRef.current = feed;
+            addSavedItemIds(savedItemIdsOf(feed.items));
+            selectChip(urlLaneId, laneFromKept({ feed, cachedAt: snapshot.cachedAt }));
         }
-        const feed = feedFromSnapshot(snapshot);
-        lanePageRef.current = feed;
-        addSavedItemIds(feed.items.filter((item) => item.isSaved).map((item) => item.id));
-        selectChip(urlLaneId, {
-            items: feed.items,
-            nextOffset: feed.pageInfo.hasMore ? feed.pageInfo.nextOffset : null,
-            nextCursor: feed.pageInfo.hasMore ? feed.pageInfo.nextCursor ?? null : null,
-            nextSeedBucket: feed.pageInfo.seedBucket ?? null,
-            feedSessionId: getShowcaseFeedSessionId(feed),
-            cachedAt: snapshot.cachedAt,
-            // Kept after its page one came, so its page is no younger.
-            fetchedAt: snapshot.cachedAt,
-        });
+        // Left as the reader had left it, not as the server drew it.
+        if (kept) laneCacheRef.current.set(initialChipId, { ...laneFromKept(kept), cachedAt: Date.now() });
         // Once, on mount: from then on the address follows the lane.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);

@@ -18,6 +18,18 @@ export function catalogChoiceDefault(
   return control?.type === 'choice' ? control.defaultValue : fallback;
 }
 
+/** A choice option's name as the catalog gives it ("Preview" for 'preview'), else the fallback. */
+export function catalogChoiceLabel(
+  descriptor: GenerationModelDescriptor | undefined,
+  key: string,
+  value: string,
+  fallback: string,
+): string {
+  const control = descriptor?.controls.find((control) => control.key === key);
+  if (control?.type !== 'choice') return fallback;
+  return control.options.find((option) => option.value === value)?.label ?? fallback;
+}
+
 export function useAdditionalCatalogSettings(
   descriptor: GenerationModelDescriptor | undefined,
   handledKeys: readonly string[],

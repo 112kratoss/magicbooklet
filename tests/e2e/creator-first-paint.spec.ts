@@ -39,7 +39,8 @@ test.describe('scripts off: the server’s HTML', () => {
     await expect(modelChip(page)).toHaveText('Kling 3.0 Cinematic');
     // The link's ratio, Kling 3.0's own mode and length; its price is past the welcome credits.
     await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 720P · 9:16 · 5s · Sound off');
-    await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 70');
+    // Kie's 2026-12-16 rate for Kling 3.0 std without sound, 15.1 a second (kie-sync-2026-12-16.md).
+    await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 76');
   });
 
   test('the motion creator opens on the catalog default', async ({ page }) => {

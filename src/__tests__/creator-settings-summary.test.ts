@@ -19,6 +19,13 @@ describe('the video settings chip', () => {
       .toBe('4K · 16:9 · 8s');
   });
 
+  // Seedance 2.5's Preview is a resolution value, named in words rather than upper-cased (ugc-mobile/lib/seedance-preview).
+  it('names a Seedance 2.5 preview as Preview', () => {
+    expect(videoSettingsSummary({ modeLabel: '', resolution: 'preview', aspectRatio: '9:16', durationSeconds: 5, sound: false }))
+      .toBe('Preview · 9:16 · 5s · Sound off');
+    expect(videoRunShortSummary({ modeLabel: '', resolution: 'preview', durationSeconds: 5 })).toBe('Preview · 5s');
+  });
+
   it('leaves the resolution out for a model that sets none', () => {
     expect(videoSettingsSummary({ modeLabel: 'Fast', resolution: '', aspectRatio: '1:1', durationSeconds: 6 }))
       .toBe('1:1 · 6s');

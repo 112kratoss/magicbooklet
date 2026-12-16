@@ -9,6 +9,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-11-05-kie-models: Nano Banana 2.1 and FLUX.3 Klein (images), PixVerse V6 Max,
@@ -57,10 +58,10 @@ const ADDED = ['nano-banana-2.1', 'flux-3-klein', 'pixverse-v6-max', 'kling-4.0'
 const IMAGES = ['nano-banana-2.1', 'flux-3-klein'];
 const VIDEOS = ['pixverse-v6-max', 'kling-4.0', 'vidu-q4'];
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const mobileCatalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
 const operations = new Map(
-  buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieSync(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
 );
 
 function entryFor(modelId: string): ManifestEntry {

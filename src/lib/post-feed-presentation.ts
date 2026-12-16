@@ -1,4 +1,4 @@
-import type { ShowcaseFeedItem } from '@/lib/showcase';
+import type { ShowcaseFeedItem, ShowcaseFeedPage } from '@/lib/showcase';
 import {
     OWN_RECIPE_LABEL,
     RECIPE_UNLOCKED_LABEL,
@@ -134,6 +134,35 @@ export function relativeTimeLabelInstant(value: string, now: number): number {
     const months = Math.floor(days / 30);
     const firstDay = months < 12 ? Math.max(35, months * 30) : Math.max(360, Math.floor(days / 365) * 365);
     return timestamp + firstDay * DAY;
+}
+
+/**
+ * `relativeTimeLabelInstant` for a page of ages: the latest of their own
+ * moments, at which each of them draws the label it draws at `now`, so the
+ * page's HTML stays the same until one of its labels moves. No later than
+ * `now`: an age rounded up can put its own moment half a second ahead, where
+ * another age may already read its next label. The feed hands it to the
+ * browser, which draws the cards' ages at it while it hydrates the server's
+ * HTML (`FeedClient`'s `renderedAt`).
+ */
+export function relativeTimeLabelsInstant(values: readonly string[], now: number): number {
+    if (values.length === 0) return now;
+    return Math.min(now, Math.max(...values.map((value) => relativeTimeLabelInstant(value, now))));
+}
+
+/** A page of Home's feed as its server render hands it to `FeedClient`. */
+export interface DrawnFeedPage {
+    feed: ShowcaseFeedPage | null;
+    /** The moment its cards' ages are drawn at (`relativeTimeLabelsInstant`); null without a page. */
+    renderedAt: number | null;
+}
+
+/** A page of the feed with the moment its ages are drawn at, taken as the page is read. */
+export function withAgesDrawnAt(feed: ShowcaseFeedPage | null, now = Date.now()): DrawnFeedPage {
+    return {
+        feed,
+        renderedAt: feed ? relativeTimeLabelsInstant(feed.items.map((item) => item.createdAt), now) : null,
+    };
 }
 
 export function formatRelativeTime(value: string, now = new Date()) {

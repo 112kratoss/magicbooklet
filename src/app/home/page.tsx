@@ -18,7 +18,7 @@ import {
   loadHomeWorkspaceGenerations,
 } from '@/lib/home-dashboard-service';
 import { getFeedChip } from '@/lib/post-feed-chips';
-import type { ShowcaseFeedPage } from '@/lib/showcase';
+import { withAgesDrawnAt, type DrawnFeedPage } from '@/lib/post-feed-presentation';
 import { getServerAuthState } from '@/lib/supabase-server';
 
 type HomeDashboardPageProps = {
@@ -33,19 +33,20 @@ function HomeFeedSection({
   data,
   initialChipId,
 }: {
-  data: Promise<ShowcaseFeedPage | null>;
+  data: Promise<DrawnFeedPage>;
   initialChipId: ReturnType<typeof getFeedChip>['id'];
 }) {
   // A null feed (the loader failed) hands the client an empty lane that
   // fetches page one itself, with its own Retry: a server-side failure used to
   // show a link back to the same render.
-  const feed = use(data);
+  const { feed, renderedAt } = use(data);
 
   return (
     <FeedClient
       initialFeed={feed}
       initialChipId={initialChipId}
       detailContext={HOME_FEED_DETAIL_CONTEXT}
+      renderedAt={renderedAt}
     />
   );
 }
@@ -109,7 +110,8 @@ export default async function HomeDashboardPage({ searchParams }: HomeDashboardP
 
   // Kicked off in parallel; each section streams in behind its own Suspense
   // boundary as its data settles.
-  const feedPromise = loadHomeFeed({ viewerUserId, chip, countryCode });
+  // With the moment its cards' ages are drawn at, which the browser hydrates them at.
+  const feedPromise = loadHomeFeed({ viewerUserId, chip, countryCode }).then((feed) => withAgesDrawnAt(feed));
   const workspacePromise = loadHomeWorkspaceGenerations({ userId: viewerUserId });
   const modelsPromise = loadHomeWhatsNewModels();
   const shelfPromise = loadHomeShelf({

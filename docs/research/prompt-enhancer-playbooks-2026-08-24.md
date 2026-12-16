@@ -559,10 +559,10 @@ What changed:
   before they replace "then".
 - In every shot script (HappyWan and Wan 3.0 too), a line quoted with no stop of its own now ends
   its sentence, so the next sentence no longer runs on from its closing quote.
-- The `timeline` profile had no playbook left and is gone. Its compiler stays as MiniMax H3's
-  fallback for a run from a frame, where its tests now point. The scorecard reads Kling's
-  segments and has three new cases (`kling-4.0/one-take`, `kling-4.0/sequence`,
-  `seedance-2-5/dialogue`).
+- The `timeline` profile keeps Kling 4.5 Preview (added on main the same day) and MiniMax H3's
+  fallback for a run from a frame, where the tests that read Seedance 2.5 as a timeline now point.
+  The scorecard reads Kling 4.0's segments and has three new cases (`kling-4.0/one-take`,
+  `kling-4.0/sequence`, `seedance-2-5/dialogue`).
 
 How it was judged: the scorecard, seven cases of the three models, three runs each, on main and
 on the branch, language-model calls only, with the Kie key alone in the process. Kie's Gemini 3.6

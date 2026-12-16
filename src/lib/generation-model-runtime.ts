@@ -132,6 +132,9 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   // google/gemini-omni-flash-1-2: `last_frame_url` "Must be sent together with
   // `first_frame_url`; cannot be used alone".
   'gemini-omni-1.2-flash',
+  // kling-4.5-preview/image-to-video: `last_frame_url` "can only be used together with
+  // `first_frame_url`; an end frame alone is not supported".
+  'kling-4.5-preview',
 ];
 
 /**
@@ -579,7 +582,10 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     text: 'grok-imagine/text-to-video',
     image: 'grok-imagine/image-to-video',
   },
-  'seedance-2-5': { default: 'bytedance/seedance-2-5' },
+  // `finish` renders a preview (Kie's draft, sent `draft: true` on the default) again at 1080p or
+  // 4k from its task id (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). Read
+  // strictly: a map without it must not send a finish to the default id.
+  'seedance-2-5': { default: 'bytedance/seedance-2-5', finish: 'bytedance/seedance-2-5-draft' },
   // Kling markets 3.0 Omni as "Kling O3"; the provider ids keep the versioned vendor prefix.
   'kling-o3': {
     default: 'kling-3.0-omni/text-to-video',
@@ -654,6 +660,13 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     default: 'ltx/2-5-pro-text-to-video',
     text: 'ltx/2-5-pro-text-to-video',
     image: 'ltx/2-5-pro-image-to-video',
+  },
+  // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, or a start frame (and
+  // optionally an end frame) on image-to-video.
+  'kling-4.5-preview': {
+    default: 'kling-4.5-preview/text-to-video',
+    text: 'kling-4.5-preview/text-to-video',
+    image: 'kling-4.5-preview/image-to-video',
   },
 };
 
@@ -824,6 +837,7 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
         {
           std: { false: model.pricing.std.noSound, true: model.pricing.std.withSound },
           pro: { false: model.pricing.pro.noSound, true: model.pricing.pro.withSound },
+          '4K': { false: model.pricing['4K'].noSound, true: model.pricing['4K'].withSound },
         },
       ));
     case 'seedance-1.5-pro':
@@ -885,6 +899,8 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'happywan-prime':
     case 'ltx-2.5-fast':
     case 'ltx-2.5-pro':
+    // kling-4.5-preview: one rate per second of output by resolution, text and frames alike.
+    case 'kling-4.5-preview':
       return perSecond(lookup(
         [selector('setting', 'resolution', { defaultValue: model.resolutions[0] })],
         model.pricing,
@@ -1578,6 +1594,9 @@ function pricingExpression(value: unknown): PricingExpression {
 
 function roundCost(value: number, rounding: unknown): number {
   if (rounding === 'none') return value;
+  // Floating point lands some whole products a hair over (25 × 8.8 = 220.00000000000003), which
+  // rounding up would bill a credit more: snap to a millionth first. models.ts's creditsUp agrees.
+  value = Math.round(value * 1e6) / 1e6;
   if (rounding === 'round') return Math.round(value);
   if (rounding === 'floor') return Math.floor(value);
   return Math.ceil(value);

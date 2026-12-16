@@ -138,6 +138,12 @@ import {
 import type { ClientErrorReportBody } from './client-error-report';
 import type { MediaDiagnosticsReport } from './media-diagnostics';
 import type { SeedanceAssetKind } from './model-catalog/seedance-assets';
+import {
+  parseSeedancePreviewFinishOffer,
+  SEEDANCE_PREVIEW_WORDS,
+  type SeedanceFinishResolution,
+  type SeedancePreviewFinishOffer,
+} from './seedance-preview/seedance-preview';
 import type { PlaybackMetricsReport } from './playback-metrics';
 import type {
   PresetListResponse,
@@ -1550,6 +1556,24 @@ export function createApiClient({
       request(`/api/generations/${generationId}/archive`, { method: 'POST' }),
     restoreGeneration: (generationId: string) =>
       request(`/api/generations/${generationId}/restore`, { method: 'POST' }),
+    // A Seedance 2.5 preview's finish (`lib/seedance-preview/`): the 1080p and 4K renders on
+    // offer with their prices, then the one the person chose, priced at most as shown.
+    getSeedancePreviewFinish: async (generationId: string): Promise<SeedancePreviewFinishOffer> => {
+      const body = await request<unknown>(`/api/generations/${encodeURIComponent(generationId)}/finish`);
+      const offer = parseSeedancePreviewFinishOffer(body);
+      if (!offer) throw new Error(SEEDANCE_PREVIEW_WORDS.loadFailed);
+      return offer;
+    },
+    startSeedancePreviewFinish: (
+      generationId: string,
+      body: { resolution: SeedanceFinishResolution; expectedCostCredits: number },
+      idempotencyKey?: string,
+    ) =>
+      request<GenerationStartResponse>(
+        `/api/generations/${encodeURIComponent(generationId)}/finish`,
+        generationStartInit(body, 'finish', idempotencyKey),
+        GENERATION_START_REQUEST_OPTIONS,
+      ),
     // Deletes the row outright. A post made from it stays (`linkedPostRetained`),
     // and the files it shows are left in place.
     deleteGeneration: (generationId: string) =>

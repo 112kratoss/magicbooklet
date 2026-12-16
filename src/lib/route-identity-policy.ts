@@ -79,6 +79,9 @@ const GUEST_ROUTES = [
   '/api/generations/active',
   '/api/generations/[id]',
   '/api/generations/[id]/archive',
+  // A Seedance 2.5 preview's finish: its offer (GET) and its start (POST), held and charged
+  // like the creators' own starts (seedance-preview-finish-service.ts).
+  '/api/generations/[id]/finish',
   '/api/generations/[id]/restore',
   '/api/generations/[id]/restore-media',
   // A creation's recipe, restored into the editor to make it again. A guest is
@@ -331,6 +334,7 @@ const SERVICE_ROUTES = [
   '/api/admin/moderation/posts',
   '/api/admin/moderation/subject-reports',
   '/api/admin/users/sanctions',
+  '/api/admin/users/referral-partner',
   '/api/admin/moderation/generations',
   '/api/admin/contact',
   '/api/admin/support',

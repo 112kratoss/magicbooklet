@@ -20,6 +20,7 @@ import {
   type GenerationModelValidationRuleType,
 } from '@/lib/generation-model-runtime';
 import { referenceMediaSlotMinSeconds } from '@/lib/provider-input-limits';
+import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export const GENERATION_MODEL_CATALOG_SCHEMA_VERSION = 3;
 // Stored releases still use schema-v2 descriptors. Schema v3 is a compact
@@ -252,8 +253,14 @@ export class CatalogError extends Error {
   }
 }
 
+// A choice whose value is not its own best name. Seedance 2.5's 'preview' resolution is Kie's
+// 480p draft, which both creators call Preview (ugc-mobile/lib/seedance-preview).
+const CHOICE_OPTION_LABELS: Readonly<Record<string, string>> = {
+  [SEEDANCE_PREVIEW_RESOLUTION]: SEEDANCE_PREVIEW_WORDS.optionLabel,
+};
+
 function labelForValue(value: string | number): string {
-  return String(value);
+  return CHOICE_OPTION_LABELS[String(value)] ?? String(value);
 }
 
 function choiceControl(
@@ -447,6 +454,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   'ltx-2.5-pro': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
+  // kling-4.5-preview/image-to-video (2026-12-16): `first_frame_url`, and `last_frame_url` only
+  // with it; no reference pictures, clips or tracks (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: true },
 };
 
 /**
@@ -823,7 +833,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'grok-imagine-video', 'kling-3.0-turbo', 'seedance-2-mini', 'wan-2.7', 'hailuo-2.3',
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
-        'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro',
+        'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,

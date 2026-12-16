@@ -13,6 +13,7 @@ import { loadAnonymousHomeFeed, loadAnonymousHomeShelf } from '@/lib/anonymous-h
 import type { HomeWhatsNewModel } from '@/lib/home-dashboard';
 import { loadHomeWhatsNewModels } from '@/lib/home-dashboard-service';
 import type { HomeShelfItem } from '@/lib/home-shelf';
+import { withAgesDrawnAt, type DrawnFeedPage } from '@/lib/post-feed-presentation';
 import { PRICING_CURRENCY, PRICING_PLAN_MAP } from '@/lib/pricing';
 import { getInlineShowcasePriorityPoster } from '@/lib/showcase-priority-poster';
 import {
@@ -21,7 +22,6 @@ import {
   buildWebSiteSchema,
   siteConfig,
 } from '@/lib/seo';
-import type { ShowcaseFeedPage } from '@/lib/showcase';
 
 /**
  * The signed-out `/`. Same shell as the signed-in dashboard — community feed
@@ -35,8 +35,8 @@ import type { ShowcaseFeedPage } from '@/lib/showcase';
  * Pinned by anonymous-home-page-cache.test.tsx.
  */
 
-async function AnonymousFeedSection({ data }: { data: Promise<ShowcaseFeedPage | null> }) {
-  const feed = await data;
+async function AnonymousFeedSection({ data }: { data: Promise<DrawnFeedPage> }) {
+  const { feed, renderedAt } = await data;
 
   if (!feed) {
     // The loader failed during this render. This page is cached and shared, so
@@ -65,6 +65,7 @@ async function AnonymousFeedSection({ data }: { data: Promise<ShowcaseFeedPage |
       initialFeed={feed}
       initialChipId="for-you"
       detailContext={HOME_FEED_DETAIL_CONTEXT}
+      renderedAt={renderedAt}
       initialPriorityPreview={priorityPost && priorityMedia && inlinePriorityPreview
         ? {
             postId: priorityPost.id,
@@ -164,7 +165,9 @@ export default function AnonymousHome() {
   // The feed and the shelf through caches kept as long as the page: read
   // straight from their own, they held `/` to a one-minute rebuild
   // (anonymous-home-data.ts).
-  const feedPromise = loadAnonymousHomeFeed();
+  // With the moment its cards' ages are drawn at: a visit can hydrate this page up to its whole
+  // window later, and draws them as drawn here (FeedClient's `renderedAt`).
+  const feedPromise = loadAnonymousHomeFeed().then((feed) => withAgesDrawnAt(feed));
   const modelsPromise = loadHomeWhatsNewModels();
   const shelfPromise = loadAnonymousHomeShelf();
 

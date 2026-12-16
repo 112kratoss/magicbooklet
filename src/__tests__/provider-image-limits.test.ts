@@ -17,6 +17,7 @@ const MB = 1024 * 1024;
  */
 const KIE_IMAGE_LIMITS: Record<string, Array<[string, number] | [string, number, 'total']>> = {
   'flux-2/pro-image-to-image': [['input_urls', 10]],
+  'kling-4.5-preview/image-to-video': [['first_frame_url', 30], ['last_frame_url', 30]],
   'grok-imagine/image-to-image': [['image_urls', 10]],
   'grok-imagine/image-to-video': [['image_urls', 10]],
   'hailuo/2-3-image-to-video-standard': [['image_url', 10]],
@@ -101,6 +102,9 @@ const NO_DOCUMENTED_IMAGE_LIMIT = new Set([
   // Read 2026-11-14: Kling 4.0 Flash's pages name no file size either.
   'kling-4.0/flash-reference-to-video',
   'kling-4.0/flash-keyframe-to-video',
+  // Seedance 2.5's finish is sent a draft's task id and a resolution, never a picture
+  // (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
+  'bytedance/seedance-2-5-draft',
 ]);
 
 function measured(images: ProviderRequestImage[], sizes: Array<number | null>) {

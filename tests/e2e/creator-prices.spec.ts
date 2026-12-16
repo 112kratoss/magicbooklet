@@ -152,6 +152,31 @@ test('a remix the balance cannot cover stays on its original, with Top up in Gen
   await expect(page.getByText(/Fitted to your/)).toHaveCount(0);
 });
 
+// Kie's draft mode (owner, 2026-12-16; ugc-mobile/lib/seedance-preview): Seedance 2.5 offers Preview after its
+// final resolutions, priced as 480p, and says what it is once chosen.
+test('Seedance 2.5 offers Preview last, priced as 480p, and says what it is', async ({ page }) => {
+  await signIn(page);
+  await answerQuotes(page, pricesNearProduction);
+  await answerIntenseRemix(page);
+
+  await page.goto(INTENSE_REMIX_PATH, COLD_PAGE);
+  await expect(page.getByText('Settings pre-filled from "intense".')).toBeVisible(COLD_PAGE);
+  await settingsChip(page).click();
+  const settings = page.getByRole('dialog', { name: 'Generation settings' });
+  const preview = settings.getByRole('radio', { name: /^Preview, 140 credits/ });
+  await expect(preview).toBeVisible(COLD_PAGE);
+  const resolutions = await settings.getByRole('radio', { name: /^(480p|720p|1080p|4k|Preview), / }).evaluateAll(
+    (radios) => radios.map((radio) => (radio.getAttribute('aria-label') ?? radio.textContent ?? '').split(',')[0]),
+  );
+  expect(resolutions).toEqual(['480p', '720p', '1080p', '4k', 'Preview']);
+  await expect(settings).not.toContainText('A quick 480p take');
+
+  await preview.click();
+  await expect(settings).toContainText('A quick 480p take you can finish in 1080p or 4K within 7 days.');
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: Preview · 9:16 · 5s · Sound off');
+});
+
 // A remix keeps no draft, so the pricing page its packs offer is told the remix, and Pricing's way
 // back opens it again on its original (2026-11-02). Pricing's first request compiles it.
 test('a remix\'s packs lead to Pricing and back to the remix', async ({ page }) => {

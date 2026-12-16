@@ -19,6 +19,7 @@ import {
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 import { descriptorBeforeKieCatalogInputs, operationBeforeKieCatalogInputs } from './fixtures/kie-catalog-inputs-2026-10-29';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-10-29-kie-catalog-inputs: three web video models whose published inputs disagreed
@@ -74,9 +75,9 @@ const previous: Record<string, ManifestEntry> = {
 const CHANGED = ['grok-imagine-video', 'grok-imagine-video-1.5', 'seedance-1.5-pro'] as const;
 
 // A release carries a model offered nowhere, so its entries are read off the full build.
-const releaseBuild = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true });
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operations = buildCodeGenerationModelOperations();
+const releaseBuild = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true }));
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const operations = operationsBeforeKieSync(buildCodeGenerationModelOperations());
 
 function entry(modelId: string): ManifestEntry {
   const found = manifest.entries.find((candidate) => candidate.modelId === modelId);

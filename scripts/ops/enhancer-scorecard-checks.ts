@@ -133,6 +133,8 @@ function grammarFault(
       return /\[(?:push in|pull out|pan (?:left|right)|tilt (?:up|down)|truck (?:left|right)|zoom (?:in|out)|static shot|tracking shot|pedestal (?:up|down)|shake)[^\]]*\]/i.test(prompt)
         ? null
         : 'no bracket camera command';
+    case 'timeline':
+      return timelineIsContiguous(prompt, context.duration);
     case 'prose-cuts':
       // Lightricks' form: cuts as sentences and no section labels.
       if (/\bShot \d+\s*[:(\[]/.test(prompt)) return 'a numbered shot';

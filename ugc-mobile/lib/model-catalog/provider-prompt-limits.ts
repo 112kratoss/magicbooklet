@@ -113,6 +113,9 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'minimax-h3-image': { maxLength: 5000 }, // minimax-h3/text-to-image:178-189; image-edit:192-205 (read 2026-11-14)
   'ltx-2.5-fast': { maxLength: 5000 }, // ltx/2-5-fast-text-to-video:103-108; 2-5-fast-image-to-video:116-121 (read 2026-12-12)
   'ltx-2.5-pro': { maxLength: 5000 }, // ltx/2-5-pro-text-to-video:102-107; 2-5-pro-image-to-video:110-115 (read 2026-12-12)
+  // kling/v4-5-preview-text-to-video:127-148 and image-to-video:128-144 (read 2026-12-16): 52,000
+  // characters, 22,000 with no English in them; held to the ceiling, which is under both.
+  'kling-4.5-preview': { maxLength: 20480 },
 };
 
 /** The rule a model's provider sets on its prompt, or null where only the shared limit applies. */

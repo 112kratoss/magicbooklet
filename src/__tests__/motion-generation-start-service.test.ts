@@ -256,7 +256,7 @@ describe('startMotionGenerationForRoute', () => {
       duration: 6,
       characterOrientation: 'image',
       mode: '1080p',
-      quotedCostCredits: 162,
+      quotedCostCredits: 182,
       sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
       characterImage: expect.objectContaining({
         kind: 'image',
@@ -292,7 +292,7 @@ describe('startMotionGenerationForRoute', () => {
       predictionId: 'task-motion-2',
       generationId: 'gen-motion-2',
       remainingCredits: 500,
-      cost: 216,
+      cost: 242,
     });
     probeMediaDurationSecondsMock.mockResolvedValueOnce(7.3);
 
@@ -305,10 +305,10 @@ describe('startMotionGenerationForRoute', () => {
       adminSupabase: createClientMock().client,
     });
 
-    // Kling 3.0 at 1080p is 27 credits a second: 8 s, not the 30 s the body named.
+    // Kling 3.0 at 1080p is 30.2 credits a second: 8 s, not the 30 s the body named.
     expect(startMotionGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
       duration: 8,
-      quotedCostCredits: 216,
+      quotedCostCredits: 242,
     }));
   });
 
@@ -328,8 +328,8 @@ describe('startMotionGenerationForRoute', () => {
     expect(refusal).toBeInstanceOf(ReferenceDurationChangedError);
     expect(refusal).toMatchObject({
       status: 409,
-      quotedCostCredits: 11,
-      costCredits: 330,
+      quotedCostCredits: 13,
+      costCredits: 378,
       inputs: [{ index: 0, slot: 'referenceVideo', durationSeconds: 29.6 }],
     });
     expect(startMotionGenerationMock).not.toHaveBeenCalled();

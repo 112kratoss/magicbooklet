@@ -20,6 +20,7 @@ import {
 import { descriptorBeforeKlingElementMinimum } from './fixtures/kling-element-min-duration-2026-10-30';
 import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-10-28';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 
 /**
  * Release 2026-10-28-mini-default-video: Seedance 2 Mini becomes the default video model on
@@ -75,8 +76,8 @@ const previous = {
 
 const CHANGED = ['seedance-2-mini', 'kling-3.0-video'] as const;
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operations = buildCodeGenerationModelOperations();
+const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const operations = operationsBeforeKieSync(buildCodeGenerationModelOperations());
 
 function entry(modelId: string): ManifestEntry {
   const found = manifest.entries.find((candidate) => candidate.modelId === modelId);
