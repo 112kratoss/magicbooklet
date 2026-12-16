@@ -52,6 +52,7 @@ import { openAllowlistedRemoteMedia } from '@/lib/remote-media-security';
 import {
   createGenerationShowcaseDerivative,
   ensureGenerationPostCoverMedia,
+  generationCoverMediaKind,
   getCanonicalGenerationShowcaseAssetPath,
   normalizeGenerationShowcaseCategory,
   removeGenerationShowcaseDerivative,
@@ -224,6 +225,12 @@ export type ShowcasePublishServiceDependencies = {
   loadGenerationPostVisibility: typeof loadGenerationPostVisibility;
   /** Where the route sends work that need not hold its answer (Next's `after`). */
   runAfterResponse?: RunAfterResponse;
+  /**
+   * Starts the media repair sweep now rather than at its next scheduled pass,
+   * under the sweep's own job lock: one worker at a time, so a burst of
+   * publishes never runs one ffmpeg per request.
+   */
+  wakeMediaPreviewRepair: () => Promise<unknown>;
 };
 
 export type ShowcasePublishServiceResult =
@@ -301,7 +308,18 @@ function resolveDependencies(
     notifyPostedRemix: dependencies?.notifyPostedRemix ?? notifyPostedRemix,
     loadGenerationPostVisibility: dependencies?.loadGenerationPostVisibility ?? loadGenerationPostVisibility,
     runAfterResponse: dependencies?.runAfterResponse,
+    wakeMediaPreviewRepair: dependencies?.wakeMediaPreviewRepair ?? wakeMediaPreviewRepair,
   };
+}
+
+/** What the sweep's run log records as having started it. */
+const CREATION_PUBLISH_REPAIR_TRIGGER = 'creation-publish';
+
+async function wakeMediaPreviewRepair() {
+  // Loaded here rather than at the top: the job module reaches this one back
+  // (through generation-input-media-import), and only a video's publish needs it.
+  const { runMediaPreviewRepairBackendJob } = await import('@/lib/backend-job-executions');
+  return runMediaPreviewRepairBackendJob({ triggerRoute: CREATION_PUBLISH_REPAIR_TRIGGER });
 }
 
 function detectCategoryFromModel(model: string): ShowcaseCategory {
@@ -1425,6 +1443,35 @@ export async function publishGenerationToShowcaseForRoute({
       });
       if (coverMedia.error) {
         logBackendError('failed_to_record_generation_post_cover_media', { error: coverMedia.error });
+      } else if (
+        (coverMedia.outcome === 'created' || coverMedia.outcome === 'repointed')
+        && generationCoverMediaKind({
+          generationId: generation.id,
+          category: detectedCategory ?? 'image',
+          showcaseAssetPath: nextShowcaseAssetPath,
+        }) === 'video'
+      ) {
+        // The row's feed copy starts pending, and until it exists the feed has
+        // nothing to play: a fresh video sat on Home as a still with a Play
+        // badge until the sweep's next pass, up to ten minutes later. So the
+        // sweep is woken behind the answer, never in front of it: a caller with
+        // no after-response queue leaves the row to the scheduled pass. The
+        // sweep holds its own job lock, so a wake while it runs only records a
+        // skipped run, and that pass, or the next, makes the copy.
+        const { runAfterResponse, wakeMediaPreviewRepair: wake } = resolvedDependencies;
+        const publishedPostId = postId;
+        if (runAfterResponse) {
+          try {
+            runAfterResponse(() => wake().then(
+              () => undefined,
+              (error: unknown) => {
+                logBackendError('failed_to_wake_media_preview_repair', { error, postId: publishedPostId });
+              },
+            ));
+          } catch (error) {
+            logBackendError('failed_to_wake_media_preview_repair', { error, postId: publishedPostId });
+          }
+        }
       }
     } catch (coverMediaError) {
       // A thrown client error must not escape either: everything the caller

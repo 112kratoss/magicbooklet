@@ -299,6 +299,43 @@ async function readGenerationCoverSize(
 }
 
 /**
+ * What a creation's public derivative is, read the way its post's media row is
+ * written: only the creation's own derivative counts (null for anything else),
+ * and the stored file's extension outranks the category, so a `.mp4` is a video
+ * whatever the category says. The copier chose that extension from the same
+ * category, so the stored file and the row describe one thing.
+ */
+function describeGenerationCoverSource({
+  showcaseAssetPath,
+  generationId,
+  category,
+}: {
+  showcaseAssetPath: string | null | undefined;
+  generationId: string;
+  category: GenerationShowcaseCategory;
+}): { derivativePath: string; sourceName: string; contentType: string; mediaKind: 'image' | 'video' } | null {
+  const derivativePath = getCanonicalGenerationShowcaseAssetPath(showcaseAssetPath, generationId);
+  if (!derivativePath) return null;
+  const sourceName = derivativePath.split('/').pop() || `${generationId}`;
+  const contentType = inferShowcaseContentType(sourceName, category);
+  return { derivativePath, sourceName, contentType, mediaKind: contentType.startsWith('video/') ? 'video' : 'image' };
+}
+
+/**
+ * Whether the media row `ensureGenerationPostCoverMedia` writes for this
+ * derivative is a picture or a video, or null where it writes none. A video's
+ * row starts with its feed copy (rendition) pending, and until that copy exists
+ * the feed gives the post nothing to play (`resolvePostVideoFeedStreamUrl`).
+ */
+export function generationCoverMediaKind(input: {
+  showcaseAssetPath: string | null | undefined;
+  generationId: string;
+  category: GenerationShowcaseCategory;
+}): 'image' | 'video' | null {
+  return describeGenerationCoverSource(input)?.mediaKind ?? null;
+}
+
+/**
  * Gives a generation-backed post the `post_media` row its public derivative
  * needs, and keeps that row pointed at the derivative the post actually serves.
  *
@@ -313,8 +350,11 @@ async function readGenerationCoverSize(
  * Derivatives are left pending for the sweeps rather than built here: publish
  * stays fast, and nothing regresses while they wait, because the feed grafts
  * the generation's preview onto a cover that has none and
- * `resolvePostVideoFeedStreamUrl` keeps a pending rendition poster-only. The
- * row's size is not left waiting: it starts as the generation's recorded
+ * `resolvePostVideoFeedStreamUrl` keeps a pending rendition poster-only. A
+ * video stays poster-only only until its feed copy is made, so the publish
+ * wakes the sweep behind its answer for a video row this writes (the publish
+ * service, `wakeMediaPreviewRepair`) rather than leave it to the next scheduled
+ * pass, up to ten minutes later. The row's size is not left waiting: it starts as the generation's recorded
  * preview size, so the cover has a ratio from the moment it is published.
  *
  * Publishing re-runs on every caption edit and visibility flip, so this is
@@ -347,18 +387,11 @@ export async function ensureGenerationPostCoverMedia({
   outcome: 'created' | 'repointed' | 'unchanged' | 'skipped' | 'failed';
   error: { message?: string } | null;
 }> {
-  // Only the generation's own derivative may become its post's media row.
-  const derivativePath = getCanonicalGenerationShowcaseAssetPath(showcaseAssetPath, generationId);
-  if (!derivativePath) {
+  const cover = describeGenerationCoverSource({ showcaseAssetPath, generationId, category });
+  if (!cover) {
     return { outcome: 'skipped', error: null };
   }
-
-  const sourceName = derivativePath.split('/').pop() || `${generationId}`;
-  // The copier chose the extension from this same category, so the stored file
-  // and the row describe one thing. A `.mp4` still reads as video even when the
-  // category says otherwise: the extension check inside runs first.
-  const contentType = inferShowcaseContentType(sourceName, category);
-  const mediaKind: 'image' | 'video' = contentType.startsWith('video/') ? 'video' : 'image';
+  const { derivativePath, sourceName, contentType, mediaKind } = cover;
   // Images have nothing to transcode; `skipped` is their terminal state.
   const renditionStatus = mediaKind === 'video' ? 'pending' : 'skipped';
 
