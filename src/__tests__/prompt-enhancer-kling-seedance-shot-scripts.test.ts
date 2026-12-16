@@ -172,6 +172,14 @@ describe('a cut the creator asks Kling 4.0 for', () => {
     expect(count(prompt, 'Cut to the shop sign')).toBe(1);
   });
 
+  it('is written once where the planner also opened the next shot on it', () => {
+    const twice = { ...PLAN, shots: [{ ...PLAN.shots[0], transition: 'Cut to the shop sign.' }, { ...PLAN.shots[1], actionBeat: 'Cut to a close-up: she flips the sign.' }] };
+    const prompt = enhanced('kling-4.0', twice, { duration: 10 }, REQUEST);
+
+    expect(prompt).toMatch(/^5-10s: Cut to a close-up: she flips the sign\./m);
+    expect(count(prompt, 'Cut to')).toBe(1);
+  });
+
   it('is not written where the transition names no cut', () => {
     const prompt = enhanced('kling-4.0', plan('The movement carries on into the next moment.'), { duration: 10 }, REQUEST);
 

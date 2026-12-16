@@ -3987,13 +3987,15 @@ function compileShotScriptPrompt(
         const start = Math.round(cursor);
         cursor += beatLength;
         const end = index === shots.length - 1 ? totalSeconds ?? 0 : Math.round(cursor);
+        const beat = beatOf(shot, index === 0 ? plan.subjectAction : '');
         // The cut the planner gave the shot before, where the guide writes one at the head of the
-        // part it cuts to: "5-10s: Cut to her sprinting up the steps. …".
-        const cutIn = dialect.writesCuts && index > 0 ? cutOutOf(shots[index - 1]) : '';
+        // part it cuts to ("5-10s: Cut to her sprinting up the steps. …"), unless the part opens
+        // on a cut of its own.
+        const cutIn = dialect.writesCuts && index > 0 && !OPENS_ON_CUT.test(beat) ? cutOutOf(shots[index - 1]) : '';
         return {
           label: dialect.shotLabel(index + 1, totalSeconds === null ? null : [start, end]),
           // A shot opens on a capital, whatever the planner's first field opened on.
-          text: capitalizeFirst(joinPromptSentences([cutIn, beatOf(shot, index === 0 ? plan.subjectAction : ''), cameraOf(shot)])),
+          text: capitalizeFirst(joinPromptSentences([cutIn, beat, cameraOf(shot)])),
           dialogue: shot.dialogue,
         };
       }),
