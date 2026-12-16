@@ -1013,13 +1013,10 @@ function buildImagePlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
 }
 
 function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
-  // A timeline model's single clip is a run of beats, each a shots entry the compiler gives a
-  // time window. Told "at most one detailed shot entry", the planner wrote every beat, with time
-  // stamps of its own, into one shot, and the timeline came out as one window around them all.
-  // The shot-script and H3 profiles read a clip the same way: the compiler numbers each entry
-  // and gives it its seconds or its cut time.
-  const readsTimeline = playbook?.compilerProfile === 'timeline'
-    || playbook?.compilerProfile === 'shot-script'
+  // A shot-script or H3 clip is a run of beats, each a shots entry the compiler numbers and gives
+  // its seconds or its cut time. Told "at most one detailed shot entry", a planner wrote every
+  // beat, with time stamps of its own, into one shot, and the clip came out as one long beat.
+  const readsTimeline = playbook?.compilerProfile === 'shot-script'
     || playbook?.compilerProfile === 'h3-fields';
   const readsH3Fields = playbook?.compilerProfile === 'h3-fields';
   // LTX 2.5's paragraph writes its shots one after another, each cut named in prose.
@@ -1031,7 +1028,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
     : readsTimeline
-      ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
+      ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3, and a clip of 5 seconds or less, or one the creator wants as a single take, has 1. Give each beat its own actionBeat and camera.`
       : writesProseCuts
         ? 'This model reads one clip as one paragraph. Return one shots entry for a single take, or two to four when the creator asks for cuts or for separate views: in order, each with its own actionBeat and camera, and from the second on a transition naming how it cuts in ("hard cut", "match cut", "dissolve").'
         : 'Single-shot is active. Keep the plan focused on one clip and use at most one detailed shot entry.';
@@ -3519,8 +3516,9 @@ function compileTimelinePrompt(
 
   const sound = soundStillToWrite(plan, [summary, ...plannedBeats].join(' '));
   const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
-  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off; the
-  // creator's spoken line is still written.
+  // A model with a sound switch gets no audio line on a run that has it off; the creator's spoken
+  // line is still written. (MiniMax H3, its one user since Seedance 2.5 took a shot list, always
+  // makes sound.)
   const audioLine = runHasSoundOff(playbook, context)
     ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
     : audioParts.length > 0
@@ -3726,8 +3724,14 @@ function writeSpokenLines(
   parts: Array<{ text: string; dialogue: string }>,
   planDialogue: string,
   marks: SpeechMarks,
+  // A line written where no text speaks it, in a form of the model's own (Seedance 2.5's
+  // "Dialogue (speaker)"); else the lead and the line in the marks.
+  writeLine?: (lead: string, line: string) => string,
 ): { parts: string[]; unspoken: string[]; lines: string[] } {
   const marksFor = (line: string) => (typeof marks === 'function' ? marks(line) : marks);
+  const lineWithLead = (lead: string, line: string) => (
+    writeLine ? writeLine(lead, line) : spokenLineInMarks(lead, line, marksFor(line))
+  );
   const placed = new Set<string>();
   const lines: string[] = [];
   const markedIn = (text: string, spoken: SpokenLine): string | null => {
@@ -3755,7 +3759,7 @@ function writeSpokenLines(
       placed.add(comparableWords(speech.line));
       lines.push(speech.line);
       text = markedIn(text, speech.spoken)
-        ?? joinPromptSentences([text, spokenLineInMarks(speech.lead, speech.line, marksFor(speech.line))]);
+        ?? joinPromptSentences([text, lineWithLead(speech.lead, speech.line)]);
     }
     return text;
   });
@@ -3782,7 +3786,7 @@ function writeSpokenLines(
       }
     }
     if (!found) {
-      unspoken.push(spokenLineInMarks(speech.lead, speech.line, marksFor(speech.line)));
+      unspoken.push(lineWithLead(speech.lead, speech.line));
     }
   }
 
@@ -3817,12 +3821,44 @@ interface ShotScriptDialect {
   shotLabel: (index: number, seconds: readonly [start: number, end: number] | null) => string;
   /** The marks around a spoken line. */
   speech: readonly [string, string];
+  /** A spoken line with its speaker, where the guide writes the speaker in a form of its own. */
+  spokenLine?: (lead: string, line: string) => string;
   /** The first words of a clip that is one take. */
   singleTake?: string;
   /** Written after the spoken lines of a clip that makes sound. */
   afterSpeech?: string;
   /** The exclusion written where the clip makes sound and its creator asked for no speech. */
   whenNobodySpeaks?: string;
+  /** What opens the sound of a clip that makes sound, where the guide gives it a label. */
+  soundLabel?: string;
+  /** The sound of a clip that makes sound and has none scripted, where the guide asks for quiet so. */
+  quietWhenUnscripted?: string;
+}
+
+/**
+ * A Seedance 2.5 line in its guide's forms: `Dialogue (speaker): "…"`, as its shot list writes
+ * one, and `Speaker's line (emotion): "…"` where the planner gave the delivery, the form its FAQ
+ * gives for lines played differently, since a tone written beside single words brought burnt-in
+ * subtitles. A lead that already says who speaks and how ("The baker says softly"), or is in one
+ * of these forms, is written as it stands.
+ */
+function seedanceSpokenLine(lead: string, line: string): string {
+  const quoted = `"${line}"`;
+  const named = normalizeText(lead).replace(/[\s:,]+$/, '');
+  const speaker = named.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').replace(/[\s,]+$/, '').trim();
+  if (!speaker) {
+    return `Dialogue: ${quoted}`;
+  }
+  if (new RegExp(SPEECH_VERB.source, 'i').test(named) || /^dialogue$|['’]s\s+line$/i.test(speaker)) {
+    return `${capitalizeFirst(named)}: ${quoted}`;
+  }
+  const manner = [...named.matchAll(/\(([^)]*)\)/g)]
+    .map((match) => match[1].trim())
+    .filter((part) => part.length > 0)
+    .join(', ');
+  return manner
+    ? `${capitalizeFirst(speaker)}'s line (${manner}): ${quoted}`
+    : `Dialogue (${speaker}): ${quoted}`;
 }
 
 const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
@@ -3843,6 +3879,27 @@ const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
     afterSpeech: 'Lip sync.',
     whenNobodySpeaks: 'no dialogue',
   },
+  // Kling's 4.0 user guide (kling.ai, 2026-11-04, read 2026-12-16): the sequence of events in
+  // segments of seconds ("0–3 seconds: …"), a line in quotes in its own language after who says
+  // it and how, the sound under an Audio heading, "No dialogue" in the audio of a clip with none,
+  // and a clip meant as one take saying so, since its storyboard splits a clip into shots unless
+  // told. Kling 4.0 Flash shares the guide and the playbook.
+  'kling-4.0': {
+    shotLabel: (index, seconds) => (seconds ? `${seconds[0]}-${seconds[1]}s:` : `Shot ${index}:`),
+    speech: ['"', '"'],
+    singleTake: 'One continuous shot, no cuts.',
+    whenNobodySpeaks: 'no dialogue',
+    soundLabel: 'Audio:',
+  },
+  // ByteDance's Seedance 2.5 prompt guide (BytePlus, updated 2026-12-15, read 2026-12-16): the plot
+  // as a shot list, "Shot 1 (0-3s): …", each shot with its own line; "No BGM" asks for the scene's
+  // own sound alone, which a run with sound on and nothing scripted is given, so no score is added.
+  'seedance-2-5': {
+    shotLabel: (index, seconds) => (seconds ? `Shot ${index} (${seconds[0]}-${seconds[1]}s):` : `Shot ${index}:`),
+    speech: ['"', '"'],
+    spokenLine: seedanceSpokenLine,
+    quietWhenUnscripted: 'Natural ambient sound only, no BGM.',
+  },
 };
 
 const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {
@@ -3859,11 +3916,17 @@ const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {
 const CREATOR_RULES_OUT_SPEECH = /\b(?:no|without|never)\s+(?:any\s+)?(?:dialogue|dialog|talking|speech|spoken\s+words?|speaking(?=\s*(?:[,.;!?]|$)))\b|\b(?:nobody|no\s+one)\s+(?:speaks|talks)\b/i;
 
 /**
- * A clip as a director's brief, in the order HappyWan's and Wan 3.0's own guides give: what holds
- * for the whole clip, then one numbered shot per beat with its seconds, then the sound, then what
- * must not appear. A clip of one beat is one paragraph with no label. The planner writes the
- * sentences; the labels, the seconds and the marks around speech are written here, so each model
- * reads its own grammar whatever the planner did.
+ * Words that name a cut: "cut to", "cuts back to", "a quick cut", "jump cuts", "a cutaway". A clip
+ * of one beat that names one is not told it is a single take. "She cuts the bread" names none.
+ */
+const NAMES_A_CUT = /\bcuts?\s+(?:back\s+)?to\b|\b(?:hard|quick|jump|match|smash|straight)[-\s]cuts?\b|\bcutaways?\b/i;
+
+/**
+ * A clip as a director's brief, in the order the guides of HappyWan, Wan 3.0, Kling 4.0 and
+ * Seedance 2.5 give: what holds for the whole clip, then one numbered shot per beat with its
+ * seconds, then the sound, then what must not appear. A clip of one beat is one paragraph with no
+ * label. The planner writes the sentences; the labels, the seconds and the marks around speech
+ * are written here, so each model reads its own grammar whatever the planner did.
  */
 function compileShotScriptPrompt(
   plan: VideoScenePlan,
@@ -3921,18 +3984,27 @@ function compileShotScriptPrompt(
 
   // The creator's lines are written whatever the sound switch says: left out, the safeguard puts
   // a quoted line back as words to draw on the picture.
-  const spoken = writeSpokenLines(script, plan.dialogue, dialect.speech);
-  const parts = spoken.parts.map((text, index) => [script[index].label, text].filter((piece) => piece.length > 0).join(' '));
+  const spoken = writeSpokenLines(script, plan.dialogue, dialect.speech, dialect.spokenLine);
+  // A line quoted with no stop of its own ('"Morning, everyone"') ends the sentence it closes, or
+  // the next sentence runs on from its closing mark.
+  const asSentence = (text: string) => (text.length > 0 ? ensureSentence(text) : text);
+  const spokenParts = spoken.parts.map(asSentence);
+  const parts = spokenParts.map((text, index) => [script[index].label, text].filter((piece) => piece.length > 0).join(' '));
   const someoneSpeaks = spoken.lines.length > 0;
-  const written = spoken.parts.join(' ');
+  const written = spokenParts.join(' ');
   // Every line the script holds, for the two checks below that read a plan's one `dialogue`.
   const everyLine = { ...plan, dialogue: normalizeText(plan.dialogue) || (spoken.lines.length === 1 ? `"${spoken.lines[0]}"` : '') };
-  const cue = soundOn ? soundStillToWrite(everyLine, written).audioCue : '';
+  const planned = soundOn ? soundStillToWrite(everyLine, written).audioCue : '';
+  // Under a label of the guide's own, the planner's own label would be written twice.
+  const cue = dialect.soundLabel ? normalizeText(planned).replace(/^(?:audio|sound)\s*:\s*/i, '') : planned;
   const soundLines = [
-    ...spoken.unspoken,
+    ...spoken.unspoken.map(asSentence),
     soundOn && someoneSpeaks ? dialect.afterSpeech ?? '' : '',
-    cue ? ensureSentence(capitalizeFirst(cue)) : '',
+    cue ? ensureSentence(capitalizeFirst(cue)) : (soundOn ? dialect.quietWhenUnscripted ?? '' : ''),
   ].filter((line) => line.length > 0);
+  const sound = soundOn && dialect.soundLabel && soundLines.length > 0
+    ? [`${dialect.soundLabel} ${soundLines.join(' ')}`]
+    : soundLines;
   const continuity = plan.continuityAnchors.length > 0
     ? ensureSentence(oneTake
       ? `Preserve ${listWithAnd(plan.continuityAnchors)}`
@@ -3952,10 +4024,12 @@ function compileShotScriptPrompt(
   );
 
   if (oneTake) {
-    return joinPromptSentences([dialect.singleTake ?? '', ...parts, ...soundLines, continuity, closing]);
+    // A take the creator or the planner cut is not called one take.
+    const cutNamed = NAMES_A_CUT.test(`${written} ${withoutQuotedStretches(userPrompt)}`);
+    return joinPromptSentences([cutNamed ? '' : dialect.singleTake ?? '', ...parts, ...sound, continuity, closing]);
   }
 
-  return [...parts, soundLines.join(' '), continuity, closing]
+  return [...parts, sound.join(' '), continuity, closing]
     .filter((line) => line.length > 0)
     .join('\n');
 }
@@ -4187,8 +4261,6 @@ function compileVideoPrompt(
       return compileSeedancePrompt(plan, context, playbook, userPrompt);
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
-    case 'timeline':
-      return compileTimelinePrompt(plan, context, playbook);
     case 'shot-script':
       return compileShotScriptPrompt(plan, context, playbook, userPrompt);
     case 'h3-fields':

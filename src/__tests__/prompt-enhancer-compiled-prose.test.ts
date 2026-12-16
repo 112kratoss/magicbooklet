@@ -48,11 +48,18 @@ function count(text: string, needle: string): number {
   return text.toLowerCase().split(needle.toLowerCase()).length - 1;
 }
 
+/**
+ * The timeline compiler's one user since Seedance 2.5 took a shot list (2026-12-16): a MiniMax H3
+ * run from a frame, whose three fields are written only for a clip from text alone.
+ */
+const FROM_A_FRAME: EnhancerContext = { duration: 10, sound: true, hasStartImage: true };
+
 describe.each([
   'kling-3.0-turbo',
   'seedance-2',
   'seedance-2-5',
   'kling-3.0-video',
+  'kling-4.0',
   'veo-3.1',
 ])('a compiled %s prompt', (model) => {
   const prompt = compile(model, SPOKEN_PLAN);
@@ -73,7 +80,7 @@ describe.each([
 });
 
 describe('a line the planner also wrote into the audio cue', () => {
-  it.each(['seedance-2', 'kling-3.0-turbo', 'seedance-2-5'])('is spoken once by %s, and the rest of the cue stays', (model) => {
+  it.each(['seedance-2', 'kling-3.0-turbo', 'seedance-2-5', 'kling-4.0'])('is spoken once by %s, and the rest of the cue stays', (model) => {
     const prompt = compile(model, {
       ...SPOKEN_PLAN,
       audioCue: `Barista speaking cheerfully: "${LINE}" Gentle cafe murmur and a quiet espresso machine.`,
@@ -95,7 +102,7 @@ describe('a line the planner also wrote into the audio cue', () => {
 });
 
 describe('the line where the narrative speaks it', () => {
-  it.each(['kling-3.0-turbo', 'seedance-2', 'seedance-2-5', 'kling-3.0-video'])('%s reads it in double quotes', (model) => {
+  it.each(['kling-3.0-turbo', 'seedance-2', 'seedance-2-5', 'kling-3.0-video', 'kling-4.0'])('%s reads it in double quotes', (model) => {
     expect(compile(model, SPOKEN_PLAN)).toContain(`while saying "${LINE}"`);
   });
 
@@ -186,7 +193,7 @@ describe('short lowercase fragments', () => {
   });
 });
 
-describe('a timeline prompt (Seedance 2.5, MiniMax H3)', () => {
+describe('a timeline prompt (MiniMax H3 from a frame)', () => {
   const BEATS = {
     ...SPOKEN_PLAN,
     dialogue: '',
@@ -199,7 +206,7 @@ describe('a timeline prompt (Seedance 2.5, MiniMax H3)', () => {
   };
 
   it('gives each beat its own time window', () => {
-    const prompt = compile('seedance-2-5', BEATS, { duration: 9, sound: true });
+    const prompt = compile('minimax-h3', BEATS, { ...FROM_A_FRAME, duration: 9 });
 
     expect(prompt).toContain('0-3s: A perfume bottle lies half hidden in burgundy silk');
     expect(prompt).toContain('3-6s: A hand lifts the bottle clear of the fabric');
@@ -207,7 +214,7 @@ describe('a timeline prompt (Seedance 2.5, MiniMax H3)', () => {
   });
 
   it('drops the time stamps a planner wrote inside a beat, so none is nested in ours', () => {
-    const prompt = compile('seedance-2-5', {
+    const prompt = compile('minimax-h3', {
       ...BEATS,
       shots: [{
         index: 1,
@@ -218,14 +225,14 @@ describe('a timeline prompt (Seedance 2.5, MiniMax H3)', () => {
         camera: 'Close-up, panning upward',
         transition: '',
       }],
-    }, { duration: 10, sound: true });
+    }, FROM_A_FRAME);
 
     expect(prompt).toContain('0-10s: Close-up on burgundy silk');
     expect(prompt).not.toMatch(/\d+\s*-\s*\d+\s*s:.*\d+\s*-\s*\d+\s*s:/);
     expect(prompt).not.toContain('3-7s');
   });
 
-  it.each(['seedance-2-5', 'minimax-h3'])('asks the %s planner for one shot per beat, without time stamps', (model) => {
+  it.each(['seedance-2-5', 'kling-4.0', 'minimax-h3'])('asks the %s planner for one shot per beat, without time stamps', (model) => {
     const system = buildEnhancerSystemPrompt('video', model, { duration: 10, sound: true }, 'a perfume reveal');
 
     expect(system).toContain('one entry in shots per beat');
@@ -276,7 +283,7 @@ describe('a line whose words also occur where nobody says them', () => {
     shots: [{ ...SPOKEN_PLAN.shots[0], actionBeat: 'She waves hello to the camera with a bright, easy smile' }],
   };
 
-  it.each(['veo-3.1', 'seedance-2', 'kling-3.0-video', 'seedance-2-5', 'kling-3.0-turbo'])('%s still writes the line', (model) => {
+  it.each(['veo-3.1', 'seedance-2', 'kling-3.0-video', 'seedance-2-5', 'kling-3.0-turbo', 'kling-4.0'])('%s still writes the line', (model) => {
     const prompt = compile(model, HELLO);
 
     expect(prompt).toMatch(/She says: "?Hello!/);
@@ -353,11 +360,11 @@ describe('a cue sentence that speaks the line and names a sound', () => {
 });
 
 describe('time stamps a planner wrote inside a timeline beat', () => {
-  const beat = (startState: string, actionBeat: string, endState = '') => compile('seedance-2-5', {
+  const beat = (startState: string, actionBeat: string, endState = '') => compile('minimax-h3', {
     ...SPOKEN_PLAN,
     dialogue: '',
     shots: [{ index: 1, title: '', startState, actionBeat, endState, camera: 'Close-up', transition: '' }],
-  }, { duration: 10, sound: true });
+  }, FROM_A_FRAME);
 
   it('are dropped mid-field and in their other forms', () => {
     const midField = beat('', 'A bottle lies in burgundy silk. 3-7s: A hand lifts it clear of the fabric. 7-10s: It turns to the light');
@@ -378,7 +385,8 @@ describe('time stamps a planner wrote inside a timeline beat', () => {
   });
 
   it.each([
-    ['seedance-2-5', 'The app stamps the beats'],
+    ['seedance-2-5', 'The app writes the shot list'],
+    ['kling-4.0', 'The app writes each segment'],
     // MiniMax H3 reads cut times, not ranges: the app writes those too.
     ['minimax-h3', 'the shot marks and the cut times'],
   ])('the %s planner is told once who writes the stamps', (model, told) => {
@@ -551,11 +559,11 @@ describe('a cue that names its sound before the line', () => {
 });
 
 describe('a beat that opens on a number range of its own', () => {
-  const beat = (actionBeat: string) => compile('seedance-2-5', {
+  const beat = (actionBeat: string) => compile('minimax-h3', {
     ...SPOKEN_PLAN,
     dialogue: '',
     shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
-  }, { duration: 10, sound: true });
+  }, FROM_A_FRAME);
 
   it.each([
     '2-3 steps forward bring the hand to the bottle',
@@ -665,11 +673,11 @@ describe('a line with an inch mark in it', () => {
 });
 
 describe('a time stamp that leads a beat, and numbers that do not', () => {
-  const beat = (actionBeat: string) => compile('seedance-2-5', {
+  const beat = (actionBeat: string) => compile('minimax-h3', {
     ...SPOKEN_PLAN,
     dialogue: '',
     shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
-  }, { duration: 10, sound: true });
+  }, FROM_A_FRAME);
 
   it.each([
     'Between 2-3 seconds: nothing moves, then the hand lifts the bottle',
@@ -761,11 +769,11 @@ describe('a line that ends on an inch mark', () => {
 });
 
 describe('time stamps the planner sets off without a full stop', () => {
-  const beat = (actionBeat: string) => compile('seedance-2-5', {
+  const beat = (actionBeat: string) => compile('minimax-h3', {
     ...SPOKEN_PLAN,
     dialogue: '',
     shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
-  }, { duration: 10, sound: true });
+  }, FROM_A_FRAME);
 
   it('on lines of their own', () => {
     const prompt = beat('0-3s: A bottle lies in silk\n3-7s: A hand lifts it\n7-10s: It turns to the light');
@@ -1053,11 +1061,11 @@ describe('a copy of the line with another quotation after it', () => {
 });
 
 describe('a length of time before a colon that is not a stamp', () => {
-  const beat = (actionBeat: string) => compile('seedance-2-5', {
+  const beat = (actionBeat: string) => compile('minimax-h3', {
     ...SPOKEN_PLAN,
     dialogue: '',
     shots: [{ index: 1, title: '', startState: '', actionBeat, endState: '', camera: 'Close-up', transition: '' }],
-  }, { duration: 10, sound: true });
+  }, FROM_A_FRAME);
 
   it.each([
     'Over the next 2-3s: The light sweeps across the bottle',

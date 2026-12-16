@@ -189,13 +189,23 @@ describe('each model\'s own grammar, read from its playbook', () => {
     expect(grammar(evalCase, 'She turns her head as the camera pushes in.').passed).toBe(false);
   });
 
-  it('a timeline: beats from 0 that touch each other and end on the clip\'s length', () => {
-    const evalCase: ScorecardCase = { id: 'x/timeline', medium: 'video', model: 'seedance-2-5', prompt: 'a reveal', context: { duration: 10, sound: false } };
+  it('Kling 4.0\'s segments: from 0, touching each other, ending on the clip\'s length', () => {
+    const evalCase: ScorecardCase = { id: 'x/segments', medium: 'video', model: 'kling-4.0', prompt: 'a reveal', context: { duration: 10 } };
 
     expect(grammar(evalCase, 'A reveal.\n0-5s: A hand lifts the bottle.\n5-10s: It turns to the light.').passed).toBe(true);
     expect(grammar(evalCase, 'A reveal.\n0-5s: A hand lifts the bottle.\n6-10s: It turns.').detail).toMatch(/does not start where/);
     expect(grammar(evalCase, 'A reveal.\n0-5s: A hand lifts the bottle.\n5-9s: It turns.').detail).toMatch(/the clip is 10s/);
-    expect(grammar(evalCase, 'A hand lifts the bottle and turns it.').detail).toMatch(/no "0-3s:" beat/);
+    // A clip of one take has no segments.
+    expect(grammar(evalCase, 'One continuous shot, no cuts. A hand lifts the bottle and turns it.').passed).toBe(true);
+  });
+
+  it('Seedance 2.5\'s shot list: numbered from 1, with seconds from 0 to the clip\'s length', () => {
+    const evalCase: ScorecardCase = { id: 'x/shots', medium: 'video', model: 'seedance-2-5', prompt: 'a reveal', context: { duration: 10, sound: false } };
+
+    expect(grammar(evalCase, 'A reveal.\nShot 1 (0-5s): A hand lifts the bottle.\nShot 2 (5-10s): It turns to the light.').passed).toBe(true);
+    expect(grammar(evalCase, 'A reveal.\nShot 1 (0-5s): A hand lifts the bottle.\nShot 2 (6-10s): It turns.').detail).toMatch(/does not start where/);
+    expect(grammar(evalCase, 'A reveal.\nShot 1: A hand lifts the bottle.\nShot 3: It turns.').detail).toMatch(/out of order/);
+    expect(grammar(evalCase, 'A reveal. Shot 1: A hand lifts the bottle and turns it.').detail).toMatch(/one-take/);
   });
 
   it('a single clip carries no shot label', () => {

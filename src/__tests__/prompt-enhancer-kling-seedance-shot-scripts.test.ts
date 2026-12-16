@@ -1,0 +1,344 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  applyPromptEnhancementSafeguardsWithMetadata,
+  buildEnhancerSystemPrompt,
+  buildPromptEnhancementArtifacts,
+  getPlannerResponseSchema,
+  type EnhancerContext,
+} from '@/lib/prompt-enhancer';
+import { getEnhancerPlaybookById } from '@/lib/prompt-enhancer-playbooks';
+
+/**
+ * Kling 4.0 and Seedance 2.5 as shot scripts (2026-12-16). Each vendor's own guide lays a clip out
+ * in timed parts: Kling's 4.0 user guide (kling.ai, 2026-11-04) as a sequence of events in
+ * segments of seconds, ByteDance's Seedance 2.5 guide (BytePlus, updated 2026-12-15) as a shot
+ * list, "Shot 1 (0-3s):", each shot with its own line. Until then Kling 4.0 was one paragraph and
+ * Seedance 2.5 a timeline whose spoken lines were all held for an audio line at its end. Vidu
+ * publishes no grammar of shots for Q4, so it keeps its single clip.
+ */
+
+function enhanced(model: string, plan: Record<string, unknown>, context: EnhancerContext, userPrompt: string): string {
+  const compiled = buildPromptEnhancementArtifacts('video', model, JSON.stringify(plan), context, userPrompt)
+    .compiledPrompt;
+  return applyPromptEnhancementSafeguardsWithMetadata(userPrompt, compiled, context, model).enhancedPrompt;
+}
+
+const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+const REQUEST = 'a baker opens her shop at dawn and says "Morning, everyone.", warm, no subtitles';
+
+const shot = (overrides: Record<string, unknown>) => ({
+  index: 1,
+  title: '',
+  startState: '',
+  actionBeat: 'Wide shot at eye level: she lifts the shutter and her breath fogs in the cold.',
+  endState: '',
+  camera: 'Fixed camera.',
+  transition: '',
+  dialogue: '',
+  ...overrides,
+});
+
+const PLAN = {
+  sceneGoal: 'A warm, quiet slice-of-life short: a baker opens her shop at dawn.',
+  subjectAction: 'A baker opens her shop.',
+  environment: 'A narrow cobbled street in pale blue light, the shop shutters half up.',
+  cameraMovement: 'Slow push in.',
+  continuityAnchors: ['the flour-dusted apron', 'the red shop door'],
+  ambience: 'Soft dawn light with a warm glow from inside the shop.',
+  audioCue: 'A metal shutter rattles, then a single bell chimes.',
+  pacing: 'Unhurried.',
+  dialogue: 'Baker (softly): "Morning, everyone."',
+  durationBudget: '10s',
+  exclusions: ['no subtitles', 'no lens flare'],
+  shots: [
+    shot({ index: 1 }),
+    shot({
+      index: 2,
+      actionBeat: 'Medium close-up: she flips the sign and turns to the street.',
+      camera: 'Slow push in.',
+      dialogue: 'Baker (softly): "Morning, everyone."',
+    }),
+  ],
+};
+
+/** Six beats of a 30-second clip. */
+const LONG_PLAN = {
+  ...PLAN,
+  durationBudget: '30s',
+  shots: [1, 2, 3, 4, 5, 6].map((index) => shot({
+    index,
+    actionBeat: `Beat ${index}: the baker sets out tray ${index} of warm loaves.`,
+    camera: 'Slow push in.',
+    dialogue: index === 6 ? 'Baker (softly): "Morning, everyone."' : '',
+  })),
+};
+
+const ONE_BEAT_PLAN = {
+  ...PLAN,
+  durationBudget: '5s',
+  shots: [shot({
+    actionBeat: 'Medium shot: she lifts the shutter and flips the sign.',
+    camera: 'Slow push in.',
+    dialogue: 'Baker (softly): "Morning, everyone."',
+  })],
+};
+
+describe('a Kling 4.0 clip of more than one beat', () => {
+  const prompt = enhanced('kling-4.0', PLAN, { duration: 10 }, REQUEST);
+  const lines = prompt.split('\n');
+
+  it('opens on the overall setting, as Kling\'s guide lays a prompt out', () => {
+    expect(lines[0]).toBe(
+      'A warm, quiet slice-of-life short: a baker opens her shop at dawn. A narrow cobbled street in pale blue light, the shop shutters half up. Soft dawn light with a warm glow from inside the shop. Unhurried.',
+    );
+  });
+
+  it('writes its sequence of events as segments of seconds, end to end', () => {
+    expect(lines[1]).toMatch(/^0-5s: Wide shot at eye level: she lifts the shutter/);
+    expect(lines[1]).toContain('Fixed camera.');
+    expect(lines[2]).toMatch(/^5-10s: Medium close-up: she flips the sign/);
+  });
+
+  it('writes the spoken line once, in the segment it is said in, with who says it and how', () => {
+    expect(lines[2]).toMatch(/Slow push in\. Baker \(softly\): "Morning, everyone\."$/);
+    expect(count(prompt, 'Morning, everyone')).toBe(1);
+  });
+
+  it('closes on the audio, then the creator\'s exclusions and nothing of the planner\'s', () => {
+    expect(lines).toContain('Audio: A metal shutter rattles, then a single bell chimes.');
+    expect(prompt).toContain('Keep the flour-dusted apron and the red shop door the same in every shot.');
+    expect(lines.at(-1)).toBe('No subtitles, no watermark.');
+    expect(prompt).not.toContain('lens flare');
+  });
+
+  it('says nothing of a single take, since Kling plans the cuts of a sequence itself', () => {
+    expect(prompt).not.toContain('One continuous shot');
+  });
+
+  it('leaves the safeguard nothing to put back', () => {
+    expect(prompt).not.toContain('Include the exact text');
+  });
+
+  it('gives the segments of a long clip their seconds to its last', () => {
+    const long = enhanced('kling-4.0', LONG_PLAN, { duration: 30 }, REQUEST);
+
+    expect(long).toMatch(/^0-5s: Beat 1:/m);
+    expect(long).toMatch(/^25-30s: Beat 6:.*Baker \(softly\): "Morning, everyone\."$/m);
+  });
+
+  it('numbers its parts without seconds where the clip\'s length is not stated', () => {
+    const unsized = enhanced('kling-4.0', { ...PLAN, durationBudget: '' }, {}, REQUEST);
+
+    expect(unsized).toMatch(/^Shot 1: Wide shot at eye level/m);
+    expect(unsized).toMatch(/^Shot 2: Medium close-up/m);
+    expect(unsized).not.toMatch(/\d+-\d+s:/);
+  });
+});
+
+describe('a Kling 4.0 clip of one beat', () => {
+  it('is one paragraph that says it is one take, since Kling cuts by itself unless told', () => {
+    const prompt = enhanced('kling-4.0', ONE_BEAT_PLAN, { duration: 5 }, REQUEST);
+
+    expect(prompt).toMatch(/^One continuous shot, no cuts\. /);
+    expect(prompt).not.toContain('\n');
+    expect(prompt).not.toMatch(/\d+-\d+s:|Shot 1/);
+    expect(prompt).toContain('Slow push in. Baker (softly): "Morning, everyone."');
+    expect(prompt).toContain('Audio: A metal shutter rattles, then a single bell chimes.');
+    expect(count(prompt, 'Morning, everyone')).toBe(1);
+  });
+
+  it('is not told it is one take where its words name a cut', () => {
+    const cut = enhanced('kling-4.0', {
+      ...ONE_BEAT_PLAN,
+      shots: [shot({ actionBeat: 'Close-up on the sign, then a quick cut to her smiling face.' })],
+    }, { duration: 5 }, 'a baker flips her sign, then a quick cut to her smile');
+
+    expect(cut).not.toContain('One continuous shot');
+    expect(cut).toContain('a quick cut to her smiling face');
+  });
+});
+
+describe('a Kling 4.0 clip whose creator rules out speech', () => {
+  it('closes on "no dialogue", the words of Kling\'s own example for a clip with none', () => {
+    const prompt = enhanced('kling-4.0', {
+      ...PLAN,
+      dialogue: '',
+      exclusions: [],
+      shots: PLAN.shots.map((each) => ({ ...each, dialogue: '' })),
+    }, { duration: 10 }, 'a baker opens her shop at dawn, no dialogue');
+
+    expect(prompt).toMatch(/No dialogue, no watermark\.$/);
+  });
+});
+
+describe('what the Kling 4.0 planner is told', () => {
+  for (const model of ['kling-4.0', 'kling-4.0-flash']) {
+    it(`${model} plans one beat per segment, with each line in its own beat and a place for exclusions`, () => {
+      const system = buildEnhancerSystemPrompt('video', model, { duration: 15 }, REQUEST);
+
+      expect(getEnhancerPlaybookById(model)?.compilerProfile).toBe('shot-script');
+      expect(system).toContain('one entry in shots per beat');
+      expect(system).toContain('one the creator wants as a single take, has 1');
+      expect(system).toContain('goes in the dialogue of the shot it is said in');
+      expect(system).toContain('"exclusions":[]');
+      expect(system).toContain('no "Shot 1:" label at the head of a field');
+      const schema = getPlannerResponseSchema(model) as { required: string[]; properties: { shots: { items: { required: string[] } } } };
+      expect(schema.required).toContain('exclusions');
+      expect(schema.properties.shots.items.required).toContain('dialogue');
+    });
+  }
+
+  it('is no longer told the rules of the paragraph it was written as', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 15 }, REQUEST);
+
+    expect(system).not.toMatch(/one beat per five seconds|\[Speaker, tone\] says|Fold avoidances into positive phrasing/);
+  });
+
+  it('is given a word target that follows the clip\'s length', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 5 }, 'a baker')).toContain('Target length: 40–100 words for a 5-second clip.');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 30 }, 'a baker')).toContain('Target length: 180–350 words for a 30-second clip.');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 30 }, 'a baker')).toContain('Hard cap: 7500 characters');
+  });
+});
+
+describe('a Seedance 2.5 clip of more than one beat', () => {
+  const prompt = enhanced('seedance-2-5', PLAN, { duration: 10, sound: true }, REQUEST);
+  const lines = prompt.split('\n');
+
+  it('writes ByteDance\'s shot list: each shot numbered with its seconds, end to end', () => {
+    expect(lines[0]).toContain('A warm, quiet slice-of-life short: a baker opens her shop at dawn.');
+    expect(lines[1]).toMatch(/^Shot 1 \(0-5s\): Wide shot at eye level: she lifts the shutter/);
+    expect(lines[2]).toMatch(/^Shot 2 \(5-10s\): Medium close-up: she flips the sign/);
+  });
+
+  it('writes the line in its shot in the guide\'s own form, with the emotion beside the speaker', () => {
+    expect(lines[2]).toMatch(/Slow push in\. Baker's line \(softly\): "Morning, everyone\."$/);
+    expect(count(prompt, 'Morning, everyone')).toBe(1);
+    expect(prompt).not.toMatch(/^Audio:/m);
+  });
+
+  it('writes the sound, then what stays the same, then the creator\'s exclusions', () => {
+    expect(lines).toContain('A metal shutter rattles, then a single bell chimes.');
+    expect(prompt).toContain('Keep the flour-dusted apron and the red shop door the same in every shot.');
+    expect(lines.at(-1)).toBe('No subtitles, no watermark.');
+    expect(prompt).not.toContain('lens flare');
+  });
+
+  it('leaves the safeguard nothing to put back', () => {
+    expect(prompt).not.toContain('Include the exact text');
+  });
+
+  it('gives the shots of a 30-second clip their seconds to its last', () => {
+    const long = enhanced('seedance-2-5', LONG_PLAN, { duration: 30, sound: true }, REQUEST);
+
+    expect(long).toMatch(/^Shot 1 \(0-5s\): Beat 1:/m);
+    expect(long).toMatch(/^Shot 6 \(25-30s\): Beat 6:.*Baker's line \(softly\): "Morning, everyone\."$/m);
+  });
+});
+
+describe('a Seedance 2.5 line', () => {
+  const lineOf = (dialogue: string) => enhanced('seedance-2-5', {
+    ...PLAN,
+    dialogue,
+    shots: [PLAN.shots[0], { ...PLAN.shots[1], dialogue }],
+  }, { duration: 10, sound: true }, REQUEST);
+
+  it('with no emotion is "Dialogue (speaker)", as the guide\'s shot list writes one', () => {
+    expect(lineOf('Baker: "Morning, everyone."')).toMatch(/Slow push in\. Dialogue \(Baker\): "Morning, everyone\."$/m);
+  });
+
+  it('whose lead already says who speaks and how is written as the planner wrote it', () => {
+    const prompt = lineOf('The baker says softly: "Morning, everyone."');
+
+    expect(prompt).toMatch(/Slow push in\. The baker says softly: "Morning, everyone\."$/m);
+    expect(prompt).not.toContain('Dialogue (');
+  });
+
+  it('spoken by two people in one shot keeps each speaker with their own line', () => {
+    const prompt = lineOf('Baker (softly): "Morning, everyone." Customer: "Morning!"');
+
+    expect(prompt).toContain('Baker\'s line (softly): "Morning, everyone."');
+    expect(prompt).toContain('Dialogue (Customer): "Morning!"');
+  });
+});
+
+describe('a Seedance 2.5 clip and its sound switch', () => {
+  it.each([
+    ['off', { duration: 10, sound: false }],
+    ['left unsaid', { duration: 10 }],
+  ] as Array<[string, EnhancerContext]>)('with sound %s, writes no sound and still the creator\'s line', (_state, context) => {
+    const silent = enhanced('seedance-2-5', PLAN, context, REQUEST);
+
+    expect(silent).not.toContain('shutter rattles');
+    expect(silent).not.toMatch(/BGM|music/i);
+    expect(count(silent, 'Baker\'s line (softly): "Morning, everyone."')).toBe(1);
+  });
+
+  it('with sound on and nothing scripted, asks for the scene\'s own sound and no BGM', () => {
+    const quiet = enhanced('seedance-2-5', { ...PLAN, audioCue: '' }, { duration: 10, sound: true }, REQUEST);
+
+    expect(quiet).toContain('Natural ambient sound only, no BGM.');
+  });
+
+  it('asks for no subtitles on a talking clip whose creator did not, ByteDance\'s own fix for burnt-in lines', () => {
+    const talking = enhanced('seedance-2-5', { ...PLAN, exclusions: [] }, { duration: 10, sound: true }, 'a baker opens her shop at dawn and says "Morning, everyone."');
+
+    expect(talking.split('\n').at(-1)).toBe('No subtitles, no watermark.');
+  });
+});
+
+describe('what the Seedance 2.5 planner is told', () => {
+  const system = buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 15, sound: true }, REQUEST);
+
+  it('plans one shot per beat, with each line in its own shot and a place for exclusions', () => {
+    expect(getEnhancerPlaybookById('seedance-2-5')?.compilerProfile).toBe('shot-script');
+    expect(system).toContain('one entry in shots per beat');
+    expect(system).toContain('goes in the dialogue of the shot it is said in');
+    expect(system).toContain('"exclusions":[]');
+    expect(system).toContain('no "Shot 1:" label at the head of a field');
+    const schema = getPlannerResponseSchema('seedance-2-5') as { required: string[]; properties: { shots: { items: { required: string[] } } } };
+    expect(schema.required).toContain('exclusions');
+    expect(schema.properties.shots.items.required).toContain('dialogue');
+  });
+
+  it('is told the app writes the shot list, and how a line keeps clear of burnt-in subtitles', () => {
+    expect(system).toContain('The app writes the shot list');
+    expect(system).toContain('never repeat a line\'s words after it');
+    expect(system).not.toMatch(/timestamped timeline|optional style exclusion block/);
+  });
+});
+
+describe('a line its creator wrote without a closing stop', () => {
+  // Creators often quote a line with no stop of its own; written as it is, the next sentence ran on
+  // from its closing quote: 'Baker: "Morning, everyone" A narrow cobbled street…'.
+  const request = 'a baker opens her shop at dawn and says "Morning, everyone"';
+  const line = 'Baker (softly): "Morning, everyone"';
+  const runOn = /"Morning, everyone"\s+[A-Z]/;
+
+  it.each(['kling-4.0', 'seedance-2-5'])('%s ends it as a sentence in a clip of one beat', (model) => {
+    const plan = { ...ONE_BEAT_PLAN, dialogue: line, shots: [{ ...ONE_BEAT_PLAN.shots[0], dialogue: line }] };
+    const prompt = enhanced(model, plan, { duration: 5, sound: true }, request);
+
+    expect(prompt).toContain('"Morning, everyone".');
+    expect(prompt).not.toMatch(runOn);
+  });
+
+  it.each(['kling-4.0', 'seedance-2-5'])('%s ends it as a sentence where no shot holds it', (model) => {
+    const plan = { ...PLAN, dialogue: line, shots: PLAN.shots.map((each) => ({ ...each, dialogue: '' })) };
+    const prompt = enhanced(model, plan, { duration: 10, sound: true }, request);
+
+    expect(count(prompt, 'Morning, everyone')).toBe(1);
+    expect(prompt).toContain('"Morning, everyone".');
+    expect(prompt).not.toMatch(runOn);
+  });
+});
+
+describe('Vidu Q4, whose maker publishes no grammar of shots', () => {
+  it('keeps its single clip and its plan', () => {
+    expect(getEnhancerPlaybookById('vidu-q4')?.compilerProfile).toBe('single-clip');
+    const schema = getPlannerResponseSchema('vidu-q4') as { properties: { shots: { items: { required: string[] } } } };
+    expect(schema.properties.shots.items.required).not.toContain('dialogue');
+  });
+});

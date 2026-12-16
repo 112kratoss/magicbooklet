@@ -133,8 +133,6 @@ function grammarFault(
       return /\[(?:push in|pull out|pan (?:left|right)|tilt (?:up|down)|truck (?:left|right)|zoom (?:in|out)|static shot|tracking shot|pedestal (?:up|down)|shake)[^\]]*\]/i.test(prompt)
         ? null
         : 'no bracket camera command';
-    case 'timeline':
-      return timelineIsContiguous(prompt, context.duration);
     case 'prose-cuts':
       // Lightricks' form: cuts as sentences and no section labels.
       if (/\bShot \d+\s*[:(\[]/.test(prompt)) return 'a numbered shot';
@@ -159,6 +157,11 @@ function grammarFault(
       const labels = [...prompt.matchAll(/^Shot (\d+) [([](\d+)-(\d+)s[)\]]/gm)]
         .map((match) => ({ shot: Number(match[1]), start: Number(match[2]), end: Number(match[3]) }));
       if (labels.length === 0) {
+        // Kling 4.0's segments carry their seconds alone ("0-5s:").
+        if (/^\d+-\d+s:/m.test(prompt)) return timelineIsContiguous(prompt, context.duration);
+        // Shots numbered without seconds, where the clip's length was not stated.
+        const numbered = [...prompt.matchAll(/^Shot (\d+):/gm)].map((match) => Number(match[1]));
+        if (numbered.length > 1) return numbered.every((shot, index) => shot === index + 1) ? null : 'shots out of order';
         return /\bShot \d/.test(prompt) ? 'a shot label in a one-take clip' : null;
       }
       if (labels[0].start !== 0) return `shot 1 starts at ${labels[0].start}`;

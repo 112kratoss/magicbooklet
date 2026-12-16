@@ -301,7 +301,7 @@ describe('what the Kling 3.0 Video planner is told', () => {
   });
 });
 
-describe('the other Kling models that share the shot compiler', () => {
+describe('the other Kling models', () => {
   it('Kling 4.0, whose clips always have audio, is written the sound its planner scripted', () => {
     expect(getEnhancerPlaybookById('kling-4.0')?.audioBehavior).toBe('always');
 
@@ -309,8 +309,10 @@ describe('the other Kling models that share the shot compiler', () => {
       .toContain('Hissing sound of high-pressure steam');
   });
 
-  it.each(['kling-4.0', 'kling-o3'])('%s is asked for no exclusions list yet', (model) => {
-    expect(buildEnhancerSystemPrompt('video', model, { duration: 5 }, 'a barista, no logos')).not.toContain('"exclusions"');
+  // Kling 4.0 is asked for one since its shot script closes on the creator's exclusions
+  // (prompt-enhancer-kling-seedance-shot-scripts.test.ts).
+  it('Kling O3 is asked for no exclusions list yet', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-o3', { duration: 5 }, 'a barista, no logos')).not.toContain('"exclusions"');
   });
 });
 
