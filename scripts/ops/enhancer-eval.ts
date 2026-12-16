@@ -335,6 +335,57 @@ const CASES: EvalCase[] = [
       },
     ],
   },
+  // Kling 4.5 Preview by Runware's and Pika's guides (2026-12-16, kling-4-5-preview.md): a timed
+  // brief that closes on one line of what to leave out, the creator's spoken line quoted once, and
+  // with a frame pair only what moves.
+  {
+    name: 'kling 4.5 preview: timed beats, quoted line, leave-out line',
+    medium: 'video',
+    selectedModel: 'kling-4.5-preview',
+    prompt: 'a street noodle chef at night pulls fresh noodles, tosses them into a bowl and tells the camera "best in the city", no background music',
+    context: { duration: 15 },
+    checks: [
+      {
+        label: 'timeline beats written',
+        severity: 'fail',
+        test: (prompt) => /\d+-\d+s:/.test(prompt),
+      },
+      {
+        label: 'the spoken line once, in quotes',
+        severity: 'fail',
+        test: (prompt) => (prompt.match(/best in the city/gi) ?? []).length === 1,
+      },
+      {
+        label: 'no music kept as the creator asked',
+        severity: 'fail',
+        test: (prompt) => /no (?:background )?music/i.test(prompt),
+      },
+      {
+        label: 'no length, shape or resolution written into the text',
+        severity: 'warn',
+        test: (prompt) => !/\b(?:15[- ]second|1080p|480p|9:16|16:9|vertical video)\b/i.test(prompt),
+      },
+    ],
+  },
+  {
+    name: 'kling 4.5 preview: frame pair writes only the path between',
+    medium: 'video',
+    selectedModel: 'kling-4.5-preview',
+    prompt: 'the chef lowers the noodles into the bowl and the scene turns into the poster',
+    context: { duration: 5, hasStartImage: true, hasEndImage: true },
+    checks: [
+      {
+        label: 'timeline beats written',
+        severity: 'fail',
+        test: (prompt) => /\d+-\d+s:/.test(prompt),
+      },
+      {
+        label: 'stays short for a 5-second frame pair',
+        severity: 'warn',
+        test: (prompt) => prompt.split(/\s+/).length <= 160,
+      },
+    ],
+  },
   // Seedance 2 Mini (the default video model) and Kling 3.0 Video by their vendors' guides and
   // Kie's limits (2026-12-14): no label of the planner's own, the creator's exclusions kept, a
   // start frame not described back, a shot inside the 500 characters Kie takes for one.

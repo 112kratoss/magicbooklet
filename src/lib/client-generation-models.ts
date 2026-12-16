@@ -819,6 +819,22 @@ export const VIDEO_MODELS = {
     resolutions: ['720p', '1080p'] as const,
     modeOptions: [] as const,
   },
+  'kling-4.5-preview': {
+    id: 'kling-4.5-preview' as const,
+    displayName: 'Kling 4.5 Preview',
+    description: 'Kling 4.5 Preview with native audio from text or a start and end frame, clips up to 45 seconds',
+    supportsMultiShot: false,
+    supportsSound: false,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
+    durations: [
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+      25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+    ] as const,
+    singleShotDurationRange: { min: 3, max: 45, default: 5 } as const,
+    resolutions: ['480p', '1080p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -988,4 +1004,7 @@ export const ALWAYS_ON_AUDIO_VIDEO_MODELS: ReadonlySet<string> = new Set([
   // Both Turbo endpoints: "Output videos always include an audio track; there is no option to
   // turn it off" (docs/model-api-references/kling-3-0-turbo.md, read 2026-12-14).
   'kling-3.0-turbo',
+  // Both Kling 4.5 Preview endpoints: "Audio is generated together with the video; there is no
+  // switch to turn it off" (docs/model-api-references/kling-4-5-preview.md, read 2026-12-16).
+  'kling-4.5-preview',
 ]);

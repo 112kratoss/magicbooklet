@@ -135,6 +135,9 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   'happywan-prime': 120_000,
   'ltx-2.5-fast': 150_000,
   'ltx-2.5-pro': 150_000,
+  // 2026-12-16: Kling 4.0's figure (clips up to 30 s) until real runs give Kling 4.5 Preview its
+  // own; its clips reach 45 s.
+  'kling-4.5-preview': 180_000,
 };
 
 const MOTION_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {

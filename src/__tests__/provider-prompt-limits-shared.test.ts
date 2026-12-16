@@ -64,6 +64,8 @@ const RULES_ADDED_SINCE = {
   // 2026-12-12: ltx-2-5.md (1–5,000 on all four endpoints).
   'ltx-2.5-fast': { maxLength: 5000 },
   'ltx-2.5-pro': { maxLength: 5000 },
+  // 2026-12-16: kling-4-5-preview.md (52,000, or 22,000 with no English), held to the ceiling.
+  'kling-4.5-preview': { maxLength: 20480 },
 };
 
 /**

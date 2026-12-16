@@ -17,6 +17,7 @@ const MB = 1024 * 1024;
  */
 const KIE_IMAGE_LIMITS: Record<string, Array<[string, number] | [string, number, 'total']>> = {
   'flux-2/pro-image-to-image': [['input_urls', 10]],
+  'kling-4.5-preview/image-to-video': [['first_frame_url', 30], ['last_frame_url', 30]],
   'grok-imagine/image-to-image': [['image_urls', 10]],
   'grok-imagine/image-to-video': [['image_urls', 10]],
   'hailuo/2-3-image-to-video-standard': [['image_url', 10]],
