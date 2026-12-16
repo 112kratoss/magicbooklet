@@ -430,6 +430,15 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     context: { duration: 15 },
     expect: { speaks: ['worth it'], mentions: [['runner', 'she'], ['steps', 'stairs']] },
   },
+  {
+    // A director's brief in sections, its shots each running their own seconds (2026-12-17).
+    id: 'kling-4.5-preview/brief',
+    medium: 'video',
+    model: 'kling-4.5-preview',
+    prompt: 'a 20 second hand-drawn anime short: a lighthouse keeper\'s cat chases a paper boat down a rainy harbour, the keeper shouts "come back!", then it ends calm, no subtitles',
+    context: { duration: 20 },
+    expect: { speaks: ['come back!'], mentions: [['cat'], ['boat'], ['harbour', 'harbor']] },
+  },
 
   // ─── Video: Google ──────────────────────────────────────────────────────────
   {

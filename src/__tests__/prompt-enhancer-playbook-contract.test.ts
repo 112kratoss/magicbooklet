@@ -119,6 +119,7 @@ describe('prompt enhancer playbook contract', () => {
     expect(getEnhancerPlaybookById('minimax-h3')?.compilerProfile).toBe('h3-fields');
     expect(getEnhancerPlaybookById('seedance-2-5')?.compilerProfile).toBe('shot-script');
     expect(getEnhancerPlaybookById('kling-4.0')?.compilerProfile).toBe('shot-script');
+    expect(getEnhancerPlaybookById('kling-4.5-preview')?.compilerProfile).toBe('sectioned-brief');
     expect(getEnhancerPlaybookById('happyhorse-1.1')?.compilerProfile).toBe('single-clip');
     expect(getEnhancerPlaybookById('kling-3.0-turbo')?.compilerProfile).toBe('single-clip');
     expect(getEnhancerPlaybookById('gemini-omni-video')?.compilerProfile).toBe('single-clip');

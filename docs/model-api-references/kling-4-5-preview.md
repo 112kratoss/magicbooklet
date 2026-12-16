@@ -82,10 +82,23 @@ Examples: 5 s at 480p = 44 credits; 5 s at 1080p = ⌈177⌉ = 177; 45 s at 1080
 
 ## Prompting
 
-Kling published no prompt guide for 4.5 Preview at launch (searched 2026-12-16). The enhancer's
-playbook (`kling-4.5-preview` in `src/lib/prompt-enhancer-playbooks.ts`, the `timeline` compiler)
-follows two platform guides read on 2026-12-16, which agree with each other: Runware's prompting
-guide for the model, which quotes Kling's own examples, and Pika's. Their links and our summary
-are in `UGC copy/archive/kling-4-5-preview-2026-12-16/README.md`. In short: an overall-settings
-line, timed beats with one action each, the camera, the sound, then one line of what to leave out;
-settings (length, shape, resolution) win over the text.
+Kling publishes no prompt guide for 4.5 Preview (searched 2026-12-16 and 2026-12-17). Its page for
+the model (kling.ai/feature/kling-4-5-preview, read 2026-12-17) says a prompt may run to 16,000
+tokens and set the shot order, the framing, changes of view, each character's actions, the lines
+and the pacing; a multi-shot sequence is written in order with where it cuts; each speaker's lines
+can carry their language and accent; with frames, the prompt says how the subject and the camera
+move from the opening toward the ending. Runware's and Pika's guides (read 2026-12-16, links in
+`UGC copy/archive/kling-4-5-preview-2026-12-16/README.md`) agree, and settings (length, shape,
+resolution) win over the text.
+
+Since 2026-12-17 the enhancer's playbook (`kling-4.5-preview` in
+`src/lib/prompt-enhancer-playbooks.ts`) writes a director's brief, the `sectioned-brief` compiler
+in `src/lib/prompt-enhancer.ts`: the shape of two long prompts the owner judged to have made good
+films on this model (`UGC copy/archive/kling-4-5-director-brief-2026-12-17/README.md`). Headed
+sections, each left out when empty: SCENE, STYLE, LIGHTING, CHARACTERS (one `NAME: look` line each,
+the name every shot uses), LOCATION, GEOGRAPHY, WORLD RULES, CAMERA, FIRST FRAME (not with a start
+frame), SHOTS, PHYSICS, AUDIO and CONSTRAINTS, which closes on the line of what to leave out. Each
+shot runs the seconds the planner gave it ("0-1.5s:", "1.5-4s:"), scaled to the clip and rounded to
+half a second; a plain hard cut is said once under CONSTRAINTS, and any other transition opens its
+shot. Until then it wrote the `timeline` compiler's equal beats, which MiniMax H3's runs from a frame
+still use.

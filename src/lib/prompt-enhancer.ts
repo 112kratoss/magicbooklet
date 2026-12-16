@@ -108,6 +108,17 @@ interface VideoShotPlan {
    * and H3 profiles); empty for every other.
    */
   dialogue: string;
+  /**
+   * How long the shot runs, in seconds, as the planner gave it. Asked only of a model whose
+   * compiler gives each shot its own window (the sectioned brief); null for every other.
+   */
+  seconds: number | null;
+}
+
+/** Someone in a sectioned brief, under the one name every shot calls them by. */
+interface VideoCharacter {
+  name: string;
+  look: string;
 }
 
 interface VideoScenePlan {
@@ -133,6 +144,20 @@ interface VideoScenePlan {
    */
   music: string;
   dialogueLanguage: string;
+  /**
+   * The sections of a director's brief, asked only of a model whose compiler writes one
+   * (`sectioned-brief`): the film's look, its light, who is in it, the rules of its world, where
+   * everyone stands, the opening picture, how things move and weigh, and the rules every frame
+   * keeps. Empty for every other.
+   */
+  style: string;
+  lighting: string;
+  characters: VideoCharacter[];
+  worldRules: string[];
+  geography: string;
+  firstFrame: string;
+  physics: string;
+  constraints: string[];
   shots: VideoShotPlan[];
 }
 
@@ -525,6 +550,14 @@ function isOneShotOfMany(context?: EnhancerContext): boolean {
   return context?.isMultiShot === true && typeof context.shotIndex === 'number';
 }
 
+/**
+ * Whether the run's start frame opens the clip being written. The web sends the frame with every
+ * shot of a multi-shot run, and it is the start of the first one only.
+ */
+function startFrameOpensClip(context?: EnhancerContext): boolean {
+  return Boolean(context?.hasStartImage) && !(isOneShotOfMany(context) && (context?.shotIndex ?? 0) > 0);
+}
+
 /** The provider's hard cap on the prompt being written: a shot's own, or the run's. */
 function promptCharCap(playbook: EnhancerPlaybook | null | undefined, context?: EnhancerContext): number | undefined {
   return (isOneShotOfMany(context) ? playbook?.budget.maxShotChars : undefined) ?? playbook?.budget.maxChars;
@@ -869,28 +902,32 @@ const VIDEO_SCENE_PLAN_JSON_SCHEMA: Record<string, unknown> = {
 
 /**
  * The video plan with more fields: the same plan, each of them required, and where
- * `shotDialogue` is set, a `dialogue` in every shot.
+ * `shotDialogue` is set, a `dialogue` in every shot, where `shotSeconds` is, its `seconds`.
  */
 function videoScenePlanSchemaWith(
   fields: Record<string, unknown>,
-  { shotDialogue = false }: { shotDialogue?: boolean } = {},
+  { shotDialogue = false, shotSeconds = false }: { shotDialogue?: boolean; shotSeconds?: boolean } = {},
 ): Record<string, unknown> {
   const properties = VIDEO_SCENE_PLAN_JSON_SCHEMA.properties as Record<string, unknown>;
   const shots = properties.shots as { items: { required: string[]; properties: Record<string, unknown> } };
+  const shotFields: Record<string, unknown> = {
+    ...(shotDialogue ? { dialogue: { type: 'string' } } : {}),
+    ...(shotSeconds ? { seconds: { type: 'number' } } : {}),
+  };
   return {
     ...VIDEO_SCENE_PLAN_JSON_SCHEMA,
     required: [...(VIDEO_SCENE_PLAN_JSON_SCHEMA.required as string[]), ...Object.keys(fields)],
     properties: {
       ...properties,
       ...fields,
-      ...(shotDialogue
+      ...(Object.keys(shotFields).length > 0
         ? {
           shots: {
             ...shots,
             items: {
               ...shots.items,
-              required: [...shots.items.required, 'dialogue'],
-              properties: { ...shots.items.properties, dialogue: { type: 'string' } },
+              required: [...shots.items.required, ...Object.keys(shotFields)],
+              properties: { ...shots.items.properties, ...shotFields },
             },
           },
         }
@@ -916,6 +953,34 @@ const VIDEO_SCENE_PLAN_FOR_H3_JSON_SCHEMA = videoScenePlanSchemaWith({
   dialogueLanguage: { type: 'string' },
 }, { shotDialogue: true });
 
+const STRING_FIELD = { type: 'string' };
+const STRING_LIST_FIELD = { type: 'array', items: { type: 'string' } };
+
+/**
+ * The video plan of a sectioned brief: a field for each section, and each shot's own line and
+ * seconds. Every object closes its properties and requires all of them, which a strict schema
+ * (Terra's) refuses to run without.
+ */
+const VIDEO_SCENE_PLAN_FOR_BRIEF_JSON_SCHEMA = videoScenePlanSchemaWith({
+  ...EXCLUSIONS_FIELD,
+  style: STRING_FIELD,
+  lighting: STRING_FIELD,
+  characters: {
+    type: 'array',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['name', 'look'],
+      properties: { name: STRING_FIELD, look: STRING_FIELD },
+    },
+  },
+  worldRules: STRING_LIST_FIELD,
+  geography: STRING_FIELD,
+  firstFrame: STRING_FIELD,
+  physics: STRING_FIELD,
+  constraints: STRING_LIST_FIELD,
+}, { shotDialogue: true, shotSeconds: true });
+
 /** JSON schema the provider should be asked to enforce for the given target, or null for legacy-text. */
 export function getPlannerResponseSchema(selectedModel: string): Record<string, unknown> | null {
   const mode = getPlaybookPlannerMode(selectedModel);
@@ -923,6 +988,7 @@ export function getPlannerResponseSchema(selectedModel: string): Record<string, 
   if (mode === 'structured-video') {
     const playbook = getEnhancerPlaybook(selectedModel);
     if (playbook?.compilerProfile === 'h3-fields') return VIDEO_SCENE_PLAN_FOR_H3_JSON_SCHEMA;
+    if (playbook?.compilerProfile === 'sectioned-brief') return VIDEO_SCENE_PLAN_FOR_BRIEF_JSON_SCHEMA;
     if (playbook?.compilerProfile === 'shot-script') {
       return playbook.inlineExclusions
         ? VIDEO_SCENE_PLAN_FOR_SHOT_SCRIPT_JSON_SCHEMA
@@ -1022,12 +1088,17 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
   const readsH3Fields = playbook?.compilerProfile === 'h3-fields';
   // LTX 2.5's paragraph writes its shots one after another, each cut named in prose.
   const writesProseCuts = playbook?.compilerProfile === 'prose-cuts';
+  // Kling 4.5 Preview's brief: a field for each section, and shots of their own lengths.
+  const writesBrief = playbook?.compilerProfile === 'sectioned-brief';
   // These compilers write each shot's speech themselves, in the model's own marks.
-  const placesSpeech = playbook?.compilerProfile === 'shot-script' || readsH3Fields || writesProseCuts;
+  const placesSpeech = playbook?.compilerProfile === 'shot-script' || readsH3Fields || writesProseCuts || writesBrief;
+  const fromAFrame = startFrameOpensClip(context);
   const sequenceGuidance = context?.isMultiShot
     ? typeof context.shotIndex === 'number'
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
+    : writesBrief
+      ? `This model reads one clip as a director's brief whose shots each run as long as the story needs. Return one shots entry per shot, in order, each with its seconds: fast action can cut every 1.5 to 2 seconds, an establishing shot or a held reaction runs 4 to 7, and the seconds add up to the clip's length${typeof context?.duration === 'number' ? ` (${context.duration} seconds)` : ''}. A clip the creator wants as one take, or one of 5 seconds or less with one action, has one shot. Give each shot its own camera and actionBeat, and from the second shot on a transition naming how it cuts in ("hard cut", "match cut on the turning door", "dissolve").`
     : readsTimeline
       ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
       : writesProseCuts
@@ -1038,12 +1109,29 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
 
   return [
     'Return JSON only using this VideoScenePlan schema:',
-    `{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"",${takesExclusions ? '"exclusions":[],' : ''}${readsH3Fields ? '"music":"","dialogueLanguage":"",' : ''}"shots":[{"index":1,"title":"","startState":"","actionBeat":"","endState":"","camera":"","transition":""${placesSpeech ? ',"dialogue":""' : ''}}]}`,
+    `{"sceneGoal":"","subjectAction":"","environment":"","cameraMovement":"","continuityAnchors":[],"ambience":"","audioCue":"","pacing":"","dialogue":"","durationBudget":"",${takesExclusions ? '"exclusions":[],' : ''}${readsH3Fields ? '"music":"","dialogueLanguage":"",' : ''}${writesBrief ? '"style":"","lighting":"","characters":[{"name":"","look":""}],"worldRules":[],"geography":"","firstFrame":"","physics":"","constraints":[],' : ''}"shots":[{"index":1,"title":"",${writesBrief ? '"seconds":0,' : ''}"startState":"","actionBeat":"","endState":"","camera":"","transition":""${placesSpeech ? ',"dialogue":""' : ''}}]}`,
     sequenceGuidance,
     'Use 1-based shot indexes when you fill the shots array.',
     'Field rules:',
     '- The app joins the fields into the prompt, so say each thing once: never repeat one field inside another, and never address the app or yourself.',
-    '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter (or on the @handle or bracket command the model\'s own rules ask for), or leave it empty. durationBudget is the clip\'s length and nothing more.',
+    writesBrief
+      ? '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, style, lighting, geography, firstFrame, physics, a character\'s look, and a shot\'s startState, actionBeat, endState and camera) as full sentences that open on a capital letter, as many as it needs, or leave it empty. durationBudget is the clip\'s length and nothing more.'
+      : '- Write each field that describes the scene (sceneGoal, subjectAction, environment, cameraMovement, ambience, pacing, and a shot\'s startState, actionBeat, endState and camera) as one full sentence that opens on a capital letter (or on the @handle or bracket command the model\'s own rules ask for), or leave it empty. durationBudget is the clip\'s length and nothing more.',
+    // The app writes each field under a heading of its own, in this order.
+    ...(writesBrief
+      ? [
+        '- The app writes the fields as a brief under headings of its own, in this order: sceneGoal and pacing, style, lighting, characters, environment and ambience, geography, worldRules, cameraMovement, firstFrame, the shots, physics, audioCue, constraints and continuityAnchors. Write no headings yourself.',
+        '- sceneGoal says what the film is, its genre and its tone; pacing says how it moves and cuts.',
+        '- style is the look of the film: the medium, the era, the line and the colour, the texture, what it should look like. lighting is the light, where it comes from and how it changes.',
+        '- characters: one entry for each person, creature or thing that acts. name is the one name every shot uses, in capitals (MIRA, THE COURIER), kept as the creator wrote it; look describes them in full: size and build, face, hair, clothes and their colours, what they carry, how they move, and any power or change of form with what it looks like. In every shot call them by that name and nothing else.',
+        '- environment is the place; ambience its atmosphere. geography says where things and people are, and which side of the screen each one holds. worldRules are the rules of the world or the story that hold all through, a sentence each ("The lantern is the only light in the cave.").',
+        '- cameraMovement is how the whole film is shot: the lens, the camera\'s height, handheld or locked, how it moves. A shot\'s camera opens it: its framing, angle and move. firstFrame describes the opening picture.',
+        '- A shot\'s seconds is how long it runs (1.5, 2, 6). Its actionBeat holds each move in order, every strike, catch or throw landing where it is aimed, and says where the camera holds still or silence falls; its endState is how it ends, so the next shot starts from there.',
+        '- physics says how things move and weigh: hair, cloth, water, smoke, dust, impacts and what they leave behind.',
+        '- constraints are rules every frame keeps, each a sentence that says what to do ("THE COURIER keeps his red scarf in every shot."), and only those this film needs that no other field says: never a general one ("everyone stays consistent"), since the app writes the continuity and the cuts itself. What the creator ruled out goes in exclusions, never in constraints.',
+        '- When the creator\'s prompt is already a brief with sections or timed shots, put every detail of it in its field, keep their names and use their timings as the shots\' seconds: never summarise it.',
+      ]
+      : []),
     ...(placesSpeech
       ? ['- A line someone says goes in the dialogue of the shot it is said in (the speaker, then the line in quotes) and in the top-level dialogue, never in startState, actionBeat, endState or audioCue: the app writes it after the shot\'s action, in the marks this model reads.']
       : context?.isMultiShot || readsTimeline
@@ -1057,7 +1145,9 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       : []),
     readsH3Fields
       ? '- audioCue is the sound of the scene other than speech and music; music is a score from outside the scene, or empty.'
-      : '- audioCue is sound other than speech: ambience, effects, music.',
+      : writesBrief
+        ? '- audioCue is the sound other than speech: the music or that there is none, the ambience, the effects tied to what makes them, and where silence falls.'
+        : '- audioCue is sound other than speech: ambience, effects, music.',
 
     '- continuityAnchors are short lowercase noun phrases, such as "the red ceramic cup".',
     ...(takesExclusions
@@ -1067,8 +1157,10 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     // these with "The subject is still as pictured in the initial frame." (live output, 2026-12-14).
     // Not for a later shot of a multi-shot run: the web sends the frame with every shot, and it
     // is the start of the first one only.
-    ...(context?.hasStartImage && !(isOneShotOfMany(context) && (context.shotIndex ?? 0) > 0)
-      ? ['- A start frame is attached, and it is the start and the place: leave startState and environment empty unless the creator asked for the place to change.']
+    ...(fromAFrame
+      ? [writesBrief
+        ? '- A start frame is attached, and it is the opening picture, the place and the look: leave firstFrame, style, lighting, environment, ambience and the first shot\'s startState empty unless the creator asked for them to change, and give a character\'s look only what the frame cannot show (what they change into, what comes into view). Write what moves, where the camera goes and how the clip ends.'
+        : '- A start frame is attached, and it is the start and the place: leave startState and environment empty unless the creator asked for the place to change.']
       : []),
     // Kling O3 and Seedance 1.5 Pro are asked by their own rules for labels in the text; LTX 2.5's
     // rules ask for cuts written as sentences instead.
@@ -2510,6 +2602,33 @@ function exclusionSentence(exclusions: string[]): string {
   return phrases.length > 0 ? ensureSentence(capitalizeFirst(phrases.join(', '))) : '';
 }
 
+/** A shot's planned length: a positive number of seconds, given as a number or as "1.5" or "2s". */
+function plannedSeconds(value: unknown): number | null {
+  const seconds = typeof value === 'number' ? value : typeof value === 'string' ? Number.parseFloat(value) : NaN;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/**
+ * A brief's characters: a name and a look each, from the schema's objects, or from a line
+ * "NAME: look" where a writer gave strings. One with no look says nothing a shot does not.
+ */
+function normalizeCharacters(value: unknown): VideoCharacter[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item): VideoCharacter | null => {
+      if (isRecord(item)) {
+        return { name: normalizeText(normalizeString(item.name)), look: normalizeText(normalizeString(item.look)) };
+      }
+      const line = normalizeText(normalizeString(item));
+      const named = /^([^:.!?]{1,60}):\s*(\S[\s\S]*)$/.exec(line);
+      return line ? { name: named ? named[1].trim() : '', look: named ? named[2] : line } : null;
+    })
+    .filter((character): character is VideoCharacter => character !== null && character.look.length > 0)
+    .slice(0, 12);
+}
+
 function normalizeVideoScenePlan(
   plannerOutput: Record<string, unknown>,
   userPrompt: string,
@@ -2539,6 +2658,7 @@ function normalizeVideoScenePlan(
         camera: field(shot.camera),
         transition: normalizeString(shot.transition),
         dialogue: normalizeString(shot.dialogue),
+        seconds: plannedSeconds(shot.seconds),
       } satisfies VideoShotPlan;
     })
     .filter((shot): shot is VideoShotPlan => Boolean(shot));
@@ -2559,6 +2679,14 @@ function normalizeVideoScenePlan(
       : [],
     music: normalizeString(plannerOutput.music),
     dialogueLanguage: normalizeString(plannerOutput.dialogueLanguage),
+    style: field(plannerOutput.style),
+    lighting: field(plannerOutput.lighting),
+    characters: normalizeCharacters(plannerOutput.characters),
+    worldRules: normalizeStringArray(plannerOutput.worldRules),
+    geography: field(plannerOutput.geography),
+    firstFrame: field(plannerOutput.firstFrame),
+    physics: field(plannerOutput.physics),
+    constraints: normalizeStringArray(plannerOutput.constraints, 12),
     shots,
   };
 
@@ -2572,6 +2700,7 @@ function normalizeVideoScenePlan(
       camera: normalizedPlan.cameraMovement,
       transition: '',
       dialogue: '',
+      seconds: null,
     }];
   }
 
@@ -2667,7 +2796,11 @@ function trimToMaxChars(
   // Japanese one closes on its own mark, with no space after it, and is joined back with none.
   const pieces = prompt.split(/((?<=[.!?。！？]["”'」』]?)\s+|(?<=[。！？]["”'」』]?)(?=[^\s"”'」』]))/);
   const sentences = pieces.filter((_, index) => index % 2 === 0);
-  const joiners = pieces.filter((_, index) => index % 2 === 1).map((space) => (space ? ' ' : ''));
+  // A line break between sentences stays one: joined with spaces, a brief or a timeline that went
+  // over its cap lost every line of its layout (review of #1107).
+  const joiners = pieces
+    .filter((_, index) => index % 2 === 1)
+    .map((space) => (space.includes('\n') ? space.replace(/[^\n]/g, '') : space ? ' ' : ''));
   const firstSentences = (count: number) => sentences
     .slice(1, count)
     .reduce((text, sentence, index) => `${text}${joiners[index]}${sentence}`, sentences[0]);
@@ -3105,7 +3238,7 @@ function closingExclusionSentence(
 ): string {
   const creatorsBans = creatorsBurnInBans(userPrompt);
   // With `dropStated`, a ban the prompt already says in so many words is not said again: Kling 4.5
-  // Preview's Audio line's "with no background music" and a closing "No background music".
+  // Preview's sound's "with no background music" and a closing "No background music".
   const stated = ` ${comparableWords(written)} `;
   const exclusions = [...plan.exclusions, ...creatorsBans, ...alsoExcluded]
     .filter((exclusion) => !dropStated || !stated.includes(` ${comparableWords(exclusion)} `));
@@ -3507,6 +3640,7 @@ function compileTimelinePrompt(
     camera: plan.cameraMovement,
     transition: '',
     dialogue: '',
+    seconds: null,
   }];
 
   const writesCuts = playbook?.writesCuts === true;
@@ -3545,8 +3679,8 @@ function compileTimelinePrompt(
   const sound = soundStillToWrite(plan, [summary, ...plannedBeats].join(' '));
   const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
   // A model with a sound switch gets no audio line on a run that has it off; the creator's spoken
-  // line is still written. (Kling 4.5 Preview and MiniMax H3, whose runs from a frame fall back to
-  // this timeline, always make sound.)
+  // line is still written. (MiniMax H3, whose runs from a frame fall back to this timeline, always
+  // makes sound.)
   const audioLine = runHasSoundOff(playbook, context)
     ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
     : audioParts.length > 0
@@ -3560,8 +3694,8 @@ function compileTimelinePrompt(
   const written = [summary, ...beats, audioLine, continuity]
     .filter((line) => line.length > 0)
     .join('\n');
-  // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; only a
-  // playbook with `inlineExclusions` gets one.
+  // Kling's examples close a timed brief on one line of what to leave out; only a playbook with
+  // `inlineExclusions` gets one (Kling 4.5 Preview wrote this timeline until 2026-12-17).
   const leaveOut = playbook?.inlineExclusions
     ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0, dropStated: true })
     : '';
@@ -4161,6 +4295,301 @@ function compileShotScriptPrompt(
     .join('\n');
 }
 
+/** The shortest shot a brief writes, and the step its windows are rounded to: half a second. */
+const BRIEF_SECONDS_STEP = 0.5;
+
+/** Seconds as a brief's window writes them: "2", "1.5". */
+function briefSeconds(seconds: number): string {
+  const tenths = Math.round(seconds * 10) / 10;
+  return Number.isInteger(tenths) ? String(tenths) : tenths.toFixed(1);
+}
+
+/**
+ * Each shot's window in the clip, from the seconds the planner gave its shots: a shot it gave
+ * none gets the others' average, the lengths are scaled to the clip, and each boundary is
+ * rounded to half a second while every shot keeps half a second at least. A clip whose length
+ * nobody stated is as long as its shots where every shot has its seconds; else null, and the
+ * shots are numbered without seconds, since a window written as fact on a run of another length
+ * is wrong (`statedClipSeconds`).
+ */
+function briefShotWindows(planned: Array<number | null>, clipSeconds: number | null): Array<[number, number]> | null {
+  const count = planned.length;
+  const given = planned.filter((seconds): seconds is number => seconds !== null);
+  const givenSum = given.reduce((sum, seconds) => sum + seconds, 0);
+  const total = clipSeconds ?? (count > 0 && given.length === count ? givenSum : null);
+  if (count === 0 || total === null || total < count * BRIEF_SECONDS_STEP) {
+    return null;
+  }
+
+  const average = given.length > 0 ? givenSum / given.length : total / count;
+  const lengths = planned.map((seconds) => seconds ?? average);
+  const scale = total / lengths.reduce((sum, seconds) => sum + seconds, 0);
+  const ends: number[] = [];
+  let cursor = 0;
+  for (let index = 0; index < count; index += 1) {
+    cursor += lengths[index] * scale;
+    if (index === count - 1) {
+      ends.push(total);
+      break;
+    }
+    const earliest = (ends[index - 1] ?? 0) + BRIEF_SECONDS_STEP;
+    const latest = total - (count - 1 - index) * BRIEF_SECONDS_STEP;
+    ends.push(Math.min(latest, Math.max(earliest, Math.round(cursor / BRIEF_SECONDS_STEP) * BRIEF_SECONDS_STEP)));
+  }
+  return ends.map((end, index) => [index === 0 ? 0 : ends[index - 1], end]);
+}
+
+/**
+ * A heading the planner copied in front of a field from a creator's own brief ("STYLE: …",
+ * "CAMERA AND FRAMING: …"): the app writes its own above it.
+ */
+const COPIED_BRIEF_HEADING = /^(?:scene(?:\s+context)?|style|look|visual\s+style|lighting|light|characters?|location(?:\s+map)?|setting|geography|(?:world\s+)?rules?|camera(?:\s+and\s+framing)?|framing|first\s+frame|opening\s+frame|physics|audio|sound|(?:positive\s+)?constraints|pacing|tone)\s*:\s*(?=\S)/i;
+
+/** A cut that every change of shot in a brief already is, which a shot need not name. */
+const PLAIN_HARD_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|straight)\s+)?cut(?:\s+(?:in)?to)?$/i;
+
+/**
+ * A section of the brief: its heading on a line of its own, then a line for each thing in it,
+ * each opening on a capital (a field whose copied heading was dropped opened in lowercase); ''
+ * where it holds nothing.
+ */
+function briefSection(heading: string, lines: string[]): string {
+  const written = lines.map((line) => capitalizeFirst(line.trim())).filter((line) => line.length > 0);
+  return written.length > 0 ? [`${heading}:`, ...written].join('\n') : '';
+}
+
+/**
+ * The cut into each shot of a brief, and the fades it opens and ends on. The brief's planner is
+ * told to name a cut on the shot it cuts into, so the shots are read that way unless the plan
+ * named a cut on its first shot and none on its last: then each was named on the shot before, the
+ * way Kling 4.0's planner names one. A cut on the last shot that is not a fade cuts to nothing and
+ * is not written. `cutsOfSequence`, which the shot script reads with, takes a plan naming no cut on
+ * either end shot as named on the shot before, which wrote a brief's cut one shot late and a
+ * stray "Hard cut." after its last shot (review of #1107).
+ */
+function briefCuts(shots: VideoShotPlan[]): { into: string[]; opening: string; closing: string } {
+  const named = shots.map(cutOutOf);
+  const last = shots.length - 1;
+  const opening = OPENS_THE_CLIP.test(named[0] ?? '') ? named[0] : '';
+  const closing = !(last === 0 && opening) && ENDS_THE_CLIP.test(named[last] ?? '') ? named[last] : '';
+  const between = named.map((cut, index) => ((index === 0 && opening) || (index === last && closing) ? '' : cut));
+  const onShotBefore = last > 0 && between[0].length > 0 && between[last].length === 0;
+  return {
+    into: shots.map((_shot, index) => (index === 0 ? '' : onShotBefore ? between[index - 1] : between[index])),
+    opening,
+    closing,
+  };
+}
+
+/** A section of a brief before it is written, and when it gives up words to fit the cap: 1 first, 2 next, 0 never. */
+interface BriefPart {
+  heading: string;
+  lines: string[];
+  gives: 0 | 1 | 2;
+}
+
+/**
+ * A sentence of a brief's line that may go to fit the cap: never a line's first, never one that
+ * carries a quoted line, and never one that rules something out ("with no background music").
+ */
+function briefSentenceGivable(sentence: string): boolean {
+  return !/["“”]/.test(sentence) && !/\b(?:no|not|never|without)\b/i.test(sentence);
+}
+
+/**
+ * A brief held to the provider's cap section by section. While it is over, the longest line of the
+ * sections that give first (the look, the place, the camera, physics, the sound) loses its last
+ * sentence that may go (`briefSentenceGivable`), then the characters and the shots give the same
+ * way; the constraints never do. Cut from the end as one paragraph, a brief over its cap lost its
+ * line breaks, its sound and its rules (review of #1107). What still does not fit is cut from the
+ * end by the trim every prompt passes.
+ */
+function fitBriefToCap(parts: BriefPart[], cap: number | undefined, measure: PromptMeasure): string {
+  const render = () => parts
+    .map((part) => briefSection(part.heading, part.lines))
+    .filter((section) => section.length > 0)
+    .join('\n\n');
+  if (!cap) {
+    return render();
+  }
+
+  const sentencesOf = (line: string) => line.split(/(?<=[.!?]["”']?)\s+/);
+  for (const tier of [1, 2] as const) {
+    while (measure(render()) > cap) {
+      let longest: { part: BriefPart; index: number } | null = null;
+      for (const part of parts) {
+        if (part.gives !== tier) continue;
+        for (let index = 0; index < part.lines.length; index += 1) {
+          const line = part.lines[index];
+          if (sentencesOf(line).slice(1).some(briefSentenceGivable)
+            && (longest === null || line.length > longest.part.lines[longest.index].length)) {
+            longest = { part, index };
+          }
+        }
+      }
+      if (longest === null) break;
+      const sentences = sentencesOf(longest.part.lines[longest.index]);
+      let at = sentences.length - 1;
+      while (at > 0 && !briefSentenceGivable(sentences[at])) at -= 1;
+      sentences.splice(at, 1);
+      longest.part.lines[longest.index] = sentences.join(' ');
+    }
+  }
+  return render();
+}
+
+/**
+ * A clip as a director's brief in headed sections, the shape of the long prompts the owner judged
+ * to have made good films on Kling 4.5 Preview (2026-12-17; archive/kling-4-5-director-brief-2026-12-17):
+ * what the film is, its look and light, its characters by the names every shot uses, the place,
+ * where everyone stands and the rules of its world, how it is shot, the opening picture, then the
+ * shots, each with its own window ("0-1.5s:"), then how things move, the sound, and the rules every
+ * frame keeps, closing on what to leave out. Kling's page for the model takes the shot order, the
+ * framing, the actions, the lines and the pacing in the prompt, up to 16,000 tokens.
+ *
+ * The planner writes the sentences; the headings, the windows, the marks around speech and the
+ * rule for cutting are written here. A section with nothing in it is left out.
+ */
+function compileSectionedBriefPrompt(
+  plan: VideoScenePlan,
+  context?: EnhancerContext,
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
+): string {
+  const field = (text: string) => normalizeText(text).replace(COPIED_BRIEF_HEADING, '');
+  const sentence = (text: string) => ensureSentence(capitalizeFirst(field(text)));
+  const filled = plan.shots.filter((shot) => shotHasContent(shot) || normalizeText(shot.camera).length > 0);
+  const shots = filled.length > 0 ? filled : plan.shots.slice(0, 1);
+  const last = shots.length - 1;
+  const windows = briefShotWindows(shots.map((shot) => shot.seconds), statedClipSeconds(plan, context));
+  const cuts = briefCuts(shots);
+
+  const shotParts = shots.map((shot, index) => {
+    // The camera opens the shot, as the briefs write one: the framing, then what happens in it.
+    const camera = capitalizeFirst(proseFromParts([withoutOwnTimeStamp(shot.camera)]));
+    const beat = proseFromParts([
+      withoutOwnTimeStamp(shot.startState),
+      withoutOwnTimeStamp(shot.actionBeat || (shots.length === 1 ? plan.subjectAction : '')),
+      withoutOwnTimeStamp(shot.endState),
+    ]);
+    // Every new window is a cut, which the constraints say once; a shot names only another kind
+    // ("A match cut on the turning door.", "Dissolve to the harbour at night.").
+    const named = index === 0 ? cuts.opening : cuts.into[index];
+    const cut = named
+      && !PLAIN_HARD_CUT.test(normalizeText(named).replace(/[\s.]+$/, ''))
+      && !OPENS_ON_CUT.test(camera)
+      && !OPENS_ON_CUT.test(beat)
+      ? named
+      : '';
+    return {
+      label: windows ? `${briefSeconds(windows[index][0])}-${briefSeconds(windows[index][1])}s:` : `Shot ${index + 1}:`,
+      text: capitalizeFirst(joinPromptSentences([cut, camera, beat])),
+      dialogue: shot.dialogue,
+      after: index === last ? cuts.closing : '',
+    };
+  });
+
+  // Each shot's line after its action, in plain quotes; a line of the plan no shot holds goes to
+  // the sound.
+  const spoken = writeSpokenLines(shotParts, plan.dialogue, ['"', '"']);
+  const asSentence = (text: string) => (text.length > 0 ? ensureSentence(text) : text);
+  const shotTexts = spoken.parts.map((text, index) => joinPromptSentences([asSentence(text), shotParts[index].after]));
+  const shotLines = shotTexts
+    .map((text, index) => (text.length > 0 ? `${shotParts[index].label} ${text}` : ''))
+    .filter((line) => line.length > 0);
+  const writtenShots = shotTexts.join(' ');
+  const someoneSpeaks = spoken.lines.length > 0;
+
+  const characters = plan.characters.map(({ name, look }) => {
+    const label = normalizeText(name).replace(/[\s:]+$/, '');
+    // A look that opens on the name again ("MIRA: a courier…") is written once.
+    const described = sentence(label ? look.replace(new RegExp(`^${escapeRegExp(label)}\\s*[:,-]\\s*`, 'i'), '') : look);
+    return label ? `${label}: ${described}` : described;
+  });
+
+  const soundOn = !runHasSoundOff(playbook, context);
+  // Every line the shots speak comes out of the sound, not only the plan's one `dialogue`: a cue
+  // that repeated a second speaker's line had it spoken twice (review of #1107).
+  const cue = soundOn
+    ? field(spoken.lines.reduce(
+      (audioCue, line) => soundStillToWrite({ ...plan, dialogue: `"${line}"`, audioCue }, writtenShots).audioCue,
+      plan.audioCue,
+    )).replace(/^(?:audio|sound)\s*:\s*/i, '')
+    : '';
+  // Audio is always made: a clip with no sound written gets a quiet bed, never silence. Where the
+  // creator asked for music and the plan's sound says nothing, their words for it are written
+  // (review of #1107: "a gentle piano score" was lost with the whole AUDIO section).
+  const musicAsked = withoutQuotedStretches(userPrompt)
+    .split(/[.;,\n]+/)
+    .map((clause) => normalizeText(clause))
+    .filter((clause) => NAMES_MUSIC.test(clause.replace(MUSIC_RULED_OUT, ' ')));
+  const musicCalledFor = musicAsked.length > 0 || NAMES_MUSIC.test(
+    withoutQuotedStretches(`${writtenShots} ${plan.audioCue}`).replace(MUSIC_RULED_OUT, ' '),
+  );
+  const quietBed = musicAsked.length > 0
+    ? joinPromptSentences([ensureSentence(`Music: ${musicAsked.join('; ')}`), 'Natural ambient sound of the scene.'])
+    : musicCalledFor ? 'Natural ambient sound of the scene.' : 'Natural ambient sound only, no music.';
+  const audio = [
+    ...spoken.unspoken.map(asSentence),
+    cue ? ensureSentence(capitalizeFirst(cue)) : soundOn ? quietBed : '',
+  ];
+
+  const cutAskedFor = asksForACut(withoutQuotedStretches(writtenShots)) || asksForACut(withoutQuotedStretches(userPrompt));
+  const constraints: string[] = [];
+  const said = new Set<string>();
+  for (const line of [
+    ...plan.constraints.map(sentence),
+    plan.continuityAnchors.length > 0
+      ? ensureSentence(shots.length > 1
+        ? `Keep ${listWithAnd(plan.continuityAnchors)} the same in every shot`
+        : `Keep ${listWithAnd(plan.continuityAnchors)} unchanged throughout`)
+      : '',
+    shots.length > 1
+      ? windows
+        ? 'Each time stamp starts a new shot, on a hard cut unless the shot names another transition.'
+        : 'Each shot starts on a hard cut unless it names another transition.'
+      : cutAskedFor ? '' : 'One continuous shot, no cuts.',
+  ]) {
+    const key = comparableWords(line);
+    if (!key || said.has(key)) continue;
+    said.add(key);
+    constraints.push(line);
+  }
+
+  const parts: BriefPart[] = [
+    { heading: 'SCENE', lines: [proseFromParts([field(plan.sceneGoal), field(plan.pacing)])], gives: 1 },
+    { heading: 'STYLE', lines: [proseFromParts([field(plan.style)])], gives: 1 },
+    { heading: 'LIGHTING', lines: [proseFromParts([field(plan.lighting)])], gives: 1 },
+    { heading: 'CHARACTERS', lines: characters, gives: 2 },
+    { heading: 'LOCATION', lines: [proseFromParts([field(plan.environment), field(plan.ambience)])], gives: 1 },
+    { heading: 'GEOGRAPHY', lines: [proseFromParts([field(plan.geography)])], gives: 1 },
+    { heading: 'WORLD RULES', lines: plan.worldRules.map(sentence), gives: 1 },
+    { heading: 'CAMERA', lines: [proseFromParts([field(plan.cameraMovement)])], gives: 1 },
+    // A start frame is the opening picture.
+    { heading: 'FIRST FRAME', lines: startFrameOpensClip(context) ? [] : [proseFromParts([field(plan.firstFrame)])], gives: 1 },
+    { heading: 'SHOTS', lines: shotLines, gives: 2 },
+    { heading: 'PHYSICS', lines: [proseFromParts([field(plan.physics)])], gives: 1 },
+    { heading: 'AUDIO', lines: audio, gives: 1 },
+  ];
+  const written = [...parts.map((part) => briefSection(part.heading, part.lines)), ...constraints].join('\n');
+  // The examples Kling's guides quote close on one line of what to leave out; only a playbook
+  // with `inlineExclusions` gets one.
+  const leaveOut = playbook?.inlineExclusions
+    ? closingExclusionSentence(
+      { ...plan, dialogue: spoken.lines.map((line) => `"${line}"`).join(' ') },
+      written,
+      userPrompt,
+      { someoneSpeaks, dropStated: true },
+    )
+    : '';
+
+  return fitBriefToCap(
+    [...parts, { heading: 'CONSTRAINTS', lines: [...constraints, leaveOut], gives: 0 }],
+    promptCharCap(playbook, context),
+    promptMeasure(playbook, context),
+  );
+}
+
 /** "00:04.000": a cut time in the form MiniMax H3's guide writes one. */
 function h3CutTime(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
@@ -4392,6 +4821,8 @@ function compileVideoPrompt(
       return compileTimelinePrompt(plan, context, playbook, userPrompt);
     case 'shot-script':
       return compileShotScriptPrompt(plan, context, playbook, userPrompt);
+    case 'sectioned-brief':
+      return compileSectionedBriefPrompt(plan, context, playbook, userPrompt);
     case 'h3-fields':
       return compileH3FieldsPrompt(plan, context, playbook, userPrompt);
     case 'bracket-camera':

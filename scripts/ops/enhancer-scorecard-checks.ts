@@ -100,9 +100,9 @@ function parsePlan(rawPlan: string): Record<string, unknown> | null {
   }
 }
 
-/** "0-3s:" windows that start at 0, touch each other and end on the clip's length. */
+/** "0-3s:" (or "1.5-3.5s:") windows that start at 0, touch each other and end on the clip's length. */
 function timelineIsContiguous(prompt: string, duration: number | undefined): string | null {
-  const windows = [...prompt.matchAll(/^(\d+)-(\d+)s:/gm)].map((match) => [Number(match[1]), Number(match[2])]);
+  const windows = [...prompt.matchAll(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)s:/gm)].map((match) => [Number(match[1]), Number(match[2])]);
   if (windows.length === 0) return 'no "0-3s:" beat';
   if (windows[0][0] !== 0) return `first beat starts at ${windows[0][0]}`;
   for (let index = 1; index < windows.length; index += 1) {
@@ -134,6 +134,19 @@ function grammarFault(
         ? null
         : 'no bracket camera command';
     case 'timeline':
+      return timelineIsContiguous(prompt, context.duration);
+    case 'sectioned-brief':
+      // Kling 4.5 Preview's brief: its shots under their heading, each window starting where the
+      // last ends, or numbered where the clip's length is unknown.
+      if (!/^SHOTS:$/m.test(prompt)) return 'no SHOTS: section';
+      {
+        // Numbered without seconds where the clip's length is unknown, or where it is too short for
+        // half a second a shot (`briefShotWindows`).
+        const numbered = [...prompt.matchAll(/^Shot (\d+): /gm)].map((match) => Number(match[1]));
+        if (numbered.length > 0 && (context.duration === undefined || numbered.length * 0.5 > context.duration)) {
+          return numbered.every((shot, index) => shot === index + 1) ? null : 'shots out of order';
+        }
+      }
       return timelineIsContiguous(prompt, context.duration);
     case 'prose-cuts':
       // Lightricks' form: cuts as sentences and no section labels.
