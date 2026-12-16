@@ -7918,6 +7918,39 @@ describe('generation services', () => {
     expect(overQuoted.generations[0].cost).toBe(160);
   });
 
+  // Review of #1100: the unified start and a workflow step pass Kling 3.0 Cinematic no resolution,
+  // and the row stored an empty one. The mode decides the size, whichever path starts the run.
+  it.each([
+    ['std', '720p'],
+    ['pro', '1080p'],
+    ['4K', '4k'],
+  ] as const)('stores a Kling 3.0 %s run at %s when the start passes no resolution', async (mode, stored) => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    vi.mocked(fetch).mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ code: 200, data: { taskId: `task-kling-${mode}` } }),
+    }) as Response);
+    const { supabase, generations } = createSupabaseMock();
+
+    await startVideoGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'A lighthouse at dusk, waves breaking below.',
+      model: 'kling-3.0-video',
+      mode,
+      aspectRatio: '16:9',
+      duration: 5,
+      resolution: '',
+      quotedCostCredits: 400,
+    });
+
+    expect(generations[0].workflow_settings).toMatchObject({ mode, resolution: stored });
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(body.input).toMatchObject({ mode });
+    expect(body.input).not.toHaveProperty('resolution');
+  });
+
   // 05-9: the shared limit held image and single-shot video prompts only. Since 2026-12-13 a
   // multi-shot run's own prompt, unseen behind its shots, is held to the ceiling instead.
   it('holds every shot prompt to its model’s start limit and a multi-shot run’s own prompt to the ceiling', async () => {

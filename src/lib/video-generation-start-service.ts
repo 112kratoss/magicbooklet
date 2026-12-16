@@ -14,7 +14,7 @@ import {
   withGenerationStartIdempotency,
 } from '@/lib/generation-start-idempotency';
 import type { ImageElementDescriptor } from '@/lib/image-elements';
-import type { VideoModelId } from '@/lib/models';
+import { kling3VideoResolution, type VideoModelId } from '@/lib/models';
 import type { RemixMediaAssetDescriptor } from '@/lib/remix-source';
 import type { SeedanceAssetCollections } from '@/lib/seedance-assets';
 import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
@@ -145,11 +145,7 @@ export async function startVideoGenerationForRoute({
     && normalizedSettings.resolution.trim()
   )
     ? normalizedSettings.resolution
-    : normalizedSettings.mode === '4K'
-      ? '4k'
-      : normalizedSettings.mode === 'pro'
-        ? '1080p'
-        : '720p';
+    : kling3VideoResolution(normalizedSettings.mode);
   const result = await withGenerationStartIdempotency({
     client: adminSupabase,
     userId,

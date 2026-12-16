@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { VIDEO_MODELS, getDefaultVideoDuration, getMotionCost, getImageCost, getImageResolutionOptions, getSoundEffectCost, getVideoCost, getVideoDurationRange, getVoiceoverCost, isAudioModel, isImageModel, isMotionModel, isSoundEffectModel, isVideoModel, isVoiceoverModel, isValidImageResolution, isValidVideoDuration, supportsImageResolutionControl } from '@/lib/models';
+import { VIDEO_MODELS, getDefaultVideoDuration, getMotionCost, getImageCost, getImageResolutionOptions, getSoundEffectCost, getVideoCost, getVideoDurationRange, getVoiceoverCost, isAudioModel, isImageModel, isMotionModel, isSoundEffectModel, isVideoModel, isVoiceoverModel, isValidImageResolution, isValidVideoDuration, kling3VideoResolution, supportsImageResolutionControl } from '@/lib/models';
 
 describe('Model Pricing', () => {
     describe('getMotionCost', () => {
@@ -189,6 +189,12 @@ describe('Model Pricing', () => {
         });
         it('pro mode with sound', () => {
             expect(getVideoCost('kling-3.0-video', { mode: 'pro', sound: true, durationSeconds: 10 })).toBe(302);
+        });
+        it('stores the resolution Kling 3.0 Cinematic\'s mode renders at', () => {
+            expect(kling3VideoResolution('std')).toBe('720p');
+            expect(kling3VideoResolution('pro')).toBe('1080p');
+            expect(kling3VideoResolution('4K')).toBe('4k');
+            expect(kling3VideoResolution(undefined)).toBe('720p');
         });
         it('4K mode bills 75.5 a second with or without sound', () => {
             // Kie's Kling 3.0 page, re-read 2026-12-16 (docs/model-api-references/kie-sync-2026-12-16.md).

@@ -1910,6 +1910,15 @@ export function getImageCost(
 }
 
 /** Calculate credits for a video generation. */
+/**
+ * The resolution a Kling 3.0 Cinematic run renders at. Its `mode` decides the size (std 720p, pro
+ * 1080p, 4K 4k: Kie's Kling 3.0 page, re-read 2026-12-16) and the run sends no resolution, so every
+ * start path stores this one.
+ */
+export function kling3VideoResolution(mode: unknown): '720p' | '1080p' | '4k' {
+    return mode === '4K' ? '4k' : mode === 'pro' ? '1080p' : '720p';
+}
+
 export function getVideoCost(
     modelId: VideoModelId,
     options: {

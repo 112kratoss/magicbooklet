@@ -216,4 +216,19 @@ describe('generation timing', () => {
     expect(estimateGenerationDurationMs({ kind: 'video', durationSeconds: 5 })).toBeNull();
     expect(estimateGenerationDurationMs({ kind: 'motion' })).toBeNull();
   });
+
+  it('gives a 4k video and a 3K picture their longer render once', () => {
+    const video = (settings: { model: string; resolution?: string; mode?: string }) => (
+      estimateGenerationDurationMs({ kind: 'video', durationSeconds: 5, ...settings })!
+    );
+    // Kie: 4k "takes noticeably longer to generate (about 160 seconds for a 5-second video)".
+    expect(video({ model: 'kling-4.0', resolution: '4k' }) - video({ model: 'kling-4.0', resolution: '720p' })).toBe(150_000);
+    // Kling 3.0 Cinematic's 4K mode is stored as 4k: the mode and the resolution count once.
+    const kling3 = video({ model: 'kling-3.0-video', mode: '4K', resolution: '4k' });
+    expect(kling3).toBe(video({ model: 'kling-3.0-video', mode: '4K' }));
+    expect(kling3 - video({ model: 'kling-3.0-video', mode: 'std', resolution: '720p' })).toBe(150_000);
+    const picture = (resolution: string) => estimateGenerationDurationMs({ kind: 'image', model: 'seedream-5.5', resolution })!;
+    expect(picture('3K')).toBeGreaterThan(picture('2K'));
+    expect(picture('3K')).toBeLessThan(picture('4K'));
+  });
 });

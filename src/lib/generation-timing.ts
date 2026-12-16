@@ -92,6 +92,7 @@ const IMAGE_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
 const IMAGE_RESOLUTION_ESTIMATE_MS: Record<string, number> = {
   '1K': 0,
   '2K': 30_000,
+  '3K': 50_000,
   '4K': 75_000,
 };
 
@@ -540,13 +541,15 @@ export function estimateGenerationDurationMs(params: {
       params.model === 'veo-3.1' ? 0 :
       12_000
     );
+    // 4k "takes noticeably longer to generate (about 160 seconds for a 5-second video)" on
+    // Kling 4.0 (Kie, 2026-12-16). Kling 3.0 Cinematic's 4K mode stores its run as 4k too, so the
+    // mode and the resolution count once between them.
     const resolutionMs =
+      params.resolution === '4k' || params.mode === '4K' ? 150_000 :
       params.resolution === '1080p' ? 45_000 :
       params.resolution === '480p' ? -15_000 :
       0;
-    const modeMs =
-      params.mode === '4K' ? 150_000 :
-      params.mode === 'pro' ? 90_000 : 0;
+    const modeMs = params.mode === 'pro' ? 90_000 : 0;
     const soundMs = params.hasSound ? 30_000 : 0;
     const referenceMs = referenceCount > 0 ? 20_000 + Math.min(referenceCount, 8) * 10_000 : 0;
     const referenceVideoMs = params.hasReferenceVideo ? -30_000 : 0;
