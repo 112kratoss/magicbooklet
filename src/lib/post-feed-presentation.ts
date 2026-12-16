@@ -139,12 +139,15 @@ export function relativeTimeLabelInstant(value: string, now: number): number {
 /**
  * `relativeTimeLabelInstant` for a page of ages: the latest of their own
  * moments, at which each of them draws the label it draws at `now`, so the
- * page's HTML stays the same until one of its labels moves. The feed hands it
- * to the browser, which draws the cards' ages at it while it hydrates the
- * server's HTML (`FeedClient`'s `renderedAt`).
+ * page's HTML stays the same until one of its labels moves. No later than
+ * `now`: an age rounded up can put its own moment half a second ahead, where
+ * another age may already read its next label. The feed hands it to the
+ * browser, which draws the cards' ages at it while it hydrates the server's
+ * HTML (`FeedClient`'s `renderedAt`).
  */
 export function relativeTimeLabelsInstant(values: readonly string[], now: number): number {
-    return values.length > 0 ? Math.max(...values.map((value) => relativeTimeLabelInstant(value, now))) : now;
+    if (values.length === 0) return now;
+    return Math.min(now, Math.max(...values.map((value) => relativeTimeLabelInstant(value, now))));
 }
 
 /** A page of Home's feed as its server render hands it to `FeedClient`. */

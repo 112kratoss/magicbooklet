@@ -203,4 +203,34 @@ describe('HomeDashboardPage auth branch', () => {
       initialChipId: 'recent',
     }));
   });
+
+  // The browser hydrates the cards' ages at the moment the server drew them: a post read "2m" at
+  // the render must not read "3m" while React takes over its HTML (React's #418).
+  it('hands the feed the moment its cards\' ages were drawn at', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-14T10:00:20.000Z'));
+      getServerAuthStateMock.mockResolvedValue({ session: { user: { id: 'user-1' } }, credits: 88 });
+      loadHomeFeedMock.mockResolvedValue({ ...EMPTY_FEED, items: [{ id: 'post-1', createdAt: '2026-12-14T09:58:00.000Z' }] });
+      const { default: HomeDashboardPage } = await import('@/app/home/page');
+
+      await renderPageToHtml(await HomeDashboardPage({ searchParams: Promise.resolve({}) }));
+
+      expect(feedClientPropsMock).toHaveBeenCalledWith(expect.objectContaining({
+        renderedAt: Date.parse('2026-12-14T10:00:00.000Z'),
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hands no moment with a feed it could not read', async () => {
+    getServerAuthStateMock.mockResolvedValue({ session: { user: { id: 'user-1' } }, credits: 88 });
+    loadHomeFeedMock.mockResolvedValue(null);
+    const { default: HomeDashboardPage } = await import('@/app/home/page');
+
+    await renderPageToHtml(await HomeDashboardPage({ searchParams: Promise.resolve({}) }));
+
+    expect(feedClientPropsMock).toHaveBeenCalledWith(expect.objectContaining({ initialFeed: null, renderedAt: null }));
+  });
 });

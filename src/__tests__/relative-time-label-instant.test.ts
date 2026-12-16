@@ -75,7 +75,7 @@ describe('the moment a page of ages is drawn at', () => {
     for (const later of [0, 59 * SECOND, 14 * MINUTE, 3 * HOUR]) {
       const now = NOW + later;
       const instant = relativeTimeLabelsInstant(PAGE, now);
-      expect(instant, `${later} ms on`).toBeLessThanOrEqual(now + 500);
+      expect(instant, `${later} ms on`).toBeLessThanOrEqual(now);
       for (const value of PAGE) {
         expect(formatRelativeTime(value, new Date(instant)), `${value}, ${later} ms on`).toBe(formatRelativeTime(value, new Date(now)));
       }
@@ -88,6 +88,18 @@ describe('the moment a page of ages is drawn at', () => {
     expect(relativeTimeLabelsInstant(PAGE, NOW + 20 * SECOND)).toBe(relativeTimeLabelsInstant(PAGE, NOW));
     // A minute on, "3m" reads "4m".
     expect(relativeTimeLabelsInstant(PAGE, NOW + MINUTE)).not.toBe(relativeTimeLabelsInstant(PAGE, NOW));
+  });
+
+  // 59.6 s reads "1m" (whole seconds, rounded), so its own moment is 400 ms ahead of now, where
+  // the 59.4 s post would already read "1m" too: the page's moment stays at now.
+  it('stays at now when an age rounded up puts its own moment ahead', () => {
+    const page = [NOW - 59_600, NOW - 59_400].map((at) => new Date(at).toISOString());
+    expect(relativeTimeLabelInstant(page[0], NOW)).toBe(NOW + 400);
+
+    const instant = relativeTimeLabelsInstant(page, NOW);
+
+    expect(instant).toBe(NOW);
+    expect(page.map((value) => formatRelativeTime(value, new Date(instant)))).toEqual(['1m', 'now']);
   });
 
   it('is now for a page with no posts', () => {
