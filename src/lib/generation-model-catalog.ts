@@ -724,12 +724,17 @@ function videoInputConstraints(modelId: VideoModelId): CatalogInputConstraint[] 
   // Kie: "Only one is supported when the resolution is 1080p" (`image_urls`, where both ids
   // send the pictures; 1.5 sends its frames in fields of their own, and the older id's start
   // frame is alone in its frames mode). docs/model-api-references/kie-resolution-rules-2026-12-16.md
+  // References mode only, as Wan 2.7's cap: a quote that counts by kind reads a frames run's
+  // start and end frames as `imageReferences` too, and those go in the frame fields.
   if (modelId === 'grok-imagine-video' || modelId === 'grok-imagine-video-1.5') {
     return [{
       type: 'total-count',
       slotKeys: ['imageReferences'],
       max: 1,
-      conditions: [{ source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' }],
+      conditions: [
+        { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' },
+        { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' },
+      ],
       message: `${VIDEO_MODELS[modelId].displayName} takes one picture at 1080p.`,
     }];
   }

@@ -219,6 +219,21 @@ describe('kie-rules release', () => {
       { aspectRatio: '16:9', duration: 8, referenceMode: 'frames', resolution: '1080p' },
       [startFrame, endFrame],
     )).toBe(64);
+    // Workflows and templates count pictures by kind, and a frames run's two pictures are still
+    // its start and end frames there (first_frame_url and last_frame_url), so 1080p keeps both.
+    const byKind = (settings: Record<string, string | number>, images: number) => quoteGenerationModel({
+      kind: 'video',
+      modelId: 'grok-imagine-video-1.5',
+      catalogRevision: catalogs.mobile.revision,
+      settings,
+      inputCounts: { images },
+    }, { catalog: publishedCatalog, operations: publishedOperations }).costCredits;
+    const atTenEighty = { aspectRatio: '16:9', duration: 8, resolution: '1080p' };
+    expect(byKind({ ...atTenEighty, referenceMode: 'frames' }, 2)).toBe(64);
+    expect(refusal(() => byKind({ ...atTenEighty, referenceMode: 'elements' }, 2)))
+      .toBe('Grok Imagine Video 1.5 takes one picture at 1080p.');
+    // A client too old to send the mode is read as a references run when it sends pictures.
+    expect(refusal(() => byKind(atTenEighty, 2))).toBe('Grok Imagine Video 1.5 takes one picture at 1080p.');
   });
 
   it("renders GPT Image 2's shapes at the sizes Kie's pages allow, here and on the create pages", () => {
@@ -271,8 +286,9 @@ describe('kie-rules release', () => {
     for (const modelId of ['grok-imagine-video', 'grok-imagine-video-1.5'] as const) {
       const [cap] = published.get(modelId)!.inputConstraints ?? [];
       expect(cap).toMatchObject({ type: 'total-count', slotKeys: ['imageReferences'], max: 1 });
-      expect(catalogConditionsMatch(cap.conditions, { resolution: '1080p' })).toBe(true);
-      expect(catalogConditionsMatch(cap.conditions, { resolution: '720p' })).toBe(false);
+      expect(catalogConditionsMatch(cap.conditions, { resolution: '1080p', referenceMode: 'elements' })).toBe(true);
+      expect(catalogConditionsMatch(cap.conditions, { resolution: '1080p', referenceMode: 'frames' })).toBe(false);
+      expect(catalogConditionsMatch(cap.conditions, { resolution: '720p', referenceMode: 'elements' })).toBe(false);
     }
   });
 });

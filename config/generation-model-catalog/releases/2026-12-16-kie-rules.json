@@ -552,6 +552,12 @@
             "conditions": [
               {
                 "source": "setting",
+                "key": "referenceMode",
+                "operator": "equals",
+                "value": "elements"
+              },
+              {
+                "source": "setting",
                 "key": "resolution",
                 "operator": "equals",
                 "value": "1080p"
@@ -837,6 +843,12 @@
             ],
             "max": 1,
             "conditions": [
+              {
+                "source": "setting",
+                "key": "referenceMode",
+                "operator": "equals",
+                "value": "elements"
+              },
               {
                 "source": "setting",
                 "key": "resolution",

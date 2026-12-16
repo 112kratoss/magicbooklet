@@ -43,6 +43,11 @@ mode: the pictures alone), so at 1080p the run takes one picture in either mode.
 The app sends its pictures (references mode) in `image_urls` and its frames in the frame fields, so
 the 1080p cap is on the pictures: one picture, with the start frame beside it as before.
 
+The cap is conditioned on references mode (`referenceMode` `elements`), as Wan 2.7's reference cap
+is. Workflows and templates quote by kind, and there a frames run's start and end frames are
+counted as pictures. Without the condition, a Video 1.5 frames run with both frames was refused at
+1080p, although Kie takes those frames in their own fields (found in the PR review, 2026-12-16).
+
 ## GPT Image 2 (`gpt-image-2-text-to-image`, `gpt-image-2-image-to-image`)
 
 Both pages, the same words:

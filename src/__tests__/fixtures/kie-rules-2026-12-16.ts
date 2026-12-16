@@ -23,7 +23,10 @@ const ONE_PICTURE_AT_1080P = (displayName: string) => ({
   type: 'total-count',
   slotKeys: ['imageReferences'],
   max: 1,
-  conditions: [{ source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' }],
+  conditions: [
+    { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' },
+    { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' },
+  ],
   message: `${displayName} takes one picture at 1080p.`,
 });
 const CONSTRAINTS_ADDED: Record<string, ReturnType<typeof ONE_PICTURE_AT_1080P>> = {
