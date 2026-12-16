@@ -1,8 +1,10 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MediaDetailsPreviewModal from '@/components/MediaDetailsPreviewModal';
+import { INLINE_MEDIA_HAND_BACK_DELAY_MS } from '@/components/useInlineMediaPlayback';
+import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
 
 vi.mock('framer-motion', () => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -327,6 +329,115 @@ describe('MediaDetailsPreviewModal', () => {
       expect(close).toHaveFocus();
       fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
       expect(summary).toHaveFocus();
+    });
+  });
+
+  // Review of #1096 (2026-12-16): an input or the picture opens at full size in a black layer over
+  // the whole viewer, and an input's clip pauses the viewer's. Paused in turn, it handed the page
+  // back to the viewer's clip, which played behind the layer, with sound. The layer is a modal
+  // dialog of its own now, over the viewer's (`coveredByDialog` in useInlineMediaPlayback).
+  describe('the full-size layer', () => {
+    const inputClip: GenerationInputMediaItem = {
+      id: 'input-1',
+      generationId: 'generation-1',
+      mediaType: 'video',
+      role: 'reference',
+      label: 'Reference clip',
+      url: '/input.mp4',
+      storagePath: null,
+      sourceGenerationId: null,
+      sortOrder: 0,
+      metadata: {},
+    };
+    const start = (clip: HTMLMediaElement) => {
+      Object.defineProperty(clip, 'paused', { configurable: true, value: false });
+      fireEvent.play(clip);
+    };
+
+    beforeEach(() => {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+      vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, 'paused', { configurable: true, value: true });
+      });
+      vi.spyOn(HTMLVideoElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        { top: 10, bottom: 210, left: 0, right: 300, width: 300, height: 200 } as DOMRect,
+      );
+      vi.stubGlobal('IntersectionObserver', class { disconnect = vi.fn(); observe = vi.fn(); });
+    });
+
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps the viewer’s clip paused under it, and gives that clip the page back as it closes', () => {
+      vi.useFakeTimers();
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+        start(this);
+        return Promise.resolve();
+      });
+      render(
+        <MediaDetailsPreviewModal
+          isOpen
+          onClose={() => undefined}
+          mediaType="video"
+          src="/creation.mp4"
+          alt="Creation"
+          title="Creation"
+          inputMedia={[inputClip]}
+        />
+      );
+      const creation = document.querySelector<HTMLVideoElement>('video[src="/creation.mp4"]')!;
+      start(creation);
+      fireEvent.click(screen.getByText('Reference clip').closest('button')!);
+      // The layer is drawn after the input's thumbnail, a clip of the same file.
+      const input = [...document.querySelectorAll<HTMLVideoElement>('video[src="/input.mp4"]')].at(-1)!;
+      start(input);
+      expect(creation.paused).toBe(true);
+
+      input.pause();
+      fireEvent.pause(input);
+      act(() => { vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS); });
+      expect(play).not.toHaveBeenCalled();
+      expect(creation.paused).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close full media preview' }));
+      act(() => { vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS); });
+      expect(play).toHaveBeenCalledOnce();
+      expect(creation.paused).toBe(false);
+    });
+
+    it('takes the focus as it opens, keeps Tab inside, and hands the focus back as Escape closes it', async () => {
+      render(
+        <MediaDetailsPreviewModal
+          isOpen
+          onClose={() => undefined}
+          mediaType="image"
+          src="https://example.com/image.jpg"
+          alt="Preview image"
+          title="Prompted still"
+        />
+      );
+      const viewer = await screen.findByRole('dialog', { name: /prompted still/i });
+      const opener = within(viewer).getByRole('button', { name: 'Open full image preview' });
+      opener.focus();
+      fireEvent.click(opener);
+
+      const layer = await screen.findByRole('dialog', { name: 'Full media preview' });
+      expect(layer).toHaveAttribute('aria-modal', 'true');
+      await waitFor(() => expect(layer).toHaveFocus());
+      const close = within(layer).getByRole('button', { name: 'Close full media preview' });
+      within(viewer).getByRole('button', { name: 'Close preview' }).focus();
+      fireEvent.keyDown(window, { key: 'Tab' });
+      expect(close).toHaveFocus();
+      fireEvent.keyDown(window, { key: 'Tab' });
+      expect(close).toHaveFocus();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Full media preview' })).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: /prompted still/i })).toBeInTheDocument();
+      expect(opener).toHaveFocus();
     });
   });
 });
