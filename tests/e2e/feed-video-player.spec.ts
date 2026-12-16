@@ -539,6 +539,8 @@ test.describe('after the navigation drawer was open as the window widened past 7
     await expect(page.locator('[role="dialog"][aria-label="Navigation"]')).toHaveCount(0);
     await expect(page.locator('.app-shell-main')).not.toHaveAttribute('aria-hidden', 'true');
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
+    // The menu button the drawer hands focus back to is hidden here: the content takes it.
+    await expect(page.locator('#main-content')).toBeFocused();
 
     await scrollClipBottomTo(page, 0, 140);
     await pointerAway(page);
