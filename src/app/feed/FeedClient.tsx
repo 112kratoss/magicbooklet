@@ -347,6 +347,11 @@ export default function FeedClient({
     }, [initialFeed, removedAtMount, restoredFeed]);
     // Page one is asked for when the server could not read it and no kept lane stands in for it.
     const needsInitialFetch = initialFeed === null && !keptLane;
+    // The posts whose saves are read from the server as the feed mounts. A kept lane's hearts are
+    // the ones it was kept with, so a post saved on its own page since then would draw an empty
+    // heart: the kept lane is read, also when it is drawn over the server's page rather than
+    // seeding the feed.
+    const savedStateItems = keptLane && !restoredSnapshot ? keptLane.feed.items : seedFeed.items;
 
     const [nextOffset, setNextOffset] = useState<number | null>(
         seedFeed.pageInfo.hasMore ? seedFeed.pageInfo.nextOffset : null
@@ -446,6 +451,7 @@ export default function FeedClient({
         // through `setItems` — otherwise loading page 2 would roll back a save the
         // viewer just made on page 1.
         initialItems: seedFeed.items,
+        savedStateItems,
         accessToken,
         isSignedIn: Boolean(user),
         // With the way back: a bare /login landed the viewer on /create afterwards.

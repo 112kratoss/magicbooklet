@@ -20,8 +20,13 @@ import type { ShowcaseFeedItem, ShowcaseFeedPage } from '@/lib/showcase';
 // (React's #418 on Home's first load, seen on 2026-12-14). So did a lane the tab had kept longer
 // than the server's page one (review of #1098): the browser drew it in the server's page's place.
 
+type TestAuth = { session: { access_token: string } | null; user: { id: string } | null; isLoading: boolean };
+const SIGNED_OUT: TestAuth = { session: null, user: null, isLoading: true };
+const READER_ID = 'reader-1';
+const SIGNED_IN: TestAuth = { session: { access_token: 'reader-token' }, user: { id: READER_ID }, isLoading: false };
+const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/components/AuthProvider', () => ({
-    useAuth: () => ({ session: null, user: null, isLoading: true }),
+    useAuth: () => auth.current,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -32,10 +37,11 @@ vi.mock('@/components/navigation-progress-state', () => ({
     publishNavigationStart: vi.fn(),
 }));
 
-// The card draws its age as `· <label>` (FeedPostCard), from the card FeedClient builds.
+// The card draws its age as `· <label>` (FeedPostCard), from the card FeedClient builds, and
+// whether its heart is filled.
 vi.mock('@/app/feed/FeedPostCard', () => ({
-    default: ({ card }: { card: { id: string; timeLabel: string } }) => (
-        <article data-card={card.id}>{`· ${card.timeLabel}`}</article>
+    default: ({ card, isSaved }: { card: { id: string; timeLabel: string }; isSaved: boolean }) => (
+        <article data-card={card.id} data-saved={isSaved ? 'yes' : 'no'}>{`· ${card.timeLabel}`}</article>
     ),
 }));
 
@@ -83,6 +89,7 @@ function ages(container: HTMLElement) {
 
 describe('FeedClient hydrating a cached page', () => {
     beforeEach(() => {
+        auth.current = SIGNED_OUT;
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(SERVER_TIME);
         clearShowcaseClientCacheForTests();
@@ -142,22 +149,26 @@ describe('FeedClient hydrating a cached page', () => {
 
 describe('FeedClient hydrating a page whose lane the tab kept longer', () => {
     const forYou = getFeedChip('for-you');
-    const laneKey = buildShowcaseClientCacheKey({
-        surface: 'home-feed',
-        viewerId: null,
-        category: forYou.category,
-        sort: forYou.sort,
-        tool: null,
-        unlock: forYou.unlock,
-        resource: 'all',
-    });
+    function laneKey(viewerId: string | null) {
+        return buildShowcaseClientCacheKey({
+            surface: 'home-feed',
+            viewerId,
+            category: forYou.category,
+            sort: forYou.sort,
+            tool: null,
+            unlock: forYou.unlock,
+            resource: 'all',
+        });
+    }
     const thirdPost = post('33333333-3333-4333-8333-333333333333', 2 * 60 * MINUTE);
+    const keptIds = [...feed.items.map((item) => item.id), thirdPost.id];
 
     /** The reader had paged on before leaving: the tab keeps the server's two posts and one more. */
-    function keepLongerLane() {
-        writeShowcaseClientSnapshot(laneKey, {
+    function keepLongerLane(viewerId: string | null = null) {
+        writeShowcaseClientSnapshot(laneKey(viewerId), {
             feed: { ...feed, items: [...feed.items, thirdPost], feedSessionId: 'kept-session' },
             renderedItemCount: 3,
+            // None saved when kept.
             savedItemIds: [],
         });
     }
@@ -166,7 +177,34 @@ describe('FeedClient hydrating a page whose lane the tab kept longer', () => {
         return Array.from(container.querySelectorAll('article[data-card]'), (card) => card.getAttribute('data-card'));
     }
 
+    function savedCardIds(container: HTMLElement) {
+        return Array.from(container.querySelectorAll('article[data-saved="yes"]'), (card) => card.getAttribute('data-card'));
+    }
+
+    /**
+     * The reader saved the kept lane's third post on its own page after the lane was kept: the
+     * server says so, the kept copy does not. Every other read stays unanswered.
+     */
+    function answerSavedStateWithThirdPost() {
+        const savedStateRequests: string[][] = [];
+        vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+            const url = new URL(String(input), 'http://localhost');
+            if (url.pathname !== '/api/showcase/saved-state') return new Promise(() => undefined);
+            savedStateRequests.push((url.searchParams.get('ids') ?? '').split(','));
+            return Promise.resolve({ ok: true, json: async () => [thirdPost.id] });
+        }));
+        return savedStateRequests;
+    }
+
+    /** Lets the saved-state read's answer land. */
+    async function settleReads() {
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+    }
+
     beforeEach(() => {
+        auth.current = SIGNED_OUT;
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(SERVER_TIME);
         clearShowcaseClientCacheForTests();
@@ -225,5 +263,47 @@ describe('FeedClient hydrating a page whose lane the tab kept longer', () => {
 
         expect(cardIds(container)).toEqual([...feed.items.map((item) => item.id), thirdPost.id]);
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    // The kept copy's hearts are as old as the copy, so the server is asked which of its posts the
+    // reader has saved, as it was while the kept lane was the feed's seed (re-review of #1098).
+    it('asks the server, once, which of the kept lane\'s posts the reader saved when it is drawn over the server\'s page', async () => {
+        auth.current = SIGNED_IN;
+        const savedStateRequests = answerSavedStateWithThirdPost();
+        const page = <FeedClient initialFeed={feed} initialChipId="for-you" renderedAt={RENDERED_AT} />;
+        const container = document.createElement('div');
+        container.innerHTML = renderToString(page);
+        document.body.appendChild(container);
+
+        keepLongerLane(READER_ID);
+        const recoverableErrors: unknown[] = [];
+        let root: ReturnType<typeof hydrateRoot> | null = null;
+        await act(async () => {
+            root = hydrateRoot(container, page, { onRecoverableError: (error) => recoverableErrors.push(error) });
+        });
+        await settleReads();
+
+        expect(recoverableErrors).toEqual([]);
+        expect(cardIds(container)).toEqual(keptIds);
+        expect(savedStateRequests).toEqual([keptIds]);
+        expect(savedCardIds(container)).toEqual([thirdPost.id]);
+
+        await act(async () => {
+            root?.unmount();
+        });
+        container.remove();
+    });
+
+    it('asks the server which of the kept lane\'s posts the reader saved when the feed mounts in the browser on it', async () => {
+        auth.current = SIGNED_IN;
+        const savedStateRequests = answerSavedStateWithThirdPost();
+        keepLongerLane(READER_ID);
+
+        const { container } = render(<FeedClient initialFeed={feed} initialChipId="for-you" renderedAt={RENDERED_AT} />);
+        await settleReads();
+
+        expect(cardIds(container)).toEqual(keptIds);
+        expect(savedStateRequests).toEqual([keptIds]);
+        expect(savedCardIds(container)).toEqual([thirdPost.id]);
     });
 });

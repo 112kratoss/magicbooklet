@@ -16,6 +16,13 @@ interface SaveablePostItem {
 
 interface UseOptimisticPostSaveOptions<TItem extends SaveablePostItem> {
   initialItems: TItem[];
+  /**
+   * The posts whose saved state is read from the server, when they are not
+   * `initialItems`: Home's feed takes over the server's page and then draws a
+   * lane the tab kept in its place, whose hearts are as old as the copy. A new
+   * identity reads again, as a new `initialItems` does.
+   */
+  savedStateItems?: TItem[];
   accessToken?: string | null;
   isSignedIn: boolean;
   onAuthRequired: () => void;
@@ -141,6 +148,7 @@ async function requestSave(id: string, run: SaveRun, shouldSave: boolean) {
 
 export function useOptimisticPostSave<TItem extends SaveablePostItem>({
   initialItems,
+  savedStateItems,
   accessToken,
   isSignedIn,
   onAuthRequired,
@@ -152,7 +160,8 @@ export function useOptimisticPostSave<TItem extends SaveablePostItem>({
   const [savedItemIds, setSavedItemIds] = useState<Set<string>>(() => deriveSavedIds(initialItems));
   const runsRef = useRef(new Map<string, SaveRun>());
   const previousInitialItemsRef = useRef(initialItems);
-  const savedStateLookupIds = useMemo(() => getSavedStateLookupIds(initialItems), [initialItems]);
+  const lookupItems = savedStateItems ?? initialItems;
+  const savedStateLookupIds = useMemo(() => getSavedStateLookupIds(lookupItems), [lookupItems]);
   const savedStateLookupKey = savedStateLookupIds.join(',');
 
   useEffect(() => {
@@ -209,7 +218,7 @@ export function useOptimisticPostSave<TItem extends SaveablePostItem>({
         const hydratedIds = new Set(data.filter((id): id is string => typeof id === 'string'));
         setSavedItemIds((current) => {
           const next = new Set(current);
-          for (const item of initialItems) {
+          for (const item of lookupItems) {
             if (hydratedIds.has(item.id) || (item.generationId && hydratedIds.has(item.generationId))) {
               next.add(item.id);
             }
@@ -228,12 +237,13 @@ export function useOptimisticPostSave<TItem extends SaveablePostItem>({
     return () => {
       controller.abort();
     };
-  }, [accessToken, initialItems, savedStateLookupIds.length, savedStateLookupKey]);
+  }, [accessToken, lookupItems, savedStateLookupIds.length, savedStateLookupKey]);
 
   // The saved set is derived from `initialItems` alone. A caller that adds
   // items later (another page, another lane) passes on the `isSaved` they
   // arrived with, or a saved post among them draws an empty heart and its
-  // first tap "saves" it again.
+  // first tap "saves" it again. Items kept from an earlier visit are also read
+  // from the server (`savedStateItems`).
   const addSavedItemIds = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     setSavedItemIds((current) => {
