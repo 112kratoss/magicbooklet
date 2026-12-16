@@ -180,7 +180,7 @@ describe('creator auth return paths', () => {
 
     render(await CreateVideoPage({ searchParams: Promise.resolve({ model: 'kling-3.0-video', aspectRatio: '9:16' }) }));
     expect(state.clientProps.video).toMatchObject({
-      opening: { modelId: 'kling-3.0-video', settings: { aspectRatio: '9:16' }, costCredits: 70 },
+      opening: { modelId: 'kling-3.0-video', settings: { aspectRatio: '9:16' }, costCredits: 76 },
     });
     cleanup();
 

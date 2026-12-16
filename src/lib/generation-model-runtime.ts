@@ -824,6 +824,7 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
         {
           std: { false: model.pricing.std.noSound, true: model.pricing.std.withSound },
           pro: { false: model.pricing.pro.noSound, true: model.pricing.pro.withSound },
+          '4K': { false: model.pricing['4K'].noSound, true: model.pricing['4K'].withSound },
         },
       ));
     case 'seedance-1.5-pro':

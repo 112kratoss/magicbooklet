@@ -31,6 +31,7 @@ import {
   isGptImage25ModelId,
   isImageModel,
   isRetiredVeoMode,
+  kling3VideoResolution,
   VEO_RETIRED_MODE_MESSAGE,
   type ImageOutputFormat,
   type ImageModelId,
@@ -3047,7 +3048,7 @@ export async function startVideoGeneration(params: {
     aspectRatio = '9:16',
     sound = false,
     duration = 5,
-    resolution = '720p',
+    resolution: requestedResolution = '720p',
     fixedLens = false,
     referenceMode = 'frames',
     startFrame = null,
@@ -3062,6 +3063,9 @@ export async function startVideoGeneration(params: {
     templateContext,
     resolvedMediaSources,
   } = params;
+  // Kling 3.0 Cinematic's mode decides its size: the unified start and a workflow step pass no
+  // resolution, and the row stores the one the run renders at whichever path started it.
+  const resolution = model === 'kling-3.0-video' ? kling3VideoResolution(mode) : requestedResolution;
 
   if (templateContext && !privateRecipe) {
     throw new GenerationServiceError('Template generations must keep their recipe private.', 500);

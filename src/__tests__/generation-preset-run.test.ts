@@ -256,8 +256,8 @@ describe('a preset run, built on the server', () => {
     // (output + clip seconds) × 11.5 at 480p.
     expect(quote(presetVersionFromManifest(seedance), 10)).toBe(230);
     expect(quote(presetVersionFromManifest(seedance), 12)).toBe(276);
-    // 11 credits a second at 720p, the clip's length rounded up.
-    expect(quote(presetVersionFromManifest(motion), 9.2)).toBe(110);
+    // 12.6 credits a second at 720p, the clip's length rounded up.
+    expect(quote(presetVersionFromManifest(motion), 9.2)).toBe(126);
   });
 
   it('tells a page nothing of the model, settings, prompt or slots', () => {

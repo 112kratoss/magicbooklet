@@ -335,7 +335,7 @@ export const IMAGE_MODELS = {
     supportsGoogleSearch: false,
     supportsOutputFormat: true,
     aspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16', '2:3', '3:2', '21:9'] as const,
-    resolutions: ['1K', '2K'] as const,
+    resolutions: ['1K', '2K', '3K'] as const,
     outputFormats: ['jpg', 'png'] as const,
   },
   'gpt-image-2.6': {
@@ -459,6 +459,7 @@ export const VIDEO_MODELS = {
     modeOptions: [
       { value: 'std', label: 'Standard (720p)' },
       { value: 'pro', label: 'Pro (1080p, High Quality)' },
+      { value: '4K', label: '4K' },
     ] as const,
   },
   'kling-3.0-turbo': {
@@ -609,7 +610,7 @@ export const VIDEO_MODELS = {
     aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
     durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
     singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
-    resolutions: ['480p', '720p', '1080p'] as const,
+    resolutions: ['480p', '720p', '1080p', '4k'] as const,
     modeOptions: [] as const,
   },
   'kling-o3': {
@@ -683,7 +684,7 @@ export const VIDEO_MODELS = {
     supportsMultiShot: false,
     supportsSound: false,
     supportsFixedLens: false,
-    aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+    aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3', '4:3', '3:4'] as const,
     durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
     singleShotDurationRange: { min: 1, max: 15, default: 8 } as const,
     resolutions: ['480p', '720p'] as const,
@@ -722,10 +723,10 @@ export const VIDEO_MODELS = {
     supportsMultiShot: false,
     supportsSound: false,
     supportsFixedLens: false,
-    aspectRatios: ['16:9', '9:16', '1:1', '21:9'] as const,
+    aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
     durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] as const,
     singleShotDurationRange: { min: 3, max: 30, default: 5 } as const,
-    resolutions: ['720p', '1080p'] as const,
+    resolutions: ['720p', '1080p', '4k'] as const,
     modeOptions: [] as const,
   },
   'vidu-q4': {
@@ -748,7 +749,7 @@ export const VIDEO_MODELS = {
     supportsMultiShot: false,
     supportsSound: false,
     supportsFixedLens: false,
-    aspectRatios: ['16:9', '9:16', '1:1', '21:9'] as const,
+    aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
     durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const,
     singleShotDurationRange: { min: 3, max: 20, default: 5 } as const,
     resolutions: ['720p'] as const,

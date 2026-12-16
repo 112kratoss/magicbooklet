@@ -114,11 +114,11 @@ describe('the start posts\' remix forecasts', () => {
         return quoteAll(inputs);
       }),
     );
-    expect(forecasts['post-1']).toEqual({ cost: 70 });
+    expect(forecasts['post-1']).toEqual({ cost: 76 });
     expect(forecasts['post-2']).toEqual({ cost: 19 });
     expect(asked.map((input) => input.modelId)).toEqual(['kling-3.0-video', 'seedance-2-mini']);
     // The card says that price, over the shelf's own quote of the stored settings.
-    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'] })).toBe(70);
+    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'] })).toBe(76);
   });
 
   // The server's run is the page's: a card can only say what the page will once it opens.
@@ -185,7 +185,7 @@ describe('the start posts\' remix forecasts', () => {
     )));
 
     expect(await buildStartPostRemixForecasts(posts, failingMini(new CatalogError('Unsupported settings', 'INVALID_MODEL_SETTINGS', 422))))
-      .toEqual({ 'post-1': { cost: 70 } });
+      .toEqual({ 'post-1': { cost: 76 } });
     await expect(buildStartPostRemixForecasts(posts, failingMini(new CatalogError('The catalog changed', 'CATALOG_CHANGED', 409))))
       .rejects.toMatchObject({ code: 'CATALOG_CHANGED' });
   });
@@ -258,7 +258,7 @@ describe('the creators\' start posts', () => {
     expect(creationsMock).toHaveBeenCalledWith(viewer);
     expect(posts.map((item) => item.id)).toEqual(['video-1', 'image-1']);
     expect(posts.every((item) => !('post' in item))).toBe(true);
-    expect(posts[0].remix).toEqual({ cost: 70 });
+    expect(posts[0].remix).toEqual({ cost: 76 });
     expect(posts[1].remix).toBeNull();
   });
 
@@ -274,7 +274,7 @@ describe('the creators\' start posts', () => {
       JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]),
       CATALOG.revision,
     ]]);
-    expect(posts.map((item) => [item.id, item.remix?.cost])).toEqual([['video-2', 70]]);
+    expect(posts.map((item) => [item.id, item.remix?.cost])).toEqual([['video-2', 76]]);
   });
 
   it('keeps the shelf\'s price on a viewer\'s own post, whose remix brings their media back', async () => {

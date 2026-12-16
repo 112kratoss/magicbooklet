@@ -155,6 +155,7 @@ export const VIDEO_MODELS = {
     modeOptions: [
       { value: 'std', label: 'Standard (720p)' },
       { value: 'pro', label: 'Pro (1080p)' },
+      { value: '4K', label: '4K' },
     ],
   },
   'kling-3.0-turbo': {

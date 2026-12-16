@@ -72,3 +72,8 @@ The app's bodies at 720p, 3 s, on the owner's word ("Yes, run them"); record `ar
 - `kling-4.0/flash-keyframe-to-video`, a first frame only: task `7f7b2f3a1de74664704cff5a5aa47693`,
   a 1180×780, 3.04 s MP4 (the frame set the shape).
 Both carry an AAC track with no audio field sent, the always-on audio.
+
+## Two shapes (2026-12-16)
+
+Re-read on 2026-12-16 (`kie-sync-2026-12-16.md`): `aspect_ratio` adds `4:3` and `3:4` on both
+Flash endpoints (the keyframe one lists no `auto`). Price unchanged. Release `kie-sync-20261216`.
