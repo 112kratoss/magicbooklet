@@ -282,7 +282,9 @@ describe('Gemini reference clips stop at 30 seconds', () => {
     expect(videoSlot.durationMetadata).toBe('required');
     expect(rules(modelId)).toContainEqual(expect.objectContaining({ type: 'combined-duration', slotKeys: ['videoReferences'], max: 30 }));
     const settings = { aspectRatio: '16:9', resolution: '720p', duration: 8, referenceMode: 'elements' };
-    expect(credits(runQuote(modelId, settings, [clip(30)]))).toBe(168);
+    // A run with a clip was a flat 168 at 720p here; since release 2026-12-16-omni-edit-pricing
+    // it is the clip's seconds × 9 (docs/model-api-references/gemini-omni-1-1-flash.md).
+    expect(credits(runQuote(modelId, settings, [clip(30)]))).toBe(270);
     expect(Object.values(fieldErrorsFor(() => credits(runQuote(modelId, settings, [clip(31)])))).join(' ')).toMatch(/30 seconds/);
   });
 
@@ -479,8 +481,16 @@ describe('a run the provider is sent', () => {
     expect(refused.reservation).toBeUndefined();
     expect(refused.request).toBeUndefined();
 
+    // Since release 2026-12-16-omni-edit-pricing the price is the clip's seconds × 9 at 720p (a
+    // flat 168 before), so a clip the server measures longer than the app quoted is sent back to
+    // quote again before anything is held, and the measured 12 s costs 108.
+    const longer = await start(body, 14);
+    expect(longer.outcome).toMatchObject({ error: { code: 'REFERENCE_DURATION_CHANGED' } });
+    expect(longer.reservation).toBeUndefined();
+    expect(longer.request).toBeUndefined();
+
     const accepted = await start(body, 12);
-    expect(accepted.outcome).toMatchObject({ value: { success: true, cost: 168 } });
+    expect(accepted.outcome).toMatchObject({ value: { success: true, cost: 108 } });
     expect(accepted.request).toMatchObject({ model: 'google/gemini-omni-flash-1-1' });
   });
 

@@ -22,6 +22,7 @@ import {
 
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
 import { catalogBeforeKieRules, operationsBeforeKieRules } from './fixtures/kie-rules-2026-12-16';
+import { operationsBeforeOmniEdit } from './fixtures/omni-edit-pricing-2026-12-16';
 
 /**
  * Release 2026-12-16-kie-sync: every live model was compared with Kie on 2026-12-16
@@ -79,7 +80,8 @@ const catalogs = {
   web: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))),
   mobile: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }))),
 };
-const operations = operationsBeforeSeedancePreview(operationsBeforeKieRules(buildCodeGenerationModelOperations()));
+// Gemini Omni's clip pricing moved on in release 2026-12-16-omni-edit-pricing.
+const operations = operationsBeforeSeedancePreview(operationsBeforeKieRules(operationsBeforeOmniEdit(buildCodeGenerationModelOperations())));
 const entry = (modelId: string) => manifest.entries.find((candidate) => candidate.modelId === modelId)!;
 
 // Each entry as production's catalog store reads it back, then quotes it.

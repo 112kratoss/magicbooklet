@@ -1060,16 +1060,11 @@ export const VIDEO_MODELS = {
         durations: [4, 6, 8, 10] as const,
         resolutions: ['720p', '1080p', '4k'] as const,
         modeOptions: [] as const,
-        // Kie moved Gemini Omni Video to per-second billing after 2026-10-20 (market page re-read
-        // 2026-12-16): 9 / 10 / 22 credits a second at 720P / 1080P / 4K for text and image runs,
-        // so each length below is that rate times the seconds. A run with a clip keeps its flat
-        // figure until clip runs are re-checked: Kie now bills an edit by the clip's length.
-        pricing: {
-            '720p': { 4: 36, 6: 54, 8: 72, 10: 90 },
-            '1080p': { 4: 40, 6: 60, 8: 80, 10: 100 },
-            '4k': { 4: 88, 6: 132, 8: 176, 10: 220 },
-            withVideo: { standard: 168, '4k': 252 },
-        },
+        // Credits a second (docs/model-api-references/gemini-omni-video.md, 2026-12-16): Kie bills
+        // a text or image run for the chosen duration and a run with a clip for the whole clip
+        // file, whatever the trim, with no output seconds added (getVideoCost, and
+        // clipSecondsPricing in generation-model-runtime.ts).
+        pricing: { '720p': 9, '1080p': 10, '4k': 22 },
     },
     'hailuo-2.3': {
         id: 'hailuo-2.3' as const,
@@ -1279,17 +1274,12 @@ export const VIDEO_MODELS = {
         durations: [4, 6, 8, 10] as const,
         resolutions: ['360p', '720p', '1080p', '4k'] as const,
         modeOptions: [] as const,
-        // docs/model-api-references/gemini-omni-1-1-flash.md (read 2026-10-08, re-read
-        // 2026-12-16): Kie now bills per second, 4 / 9 / 10 / 22 credits at 360P / 720P / 1080P /
-        // 4K, so each length below is that rate times the seconds. A reference clip keeps its
-        // flat figure until clip runs are re-checked: Kie now bills an edit by the clip's length.
-        pricing: {
-            '360p': { 4: 16, 6: 24, 8: 32, 10: 40 },
-            '720p': { 4: 36, 6: 54, 8: 72, 10: 90 },
-            '1080p': { 4: 40, 6: 60, 8: 80, 10: 100 },
-            '4k': { 4: 88, 6: 132, 8: 176, 10: 220 },
-            withVideo: { standard: 168, '4k': 252 },
-        },
+        // Credits a second (docs/model-api-references/gemini-omni-1-1-flash.md, re-read and
+        // proved by a paid edit 2026-12-16): Kie bills a run without a clip for the chosen
+        // duration and a run with a clip for the whole clip file, whatever the trim, with no
+        // output seconds added (getVideoCost, and clipSecondsPricing in
+        // generation-model-runtime.ts).
+        pricing: { '360p': 4, '720p': 9, '1080p': 10, '4k': 22 },
     },
     'wan-3.0': {
         id: 'wan-3.0' as const,
@@ -2102,6 +2092,34 @@ export function kling3VideoResolution(mode: unknown): '720p' | '1080p' | '4k' {
     return mode === '4K' ? '4k' : mode === 'pro' ? '1080p' : '720p';
 }
 
+/** The one `video_list` clip Gemini Omni Video and 1.1 Flash take is at most 30 s (both specs). */
+export const GEMINI_OMNI_CLIP_CAP_SECONDS = 30;
+
+/**
+ * Gemini Omni Video and 1.1 Flash, at a resolution's credits a second: a run without a clip is
+ * billed for its duration (4, 6, 8 or 10), and a run with one for the whole clip file, whatever
+ * part of it is edited, with no output seconds added. A paid 1.1 Flash edit proved it on
+ * 2026-12-16: a 12 s clip trimmed to 6 s came back 12 s long and cost 12 × 9 = 108
+ * (docs/model-api-references/gemini-omni-1-1-flash.md). The catalog quote prices the clip from its
+ * measured length (clipSecondsPricing in generation-model-runtime.ts). A start with no quote does
+ * not know it, so its clip is priced at the 30 s cap, the most Kie can bill.
+ */
+function geminiOmniCost(
+    ratePerSecond: number,
+    options: { durationSeconds?: number; hasReferenceVideo?: boolean; referenceVideoSeconds?: readonly number[] },
+): number {
+    if (options.hasReferenceVideo || (options.referenceVideoSeconds?.length ?? 0) > 0) {
+        const clipSeconds = options.referenceVideoSeconds?.length
+            ? options.referenceVideoSeconds.reduce((total, seconds) => total + seconds, 0)
+            : GEMINI_OMNI_CLIP_CAP_SECONDS;
+        return Math.ceil(clipSeconds * ratePerSecond);
+    }
+    const duration = ([4, 6, 8, 10] as const).includes(options.durationSeconds as 4 | 6 | 8 | 10)
+        ? options.durationSeconds as number
+        : 4;
+    return Math.ceil(duration * ratePerSecond);
+}
+
 export function getVideoCost(
     modelId: VideoModelId,
     options: {
@@ -2116,6 +2134,11 @@ export function getVideoCost(
          * PixVerse dropped its reference surcharge (2026-10-20); the video start still says.
          */
         hasReusableReference?: boolean;
+        /**
+         * The reference clips' measured lengths, for a model Kie bills by its clips' seconds
+         * (Gemini Omni). Left out, such a clip is priced at the model's clip cap.
+         */
+        referenceVideoSeconds?: readonly number[];
     }
 ): number {
     if (modelId === 'kling-3.0-video') {
@@ -2185,13 +2208,7 @@ export function getVideoCost(
     if (modelId === 'gemini-omni-video') {
         const pricing = VIDEO_MODELS['gemini-omni-video'].pricing;
         const resolution = options.resolution === '4k' ? '4k' : options.resolution === '1080p' ? '1080p' : '720p';
-        if (options.hasReferenceVideo) {
-            return pricing.withVideo[resolution === '4k' ? '4k' : 'standard'];
-        }
-        const duration = ([4, 6, 8, 10] as const).includes(options.durationSeconds as 4 | 6 | 8 | 10)
-            ? options.durationSeconds as 4 | 6 | 8 | 10
-            : 4;
-        return pricing[resolution][duration];
+        return geminiOmniCost(pricing[resolution], options);
     }
 
     if (modelId === 'hailuo-2.3') {
@@ -2229,13 +2246,7 @@ export function getVideoCost(
                 : options.resolution === '360p'
                     ? '360p'
                     : '720p';
-        if (options.hasReferenceVideo) {
-            return pricing.withVideo[resolution === '4k' ? '4k' : 'standard'];
-        }
-        const duration = ([4, 6, 8, 10] as const).includes(options.durationSeconds as 4 | 6 | 8 | 10)
-            ? options.durationSeconds as 4 | 6 | 8 | 10
-            : 4;
-        return pricing[resolution][duration];
+        return geminiOmniCost(pricing[resolution], options);
     }
 
     if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'happywan' || modelId === 'happywan-prime') {

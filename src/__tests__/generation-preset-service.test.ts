@@ -208,7 +208,9 @@ describe('the preset routes\' service', () => {
     const { presets } = await listPresetsForRoute({ client, platform: 'web', dependencies: { loadCatalog } });
     expect(presets.map((preset) => [preset.slug, preset.price])).toEqual([
       ['dance-swap', { credits: 230, followsLength: true, sampleSeconds: 10 }],
-      ['example-transition', { credits: 168, followsLength: false, sampleSeconds: null }],
+      // Gemini Omni Video is priced by its clip's seconds (release 2026-12-16-omni-edit-pricing):
+      // the 10 s sample at 720p.
+      ['example-transition', { credits: 90, followsLength: true, sampleSeconds: 10 }],
     ]);
     expect(presets[1].demo.before[0].url).toBe('https://cdn.test/preset_media/example-transition/v1/before-1.jpg');
     expect(JSON.stringify(presets)).not.toMatch(/PLACEHOLDER|gemini-omni-video|seedance-2|imageReferences|@me/);
@@ -220,7 +222,7 @@ describe('the preset routes\' service', () => {
     await expect(getPresetForRoute({ client, slug: 'draft-only', viewer: viewer(), requestedVersion: null, dependencies: { loadCatalog } }))
       .rejects.toMatchObject({ status: 404, code: 'PRESET_NOT_FOUND' });
     expect((await getPresetForRoute({ client, slug: 'draft-only', viewer: viewer(TESTER), requestedVersion: null, dependencies: { loadCatalog } })).preset)
-      .toMatchObject({ slug: 'draft-only', staged: true, price: { credits: 168 } });
+      .toMatchObject({ slug: 'draft-only', staged: true, price: { credits: 90 } });
   });
 
   it('quotes the person\'s own clip, and refuses a page that drew another version', async () => {

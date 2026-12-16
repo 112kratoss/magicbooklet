@@ -846,6 +846,33 @@ function inputSecondsPricing(
   };
 }
 
+/**
+ * Gemini Omni Video and 1.1 Flash bill a second at one rate per resolution: a run without a clip
+ * for its duration, and a run with a clip for the whole clip file in place of the output, whatever
+ * part of it is edited. A paid 1.1 Flash edit on 2026-12-16 sent a 12 s clip trimmed to 6 s; it
+ * came back 12 s long and cost 12 × 9 = 108 (docs/model-api-references/gemini-omni-1-1-flash.md).
+ * `referenceSecondsReplaceOutput` is that rule; both rate tables carry the same figures.
+ */
+function clipSecondsPricing(
+  model: (typeof VIDEO_MODELS)['gemini-omni-video' | 'gemini-omni-1.1-flash'],
+): PricingExpression {
+  return {
+    strategy: 'reference-adjustment',
+    config: {
+      unit: 'second',
+      settingKey: 'resolution',
+      durationSettingKey: 'duration',
+      referenceDurationSlots: ['videoReferences'],
+      referenceSecondsReplaceOutput: true,
+      rounding: 'ceil',
+      rates: {
+        noReference: cloneJson(model.pricing),
+        withReference: cloneJson(model.pricing),
+      },
+    },
+  };
+}
+
 function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): PricingExpression {
   switch (model.id) {
     case 'kling-3.0-video':
@@ -946,67 +973,8 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
         ])),
       ));
     case 'gemini-omni-1.1-flash':
-      return conditional(
-        [{
-          conditions: [{
-            source: 'inputCount',
-            key: 'videos',
-            operator: 'greaterThan',
-            value: 0,
-          }],
-          pricing: lookup(
-            [selector('setting', 'resolution', { defaultValue: '360p' })],
-            {
-              '360p': model.pricing.withVideo.standard,
-              '720p': model.pricing.withVideo.standard,
-              '1080p': model.pricing.withVideo.standard,
-              '4k': model.pricing.withVideo['4k'],
-            },
-          ),
-        }],
-        lookup(
-          [
-            selector('setting', 'resolution', { defaultValue: '360p' }),
-            selector('setting', 'duration', { defaultValue: 4 }),
-          ],
-          {
-            '360p': model.pricing['360p'],
-            '720p': model.pricing['720p'],
-            '1080p': model.pricing['1080p'],
-            '4k': model.pricing['4k'],
-          },
-        ),
-      );
     case 'gemini-omni-video':
-      return conditional(
-        [{
-          conditions: [{
-            source: 'inputCount',
-            key: 'videos',
-            operator: 'greaterThan',
-            value: 0,
-          }],
-          pricing: lookup(
-            [selector('setting', 'resolution', { defaultValue: '720p' })],
-            {
-              '720p': model.pricing.withVideo.standard,
-              '1080p': model.pricing.withVideo.standard,
-              '4k': model.pricing.withVideo['4k'],
-            },
-          ),
-        }],
-        lookup(
-          [
-            selector('setting', 'resolution', { defaultValue: '720p' }),
-            selector('setting', 'duration', { defaultValue: 4 }),
-          ],
-          {
-            '720p': model.pricing['720p'],
-            '1080p': model.pricing['1080p'],
-            '4k': model.pricing['4k'],
-          },
-        ),
-      );
+      return clipSecondsPricing(model);
     case 'hailuo-2.3':
       return lookup(
         [
@@ -1634,7 +1602,12 @@ function evaluateReferenceAdjustment(
   const referenceDuration = hasReferences
     ? durations.reduce((total, duration) => total + duration, 0)
     : 0;
-  return roundCost((outputDuration + referenceDuration) * rate, config.rounding);
+  // Most models bill the output's seconds plus the clips'; a model whose output is its clip
+  // (Gemini Omni's edit) bills the clips' seconds alone once it has one.
+  const billedSeconds = hasReferences && config.referenceSecondsReplaceOutput === true
+    ? referenceDuration
+    : outputDuration + referenceDuration;
+  return roundCost(billedSeconds * rate, config.rounding);
 }
 
 function evaluatePricing(

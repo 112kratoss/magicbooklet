@@ -1,5 +1,7 @@
 import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
 
+import { operationBeforeOmniEdit } from './omni-edit-pricing-2026-12-16';
+
 /**
  * The code build as it stood before release 2026-12-16-kie-sync (kie-sync-manifest.test.ts). A
  * release test written before it holds its entries to the code build of its day, so it reads
@@ -9,7 +11,9 @@ import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
  * Cinematic's 4K mode, Seedance 2.5's 4k, Seedream 5.5's 3K) and the rates Kie changed (Kling 3.0
  * Cinematic, O3, 3 Turbo, 2.6 and 3.0 motion; Gemini Omni Video and 1.1 Flash without a clip).
  * Each function fails when today's build is not the one this release made, so a later change to
- * the same entries is caught here instead of being folded into this release's undo.
+ * the same entries is caught here instead of being folded into this release's undo. A later release
+ * that changes one of these entries gives its own undo, applied first: Gemini Omni's clip pricing
+ * (omni-edit-pricing-2026-12-16.ts).
  */
 
 /** The choice options this release added, by model and control. */
@@ -128,11 +132,12 @@ export function descriptorBeforeKieSync<T extends GenerationModelDescriptor>(cur
 
 interface OperationShape {
   modelId: string;
+  pricingStrategy: string;
   pricingConfig: Record<string, unknown>;
 }
 
 export function operationBeforeKieSync<T extends OperationShape>(current: T): T {
-  const operation = JSON.parse(JSON.stringify(current)) as T;
+  const operation = operationBeforeOmniEdit(current);
 
   for (const change of PRICE_CHANGES[operation.modelId] ?? []) {
     const parent = tableAt(operation.modelId, operation.pricingConfig, change.path.slice(0, -1));
