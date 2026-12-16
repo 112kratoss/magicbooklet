@@ -140,6 +140,7 @@ export const ORPHAN_SCANNED_TABLES: ReadonlyArray<{ table: string; key: readonly
   { table: 'referral_attributions', key: ['id'] },
   { table: 'referral_codes', key: ['id'] },
   { table: 'referral_credit_ledger', key: ['id'] },
+  { table: 'referral_partner_rates', key: ['id'] },
   { table: 'referral_programs', key: ['id'] },
   { table: 'referral_purchase_events', key: ['transaction_id'] },
   { table: 'referral_review_events', key: ['id'] },
