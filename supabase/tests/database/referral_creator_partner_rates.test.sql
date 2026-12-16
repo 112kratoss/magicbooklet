@@ -69,10 +69,11 @@ SELECT is((public.get_referral_dashboard('c1000000-0000-4000-8000-0000000000b1')
 
 -- ─── Settlement ─────────────────────────────────────────────────────────────
 -- The partnership began an hour ago. One top-up was paid two hours ago, before
--- it; one thirty minutes ago, during it. Times are set outright so the test
--- does not depend on the session's time zone.
+-- it; one thirty minutes ago, during it. Times are written the way the code
+-- writes them (timezone('utc', ...), as the purchase trigger and the log do),
+-- so the test holds in a session of any time zone.
 
-UPDATE public.referral_partner_rates SET created_at = now() - interval '1 hour';
+UPDATE public.referral_partner_rates SET created_at = timezone('utc'::text, now()) - interval '1 hour';
 
 INSERT INTO public.transactions (id, user_id, razorpay_order_id, amount, credits, status)
 VALUES
@@ -80,9 +81,9 @@ VALUES
   ('c1000000-0000-4000-8000-0000000001d0', 'c1000000-0000-4000-8000-0000000000f1', 'partner_order_during', 41500, 500, 'created');
 UPDATE public.transactions SET status = 'success', credit_effect_applied = true
 WHERE razorpay_order_id LIKE 'partner_order_%';
-UPDATE public.transactions SET credit_purchase_succeeded_at = now() - interval '2 hours'
+UPDATE public.transactions SET credit_purchase_succeeded_at = timezone('utc'::text, now()) - interval '2 hours'
 WHERE razorpay_order_id = 'partner_order_before';
-UPDATE public.transactions SET credit_purchase_succeeded_at = now() - interval '30 minutes'
+UPDATE public.transactions SET credit_purchase_succeeded_at = timezone('utc'::text, now()) - interval '30 minutes'
 WHERE razorpay_order_id = 'partner_order_during';
 
 SELECT is(public.settle_referral_purchase_rewards('c1000000-0000-4000-8000-0000000001b0') ->> 'status', 'settled', 'the top-up before the partnership settles');
