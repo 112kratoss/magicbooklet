@@ -665,6 +665,20 @@ export function isAmbiguousWebStartFailure(error: unknown): boolean {
   return status === 0 || status >= 500 || status === 409;
 }
 
+/**
+ * Whether a Seedance 2.5 preview's finish that was not started for certain may still have begun,
+ * so Make final keeps its key: as a start (`isAmbiguousWebStartFailure`), except that a 409 is a
+ * refusal unless its code says the start is under way. The finish refuses with 409 codes of its
+ * own (`PREVIEW_EXPIRED`, `PREVIEW_FINISH_IN_PROGRESS`, …), and the start RPC's code-less 409
+ * never reaches it: the finish answers every start through `mapGenerationStartRouteError`.
+ */
+export function isAmbiguousWebFinishFailure(error: { status: number; code?: unknown }): boolean {
+  if (error.status === 409) {
+    return typeof error.code === 'string' && AMBIGUOUS_WEB_START_FAILURE_CODES.has(error.code);
+  }
+  return isAmbiguousWebStartFailure(error);
+}
+
 export type WebGenerationStartResponse = {
   success: true;
   predictionId: string;

@@ -5857,6 +5857,60 @@ describe('generation services', () => {
       expect(generations[0]).toMatchObject({ prediction_id: 'kie-finish-task-1' });
     });
 
+    it('names the preview as its source, so a remix keeps its terms and its credit', async () => {
+      // Review of #1102, finding 2: the remix triggers read terms and credit from the source alone.
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }),
+      } as Response);
+
+      const { result, rpcCalls } = await finish();
+
+      await expect(result).resolves.toMatchObject({ predictionId: 'kie-finish-task-1' });
+      expect(rpcCalls.find((call) => call.fn === 'start_generation')!.args)
+        .toMatchObject({ p_source_generation_id: 'preview-1' });
+    });
+
+    it("holds the preview's prompt to the finishing surface's rules before anything is held", async () => {
+      // Review of #1102, finding 5: Kie is sent only the draft, so no payload gate sees a prompt.
+      const moderate = vi.fn(async (_content: { prompts?: string[]; mode?: string }) => ({ outcome: 'allowed' as const }));
+      contentModeration.answer = moderate as never;
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }),
+      } as Response);
+      const run = (surface: 'app' | 'web') => {
+        const created = createSupabaseMock();
+        const result = withGenerationSafetySurface(surface, () => startSeedancePreviewFinishGeneration({
+          creditSupabase: created.supabase,
+          userId: 'user-1',
+          preview: { ...preview, prompt: 'Make it more seductive' },
+          providerModelId: 'bytedance/seedance-2-5-draft',
+          resolution: '1080p',
+          cost: 790,
+          catalogRevision: 'catalog-rev-1',
+        }));
+        return { ...created, result };
+      };
+
+      // A preview the website made from text alone, finished from the app: the app's rules.
+      const app = run('app');
+      await expect(app.result).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      expect(app.rpcCalls).toEqual([]);
+
+      // Finished on the website, it is asked what the preview was asked: minors only.
+      const web = run('web');
+      await expect(web.result).resolves.toMatchObject({ predictionId: 'kie-finish-task-1' });
+      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({
+        prompts: ['Make it more seductive'],
+        mode: 'minors_only',
+      }));
+    });
+
     it('refunds the hold when Kie refuses the draft', async () => {
       vi.mocked(fetch).mockResolvedValue({
         ok: false,

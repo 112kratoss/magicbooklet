@@ -19,6 +19,7 @@ import {
   GENERATION_SETUP_SWITCH,
   type GenerationSetupEntry,
 } from '../../ugc-mobile/lib/generation-setup/generation-setup';
+import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 /**
  * A creation's settings as its post shows them to everyone (owner, 2026-11-03):
@@ -371,9 +372,11 @@ function aspectRatioValue(value: unknown): string | null {
   return ratio && ratio.toLowerCase() === 'auto' ? 'Auto' : ratio;
 }
 
-/** "1K", "720P": as the creators' settings chip writes a resolution. */
+/** "1K", "720P": as the creators' settings chip writes a resolution; a Seedance 2.5 preview's is "Preview". */
 function resolutionValue(value: unknown): string | null {
-  return settingText(value)?.toUpperCase() ?? null;
+  const resolution = settingText(value);
+  if (resolution === SEEDANCE_PREVIEW_RESOLUTION) return SEEDANCE_PREVIEW_WORDS.optionLabel;
+  return resolution?.toUpperCase() ?? null;
 }
 
 function secondsValue(value: unknown): string | null {

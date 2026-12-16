@@ -4628,6 +4628,10 @@ export async function startSeedancePreviewFinishGeneration(params: {
       return_last_frame: false,
     },
   };
+  // Kie is sent only the draft's task id, so no gate on the payload reads a prompt: the preview's
+  // is held here to this surface's rules, before anything is held. A preview the website made from
+  // text alone was asked about minors only; finished from the app, it is asked what an app's start is.
+  await assertSeedanceFinishPromptAllowed(preview.prompt, { userId, hasMediaInputs: preview.inputs.length > 0 });
   // The preview's recipe without the clip lengths its finish was priced from, which belong to it alone.
   const previewRecipe = Object.fromEntries(
     Object.entries(preview.workflowSettings).filter(([key]) => key !== SEEDANCE_PREVIEW_CLIP_SECONDS_KEY),
@@ -4644,7 +4648,9 @@ export async function startSeedancePreviewFinishGeneration(params: {
       client_request_key_hash: clientRequestKeyHash,
       prompt: preview.prompt,
       category: 'video',
-      source_generation_id: null,
+      // The preview is the source: a remix's terms and credit pass on from it (remix_terms_for's
+      // own-source path), and a preview that remixed nothing passes on none.
+      source_generation_id: preview.id,
       workflow_settings: {
         ...previewRecipe,
         model,
@@ -4692,6 +4698,34 @@ export async function startSeedancePreviewFinishGeneration(params: {
       });
     }
     throw error;
+  }
+}
+
+/**
+ * The word gate and the moderation model on a finish's prompt (the preview's), by this start's
+ * surface, as `assertGenerationPromptsAllowed` and `assertGenerationContentModerated` hold a start
+ * whose payload carries it. Its pictures were checked when the preview ran.
+ */
+async function assertSeedanceFinishPromptAllowed(
+  prompt: string | null,
+  context: { userId: string; hasMediaInputs: boolean },
+): Promise<void> {
+  if (!prompt || !prompt.trim()) return;
+  const model = 'seedance-2-5';
+  assertGenerationPromptsAllowed([prompt], { userId: context.userId, model, hasMediaInputs: context.hasMediaInputs });
+  const textOnlyWebStart = currentGenerationSafetySurface() === 'web' && !context.hasMediaInputs;
+  const verdict = await moderateGenerationContent({
+    prompts: [prompt],
+    imageUrls: [],
+    mode: textOnlyWebStart ? 'minors_only' : 'full',
+  });
+  if (verdict.outcome === 'refused') {
+    logBackendWarning('generation_content_moderation_refused', {
+      category: verdict.category,
+      input: verdict.input,
+      model,
+    });
+    throw new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked');
   }
 }
 

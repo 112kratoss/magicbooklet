@@ -67,6 +67,7 @@ import {
     type StudioPostPlace,
     type StudioTotal,
 } from '@/lib/creation-workspace';
+import { announceGenerationStarted } from '@/lib/generation-status-client';
 import { formatDurationShort, formatTimeAgoShort } from '@/lib/generation-timing';
 import type { GenerationPaywallPrefill } from '@/lib/generation-paywall';
 import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
@@ -2428,6 +2429,7 @@ export default function CreationsPage() {
 
                 {generation.seedance_preview && !generation.archived_at ? (
                     <SeedancePreviewFinishPanel
+                        key={generation.id}
                         generationId={generation.id}
                         status={generation.status}
                         createdAt={generation.created_at}
@@ -2437,6 +2439,9 @@ export default function CreationsPage() {
                         onStarted={() => {
                             closePreview();
                             void fetchCreations();
+                            // The hold moved the balance, and the new run is one to watch, as any start's.
+                            window.dispatchEvent(new Event('credits_updated'));
+                            announceGenerationStarted();
                         }}
                     />
                 ) : null}
