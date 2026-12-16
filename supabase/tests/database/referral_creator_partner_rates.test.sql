@@ -23,16 +23,16 @@ SELECT ok(
 
 -- ─── Fixtures ───────────────────────────────────────────────────────────────
 -- a1 invites. f1 is a1's new friend. e1 is the operator. b1 is an unrelated
--- account. g1 is a guest session.
+-- account. c9 is a guest session.
 
 INSERT INTO auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data, is_anonymous, created_at)
 SELECT
   ('c1000000-0000-4000-8000-0000000000' || suffix)::uuid,
-  CASE WHEN suffix = 'g1' THEN NULL ELSE 'partner-' || suffix || '@example.invalid' END,
+  CASE WHEN suffix = 'c9' THEN NULL ELSE 'partner-' || suffix || '@example.invalid' END,
   'authenticated', 'authenticated', '{}'::jsonb, '{}'::jsonb,
-  suffix = 'g1',
+  suffix = 'c9',
   CASE WHEN suffix = 'f1' THEN now() ELSE now() - interval '10 days' END
-FROM unnest(ARRAY['a1', 'f1', 'e1', 'b1', 'g1']) AS suffix;
+FROM unnest(ARRAY['a1', 'f1', 'e1', 'b1', 'c9']) AS suffix;
 
 CREATE TEMP TABLE partner_code AS
 SELECT (public.ensure_referral_code('c1000000-0000-4000-8000-0000000000a1') ->> 'code') AS code;
@@ -51,7 +51,7 @@ SELECT is(
 SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000a1', 6000, 'more than half', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'invalid', 'a rate above half of a top-up is refused');
 SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000a1', 2000, 'no', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'invalid', 'a decision without a reason is refused');
 SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000a1', 2000, 'creator partner', NULL) ->> 'status', 'invalid', 'a decision without a reviewer is refused');
-SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000g1', 2000, 'creator partner', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'invalid', 'a guest session cannot be a partner');
+SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000c9', 2000, 'creator partner', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'invalid', 'a guest session cannot be a partner');
 SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000ff', 2000, 'creator partner', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'not_found', 'an unknown account is not found');
 SELECT is(public.set_referral_partner_rate('c1000000-0000-4000-8000-0000000000a1', NULL, 'never was one', 'c1000000-0000-4000-8000-0000000000e1') ->> 'status', 'unchanged', 'ending a partnership that never began changes nothing');
 SELECT is((SELECT count(*)::int FROM public.referral_partner_rates), 0, 'no refusal wrote to the log');

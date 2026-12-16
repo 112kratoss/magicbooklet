@@ -33,7 +33,11 @@ CREATE TABLE public.referral_partner_rates (
   -- The operator who decided. A real auth user, as on the other admin trails.
   reviewer_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
   reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 3 AND 1000),
-  created_at timestamptz NOT NULL DEFAULT now()
+  -- Written the way record_credit_purchase_success_timestamp writes a top-up's
+  -- credit_purchase_succeeded_at, which settlement compares it with, so the two
+  -- agree whatever the session's time zone; and at the moment of writing, not
+  -- the transaction's start, so decisions are ordered as they were made.
+  created_at timestamptz NOT NULL DEFAULT timezone('utc'::text, clock_timestamp())
 );
 
 CREATE INDEX referral_partner_rates_user_latest_idx
@@ -124,15 +128,18 @@ BEGIN
     RETURN jsonb_build_object('status', 'invalid', 'error', 'a guest session cannot be a creator partner');
   END IF;
 
-  v_current := public.referral_partner_inviter_bps(p_user_id, now());
+  -- The newest decision, read after the lock and with no time limit: a
+  -- decision that took the lock first is seen even if this transaction began
+  -- earlier, so two decisions are never logged out of order.
+  v_current := public.referral_partner_inviter_bps(p_user_id, 'infinity'::timestamptz);
 
   -- A double-submitted form lands here the second time.
   IF v_current IS NOT DISTINCT FROM p_inviter_reward_bps THEN
     RETURN jsonb_build_object('status', 'unchanged', 'inviter_reward_bps', v_current);
   END IF;
 
-  INSERT INTO public.referral_partner_rates (user_id, inviter_reward_bps, reviewer_id, reason)
-  VALUES (p_user_id, p_inviter_reward_bps, p_reviewer_id, v_reason);
+  INSERT INTO public.referral_partner_rates (user_id, inviter_reward_bps, reviewer_id, reason, created_at)
+  VALUES (p_user_id, p_inviter_reward_bps, p_reviewer_id, v_reason, timezone('utc'::text, clock_timestamp()));
 
   RETURN jsonb_build_object('status', 'updated', 'inviter_reward_bps', p_inviter_reward_bps);
 END;
@@ -202,8 +209,9 @@ DO $migration$
 DECLARE
   definition text;
   anchor text := $anchor$'inviterRewardBps', v_program.inviter_reward_bps,$anchor$;
+  -- The newest decision: what the account earns on a top-up paid from now on.
   partner_rate text := $rate$'inviterRewardBps', GREATEST(
-        public.referral_partner_inviter_bps(p_user_id, now()),
+        public.referral_partner_inviter_bps(p_user_id, 'infinity'::timestamptz),
         v_program.inviter_reward_bps
       ),$rate$;
 BEGIN

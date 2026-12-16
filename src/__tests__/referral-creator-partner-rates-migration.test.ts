@@ -43,6 +43,16 @@ describe('referral creator partner rates migration', () => {
     expect(sql).toContain("'Expected one inviter rate in get_referral_dashboard'");
   });
 
+  // Review of #1103: a decision that began first but took the lock second was
+  // read against, and stamped before, the one already logged.
+  it('orders decisions as they were made, stamped as top-ups are', () => {
+    expect(sql).toContain("DEFAULT timezone('utc'::text, clock_timestamp())");
+    expect(sql).toContain("v_current := public.referral_partner_inviter_bps(p_user_id, 'infinity'::timestamptz);");
+    expect(sql).toContain("VALUES (p_user_id, p_inviter_reward_bps, p_reviewer_id, v_reason, timezone('utc'::text, clock_timestamp()));");
+    expect(sql.indexOf('pg_advisory_xact_lock')).toBeLessThan(sql.indexOf("v_current := public.referral_partner_inviter_bps"));
+    expect(sql).not.toMatch(/referral_partner_inviter_bps\(p_user_id, now\(\)\)/);
+  });
+
   it('pays the rate in force when the friend paid, never below the program, and leaves the friend bonus alone', () => {
     expect(sql).toMatch(/v_inviter_reward_bps := GREATEST\(\s*public\.referral_partner_inviter_bps\(\s*v_attribution\.inviter_user_id,\s*v_transaction\.credit_purchase_succeeded_at\s*\),\s*v_program\.inviter_reward_bps\s*\)/);
     expect(sql).not.toContain('invitee_reward_bps');
