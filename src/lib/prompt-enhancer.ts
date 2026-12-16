@@ -3833,6 +3833,11 @@ interface ShotScriptDialect {
   soundLabel?: string;
   /** The sound of a clip that makes sound and has none scripted, where the guide asks for quiet so. */
   quietWhenUnscripted?: string;
+  /**
+   * Whether a cut the planner named in a shot's transition is written at the head of the shot it
+   * cuts to, where the guide's parts do not cut by themselves (Kling 4.0's segments of seconds).
+   */
+  writesCuts?: boolean;
 }
 
 /**
@@ -3890,6 +3895,8 @@ const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
     singleTake: 'One continuous shot, no cuts.',
     whenNobodySpeaks: 'no dialogue',
     soundLabel: 'Audio:',
+    // Its examples open a segment on the cut into it ("3–7 seconds: Cut to …").
+    writesCuts: true,
   },
   // ByteDance's Seedance 2.5 prompt guide (BytePlus, updated 2026-12-15, read 2026-12-16): the plot
   // as a shot list, "Shot 1 (0-3s): …", each shot with its own line; "No BGM" asks for the scene's
@@ -3920,6 +3927,15 @@ const CREATOR_RULES_OUT_SPEECH = /\b(?:no|without|never)\s+(?:any\s+)?(?:dialogu
  * of one beat that names one is not told it is a single take. "She cuts the bread" names none.
  */
 const NAMES_A_CUT = /\bcuts?\s+(?:back\s+)?to\b|\b(?:hard|quick|jump|match|smash|straight)[-\s]cuts?\b|\bcutaways?\b/i;
+
+/** A shot's transition that names a cut, a dissolve or a fade. In a transition, "cut" is the film's. */
+const NAMES_A_TRANSITION = /\b(?:cut(?:s|ting)?|cutaways?|dissolves?|fades?)\b/i;
+
+/** The cut a shot's transition names, as a sentence; '' where it names none ("The motion carries on"). */
+function cutOutOf(shot: VideoShotPlan | undefined): string {
+  const transition = withoutOwnTimeStamp(normalizeText(shot?.transition ?? ''));
+  return NAMES_A_TRANSITION.test(transition) ? ensureSentence(capitalizeFirst(transition)) : '';
+}
 
 /**
  * A clip as a director's brief, in the order the guides of HappyWan, Wan 3.0, Kling 4.0 and
@@ -3971,10 +3987,13 @@ function compileShotScriptPrompt(
         const start = Math.round(cursor);
         cursor += beatLength;
         const end = index === shots.length - 1 ? totalSeconds ?? 0 : Math.round(cursor);
+        // The cut the planner gave the shot before, where the guide writes one at the head of the
+        // part it cuts to: "5-10s: Cut to her sprinting up the steps. …".
+        const cutIn = dialect.writesCuts && index > 0 ? cutOutOf(shots[index - 1]) : '';
         return {
           label: dialect.shotLabel(index + 1, totalSeconds === null ? null : [start, end]),
           // A shot opens on a capital, whatever the planner's first field opened on.
-          text: capitalizeFirst(joinPromptSentences([beatOf(shot, index === 0 ? plan.subjectAction : ''), cameraOf(shot)])),
+          text: capitalizeFirst(joinPromptSentences([cutIn, beatOf(shot, index === 0 ? plan.subjectAction : ''), cameraOf(shot)])),
           dialogue: shot.dialogue,
         };
       }),

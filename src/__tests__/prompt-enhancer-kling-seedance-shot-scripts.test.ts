@@ -160,6 +160,31 @@ describe('a Kling 4.0 clip of one beat', () => {
   });
 });
 
+describe('a cut the creator asks Kling 4.0 for', () => {
+  // In live runs of "…, then cut to her sprinting…" (2026-12-16) the planner named the cut in the
+  // transition of the shot before it ("Cut to the sprint."), a field the shot script did not write.
+  const plan = (transition: string) => ({ ...PLAN, shots: [{ ...PLAN.shots[0], transition }, PLAN.shots[1]] });
+
+  it('is written where the next segment starts, as Kling\'s own examples write one', () => {
+    const prompt = enhanced('kling-4.0', plan('Cut to the shop sign.'), { duration: 10 }, REQUEST);
+
+    expect(prompt).toMatch(/^5-10s: Cut to the shop sign\. Medium close-up: she flips the sign/m);
+    expect(count(prompt, 'Cut to the shop sign')).toBe(1);
+  });
+
+  it('is not written where the transition names no cut', () => {
+    const prompt = enhanced('kling-4.0', plan('The movement carries on into the next moment.'), { duration: 10 }, REQUEST);
+
+    expect(prompt).not.toContain('carries on into the next moment');
+  });
+
+  it('is left to Seedance 2.5\'s shot list, whose numbered shots are its cuts', () => {
+    const prompt = enhanced('seedance-2-5', plan('Cut to the shop sign.'), { duration: 10, sound: true }, REQUEST);
+
+    expect(prompt).not.toContain('Cut to the shop sign');
+  });
+});
+
 describe('a Kling 4.0 clip whose creator rules out speech', () => {
   it('closes on "no dialogue", the words of Kling\'s own example for a clip with none', () => {
     const prompt = enhanced('kling-4.0', {
@@ -189,6 +214,12 @@ describe('what the Kling 4.0 planner is told', () => {
       expect(schema.properties.shots.items.required).toContain('dialogue');
     });
   }
+
+  it('is told to name a cut the creator asks for in the transition of the shot before it', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 15 }, 'she laces her shoes, then cut to her sprinting');
+
+    expect(system).toContain('give the shot before it a transition that says so');
+  });
 
   it('is no longer told the rules of the paragraph it was written as', () => {
     const system = buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 15 }, REQUEST);
