@@ -531,6 +531,128 @@
         "restored": true
       }
     },
+    "getSeedancePreviewFinish": {
+      "method": "GET",
+      "path": "/api/generations/:generationId/finish",
+      "auth": "required",
+      "cacheControl": "private, no-store",
+      "note": "A Seedance 2.5 preview's finish (owner, 2026-12-16: Kie's draft mode, named Preview; ugc-mobile/lib/seedance-preview/, read by both clients with parseSeedancePreviewFinishOffer). Only the creation's owner may ask. A preview that succeeded is offered 1080p and 4K for Kie's 7 days less 30 minutes from its start; each option's price is what a direct run of the preview's recipe at that resolution costs, read from the published catalog. A creation listed with seedance_preview: true (GET /api/generations) is a preview.",
+      "response": {
+        "generationId": "generation-preview-1",
+        "state": "open",
+        "closesAt": "2026-12-23T10:12:00.000Z",
+        "catalogRevision": "catalog-rev-1",
+        "options": [
+          {
+            "resolution": "1080p",
+            "label": "1080p",
+            "costCredits": 790
+          },
+          {
+            "resolution": "4k",
+            "label": "4K",
+            "costCredits": 1255
+          }
+        ]
+      },
+      "responseVariants": {
+        "closed": {
+          "generationId": "generation-preview-1",
+          "state": "closed",
+          "closesAt": "2026-12-09T10:12:00.000Z",
+          "catalogRevision": null,
+          "options": []
+        },
+        "notReady": {
+          "generationId": "generation-preview-1",
+          "state": "not-ready",
+          "closesAt": "2026-12-23T10:12:00.000Z",
+          "catalogRevision": null,
+          "options": []
+        }
+      },
+      "errors": {
+        "notFound": {
+          "status": 404,
+          "response": {
+            "error": "Creation not found.",
+            "code": "NOT_FOUND"
+          }
+        },
+        "notAPreview": {
+          "status": 409,
+          "response": {
+            "error": "Only a Seedance 2.5 preview can be finished.",
+            "code": "NOT_A_PREVIEW"
+          }
+        }
+      }
+    },
+    "startSeedancePreviewFinish": {
+      "method": "POST",
+      "path": "/api/generations/:generationId/finish",
+      "auth": "required",
+      "cacheControl": "private, no-store",
+      "note": "Starts the finish the offer priced, as a new creation whose recipe is the preview's at the chosen resolution, with copies of the preview's inputs. Takes an Idempotency-Key like every start (a repeat answers the same creation) and expectedCostCredits, the price the person was shown, never exceeded (cost_changed when the price rose, with nothing held). The answer is a start's: followed on the creators' status route, queued as any start may be, refunded if it fails.",
+      "request": {
+        "resolution": "4k",
+        "expectedCostCredits": 1255
+      },
+      "response": {
+        "success": true,
+        "predictionId": "prediction-finish-1",
+        "generationId": "generation-finish-1",
+        "status": "processing",
+        "remainingCredits": 245,
+        "cost": 1255,
+        "catalogRevision": "catalog-rev-1",
+        "modelId": "seedance-2-5"
+      },
+      "errors": {
+        "invalidResolution": {
+          "status": 400,
+          "response": {
+            "error": "Choose 1080p or 4K.",
+            "code": "INVALID_REQUEST"
+          }
+        },
+        "missingPrice": {
+          "status": 400,
+          "response": {
+            "error": "The finish’s price is missing. Reload, then try again.",
+            "code": "INVALID_REQUEST"
+          }
+        },
+        "notReady": {
+          "status": 409,
+          "response": {
+            "error": "A preview can be finished once it is ready.",
+            "code": "PREVIEW_NOT_READY"
+          }
+        },
+        "expired": {
+          "status": 409,
+          "response": {
+            "error": "This preview can no longer be finished. Run it again to make a new one.",
+            "code": "PREVIEW_EXPIRED"
+          }
+        },
+        "unavailable": {
+          "status": 409,
+          "response": {
+            "error": "This preview can no longer be finished. Run it again to make a new one.",
+            "code": "PREVIEW_UNAVAILABLE"
+          }
+        },
+        "costChanged": {
+          "status": 409,
+          "response": {
+            "error": "The price of this run changed. Check the updated cost and generate again.",
+            "code": "cost_changed"
+          }
+        }
+      }
+    },
     "startImageGeneration": {
       "method": "POST",
       "path": "/api/generate-image",

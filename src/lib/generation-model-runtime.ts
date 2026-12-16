@@ -579,7 +579,10 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     text: 'grok-imagine/text-to-video',
     image: 'grok-imagine/image-to-video',
   },
-  'seedance-2-5': { default: 'bytedance/seedance-2-5' },
+  // `finish` renders a preview (Kie's draft, sent `draft: true` on the default) again at 1080p or
+  // 4k from its task id (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). Read
+  // strictly: a map without it must not send a finish to the default id.
+  'seedance-2-5': { default: 'bytedance/seedance-2-5', finish: 'bytedance/seedance-2-5-draft' },
   // Kling markets 3.0 Omni as "Kling O3"; the provider ids keep the versioned vendor prefix.
   'kling-o3': {
     default: 'kling-3.0-omni/text-to-video',

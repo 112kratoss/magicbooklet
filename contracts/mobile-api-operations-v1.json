@@ -111,6 +111,16 @@
       "path": "/api/generations/:generationId/restore",
       "auth": "required"
     },
+    "getSeedancePreviewFinish": {
+      "method": "GET",
+      "path": "/api/generations/:generationId/finish",
+      "auth": "required"
+    },
+    "startSeedancePreviewFinish": {
+      "method": "POST",
+      "path": "/api/generations/:generationId/finish",
+      "auth": "required"
+    },
     "deleteGeneration": {
       "method": "DELETE",
       "path": "/api/generations/:generationId",

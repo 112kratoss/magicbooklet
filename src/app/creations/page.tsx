@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Archive, CheckCircle2, CircleAlert, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Link2, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
+import SeedancePreviewFinishPanel from '@/components/SeedancePreviewFinishPanel';
 import { useAuth } from '@/components/AuthProvider';
 import { Button } from '@/components/DesignSystem';
 import MediaDetailsPreviewModal, {
@@ -148,6 +149,8 @@ interface Generation {
     error_message?: string | null;
     /** Moderation took it down: it is archived, and Restore refuses it. */
     moderation_removed_at?: string | null;
+    /** A Seedance 2.5 preview, offered "Make final" (`SeedancePreviewFinishPanel`). */
+    seedance_preview?: boolean;
     paywallPrefill?: GenerationPaywallPrefill | null;
     origin?: 'creation' | 'template';
     template?: {
@@ -2421,6 +2424,21 @@ export default function CreationsPage() {
                         <RotateCcw className="h-4 w-4" />
                         Recreate
                     </Link>
+                ) : null}
+
+                {generation.seedance_preview && !generation.archived_at ? (
+                    <SeedancePreviewFinishPanel
+                        generationId={generation.id}
+                        status={generation.status}
+                        createdAt={generation.created_at}
+                        accessToken={session?.access_token ?? null}
+                        // The finish stays on Studio, so the preview closes as Close does: Back to
+                        // Studio's own entry when its press pushed one. The new run joins the list.
+                        onStarted={() => {
+                            closePreview();
+                            void fetchCreations();
+                        }}
+                    />
                 ) : null}
 
                 {isTemplateResult && generation.template?.runId ? (

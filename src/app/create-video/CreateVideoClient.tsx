@@ -98,7 +98,8 @@ import {
     StudioUseOriginalButton,
 } from '@/components/CreatorStudio';
 import StudioModelPicker from '@/components/StudioModelPicker';
-import CatalogAdditionalControls, { catalogChoiceDefault, useAdditionalCatalogSettings } from '@/components/CatalogAdditionalControls';
+import CatalogAdditionalControls, { catalogChoiceDefault, catalogChoiceLabel, useAdditionalCatalogSettings } from '@/components/CatalogAdditionalControls';
+import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
 import EnhancePromptButton from '@/components/EnhancePromptButton';
@@ -6021,7 +6022,14 @@ function VideoCreator({
             {videoModel.resolutions.length > 0 ? (
                 <CreatorSettingChoices
                     label="Resolution"
+                    hint={currentResolution === SEEDANCE_PREVIEW_RESOLUTION ? SEEDANCE_PREVIEW_WORDS.optionHint : undefined}
                     options={videoModel.resolutions as readonly string[]}
+                    optionLabel={(value) => catalogChoiceLabel(
+                        catalogDescriptor,
+                        'resolution',
+                        value,
+                        value === SEEDANCE_PREVIEW_RESOLUTION ? SEEDANCE_PREVIEW_WORDS.optionLabel : value,
+                    )}
                     value={currentResolution}
                     onChange={chosenByHand('resolution', setResolution)}
                     columns={choiceColumns(videoModel.resolutions.length)}

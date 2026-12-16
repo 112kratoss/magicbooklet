@@ -418,6 +418,12 @@ export interface GenerationListItem {
   cost?: number | null;
   /** The run failed and its settlement returned `cost`. */
   refunded?: boolean;
+  /**
+   * A Seedance 2.5 preview, which can be finished in 1080p or 4K for a while
+   * (`lib/seedance-preview/`); sent only when true. Its offer and prices are
+   * asked of `GET /api/generations/:id/finish`.
+   */
+  seedance_preview?: boolean;
   /** Why a failed run failed, in the server's public words; null on any other status. */
   error_message?: string | null;
   model: string;

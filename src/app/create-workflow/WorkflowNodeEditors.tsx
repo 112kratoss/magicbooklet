@@ -115,6 +115,7 @@ import {
   type WorkflowPromptLimitState,
 } from './workflowPromptLimits';
 import type { PromptLengthMeter } from '../../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
+import { SEEDANCE_PREVIEW_RESOLUTION } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 const VOICEOVER_MODEL_OPTIONS = [
   'text-to-speech-turbo-2-5',
@@ -2555,7 +2556,9 @@ function NodeEditorContent({
               label="Resolution"
               value={videoGenerateNode.resolution}
               onChange={(value) => onUpdateNode(node.id, { ...node.data, resolution: value } as Partial<WorkflowNodeData>)}
-              options={[...videoModel.resolutions]}
+              // Seedance 2.5's Preview is finished from Studio or the app (ugc-mobile/lib/seedance-preview),
+              // which a workflow step's result has no place in, so the builder keeps to final resolutions.
+              options={videoModel.resolutions.filter((value) => value !== SEEDANCE_PREVIEW_RESOLUTION)}
             />
           )}
           {videoModel.supportsSound && (

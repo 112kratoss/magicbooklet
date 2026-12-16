@@ -146,6 +146,36 @@ export function getGenerationRouteResponse({
   });
 }
 
+type GenerationItemRouteContext = { params: Promise<{ id: string }> };
+
+/**
+ * The handlers of a route under one creation (`/api/generations/[id]/…`) that reads with GET and
+ * starts with POST the way the creators' own routes do: the same sign-in, body reader, key and
+ * queue served after the answer. Each operation is made for the creation the address names.
+ */
+export function createGenerationItemRouteHandlers({
+  dependencies,
+  getForRoute,
+  postForRoute,
+  kieApiKey = process.env.KIE_AI_API_KEY,
+}: {
+  dependencies?: GenerationRouteAdapterDependencies;
+  getForRoute: (generationId: string) => GenerationRouteOperation;
+  postForRoute: (generationId: string) => GenerationRouteOperation;
+  kieApiKey?: string;
+}) {
+  return {
+    async GET(request: Request, context: GenerationItemRouteContext) {
+      const { id } = await context.params;
+      return getGenerationRouteResponse({ dependencies, getGenerationForRoute: getForRoute(id), kieApiKey, request });
+    },
+    async POST(request: Request, context: GenerationItemRouteContext) {
+      const { id } = await context.params;
+      return postGenerationRouteResponse({ dependencies, postGenerationForRoute: postForRoute(id), kieApiKey, request });
+    },
+  };
+}
+
 export const GENERATION_ROUTE_RETIRED_CODE = 'GENERATION_ROUTE_RETIRED';
 
 /** Said to an app too old to start on POST /api/generations, and to any other caller. */
