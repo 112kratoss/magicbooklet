@@ -1262,7 +1262,7 @@ describe('collectBackendHealth', () => {
 
     expect(db.builders.backend_job_runs).toHaveLength(2);
     expect(db.builders.backend_job_runs[0].select).toHaveBeenCalledWith(
-      'id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message',
+      'id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message,metadata',
     );
     expect(db.builders.backend_job_runs[0].in).toHaveBeenCalledWith(
       'job_name',
@@ -1576,6 +1576,45 @@ describe('collectBackendHealth', () => {
         severity: 'degraded',
         message: expect.stringContaining('mobile-push-receipts'),
       }),
+    ]));
+  });
+
+  // A publish wakes the media repair sweep early (review of #1106). Such a run
+  // does the work, but it says nothing about whether the schedule still fires:
+  // with the cron stopped, steady publishes must not keep the job looking fresh.
+  it('leaves a publish-woken run out when it asks whether the media repair schedule still fires', async () => {
+    const run = (overrides: Record<string, unknown>) => ({
+      job_name: 'media-preview-repair',
+      status: 'succeeded',
+      finished_at: null,
+      duration_ms: 2000,
+      skip_reason: null,
+      error_message: null,
+      ...overrides,
+    });
+    const db = createClient({
+      backend_job_runs: {
+        error: null,
+        data: [
+          run({ started_at: '2026-06-21T09:55:00.000Z', metadata: { triggerRoute: 'creation-publish' } }),
+          run({ started_at: '2026-06-21T09:20:00.000Z', metadata: {} }),
+        ],
+      },
+      generations: [
+        { error: null, data: [] },
+        { error: null, data: [] },
+        { error: null, data: [] },
+      ],
+    });
+
+    const health = await collectBackendHealth(db.client as never, new Date('2026-06-21T10:00:00.000Z'));
+
+    expect(health.jobs.find((job) => job.name === 'media-preview-repair')).toMatchObject({
+      status: 'degraded',
+      lastHealthyAt: '2026-06-21T09:20:00.000Z',
+    });
+    expect(health.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'JOB_STALE_SUCCESS', message: expect.stringContaining('media-preview-repair') }),
     ]));
   });
 

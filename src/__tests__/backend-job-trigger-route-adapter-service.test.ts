@@ -65,6 +65,56 @@ describe('backend job trigger route adapter service', () => {
     });
   });
 
+  // A publish wakes the media repair route early, and says so in a label the
+  // run log keeps, so health can still tell whether the schedule fires
+  // (review of #1106). Only a label the route lists is passed on.
+  it('passes a listed wake label to the job, and ignores any other', async () => {
+    const result: BackendJobExecutionResult = {
+      success: true,
+      job: 'media-preview-repair',
+      route: '/api/cron/media-preview-repair',
+      status: 'skipped',
+      skipped: true,
+      reason: 'no_repairable_media',
+    };
+    const runJob = vi.fn(async () => result);
+    const respond = (url: string) => getBackendJobTriggerRouteResponse({
+      failureMessage: 'Failed to repair media previews.',
+      request: new Request(url, { headers: { authorization: 'Bearer secret' } }),
+      runJob,
+      wakeTriggers: ['creation-publish'],
+      dependencies: {
+        getBackendJobRequestId: () => 'wake-1',
+        isAuthorizedCronRequest: () => true,
+      },
+    });
+
+    await respond('http://localhost/api/cron/media-preview-repair?trigger=creation-publish');
+    await respond('http://localhost/api/cron/media-preview-repair?trigger=anything-else');
+    await respond('http://localhost/api/cron/media-preview-repair');
+
+    expect(runJob.mock.calls).toEqual([
+      [{ requestId: 'wake-1', triggerRoute: 'creation-publish' }],
+      [{ requestId: 'wake-1' }],
+      [{ requestId: 'wake-1' }],
+    ]);
+  });
+
+  it('runs nothing for a wake label without the cron secret', async () => {
+    const runJob = vi.fn();
+
+    const response = await getBackendJobTriggerRouteResponse({
+      failureMessage: 'Failed to repair media previews.',
+      request: new Request('http://localhost/api/cron/media-preview-repair?trigger=creation-publish'),
+      runJob,
+      wakeTriggers: ['creation-publish'],
+      dependencies: { isAuthorizedCronRequest: () => false },
+    });
+
+    expect(response.status).toBe(401);
+    expect(runJob).not.toHaveBeenCalled();
+  });
+
   it('creates trigger route handlers that forward GET requests through the adapter', async () => {
     const result: BackendJobExecutionResult = {
       success: true,

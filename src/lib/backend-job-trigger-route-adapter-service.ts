@@ -16,12 +16,19 @@ type BackendJobTriggerRouteDependencies = {
   isAuthorizedCronRequest?: typeof isAuthorizedCronRequest;
 };
 
-type RunBackendJob = (options: { requestId: string }) => Promise<BackendJobExecutionResult>;
+type RunBackendJob = (options: { requestId: string; triggerRoute?: string }) => Promise<BackendJobExecutionResult>;
 
 type BackendJobTriggerRouteHandlerOptions = {
   dependencies?: BackendJobTriggerRouteDependencies;
   failureMessage: string;
   runJob: RunBackendJob;
+  /**
+   * Labels a caller holding the cron secret may give a run it starts early, in
+   * a `trigger` parameter (`media-repair-wake.ts`). The run log keeps a listed
+   * one, so health can tell an early run from a scheduled one; any other is
+   * ignored and the run reads as scheduled.
+   */
+  wakeTriggers?: readonly string[];
 };
 
 function resolveDependencies(dependencies: BackendJobTriggerRouteDependencies = {}) {
@@ -42,11 +49,13 @@ export async function getBackendJobTriggerRouteResponse({
   failureMessage,
   request,
   runJob,
+  wakeTriggers = [],
 }: {
   dependencies?: BackendJobTriggerRouteDependencies;
   failureMessage: string;
   request: Request;
   runJob: RunBackendJob;
+  wakeTriggers?: readonly string[];
 }) {
   const dependencies = resolveDependencies(routeDependencies);
 
@@ -54,8 +63,10 @@ export async function getBackendJobTriggerRouteResponse({
     return cronResponse(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), request);
   }
 
+  const trigger = new URL(request.url).searchParams.get('trigger');
   const result = await runJob({
     requestId: dependencies.getBackendJobRequestId(request),
+    ...(trigger && wakeTriggers.includes(trigger) ? { triggerRoute: trigger } : {}),
   });
 
   return cronResponse(

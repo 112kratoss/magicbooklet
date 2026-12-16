@@ -351,10 +351,10 @@ export function generationCoverMediaKind(input: {
  * stays fast, and nothing regresses while they wait, because the feed grafts
  * the generation's preview onto a cover that has none and
  * `resolvePostVideoFeedStreamUrl` keeps a pending rendition poster-only. A
- * video stays poster-only only until its feed copy is made, so the publish
- * wakes the sweep behind its answer for a video row this writes (the publish
- * service, `wakeMediaPreviewRepair`) rather than leave it to the next scheduled
- * pass, up to ten minutes later. The row's size is not left waiting: it starts as the generation's recorded
+ * video stays poster-only only until its feed copy is made, so the publish and
+ * the edit that write a video row here wake the sweep behind their answer
+ * (`media-repair-wake.ts`) rather than leave it to the next scheduled pass, up
+ * to ten minutes later. The row's size is not left waiting: it starts as the generation's recorded
  * preview size, so the cover has a ratio from the moment it is published.
  *
  * Publishing re-runs on every caption edit and visibility flip, so this is

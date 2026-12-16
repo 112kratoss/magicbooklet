@@ -8,6 +8,7 @@ import {
   BACKEND_JOB_DAILY_INVOCATION_BUDGET,
   BACKEND_JOB_REGISTRY,
   BACKEND_JOB_SCHEDULER,
+  BACKEND_JOB_WAKE_TRIGGERS,
   type BackendJobDefinition,
 } from '@/lib/backend-jobs';
 import { MAX_COMPLETION_ATTEMPTS } from '@/lib/generation-completion-job-policy';
@@ -43,6 +44,8 @@ type BackendJobRunRow = {
   duration_ms: number | null;
   skip_reason: string | null;
   error_message: string | null;
+  /** `triggerRoute` names what started a run that its own route did not. */
+  metadata?: { triggerRoute?: unknown } | null;
 };
 
 type GenerationStatusRow = {
@@ -482,7 +485,7 @@ async function loadRecentBackendJobRuns(
   for (let offset = 0; ; offset += JOB_RUN_PAGE_SIZE) {
     const { data, error } = await client
       .from('backend_job_runs')
-      .select('id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message')
+      .select('id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message,metadata')
       .in('job_name', jobNames)
       .gte('started_at', startedAtOrAfter)
       .order('started_at', { ascending: false })
@@ -528,6 +531,11 @@ async function loadJobsAwaitingFirstRun(
   return awaiting;
 }
 
+function isWokenRun(row: BackendJobRunRow): boolean {
+  const trigger = row.metadata?.triggerRoute;
+  return typeof trigger === 'string' && BACKEND_JOB_WAKE_TRIGGERS.includes(trigger);
+}
+
 function maxStatus(statuses: BackendHealthStatus[]): BackendHealthStatus {
   if (statuses.includes('degraded')) return 'degraded';
   if (statuses.includes('warning')) return 'warning';
@@ -544,9 +552,15 @@ function buildJobHealth(
   const latest = jobRows[0] ?? null;
   const lastSuccess = jobRows.find((row) => row.status === 'succeeded') ?? null;
   const expectedNoWorkSkipReason = job.noWorkSkipReason;
+  // Liveness asks whether the schedule still fires, so a run something woke
+  // early (a creation's publish waking the media repair sweep) does not count:
+  // with the cron stopped, steady publishes would otherwise keep it fresh.
   const lastHealthyRun = jobRows.find((row) => (
-    row.status === 'succeeded'
-    || (row.status === 'skipped' && row.skip_reason === expectedNoWorkSkipReason)
+    !isWokenRun(row)
+    && (
+      row.status === 'succeeded'
+      || (row.status === 'skipped' && row.skip_reason === expectedNoWorkSkipReason)
+    )
   )) ?? null;
   const recentFailures = jobRows.filter((row) => row.status === 'failed').length;
   const latestFailure = jobRows.find((row) => row.status === 'failed') ?? null;
