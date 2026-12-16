@@ -1101,6 +1101,16 @@ The guard cannot tell one person with two devices on two networks from two peopl
 - **Switch link off / on** for an inviter: off, the link takes no new visit or claim, the inviter is told their link is switched off, and every referral the link made is held (no purchase event, so nothing is lost). On again, the hourly job pays what was held.
 - Credits already paid are taken back with a credit adjustment (clawback) on the account, under Users & credits.
 
+#### Creator partners
+
+An inviter earns the program's rate (5%) of every top-up a friend makes. An operator can make a registered account a **creator partner** under "Creator partner" on its page in Users & credits (owner, 2026-12-16: "LETS GO WITH 20", "I approve in admin"). A partner then earns 20% instead (`CREATOR_PARTNER_INVITER_REWARD_BPS` in `src/lib/admin-referral-partner-service.ts`), and their Invite & Earn screen on the web and in the app says 20%, since both print the dashboard's rate. "End creator partner" puts the account back on the program's rate. Each decision needs a reason and is appended to `referral_partner_rates` (migration `20261216115516`), whose newest row is the account's rate; the page lists the decisions.
+
+- The rate is the one in force **when the friend paid**, read by `settle_referral_purchase_rewards` (or the program's, if that is ever higher). A top-up settled late, for example one the hourly job pays after an unblock, is paid at the rate of the day it was bought.
+- A reward keeps the rate it was paid at (`referral_rewards.rate_bps`), so a refund after the partnership ends takes back exactly what was paid.
+- The friend's own first-top-up bonus stays the program's (5%) for everyone.
+- The database refuses a partner rate above 50%: a credit costs about half its price, so a higher rate would pay out more than the top-up brings in. A 20% reward costs about 10% of what the partner's friends spend.
+- Partners are not exempt from the abuse guard: a blocked referral pays a partner nothing either.
+
 Retention: the daily `operational-data-retention` job calls `prune_referral_risk_signals`, which clears the network, user-agent and device digests of visits older than 90 days once they can no longer be claimed (the rows stay, so visit counts do not move), a claim's device digest 90 days after the claim, and an account's device rows unseen for 90 days. The guard reads onboarding installations of the last 90 days only. That is the 90 days the Privacy Policy states.
 
 ### Mobile Compatibility
