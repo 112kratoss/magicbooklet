@@ -531,6 +531,9 @@ async function loadJobsAwaitingFirstRun(
   return awaiting;
 }
 
+/** What a run records when another run of its job already holds the lock (`backend-job-lock.ts`). */
+const BACKEND_JOB_LOCK_HELD_SKIP_REASON = 'already_running';
+
 function isWokenRun(row: BackendJobRunRow): boolean {
   const trigger = row.metadata?.triggerRoute;
   return typeof trigger === 'string' && BACKEND_JOB_WAKE_TRIGGERS.includes(trigger);
@@ -554,12 +557,24 @@ function buildJobHealth(
   const expectedNoWorkSkipReason = job.noWorkSkipReason;
   // Liveness asks whether the schedule still fires, so a run something woke
   // early (a creation's publish waking the media repair sweep) does not count:
-  // with the cron stopped, steady publishes would otherwise keep it fresh.
+  // with the cron stopped, steady publishes would otherwise keep it fresh. The
+  // schedule's own tick that a woken run's lock turned away does count: it
+  // fired. Only within the lock's lifetime after that wake began, since a lock
+  // held longer than that is no wake's.
+  const wokenRunStarts = jobRows.filter(isWokenRun).map((row) => Date.parse(row.started_at));
+  const turnedAwayByWake = (row: BackendJobRunRow) => {
+    if (row.status !== 'skipped' || row.skip_reason !== BACKEND_JOB_LOCK_HELD_SKIP_REASON) return false;
+    const startedAt = Date.parse(row.started_at);
+    return wokenRunStarts.some((wokenAt) => (
+      wokenAt <= startedAt && startedAt - wokenAt <= job.lockTtlSeconds * 1000
+    ));
+  };
   const lastHealthyRun = jobRows.find((row) => (
     !isWokenRun(row)
     && (
       row.status === 'succeeded'
       || (row.status === 'skipped' && row.skip_reason === expectedNoWorkSkipReason)
+      || turnedAwayByWake(row)
     )
   )) ?? null;
   const recentFailures = jobRows.filter((row) => row.status === 'failed').length;

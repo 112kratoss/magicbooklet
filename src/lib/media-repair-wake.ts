@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { BACKEND_JOBS_BY_NAME, MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER } from '@/lib/backend-jobs';
-import { logBackendError } from '@/lib/backend-logger';
+import { logBackendError, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 
 /**
@@ -73,8 +73,10 @@ export async function wakeMediaPreviewRepair(options: {
  * (`repointed`), whose feed copy therefore starts pending. A picture needs no
  * wake: the feed draws the creation's preview while its own is made. Never in
  * front of the answer: a caller with no after-response queue leaves the row to
- * the scheduled pass. A failed wake is a log line, never the caller's failure.
- * Returns whether a wake was queued.
+ * the scheduled pass. Every wake leaves a log line, `media_preview_repair_wake`
+ * with its outcome (a warning when nothing could be sent), and a failed one is
+ * `failed_to_wake_media_preview_repair`, never the caller's failure. Returns
+ * whether a wake was queued.
  */
 export function wakeMediaRepairForNewVideoCover({
   coverOutcome,
@@ -92,11 +94,18 @@ export function wakeMediaRepairForNewVideoCover({
   if (coverOutcome !== 'created' && coverOutcome !== 'repointed') return false;
   if (mediaKind !== 'video' || !runAfterResponse) return false;
 
+  const logOutcome = (outcome: unknown) => {
+    if (outcome === 'not_configured') {
+      logBackendWarning('media_preview_repair_wake', { outcome, postId });
+    } else if (outcome === 'answered' || outcome === 'handed_off') {
+      logBackendInfo('media_preview_repair_wake', { outcome, postId });
+    }
+  };
   const logFailure = (error: unknown) => {
     logBackendError('failed_to_wake_media_preview_repair', { error, postId });
   };
   try {
-    runAfterResponse(() => Promise.resolve().then(wake).then(() => undefined, logFailure));
+    runAfterResponse(() => Promise.resolve().then(wake).then(logOutcome).catch(logFailure));
     return true;
   } catch (error) {
     logFailure(error);

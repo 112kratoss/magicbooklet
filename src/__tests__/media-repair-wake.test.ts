@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const logBackendErrorMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/backend-logger', () => ({ logBackendError: logBackendErrorMock }));
+const loggerMocks = vi.hoisted(() => ({
+  logBackendError: vi.fn(),
+  logBackendInfo: vi.fn(),
+  logBackendWarning: vi.fn(),
+}));
+const logBackendErrorMock = loggerMocks.logBackendError;
+vi.mock('@/lib/backend-logger', () => loggerMocks);
 
 import { BACKEND_JOBS_BY_NAME, MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER } from '@/lib/backend-jobs';
 import {
@@ -10,7 +15,7 @@ import {
 } from '@/lib/media-repair-wake';
 
 beforeEach(() => {
-  logBackendErrorMock.mockReset();
+  Object.values(loggerMocks).forEach((mock) => mock.mockReset());
 });
 
 // The sweep that makes a video's feed copy runs in its own function, with its
@@ -110,6 +115,21 @@ describe('waking it for a creation’s new video row', () => {
     expect(scheduled).toBe(false);
     expect(tasks).toHaveLength(0);
     expect(wake).not.toHaveBeenCalled();
+  });
+
+  // A wake that did nothing must leave a trace: a missing site address in
+  // production, or a hand-off dropped before the route started, would
+  // otherwise only show as videos waiting for the cron (re-review of #1106).
+  it.each([
+    ['answered', 'logBackendInfo'],
+    ['handed_off', 'logBackendInfo'],
+    ['not_configured', 'logBackendWarning'],
+  ] as const)('logs a wake that was %s', async (outcome, logger) => {
+    const { tasks } = schedule({ wake: vi.fn(async () => outcome) });
+
+    await Promise.all(tasks.map((task) => task()));
+    expect(loggerMocks[logger]).toHaveBeenCalledWith('media_preview_repair_wake', { outcome, postId: 'post-fight' });
+    expect(logBackendErrorMock).not.toHaveBeenCalled();
   });
 
   it('keeps a failed wake, or a scheduler that refuses, to a log line', async () => {

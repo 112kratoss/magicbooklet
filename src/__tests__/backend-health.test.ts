@@ -1618,6 +1618,46 @@ describe('collectBackendHealth', () => {
     ]));
   });
 
+  // The cron's own tick that finds a woken run holding the lock is recorded as
+  // skipped, already running: it proves the schedule fired, so it counts, or a
+  // run of busy publishes would degrade health and hold releases (re-review of
+  // #1106). It counts only inside the lock's lifetime after a wake began: a
+  // lock held longer than that is no wake's.
+  it.each([
+    ['counts', '2026-06-21T09:48:00.000Z', 'ok', '2026-06-21T09:50:00.000Z'],
+    ['does not count', '2026-06-21T09:30:00.000Z', 'degraded', '2026-06-21T09:25:00.000Z'],
+  ])('%s a scheduled tick the lock turned away while a wake (begun %s) ran', async (_label, wokenAt, status, lastHealthyAt) => {
+    const run = (overrides: Record<string, unknown>) => ({
+      job_name: 'media-preview-repair',
+      status: 'succeeded',
+      finished_at: null,
+      duration_ms: 2000,
+      skip_reason: null,
+      error_message: null,
+      metadata: {},
+      ...overrides,
+    });
+    const db = createClient({
+      backend_job_runs: {
+        error: null,
+        data: [
+          run({ started_at: '2026-06-21T09:50:00.000Z', status: 'skipped', skip_reason: 'already_running' }),
+          run({ started_at: wokenAt, metadata: { triggerRoute: 'creation-publish' } }),
+          run({ started_at: '2026-06-21T09:25:00.000Z' }),
+        ],
+      },
+      generations: [
+        { error: null, data: [] },
+        { error: null, data: [] },
+        { error: null, data: [] },
+      ],
+    });
+
+    const health = await collectBackendHealth(db.client as never, new Date('2026-06-21T10:00:00.000Z'));
+
+    expect(health.jobs.find((job) => job.name === 'media-preview-repair')).toMatchObject({ status, lastHealthyAt });
+  });
+
   it('keeps a recovered job at ok while still reporting its failure count', async () => {
     const db = createClient({
       backend_job_runs: {
