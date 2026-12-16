@@ -4,7 +4,7 @@
   "release": {
     "schemaVersion": 2,
     "revision": "kling-4-5-preview-20261216",
-    "basedOnRevision": "kie-sync-20261216",
+    "basedOnRevision": "seedance-preview-20261216",
     "changeNote": "Add Kling 4.5 Preview: text, or a start frame with an optional end frame, 3–45 s at 480p or 1080p, audio always generated, priced per second of output at Kie's rates of 2026-12-16 (8.8 and 35.4 credits a second).",
     "createdBy": "catalog-operations"
   },

@@ -658,6 +658,29 @@ describe('listOwnerGenerationsForRoute', () => {
     expect(generations[0]).toMatchObject({ output_url: null, preview_url: null, media: null });
   });
 
+  it('marks a Seedance 2.5 preview, which both clients offer a finish, and nothing else', async () => {
+    // lib/seedance-preview: the flag is sent only when true; the offer itself is asked of the finish route.
+    const { generations } = await listStoredLibrary({
+      generations: [
+        libraryRow({ id: 'preview', model: 'seedance-2-5', category: 'video', workflow_settings: { resolution: 'preview' } }),
+        libraryRow({
+          id: 'final',
+          model: 'seedance-2-5',
+          category: 'video',
+          workflow_settings: { resolution: '4k', seedancePreviewGenerationId: 'preview' },
+        }),
+        libraryRow({ id: 'other-model', model: 'seedance-2', category: 'video', workflow_settings: { resolution: 'preview' } }),
+      ],
+      posts: [],
+    }, 'detail=summary');
+
+    expect(Object.fromEntries(generations.map((generation) => [generation.id, generation.seedance_preview ?? null]))).toEqual({
+      preview: true,
+      final: null,
+      'other-model': null,
+    });
+  });
+
   it('tells a status poll whether a failed run gave its credits back', async () => {
     const { generations } = await listStoredLibrary({
       generations: [

@@ -16,7 +16,8 @@ import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runti
  * kling-4.5-preview/text-to-video, a start frame and an optional end frame on
  * kling-4.5-preview/image-to-video, 3–45 s at 480p or 1080p, audio always generated. The prices
  * are Kie's limited-time rates, which the owner chose to pin on 2026-12-16 until the offer ends.
- * The entry must equal the code build byte for byte, since the shadow verifier diffs projections.
+ * Stacked on Seedance 2.5 Preview (seedance-preview-20261216, PR 1102), which adds no model. The
+ * entry must equal the code build byte for byte, since the shadow verifier diffs projections.
  */
 
 interface ManifestEntry {
@@ -50,7 +51,7 @@ function read(name: string): Manifest {
 }
 
 const manifest = read('2026-12-16-kling-4-5-preview.json');
-const base = read('2026-12-16-kie-sync.json');
+const base = read('2026-12-16-seedance-preview.json');
 const MODEL = 'kling-4.5-preview';
 
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
@@ -94,7 +95,7 @@ describe('kling-4-5-preview-20261216 release', () => {
   it('chains onto the release production is running', () => {
     expect(manifest.release.revision).toBe('kling-4-5-preview-20261216');
     expect(manifest.release.basedOnRevision).toBe(base.release.revision);
-    expect(base.release.revision).toBe('kie-sync-20261216');
+    expect(base.release.revision).toBe('seedance-preview-20261216');
     expect(manifest.release.schemaVersion).toBe(2);
     expect(manifest.mode).toBe('clone-active');
   });

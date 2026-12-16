@@ -227,6 +227,8 @@ const expectedEndpointKeys = [
   'listGenerations',
   'archiveGeneration',
   'restoreGeneration',
+  'getSeedancePreviewFinish',
+  'startSeedancePreviewFinish',
   'startImageGeneration',
   'getImageGeneration',
   'startVideoGeneration',

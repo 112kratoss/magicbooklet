@@ -20,6 +20,8 @@ import {
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
+import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+
 /**
  * Release 2026-12-16-kie-sync: every live model was compared with Kie on 2026-12-16
  * (docs/model-api-references/kie-sync-2026-12-16.md). This release takes the 12 entries that
@@ -70,11 +72,12 @@ const CHANGED = [
   'seedream-5.5', 'grok-imagine-video-1.5',
 ] as const;
 
+// Read through the build before seedance-preview-20261216, which changed Seedance 2.5 after it.
 const catalogs = {
-  web: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }),
-  mobile: buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }),
+  web: catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })),
+  mobile: catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })),
 };
-const operations = buildCodeGenerationModelOperations();
+const operations = operationsBeforeSeedancePreview(buildCodeGenerationModelOperations());
 const entry = (modelId: string) => manifest.entries.find((candidate) => candidate.modelId === modelId)!;
 
 // Each entry as production's catalog store reads it back, then quotes it.

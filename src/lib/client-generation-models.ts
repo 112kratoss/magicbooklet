@@ -610,7 +610,8 @@ export const VIDEO_MODELS = {
     aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
     durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
     singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
-    resolutions: ['480p', '720p', '1080p', '4k'] as const,
+    // 'preview' is Kie's 480p draft, finished later at 1080p or 4k (models.ts).
+    resolutions: ['480p', '720p', '1080p', '4k', 'preview'] as const,
     modeOptions: [] as const,
   },
   'kling-o3': {

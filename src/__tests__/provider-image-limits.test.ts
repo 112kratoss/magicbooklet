@@ -102,6 +102,9 @@ const NO_DOCUMENTED_IMAGE_LIMIT = new Set([
   // Read 2026-11-14: Kling 4.0 Flash's pages name no file size either.
   'kling-4.0/flash-reference-to-video',
   'kling-4.0/flash-keyframe-to-video',
+  // Seedance 2.5's finish is sent a draft's task id and a resolution, never a picture
+  // (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
+  'bytedance/seedance-2-5-draft',
 ]);
 
 function measured(images: ProviderRequestImage[], sizes: Array<number | null>) {

@@ -4,6 +4,7 @@ import { hideCreatorLabelFromCardLabel } from './hide-creator-label';
 import type { ImmersivePreviewItem, PreviewViewerSource } from './immersive-preview-view-model';
 import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
+import { SEEDANCE_PREVIEW_WORDS } from './seedance-preview/seedance-preview';
 import { postName } from './placeholder-title';
 import { POST_VISIBILITY_WORDS, SHARE_CREATION_LINK_LABEL } from './post-publish-policy/post-visibility';
 import type { ShareLink } from './share-sheet-content';
@@ -393,6 +394,8 @@ export function getViewerActionLabel(action: string, sourceType?: ImmersivePrevi
       return 'Delete creation';
     case 'open-run':
       return 'Open run';
+    case 'make-final':
+      return SEEDANCE_PREVIEW_WORDS.finishHeading;
     case 'edit-post':
       return 'Edit post';
     case 'change-visibility':

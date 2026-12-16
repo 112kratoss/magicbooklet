@@ -12,6 +12,13 @@ import { openSignUpSheet } from './join-navigation';
 import { showActionSheet } from '@/lib/action-sheet';
 import { setCachedCreatorProfileBlocked } from '@/lib/creator-profile-view-model';
 import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dialog';
+import { isAmbiguousGenerationStartFailure } from '@/lib/generation-attempts';
+import {
+  SEEDANCE_PREVIEW_WORDS,
+  seedanceFinishOptionLabel,
+  seedancePreviewClosesInLabel,
+  type SeedancePreviewFinishOption,
+} from '@/lib/seedance-preview/seedance-preview';
 import { haptic } from '@/lib/haptics';
 import { creatorSeesSaverFields } from '@/lib/saver-notice';
 import type { ImmersiveSourceData } from '@/lib/immersive-preview-source-data';
@@ -339,6 +346,75 @@ export function useViewerActionHandlers({
     sharingLinkRef.current = false;
   };
 
+  // "Make final" on a Seedance 2.5 preview (`lib/seedance-preview/`, owner 2026-12-16): the screen
+  // waits while the offer's prices load, then the person picks 1080p or 4K in the app's action
+  // sheet. Each choice keeps its key until the server has answered for certain, so pressing it
+  // again after a lost answer replays the same start and cannot charge for a second finish.
+  // (No try…finally: React Compiler skips the whole hook for it.)
+  const finishingRef = useRef(false);
+  const finishKeysRef = useRef(new Map<string, string>());
+  const startFinish = async (option: SeedancePreviewFinishOption) => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    const keyName = `${item.id}:${option.resolution}`;
+    const key = finishKeysRef.current.get(keyName)
+      ?? `finish:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
+    finishKeysRef.current.set(keyName, key);
+    onPending?.('make-final');
+    const failure = await api.startSeedancePreviewFinish(
+      item.id,
+      { resolution: option.resolution, expectedCostCredits: option.costCredits },
+      key,
+    ).then(() => null, (error: unknown) => ({ error }));
+    onPending?.(null);
+    finishingRef.current = false;
+    if (!failure) {
+      finishKeysRef.current.delete(keyName);
+      haptic.success();
+      showMessageDialog({ title: SEEDANCE_PREVIEW_WORDS.finishHeading, message: SEEDANCE_PREVIEW_WORDS.started });
+      await Promise.resolve(refreshMedia())
+        .then(() => invalidateProfileStats(queryClient, viewerId))
+        .catch(() => null);
+      return;
+    }
+    haptic.error();
+    if (isAmbiguousGenerationStartFailure(failure.error)) {
+      showMessageDialog({ title: SEEDANCE_PREVIEW_WORDS.finishHeading, message: SEEDANCE_PREVIEW_WORDS.unconfirmed });
+      return;
+    }
+    // A refusal is final for this key: the next press asks again with a new one.
+    finishKeysRef.current.delete(keyName);
+    showErrorDialog(SEEDANCE_PREVIEW_WORDS.startFailed, failure.error);
+  };
+  const offerFinish = async () => {
+    if (finishingRef.current) return;
+    onPending?.('make-final');
+    const offer = await api.getSeedancePreviewFinish(item.id).catch((error: unknown) => {
+      haptic.error();
+      showErrorDialog(SEEDANCE_PREVIEW_WORDS.loadFailed, error);
+      return null;
+    });
+    onPending?.(null);
+    if (!offer) return;
+    if (offer.state !== 'open' || offer.options.length === 0) {
+      showMessageDialog({
+        title: SEEDANCE_PREVIEW_WORDS.finishHeading,
+        message: offer.state === 'not-ready' ? SEEDANCE_PREVIEW_WORDS.notReady : SEEDANCE_PREVIEW_WORDS.closed,
+      });
+      return;
+    }
+    const closesAt = offer.closesAt ? Date.parse(offer.closesAt) : Number.NaN;
+    const closesIn = Number.isFinite(closesAt) ? seedancePreviewClosesInLabel(closesAt) : null;
+    showActionSheet({
+      title: SEEDANCE_PREVIEW_WORDS.finishHeading,
+      message: closesIn ? `${SEEDANCE_PREVIEW_WORDS.finishBody} ${closesIn}.` : SEEDANCE_PREVIEW_WORDS.finishBody,
+      actions: offer.options.map((option) => ({
+        label: seedanceFinishOptionLabel(option),
+        onPress: () => void startFinish(option),
+      })),
+    });
+  };
+
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {
     const outcome = await changePostVisibility({ api, post, visibility });
     if (outcome === 'done') {
@@ -424,6 +500,10 @@ export function useViewerActionHandlers({
     }
     if (action === 'delete-creation' && item.sourceType === 'generation') {
       void deleteCreation();
+      return;
+    }
+    if (action === 'make-final' && item.sourceType === 'generation') {
+      void offerFinish();
       return;
     }
     if (action === 'open-run' && item.templateRun?.runId) {

@@ -20,6 +20,10 @@ import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from './showcase-display';
 import { getShowcaseRemixAccess, type ShowcaseRemixAccess } from './showcase-remix-access';
 import { isViewCountShown, postViewCountLabels, type ViewCountLabels } from './view-count/view-count';
+import {
+  SEEDANCE_PREVIEW_RESOLUTION,
+  seedancePreviewFinishState,
+} from './seedance-preview/seedance-preview';
 
 export type PreviewViewerSource =
   | 'showcase-feed'
@@ -1043,7 +1047,17 @@ function getGenerationAvailableActions(
       : ['recreate', 'archive', ...remove, 'view-details'];
   }
 
-  const library = templateRun ? openRun : ['recreate', 'archive', ...remove];
+  // A Seedance 2.5 preview offers its finish while Kie keeps it (`lib/seedance-preview/`); the
+  // server prices it and refuses one past its window, so a list read earlier offers no wrong price.
+  const finish = item.seedance_preview === true && seedancePreviewFinishState({
+    model: item.model,
+    resolution: SEEDANCE_PREVIEW_RESOLUTION,
+    status: item.status,
+    createdAt: item.created_at,
+  }) === 'open'
+    ? ['make-final']
+    : [];
+  const library = templateRun ? openRun : [...finish, 'recreate', 'archive', ...remove];
   // Download, as on owned posts and on the web Studio card.
   const tail = [...(canShare ? ['share'] : []), 'download', 'view-details'];
 

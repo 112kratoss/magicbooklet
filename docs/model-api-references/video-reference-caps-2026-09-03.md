@@ -2,6 +2,8 @@
 
 > **Update 2026-09-04:** the Seedance 2.5 1080p offer quoted below was extended from Sep 17 to Oct 17, 2026 06:00 UTC; the pinned undiscounted 159 / 96 is unaffected. See `reference-audit-2026-09-04.md`.
 
+> **2026-12-16:** Kie runs Seedance 2.5's draft mode: `input.draft` on this model (480p only), then a finish on a new id, `bytedance/seedance-2-5-draft` (1080p or 4k from the draft's task id). Kie publishes no draft price, and `kie.ai/seedance-2-5` now redirects to the home page. Evidence and prices: `seedance-2-5-draft-2026-12-16.md`.
+
 > **2026-10-20 re-check:** the 1080p offer ended and Kie lists "1080P: 95 credits/s ($0.475/s, with video) | 158 credits/s ($0.790/s, no video)", so 158 / 95 replaces the pinned 159 / 96; Seedance 2.5 reference audio is now also capped at 30 s in total. MiniMax H3 references are capped at **5** images, not the schema's 9: the price block below still bills "Additional image input: 4 credits/image" past "The first 5 images", and the app bills no image term. Both in `reference-audit-2026-09-04.md`.
 
 Read from `https://docs.kie.ai/market/bytedance/seedance-2-5.md`,
