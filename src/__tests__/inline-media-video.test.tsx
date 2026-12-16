@@ -36,6 +36,12 @@ function answerPlay() {
 function waitOutHandBack() {
   act(() => { vi.advanceTimersByTime(INLINE_MEDIA_HAND_BACK_DELAY_MS); });
 }
+/** Lets the page's MutationObserver callbacks run, as a browser does once the task that changed the page ends. */
+async function flushMutations() {
+  await act(async () => {
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  });
+}
 /** A preview of the Home shelf's kind: it plays by itself, and gives way (`ambient`). */
 function AmbientPreview({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -541,6 +547,62 @@ it('counts no clip an open dialog covers as due a hand-back: a shelf clip that s
   expect(play).not.toHaveBeenCalled();
   expect(shelf.paused).toBe(false);
   expect(feed.paused).toBe(true);
+});
+// Review of #1097 (2026-12-16): only the dialog's own clip, going with it, handed back as a dialog
+// closed. One whose clip went first (a slide stepped on to a picture) or that held none (a
+// question) handed nothing back, and the clip it had covered stayed paused.
+it('plays a clip under a dialog again as the dialog closes after the clip it held went first', async () => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const page = (dialog: 'closed' | 'clip' | 'picture') => (
+    <>
+      <InlineMediaVideo src="/result.mp4" controls autoPlay loop />
+      {dialog === 'closed' ? null : (
+        <div role="dialog" aria-modal="true">
+          {dialog === 'clip' ? <InlineMediaVideo src="/slide.mp4" autoPlay /> : <p>A picture</p>}
+        </div>
+      )}
+    </>
+  );
+  const { container, rerender } = render(page('closed'));
+  const result = container.querySelector('video')!;
+  start(result);
+  rerender(page('clip'));
+  start(container.querySelectorAll('video')[1]);
+  expect(result.paused).toBe(true);
+  rerender(page('picture'));
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  rerender(page('closed'));
+  await flushMutations();
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(result.paused).toBe(false);
+});
+it('plays a clip under a dialog that holds no clip (a question) again as the dialog closes', async () => {
+  vi.useFakeTimers();
+  const play = answerPlay();
+  const page = (asking: boolean) => (
+    <>
+      <InlineMediaVideo src="/first.mp4" autoPlay loop />
+      <InlineMediaVideo src="/second.mp4" autoPlay />
+      {asking ? <div role="alertdialog" aria-modal="true"><p>Discard this draft?</p></div> : null}
+    </>
+  );
+  const { container, rerender } = render(page(false));
+  const [first, second] = [...container.querySelectorAll('video')];
+  start(first);
+  start(second);
+  rerender(page(true));
+  // The second clip comes to its end under the question.
+  stop(second);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  rerender(page(false));
+  await flushMutations();
+  waitOutHandBack();
+  expect(play).toHaveBeenCalledOnce();
+  expect(first.paused).toBe(false);
 });
 it('gives playback to the latest inline preview without pausing unrelated players', () => {
   const { container } = render(<><InlineMediaVideo src="/first.mp4" /><InlineMediaVideo src="/second.mp4" /><video src="/unrelated.mp4" /></>);

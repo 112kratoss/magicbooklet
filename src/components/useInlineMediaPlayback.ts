@@ -15,8 +15,8 @@ const mountedPreviews = new Map<HTMLMediaElement, { onScreen: () => boolean; amb
  * autoplays, or one the viewer started by hand. One the browser refuses to
  * start passes the turn to the next. A hidden page keeps the queue as it is,
  * for the hand-back that runs as the viewer comes back (`handBackOnReturn`).
- * One an open dialog covers is passed by and keeps its place
- * (`coveredByDialog`).
+ * One an open dialog covers is passed by and keeps its place until the dialog
+ * goes (`coveredByDialog`).
  */
 const waiting: HTMLMediaElement[] = [];
 /**
@@ -68,13 +68,34 @@ function handBackOnReturn() {
  * layer over the details view's clip on /creations. The hand-back passes such
  * a clip by and keeps its place, as it keeps it behind full screen: started
  * there, it played behind the dialog, with sound (review of #1096,
- * 2026-12-16). Closing the dialog takes the clip it holds with it, and that
- * clip's going hands back again; one that holds no clip (a question) hands
- * nothing back as it closes, and the next stop does. `aria-modal` dialogs are
- * drawn only while open; the toasts go by the same rule (`FeedbackViewport`).
+ * 2026-12-16). The dialog's going hands back (`handBackAsDialogsGo`). A
+ * dialog drawn over another sits inside it, as the details view's layer does:
+ * two side by side would each count as covering the other's clips. One that
+ * keeps `aria-modal` while it leaves (the sign-up intro) holds the clip until
+ * it is gone. The toasts go by the same rule (`FeedbackViewport`).
  */
 function coveredByDialog(media: HTMLMediaElement) {
   return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((dialog) => !dialog.contains(media));
+}
+
+let dialogWatch: MutationObserver | null = null;
+
+/**
+ * Watches the page while a clip the hand-back passed by waits under a dialog,
+ * and hands back once none does, as the dialog's own clip going with it does.
+ * A dialog whose clip went first (a slide stepped on to a picture) or that held
+ * none (a question) took nothing with it, and the clip it had covered stayed
+ * paused (review of #1097, 2026-12-16).
+ */
+function handBackAsDialogsGo() {
+  if (dialogWatch || typeof MutationObserver === 'undefined') return;
+  dialogWatch = new MutationObserver(() => {
+    if (waiting.some(coveredByDialog)) return;
+    dialogWatch?.disconnect();
+    dialogWatch = null;
+    if (waiting.length) handBackSoon();
+  });
+  dialogWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal'] });
 }
 
 /**
@@ -155,6 +176,7 @@ function handBackSoon() {
       }
     } finally {
       waiting.push(...covered);
+      if (covered.length) handBackAsDialogsGo();
     }
   }, INLINE_MEDIA_HAND_BACK_DELAY_MS);
 }
@@ -170,8 +192,8 @@ function handBackSoon() {
  * clip just before leaving, or in picture-in-picture) runs as they return
  * (`handBackOnReturn`). One preview plays at a time: the one that
  * starts pauses the others, and once it stops the last autoplaying one it
- * paused in view plays again (`waiting`), unless an open dialog covers that
- * one (`coveredByDialog`).
+ * paused in view plays again (`waiting`), or, if an open dialog covers that
+ * one, once the dialog goes (`coveredByDialog`).
  *
  * An `ambient` preview (the Home shelf's clips, which start by themselves at
  * every step of the row) gives way instead to a preview that is not ambient
