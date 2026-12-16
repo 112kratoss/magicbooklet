@@ -28,6 +28,7 @@ import {
   buildPromptEnhancementArtifacts,
   callPromptEnhancer,
   getPlannerResponseSchema,
+  PROMPT_ENHANCER_DEFAULT_DEADLINE_MS,
   PROMPT_ENHANCER_MAX_DEADLINE_MS,
   type EnhancerContext,
   type Medium,
@@ -45,6 +46,20 @@ interface EvalCase {
     severity: 'fail' | 'warn';
     test: (compiledPrompt: string) => boolean;
   }>;
+}
+
+/** A sectioned brief's shot windows ("0-1.5s:", "1.5-4s:"), in order. */
+function briefWindows(prompt: string): Array<[number, number]> {
+  return [...prompt.matchAll(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)s: /gm)].map((match) => [Number(match[1]), Number(match[2])]);
+}
+
+/** Windows that start at 0, each where the last ended, and end on the clip's length. */
+function briefWindowsCover(prompt: string, seconds: number): boolean {
+  const windows = briefWindows(prompt);
+  return windows.length > 0
+    && windows[0][0] === 0
+    && windows.every(([start, end], index) => end > start && (index === 0 || start === windows[index - 1][1]))
+    && windows[windows.length - 1][1] === seconds;
 }
 
 const CASES: EvalCase[] = [
@@ -336,20 +351,25 @@ const CASES: EvalCase[] = [
       },
     ],
   },
-  // Kling 4.5 Preview by Runware's and Pika's guides (2026-12-16, kling-4-5-preview.md): a timed
-  // brief that closes on one line of what to leave out, the creator's spoken line quoted once, and
-  // with a frame pair only what moves.
+  // Kling 4.5 Preview's sectioned brief (2026-12-17, kling-4-5-preview.md "Prompting"): headed
+  // sections, shots that each run their own seconds, the creator's spoken line quoted once, a
+  // closing line of what to leave out, and with a frame pair only what moves.
   {
-    name: 'kling 4.5 preview: timed beats, quoted line, leave-out line',
+    name: 'kling 4.5 preview: sectioned brief, quoted line, leave-out line',
     medium: 'video',
     selectedModel: 'kling-4.5-preview',
     prompt: 'a street noodle chef at night pulls fresh noodles, tosses them into a bowl and tells the camera "best in the city", no background music',
     context: { duration: 15 },
     checks: [
       {
-        label: 'timeline beats written',
+        label: 'brief sections written',
         severity: 'fail',
-        test: (prompt) => /\d+-\d+s:/.test(prompt),
+        test: (prompt) => /^SCENE:$/m.test(prompt) && /^SHOTS:$/m.test(prompt),
+      },
+      {
+        label: 'shot windows start at 0 and end on the clip',
+        severity: 'fail',
+        test: (prompt) => briefWindowsCover(prompt, 15),
       },
       {
         label: 'the spoken line once, in quotes',
@@ -376,14 +396,58 @@ const CASES: EvalCase[] = [
     context: { duration: 5, hasStartImage: true, hasEndImage: true },
     checks: [
       {
-        label: 'timeline beats written',
+        label: 'shot windows start at 0 and end on the clip',
         severity: 'fail',
-        test: (prompt) => /\d+-\d+s:/.test(prompt),
+        test: (prompt) => briefWindowsCover(prompt, 5),
+      },
+      {
+        label: 'no first frame described back',
+        severity: 'fail',
+        test: (prompt) => !/^FIRST FRAME:$/m.test(prompt),
       },
       {
         label: 'stays short for a 5-second frame pair',
         severity: 'warn',
-        test: (prompt) => prompt.split(/\s+/).length <= 160,
+        test: (prompt) => prompt.split(/\s+/).length <= 260,
+      },
+    ],
+  },
+  {
+    // A long clip from a short prompt: the brief fills its sections, and the shots run as long as
+    // the story needs, not one beat per 3 to 5 seconds of equal length.
+    name: 'kling 4.5 preview: long anime short fills the brief with uneven shots',
+    medium: 'video',
+    selectedModel: 'kling-4.5-preview',
+    prompt: 'a 35 second 2D anime short: a small robot gardener on a rooftop greenhouse saves a seedling from a sudden hailstorm by dragging a tarp over it, a crow pulls the other corner, the storm passes and the seedling opens one leaf. No dialogue, a gentle piano score',
+    context: { duration: 35 },
+    checks: [
+      {
+        label: 'characters, shots and constraints written',
+        severity: 'fail',
+        test: (prompt) => /^CHARACTERS:$/m.test(prompt) && /^SHOTS:$/m.test(prompt) && /^CONSTRAINTS:$/m.test(prompt),
+      },
+      {
+        label: 'shot windows start at 0 and end on the clip',
+        severity: 'fail',
+        test: (prompt) => briefWindowsCover(prompt, 35),
+      },
+      {
+        label: 'six shots or more, not all of one length',
+        severity: 'warn',
+        test: (prompt) => {
+          const lengths = briefWindows(prompt).map(([start, end]) => end - start);
+          return lengths.length >= 6 && new Set(lengths).size > 1;
+        },
+      },
+      {
+        label: 'nobody speaks',
+        severity: 'fail',
+        test: (prompt) => !/"[^"]{3,}"/.test(prompt.split(/^AUDIO:$/m)[0] ?? prompt),
+      },
+      {
+        label: 'a long brief for a long clip',
+        severity: 'warn',
+        test: (prompt) => prompt.split(/\s+/).length >= 450,
       },
     ],
   },
@@ -547,6 +611,8 @@ async function main() {
     }
 
     const responseSchema = getPlannerResponseSchema(evalCase.selectedModel);
+    // How long the writer took, against the default deadline a creator's Enhance is given.
+    const askedAtMs = Date.now();
     let result;
     // No caller is waiting on an eval run, so Kie gets the whole budget.
     try {
@@ -589,12 +655,26 @@ async function main() {
     const safeguardNote = safeguarded.appliedSafeguards.length > 0
       ? `, safeguards: ${safeguarded.appliedSafeguards.map((safeguard) => safeguard.code).join('+')}`
       : '';
-    console.log(`compiled (${words} words, ${finalPrompt.length} chars, agent ${artifacts.agentId}${safeguardNote}):`);
+    const answeredInS = (Date.now() - askedAtMs) / 1000;
+    console.log(`compiled (${words} words, ${finalPrompt.length} chars, agent ${artifacts.agentId}${safeguardNote}, answered in ${answeredInS.toFixed(1)}s):`);
+    // The web and the app state a 70 s wait, which gives Kie the whole budget; a caller that states
+    // none (an app from before the header) is given the default.
+    if (answeredInS * 1000 > PROMPT_ENHANCER_MAX_DEADLINE_MS) {
+      warnings += 1;
+      console.log(`⚠ slower than the ${PROMPT_ENHANCER_MAX_DEADLINE_MS / 1000}s budget the web and the app are given`);
+    } else if (answeredInS * 1000 > PROMPT_ENHANCER_DEFAULT_DEADLINE_MS) {
+      console.log(`(longer than the ${PROMPT_ENHANCER_DEFAULT_DEADLINE_MS / 1000}s a caller that states no wait is given)`);
+    }
     console.log(finalPrompt);
 
-    if (playbook && words > playbook.budget.targetWords[1] * 1.6) {
+    // The planner's target for this clip's length where the playbook has one, as it was told it.
+    const duration = evalCase.context?.duration;
+    const maxWords = (typeof duration === 'number'
+      ? playbook?.budget.wordsBySeconds?.find(([seconds]) => duration <= seconds)?.[2]
+      : undefined) ?? playbook?.budget.targetWords[1];
+    if (maxWords !== undefined && words > maxWords * 1.6) {
       warnings += 1;
-      console.log(`⚠ over word budget target (${words} > ${playbook.budget.targetWords[1]})`);
+      console.log(`⚠ over word budget target (${words} > ${maxWords})`);
     }
 
     for (const check of evalCase.checks) {
