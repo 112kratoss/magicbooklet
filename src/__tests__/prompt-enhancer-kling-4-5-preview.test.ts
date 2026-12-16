@@ -164,11 +164,79 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toContain('CHARACTERS:\nMIRA: A wiry courier in a red scarf.');
   });
 
-  it('keeps the creator\'s quoted line after the safeguards', () => {
+  it('passes the safeguards unchanged, every section and line break kept', () => {
+    // Review of #1107, finding 10: comparing the first section alone let a flattened brief pass.
     const raw = compiled(plan());
     const { enhancedPrompt } = applyPromptEnhancementSafeguardsWithMetadata(USER_PROMPT, raw, { duration: 15 }, 'kling-4.5-preview');
-    expect(enhancedPrompt.match(/special delivery/gi)).toHaveLength(1);
-    expect(enhancedPrompt.split('\n\n')[0]).toBe(raw.split('\n\n')[0]);
+    expect(enhancedPrompt).toBe(raw);
+  });
+
+  // Review of #1107: findings 1 to 7, each first reproduced here.
+  const withTransitions = (transitions: string[]) => JSON.parse(plan()).shots
+    .map((shot: Record<string, unknown>, index: number) => ({ ...shot, transition: transitions[index] }));
+
+  it('writes no cut after the last shot', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['hard cut', 'hard cut', 'hard cut', 'hard cut']) }));
+    expect(prompt).not.toMatch(/\bHard cut\b/);
+    expect(prompt).toMatch(/^8-15s: .*"special delivery"\.$/m);
+  });
+
+  it('writes a named cut on the shot it cuts into, as the planner is told', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['', 'match cut on her stride', 'hard cut', '']) }));
+    expect(prompt).toMatch(/^1\.5-3\.5s: Match cut on her stride\. Tracking close-up/m);
+    expect(prompt.match(/Match cut/g)).toHaveLength(1);
+  });
+
+  it('still ends on a fade the last shot names', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['', '', 'match cut on her stride', 'fade to black']) }));
+    expect(prompt).toMatch(/^8-15s: .*Fade to black\.$/m);
+    expect(prompt).toMatch(/^3\.5-8s: Match cut on her stride\./m);
+  });
+
+  it('speaks every shot\'s line once, even where the sound repeats a second one', () => {
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>, index: number) => (
+      index === 2 ? { ...shot, dialogue: 'KAI (calling): "right behind you"' } : shot
+    ));
+    const prompt = compiled(plan({
+      shots,
+      audioCue: 'Wind and footsteps on tar. KAI shouts "right behind you" across the roofs. No background music.',
+    }), { duration: 15 }, 'kling-4.5-preview', `${USER_PROMPT}, her friend Kai calls "right behind you"`);
+    expect(prompt.match(/right behind you/gi)).toHaveLength(1);
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toContain('AUDIO:\nWind and footsteps on tar.');
+  });
+
+  it('holds a brief over the cap to it without losing its layout, its shots\' lines, its sound or its rules', () => {
+    // Review of #1107, finding 4: the trim flattened the brief and cut AUDIO and CONSTRAINTS.
+    const long = (words: string) => Array.from({ length: 90 }, (_, index) => `${words} beat ${index + 1} of the scene unfolds in detail.`).join(' ');
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>) => ({ ...shot, actionBeat: `${shot.actionBeat} ${long('The action continues as')}` }));
+    const prompt = compiled(plan({
+      shots,
+      physics: `Her scarf trails a beat behind every turn. ${long('Physics note')}`,
+      style: `Clean 2D cel animation. ${long('Style note')}`,
+    }));
+    expect(prompt.length).toBeLessThanOrEqual(19000);
+    const headings = prompt.split('\n\n').map((section) => section.split('\n')[0]);
+    expect(headings).toEqual(expect.arrayContaining(['STYLE:', 'SHOTS:', 'PHYSICS:', 'AUDIO:', 'CONSTRAINTS:']));
+    expect(windowsOf(prompt)).toEqual(['0-1.5', '1.5-3.5', '3.5-8', '8-15']);
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toContain('AUDIO:\nWind, her footsteps on tar and the city far below, with no background music.');
+    expect(prompt.split('\n').at(-1)).toBe('No subtitles, no watermark.');
+  });
+
+  it('keeps the music the creator asked for when the plan\'s sound says none', () => {
+    const prompt = compiled(plan({ audioCue: '' }), { duration: 15 }, 'kling-4.5-preview', 'a courier girl sprints across rooftops at dusk, gentle piano score');
+    expect(prompt).toMatch(/^AUDIO:\n.*gentle piano score/im);
+    expect(prompt).not.toMatch(/no music/i);
+  });
+
+  it('opens a section on a capital where a copied heading was dropped', () => {
+    expect(compiled(plan({ lighting: 'Light: low sun from screen left.' }))).toContain('LIGHTING:\nLow sun from screen left.');
+  });
+
+  it('keeps the first frame of a later shot in a multi-shot run, where the start frame is the first shot\'s', () => {
+    expect(compiled(plan(), { duration: 15, hasStartImage: true, isMultiShot: true, shotIndex: 1 })).toMatch(/^FIRST FRAME:/m);
+    expect(compiled(plan(), { duration: 15, hasStartImage: true, isMultiShot: true, shotIndex: 0 })).not.toMatch(/^FIRST FRAME:/m);
   });
 
   it('asks the planner for every section and each shot\'s seconds, in a strict schema', () => {

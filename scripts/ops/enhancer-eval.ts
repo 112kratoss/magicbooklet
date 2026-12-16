@@ -440,9 +440,11 @@ const CASES: EvalCase[] = [
         },
       },
       {
+        // A line anywhere in the brief, under AUDIO too, after a speaker's colon or a verb of
+        // speech; words drawn on the picture ('a sign reading "OPEN"') are not speech.
         label: 'nobody speaks',
         severity: 'fail',
-        test: (prompt) => !/"[^"]{3,}"/.test(prompt.split(/^AUDIO:$/m)[0] ?? prompt),
+        test: (prompt) => !/(?:\b(?:says?|said|shouts?|yells?|whispers?|calls?|asks?|replies|murmurs?|sings?)\b[^".\n]{0,40}|:\s*)"[^"]{3,}"/i.test(prompt),
       },
       {
         label: 'a long brief for a long clip',

@@ -139,7 +139,14 @@ function grammarFault(
       // Kling 4.5 Preview's brief: its shots under their heading, each window starting where the
       // last ends, or numbered where the clip's length is unknown.
       if (!/^SHOTS:$/m.test(prompt)) return 'no SHOTS: section';
-      if (context.duration === undefined && /^Shot 1: /m.test(prompt)) return null;
+      {
+        // Numbered without seconds where the clip's length is unknown, or where it is too short for
+        // half a second a shot (`briefShotWindows`).
+        const numbered = [...prompt.matchAll(/^Shot (\d+): /gm)].map((match) => Number(match[1]));
+        if (numbered.length > 0 && (context.duration === undefined || numbered.length * 0.5 > context.duration)) {
+          return numbered.every((shot, index) => shot === index + 1) ? null : 'shots out of order';
+        }
+      }
       return timelineIsContiguous(prompt, context.duration);
     case 'prose-cuts':
       // Lightricks' form: cuts as sentences and no section labels.
