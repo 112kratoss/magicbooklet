@@ -543,4 +543,27 @@ describe('Anonymous home cacheability', () => {
       initialFeed: null,
     }));
   });
+
+  // A visit hydrates this page up to its whole window after the render: the browser draws the
+  // cards' ages at the moment they were drawn here, or a post drawn "2m" read "17m" and React
+  // refused the server's HTML (#418, seen on Home's first load on 2026-12-14).
+  it('hands the feed the moment its ages were drawn at, the same until one of them moves', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Two minutes old at 10:00 and "2m" until 10:01; the other post is months old.
+      mockFeed([{ ...buildFeedItem('fresh'), createdAt: '2026-12-14T09:58:00.000Z' }, buildFeedItem('a')]);
+      const { default: Home } = await import('@/app/page');
+      const renderedAtOneRenderAt = async (now: string) => {
+        vi.setSystemTime(new Date(now));
+        await renderPageToHtml(<Home />);
+        return (feedClientPropsMock.mock.lastCall?.[0] as { renderedAt?: number }).renderedAt;
+      };
+
+      expect(await renderedAtOneRenderAt('2026-12-14T10:00:20.000Z')).toBe(Date.parse('2026-12-14T10:00:00.000Z'));
+      expect(await renderedAtOneRenderAt('2026-12-14T10:00:50.000Z')).toBe(Date.parse('2026-12-14T10:00:00.000Z'));
+      expect(await renderedAtOneRenderAt('2026-12-14T10:01:10.000Z')).toBe(Date.parse('2026-12-14T10:01:00.000Z'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
