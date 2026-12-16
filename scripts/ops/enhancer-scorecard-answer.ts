@@ -7,7 +7,7 @@
 import {
   applyPromptEnhancementSafeguardsWithMetadata,
   buildPromptEnhancementArtifacts,
-  judgeFallbackAnswer,
+  judgeTerraAnswer,
 } from '../../src/lib/prompt-enhancer';
 import type { ScorecardCase } from './enhancer-scorecard-checks';
 
@@ -25,11 +25,11 @@ export function promptsFromPlan(evalCase: ScorecardCase, plan: string): { compil
 }
 
 /**
- * The second writer's answer as the app reads it (`judgeFallbackAnswer`): its text, and "ok"
- * only where the app would take it. A transport failure (`status` other than "ok") stands.
+ * Terra's answer as the app reads it (`judgeTerraAnswer`): its text, and "ok" only where the
+ * app would take it. A transport failure (`status` other than "ok") stands.
  */
-export function readSecondWriterAnswer(status: string, data: unknown): { status: string; text: string } {
+export function readTerraScorecardAnswer(status: string, data: unknown): { status: string; text: string } {
   if (status !== 'ok') return { status, text: '' };
-  const { text, failure } = judgeFallbackAnswer(data);
+  const { text, failure } = judgeTerraAnswer(data);
   return { status: failure ?? 'ok', text };
 }

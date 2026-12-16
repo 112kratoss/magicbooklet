@@ -38,7 +38,8 @@ export const AI_DATA_CONSENT_STORAGE_KEY = 'magicbooklet.ai-data-consent.v1';
 
 /**
  * The companies whose models the app can send a request to, through Kie.ai. The
- * prompt enhancer is Google's Gemini. `src/__tests__/ai-data-recipients.test.ts`
+ * prompt enhancer is OpenAI's GPT, and Google's Gemini when GPT fails.
+ * `src/__tests__/ai-data-recipients.test.ts`
  * fails when a model in `src/lib/models.ts` has a maker missing from this list.
  */
 export const AI_MODEL_MAKERS = [
@@ -81,7 +82,7 @@ export const AI_DATA_SHARED_ITEMS =
 
 export const AI_DATA_RECIPIENTS =
   'Kie.ai, which runs our AI models, and the company that made the model you choose: '
-  + `${formatAiModelMakers('or')}. Enhance prompt uses Google’s Gemini.`;
+  + `${formatAiModelMakers('or')}. Enhance prompt uses OpenAI’s GPT, or Google’s Gemini when GPT can’t answer.`;
 
 export const AI_DATA_USE =
   'Only to make the result you asked for. Your name, email and payment details are never sent.';

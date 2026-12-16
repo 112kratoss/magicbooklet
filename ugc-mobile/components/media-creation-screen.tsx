@@ -2805,7 +2805,7 @@ function IdentityCreationScreen({
       openAuthForCurrentDraft();
       return;
     }
-    // The enhancer is Google's Gemini: the prompt leaves the phone.
+    // The enhancer is another company's model (named in lib/ai-data-consent.ts): the prompt leaves the phone.
     if (!(await ensureAiDataConsent())) return;
     setMessage(null);
     setPromptMessage(null);
@@ -2848,7 +2848,7 @@ function IdentityCreationScreen({
       openAuthForCurrentDraft();
       return;
     }
-    // The enhancer is Google's Gemini: the shot's words leave the phone.
+    // The enhancer is another company's model (named in lib/ai-data-consent.ts): the shot's words leave the phone.
     if (!(await ensureAiDataConsent())) return;
     setMessage(null);
     setPromptMessage(null);

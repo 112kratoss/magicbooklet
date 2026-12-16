@@ -117,13 +117,16 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'sound-effect-v2': 'ElevenLabs',
 } as const satisfies Record<CatalogModelId, AiModelMaker>;
 
-/** "Enhance prompt" rewrites the prompt with Gemini (`PROMPT_ENHANCER_PROVIDER_MODEL`). */
-export const PROMPT_ENHANCER_MAKER: AiModelMaker = 'Google';
+/**
+ * "Enhance prompt" rewrites the prompt with OpenAI's GPT (`PROMPT_ENHANCER_PROVIDER_MODEL`), and
+ * with Google's Gemini when GPT fails on Kie's side (`PROMPT_ENHANCER_FALLBACK_MODEL`).
+ */
+export const PROMPT_ENHANCER_MAKERS: ReadonlyArray<AiModelMaker> = ['OpenAI', 'Google'];
 
 /** The policy's list: each maker once, with the model families people will recognise. */
 export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: string }> = [
-  { maker: 'Google', models: 'Veo, Gemini Omni Video, Nano Banana and Imagen, and Gemini for Enhance prompt' },
-  { maker: 'OpenAI', models: 'GPT Image' },
+  { maker: 'Google', models: 'Veo, Gemini Omni Video, Nano Banana and Imagen, and Gemini for Enhance prompt when GPT can’t answer' },
+  { maker: 'OpenAI', models: 'GPT Image, and GPT for Enhance prompt' },
   { maker: 'ByteDance', models: 'Seedance and Seedream' },
   { maker: 'Kuaishou', models: 'Kling' },
   { maker: 'Alibaba', models: 'Wan, HappyWan, Qwen Image, Z-Image and HappyHorse' },

@@ -25,7 +25,7 @@ import path from 'node:path';
 import { buildEnhancerSystemPrompt, getPlannerResponseSchema } from '../../src/lib/prompt-enhancer';
 import { getEnhancerPlaybookById } from '../../src/lib/prompt-enhancer-playbooks';
 import { ENHANCER_PLAYBOOKS } from '../../src/lib/prompt-enhancer-playbooks';
-import { promptsFromPlan, readSecondWriterAnswer } from './enhancer-scorecard-answer';
+import { promptsFromPlan, readTerraScorecardAnswer } from './enhancer-scorecard-answer';
 import { SCORECARD_CASES } from './enhancer-scorecard-cases';
 import { casesForEveryPlaybook, scoreAnswer, summarize, type ScorecardCase, type ScorecardRow } from './enhancer-scorecard-checks';
 
@@ -75,7 +75,7 @@ function creditsOf(data: unknown): number | null {
 }
 
 const WRITERS: Record<string, Writer> = {
-  // The enhancer's own writer and request (src/lib/prompt-enhancer.ts, buildEnhancerRequestBody).
+  // The enhancer's second writer and its request (src/lib/prompt-enhancer.ts, buildGeminiRequestBody).
   'gemini-3.6-flash': {
     source: 'docs/model-api-references/gemini-3-flash.md',
     ask: async (apiKey, systemPrompt, userPrompt, schema) => {
@@ -94,7 +94,8 @@ const WRITERS: Record<string, Writer> = {
       return { status: status === 'ok' && !text ? 'empty' : status, text, credits: creditsOf(data) };
     },
   },
-  // Kie's Responses endpoint (docs.kie.ai/market/chat/gpt-6-1-terra, read 2026-12-14).
+  // The enhancer's first writer since 2026-12-17, on Kie's Responses endpoint
+  // (docs.kie.ai/market/chat/gpt-6-1-terra, read 2026-12-14; buildTerraRequestBody).
   'gpt-6.1-terra': {
     source: 'docs.kie.ai/market/chat/gpt-6-1-terra',
     ask: async (apiKey, systemPrompt, userPrompt, schema) => {
@@ -109,12 +110,12 @@ const WRITERS: Record<string, Writer> = {
         ...(schema ? { text: { format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema } } } : {}),
       });
       // Read as the app reads this writer, with its own function.
-      return { ...readSecondWriterAnswer(status, data), credits: creditsOf(data) };
+      return { ...readTerraScorecardAnswer(status, data), credits: creditsOf(data) };
     },
   },
 };
 
-const DEFAULT_WRITER = 'gemini-3.6-flash';
+const DEFAULT_WRITER = 'gpt-6.1-terra';
 
 function argument(name: string): string | null {
   const index = process.argv.indexOf(name);

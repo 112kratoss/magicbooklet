@@ -96,19 +96,20 @@ Optional alert delivery can be enabled with `BACKEND_ALERT_DELIVERY_URL`, plus o
 read. Leave it unset; see `docs/mcp-server-operations.md`.
 
 `PROMPT_ENHANCER_FALLBACK_DISABLED` is the optional kill switch for the prompt enhancer's second
-writer. Enhance asks Gemini 3.6 Flash at Kie; when an ask fails on Kie's side (a server error, a
-dropped connection, an unreadable answer) it asks GPT 6.1 Terra, on Kie's Responses endpoint, with
-the same prompts, pictures and plan schema, and logs `promptenhancer_answered_by_fallback` when
-that answer is the one kept. Gemini still gets its second ask, as before 2026-12-14: when Terra
-fails in its turn, when Terra has not answered in twelve seconds (sooner where the deadline is
-near), and when under eight seconds of the wait are left, which is too little for Terra to
-answer in. So an Enhance makes three asks at most, each sent a second time without its schema
+writer. Enhance asks GPT 6.1 Terra, on Kie's Responses endpoint (the first writer since 2026-12-17,
+when Kie's Gemini endpoint had failed for hours on four days in two weeks); when an ask fails on
+Kie's side (a server error, a dropped connection, an unreadable answer, an error object) it asks
+Gemini 3.6 Flash at Kie with the same prompts, pictures and plan schema, and logs
+`promptenhancer_answered_by_fallback` when that answer is the one kept. Terra still gets its second
+ask: when Gemini fails in its turn, when Gemini has not answered in twelve seconds (sooner where
+the deadline is near), and when under fourteen seconds of the wait are left, which is too little
+for Gemini to answer in. So an Enhance makes three asks at most, each sent a second time without its schema
 where Kie refuses the schema, and can leave three provider rows where it left two. `1` or `true` (trimmed, any case) takes the second writer out. Leave it unset.
 Both writers bill the same Kie account and are recorded under the one provider service name,
 `KIE prompt enhancer`, so backend health reads them together. Two things an operator should
 know: a failure Kie answers inside an HTTP 200 leaves no provider row for either writer, so how
-often Terra is answering shows only in that log line; and the usage row of an Enhance names
-Gemini as its model whichever writer answered, since it is written before the ask.
+often Gemini is answering shows only in that log line; and the usage row of an Enhance names
+Terra as its model whichever writer answered, since it is written before the ask.
 
 Vercel environment values are captured when a deployment is built. Adding,
 changing, or removing a Production environment value does not alter the running

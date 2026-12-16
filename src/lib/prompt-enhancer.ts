@@ -181,26 +181,30 @@ interface PromptExample {
   enhanced: string;
 }
 
-export const PROMPT_ENHANCER_PROVIDER_MODEL = 'gemini-3.6-flash';
-
-// The OpenAI-compatible variant of Gemini 3.6 Flash on Kie's LLM proxy — same
-// payload shape as the previous gemini-3-flash endpoint (chat/completions,
-// reasoning_effort, image_url content blocks, response_format).
-const PROMPT_ENHANCER_ENDPOINT = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
 /**
- * The second writer: GPT 6.1 Terra, on Kie's Responses endpoint
- * (docs.kie.ai/market/chat/gpt-6-1-terra, read 2026-12-14). It is asked when an ask of the
- * first writer failed on Kie's side: that endpoint fails in bursts, and a second ask of the
- * same endpoint met the same burst. Another upstream, with a request and an answer of another
- * shape; of Kie's chat models outside Gemini it is the one whose page documents both picture
- * input and a JSON schema for the answer.
+ * The first writer: GPT 6.1 Terra, on Kie's Responses endpoint
+ * (docs.kie.ai/market/chat/gpt-6-1-terra, read 2026-12-14). Of Kie's chat models outside
+ * Gemini it is the one whose page documents both picture input and a JSON schema for the
+ * answer. It is asked first since 2026-12-17, on the owner's word: Kie's Gemini endpoint failed
+ * every ask for hours on 12-02, 12-14, 12-15 and from 12-16 07:30 IST into 12-17, while Terra
+ * answered all 70 asks of the 12-15 scorecard (median 8.7 s; Gemini 46 of 70, median 13.7 s).
+ * It is the model the AI usage ledger records for an enhancement.
  */
-export const PROMPT_ENHANCER_FALLBACK_MODEL = 'gpt-6-1-terra';
-const PROMPT_ENHANCER_FALLBACK_ENDPOINT = 'https://api.kie.ai/codex/v1/responses';
+export const PROMPT_ENHANCER_PROVIDER_MODEL = 'gpt-6-1-terra';
+const PROMPT_ENHANCER_TERRA_ENDPOINT = 'https://api.kie.ai/codex/v1/responses';
+/**
+ * The second writer: Gemini 3.6 Flash, the first writer until 2026-12-17, through the
+ * OpenAI-compatible variant on Kie's LLM proxy (chat/completions, reasoning_effort, image_url
+ * content blocks, response_format). It is asked when an ask of the first writer failed on Kie's
+ * side: Kie's endpoints fail in bursts, which a second ask of the same endpoint met again, and
+ * this is another upstream, with a request and an answer of another shape.
+ */
+export const PROMPT_ENHANCER_FALLBACK_MODEL = 'gemini-3.6-flash';
+const PROMPT_ENHANCER_GEMINI_ENDPOINT = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
 
 /**
  * `PROMPT_ENHANCER_FALLBACK_DISABLED` takes the second writer out: a failed ask is asked of
- * Gemini again. It reads `1` or `true`, trimmed and in any case, as the repo's other kill
+ * Terra again. It reads `1` or `true`, trimmed and in any case, as the repo's other kill
  * switches do: a value piped into the host with a trailing newline must not leave it on.
  */
 function isFallbackWriterEnabled(): boolean {
@@ -232,18 +236,21 @@ const UNSTATED_WAIT_MS = 30_000;
 export const PROMPT_ENHANCER_DEFAULT_DEADLINE_MS = UNSTATED_WAIT_MS - PROMPT_ENHANCER_CALLER_MARGIN_MS;
 /**
  * Kie's answers on record came in 3 to 10 s, and the ones that failed hung past
- * 30 s, four of ten from 2026-08-30 to 10-25; on 08-30 an ask sent while one
- * hung was answered in 3 s. An ask still open after this long is sent again.
+ * 30 s, four of ten from 2026-08-30 to 10-25 (Gemini, then the first writer); on
+ * 08-30 an ask sent while one hung was answered in 3 s. Terra, the first writer
+ * since 2026-12-17, answered in 5 to 8 s when measured (2026-12-14) and in 8.7 s
+ * at the median of the 12-15 scorecard. An ask still open after this long is sent again.
  */
 export const PROMPT_ENHANCER_HEDGE_AFTER_MS = 12_000;
 /** With less than this left, a send cannot be answered and is not made. */
 const PROMPT_ENHANCER_MIN_SEND_MS = 2_000;
 /**
- * The least of the deadline the second writer is asked with. Its answers took 5 to 8 s when
- * measured (2026-12-14), so an ask sent with less can only time out, and a timeout is a Kie
- * call that backend health counts. With less left the first writer is asked again instead.
+ * The least of the deadline the second writer, Gemini, is asked with. Its answers took 13.7 s at
+ * the median of the 12-15 scorecard, so an ask sent with less would mostly time out, and a
+ * timeout is a Kie call that backend health counts. With less left the first writer is asked
+ * again instead. (8 s while Terra was the second writer: its answers took 5 to 8 s.)
  */
-const PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS = 8_000;
+const PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS = 14_000;
 /**
  * The room the first writer's second ask is left when it follows a silent second writer: what
  * the hedge leaves a second ask at the default deadline (25 s less the hedge's 12 s).
@@ -2139,7 +2146,7 @@ function buildReadableTextSentence(
   const treatment = normalizeText(readableText.treatment);
   // A writer may give the place or the style as an instruction ("Place the title at the top", "Use
   // a bold serif"): that stands as a sentence of its own, where "placed Place the title…" or
-  // "with Use a bold serif" does not read (the second writer's plans, 2026-12-15).
+  // "with Use a bold serif" does not read (Terra's plans, 2026-12-15).
   // A placing verb with its object ("Place the title…", "Put it…"); "Lower left corner" and
   // "Close to the edge" are places, not orders.
   const placementIsInstruction = /^(?:place|put|position|set|align|centre|center|move|write|show|display|add)\s+(?:the|it|this|that|these|those|them|each|all|a|an|["“])/i.test(placement);
@@ -4523,7 +4530,8 @@ type EnhancerContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string } };
 
-function buildEnhancerRequestBody(
+/** Gemini's request, in the chat/completions shape. */
+function buildGeminiRequestBody(
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions | undefined,
@@ -4563,9 +4571,13 @@ function buildEnhancerRequestBody(
   return JSON.stringify(body);
 }
 
-/** A refusal or an unreadable answer from Kie, with the status it came with. */
+/**
+ * A refusal or an unreadable answer from Kie, with the status it came with. `endpointFailed` is
+ * an answer that says the endpoint failed without a status to read, which Terra's endpoint sends
+ * as an error object.
+ */
 class PromptEnhancerProviderError extends Error {
-  constructor(message: string, readonly status: number | null) {
+  constructor(message: string, readonly status: number | null, readonly endpointFailed = false) {
     super(message);
     this.name = 'PromptEnhancerProviderError';
   }
@@ -4580,17 +4592,19 @@ function readEnvelopeStatus(data: unknown): number | null {
 /**
  * A second ask can only help when Kie failed on its side: a server error other
  * than 505 (the feature switched off), including Kie's 501 and Cloudflare's
- * 520 to 524, a 408 or 425, a dropped connection or an answer that could not be
- * read. Not after a timeout, which has spent the whole wait; not after a 429,
- * which a second ask in the same window would meet again; not after a refusal
- * of the request or the account; and not after an answer with no content and no
- * code, which may be a refusal of the prompt itself.
+ * 520 to 524, a 408 or 425, a dropped connection, an answer that could not be
+ * read, or Terra's error object with no status in it. Not after a timeout, which
+ * has spent the whole wait; not after a 429, which a second ask in the same
+ * window would meet again; not after a refusal of the request or the account;
+ * and not after an answer with no content and no code, or one cut short, which
+ * may be a refusal of the prompt itself.
  */
 function isWorthAskingAgain(error: unknown): boolean {
   if (isExternalServiceTimeoutError(error)) return false;
   // The deadline firing while an answer's body was still arriving.
   if ((error as { name?: unknown } | null)?.name === 'TimeoutError') return false;
   if (error instanceof PromptEnhancerProviderError) {
+    if (error.endpointFailed) return true;
     const { status } = error;
     return status === 408 || status === 425 || (status !== null && status >= 500 && status !== 505);
   }
@@ -4598,10 +4612,14 @@ function isWorthAskingAgain(error: unknown): boolean {
 }
 
 /** Which of the two writers an ask goes to. */
-type EnhancerWriter = 'gemini' | 'fallback';
+type EnhancerWriter = 'terra' | 'gemini';
+/** The writer every Enhance asks (`PROMPT_ENHANCER_PROVIDER_MODEL`). */
+const FIRST_WRITER: EnhancerWriter = 'terra';
+/** The writer asked once when the first fails on Kie's side (`PROMPT_ENHANCER_FALLBACK_MODEL`). */
+const SECOND_WRITER: EnhancerWriter = 'gemini';
 
-/** The second writer's request: the same prompts, pictures and schema in the Responses shape. */
-function buildFallbackRequestBody(
+/** Terra's request: the same prompts, pictures and schema in the Responses shape. */
+function buildTerraRequestBody(
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions | undefined,
@@ -4613,14 +4631,14 @@ function buildFallbackRequestBody(
   }
 
   const body: Record<string, unknown> = {
-    model: PROMPT_ENHANCER_FALLBACK_MODEL,
+    model: PROMPT_ENHANCER_PROVIDER_MODEL,
     stream: false,
     input: [
       { role: 'system', content: [{ type: 'input_text', text: systemPrompt }] },
       { role: 'user', content: userContent },
     ],
-    // It is asked after a failure, with part of the wait already spent: a plan against a
-    // schema needs no reasoning pass, and without one it answered in 5 to 7 s (2026-12-14).
+    // A plan against a schema needs no reasoning pass: without one it answered in 5 to 7 s
+    // (2026-12-14), and the 12-15 scorecard that made it the first writer asked it so.
     reasoning: { effort: 'none' },
   };
 
@@ -4638,7 +4656,7 @@ function buildFallbackRequestBody(
  * parts are one text and are joined with nothing (a plan may arrive cut inside a string); two
  * messages are two texts and are joined with a newline.
  */
-function readFallbackAnswer(data: unknown): string {
+function readTerraAnswer(data: unknown): string {
   const output = (data as { output?: unknown } | null)?.output;
   if (!Array.isArray(output)) return '';
   return output
@@ -4653,18 +4671,18 @@ function readFallbackAnswer(data: unknown): string {
     .trim();
 }
 
-/** Why a second-writer answer is not one the app takes. */
-export type FallbackAnswerFailure = 'error' | 'incomplete' | 'empty';
+/** Why a Terra answer is not one the app takes. */
+export type TerraAnswerFailure = 'error' | 'incomplete' | 'empty';
 
 /**
- * A Responses answer of the second writer as the app reads it: its text (`readFallbackAnswer`),
+ * A Responses answer of Terra as the app reads it: its text (`readTerraAnswer`),
  * and why it is not an answer, if it is not. Kie answers a failure of this endpoint as
  * {"code", "msg"} or {"error": {…}}, either of them possibly in an HTTP 200, and an answer cut
  * short as a status other than "completed". Exported so the enhancer's scorecard reads this
  * writer as the app does (`scripts/ops/enhancer-scorecard-answer.ts`).
  */
-export function judgeFallbackAnswer(data: unknown): { text: string; failure: FallbackAnswerFailure | null } {
-  const text = readFallbackAnswer(data);
+export function judgeTerraAnswer(data: unknown): { text: string; failure: TerraAnswerFailure | null } {
+  const text = readTerraAnswer(data);
   const status = (data as { status?: unknown } | null)?.status;
   if (isRecord((data as { error?: unknown } | null)?.error)) return { text, failure: 'error' };
   if (typeof status === 'string' && status !== 'completed') return { text, failure: 'incomplete' };
@@ -4679,21 +4697,21 @@ async function askPromptEnhancer(
   options: PromptEnhancerCallOptions,
   remainingMs: () => number,
   cancelSignal: AbortSignal,
-  writer: EnhancerWriter = 'gemini',
+  writer: EnhancerWriter,
 ): Promise<KieEnhancementResponse> {
   // Both writers are recorded under the one service name: backend health reads the enhancer's
   // calls by it (provider-dependency-rules.ts).
   const send = (includeSchema: boolean) => fetchWithProviderTimeout(
-    writer === 'fallback' ? PROMPT_ENHANCER_FALLBACK_ENDPOINT : PROMPT_ENHANCER_ENDPOINT,
+    writer === 'terra' ? PROMPT_ENHANCER_TERRA_ENDPOINT : PROMPT_ENHANCER_GEMINI_ENDPOINT,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: writer === 'fallback'
-        ? buildFallbackRequestBody(systemPrompt, userPrompt, options, includeSchema)
-        : buildEnhancerRequestBody(systemPrompt, userPrompt, options, includeSchema),
+      body: writer === 'terra'
+        ? buildTerraRequestBody(systemPrompt, userPrompt, options, includeSchema)
+        : buildGeminiRequestBody(systemPrompt, userPrompt, options, includeSchema),
     },
     remainingMs(),
     fetch,
@@ -4726,13 +4744,17 @@ async function askPromptEnhancer(
 
   const data = await response.json();
 
-  if (writer === 'fallback') {
-    const answer = judgeFallbackAnswer(data);
+  if (writer === 'terra') {
+    const answer = judgeTerraAnswer(data);
     if (answer.failure) {
       logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });
+      const status = readEnvelopeStatus(data);
       throw new PromptEnhancerProviderError(
-        'Invalid response from Kie API: no completed answer from the second writer',
-        readEnvelopeStatus(data),
+        'Invalid response from Kie API: no completed answer from Terra',
+        status,
+        // An error object is the endpoint's failure; an answer cut short or with no text may be
+        // the model's refusal of the prompt, which the other writer would meet too.
+        status === null && answer.failure === 'error',
       );
     }
     return { enhancedPrompt: answer.text };
@@ -4740,7 +4762,7 @@ async function askPromptEnhancer(
 
   const content = data?.choices?.[0]?.message?.content;
   if (!content || typeof content !== 'string') {
-    logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data) });
+    logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data), writer });
     throw new PromptEnhancerProviderError('Invalid response from Kie API: no content in choices', readEnvelopeStatus(data));
   }
 
@@ -4748,14 +4770,15 @@ async function askPromptEnhancer(
 }
 
 /**
- * Asks Kie, and asks again while enough of the deadline is left to be answered:
+ * Asks Kie, and asks again while enough of the deadline is left to be answered. The first
+ * writer is Terra (`PROMPT_ENHANCER_PROVIDER_MODEL`), the second Gemini
+ * (`PROMPT_ENHANCER_FALLBACK_MODEL`):
  *
  * - When the first ask has not answered in `PROMPT_ENHANCER_HEDGE_AFTER_MS`, the same writer
  *   is asked a second time, and the first answer of the two is kept.
- * - When an ask of the first writer fails on Kie's side, the second writer is asked, once
- *   (`PROMPT_ENHANCER_FALLBACK_MODEL`), while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the
- *   deadline is left: the first writer's endpoint fails in bursts, which a second ask of it
- *   met again.
+ * - When an ask of the first writer fails on Kie's side, the second writer is asked, once,
+ *   while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the deadline is left: Kie's endpoints fail
+ *   in bursts, which a second ask of the same endpoint met again.
  * - The first writer still gets its second ask, as it did before there was a second writer:
  *   when the second writer fails in its turn (whatever its failure, which says nothing of the
  *   first), when it has not answered in the hedge's wait, and when it could not be asked
@@ -4810,7 +4833,7 @@ export async function callPromptEnhancer(
               pending -= 1;
               if (settled) return;
               settled = true;
-              if (writer === 'fallback') {
+              if (writer === SECOND_WRITER) {
                 logBackendWarning('promptenhancer_answered_by_fallback', {
                   model: PROMPT_ENHANCER_FALLBACK_MODEL,
                   afterMs: Date.now() - startedAtMs,
@@ -4836,7 +4859,7 @@ export async function callPromptEnhancer(
         askedSameAgain = true;
         clearTimeout(hedge);
         logBackendWarning('promptenhancer_asked_again', { reason, afterMs: Date.now() - startedAtMs });
-        launch('gemini');
+        launch(FIRST_WRITER);
       };
 
       /** The first writer's second ask, once the newest ask has gone unanswered for `waitMs`. */
@@ -4850,9 +4873,9 @@ export async function callPromptEnhancer(
 
       const askAfterFailure = (error: unknown, writer: EnhancerWriter) => {
         // A failure of the second writer says nothing of the first, so it is not weighed.
-        if (writer === 'gemini' && !isWorthAskingAgain(error)) return;
+        if (writer === FIRST_WRITER && !isWorthAskingAgain(error)) return;
         if (
-          writer === 'gemini'
+          writer === FIRST_WRITER
           && fallbackEnabled
           && !askedFallback
           && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS
@@ -4863,7 +4886,7 @@ export async function callPromptEnhancer(
             writer: PROMPT_ENHANCER_FALLBACK_MODEL,
             afterMs: Date.now() - startedAtMs,
           });
-          launch('fallback');
+          launch(SECOND_WRITER);
           // A second writer that hangs is not waited on alone, nor for so long that the first
           // writer's second ask could no longer be answered.
           if (!askedSameAgain) {
@@ -4879,7 +4902,7 @@ export async function callPromptEnhancer(
       };
 
       askAgainWhenSlow();
-      launch('gemini');
+      launch(FIRST_WRITER);
     });
   } finally {
     clearTimeout(hedge);
