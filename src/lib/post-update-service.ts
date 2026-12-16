@@ -59,6 +59,7 @@ import { ensureDurableGenerationMedia } from '@/lib/durable-generation-media';
 import {
   createGenerationShowcaseDerivative,
   ensureGenerationPostCoverMedia,
+  generationCoverMediaKind,
   normalizeGenerationShowcaseCategory,
   removeGenerationShowcaseDerivative,
   type GenerationShowcaseCategory,
@@ -116,6 +117,7 @@ import { storedMediaOwnerId } from '@/lib/generation-input-origin';
 import { getRemixRecipeTermsRefusalBody } from '@/lib/remix-recipe-terms';
 import { notifyPostedRemix } from '@/lib/completed-remix-notification';
 import { sendDeferrableNotification, type RunAfterResponse } from '@/lib/deferrable-notification';
+import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
 import { removeQueuedPostMediaPublicCopies, syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
 import { isCreationReferenceCopyPath, isRemixRecipeMode } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
 
@@ -296,6 +298,8 @@ export type PostUpdateDependencies = {
   listSourceToolsCatalog?: typeof listSourceToolsCatalog;
   createGenerationShowcaseDerivative?: typeof createGenerationShowcaseDerivative;
   ensureGenerationPostCoverMedia?: typeof ensureGenerationPostCoverMedia;
+  /** Starts the media repair sweep early for a new video row (`media-repair-wake.ts`). */
+  wakeMediaPreviewRepair?: () => Promise<unknown>;
   removeGenerationShowcaseDerivative?: typeof removeGenerationShowcaseDerivative;
   ensureDurableGenerationMedia?: typeof ensureDurableGenerationMedia;
   loadGenerationTitleSource?: typeof loadGenerationTitleSource;
@@ -378,6 +382,7 @@ function resolveDependencies(dependencies: PostUpdateDependencies | undefined): 
       dependencies?.createGenerationShowcaseDerivative ?? createGenerationShowcaseDerivative,
     ensureGenerationPostCoverMedia:
       dependencies?.ensureGenerationPostCoverMedia ?? ensureGenerationPostCoverMedia,
+    wakeMediaPreviewRepair: dependencies?.wakeMediaPreviewRepair ?? wakeMediaPreviewRepair,
     removeGenerationShowcaseDerivative:
       dependencies?.removeGenerationShowcaseDerivative ?? removeGenerationShowcaseDerivative,
     ensureDurableGenerationMedia: dependencies?.ensureDurableGenerationMedia ?? ensureDurableGenerationMedia,
@@ -2257,6 +2262,20 @@ export async function updateOwnerPostForRoute({
         });
         if (coverMedia.error) {
           logBackendError('failed_to_record_generation_post_cover_media', { error: coverMedia.error });
+        } else {
+          // A creation made public here gets its video's feed copy started as a
+          // publish does, rather than wait for the sweep's next pass.
+          wakeMediaRepairForNewVideoCover({
+            coverOutcome: coverMedia.outcome,
+            mediaKind: generationCoverMediaKind({
+              generationId: creationId,
+              category: coverMediaToRecord.category,
+              showcaseAssetPath: coverMediaToRecord.showcaseAssetPath,
+            }),
+            postId,
+            runAfterResponse,
+            wake: resolvedDependencies.wakeMediaPreviewRepair,
+          });
         }
       } catch (coverMediaError) {
         logBackendError('failed_to_record_generation_post_cover_media', { error: coverMediaError });

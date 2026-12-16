@@ -3981,3 +3981,130 @@ describe('a post’s mature mark, which a publish writes off only when the reque
     });
   });
 });
+
+// A creation's post had nothing to stream until the repair sweep's next pass
+// made its feed copy, up to ten minutes after the publish, so a fresh video sat
+// on Home as a still with a Play badge (2026-12-17, a 15 s Kling clip). The
+// publish now wakes that same sweep, under its own job lock, once the answer
+// has gone: never in front of the answer, and never a second ffmpeg beside a
+// sweep already running.
+describe('a creation’s feed copy is started once the publish has answered', () => {
+  const video = {
+    id: 'gen-fight',
+    user_id: 'user-1',
+    status: 'succeeded',
+    model: 'kling-4.5-preview',
+    category: 'video',
+    creation_mode: null,
+    output_url: 'generated_videos/user-1/fight.mp4',
+    showcase_asset_path: 'showcase/gen-fight/fight.mp4',
+    title: '2000s anime fight',
+    description: null,
+    prompt: 'Two rivals clash on a rooftop, cel shaded.',
+  };
+  const image = {
+    ...video,
+    id: 'gen-still',
+    model: 'nano-banana-2',
+    category: 'image',
+    output_url: 'generated_images/user-1/still.jpg',
+    showcase_asset_path: 'showcase/gen-still/still.jpg',
+  };
+
+  async function publish(
+    generation: typeof video,
+    {
+      coverOutcome = 'created',
+      deferred = true,
+      wakeMediaPreviewRepair = vi.fn(async () => undefined),
+    }: {
+      coverOutcome?: 'created' | 'repointed' | 'unchanged' | 'skipped' | 'failed';
+      deferred?: boolean;
+      wakeMediaPreviewRepair?: ReturnType<typeof vi.fn>;
+    } = {},
+  ) {
+    const scheduled: Array<() => Promise<unknown>> = [];
+    const ensureGenerationPostCoverMedia = vi.fn(async () => ({
+      outcome: coverOutcome,
+      error: coverOutcome === 'failed' ? { message: 'insert rejected' } : null,
+    }));
+    const result = await publishGenerationToShowcaseForRoute({
+      adminSupabase: createAdminClientMock(generation).client,
+      body: { generationId: generation.id, visibility: 'public' },
+      userId: 'user-1',
+      dependencies: {
+        ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+          outputUrl: mediaGeneration.outputUrl,
+          createdLocation: null,
+        })),
+        listSourceToolsCatalog: vi.fn(async () => [
+          { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+        ]),
+        publishGenerationPostWithResourceBundleAtomically: vi.fn(async () => ({
+          postId: 'post-fight',
+          visibility: 'public' as const,
+          bundleId: null,
+          bundleStatus: null,
+        })),
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+        ensureGenerationPostCoverMedia,
+        requestPostEmbedding: vi.fn(async () => undefined),
+        // A public publish always queues the remix alert, which says itself
+        // whether the creation is a remix; none is here.
+        notifyPostedRemix: vi.fn(async () => undefined),
+        wakeMediaPreviewRepair: wakeMediaPreviewRepair as ShowcasePublishServiceDependencies['wakeMediaPreviewRepair'],
+        ...(deferred ? { runAfterResponse: (task: () => Promise<unknown>) => { scheduled.push(task); } } : {}),
+      } satisfies Partial<ShowcasePublishServiceDependencies>,
+    });
+    return { result, scheduled, ensureGenerationPostCoverMedia, wakeMediaPreviewRepair };
+  }
+
+  it.each(['created', 'repointed'] as const)('wakes the sweep behind the answer when a video’s media row is %s', async (coverOutcome) => {
+    const { result, scheduled, ensureGenerationPostCoverMedia, wakeMediaPreviewRepair } = await publish(video, { coverOutcome });
+
+    expect(result.ok).toBe(true);
+    expect(ensureGenerationPostCoverMedia).toHaveBeenCalledTimes(1);
+    // Nothing ran in front of the answer: the wake waits in the deferred queue.
+    expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+
+    await Promise.all(scheduled.map((task) => task()));
+    expect(wakeMediaPreviewRepair).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a picture to the sweep: the feed draws the creation’s preview while its own is made', async () => {
+    const { result, scheduled, ensureGenerationPostCoverMedia, wakeMediaPreviewRepair } = await publish(image);
+
+    expect(result.ok).toBe(true);
+    expect(ensureGenerationPostCoverMedia).toHaveBeenCalledTimes(1);
+    await Promise.all(scheduled.map((task) => task()));
+    expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+  });
+
+  it.each(['unchanged', 'skipped', 'failed'] as const)('wakes nothing when the video’s media row is %s', async (coverOutcome) => {
+    const { result, scheduled, wakeMediaPreviewRepair } = await publish(video, { coverOutcome });
+
+    expect(result.ok).toBe(true);
+    await Promise.all(scheduled.map((task) => task()));
+    expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+  });
+
+  it('never runs the sweep in front of the answer when the caller has no after-response queue', async () => {
+    const { result, wakeMediaPreviewRepair } = await publish(video, { deferred: false });
+
+    expect(result.ok).toBe(true);
+    expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed wake out of the publish: the task settles and the failure is logged', async () => {
+    const wakeMediaPreviewRepair = vi.fn(async () => { throw new Error('ffmpeg exited with code 1'); });
+    const { result, scheduled } = await publish(video, { wakeMediaPreviewRepair });
+
+    expect(result.ok).toBe(true);
+    await expect(Promise.all(scheduled.map((task) => task()))).resolves.toBeDefined();
+    expect(wakeMediaPreviewRepair).toHaveBeenCalledTimes(1);
+    expect(logBackendErrorMock).toHaveBeenCalledWith('failed_to_wake_media_preview_repair', expect.objectContaining({
+      error: expect.any(Error),
+      postId: 'post-fight',
+    }));
+  });
+});

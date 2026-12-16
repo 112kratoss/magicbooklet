@@ -1262,7 +1262,7 @@ describe('collectBackendHealth', () => {
 
     expect(db.builders.backend_job_runs).toHaveLength(2);
     expect(db.builders.backend_job_runs[0].select).toHaveBeenCalledWith(
-      'id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message',
+      'id,job_name,status,started_at,finished_at,duration_ms,skip_reason,error_message,metadata',
     );
     expect(db.builders.backend_job_runs[0].in).toHaveBeenCalledWith(
       'job_name',
@@ -1577,6 +1577,85 @@ describe('collectBackendHealth', () => {
         message: expect.stringContaining('mobile-push-receipts'),
       }),
     ]));
+  });
+
+  // A publish wakes the media repair sweep early (review of #1106). Such a run
+  // does the work, but it says nothing about whether the schedule still fires:
+  // with the cron stopped, steady publishes must not keep the job looking fresh.
+  it('leaves a publish-woken run out when it asks whether the media repair schedule still fires', async () => {
+    const run = (overrides: Record<string, unknown>) => ({
+      job_name: 'media-preview-repair',
+      status: 'succeeded',
+      finished_at: null,
+      duration_ms: 2000,
+      skip_reason: null,
+      error_message: null,
+      ...overrides,
+    });
+    const db = createClient({
+      backend_job_runs: {
+        error: null,
+        data: [
+          run({ started_at: '2026-06-21T09:55:00.000Z', metadata: { triggerRoute: 'creation-publish' } }),
+          run({ started_at: '2026-06-21T09:20:00.000Z', metadata: {} }),
+        ],
+      },
+      generations: [
+        { error: null, data: [] },
+        { error: null, data: [] },
+        { error: null, data: [] },
+      ],
+    });
+
+    const health = await collectBackendHealth(db.client as never, new Date('2026-06-21T10:00:00.000Z'));
+
+    expect(health.jobs.find((job) => job.name === 'media-preview-repair')).toMatchObject({
+      status: 'degraded',
+      lastHealthyAt: '2026-06-21T09:20:00.000Z',
+    });
+    expect(health.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'JOB_STALE_SUCCESS', message: expect.stringContaining('media-preview-repair') }),
+    ]));
+  });
+
+  // The cron's own tick that finds a woken run holding the lock is recorded as
+  // skipped, already running: it proves the schedule fired, so it counts, or a
+  // run of busy publishes would degrade health and hold releases (re-review of
+  // #1106). It counts only inside the lock's lifetime after a wake began: a
+  // lock held longer than that is no wake's.
+  it.each([
+    ['counts', '2026-06-21T09:48:00.000Z', 'ok', '2026-06-21T09:50:00.000Z'],
+    ['does not count', '2026-06-21T09:30:00.000Z', 'degraded', '2026-06-21T09:25:00.000Z'],
+  ])('%s a scheduled tick the lock turned away while a wake (begun %s) ran', async (_label, wokenAt, status, lastHealthyAt) => {
+    const run = (overrides: Record<string, unknown>) => ({
+      job_name: 'media-preview-repair',
+      status: 'succeeded',
+      finished_at: null,
+      duration_ms: 2000,
+      skip_reason: null,
+      error_message: null,
+      metadata: {},
+      ...overrides,
+    });
+    const db = createClient({
+      backend_job_runs: {
+        error: null,
+        data: [
+          run({ started_at: '2026-06-21T09:50:00.000Z', status: 'skipped', skip_reason: 'already_running' }),
+          run({ started_at: wokenAt, metadata: { triggerRoute: 'creation-publish' } }),
+          run({ started_at: '2026-06-21T09:25:00.000Z' }),
+        ],
+      },
+      generations: [
+        { error: null, data: [] },
+        { error: null, data: [] },
+        { error: null, data: [] },
+      ],
+    });
+
+    const health = await collectBackendHealth(db.client as never, new Date('2026-06-21T10:00:00.000Z'));
+
+    expect(health.jobs.find((job) => job.name === 'media-preview-repair')).toMatchObject({ status, lastHealthyAt });
   });
 
   it('keeps a recovered job at ok while still reporting its failure count', async () => {

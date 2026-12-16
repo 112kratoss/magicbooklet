@@ -31,7 +31,11 @@ type ShowcasePublishRouteDependencies = {
   publishGenerationToShowcaseForRoute?: typeof publishGenerationToShowcaseForRoute;
   /** Deprecated test seam. Repair is now exclusively queue/cron owned. */
   repairMediaForPost?: (...args: never[]) => Promise<unknown>;
-  /** Deprecated test seam. Publish never starts media work in after(). */
+  /**
+   * Deprecated test seam. Publish never repairs media itself: for a video it
+   * only wakes the locked repair sweep behind its answer (the publish service's
+   * `wakeMediaPreviewRepair`).
+   */
   schedulePostMediaRepair?: (callback: () => Promise<void>) => void;
   withProviderFetchRequestId?: typeof withProviderFetchRequestId;
 };
