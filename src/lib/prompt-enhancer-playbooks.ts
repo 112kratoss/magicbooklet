@@ -32,13 +32,15 @@ export type VideoCompilerProfile =
   | 'kling-shot'
   | 'seedance'
   | 'single-clip'
+  // Timed beats ("0-5s: …") under a summary line, then an Audio line: Kling 4.5 Preview, and
+  // MiniMax H3's runs from a frame.
   | 'timeline'
   | 'bracket-camera'
   // LTX 2.5's one paragraph in Lightricks' order: the scene and its light, the action, the camera,
   // then the sound as a sentence with no label; cuts are sentences, never numbered shots.
   | 'prose-cuts'
   // A director's brief: an overview, the overall setup, then numbered shots with their seconds,
-  // in the marks of the model's own guide (HappyWan, Wan 3.0).
+  // in the labels and marks of the model's own guide (HappyWan, Wan 3.0, Kling 4.0, Seedance 2.5).
   | 'shot-script'
   // MiniMax H3's three labelled fields, with [Shot N] marks and cut times.
   | 'h3-fields';
@@ -109,9 +111,11 @@ export interface EnhancerPlaybook {
    */
   ownsShotLabels?: boolean;
   /**
-   * The timeline compiler opens each later beat on the cut the planner names for it ("A hard cut to
-   * a medium shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take
-   * note lands: for a playbook whose rules ask the planner for both (Kling 4.5 Preview).
+   * The planner's rules ask it to name each cut, and the compiler writes the cut where it lands.
+   * The timeline compiler opens each later beat on the cut named for it ("A hard cut to a medium
+   * shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take note lands
+   * (Kling 4.5 Preview); the shot-script compiler opens each later segment on the cut into it,
+   * whichever of the two shots the planner named it on (Kling 4.0).
    */
   writesCuts?: boolean;
   strategyRules: string[];
@@ -1103,25 +1107,34 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
     },
   },
+  // ByteDance's Seedance 2.5 prompt guide (BytePlus, updated 2026-12-15, read 2026-12-16): asset
+  // bindings, a one-sentence summary, the plot as a shot list or a timeline ("either format"), and
+  // notes on what stays the same throughout. Its longest worked example is a shot list, "Shot 1
+  // (0-3s):", each shot with its own `Dialogue (speaker): "…"`, which the shot-script compiler
+  // writes; until then the timeline held every line for an audio line after the last beat.
   'seedance-2-5': {
     modelId: 'seedance-2-5',
     label: 'Seedance 2.5',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'timeline',
+    compilerProfile: 'shot-script',
     budget: { targetWords: [100, 700] },
     audioBehavior: 'optional',
+    // The guide's negatives are for subtitles and sound ("No subtitles", "No BGM"), with a block
+    // of looks to exclude in one of its examples: a creator's own go in the prompt.
+    inlineExclusions: true,
+    ownsShotLabels: true,
     strategyRules: [
-      'Treat Seedance 2.5 as the long-form timeline model: open with a one-sentence summary (subject, location, event, style, camera approach), then asset bindings, then overall style, then a gap-free integer-second timeline.',
-      'This generation reads a timestamped timeline (unlike Seedance 2): plan one beat per 2–5 seconds, roughly seven to ten beats for a 30-second clip, each beat as its own shot. The app stamps the beats, so write no time stamps yourself.',
-      'Write dialogue per beat as Dialogue (speaker): "line", and pair any voice reference with a verbal timbre description.',
+      'Treat Seedance 2.5 as the long-form shot-list model: a one-sentence summary (subject, location, event, style, camera approach), the asset bindings, the overall style, then the plot as one shot per beat. The app writes the shot list ("Shot 1 (0-3s):"), numbering the beats and giving them their seconds end to end, so write no labels or time stamps yourself.',
+      'Plan one beat per 2–5 seconds, roughly seven to ten for a 30-second clip, each with its shot size and one camera movement; too much in one beat brings extra cuts or a dropped plot point.',
+      'A line someone says goes in the dialogue of the shot it is said in, with the speaker and, where the delivery matters, the emotion ("Grandmother (voice trembling)"): the app writes it in the guide’s own forms. To keep burnt-in subtitles away, never repeat a line\'s words after it, and give no single word a tone of its own. Pair any voice reference with a verbal timbre description.',
       'Bind every reference with one purpose sentence in upload order, and map casts explicitly ("Images 1-2 are Character 1"), repeating each character’s fixed traits at major beats.',
-      'Negative constraints are officially supported only for subtitles and audio ("no subtitles", "no BGM") plus an optional style exclusion block — everything else stays positive.',
+      'Negative constraints are officially supported for subtitles and sound ("no subtitles", "no BGM") and for a list of looks to exclude; everything else stays positive. The app closes the prompt with what the creator ruled out and, for a talking clip, the guide’s ban on subtitles, so write no ban outside exclusions.',
       'Use edit or extension trigger verbs ("replace…", "extend backward…") only when the user wants editing or extension.',
-      'Give every beat a camera instruction (shot size plus one movement) and, when the run has sound on, an audio cue.',
+      'When the run has sound on, script its sound in audioCue: the ambience, the effects tied to what makes them, and music only when the creator wants it.',
     ],
     workflowRules: [
-      'If primaryModel is seedance-2-5, write a summary line, asset bindings, and a gap-free timestamped timeline with per-beat camera and audio.',
+      'If primaryModel is seedance-2-5, write a summary, asset bindings, and one beat per shot with its camera and its line; the app writes the shot list.',
     ],
     plannerNotes: [
       'Scale words to duration: roughly 100–250 for clips up to 10 seconds, 300–700 for 30-second timelines.',
@@ -1397,30 +1410,41 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     },
   },
   // docs/model-api-references/kling-4-0.md: audio is always generated (no clip is sent), each
-  // @ in the prompt must name an attached picture, and a run lasts 3 to 30 seconds.
+  // @ in the prompt must name an attached picture, and a run lasts 3 to 30 seconds. Kling's 4.0
+  // user guide (kling.ai, 2026-11-04, read 2026-12-16) lays a prompt out as the assets' roles,
+  // the overall setting, a sequence of events in segments of seconds ("0–3 seconds: …"), then the
+  // audio, which the shot-script compiler writes; until then it was one paragraph.
   'kling-4.0': {
     modelId: 'kling-4.0',
     label: 'Kling 4.0',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'kling-shot',
-    budget: { targetWords: [60, 220], maxChars: 7500 },
+    compilerProfile: 'shot-script',
+    // Kie takes 8,000 characters. The words follow the clip's length (a house scale: Kling's guide
+    // gives none, and asks for the details that change the result over a pile of adjectives).
+    budget: { targetWords: [60, 220], maxChars: 7500, wordsBySeconds: [[5, 40, 100], [15, 90, 250], [30, 180, 350]] },
     audioBehavior: 'always',
+    // The guide asks for what should appear, and names no subtitles and no background music as
+    // the exclusions worth writing, since the model may add both: a creator's own go in the prompt.
+    inlineExclusions: true,
+    ownsShotLabels: true,
+    // Its examples open a segment on the cut into it ("3–7 seconds: Cut to …").
+    writesCuts: true,
     strategyRules: [
-      'Treat Kling 4.0 as a cinematic scene engine: prose direction in the order scene, subject, sequential visible action, camera, lighting, atmosphere, then sound.',
-      'Name one camera move per beat with framing, direction and speed ("slow push-in"); the bare word "cinematic" is not a direction.',
-      'Chain actions chronologically with "then", "as" or "while", about one beat per five seconds (a house pacing rule; Kling gives no rate); a long run is a progression, never a pile of simultaneous verbs.',
-      'Audio is always generated: close with the soundscape (ambience, effects, any spoken line as [Speaker, tone] says: "line"), or ask for silence explicitly.',
-      'Keep every @name the user wrote exactly as written and never add one: each @ must name an attached picture, or the run is refused.',
+      'Write Kling 4.0 as its own guide lays a prompt out: the overall setting first (the place and its textures, the visual style, the camera’s tone), then the sequence of events as one beat per segment of the clip, then the sound. The app writes each segment’s seconds ("0-5s:"), so write no time stamps.',
+      'Give each beat what is seen, the action and the emotion, then its camera: framing, direction and speed ("slow push-in"). Write concrete visuals (side light outlining the bottle, worn edges on the table), never "premium" or "cinematic".',
+      'Kling 4.0 splits a sequence into shots by itself. Where the creator asks for a cut, give the shot before it a transition that says so ("Cut to a close-up of her hands"): the app writes it where the next segment starts, as Kling\'s own examples do. Leave the transition empty where no cut is asked for, and write a clip of one beat as one continuous shot.',
+      'Audio is always generated: script it in audioCue (the ambience, the effects, music, or "no background music" when the creator wants none). A line someone says goes in the dialogue of its beat, in the language it is spoken in, with the speaker and how it is said ("Mia (warm, unhurried)"); one speaker at a time.',
+      'With reference pictures, the overview says what each @name is and what of it to keep. Keep every @name the user wrote exactly as written and never add one: each @ must name an attached picture, or the run is refused.',
       'With a start frame, and an end frame, describe only what changes and the path between them, never the pictures themselves.',
-      'Fold avoidances into positive phrasing; there is no negative-prompt field.',
+      'Describe what should appear rather than what should not. The app closes the prompt with what the creator ruled out and, for a talking clip, a ban on subtitles, so write no ban outside exclusions.',
     ],
     workflowRules: [
-      'If primaryModel is kling-4.0, write cinematic scene direction with one camera move per beat, keep @names verbatim, and script the always-on audio.',
+      'If primaryModel is kling-4.0, write the overall setting, one beat per segment with its camera, and the always-on sound; keep @names verbatim.',
     ],
     plannerNotes: [
-      'Three to thirty seconds: scale the beats to the duration and keep one continuous scene unless the user asks for cuts.',
-      'Up to ten reference pictures; describe what each named subject does, not what it looks like.',
+      'Three to thirty seconds (Kling 4.0 Flash: up to twenty).',
+      'Up to ten reference pictures; say what each named subject does and what of it to keep, not what it looks like.',
     ],
     agent: {
       id: 'kling-4-director',

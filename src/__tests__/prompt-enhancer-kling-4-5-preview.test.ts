@@ -104,8 +104,10 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).not.toMatch(/\bhard cut\b/i);
   });
 
-  it('leaves Seedance 2.5\'s timeline without a leave-out line', () => {
-    const prompt = compiled(plan(), { duration: 15, sound: true }, 'seedance-2-5');
+  // Seedance 2.5, the other timeline when this test was written, writes a shot list since PR 1099.
+  it('leaves a timeline whose playbook takes no exclusions (MiniMax H3 from a frame) without a leave-out line', () => {
+    const prompt = compiled(plan(), { duration: 15, sound: true, hasStartImage: true }, 'minimax-h3');
+    expect(prompt).toMatch(/^0-5s: /m);
     expect(prompt).not.toMatch(/no watermark/i);
   });
 });

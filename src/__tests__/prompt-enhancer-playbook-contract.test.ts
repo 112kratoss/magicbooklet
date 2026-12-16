@@ -117,7 +117,8 @@ describe('prompt enhancer playbook contract', () => {
     // Each of these previously borrowed a cross-provider playbook.
     expect(getEnhancerPlaybookById('hailuo-2.3')?.compilerProfile).toBe('bracket-camera');
     expect(getEnhancerPlaybookById('minimax-h3')?.compilerProfile).toBe('h3-fields');
-    expect(getEnhancerPlaybookById('seedance-2-5')?.compilerProfile).toBe('timeline');
+    expect(getEnhancerPlaybookById('seedance-2-5')?.compilerProfile).toBe('shot-script');
+    expect(getEnhancerPlaybookById('kling-4.0')?.compilerProfile).toBe('shot-script');
     expect(getEnhancerPlaybookById('happyhorse-1.1')?.compilerProfile).toBe('single-clip');
     expect(getEnhancerPlaybookById('kling-3.0-turbo')?.compilerProfile).toBe('single-clip');
     expect(getEnhancerPlaybookById('gemini-omni-video')?.compilerProfile).toBe('single-clip');
@@ -138,7 +139,12 @@ describe('prompt enhancer playbook contract', () => {
     expect(h3).toContain('audioCue is the soundscape');
 
     const seedance25 = buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 30 }, 'story ad');
-    expect(seedance25).toContain('reads a timestamped timeline');
+    // ByteDance's shot list, "Shot 1 (0-3s):", which the app writes (guide updated 2026-12-15).
+    expect(seedance25).toContain('The app writes the shot list');
+
+    const kling4 = buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 15 }, 'story ad');
+    // Kling's own layout: the overall setting, then a sequence of events in segments of seconds.
+    expect(kling4).toContain('the sequence of events as one beat per segment');
 
     const seedance2 = buildEnhancerSystemPrompt('video', 'seedance-2', { duration: 10 }, 'story ad');
     // Not "never": ByteDance's guide calls exact timing unreliable on this generation, no more.
@@ -324,9 +330,10 @@ describe('dialect compilers', () => {
   });
 
   it('compiles the timeline dialect into timestamped beats with an audio line', () => {
+    // The timeline's one user since Seedance 2.5 took a shot list: MiniMax H3 from a frame.
     const artifacts = buildPromptEnhancementArtifacts(
       'video',
-      'seedance-2-5',
+      'minimax-h3',
       JSON.stringify({
         sceneGoal: 'product demo',
         subjectAction: 'a creator lifts the serum',
@@ -343,7 +350,7 @@ describe('dialect compilers', () => {
           { index: 2, title: '', startState: 'close on the bottle', actionBeat: 'label catches the light', endState: 'hold', camera: 'static shot', transition: '' },
         ],
       }),
-      { duration: 10, sound: true },
+      { duration: 10, sound: true, hasStartImage: true },
       'serum demo'
     );
 

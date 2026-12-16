@@ -329,9 +329,10 @@ const CASES: EvalCase[] = [
         test: (prompt) => !/^audio:/im.test(prompt) && !/\bBGM\b|\bmusic\b/i.test(prompt),
       },
       {
-        label: 'timeline beats written',
+        // ByteDance's shot list since 2026-12-16 ("Shot 1 (0-5s):"); a clip of one beat has none.
+        label: 'shot list written',
         severity: 'warn',
-        test: (prompt) => /\d+-\d+s:/.test(prompt),
+        test: (prompt) => /^Shot \d+ \(\d+-\d+s\):/m.test(prompt),
       },
     ],
   },

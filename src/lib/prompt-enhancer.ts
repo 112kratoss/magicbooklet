@@ -1013,11 +1013,9 @@ function buildImagePlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
 }
 
 function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
-  // A timeline model's single clip is a run of beats, each a shots entry the compiler gives a
-  // time window. Told "at most one detailed shot entry", the planner wrote every beat, with time
-  // stamps of its own, into one shot, and the timeline came out as one window around them all.
-  // The shot-script and H3 profiles read a clip the same way: the compiler numbers each entry
-  // and gives it its seconds or its cut time.
+  // A shot-script or H3 clip is a run of beats, each a shots entry the compiler numbers and gives
+  // its seconds or its cut time. Told "at most one detailed shot entry", a planner wrote every
+  // beat, with time stamps of its own, into one shot, and the clip came out as one long beat.
   const readsTimeline = playbook?.compilerProfile === 'timeline'
     || playbook?.compilerProfile === 'shot-script'
     || playbook?.compilerProfile === 'h3-fields';
@@ -3546,8 +3544,9 @@ function compileTimelinePrompt(
 
   const sound = soundStillToWrite(plan, [summary, ...plannedBeats].join(' '));
   const audioParts = [sound.dialogue, sound.audioCue].filter((part) => part.length > 0);
-  // A model with a sound switch (Seedance 2.5) gets no audio line on a run that has it off; the
-  // creator's spoken line is still written.
+  // A model with a sound switch gets no audio line on a run that has it off; the creator's spoken
+  // line is still written. (Kling 4.5 Preview and MiniMax H3, whose runs from a frame fall back to
+  // this timeline, always make sound.)
   const audioLine = runHasSoundOff(playbook, context)
     ? (sound.dialogue ? ensureSentence(sound.dialogue) : '')
     : audioParts.length > 0
@@ -3561,8 +3560,8 @@ function compileTimelinePrompt(
   const written = [summary, ...beats, audioLine, continuity]
     .filter((line) => line.length > 0)
     .join('\n');
-  // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; Seedance
-  // 2.5's timeline has no such line, so only a playbook with `inlineExclusions` gets one.
+  // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; only a
+  // playbook with `inlineExclusions` gets one.
   const leaveOut = playbook?.inlineExclusions
     ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0, dropStated: true })
     : '';
@@ -3759,8 +3758,14 @@ function writeSpokenLines(
   parts: Array<{ text: string; dialogue: string }>,
   planDialogue: string,
   marks: SpeechMarks,
+  // A line written where no text speaks it, in a form of the model's own (Seedance 2.5's
+  // "Dialogue (speaker)"); else the lead and the line in the marks.
+  writeLine?: (lead: string, line: string) => string,
 ): { parts: string[]; unspoken: string[]; lines: string[] } {
   const marksFor = (line: string) => (typeof marks === 'function' ? marks(line) : marks);
+  const lineWithLead = (lead: string, line: string) => (
+    writeLine ? writeLine(lead, line) : spokenLineInMarks(lead, line, marksFor(line))
+  );
   const placed = new Set<string>();
   const lines: string[] = [];
   const markedIn = (text: string, spoken: SpokenLine): string | null => {
@@ -3788,7 +3793,7 @@ function writeSpokenLines(
       placed.add(comparableWords(speech.line));
       lines.push(speech.line);
       text = markedIn(text, speech.spoken)
-        ?? joinPromptSentences([text, spokenLineInMarks(speech.lead, speech.line, marksFor(speech.line))]);
+        ?? joinPromptSentences([text, lineWithLead(speech.lead, speech.line)]);
     }
     return text;
   });
@@ -3815,7 +3820,7 @@ function writeSpokenLines(
       }
     }
     if (!found) {
-      unspoken.push(spokenLineInMarks(speech.lead, speech.line, marksFor(speech.line)));
+      unspoken.push(lineWithLead(speech.lead, speech.line));
     }
   }
 
@@ -3850,12 +3855,47 @@ interface ShotScriptDialect {
   shotLabel: (index: number, seconds: readonly [start: number, end: number] | null) => string;
   /** The marks around a spoken line. */
   speech: readonly [string, string];
+  /** A spoken line with its speaker, where the guide writes the speaker in a form of its own. */
+  spokenLine?: (lead: string, line: string) => string;
   /** The first words of a clip that is one take. */
   singleTake?: string;
   /** Written after the spoken lines of a clip that makes sound. */
   afterSpeech?: string;
-  /** The exclusion written where the clip makes sound and its creator asked for no speech. */
+  /**
+   * What a clip that makes sound says where its creator asked for no speech: under the sound's label
+   * where the guide gives one (Kling 4.0), else among the exclusions (Wan 3.0).
+   */
   whenNobodySpeaks?: string;
+  /** What opens the sound of a clip that makes sound, where the guide gives it a label. */
+  soundLabel?: string;
+  /** The sound of a clip that makes sound and has none scripted, where the guide asks for quiet so. */
+  quietWhenUnscripted?: string;
+}
+
+/**
+ * A Seedance 2.5 line in its guide's forms: `Dialogue (speaker): "…"`, as its shot list writes
+ * one, and `Speaker's line (emotion): "…"` where the planner gave the delivery, the form its FAQ
+ * gives for lines played differently, since a tone written beside single words brought burnt-in
+ * subtitles. A lead that already says who speaks and how ("The baker says softly"), or is in one
+ * of these forms, is written as it stands.
+ */
+function seedanceSpokenLine(lead: string, line: string): string {
+  const quoted = `"${line}"`;
+  const named = normalizeText(lead).replace(/[\s:,]+$/, '');
+  const speaker = named.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').replace(/[\s,]+$/, '').trim();
+  if (!speaker) {
+    return `Dialogue: ${quoted}`;
+  }
+  if (new RegExp(SPEECH_VERB.source, 'i').test(named) || /^dialogue$|['’]s\s+line$/i.test(speaker)) {
+    return `${capitalizeFirst(named)}: ${quoted}`;
+  }
+  const manner = [...named.matchAll(/\(([^)]*)\)/g)]
+    .map((match) => match[1].trim())
+    .filter((part) => part.length > 0)
+    .join(', ');
+  return manner
+    ? `${capitalizeFirst(speaker)}'s line (${manner}): ${quoted}`
+    : `Dialogue (${speaker}): ${quoted}`;
 }
 
 const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
@@ -3876,6 +3916,27 @@ const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
     afterSpeech: 'Lip sync.',
     whenNobodySpeaks: 'no dialogue',
   },
+  // Kling's 4.0 user guide (kling.ai, 2026-11-04, read 2026-12-16): the sequence of events in
+  // segments of seconds ("0–3 seconds: …"), a line in quotes in its own language after who says
+  // it and how, the sound under an Audio heading, "No dialogue" in the audio of a clip with none,
+  // and a clip meant as one take saying so, since its storyboard splits a clip into shots unless
+  // told. Kling 4.0 Flash shares the guide and the playbook.
+  'kling-4.0': {
+    shotLabel: (index, seconds) => (seconds ? `${seconds[0]}-${seconds[1]}s:` : `Shot ${index}:`),
+    speech: ['"', '"'],
+    singleTake: 'One continuous shot, no cuts.',
+    whenNobodySpeaks: 'no dialogue',
+    soundLabel: 'Audio:',
+  },
+  // ByteDance's Seedance 2.5 prompt guide (BytePlus, updated 2026-12-15, read 2026-12-16): the plot
+  // as a shot list, "Shot 1 (0-3s): …", each shot with its own line; "No BGM" asks for the scene's
+  // own sound alone, which a run with sound on and nothing scripted is given, so no score is added.
+  'seedance-2-5': {
+    shotLabel: (index, seconds) => (seconds ? `Shot ${index} (${seconds[0]}-${seconds[1]}s):` : `Shot ${index}:`),
+    speech: ['"', '"'],
+    spokenLine: seedanceSpokenLine,
+    quietWhenUnscripted: 'Natural ambient sound only, no BGM.',
+  },
 };
 
 const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {
@@ -3892,11 +3953,92 @@ const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {
 const CREATOR_RULES_OUT_SPEECH = /\b(?:no|without|never)\s+(?:any\s+)?(?:dialogue|dialog|talking|speech|spoken\s+words?|speaking(?=\s*(?:[,.;!?]|$)))\b|\b(?:nobody|no\s+one)\s+(?:speaks|talks)\b/i;
 
 /**
- * A clip as a director's brief, in the order HappyWan's and Wan 3.0's own guides give: what holds
- * for the whole clip, then one numbered shot per beat with its seconds, then the sound, then what
- * must not appear. A clip of one beat is one paragraph with no label. The planner writes the
- * sentences; the labels, the seconds and the marks around speech are written here, so each model
- * reads its own grammar whatever the planner did.
+ * Words that name a cut: "cut to", "cuts back to", "a quick cut", "jump cuts", "a cutaway". A clip
+ * of one beat that asks for one is not told it is a single take. "She cuts the bread" names none.
+ */
+const CUT_WORDS = /\bcut(?:s|ting)?\s+(?:back\s+)?to\b|\b(?:hard|quick|jump|match|smash|straight)[-\s]cuts?\b|\bcutaways?\b/gi;
+/** Words that rule a cut out: "no jump cuts", "without a cutaway", "don't cut to black". */
+const RULES_A_CUT_OUT = /\b(?:no|not|never|without|avoid(?:ing)?|zero|don['’]?t|do\s+not|doesn['’]?t|does\s+not)\b/i;
+/**
+ * The word before a verb "cut to" that makes it an edit: "then cut to her face", "the camera cuts
+ * to the crowd", "a cut to black". "The knife cuts to the board" names none.
+ */
+const OPENS_AN_EDIT = /^(?:then|and|camera|scene|shot|video|clip|film|edit|frame|view|picture|sequence|it|we|before|after|a|an|the|one|another|quickly|suddenly|abruptly|smoothly|sharply|immediately|finally)$/i;
+
+/** Whether words ask for a cut: one they name that is not ruled out, and is the film's. */
+function asksForACut(text: string): boolean {
+  for (const match of text.matchAll(CUT_WORDS)) {
+    // The words before it back to a stop, a comma or a turn: in "no music but a quick cut", the
+    // "no" is the music's.
+    const words = (text.slice(0, match.index).split(/[.!?;:,(\n—–]|\b(?:but|then|yet|while)\b/i).pop() ?? '')
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word.length > 0);
+    if (RULES_A_CUT_OUT.test(words.slice(-4).join(' '))) continue;
+    if (/^cut(?:s|ting)?\s/i.test(match[0]) && words.length > 0 && !OPENS_AN_EDIT.test(words[words.length - 1])) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * A shot's transition that names a cut, a dissolve or a fade. In a transition, "cut" is the
+ * film's; "cutting" is only with where it goes ("cutting to her face", not "cutting the bread"),
+ * and a fade or a dissolve only as an edit ("fades to black", "a slow dissolve"), since "the glow
+ * fades" is part of the picture.
+ */
+const NAMES_A_TRANSITION = new RegExp([
+  String.raw`\bcuts?\b|\bcutaways?\b|\bcutting\s+(?:back\s+)?(?:to|away)\b`,
+  String.raw`\bcross[-\s]?(?:fade|dissolve)s?\b`,
+  String.raw`\b(?:fade|dissolve)s?\s+(?:back\s+)?(?:to|into|out|through|from)\b`,
+  String.raw`\b(?:fade|dissolve)s?\s+(?:in|up)\b(?=\s*(?:[.,;:!]|$|from\b))`,
+  String.raw`\b(?:a|an|the|slow|quick|soft|gentle|long|short|hard)\s+(?:fade|dissolve)\b`,
+].join('|'), 'i');
+
+/** The cut a shot's transition names, as a sentence; '' where it names none ("The motion carries on"). */
+function cutOutOf(shot: VideoShotPlan | undefined): string {
+  const transition = withoutOwnTimeStamp(normalizeText(shot?.transition ?? ''));
+  return NAMES_A_TRANSITION.test(transition) ? ensureSentence(capitalizeFirst(transition)) : '';
+}
+
+/** A first shot's transition that opens the clip ("Fade in from black"), not a cut between shots. */
+const OPENS_THE_CLIP = /\b(?:fade|dissolve)s?\s+(?:in|up)\b|\bfrom\s+(?:black|white)\b/i;
+/** A last shot's transition that ends the clip ("Fade to black"), not a cut between shots. */
+const ENDS_THE_CLIP = /\b(?:fade|dissolve)s?\s+out\b|\b(?:to|into)\s+(?:black|white)\b/i;
+
+/**
+ * The cut into each shot of a sequence, and the fades it opens and ends on, from the shots'
+ * transitions. Kling 4.0's planner is told to name a cut on the shot before it; LTX's and Kling 4.5
+ * Preview's name one on the shot it cuts into, and a planner may do either. Nothing cuts into the
+ * first shot and the last cuts into nothing, so a plan that names a cut on its last shot and none
+ * on its first named each on the shot it cuts into. Any other is read as the rule asks, and a cut
+ * it names on its last shot ends the clip.
+ */
+function cutsOfSequence(shots: VideoShotPlan[]): { into: string[]; opening: string; closing: string } {
+  const named = shots.map(cutOutOf);
+  const last = shots.length - 1;
+  const opening = OPENS_THE_CLIP.test(named[0] ?? '') ? named[0] : '';
+  const ending = last > 0 && ENDS_THE_CLIP.test(named[last]) ? named[last] : '';
+  const between = named.map((cut, index) => ((index === 0 && opening) || (index === last && ending) ? '' : cut));
+  const onShotCutInto = last > 0 && !between[0] && between[last].length > 0;
+  return {
+    into: shots.map((_shot, index) => (index === 0 ? '' : onShotCutInto ? between[index] : between[index - 1])),
+    opening,
+    closing: ending || (onShotCutInto || last === 0 ? '' : between[last]),
+  };
+}
+
+/** Music the clip is to have, which Seedance's "no BGM" would contradict. */
+const NAMES_MUSIC = /\b(?:music(?:al)?|songs?|soundtrack|score|bgm|melod(?:y|ies)|tunes?|instrumental|orchestra(?:l)?|choir|lo-?fi|jazz|piano|guitar|violin|drums?)\b/i;
+/** Music ruled out ("no music", "without background music"), which "no BGM" says again. */
+const MUSIC_RULED_OUT = /\b(?:no|without|never)\s+(?:any\s+)?(?:background\s+)?(?:music|bgm|score|soundtrack|songs?)\b/gi;
+
+/**
+ * A clip as a director's brief, in the order the guides of HappyWan, Wan 3.0, Kling 4.0 and
+ * Seedance 2.5 give: what holds for the whole clip, then one numbered shot per beat with its
+ * seconds, then the sound, then what must not appear. A clip of one beat is one paragraph with no
+ * label. The planner writes the sentences; the labels, the seconds and the marks around speech
+ * are written here, so each model reads its own grammar whatever the planner did.
  */
 function compileShotScriptPrompt(
   plan: VideoScenePlan,
@@ -3921,7 +4063,8 @@ function compileShotScriptPrompt(
     withoutOwnTimeStamp(shot?.endState ?? ''),
   ]);
 
-  let script: Array<{ label: string; text: string; dialogue: string }>;
+  // `after` follows the line said in the part: the fade a clip ends on.
+  let script: Array<{ label: string; text: string; dialogue: string; after?: string }>;
   if (oneTake) {
     script = [
       // The overview: both guides open on the kind of video, and the planner is told to put it
@@ -3933,6 +4076,11 @@ function compileShotScriptPrompt(
     ];
   } else {
     const beatLength = (totalSeconds ?? 0) / shots.length;
+    const last = shots.length - 1;
+    // Where the playbook asks for cuts (Kling 4.0), a part opens on the cut into it, as the guide's
+    // examples write one ("5-10s: Cut to her sprinting up the steps. …"), unless it opens on a cut
+    // of its own; the clip opens and ends on the fades the planner named.
+    const cuts = playbook?.writesCuts ? cutsOfSequence(shots) : null;
     let cursor = 0;
     script = [
       // The overview and the overall setup: what holds for every shot.
@@ -3940,55 +4088,75 @@ function compileShotScriptPrompt(
       ...shots.map((shot, index) => {
         const start = Math.round(cursor);
         cursor += beatLength;
-        const end = index === shots.length - 1 ? totalSeconds ?? 0 : Math.round(cursor);
+        const end = index === last ? totalSeconds ?? 0 : Math.round(cursor);
+        const beat = beatOf(shot, index === 0 ? plan.subjectAction : '');
+        const cutIn = cuts && !OPENS_ON_CUT.test(beat) ? (index === 0 ? cuts.opening : cuts.into[index]) : '';
         return {
           label: dialect.shotLabel(index + 1, totalSeconds === null ? null : [start, end]),
           // A shot opens on a capital, whatever the planner's first field opened on.
-          text: capitalizeFirst(joinPromptSentences([beatOf(shot, index === 0 ? plan.subjectAction : ''), cameraOf(shot)])),
+          text: capitalizeFirst(joinPromptSentences([cutIn, beat, cameraOf(shot)])),
           dialogue: shot.dialogue,
+          after: cuts && index === last ? cuts.closing : '',
         };
       }),
     ];
   }
-  script = script.filter((part) => part.text.length > 0 || normalizeText(part.dialogue).length > 0);
+  script = script.filter((part) => part.text.length > 0 || normalizeText(part.dialogue).length > 0 || Boolean(part.after));
 
   // The creator's lines are written whatever the sound switch says: left out, the safeguard puts
   // a quoted line back as words to draw on the picture.
-  const spoken = writeSpokenLines(script, plan.dialogue, dialect.speech);
-  const parts = spoken.parts.map((text, index) => [script[index].label, text].filter((piece) => piece.length > 0).join(' '));
+  const spoken = writeSpokenLines(script, plan.dialogue, dialect.speech, dialect.spokenLine);
+  // A line quoted with no stop of its own ('"Morning, everyone"') ends the sentence it closes, or
+  // the next sentence runs on from its closing mark.
+  const asSentence = (text: string) => (text.length > 0 ? ensureSentence(text) : text);
+  const spokenParts = spoken.parts.map((text, index) => joinPromptSentences([asSentence(text), script[index].after]));
+  const parts = spokenParts.map((text, index) => [script[index].label, text].filter((piece) => piece.length > 0).join(' '));
   const someoneSpeaks = spoken.lines.length > 0;
-  const written = spoken.parts.join(' ');
+  const written = spokenParts.join(' ');
   // Every line the script holds, for the two checks below that read a plan's one `dialogue`.
   const everyLine = { ...plan, dialogue: normalizeText(plan.dialogue) || (spoken.lines.length === 1 ? `"${spoken.lines[0]}"` : '') };
-  const cue = soundOn ? soundStillToWrite(everyLine, written).audioCue : '';
+  const planned = soundOn ? soundStillToWrite(everyLine, written).audioCue : '';
+  // Under a label of the guide's own, the planner's own label would be written twice.
+  const cue = dialect.soundLabel ? normalizeText(planned).replace(/^(?:audio|sound)\s*:\s*/i, '') : planned;
+  // "No BGM" asks for the scene's own sound alone: never where the script or the creator calls for
+  // music, which the planner may have written into the scene rather than the sound. A line someone
+  // says that names a song calls for none.
+  const musicCalledFor = NAMES_MUSIC.test(
+    withoutQuotedStretches(`${written} ${plan.audioCue} ${userPrompt}`).replace(MUSIC_RULED_OUT, ' '),
+  );
+  const asksForNoSpeech = CREATOR_RULES_OUT_SPEECH.test(withoutQuotedStretches(userPrompt));
+  // A clip with nobody speaking says so: under the sound's label where the guide has one (Kling
+  // 4.0's "Audio: … No dialogue."), else among the exclusions.
+  const nobodySpeaks = soundOn && !someoneSpeaks && asksForNoSpeech ? dialect.whenNobodySpeaks ?? '' : '';
   const soundLines = [
-    ...spoken.unspoken,
+    ...spoken.unspoken.map(asSentence),
     soundOn && someoneSpeaks ? dialect.afterSpeech ?? '' : '',
-    cue ? ensureSentence(capitalizeFirst(cue)) : '',
+    cue ? ensureSentence(capitalizeFirst(cue)) : (soundOn && !musicCalledFor ? dialect.quietWhenUnscripted ?? '' : ''),
+    dialect.soundLabel && nobodySpeaks ? ensureSentence(capitalizeFirst(nobodySpeaks)) : '',
   ].filter((line) => line.length > 0);
+  const sound = soundOn && dialect.soundLabel && soundLines.length > 0
+    ? [`${dialect.soundLabel} ${soundLines.join(' ')}`]
+    : soundLines;
   const continuity = plan.continuityAnchors.length > 0
     ? ensureSentence(oneTake
       ? `Preserve ${listWithAnd(plan.continuityAnchors)}`
       : `Keep ${listWithAnd(plan.continuityAnchors)} the same in every shot`)
     : '';
-  const asksForNoSpeech = CREATOR_RULES_OUT_SPEECH.test(withoutQuotedStretches(userPrompt));
   const closing = closingExclusionSentence(
     { ...plan, dialogue: spoken.lines.map((line) => `"${line}"`).join(' ') },
     [written, ...soundLines].join(' '),
     userPrompt,
-    {
-      someoneSpeaks,
-      alsoExcluded: soundOn && !someoneSpeaks && dialect.whenNobodySpeaks && asksForNoSpeech
-        ? [dialect.whenNobodySpeaks]
-        : [],
-    },
+    { someoneSpeaks, alsoExcluded: nobodySpeaks && !dialect.soundLabel ? [nobodySpeaks] : [] },
   );
 
   if (oneTake) {
-    return joinPromptSentences([dialect.singleTake ?? '', ...parts, ...soundLines, continuity, closing]);
+    // A take the creator or the planner cut is not called one take; a line someone says is not
+    // the film's ("Then cut to the chase!").
+    const cutAskedFor = asksForACut(withoutQuotedStretches(written)) || asksForACut(withoutQuotedStretches(userPrompt));
+    return joinPromptSentences([cutAskedFor ? '' : dialect.singleTake ?? '', ...parts, ...sound, continuity, closing]);
   }
 
-  return [...parts, soundLines.join(' '), continuity, closing]
+  return [...parts, sound.join(' '), continuity, closing]
     .filter((line) => line.length > 0)
     .join('\n');
 }

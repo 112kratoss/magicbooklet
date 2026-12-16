@@ -337,6 +337,15 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     context: { duration: 30, sound: true },
     expect: { mentions: [['kite'], ['grandfather'], ['hill']] },
   },
+  {
+    // A line in its shot, in ByteDance's "Dialogue (speaker)" form (2026-12-16).
+    id: 'seedance-2-5/dialogue',
+    medium: 'video',
+    model: 'seedance-2-5',
+    prompt: 'two friends share a skewer at a night market and one says "this is the best one yet"',
+    context: { duration: 10, sound: true },
+    expect: { speaks: ['this is the best one yet'], mentions: [['market'], ['skewer']] },
+  },
 
   // ─── Video: Kling ───────────────────────────────────────────────────────────
   {
@@ -402,6 +411,24 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     prompt: 'a street musician plays violin in the rain and a passer-by says "play it again"',
     context: { duration: 10 },
     expect: { speaks: ['play it again'], mentions: [['violin'], ['rain']] },
+  },
+  {
+    // One beat: one continuous shot, which Kling 4.0 is told so it does not cut (2026-12-16).
+    id: 'kling-4.0/one-take',
+    medium: 'video',
+    model: 'kling-4.0',
+    prompt: 'a slow orbit around a steaming ceramic mug of coffee on a wooden table at sunrise',
+    context: { duration: 5 },
+    expect: { mentions: [['mug'], ['steam']] },
+  },
+  {
+    // Segments of seconds with the cut the creator asked for, and the line in its segment.
+    id: 'kling-4.0/sequence',
+    medium: 'video',
+    model: 'kling-4.0',
+    prompt: 'a 15 second ad: a runner laces her shoes at dawn, then cut to her sprinting up stadium steps, and at the top she says "worth it"',
+    context: { duration: 15 },
+    expect: { speaks: ['worth it'], mentions: [['runner', 'she'], ['steps', 'stairs']] },
   },
 
   // ─── Video: Google ──────────────────────────────────────────────────────────

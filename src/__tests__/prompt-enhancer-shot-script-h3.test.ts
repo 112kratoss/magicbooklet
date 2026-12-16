@@ -442,7 +442,7 @@ describe('what each planner is told', () => {
   });
 
   it('no other model\'s plan gains a field', () => {
-    for (const model of ['seedance-2-5', 'veo-3.1', 'kling-3.0-turbo', 'vidu-q4']) {
+    for (const model of ['veo-3.1', 'kling-3.0-turbo', 'vidu-q4']) {
       const system = buildEnhancerSystemPrompt('video', model, { duration: 6 }, 'a dog runs');
 
       expect(system).not.toContain('"music"');
@@ -452,7 +452,16 @@ describe('what each planner is told', () => {
       const schema = getPlannerResponseSchema(model) as { properties: { shots: { items: { required: string[] } } } };
       expect(schema.properties.shots.items.required).not.toContain('dialogue');
     }
-    expect(buildEnhancerSystemPrompt('video', 'seedance-2-5', { duration: 10 }, 'a dog runs')).not.toContain('has 1.');
+  });
+
+  it('Kling 4.0 and Seedance 2.5, shot scripts since 2026-12-16, gain a shot\'s line and none of H3\'s fields', () => {
+    for (const model of ['kling-4.0', 'seedance-2-5']) {
+      const system = buildEnhancerSystemPrompt('video', model, { duration: 6 }, 'a dog runs');
+
+      expect(system).not.toContain('"music"');
+      expect(system).not.toContain('"dialogueLanguage"');
+      expect(system).toContain('goes in the dialogue of the shot it is said in');
+    }
   });
 });
 

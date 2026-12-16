@@ -453,8 +453,8 @@ Video:
 - PixVerse V6: its own guide's three sentences in 50 to 80 words (subject and action; one camera
   move with a light or lens cue; what stays steady), dialogue as language, speaker, tone and
   quoted line, styles as visible traits, praise words replaced by what is seen. Cap 4,800.
-- Vidu Q4: 60 to 200 words, beats in order with "then" (its guide's "at N seconds" beats wait
-  for a shot-script compiler, since the planner is told the app writes no time stamps), one
+- Vidu Q4: 60 to 200 words, beats in order with "then" (the "at N seconds" beats are Scenario's
+  tested prompts, not a Vidu guide's: see 2026-12-16 below), one
   continuous camera path unless the creator asks for a cut, an Audio line tying each sound to
   its source and "no music" unless music is wanted. Cap 19,000.
 - LTX 2.5: the `prose-cuts` profile, one paragraph in Lightricks' order — the first shot's scale
@@ -487,6 +487,92 @@ each on and off with the same prompt: both read every quoted line exactly, and t
 runs held the described objects at least as well), so the app keeps them on and no catalog
 release is needed. Seedream 5.5 with `background: transparent` returned a PNG with an alpha
 channel (39% of its pixels fully transparent).
+
+### Kling 4.0 and Seedance 2.5 as shot scripts; Vidu Q4 stays one clip, 2026-12-16
+
+The last piece of the owner's per-model work (2026-12-14: "very specific and accurate prompt
+based on each of the models"): a shot-by-shot prompt for each model whose own guide lays a clip
+out in timed parts. Read on main first: Kling 4.0 was one paragraph with every spoken line at its
+end, after the sound; Seedance 2.5 a "0-5s:" timeline whose lines all went into one "Audio:" line
+after the last beat (in a live run the line was said twice and the next sentence ran on from its
+closing quote).
+
+Sources, each read 2026-12-16 and given here in our own words:
+
+- Kling AI, "Kling 4.0 Model User Guide" (kling.ai/quickstart/kling-4-model-user-guide, dated
+  2026-11-04). Write what should appear, with few abstract words and few negatives; the two
+  exclusions it names as worth writing are subtitles and background music, which the model may
+  otherwise add. A prompt is laid out as the assets' roles, the overall setting (the scene and
+  its textures, the style, the camera's tone), a sequence of events in segments of seconds
+  (what is seen, the action and the emotion, then the camera and details, then the closing
+  shot), then the audio (dialogue or voice-over, ambience, music, effects). Clips run 3 to 30
+  seconds and its storyboard splits a clip into shots by default, with no switch: its single-take
+  and first-and-last-frame examples say in words that the clip is one continuous shot with no
+  cuts, and its multi-shot examples open a segment on "Cut to". A line is quoted in its own
+  language after a sentence naming who says it and how, one speaker at a time; a clip with no
+  speech says so in its audio. Its FAQ: a longer prompt is not always a better one.
+- Kie, Kling 4.0 reference-to-video and keyframe-to-video (docs.kie.ai/market/kling/…): a prompt
+  of up to 8,000 characters and its `@` mentions; nothing about segments.
+- ByteDance, "Seedance 2.5 Prompt Guide" (BytePlus ModelArk,
+  docs.byteplus.com/en/docs/modelark/seedance-2-5-prompt-guide, updated 2026-12-15, after the
+  December memo's read). Assets referenced in upload order with their purpose, a one-sentence
+  summary, then the plot as a shot list ("Shot N") or a timeline in whole seconds, either one,
+  each part with its picture, camera, action, line and sound; ranges end to end, neither too
+  full (extra cuts) nor too thin (the model improvises); no time stamps for a fast repeated
+  action. Negatives work for subtitles and sound ("No subtitles"; "No BGM", the scene's own sound
+  only; "No audio") and, in its storyboard example, as a block of looks to exclude. Its longest
+  example is a shot list, `Shot 1 (0-3s):` and the shot size, each line in its shot as
+  `Dialogue (speaker): "…"`. Its FAQ on burnt-in subtitles: never repeat a line's words after it,
+  never give single words a tone or action of their own, and where lines want different
+  deliveries write `<speaker>'s line (<emotion>): …`. Seedance 2.0 reads shot numbers only; 2.5
+  also reads whole-second stamps.
+- Kie, Seedance 2.5 (docs.kie.ai/market/bytedance/seedance-2-5): up to 20,480 characters,
+  `generate_audio` on by default; no prompt grammar.
+- Vidu Q4: Vidu's own Q4 pages (platform.vidu.com, the Q4 preview's reference-to-video and
+  image-to-video, and its update notices, the newest of 2026-10-07, Q4's launch) give limits
+  (20,000 characters) and call its camera switching automatic, and no Q4 prompt guide has been
+  published since the December memo looked (`13-vidu.md`). Kie's Q4 page asks for inputs by
+  order ("reference image 2"). The timed beats ("at two seconds…") are Scenario's tested prompts,
+  a host's, not Vidu's.
+
+What changed:
+
+- **Kling 4.0** (and Kling 4.0 Flash, which reads its playbook) is a `shot-script` with a dialect
+  of its own. A clip of two beats or more: the overall setting, then one segment per beat
+  labelled with its seconds (`0-5s:`), its action and camera and, in the segment it is said in,
+  the line as `Speaker (delivery): "line"`; a cut the planner names in a shot's transition opens
+  the next segment (`5-10s: Cut to …`); then `Audio:` and the sound, what stays the same, and the
+  creator's exclusions with, for a talking clip, no subtitles. A clip of one beat is one
+  paragraph opened by "One continuous shot, no cuts.", unless the creator or the plan names a
+  cut; "No dialogue" closes a clip whose creator ruled speech out. Word targets by length are
+  ours (Kling gives none): 40 to 100 words up to 5 seconds, 90 to 250 up to 15, 180 to 350 up
+  to 30. Gone: the house rate of a beat per five seconds, the `[Speaker, tone] says:` form, and
+  "fold avoidances into positive phrasing" (the guide names two exclusions worth writing).
+- **Seedance 2.5** is a `shot-script` with ByteDance's shot list: `Shot N (a-bs):`, each line in
+  its shot as `Dialogue (speaker): "…"`, or `<speaker>'s line (<emotion>): "…"` where the planner
+  gave a delivery; a line the planner already wrote with its own verb of speech stays as written.
+  The sound closes the script as a sentence with no label, as the guide's examples close; with
+  sound on and nothing scripted, "Natural ambient sound only, no BGM.". The planner is told the
+  FAQ's two rules against burnt-in subtitles.
+- **Vidu Q4** keeps `single-clip`: its maker publishes no grammar of shots for Q4, and the brief
+  was to follow each model's own guide. Scenario's timed beats would need a same-prompt paid test
+  before they replace "then".
+- In every shot script (HappyWan and Wan 3.0 too), a line quoted with no stop of its own now ends
+  its sentence, so the next sentence no longer runs on from its closing quote.
+- The `timeline` profile keeps Kling 4.5 Preview (added on main the same day) and MiniMax H3's
+  fallback for a run from a frame, where the tests that read Seedance 2.5 as a timeline now point.
+  The scorecard reads Kling 4.0's segments and has three new cases (`kling-4.0/one-take`,
+  `kling-4.0/sequence`, `seedance-2-5/dialogue`).
+
+How it was judged: the scorecard, seven cases of the three models, three runs each, on main and
+on the branch, language-model calls only, with the Kie key alone in the process. Kie's Gemini 3.6
+Flash, the enhancer's first writer, answered every ask that morning (07:30 to 08:00 IST) with an
+internal error, so the runs used GPT 6.1 Terra, the enhancer's fallback writer. Main passed 20 of 21 (a Seedance talking
+run wrote its line twice); the branch passed 21 of 21. By eye, the branch's first Kling run with
+a cut asked for ("…, then cut to her sprinting…") left the cut out: the planner had named it in
+the shot's transition, which the shot script did not write. Written at the next segment's head,
+it appeared in three runs of three, and no other Kling case gained a cut. Every plan and prompt
+is in the December research archive, `shot-scripts-2026-12-16/`.
 
 ## Per-model quick reference
 

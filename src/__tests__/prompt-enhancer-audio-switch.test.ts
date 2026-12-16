@@ -124,7 +124,8 @@ describe.each(['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5
       const prompt = compile(model, { duration: 5, sound: true }, plan);
 
       expect(count(prompt, LINE)).toBe(1);
-      expect(prompt).toContain('milk steaming and a soft door chime');
+      // Seedance 2.5's shot script opens the cue on a capital, as a sentence of its own.
+      expect(prompt.toLowerCase()).toContain('milk steaming and a soft door chime');
     }
   });
 
