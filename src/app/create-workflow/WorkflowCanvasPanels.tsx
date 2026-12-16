@@ -31,6 +31,9 @@ declare global {
   }
 }
 
+/** Tailwind's `md`, where the node library is the canvas's rail in place (`md:static md:flex`). */
+const RAIL_IN_PLACE_QUERY = '(min-width: 48rem)';
+
 function OverlayShell({
   children,
   onClose,
@@ -242,9 +245,19 @@ export function WorkflowCanvasLeftRail({
       }
     };
 
+    // From `md` the library is the canvas's rail again, in place, and its backdrop is hidden;
+    // a drawer left open as the window widened stayed a modal dialog there, so every clip and
+    // toast on the page counted as under it (#1097). It closes as the window crosses.
+    const railInPlace = typeof window.matchMedia === 'function' ? window.matchMedia(RAIL_IN_PLACE_QUERY) : null;
+    const closeAsRailReturns = (event: MediaQueryListEvent) => {
+      if (event.matches) setIsMobileLibraryOpen(false);
+    };
+
     document.addEventListener('keydown', handleKeyDown);
+    railInPlace?.addEventListener?.('change', closeAsRailReturns);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
+      railInPlace?.removeEventListener?.('change', closeAsRailReturns);
     };
   }, [isMobileLibraryOpen]);
 
