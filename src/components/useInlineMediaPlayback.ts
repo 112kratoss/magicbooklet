@@ -52,7 +52,9 @@ function handBackAfterFullscreen() {
  * hidden runs after all: with nothing playing (the viewer paused their clip
  * just before leaving, or in picture-in-picture, or it went), the clip waiting
  * plays (review of #1094, 2026-12-15). Not while a clip the page's going
- * paused is still in view: that one keeps the page (`pausedAsPageWent`).
+ * paused is still in view: that one keeps the page (`pausedAsPageWent`). A
+ * dialog's going over a clip that waits under it hands back the same way
+ * (`handBackAsDialogsGo`).
  */
 function handBackOnReturn() {
   if (document.hidden || !waiting.length) return;
@@ -82,10 +84,12 @@ let dialogWatch: MutationObserver | null = null;
 
 /**
  * Watches the page while a clip the hand-back passed by waits under a dialog,
- * and hands back once none does, as the dialog's own clip going with it does.
- * A dialog whose clip went first (a slide stepped on to a picture) or that held
- * none (a question) took nothing with it, and the clip it had covered stayed
- * paused (review of #1097, 2026-12-16).
+ * and once none does hands back as the viewer's return does: not while a clip
+ * the page's going paused still holds the page (`handBackOnReturn`; re-check of
+ * #1097). The dialog's own clip going with it hands back too, but a dialog
+ * whose clip went first (a slide stepped on to a picture) or that held none (a
+ * question) took nothing with it, and the clip it had covered stayed paused
+ * (review of #1097, 2026-12-16).
  */
 function handBackAsDialogsGo() {
   if (dialogWatch || typeof MutationObserver === 'undefined') return;
@@ -93,7 +97,7 @@ function handBackAsDialogsGo() {
     if (waiting.some(coveredByDialog)) return;
     dialogWatch?.disconnect();
     dialogWatch = null;
-    if (waiting.length) handBackSoon();
+    handBackOnReturn();
   });
   dialogWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal'] });
 }

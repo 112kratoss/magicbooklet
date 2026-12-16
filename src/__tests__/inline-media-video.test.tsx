@@ -579,14 +579,19 @@ it('plays a clip under a dialog again as the dialog closes after the clip it hel
   expect(play).toHaveBeenCalledOnce();
   expect(result.paused).toBe(false);
 });
-it('plays a clip under a dialog that holds no clip (a question) again as the dialog closes', async () => {
+// Removed as it closes, or kept on the page with `aria-modal` dropped, as the canvas's library rail
+// does on a phone.
+it.each([
+  ['closes', (asking: boolean) => (asking ? <div role="alertdialog" aria-modal="true"><p>Discard this draft?</p></div> : null)],
+  ['stops being modal', (asking: boolean) => <div role="dialog" aria-modal={asking ? 'true' : undefined}><p>Library</p></div>],
+])('plays a clip under a dialog that holds no clip again as the dialog %s', async (_way, dialog) => {
   vi.useFakeTimers();
   const play = answerPlay();
   const page = (asking: boolean) => (
     <>
       <InlineMediaVideo src="/first.mp4" autoPlay loop />
       <InlineMediaVideo src="/second.mp4" autoPlay />
-      {asking ? <div role="alertdialog" aria-modal="true"><p>Discard this draft?</p></div> : null}
+      {dialog(asking)}
     </>
   );
   const { container, rerender } = render(page(false));
@@ -603,6 +608,44 @@ it('plays a clip under a dialog that holds no clip (a question) again as the dia
   waitOutHandBack();
   expect(play).toHaveBeenCalledOnce();
   expect(first.paused).toBe(false);
+});
+// Re-check of #1097 (2026-12-16): the dialog's going handed back even while a clip the tab switch
+// paused still held the page, so the clip that waited under the dialog started behind that one.
+it('hands nothing back as a dialog goes while a clip the tab switch paused holds the page', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    start(this as HTMLVideoElement);
+    return Promise.resolve();
+  });
+  const page = (asking: boolean) => (
+    <>
+      <InlineMediaVideo src="/waiting.mp4" autoPlay loop />
+      <InlineMediaVideo src="/viewer.mp4" autoPlay />
+      {asking ? <div role="alertdialog" aria-modal="true"><p>Discard this draft?</p></div> : null}
+    </>
+  );
+  const { container, rerender } = render(page(false));
+  const [waitingClip, viewer] = [...container.querySelectorAll('video')];
+  start(waitingClip); start(viewer);
+  rerender(page(true));
+  // The viewer's clip ends under the question, and the hand-back passes the waiting clip by.
+  stop(viewer);
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  // It starts again under the question (its owner plays it); the tab goes and comes back.
+  start(viewer);
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event('visibilitychange'));
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event('visibilitychange'));
+  expect(viewer.paused).toBe(true);
+  // The question goes while the viewer's clip still holds the page: nothing starts behind it.
+  rerender(page(false));
+  await flushMutations();
+  waitOutHandBack();
+  expect(play).not.toHaveBeenCalled();
+  expect(waitingClip.paused).toBe(true);
 });
 it('gives playback to the latest inline preview without pausing unrelated players', () => {
   const { container } = render(<><InlineMediaVideo src="/first.mp4" /><InlineMediaVideo src="/second.mp4" /><video src="/unrelated.mp4" /></>);
