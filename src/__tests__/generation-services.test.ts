@@ -1499,6 +1499,82 @@ describe('generation services', () => {
     });
   });
 
+  describe('Kling 4.5 Preview, added 2026-12-16', () => {
+    // Bodies pinned to docs/model-api-references/kling-4-5-preview.md.
+    async function providerBodyFor(params: Record<string, unknown>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      let providerBody: Record<string, unknown> | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return {
+          ok: true,
+          json: async () => ({ code: 200, data: { taskId: 'task-kling-4-5' } }),
+        } as Response;
+      });
+      const { supabase } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        ...(params as object),
+      } as Parameters<typeof startVideoGeneration>[0]);
+      return providerBody as Record<string, unknown> | null;
+    }
+    const PROMPT = 'A courier carries a giant ceramic tangerine through a doorway.';
+
+    it('sends text to text-to-video with a ratio and a whole-number duration', async () => {
+      expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 45, resolution: '1080p', aspectRatio: '21:9' })).toEqual({
+        model: 'kling-4.5-preview/text-to-video',
+        input: { prompt: PROMPT, resolution: '1080p', duration: 45, aspect_ratio: '21:9' },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends a start frame, and an end frame, to image-to-video with no ratio', async () => {
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 3,
+        resolution: '480p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      })).toEqual({
+        model: 'kling-4.5-preview/image-to-video',
+        input: {
+          prompt: PROMPT,
+          resolution: '480p',
+          duration: 3,
+          first_frame_url: 'https://cdn.example.com/start.jpg',
+          last_frame_url: 'https://cdn.example.com/end.jpg',
+        },
+        callBackUrl: expect.any(String),
+      });
+
+      const startOnly = await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: '1080p',
+        aspectRatio: '9:16',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      });
+      expect(startOnly).toMatchObject({ model: 'kling-4.5-preview/image-to-video' });
+      expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('last_frame_url');
+      expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('aspect_ratio');
+    });
+
+    it('refuses a lone end frame before anything is held', async () => {
+      await expect(providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: '480p',
+        aspectRatio: '16:9',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      })).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalledWith('https://api.kie.ai/api/v1/jobs/createTask', expect.anything());
+    });
+  });
+
   describe('the two Kie video models added 2026-11-14', () => {
     // Bodies pinned to docs/model-api-references/{kling-4-0-flash,gemini-omni-1-2-flash}.md.
     async function providerBodyFor(params: Record<string, unknown>) {

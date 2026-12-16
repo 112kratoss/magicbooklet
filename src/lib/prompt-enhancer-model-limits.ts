@@ -101,6 +101,7 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'pixverse-v6': { label: 'PixVerse V6', maxChars: 4800 },
   'vidu-q4': { label: 'Vidu Q4', maxChars: 19000 },
   'ltx-2.5-fast': { label: 'LTX 2.5', maxChars: 4800 },
+  'kling-4.5-preview': { label: 'Kling 4.5 Preview', maxChars: 19000 },
   'kling-2.6': { label: 'Kling 2.6 Motion Control', maxChars: 2400 },
   'kling-3.0': { label: 'Kling 3.0 Motion Control', maxChars: 2400 },
   'text-to-speech-turbo-2-5': { label: 'ElevenLabs TTS Turbo 2.5', maxChars: 4900 },

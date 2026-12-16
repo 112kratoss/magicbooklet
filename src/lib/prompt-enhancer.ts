@@ -1539,8 +1539,12 @@ function readDialogue(dialogue: string): SpokenLine {
   }
 
   const named = lead.replace(/\([^)]*\)/g, ' ').replace(/['’]s\b/g, '').replace(/[\s:,]+$/, '');
-  const description = SPEAKER_DESCRIPTION.exec(named);
-  const words = comparableWords((description ? named.slice(0, description.index) : named).replace(SPEECH_VERB, ' '))
+  // Whom the line is said to follows the verb ("The chef tells the camera"): the speaker is what
+  // comes before it, or a later "The chef says" reads as someone else's line and it is written twice.
+  const verbAt = named.search(SPEECH_VERB);
+  const speaking = verbAt > 0 && named.slice(0, verbAt).trim().length > 0 ? named.slice(0, verbAt) : named;
+  const description = SPEAKER_DESCRIPTION.exec(speaking);
+  const words = comparableWords((description ? speaking.slice(0, description.index) : speaking).replace(SPEECH_VERB, ' '))
     .split(' ')
     .filter((word) => word.length > 0 && !/^(?:the|a|an)$/.test(word) && !SPEAKER_STOP_WORDS.has(word));
   return { line, speaker: words.some((word) => WRITTEN_THING.test(word)) ? [] : words };
@@ -3476,7 +3480,8 @@ function withoutOwnTimeStamp(text: string): string {
 function compileTimelinePrompt(
   plan: VideoScenePlan,
   context?: EnhancerContext,
-  playbook?: EnhancerPlaybook
+  playbook?: EnhancerPlaybook,
+  userPrompt = ''
 ): string {
   const totalSeconds = parseSecondsBudget(plan, context);
   const shots = plan.shots.length > 0 ? plan.shots : [{
@@ -3531,9 +3536,15 @@ function compileTimelinePrompt(
     ? ensureSentence(`Preserve ${listWithAnd(plan.continuityAnchors)}`)
     : '';
 
-  return [summary, ...beats, audioLine, continuity]
+  const written = [summary, ...beats, audioLine, continuity]
     .filter((line) => line.length > 0)
     .join('\n');
+  // Kling 4.5 Preview's examples close a timed brief on one line of what to leave out; Seedance
+  // 2.5's timeline has no such line, so only a playbook with `inlineExclusions` gets one.
+  const leaveOut = playbook?.inlineExclusions
+    ? closingExclusionSentence(plan, written, userPrompt, { someoneSpeaks: normalizeText(plan.dialogue).length > 0 })
+    : '';
+  return [written, leaveOut].filter((line) => line.length > 0).join('\n');
 }
 
 function compileBracketCameraPrompt(plan: VideoScenePlan, context?: EnhancerContext): string {
@@ -4188,7 +4199,7 @@ function compileVideoPrompt(
     case 'single-clip':
       return compileSingleClipPrompt(plan, context, playbook);
     case 'timeline':
-      return compileTimelinePrompt(plan, context, playbook);
+      return compileTimelinePrompt(plan, context, playbook, userPrompt);
     case 'shot-script':
       return compileShotScriptPrompt(plan, context, playbook, userPrompt);
     case 'h3-fields':

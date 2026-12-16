@@ -108,6 +108,8 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   // Lightricks makes LTX (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': 'Lightricks',
   'ltx-2.5-pro': 'Lightricks',
+  // Kuaishou makes Kling (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview': 'Kuaishou',
   // Voice and sound effects, in web workflows only
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',

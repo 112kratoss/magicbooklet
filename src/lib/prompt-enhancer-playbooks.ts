@@ -1556,6 +1556,54 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
     },
   },
+  // docs/model-api-references/kling-4-5-preview.md: text, or a start frame with an optional end
+  // frame, 3 to 45 seconds, audio always generated, Kie's prompt cap 52,000 characters (22,000
+  // when none of it is English). No vendor prompt guide was published at launch (searched
+  // 2026-12-16); the rules follow Runware's prompting guide for the model, which quotes Kling's own
+  // examples, and Pika's (both read 2026-12-16; links and our summary in
+  // archive/kling-4-5-preview-2026-12-16/README.md): an overall-settings line, timed beats, the
+  // camera, the sound, then one line of what to leave out.
+  'kling-4.5-preview': {
+    modelId: 'kling-4.5-preview',
+    label: 'Kling 4.5 Preview',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'timeline',
+    // Under the 22,000 Kie takes from a prompt with no English in it. The guides scale a prompt to
+    // the clip: a few sentences for a 5-second shot, a long brief for a 40-second take.
+    budget: { targetWords: [60, 450], maxChars: 19000 },
+    audioBehavior: 'always',
+    inlineExclusions: true,
+    ownsShotLabels: true,
+    strategyRules: [
+      'Write Kling 4.5 Preview a timed brief: open on the overall setting (the place, the light and where it comes from, the palette, the look of the film), then the beats in order, then the sound, and close on what to leave out.',
+      'Length, shape and resolution are the app’s settings and win over the text: never write them into the prompt.',
+      'Give each beat one main action and say how it ends, so the next beat starts from there; the app stamps the seconds, so write no time stamps yourself.',
+      'For one long take, say "one continuous shot, no cuts" and let the camera carry every change of place. For a sequence, open each new beat with how it cuts in and its framing ("hard cut to a medium shot"): the model cuts where the beats change.',
+      'Describe each person once in full under one name, use that name in every beat, and say what must stay the same (clothes, props, the place).',
+      'Name the camera in every beat: the move, its height and speed, and what the shot ends on. For handheld, describe the operator: a slight overshoot when the subject stops, focus pulled by hand, natural inertia.',
+      'Compose for the chosen shape: in an ultrawide frame keep the subject small and let the width carry the place; in a vertical one keep it centred and close.',
+      'Audio is always generated and cannot be switched off: close with the voices, the ambience, the effects tied to what makes them and any music, or "no background music". A spoken line gives the speaker, how they say it, and the words in quotes.',
+      'With a start frame, describe only what moves, where the camera goes and how the clip ends, never the picture itself; with an end frame too, write the path between them and end "as in the last frame".',
+    ],
+    workflowRules: [
+      'If primaryModel is kling-4.5-preview, write an overall-settings line, one timed beat per action with its camera, an Audio line, and a closing line of what to leave out.',
+    ],
+    plannerNotes: [
+      'Three to forty-five seconds: a few sentences for a short shot, a beat for every change in a long take.',
+      'A prompt with only a story in plain sentences is valid: the model fills in shots and camera. Every choice the creator made goes into the brief so the model does not choose it again.',
+    ],
+    agent: {
+      id: 'kling-45-director',
+      label: 'Kling 4.5 Preview director',
+      strategyRules: [
+        'Keep each beat to one action sized to its seconds; a long clip is a progression, never a pile of simultaneous verbs.',
+      ],
+      defaultSafeguards: [
+        { code: 'duration_aware_motion', message: 'Keep Kling 4.5 Preview beats matched to the selected duration.' },
+      ],
+    },
+  },
 };
 
 // ─── Motion-transfer playbooks ───────────────────────────────────────────────

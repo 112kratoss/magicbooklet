@@ -447,6 +447,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   'ltx-2.5-pro': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
+  // kling-4.5-preview/image-to-video (2026-12-16): `first_frame_url`, and `last_frame_url` only
+  // with it; no reference pictures, clips or tracks (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: true },
 };
 
 /**
@@ -823,7 +826,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'grok-imagine-video', 'kling-3.0-turbo', 'seedance-2-mini', 'wan-2.7', 'hailuo-2.3',
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
-        'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro',
+        'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,

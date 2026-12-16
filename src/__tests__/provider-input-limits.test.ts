@@ -49,6 +49,7 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'kling-4.0-flash': 8000,
   'ltx-2.5-fast': 5000,
   'ltx-2.5-pro': 5000,
+  'kling-4.5-preview': 20480,
   // Switched off in the catalog; their pages say 5,000.
   'imagen-4': 5000,
   'imagen-4-fast': 5000,

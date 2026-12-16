@@ -3781,6 +3781,31 @@ export async function startVideoGeneration(params: {
         if (providerReferenceImageUrls.length > 0) input.image_urls = providerReferenceImageUrls;
       }
       body = { model: providerModelId, input };
+    } else if (model === 'kling-4.5-preview') {
+      // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text with `aspect_ratio` on
+      // text-to-video, or `first_frame_url` (and optionally `last_frame_url`) on image-to-video,
+      // whose output takes the first frame's shape and which refuses any field it does not
+      // declare, so no ratio is sent there. `duration` is an integer and always sent, so the
+      // quote is the bill (omitted, Kie bills the prompt's length or 30 s). Audio is always
+      // generated, so there is no sound field. The image endpoint's prompt is optional.
+      const usesFrames = frameImageUrls.length > 0;
+      providerModelId = resolveProviderModelId(
+        runtimeConfig,
+        usesFrames ? 'image' : 'text',
+        usesFrames ? 'kling-4.5-preview/image-to-video' : 'kling-4.5-preview/text-to-video',
+      );
+      const input: Record<string, unknown> = {
+        ...(compiledPrompt || !usesFrames ? { prompt: compiledPrompt } : {}),
+        resolution,
+        duration,
+      };
+      if (usesFrames) {
+        input.first_frame_url = frameImageUrls[0];
+        if (frameImageUrls[1]) input.last_frame_url = frameImageUrls[1];
+      } else {
+        input.aspect_ratio = aspectRatio;
+      }
+      body = { model: providerModelId, input };
     } else if (selectedModel.provider === 'minimax') {
       const usesReferences = providerReferenceImageUrls.length > 0
         || resolvedReferenceVideoUrls.length > 0

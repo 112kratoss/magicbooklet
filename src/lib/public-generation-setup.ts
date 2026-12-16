@@ -318,6 +318,9 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   // happywan/video sends frames as Wan 3.0 does, with no ratio, and LTX 2.5's image-to-video
   // "keeps the image's aspect ratio" (docs/model-api-references/happywan.md, ltx-2-5.md).
   'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro',
+  // kling-4.5-preview/image-to-video takes no aspect_ratio: the clip has its first frame's shape
+  // (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview',
 ]);
 
 /**

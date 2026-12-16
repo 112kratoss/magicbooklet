@@ -186,6 +186,12 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   // "up to 30 MB" (happywan/video:153-187, happywan/video-prime:154-188, read 2026-12-12).
   'happywan/video': HAPPYWAN_LIMITS,
   'happywan/video-prime': HAPPYWAN_LIMITS,
+  // Kling 4.5 Preview: first_frame_url "JPG, JPEG or PNG, up to 30 MB", last_frame_url the same
+  // (kling/v4-5-preview-image-to-video:145-163, read 2026-12-16).
+  'kling-4.5-preview/image-to-video': [
+    limit('first_frame_url', 'frame', 30),
+    limit('last_frame_url', 'frame', 30),
+  ],
 
   // ── 50 MB a picture ──
   // Nano Banana 3: image_input "max 50 MB per file" (google/nano-banana-3:206-214, read

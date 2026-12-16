@@ -1591,6 +1591,40 @@ export const VIDEO_MODELS = {
             '1080p': 20.4,
         },
     },
+    // docs/model-api-references/kling-4-5-preview.md (read 2026-12-16): text on
+    // kling-4.5-preview/text-to-video, a start frame (and optionally an end frame) on
+    // kling-4.5-preview/image-to-video, which takes the first frame's shape and no aspect_ratio.
+    // Audio is always generated, so there is no sound toggle. Kie's `auto` shape and an omitted
+    // duration are not offered: neither can be priced before the run. The rates are Kie's
+    // limited-time figures, pinned by the owner on 2026-12-16 until the offer ends.
+    'kling-4.5-preview': {
+        id: 'kling-4.5-preview' as const,
+        displayName: 'Kling 4.5 Preview',
+        description: 'Kling 4.5 Preview with native audio from text or a start and end frame, clips up to 45 seconds',
+        provider: 'kling' as const,
+        apiModelId: 'kling-4.5-preview/text-to-video',
+        enhancerModelId: 'kling-4.5-preview',
+        supportsMultiShot: false,
+        supportsSound: false,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const,
+        durations: [
+            3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+        ] as const,
+        singleShotDurationRange: {
+            min: 3,
+            max: 45,
+            default: 5,
+        } as const,
+        resolutions: ['480p', '1080p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, text and frames alike. */
+        pricing: {
+            '480p': 8.8,
+            '1080p': 35.4,
+        },
+    },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -2090,7 +2124,8 @@ export function getVideoCost(
     // the output seconds; Vidu Q4 bills one rate per resolution, audio or not, and Gemini Omni
     // 1.2 Flash one rate per second of output.
     // LTX 2.5 Fast and Pro bill one rate per second of output by resolution, text and start
-    // frame alike (docs/model-api-references/ltx-2-5.md).
+    // frame alike (docs/model-api-references/ltx-2-5.md). Kling 4.5 Preview bills one rate per
+    // second of output by resolution, text and frames alike (kling-4-5-preview.md).
     if (
         modelId === 'kling-4.0'
         || modelId === 'kling-4.0-flash'
@@ -2098,6 +2133,7 @@ export function getVideoCost(
         || modelId === 'gemini-omni-1.2-flash'
         || modelId === 'ltx-2.5-fast'
         || modelId === 'ltx-2.5-pro'
+        || modelId === 'kling-4.5-preview'
     ) {
         const pricingTable: Readonly<Record<string, number>> = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable

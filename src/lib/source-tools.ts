@@ -129,6 +129,7 @@ const APP_SOURCE_TOOL: SourceToolOption = sourceTool({
     { slug: 'happywan-prime', label: 'HappyWan Prime' },
     { slug: 'ltx-2.5-fast', label: 'LTX 2.5 Fast' },
     { slug: 'ltx-2.5-pro', label: 'LTX 2.5 Pro' },
+    { slug: 'kling-4.5-preview', label: 'Kling 4.5 Preview' },
   ],
   supportedMediaKinds: ['image', 'video'],
   catalogTier: 'featured',

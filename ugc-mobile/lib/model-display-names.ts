@@ -70,4 +70,5 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'happywan-prime': 'HappyWan Prime',
   'ltx-2.5-fast': 'LTX 2.5 Fast',
   'ltx-2.5-pro': 'LTX 2.5 Pro',
+  'kling-4.5-preview': 'Kling 4.5 Preview',
 };
