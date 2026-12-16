@@ -107,6 +107,16 @@ payouts, referrals, content, operator activity, system.
   by the hourly reconciliation, not by the console. Taking back credits already
   paid is a credit adjustment. The runbook's "The abuse guard and the
   operator's controls" has the rules.
+- Creator partners (owner, 2026-12-16: "I approve in admin"): "Creator
+  partner" on a registered account's page in `/admin/users/[userId]` makes it
+  earn 20% of its friends' top-ups instead of the program's 5%, or ends that,
+  through `POST /api/admin/users/referral-partner` and
+  `set_referral_partner_rate` (mandatory reason, reviewer from the session, a
+  repeat answers `unchanged`). The form sends only yes or no; the rate is
+  `CREATOR_PARTNER_INVITER_REWARD_BPS` in `admin-referral-partner-service.ts`.
+  Decisions are appended to `referral_partner_rates`, which settlement reads
+  as of the moment the friend paid. The runbook's "Creator partners" has the
+  rules.
 - Revenue reporting must exclude `transactions.mobile_product_id IS NOT NULL`:
   a mobile IAP writes **both** a `transactions` row and a
   `mobile_store_transactions` row (linked by `source_record_id`), so counting
