@@ -638,13 +638,26 @@ describe('workflow canvas helpers', () => {
       aspectRatio: '16:9',
       resolution: '4K',
     } as never);
+    const portraitAt2K = normalizeNodeData('image-generate', {
+      model: 'gpt-image-2',
+      aspectRatio: '4:5',
+      resolution: '2K',
+    } as never);
+    const tallImage = normalizeNodeData('image-generate', {
+      model: 'gpt-image-2',
+      aspectRatio: '9:21',
+      resolution: '4K',
+    } as never);
 
     expect(autoImage.resolution).toBe('1K');
     expect(autoImage.outputFormat).toBe('jpg');
     expect(autoImage.googleSearch).toBe(false);
     expect(squareImage.resolution).toBe('1K');
-    // Kie renders 5:4 and 4:5 at 1K only; every other ratio keeps the full ladder.
-    expect(portraitImage.resolution).toBe('1K');
+    // Kie renders 5:4 and 4:5 at 1K or 4K, and 3:1, 1:3 and 9:21 at 1K only
+    // (kie-resolution-rules-2026-12-16.md); every other ratio keeps the full ladder.
+    expect(portraitImage.resolution).toBe('4K');
+    expect(portraitAt2K.resolution).toBe('1K');
+    expect(tallImage.resolution).toBe('1K');
     expect(landscapeImage.resolution).toBe('4K');
   });
 

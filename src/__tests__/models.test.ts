@@ -126,15 +126,24 @@ describe('Model Pricing', () => {
     });
 
     describe('image resolution metadata', () => {
-        it('limits GPT Image 2 auto and square resolution combinations', () => {
+        it("limits GPT Image 2's resolutions by shape as Kie's pages do", () => {
+            // docs/model-api-references/kie-resolution-rules-2026-12-16.md: 2K does not take 5:4,
+            // 4:5, 3:1, 1:3 or 9:21; 4K does not take 3:1, 1:3 or 9:21. `auto` stays at 1K and 1:1
+            // below 4K (the April pages); the other ratios keep the full ladder.
             expect(getImageResolutionOptions('gpt-image-2', 'auto')).toEqual(['1K']);
             expect(getImageResolutionOptions('gpt-image-2', '1:1')).toEqual(['1K', '2K']);
-            // Kie renders 5:4 and 4:5 at 1K only; the other ratios keep the full ladder.
-            expect(getImageResolutionOptions('gpt-image-2', '4:5')).toEqual(['1K']);
-            expect(getImageResolutionOptions('gpt-image-2', '5:4')).toEqual(['1K']);
-            expect(getImageResolutionOptions('gpt-image-2', '16:9')).toEqual(['1K', '2K', '4K']);
+            expect(getImageResolutionOptions('gpt-image-2', '4:5')).toEqual(['1K', '4K']);
+            expect(getImageResolutionOptions('gpt-image-2', '5:4')).toEqual(['1K', '4K']);
+            for (const ratio of ['3:1', '1:3', '9:21']) {
+                expect(getImageResolutionOptions('gpt-image-2', ratio), ratio).toEqual(['1K']);
+            }
+            for (const ratio of ['16:9', '2:1', '1:2', '21:9']) {
+                expect(getImageResolutionOptions('gpt-image-2', ratio), ratio).toEqual(['1K', '2K', '4K']);
+            }
             expect(isValidImageResolution('gpt-image-2', '4K', '1:1')).toBe(false);
             expect(isValidImageResolution('gpt-image-2', '2K', '4:5')).toBe(false);
+            expect(isValidImageResolution('gpt-image-2', '4K', '4:5')).toBe(true);
+            expect(isValidImageResolution('gpt-image-2', '2K', '9:21')).toBe(false);
             expect(isValidImageResolution('gpt-image-2', '4K', '16:9')).toBe(true);
         });
 
@@ -296,6 +305,8 @@ describe('Model Pricing', () => {
         it('grok video scales by duration and resolution at Kie\'s 2.4 / 4.5 per-second rates', () => {
             expect(getVideoCost('grok-imagine-video', { resolution: '480p', durationSeconds: 6 })).toBe(15);
             expect(getVideoCost('grok-imagine-video', { resolution: '720p', durationSeconds: 10 })).toBe(45);
+            // 1080p at 8 a second from 2026-12-16 (kie-resolution-rules-2026-12-16.md).
+            expect(getVideoCost('grok-imagine-video', { resolution: '1080p', durationSeconds: 6 })).toBe(48);
         });
         it('prices Gemini Omni 1.1 Flash per second without a clip, and flat with one', () => {
             // Kie's per-second rates, re-read 2026-12-16: 4 / 9 / 10 / 22 a second at 360P / 720P /
@@ -318,11 +329,13 @@ describe('Model Pricing', () => {
             expect(isValidVideoDuration('wan-3.0', 30)).toBe(true);
             expect(isValidVideoDuration('wan-3.0', 31)).toBe(false);
         });
-        it('prices Grok Imagine Video 1.5 at the 2.4 / 4.5 per-second rates and refuses 1080p', () => {
-            // docs/model-api-references/grok-imagine-video-1-5.md (2026-10-08).
+        it('prices Grok Imagine Video 1.5 at the 2.4 / 4.5 / 8 per-second rates', () => {
+            // docs/model-api-references/grok-imagine-video-1-5.md (2026-10-08); 1080p priced and
+            // offered from 2026-12-16 (kie-resolution-rules-2026-12-16.md).
             expect(getVideoCost('grok-imagine-video-1.5', { resolution: '480p', durationSeconds: 1 })).toBe(3);
             expect(getVideoCost('grok-imagine-video-1.5', { resolution: '720p', durationSeconds: 15 })).toBe(68);
-            expect(VIDEO_MODELS['grok-imagine-video-1.5'].resolutions).toEqual(['480p', '720p']);
+            expect(getVideoCost('grok-imagine-video-1.5', { resolution: '1080p', durationSeconds: 15 })).toBe(120);
+            expect(VIDEO_MODELS['grok-imagine-video-1.5'].resolutions).toEqual(['480p', '720p', '1080p']);
             expect(getVideoDurationRange('grok-imagine-video-1.5')).toEqual({ min: 1, max: 15, default: 8 });
         });
         it('prices PixVerse V6 by resolution and audio, references included', () => {

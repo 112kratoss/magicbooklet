@@ -1,5 +1,7 @@
 # Image To Video API Documentation
 
+> **Superseded 2026-12-16 for 1080p:** offered at 8 credits a second; "Only one is supported when the resolution is 1080p", so a 1080p run takes one picture. See `kie-resolution-rules-2026-12-16.md`.
+
 > **Superseded 2026-09-04 for pricing (now 2.4 / 4.5 / 8 credits per second), `image_urls` up to 7, and the 1080p tier.** See `reference-audit-2026-09-04.md`.
 >
 > **2026-10-29: Kie's validator takes 7 pictures and refuses an eighth; the app offers 7.** See `kie-catalog-inputs-2026-10-29.md`.

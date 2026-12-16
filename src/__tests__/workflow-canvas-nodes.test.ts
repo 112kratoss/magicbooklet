@@ -37,7 +37,7 @@ describe('workflow canvas node summaries', () => {
     } as never) as ImageGenerateNodeData;
     const gptImage = normalizeNodeData('image-generate', {
       model: 'gpt-image-2',
-      aspectRatio: '4:5',
+      aspectRatio: '9:21',
       resolution: '4K',
       outputFormat: 'png',
       googleSearch: true,
@@ -50,9 +50,9 @@ describe('workflow canvas node summaries', () => {
       '2K • PNG',
     ]);
     expect(getImageGenerateNodeSummary(proImage)[1]).toBe('1K • JPG');
-    // Kie renders 5:4 and 4:5 at 1K only, so normalization clamps the requested 4K.
+    // Kie renders 9:21 at 1K only, so normalization clamps the requested 4K.
     expect(getImageGenerateNodeSummary(gptImage)).toEqual([
-      'Aspect 4:5',
+      'Aspect 9:21',
       '1K',
     ]);
   });

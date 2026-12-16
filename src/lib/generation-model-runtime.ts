@@ -1049,7 +1049,8 @@ function validationConfigForModel(
   modelId: string,
 ): Record<string, unknown> {
   const rules: Array<Record<string, unknown>> = [];
-  if (kind === 'image' && isGptImage25ModelId(modelId)) {
+  // GPT Image 2 and 2.5 render some sizes at some shapes only (getImageResolutionOptions).
+  if (kind === 'image' && (modelId === 'gpt-image-2' || isGptImage25ModelId(modelId))) {
     rules.push(...aspectRatioResolutionRules(modelId));
   }
   if (kind === 'image' && modelId === 'ideogram-character') {
@@ -1061,39 +1062,6 @@ function validationConfigForModel(
       min: 1,
       message: 'Add at least one character reference image.',
     });
-  }
-  if (kind === 'image' && modelId === 'gpt-image-2') {
-    rules.push(
-      {
-        type: 'control-options',
-        key: 'resolution',
-        options: ['1K'],
-        conditions: [
-          { source: 'setting', key: 'aspectRatio', operator: 'equals', value: 'auto' },
-        ],
-        message: 'GPT Image 2 supports 1K output when aspect ratio is automatic.',
-      },
-      {
-        type: 'control-options',
-        key: 'resolution',
-        options: ['1K', '2K'],
-        conditions: [
-          { source: 'setting', key: 'aspectRatio', operator: 'equals', value: '1:1' },
-        ],
-        message: 'GPT Image 2 supports 1K or 2K output for square images.',
-      },
-      {
-        // Kie: "5:4 and 4:5 aspect ratios only support 1K images" (image-to-image), and
-        // both sit in the list text-to-image cannot render at 2K or 4K.
-        type: 'control-options',
-        key: 'resolution',
-        options: ['1K'],
-        conditions: [
-          { source: 'setting', key: 'aspectRatio', operator: 'in', value: ['5:4', '4:5'] },
-        ],
-        message: 'GPT Image 2 renders 5:4 and 4:5 at 1K only.',
-      },
-    );
   }
   const imageOrientationMax = kind === 'motion' ? MOTION_IMAGE_ORIENTATION_MAX_DURATION_SECONDS[modelId] : undefined;
   if (imageOrientationMax !== undefined) {

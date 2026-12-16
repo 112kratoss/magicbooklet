@@ -4,6 +4,10 @@
 > frames there, and keeps the start frame beside up to 7 pictures); its docs page's 1-picture cap is not what Kie
 > runs. See `kie-catalog-inputs-2026-10-29.md`.
 
+> **Superseded 2026-12-16 for 1080p:** offered at 8 credits a second. The page says "Only one is supported when
+> the resolution is 1080p" of `image_urls` (the pictures); the start and end frames travel in their own fields.
+> See `kie-resolution-rules-2026-12-16.md`.
+
 Captured from `https://docs.kie.ai/market/grok-imagine/1-5-preview.md` (OpenAPI body) and the
 market page `https://kie.ai/grok-imagine-video-1.5` (`pricingDesc`,
 `scripts/ops/kie-evidence.mjs price grok-imagine-video-1.5`). Credits are Kie credits 1:1

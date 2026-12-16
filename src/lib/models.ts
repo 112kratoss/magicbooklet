@@ -120,7 +120,9 @@ export const IMAGE_MODELS = {
         maxImages: 16,
         supportsGoogleSearch: false,
         supportsOutputFormat: false,
-        aspectRatios: ['auto', '1:1', '5:4', '9:16', '21:9', '16:9', '4:3', '3:2', '4:5', '3:4', '2:3'] as const,
+        // 2:1, 1:2, 3:1, 1:3 and 9:21 added 2026-12-16 with Kie's resolution rules for them
+        // (docs/model-api-references/kie-resolution-rules-2026-12-16.md).
+        aspectRatios: ['auto', '1:1', '5:4', '9:16', '21:9', '16:9', '4:3', '3:2', '4:5', '3:4', '2:3', '2:1', '1:2', '3:1', '1:3', '9:21'] as const,
         resolutions: ['1K', '2K', '4K'] as const,
         outputFormats: ['jpg'] as const,
         pricing: {
@@ -653,14 +655,20 @@ export type ImageResolution = '1K' | '2K' | '3K' | '4K';
 export type ImageOutputFormat = 'jpg' | 'png';
 export type ImageQualityMode = 'standard' | 'turbo' | 'balanced' | 'quality';
 
-const GPT_IMAGE_2_AUTO_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
+const GPT_IMAGE_2_ONE_K_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
 const GPT_IMAGE_2_SQUARE_RESOLUTIONS = ['1K', '2K'] as const satisfies readonly ImageResolution[];
+const GPT_IMAGE_2_NO_2K_RESOLUTIONS = ['1K', '4K'] as const satisfies readonly ImageResolution[];
 /**
- * Kie renders GPT Image 2 at 5:4 and 4:5 in 1K only ("5:4 and 4:5 aspect ratios only
- * support 1K images" on image-to-image; text-to-image lists both among the ratios
- * unsupported at 2K and 4K). Offering 2K/4K there creates a task Kie then fails.
+ * Kie's GPT Image 2 pages (both endpoints, read 2026-12-16): "for 2K resolution, the
+ * following aspect ratios are not supported: 5:4, 4:5, 3:1, 1:3, and 9:21. for 4K
+ * resolution, the following aspect ratios are not supported: 3:1, 1:3, and 9:21." So 3:1,
+ * 1:3 and 9:21 render at 1K only, and 5:4 and 4:5 at 1K or 4K. `auto` stays at 1K and 1:1
+ * below 4K: the April pages said so ("otherwise, the task will fail to create") and the
+ * current ones neither restate nor lift it. Offering a size Kie refuses creates a task Kie
+ * then fails. Evidence: docs/model-api-references/kie-resolution-rules-2026-12-16.md.
  */
-const GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS: readonly string[] = ['auto', '5:4', '4:5'];
+const GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS: readonly string[] = ['auto', '3:1', '1:3', '9:21'];
+const GPT_IMAGE_2_NO_2K_ASPECT_RATIOS: readonly string[] = ['5:4', '4:5'];
 
 export const GPT_IMAGE_2_5_MODEL_IDS = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'] as const;
 export type GptImage25ModelId = typeof GPT_IMAGE_2_5_MODEL_IDS[number];
@@ -716,7 +724,11 @@ export function getImageResolutionOptions(
     }
 
     if (GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS.includes(selectedAspectRatio)) {
-        return GPT_IMAGE_2_AUTO_RESOLUTIONS;
+        return GPT_IMAGE_2_ONE_K_RESOLUTIONS;
+    }
+
+    if (GPT_IMAGE_2_NO_2K_ASPECT_RATIOS.includes(selectedAspectRatio)) {
+        return GPT_IMAGE_2_NO_2K_RESOLUTIONS;
     }
 
     if (selectedAspectRatio === '1:1') {
@@ -1083,17 +1095,21 @@ export const VIDEO_MODELS = {
             max: 30,
             default: 6,
         } as const,
-        resolutions: ['480p', '720p'] as const,
+        // 1080p takes one picture ("Only one is supported when the resolution is 1080p"): the
+        // catalog's input constraint holds a 1080p run to one (videoInputConstraints).
+        resolutions: ['480p', '720p', '1080p'] as const,
         modeOptions: [
             { value: 'normal', label: 'Normal' },
             { value: 'fun', label: 'Fun' },
         ] as const,
         // Kie raised these from 1.6 / 3 to 2.4 / 4.5 credits per second between the
-        // 2026-04-27 evidence capture and 2026-09-04 (a 1080p tier at 8 exists too, not
-        // exposed here). Passing the old rate through under-billed every run by a third.
+        // 2026-04-27 evidence capture and 2026-09-04. Passing the old rate through
+        // under-billed every run by a third. 1080p at 8 offered from 2026-12-16
+        // (docs/model-api-references/kie-resolution-rules-2026-12-16.md).
         pricing: {
             '480p': 2.4,
             '720p': 4.5,
+            '1080p': 8,
         },
     },
     'seedance-2-5': {
@@ -1303,13 +1319,15 @@ export const VIDEO_MODELS = {
             max: 15,
             default: 8,
         } as const,
-        // The schema also takes 1080p, which the market page does not price, so it does
-        // not ship (docs/model-api-references/grok-imagine-video-1-5.md, read 2026-10-08).
-        resolutions: ['480p', '720p'] as const,
+        // 1080p, priced since (8 a second), takes one picture: the catalog's input constraint
+        // holds a 1080p run to one, the frames riding beside it in their own fields
+        // (docs/model-api-references/kie-resolution-rules-2026-12-16.md).
+        resolutions: ['480p', '720p', '1080p'] as const,
         modeOptions: [] as const,
         pricing: {
             '480p': 2.4,
             '720p': 4.5,
+            '1080p': 8,
         },
     },
     'pixverse-v6': {
