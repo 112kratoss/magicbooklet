@@ -111,9 +111,11 @@ export interface EnhancerPlaybook {
    */
   ownsShotLabels?: boolean;
   /**
-   * The timeline compiler opens each later beat on the cut the planner names for it ("A hard cut to
-   * a medium shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take
-   * note lands: for a playbook whose rules ask the planner for both (Kling 4.5 Preview).
+   * The planner's rules ask it to name each cut, and the compiler writes the cut where it lands.
+   * The timeline compiler opens each later beat on the cut named for it ("A hard cut to a medium
+   * shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take note lands
+   * (Kling 4.5 Preview); the shot-script compiler opens each later segment on the cut into it,
+   * whichever of the two shots the planner named it on (Kling 4.0).
    */
   writesCuts?: boolean;
   strategyRules: string[];
@@ -1426,6 +1428,8 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     // the exclusions worth writing, since the model may add both: a creator's own go in the prompt.
     inlineExclusions: true,
     ownsShotLabels: true,
+    // Its examples open a segment on the cut into it ("3–7 seconds: Cut to …").
+    writesCuts: true,
     strategyRules: [
       'Write Kling 4.0 as its own guide lays a prompt out: the overall setting first (the place and its textures, the visual style, the camera’s tone), then the sequence of events as one beat per segment of the clip, then the sound. The app writes each segment’s seconds ("0-5s:"), so write no time stamps.',
       'Give each beat what is seen, the action and the emotion, then its camera: framing, direction and speed ("slow push-in"). Write concrete visuals (side light outlining the bottle, worn edges on the table), never "premium" or "cinematic".',

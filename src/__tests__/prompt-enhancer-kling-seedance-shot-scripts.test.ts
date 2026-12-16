@@ -158,6 +158,47 @@ describe('a Kling 4.0 clip of one beat', () => {
     expect(cut).not.toContain('One continuous shot');
     expect(cut).toContain('a quick cut to her smiling face');
   });
+
+  it.each([
+    'a baker flips her sign, cut to her smiling face',
+    'a baker flips her sign, then the camera cuts to her smile',
+    'a baker flips her sign with no music but a quick cut to her smile',
+  ])('is not told it is one take where the creator asks for a cut: "%s"', (request) => {
+    expect(enhanced('kling-4.0', ONE_BEAT_PLAN, { duration: 5 }, request)).not.toContain('One continuous shot');
+  });
+});
+
+describe('a clip of one beat whose words name a cut that is ruled out or is not the film\'s', () => {
+  // Review of PR 1099: "no jump cuts" and "the knife cuts to the board" read as cuts asked for, and
+  // the one-take line was dropped; Wan 3.0 had written its own on every clip of one beat.
+  it.each([
+    ['kling-4.0', /^One continuous shot, no cuts\. /],
+    ['wan-3.0', /^Generate single shot\. /],
+  ])('keeps %s\'s one-take line where the creator asks for no jump cuts', (model, oneTake) => {
+    const prompt = enhanced(model, ONE_BEAT_PLAN, { duration: 5, sound: true }, 'a baker flips her sign in one take, no jump cuts');
+
+    expect(prompt).toMatch(oneTake);
+  });
+
+  it('keeps it where the words are a line someone says', () => {
+    const line = 'Baker (laughing): "Then cut to the chase!"';
+    const prompt = enhanced('kling-4.0', {
+      ...ONE_BEAT_PLAN,
+      dialogue: line,
+      shots: [shot({ actionBeat: 'Medium shot: she flips the sign and laughs.', dialogue: line })],
+    }, { duration: 5 }, 'a baker flips her sign and says "Then cut to the chase!"');
+
+    expect(prompt).toMatch(/^One continuous shot, no cuts\. /);
+  });
+
+  it('keeps it where a knife, not the film, cuts to the board', () => {
+    const prompt = enhanced('kling-4.0', {
+      ...ONE_BEAT_PLAN,
+      shots: [shot({ actionBeat: 'Close-up: the knife cuts to the board in one stroke.' })],
+    }, { duration: 5 }, 'a baker slices a warm loaf');
+
+    expect(prompt).toMatch(/^One continuous shot, no cuts\. /);
+  });
 });
 
 describe('a cut the creator asks Kling 4.0 for', () => {
@@ -186,6 +227,18 @@ describe('a cut the creator asks Kling 4.0 for', () => {
     expect(prompt).not.toContain('carries on into the next moment');
   });
 
+  it('is not written where the transition is part of the picture, as "the glow fades" is', () => {
+    const prompt = enhanced('kling-4.0', plan('The glow fades as she turns to the door.'), { duration: 10 }, REQUEST);
+
+    expect(prompt).not.toContain('The glow fades');
+  });
+
+  it('is written where the transition is a dissolve named with where it goes', () => {
+    const prompt = enhanced('kling-4.0', plan('Slow dissolve to the shop sign.'), { duration: 10 }, REQUEST);
+
+    expect(prompt).toMatch(/^5-10s: Slow dissolve to the shop sign\. Medium close-up/m);
+  });
+
   it('is left to Seedance 2.5\'s shot list, whose numbered shots are its cuts', () => {
     const prompt = enhanced('seedance-2-5', plan('Cut to the shop sign.'), { duration: 10, sound: true }, REQUEST);
 
@@ -193,8 +246,51 @@ describe('a cut the creator asks Kling 4.0 for', () => {
   });
 });
 
+describe('a cut the planner names on the shot it cuts into', () => {
+  // Review of PR 1099: LTX's and Kling 4.5 Preview's planners name a cut on the shot it cuts into.
+  // Read only from the shot before, such a cut came a segment late, and on a last shot never.
+  const sequence = (transitions: [string, string, string]) => ({
+    ...PLAN,
+    durationBudget: '15s',
+    shots: [
+      shot({ index: 1, transition: transitions[0] }),
+      shot({ index: 2, actionBeat: 'She flips the sign.', transition: transitions[1] }),
+      shot({ index: 3, actionBeat: 'She waves to a neighbour.', transition: transitions[2] }),
+    ],
+  });
+
+  it('opens the segment it cuts into, in a clip of two beats', () => {
+    const plan = { ...PLAN, shots: [PLAN.shots[0], { ...PLAN.shots[1], transition: 'Cut to the shop sign.' }] };
+    const prompt = enhanced('kling-4.0', plan, { duration: 10 }, REQUEST);
+
+    expect(prompt).toMatch(/^5-10s: Cut to the shop sign\. Medium close-up: she flips the sign/m);
+    expect(count(prompt, 'Cut to the shop sign')).toBe(1);
+  });
+
+  it.each([
+    ['the shot it cuts into', ['', 'Cut to the sign.', 'Cut to the street.']],
+    ['the shot before it, as Kling 4.0\'s planner is told', ['Cut to the sign.', 'Cut to the street.', '']],
+  ] as Array<[string, [string, string, string]]>)('opens each segment on its cut, named on %s', (_side, transitions) => {
+    const prompt = enhanced('kling-4.0', sequence(transitions), { duration: 15 }, REQUEST);
+
+    expect(prompt).toMatch(/^5-10s: Cut to the sign\. She flips the sign\./m);
+    expect(prompt).toMatch(/^10-15s: Cut to the street\. She waves to a neighbour\./m);
+    expect(prompt).toMatch(/^0-5s: Wide shot/m);
+  });
+
+  it('opens the clip on a first shot\'s fade in, and closes it on a last shot\'s fade to black', () => {
+    const plan = { ...PLAN, shots: [{ ...PLAN.shots[0], transition: 'Fade in from black.' }, { ...PLAN.shots[1], transition: 'Fade to black.' }] };
+    const prompt = enhanced('kling-4.0', plan, { duration: 10 }, REQUEST);
+
+    expect(prompt).toMatch(/^0-5s: Fade in from black\. Wide shot/m);
+    expect(prompt).toMatch(/^5-10s: Medium close-up[^\n]*"Morning, everyone\." Fade to black\.$/m);
+  });
+});
+
 describe('a Kling 4.0 clip whose creator rules out speech', () => {
-  it('closes on "no dialogue", the words of Kling\'s own example for a clip with none', () => {
+  // Review of PR 1099: Kling's guide says a clip with none says so in its audio, not among the
+  // things to leave out.
+  it('says "No dialogue" under Audio, where Kling\'s own example says it', () => {
     const prompt = enhanced('kling-4.0', {
       ...PLAN,
       dialogue: '',
@@ -202,7 +298,8 @@ describe('a Kling 4.0 clip whose creator rules out speech', () => {
       shots: PLAN.shots.map((each) => ({ ...each, dialogue: '' })),
     }, { duration: 10 }, 'a baker opens her shop at dawn, no dialogue');
 
-    expect(prompt).toMatch(/No dialogue, no watermark\.$/);
+    expect(prompt).toMatch(/^Audio: A metal shutter rattles, then a single bell chimes\. No dialogue\.$/m);
+    expect(count(prompt.toLowerCase(), 'no dialogue')).toBe(1);
   });
 });
 
@@ -319,6 +416,31 @@ describe('a Seedance 2.5 clip and its sound switch', () => {
     const quiet = enhanced('seedance-2-5', { ...PLAN, audioCue: '' }, { duration: 10, sound: true }, REQUEST);
 
     expect(quiet).toContain('Natural ambient sound only, no BGM.');
+  });
+
+  // Review of PR 1099: music the planner wrote outside the sound cue, or the creator asked for, was
+  // contradicted by "no BGM".
+  it.each([
+    ['the planner wrote it into the scene', { ...PLAN, audioCue: '', ambience: 'A lo-fi song plays softly from the shop radio.' }, REQUEST],
+    ['the creator asked for it', { ...PLAN, audioCue: '' }, `${REQUEST}, with gentle piano music`],
+  ])('asks for no BGM nowhere music is called for, as where %s', (_where, plan, request) => {
+    const prompt = enhanced('seedance-2-5', plan, { duration: 10, sound: true }, request);
+
+    expect(prompt).not.toMatch(/no BGM/i);
+  });
+
+  it('still asks for no BGM where the creator rules music out', () => {
+    const prompt = enhanced('seedance-2-5', { ...PLAN, audioCue: '' }, { duration: 10, sound: true }, `${REQUEST}, no music`);
+
+    expect(prompt).toContain('Natural ambient sound only, no BGM.');
+  });
+
+  it('still asks for no BGM where only a line someone says names a song', () => {
+    const line = 'Baker (softly): "This song was my grandmother\'s."';
+    const plan = { ...PLAN, audioCue: '', dialogue: line, shots: [PLAN.shots[0], { ...PLAN.shots[1], dialogue: line }] };
+    const prompt = enhanced('seedance-2-5', plan, { duration: 10, sound: true }, 'a baker opens her shop at dawn and says "This song was my grandmother\'s."');
+
+    expect(prompt).toContain('Natural ambient sound only, no BGM.');
   });
 
   it('asks for no subtitles on a talking clip whose creator did not, ByteDance\'s own fix for burnt-in lines', () => {
