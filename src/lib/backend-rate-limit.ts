@@ -121,6 +121,12 @@ export const ADMIN_USER_SANCTION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+export const ADMIN_REFERRAL_PARTNER_RATE_LIMIT = {
+  scope: 'admin-referral-partner',
+  limit: 30,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const POST_REPORT_RATE_LIMIT = {
   scope: 'post-report:submit',
   limit: 10,

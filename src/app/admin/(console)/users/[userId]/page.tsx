@@ -5,11 +5,16 @@ import { ArrowLeft, ExternalLink, ShieldBan } from 'lucide-react';
 import { Surface, Text } from '@/components/DesignSystem';
 import { listAdminCreditAdjustments } from '@/lib/admin-credit-adjustment-service';
 import {
+  CREATOR_PARTNER_INVITER_PERCENT,
+  getAdminReferralPartnerState,
+} from '@/lib/admin-referral-partner-service';
+import {
   getAdminUserAccountState,
   listAdminUserSanctions,
 } from '@/lib/admin-user-sanction-service';
 import { getAdminUserDetail } from '@/lib/admin-users-service';
 import { formatTokenSubunitsAsUsd } from '@/lib/creator-payouts';
+import { loadReferralProgramTerms } from '@/lib/referral-route-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import {
@@ -27,6 +32,7 @@ import {
 } from '../../AdminUi';
 import { CreditAdjustmentForm } from './CreditAdjustmentForm';
 import { GenerationModerationControls } from './GenerationModerationControls';
+import { ReferralPartnerForm } from './ReferralPartnerForm';
 import { UserNotFoundPanel } from './UserNotFoundPanel';
 import { UserSanctionForm } from './UserSanctionForm';
 
@@ -60,10 +66,14 @@ export default async function AdminUserDetailPage({
 
   // Unknown histories or access state must reach the console's recoverable
   // error boundary; empty histories and "not suspended" are factual claims.
-  const [adjustments, sanctions, accountState] = await Promise.all([
+  // The program's terms only name the standard rate beside the partner form,
+  // so a failed read (null) leaves the words generic rather than failing the page.
+  const [adjustments, sanctions, accountState, partner, programTerms] = await Promise.all([
     listAdminCreditAdjustments(client, userId),
     listAdminUserSanctions(client, userId),
     getAdminUserAccountState(client, userId),
+    getAdminReferralPartnerState(client, userId),
+    loadReferralProgramTerms(),
   ]);
 
   return (
@@ -214,6 +224,43 @@ export default async function AdminUserDetailPage({
           </DataTable>
         )}
       </section>
+
+      {/* A guest session invites nobody, so it has no partner rate to set. */}
+      {detail.accountKind === 'registered' ? (
+        <>
+          <section className="mt-8">
+            <ReferralPartnerForm
+              userId={detail.profile.id}
+              partnerPercent={partner.inviterRewardBps === null ? null : partner.inviterRewardBps / 100}
+              creatorPartnerPercent={CREATOR_PARTNER_INVITER_PERCENT}
+              programPercent={programTerms?.inviterPercent ?? null}
+            />
+          </section>
+
+          {partner.history.length > 0 ? (
+            <section className="mt-8">
+              <Text as="h2" variant="cardTitle" className="mb-3">Creator partner decisions</Text>
+              <DataTable columns={['Date', 'Decision', 'Reason', 'Operator']}>
+                {partner.history.map((decision) => (
+                  <tr key={decision.id}>
+                    <Td>{formatTimestamp(decision.createdAt)}</Td>
+                    <Td>
+                      <StatusBadge
+                        status={decision.inviterRewardBps === null
+                          ? 'ended'
+                          : `partner ${decision.inviterRewardBps / 100}%`}
+                        tone={decision.inviterRewardBps === null ? 'neutral' : 'ok'}
+                      />
+                    </Td>
+                    <Td truncateWidth={320}>{decision.reason}</Td>
+                    <Td mono>{shortId(decision.reviewerId)}</Td>
+                  </tr>
+                ))}
+              </DataTable>
+            </section>
+          ) : null}
+        </>
+      ) : null}
 
       <section className="mt-8">
         <CreditAdjustmentForm
