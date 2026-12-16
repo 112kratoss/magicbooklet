@@ -55,6 +55,8 @@ export const SEEDANCE_PREVIEW_WORDS = {
   started: 'Your final video is on its way. It will appear in your creations.',
   /** A start whose answer never came: it may have started, so the person looks first. */
   unconfirmed: 'We could not confirm the finish started. Check your creations before trying again.',
+  /** The server's refusal of a second finish at a resolution while the first is running. */
+  finishUnderWay: 'This finish is already on its way. It will appear in your creations.',
   loadFailed: 'Could not load this preview’s finish.',
   startFailed: 'Could not finish this preview.',
 } as const;

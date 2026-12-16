@@ -212,6 +212,12 @@ describe('the settings a creation post shows everyone', () => {
       .toBe('9:16 · 720P · 5s · Sound off');
   });
 
+  it("names a Seedance 2.5 preview's resolution as the creators do", () => {
+    // Review of #1102, finding 10: upper-cased like a resolution, it read "PREVIEW".
+    expect(line({ category: 'video', model: 'seedance-2-5', workflow_settings: { model: 'seedance-2-5', aspectRatio: '16:9', duration: 5, resolution: 'preview', sound: true } }))
+      .toBe('16:9 · Preview · 5s · Sound on');
+  });
+
   // The start stores `sound: false` for every model without the switch: Veo 3.1, Grok Imagine and
   // Gemini Omni clips carry their own audio, and the others say nothing of it.
   it.each([

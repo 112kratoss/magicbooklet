@@ -3,7 +3,8 @@
 import { Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { isUnconfirmedOutcome, readJsonResponse } from '@/lib/read-json-response';
+import { isAmbiguousWebFinishFailure } from '@/lib/generation-model-client';
+import { readJsonResponse } from '@/lib/read-json-response';
 import {
   parseSeedancePreviewFinishOffer,
   SEEDANCE_PREVIEW_MODEL_ID,
@@ -47,6 +48,8 @@ export default function SeedancePreviewFinishPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [pending, setPending] = useState<SeedanceFinishResolution | null>(null);
+  // Bumped to read the offer again: after a refusal for a changed price, the next press sends the new one.
+  const [offerReads, setOfferReads] = useState(0);
   const keys = useRef(new Map<SeedanceFinishResolution, string>());
 
   useEffect(() => {
@@ -72,7 +75,7 @@ export default function SeedancePreviewFinishPanel({
     return () => {
       cancelled = true;
     };
-  }, [accessToken, generationId, localState]);
+  }, [accessToken, generationId, localState, offerReads]);
 
   if (localState === 'not-a-preview' || localState === 'not-ready') return null;
 
@@ -96,18 +99,21 @@ export default function SeedancePreviewFinishPanel({
         },
         body: JSON.stringify({ resolution: option.resolution, expectedCostCredits: option.costCredits }),
       });
-      const data = await readJsonResponse<{ success?: boolean; generationId?: string | null; error?: string }>(response);
+      const data = await readJsonResponse<{ success?: boolean; generationId?: string | null; error?: string; code?: string }>(response);
       if (response.ok && data.success) {
         keys.current.delete(option.resolution);
         onStarted(typeof data.generationId === 'string' ? data.generationId : null);
         return;
       }
-      if (isUnconfirmedOutcome(response, data)) {
+      // Under way, still starting under this key, or a fault that names no refusal: the finish
+      // may have begun, so the key is kept and the next press replays it.
+      if (isAmbiguousWebFinishFailure({ status: response.status, code: data.code })) {
         setStartError(SEEDANCE_PREVIEW_WORDS.unconfirmed);
         return;
       }
       // A refusal is final for this key: a later press asks again with a new one.
       keys.current.delete(option.resolution);
+      if (data.code === 'cost_changed') setOfferReads((reads) => reads + 1);
       setStartError(data.error || SEEDANCE_PREVIEW_WORDS.startFailed);
     } catch {
       setStartError(SEEDANCE_PREVIEW_WORDS.unconfirmed);

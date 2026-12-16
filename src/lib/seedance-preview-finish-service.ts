@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { resolveLinkedAccountIds } from '@/lib/account-identity';
 import { enforceBackendRateLimit, MEDIA_GENERATION_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import type { CatalogPlatform } from '@/lib/generation-model-catalog';
 import {
@@ -26,6 +27,7 @@ import { loadUnifiedGenerationCatalog } from '@/lib/unified-generation-start-ser
 import {
   isSeedanceFinishResolution,
   SEEDANCE_FINISH_RESOLUTIONS,
+  SEEDANCE_FINISHED_PREVIEW_KEY,
   SEEDANCE_PREVIEW_CLIP_SECONDS_KEY,
   SEEDANCE_PREVIEW_MODEL_ID,
   SEEDANCE_PREVIEW_WORDS,
@@ -69,6 +71,7 @@ export type SeedancePreviewFinishErrorCode =
   | 'PREVIEW_NOT_READY'
   | 'PREVIEW_EXPIRED'
   | 'PREVIEW_UNAVAILABLE'
+  | 'PREVIEW_FINISH_IN_PROGRESS'
   | 'INVALID_REQUEST';
 
 export class SeedancePreviewFinishError extends Error {
@@ -104,22 +107,51 @@ export function seedancePreviewClipSeconds(row: SeedancePreviewRow): number[] | 
   return seconds.every((entry): entry is number => entry !== null) ? seconds : null;
 }
 
+/**
+ * The caller's preview: theirs, or made as a guest since linked to them, as Studio's list and the
+ * app's Creations show it (`resolveLinkedAccountIds`).
+ */
 export async function loadOwnSeedancePreview(
   adminSupabase: SupabaseClient,
   userId: string,
   generationId: string,
+  ownerUserIds?: string[],
 ): Promise<SeedancePreviewRow> {
+  const owners = ownerUserIds ?? await resolveLinkedAccountIds(adminSupabase, userId);
   const { data, error } = await adminSupabase
     .from('generations')
     .select(SEEDANCE_PREVIEW_COLUMNS)
     .eq('id', generationId)
-    .eq('user_id', userId)
+    .in('user_id', owners)
     .maybeSingle();
   if (error) throw error;
   if (!isRecord(data)) {
     throw new SeedancePreviewFinishError('Creation not found.', 404, 'NOT_FOUND');
   }
   return data as unknown as SeedancePreviewRow;
+}
+
+/**
+ * Whether a finish of this preview at this resolution is still running. The clients keep a key
+ * per finish only in memory, so after a lost answer and a reload a press comes with a new one:
+ * this keeps that press from starting, and charging for, the same finish again.
+ */
+async function seedancePreviewFinishUnderWay(
+  adminSupabase: SupabaseClient,
+  ownerUserIds: string[],
+  previewId: string,
+  resolution: SeedanceFinishResolution,
+): Promise<boolean> {
+  const { data, error } = await adminSupabase
+    .from('generations')
+    .select('id')
+    .in('user_id', ownerUserIds)
+    .eq(`workflow_settings->>${SEEDANCE_FINISHED_PREVIEW_KEY}`, previewId)
+    .eq('workflow_settings->>resolution', resolution)
+    .in('status', ['pending', 'waiting', 'processing'])
+    .limit(1);
+  if (error) throw error;
+  return Array.isArray(data) && data.length > 0;
 }
 
 /** Why this preview cannot be finished now, or null when it can. */
@@ -325,13 +357,19 @@ export async function startSeedancePreviewFinishForRoute({
     client: adminSupabase,
     userId,
     idempotencyKey: getGenerationStartIdempotencyKey(request, body),
-    // The preview is part of what was asked: one key for two previews is a conflict.
-    requestHash: hashGenerationStartRequest({ ...body, seedancePreviewGenerationId: generationId }),
+    // What is finished, and at what: the preview is part of it, so one key for two previews is a
+    // conflict. The price shown is not: a retry after the price moved replays the finish it may
+    // have started rather than be refused, and the press after that start a second one.
+    requestHash: hashGenerationStartRequest({ resolution, seedancePreviewGenerationId: generationId }),
     owner: getGenerationStartLockOwner(request),
     start: async (clientRequestKeyHash) => {
-      const row = await loadOwnSeedancePreview(adminSupabase, userId, generationId);
+      const owners = await resolveLinkedAccountIds(adminSupabase, userId);
+      const row = await loadOwnSeedancePreview(adminSupabase, userId, generationId, owners);
       const refusal = seedancePreviewFinishRefusal(row, now);
       if (refusal) throw refusal;
+      if (await seedancePreviewFinishUnderWay(adminSupabase, owners, row.id, resolution)) {
+        throw new SeedancePreviewFinishError(SEEDANCE_PREVIEW_WORDS.finishUnderWay, 409, 'PREVIEW_FINISH_IN_PROGRESS');
+      }
       const operation = requireSeedanceOperation(snapshot);
       const providerModelId = requireFinishProviderModelId(operation);
       const cost = priceSeedancePreviewFinish(operation, row, resolution);

@@ -97,6 +97,55 @@ describe('Make final in Studio', () => {
     expect(keys[1]).not.toBe(keys[0]);
   });
 
+  it.each([
+    ['a start still under way', 409, { code: 'submission_pending', error: 'Your run is being submitted.' }],
+    ['the same key still starting', 409, { code: 'GENERATION_START_IN_PROGRESS', error: 'This start is already in progress.' }],
+    ['a server fault that names no refusal', 500, { error: 'Failed to finish this preview.' }],
+  ])('keeps its key after %s, so the next press cannot start a second finish', async (_case, status, body) => {
+    // Review of #1102, finding 1: each of these answers may mean the finish started.
+    const keys: string[] = [];
+    let answer = () => json(body, status);
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return json(OFFER);
+      keys.push((init.headers as Record<string, string>)['Idempotency-Key']);
+      return answer();
+    }));
+    const onStarted = renderPanel();
+
+    fireEvent.click(await screen.findByRole('button', { name: '1080p · 790 credits' }));
+    expect(await screen.findByText(SEEDANCE_PREVIEW_WORDS.unconfirmed)).toBeTruthy();
+    answer = () => json({ success: true, generationId: 'finish-1' });
+    fireEvent.click(screen.getByRole('button', { name: '1080p · 790 credits' }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith('finish-1'));
+
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('reads the prices again when the price changed, so the next press sends the new one', async () => {
+    // Review of #1102, finding 6: a stale price was sent, and refused, on every press.
+    let offer = OFFER;
+    const gets = vi.fn(async () => json(offer));
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return gets();
+      posts.push(JSON.parse(String(init.body)));
+      return posts.length === 1
+        ? json({ code: 'cost_changed', error: 'The price of this run changed. Check the updated cost and generate again.' }, 409)
+        : json({ success: true, generationId: 'finish-1' });
+    }));
+    const onStarted = renderPanel();
+
+    fireEvent.click(await screen.findByRole('button', { name: '1080p · 790 credits' }));
+    offer = { ...OFFER, options: [{ resolution: '1080p', label: '1080p', costCredits: 812 }, OFFER.options[1]] };
+    expect(await screen.findByRole('button', { name: '1080p · 812 credits' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '1080p · 812 credits' }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith('finish-1'));
+
+    expect(gets).toHaveBeenCalledTimes(2);
+    expect(posts[1]).toEqual({ resolution: '1080p', expectedCostCredits: 812 });
+  });
+
   it('draws nothing for a preview still rendering, and only its closing words once the window has passed', async () => {
     const fetchMock = vi.fn(async () => json(OFFER));
     vi.stubGlobal('fetch', fetchMock);

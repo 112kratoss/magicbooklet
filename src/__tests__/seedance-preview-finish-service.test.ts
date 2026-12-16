@@ -83,21 +83,37 @@ function snapshot(operation: GenerationModelOperationalConfig = codeOperation())
   } as PublishedGenerationModelCatalogSnapshot;
 }
 
-/** The two reads the finish makes: the preview (owner-scoped) and its saved inputs. */
-function fakeSupabase(row: SeedancePreviewRow | null, inputs: unknown[] = []) {
+/**
+ * The reads the finish makes: the accounts linked to the caller, the preview (theirs), a finish of
+ * it still under way, and its saved inputs.
+ */
+function fakeSupabase(
+  row: SeedancePreviewRow | null,
+  inputs: unknown[] = [],
+  { linked = [], underWay = [] }: { linked?: string[]; underWay?: unknown[] } = {},
+) {
   const asked: Array<{ table: string; filters: Array<[string, unknown]> }> = [];
   const client = {
     from(table: string) {
       const entry = { table, filters: [] as Array<[string, unknown]> };
       asked.push(entry);
-      const query = {
+      const query: Record<string, unknown> = {
         select: () => query,
         eq: (column: string, value: unknown) => {
           entry.filters.push([column, value]);
           return query;
         },
+        in: (column: string, values: unknown) => {
+          entry.filters.push([column, values]);
+          return query;
+        },
         maybeSingle: async () => ({ data: row, error: null }),
         order: async () => ({ data: inputs, error: null }),
+        limit: async () => ({ data: underWay, error: null }),
+        // The linked accounts' read is awaited as it stands.
+        then: table === 'profiles'
+          ? (resolve: (value: unknown) => unknown) => resolve({ data: linked.map((id) => ({ id })), error: null })
+          : undefined,
       };
       return query;
     },
@@ -179,7 +195,25 @@ describe('the offer', () => {
       ],
     });
     // The preview is read as its owner's only.
-    expect(asked[0]).toEqual({ table: 'generations', filters: [['id', 'preview-1'], ['user_id', 'user-1']] });
+    expect(asked.find((entry) => entry.table === 'generations'))
+      .toEqual({ table: 'generations', filters: [['id', 'preview-1'], ['user_id', ['user-1']]] });
+  });
+
+  it('finds a preview made as a guest before the account was linked, as the list shows it', async () => {
+    // Review of #1102, finding 3: Studio lists a linked guest's creations, so Make final must find them.
+    const { client, asked } = fakeSupabase(preview({ user_id: 'guest-1' }), [], { linked: ['guest-1'] });
+    const offer = await readSeedancePreviewFinishOffer({
+      adminSupabase: client,
+      userId: 'user-1',
+      generationId: 'preview-1',
+      platform: 'web',
+      now: NOW,
+      loadCatalog: vi.fn(async () => snapshot()) as never,
+    });
+
+    expect(offer.state).toBe('open');
+    expect(asked.find((entry) => entry.table === 'generations')!.filters)
+      .toContainEqual(['user_id', ['user-1', 'guest-1']]);
   });
 
   it('offers nothing, and reads no catalog, once the window has closed or before the preview is ready', async () => {
@@ -334,6 +368,32 @@ describe('starting a finish', () => {
   ])('refuses %s before reading anything', async (_name, body) => {
     await expect(start(body)).rejects.toMatchObject({ status: 400, code: 'INVALID_REQUEST' });
     expect(idempotency.requestHashes).toEqual([]);
+  });
+
+  it('refuses a second finish at the same resolution while the first is under way', async () => {
+    // Review of #1102, finding 4: a reload after an unconfirmed answer loses the client's key.
+    const startFinish = vi.fn();
+    const { client, asked } = fakeSupabase(preview(), [], { underWay: [{ id: 'finish-1' }] });
+    await expect(startSeedancePreviewFinishForRoute({
+      request: startRequest(),
+      body: { resolution: '4k', expectedCostCredits: 1255 },
+      userId: 'user-1',
+      generationId: 'preview-1',
+      adminSupabase: client,
+      platform: 'web',
+      now: NOW,
+      loadCatalog: vi.fn(async () => snapshot()) as never,
+      startFinish: startFinish as never,
+    })).rejects.toMatchObject({ status: 409, code: 'PREVIEW_FINISH_IN_PROGRESS' });
+
+    expect(startFinish).not.toHaveBeenCalled();
+    const underWay = asked.filter((entry) => entry.table === 'generations')[1];
+    expect(underWay.filters).toEqual(expect.arrayContaining([
+      ['user_id', ['user-1']],
+      ['workflow_settings->>seedancePreviewGenerationId', 'preview-1'],
+      ['workflow_settings->>resolution', '4k'],
+      ['status', ['pending', 'waiting', 'processing']],
+    ]));
   });
 
   it('refuses a preview past its window with nothing started', async () => {

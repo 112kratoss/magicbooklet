@@ -644,6 +644,13 @@
             "code": "PREVIEW_UNAVAILABLE"
           }
         },
+        "finishUnderWay": {
+          "status": 409,
+          "response": {
+            "error": "This finish is already on its way. It will appear in your creations.",
+            "code": "PREVIEW_FINISH_IN_PROGRESS"
+          }
+        },
         "costChanged": {
           "status": 409,
           "response": {
