@@ -87,7 +87,6 @@ function resumePlayer(player: VideoPlayer, pausedHere = false) {
   }
 }
 
-/** Where a player's clock stands, or NaN for one already released. */
 /**
  * Home's sound choice on one player (lib/feed-sound.ts). Silent is volume 0 as
  * well as muted, as the player is made; audible is the whole volume. Never on a
@@ -103,6 +102,7 @@ function applyFeedSound(player: VideoPlayer, audible: boolean) {
   }
 }
 
+/** Where a player's clock stands, or NaN for one already released. */
 function playerSeconds(player: VideoPlayer) {
   try {
     return player.currentTime;

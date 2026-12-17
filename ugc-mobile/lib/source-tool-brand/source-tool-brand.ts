@@ -51,7 +51,7 @@ const BRANDS: Record<string, BrandEntry> = {
   'adobe-firefly': { letters: 'Ff', fill: '#EB1000', aliases: ['Firefly'] },
   midjourney: { letters: 'Mj', fill: '#0D0D0F', aliases: ['MJ', 'Niji'] },
   runway: { letters: 'R', fill: '#1A1A1A', aliases: ['Runway ML', 'RunwayML'] },
-  'google-gemini-flow': { letters: 'G', fill: '#1A73E8', aliases: ['Gemini', 'Google Flow', 'Flow', 'Google Gemini', 'Whisk'] },
+  'google-gemini-flow': { letters: 'G', fill: '#1A73E8', aliases: ['Gemini', 'Google Flow', 'Google Gemini', 'Whisk'] },
   'openai-chatgpt': { letters: 'C', fill: '#10A37F', aliases: ['ChatGPT', 'openai', 'GPT Image', 'DALL-E', 'DALL·E'] },
   kling: { letters: 'K', fill: '#0FB892', aliases: ['Kling', 'Kling AI', 'Kuaishou'] },
   higgsfield: { letters: 'H', fill: '#D2FF1F', aliases: ['Higgsfield AI'] },
@@ -62,7 +62,7 @@ const BRANDS: Record<string, BrandEntry> = {
   ideogram: { letters: 'I', fill: '#2B2B2B', aliases: ['Ideogram AI'] },
   recraft: { letters: 'Rc', fill: '#FF5A1F', aliases: ['Recraft AI'] },
   krea: { letters: 'K', fill: '#3A3A3A', aliases: ['Krea AI'] },
-  'luma-dream-machine': { letters: 'Lu', fill: '#5B5BD6', aliases: ['Luma', 'Luma AI', 'Dream Machine', 'Ray'] },
+  'luma-dream-machine': { letters: 'Lu', fill: '#5B5BD6', aliases: ['Luma', 'Luma AI', 'Dream Machine', 'Luma Ray'] },
   pika: { letters: 'P', fill: '#F25AA8', aliases: ['Pika Labs', 'Pika Art'] },
   capcut: { letters: 'Cc', fill: '#111111', aliases: ['Cap Cut'] },
   canva: { letters: 'Ca', fill: '#7D2AE8', aliases: ['Canva AI'] },
@@ -87,7 +87,7 @@ const BRANDS: Record<string, BrandEntry> = {
   'xai-grok': { letters: 'X', fill: '#000000', aliases: ['Grok', 'Grok Imagine', 'xAI'] },
   'adobe-lightroom': { letters: 'Lr', fill: '#001E36', ink: '#31A8FF', aliases: ['Lightroom'] },
   'adobe-illustrator': { letters: 'Ai', fill: '#330000', ink: '#FF9A00', aliases: ['Illustrator'] },
-  'adobe-express': { letters: 'Ex', fill: '#EB1000', aliases: ['Express'] },
+  'adobe-express': { letters: 'Ex', fill: '#EB1000', aliases: ['Adobe Express'] },
   'adobe-audition': { letters: 'Au', fill: '#00221F', ink: '#00E4BB', aliases: ['Audition'] },
   'cinema-4d': { letters: '4D', fill: '#011A6A', aliases: ['C4D'] },
   zbrush: { letters: 'Z', fill: '#C8362E' },
@@ -113,13 +113,16 @@ const BRANDS: Record<string, BrandEntry> = {
   // Found missing on 2026-12-17; a tile ready before their catalog rows.
   hedra: { letters: 'He', fill: '#9B5CFF', aliases: ['Hedra AI'] },
   moonvalley: { letters: 'Mv', fill: '#16244A', aliases: ['Marey'] },
-  'meta-ai': { letters: 'M', fill: '#0866FF', aliases: ['Meta', 'Meta Vibes', 'Vibes'] },
+  'meta-ai': { letters: 'M', fill: '#0866FF', aliases: ['Meta', 'Meta Vibes'] },
   openart: { letters: 'OA', fill: '#202020', aliases: ['OpenArt AI'] },
   'qwen-image': { letters: 'Q', fill: '#615CED', aliases: ['Qwen'] },
 };
 
-/** Colours for a tool the catalog does not know, picked by its name. */
-const FALLBACK_FILLS = ['#3E63DD', '#8E4EC6', '#0D9488', '#D9480F', '#C2255C', '#2F9E44', '#6741D9', '#1C7ED6'];
+/**
+ * Colours for a tool the catalog does not know, picked by its name. Each keeps
+ * 4.5:1 with the ink `inkFor` gives it (`source-tool-brand.test.ts`).
+ */
+export const FALLBACK_TILE_FILLS = ['#3E63DD', '#8E4EC6', '#0D9488', '#B83A0B', '#C2255C', '#2F9E44', '#6741D9', '#1971C2'] as const;
 
 /** Case, spaces, dots and punctuation ignored: "Leonardo.Ai" reads as "leonardoai". */
 export function normalizeToolName(value: string | null | undefined): string {
@@ -129,7 +132,9 @@ export function normalizeToolName(value: string | null | undefined): string {
 // Aliases are match keys, compared after `normalizeToolName` (case and
 // punctuation dropped). A company that is also an AI provider is written in
 // lower case, as the key it becomes: `backend-boundary.test.ts` keeps the
-// providers' own names out of the app's source.
+// providers' own names out of the app's source. A common word on its own
+// ("Flow", "Ray", "Express", "Vibes") is no alias: a creator's own tool of
+// that name would take another company's tile.
 const BY_NAME = new Map<string, string>();
 for (const [slug, entry] of Object.entries(BRANDS)) {
   BY_NAME.set(normalizeToolName(slug), slug);
@@ -177,7 +182,7 @@ function initials(label: string): string {
 function fallbackFill(key: string): string {
   let hash = 0;
   for (let index = 0; index < key.length; index += 1) hash = (hash * 31 + key.charCodeAt(index)) >>> 0;
-  return FALLBACK_FILLS[hash % FALLBACK_FILLS.length];
+  return FALLBACK_TILE_FILLS[hash % FALLBACK_TILE_FILLS.length];
 }
 
 /** The catalog slug a stored tool answers to, by its slug first and then its name; null for a tool nobody listed. */
@@ -244,7 +249,10 @@ const APP_DISPLAY_LABEL = 'Magic Booklet';
  * it, null for a model it does not know, so a slug is never shown.
  */
 export function madeWithBadge(source: MadeWithSource, appModelLabel: string | null): MadeWithBadge | null {
-  const listed = (source.sourceTools ?? []).find((tool) => tool.toolLabel?.trim());
+  // A creation made here may list the tools it went through afterwards too:
+  // the app's own row speaks for it wherever it stands in the list.
+  const tools = (source.sourceTools ?? []).filter((tool) => tool.toolLabel?.trim());
+  const listed = tools.find((tool) => isAppTool({ slug: tool.toolSlug, label: tool.toolLabel })) ?? tools[0];
   const toolLabel = listed?.toolLabel.trim() ?? source.sourceTool?.trim() ?? '';
   const toolSlug = listed ? listed.toolSlug : source.sourceToolSlug ?? null;
   const app = isAppTool({ slug: toolSlug, label: toolLabel }) || (!toolLabel && !toolSlug && Boolean(appModelLabel));

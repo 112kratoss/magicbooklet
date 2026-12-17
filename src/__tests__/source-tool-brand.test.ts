@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FALLBACK_SOURCE_TOOLS } from '@/lib/source-tools';
 import {
+  FALLBACK_TILE_FILLS,
   MIN_TILE_CONTRAST,
   brandedSourceToolSlugs,
   contrastRatio,
@@ -30,6 +31,11 @@ describe('source tool brand tiles', () => {
     expect(failing).toEqual([]);
   });
 
+  it('reads every stand-in tile for an unknown tool at the same floor', () => {
+    const failing = FALLBACK_TILE_FILLS.filter((fill) => contrastRatio(fill, inkFor(fill)) < MIN_TILE_CONTRAST);
+    expect(failing).toEqual([]);
+  });
+
   it('picks white letters wherever white reads, and near-black otherwise', () => {
     expect(inkFor('#0F0F0F')).toBe('#FFFFFF');
     expect(inkFor('#D50C00')).toBe('#FFFFFF');
@@ -48,6 +54,10 @@ describe('source tool brand tiles', () => {
     expect(knownSourceToolSlug({ label: '  Mid Journey ' })).toBe('midjourney');
     expect(knownSourceToolSlug({ label: 'Photoshop' })).toBe('adobe-photoshop');
     expect(knownSourceToolSlug({ label: 'A tool nobody has heard of' })).toBeNull();
+    // A common word alone is a creator's own tool, not another company's.
+    for (const word of ['Flow', 'Ray', 'Express', 'Vibes']) expect(knownSourceToolSlug({ label: word })).toBeNull();
+    expect(knownSourceToolSlug({ label: 'Google Flow' })).toBe('google-gemini-flow');
+    expect(knownSourceToolSlug({ label: 'Adobe Express' })).toBe('adobe-express');
   });
 
   it('gives an unknown tool a steady tile from its initials', () => {
@@ -66,6 +76,13 @@ describe('madeWithBadge', () => {
       accessibilityLabel: 'Made with Kling 2.5 in Magic Booklet',
       app: true,
     });
+    // Made here and then taken through another tool: the app's row still speaks for it.
+    expect(madeWithBadge({
+      sourceTools: [
+        { toolLabel: 'Adobe Lightroom', toolSlug: 'adobe-lightroom' },
+        { toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet' },
+      ],
+    }, 'Kling 2.5')).toMatchObject({ app: true, text: 'Kling 2.5' });
     // No model the catalog knows: no badge, never a slug.
     expect(madeWithBadge({ sourceToolSlug: 'magicbooklet' }, null)).toBeNull();
   });
