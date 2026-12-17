@@ -65,6 +65,13 @@ export type ParameterSliderResult = {
 export const PARAMETER_SLIDER_DRAG_TIMEOUT_MS = 1500;
 
 /**
+ * How long after iOS's slider says a drag ended its end is taken: SwiftUI can
+ * report the end before the drag's last change, and a change that arrives
+ * after the end would be written on its own, asking the price twice.
+ */
+export const PARAMETER_SLIDER_END_SETTLE_MS = 80;
+
+/**
  * Material draws a stop for every step, and Expo's view builds the slider's
  * state from that count: a catalog range of thousands of steps would cost the
  * sheet that much as it opens. Past this many steps the Android slider runs

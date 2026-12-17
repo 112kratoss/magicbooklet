@@ -16,7 +16,7 @@
  * `lib/parameter-slider-model.ts`: once per settled value, when the finger
  * lifts, so the creator re-renders and asks the price once per drag.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 
 import { ParameterSliderTrack, PARAMETER_SLIDER_TRACK_HEIGHT } from '@/components/parameter-slider-track';
@@ -25,6 +25,7 @@ import { isNativeMenuAvailable } from '@/lib/native-menu-available';
 import {
   initialParameterSliderState,
   PARAMETER_SLIDER_DRAG_TIMEOUT_MS,
+  PARAMETER_SLIDER_END_SETTLE_MS,
   reduceParameterSlider,
   shortParameterValue,
   spokenParameterValue,
@@ -83,9 +84,34 @@ function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step
     }
   };
 
+  // The timers below run after the render that set them: they call the latest
+  // `dispatch`, whose `onChange` writes onto the draft as it is now. One kept
+  // from an earlier render would write back that render's whole draft, and
+  // lose a chip pressed in the sheet since.
+  const latestDispatch = useRef(dispatch);
+  useLayoutEffect(() => {
+    latestDispatch.current = dispatch;
+  });
+
   const clearDragTimer = () => {
     if (dragTimer.current) clearTimeout(dragTimer.current);
     dragTimer.current = null;
+  };
+
+  // iOS's slider may report a drag's end before its last change, and may never
+  // report the end at all when a scroll cancels its touch. So on iOS the end is
+  // settled by a timer: shortly after the slider says the finger lifted, so a
+  // last change still counts as the drag's, or once the drag has gone
+  // `PARAMETER_SLIDER_DRAG_TIMEOUT_MS` with no word from it.
+  const endReported = useRef(false);
+  const settleLater = () => {
+    clearDragTimer();
+    dragTimer.current = setTimeout(() => {
+      dragTimer.current = null;
+      const reported = endReported.current;
+      endReported.current = false;
+      latestDispatch.current({ type: reported ? 'end' : 'timeout' });
+    }, endReported.current ? PARAMETER_SLIDER_END_SETTLE_MS : PARAMETER_SLIDER_DRAG_TIMEOUT_MS);
   };
 
   // The draft's value, from outside or turned back by the screen, moves the thumb.
@@ -97,21 +123,21 @@ function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step
   useEffect(() => clearDragTimer, []);
 
   const onBegin = () => {
-    clearDragTimer();
+    endReported.current = false;
     dispatch({ type: 'begin' });
+    if (Platform.OS === 'ios') settleLater();
+    else clearDragTimer();
   };
   const onTrackChange = (raw: number) => {
     dispatch({ type: 'change', raw });
-    // iOS may never say a drag ended when a scroll cancels its touch.
-    if (Platform.OS === 'ios' && stateRef.current.dragging) {
-      clearDragTimer();
-      dragTimer.current = setTimeout(() => {
-        dragTimer.current = null;
-        dispatch({ type: 'timeout' });
-      }, PARAMETER_SLIDER_DRAG_TIMEOUT_MS);
-    }
+    if (Platform.OS === 'ios' && stateRef.current.dragging) settleLater();
   };
   const onEnd = () => {
+    if (Platform.OS === 'ios') {
+      endReported.current = true;
+      settleLater();
+      return;
+    }
     clearDragTimer();
     dispatch({ type: 'end' });
   };

@@ -20,22 +20,23 @@ vi.mock('@/components/parameter-slider-track', () => ({
 }));
 
 import { ParameterSlider, type ParameterSliderProps } from '../components/parameter-slider';
-import { PARAMETER_SLIDER_DRAG_TIMEOUT_MS } from '../lib/parameter-slider-model';
+import { PARAMETER_SLIDER_DRAG_TIMEOUT_MS, PARAMETER_SLIDER_END_SETTLE_MS } from '../lib/parameter-slider-model';
 
 /** The creator's side: keeps the written value, as the draft does, unless `keeps` says it holds its own. */
-function Screen({ keeps, ...props }: ParameterSliderProps & { keeps?: boolean }) {
+function Screen({ keeps, aspect = '16:9', ...props }: ParameterSliderProps & { keeps?: boolean; aspect?: string }) {
   const [value, setValue] = React.useState(props.value);
   React.useEffect(() => { setValue(props.value); }, [props.value]);
   return (
     <ParameterSlider
       {...props}
       value={value}
-      onChange={(next) => { props.onChange(next); if (!keeps) setValue(next); }}
+      // As the creator does, the write carries the rest of the draft as this render has it.
+      onChange={(next) => { (props.onChange as (value: number, aspect: string) => void)(next, aspect); if (!keeps) setValue(next); }}
     />
   );
 }
 
-function mount(props: Partial<ParameterSliderProps> & { keeps?: boolean } = {}) {
+function mount(props: Partial<ParameterSliderProps> & { keeps?: boolean; aspect?: string } = {}) {
   const onChange = vi.fn();
   const base = {
     controlKey: 'duration', controlLabel: 'Duration', value: 8, min: 3, max: 15, step: 1, unit: 'seconds', accent: 'video' as const, onChange, ...props,
@@ -44,12 +45,12 @@ function mount(props: Partial<ParameterSliderProps> & { keeps?: boolean } = {}) 
   renderer.act(() => { tree = renderer.create(<Screen {...base} />); });
   const track = () => tree.root.find((node) => String(node.type) === 'native-track').props;
   const shown = () => tree.root.findAll((node) => String(node.type) === 'text').map((node) => node.props.children).at(-1);
-  const rerender = (next: Partial<ParameterSliderProps>) => renderer.act(() => { tree.update(<Screen {...base} {...next} />); });
+  const rerender = (next: Partial<ParameterSliderProps> & { aspect?: string }) => renderer.act(() => { tree.update(<Screen {...base} {...next} />); });
   return { tree, track, shown, rerender, onChange };
 }
 
 describe('ParameterSlider on a binary with Expo UI', () => {
-  beforeEach(() => { platform.OS = 'ios'; });
+  beforeEach(() => { platform.OS = 'ios'; vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
   it('draws the native track, not the stepper, and says the value with its unit', () => {
@@ -67,7 +68,16 @@ describe('ParameterSlider on a binary with Expo UI', () => {
     expect(track().spokenValue).toBe('10 seconds');
     expect(onChange).not.toHaveBeenCalled();
     renderer.act(() => { track().onEnd(); });
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(10);
+    renderer.act(() => { vi.advanceTimersByTime(PARAMETER_SLIDER_END_SETTLE_MS); });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(10, '16:9');
+  });
+
+  it("on iOS takes a change that comes just after the slider said the drag ended as the drag's", () => {
+    const { track, onChange } = mount();
+    renderer.act(() => { track().onBegin(); track().onChange(9); });
+    renderer.act(() => { track().onEnd(); track().onChange(10); });
+    renderer.act(() => { vi.advanceTimersByTime(PARAMETER_SLIDER_END_SETTLE_MS); });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(10, '16:9');
   });
 
   it('on Android hands the slider no step until the finger lifts', () => {
@@ -77,13 +87,13 @@ describe('ParameterSlider on a binary with Expo UI', () => {
     expect(track().value).toBe(8);
     renderer.act(() => { track().onEnd(); });
     expect(track().value).toBe(11);
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(11);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(11, '16:9');
   });
 
   it('puts the box back when the screen keeps its value', () => {
     const { track, shown, onChange } = mount({ keeps: true });
     renderer.act(() => { track().onChange(15); });
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(15);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(15, '16:9');
     // The parent never moved `value` off 8.
     expect(shown()).toBe('8s');
     expect(track().value).toBe(8);
@@ -96,13 +106,23 @@ describe('ParameterSlider on a binary with Expo UI', () => {
     expect(shown()).toBe('12s');
   });
 
-  it('on iOS ends a drag the slider never said ended', () => {
-    vi.useFakeTimers();
-    const { track, onChange } = mount();
+  it('on iOS ends a drag the slider never said ended, writing onto the draft as it is by then', () => {
+    const { track, onChange, rerender } = mount();
     renderer.act(() => { track().onBegin(); track().onChange(5); });
+    // Another setting in the sheet changes while the drag hangs.
+    rerender({ aspect: '9:16' });
     expect(onChange).not.toHaveBeenCalled();
     renderer.act(() => { vi.advanceTimersByTime(PARAMETER_SLIDER_DRAG_TIMEOUT_MS); });
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(5);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(5, '9:16');
+  });
+
+  it('on iOS ends a press that never moved and never reported its end', () => {
+    const { track, onChange, rerender } = mount();
+    renderer.act(() => { track().onBegin(); });
+    renderer.act(() => { vi.advanceTimersByTime(PARAMETER_SLIDER_DRAG_TIMEOUT_MS); });
+    rerender({ value: 12 });
+    expect(track().value).toBe(12);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('keeps the stepper where the range is empty', () => {
