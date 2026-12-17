@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { fitImageFormToModel, type ImageFormSettings } from '@/lib/creator-image-candidates';
-import { optionPricesOf, settingsVariants, useQuotePrices, type ListedPrice } from '@/lib/use-quote-prices';
+import { optionPricesOf, settingsVariants, useQuotePrices, useSamePriceForEach, type ListedPrice } from '@/lib/use-quote-prices';
 import { GENERATION_MODEL_QUOTE_BATCH_MAX } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 /**
@@ -171,5 +171,46 @@ describe('the settings\' options priced', () => {
     expect(optionPrice('duration', 4)).toEqual({ cost: 16, text: '16', over: null, spoken: '16 credits' });
     expect(optionPrice('duration', 6)).toEqual({ cost: 24, text: '24', over: 6, spoken: '24 credits, 6 more than the free credits' });
     expect(optionPrice('duration', 9)).toBeNull();
+  });
+});
+
+describe('useSamePriceForEach', () => {
+  // Each step of Length re-prices every ratio: read while they were out, the ratios looked
+  // unpriced, dropped "Same price for each" for 8px-taller priced chips, and the settings
+  // panel's top jumped on every step (owner's recording, 2026-12-17).
+  it('keeps its last decision while the options are being re-priced', () => {
+    const { result, rerender } = renderHook(
+      ({ costs, pending }: { costs: Array<number | null>; pending: boolean }) => useSamePriceForEach(costs, pending),
+      { initialProps: { costs: [40, 40, 40] as Array<number | null>, pending: false } },
+    );
+    expect(result.current).toBe(true);
+    rerender({ costs: [null, null, null], pending: true });
+    expect(result.current).toBe(true);
+    rerender({ costs: [44, null, 44], pending: true });
+    expect(result.current).toBe(true);
+    rerender({ costs: [44, 44, 44], pending: false });
+    expect(result.current).toBe(true);
+  });
+
+  it('decides again once every price is in', () => {
+    const { result, rerender } = renderHook(
+      ({ costs, pending }: { costs: Array<number | null>; pending: boolean }) => useSamePriceForEach(costs, pending),
+      { initialProps: { costs: [40, 40] as Array<number | null>, pending: false } },
+    );
+    rerender({ costs: [40, null], pending: true });
+    expect(result.current).toBe(true);
+    rerender({ costs: [40, 60], pending: false });
+    expect(result.current).toBe(false);
+    rerender({ costs: [null, null], pending: true });
+    expect(result.current).toBe(false);
+  });
+
+  it('does not hold through a price that could not be had', () => {
+    const { result, rerender } = renderHook(
+      ({ costs, pending }: { costs: Array<number | null>; pending: boolean }) => useSamePriceForEach(costs, pending),
+      { initialProps: { costs: [40, 40] as Array<number | null>, pending: false } },
+    );
+    rerender({ costs: [40, null], pending: false });
+    expect(result.current).toBe(false);
   });
 });

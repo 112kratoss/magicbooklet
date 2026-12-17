@@ -1021,23 +1021,35 @@ export function CreatorBalanceNote({ balance, cost }: { balance: number; cost: n
  * At the foot of the open settings, beside Done (owner, 2026-10-28): what the run costs as
  * set and what it leaves of the balance ("This run 19 credits · leaves 6"), or how far past
  * it the run is. A visitor's is read against the welcome credits.
+ *
+ * While a change is re-priced (`pending`) it keeps the last price of the same model (`holdKey`),
+ * dimmed and busy: swapped for "Calculating..." on every step of Length, a line that wraps past the
+ * balance went from two lines to one and back, and the settings panel's top jumped with it.
  */
-export function CreatorSettingsFootNote({ cost, costLabel, balance, isVisitor }: {
+export function CreatorSettingsFootNote({ cost, costLabel, balance, isVisitor, pending = false, holdKey }: {
   /** The run's price; null while it is not known, when `costLabel` says why. */
   cost: number | null;
   costLabel: string;
   balance: number | null;
   isVisitor: boolean;
+  /** The run's price is being asked for again. */
+  pending?: boolean;
+  /** What the held price belongs to (the model): a price is held only for the same one. */
+  holdKey?: string;
 }) {
-  if (cost === null) return <span>{costLabel}</span>;
+  const [held, setHeld] = useState<{ key: string | undefined; cost: number } | null>(null);
+  if (cost !== null && (held?.cost !== cost || held.key !== holdKey)) setHeld({ key: holdKey, cost });
+  const shown = cost ?? (pending && held !== null && held.key === holdKey ? held.cost : null);
+  if (shown === null) return <span>{costLabel}</span>;
+  const stale = cost === null;
   return (
-    <span>
-      This run <strong className="text-[var(--ui-text-primary)]">{creditsWords(cost)}</strong>
+    <span aria-busy={stale || undefined} className={clsx('transition-opacity duration-150', stale && 'opacity-60')}>
+      This run <strong className="text-[var(--ui-text-primary)]">{creditsWords(shown)}</strong>
       {balance === null
         ? null
-        : cost <= balance
-          ? ` · leaves ${balance - cost}`
-          : ` · ${cost - balance} more than ${isVisitor ? 'the free credits' : 'your balance'}`}
+        : shown <= balance
+          ? ` · leaves ${balance - shown}`
+          : ` · ${shown - balance} more than ${isVisitor ? 'the free credits' : 'your balance'}`}
     </span>
   );
 }

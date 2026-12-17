@@ -21,6 +21,7 @@ import {
   CreatorRemixSlotTile,
   CreatorSettingChoices,
   CreatorSettingSwitch,
+  CreatorSettingsFootNote,
   CreatorTemplatesTile,
   CreatorToolTabs,
   CreatorTopUpNotice,
@@ -1476,5 +1477,33 @@ describe('the visitor note under the bar', () => {
     render(<CreatorVisitorNote welcomeCredits={25} cost={19} />);
     expect(screen.getByText(/New accounts get/)).toHaveTextContent('New accounts get 25 free credits');
     expect(screen.queryByText(/Sign in with/)).toBeNull();
+  });
+});
+
+describe('CreatorSettingsFootNote', () => {
+  // Swapped for "Calculating..." on each step of Length, a line that wrapped past the balance
+  // went from two lines to one and back, and the settings panel's top jumped with it (2026-12-17).
+  it('keeps the last price of the same model, dimmed and busy, while the run is re-priced', () => {
+    const props = { costLabel: 'Calculating...', balance: 163, isVisitor: false, holdKey: 'kling-4.5-preview' };
+    const { container, rerender } = render(<CreatorSettingsFootNote {...props} cost={361} />);
+    expect(container.textContent).toBe('This run 361 credits · 198 more than your balance');
+
+    rerender(<CreatorSettingsFootNote {...props} cost={null} pending />);
+    expect(container.textContent).toBe('This run 361 credits · 198 more than your balance');
+    expect(container.firstElementChild?.getAttribute('aria-busy')).toBe('true');
+
+    rerender(<CreatorSettingsFootNote {...props} cost={370} pending={false} />);
+    expect(container.textContent).toBe('This run 370 credits · 207 more than your balance');
+    expect(container.firstElementChild?.hasAttribute('aria-busy')).toBe(false);
+  });
+
+  it('holds nothing across a model change or a price that failed', () => {
+    const props = { costLabel: 'Calculating...', balance: 163, isVisitor: false };
+    const { container, rerender } = render(<CreatorSettingsFootNote {...props} holdKey="a" cost={40} />);
+    rerender(<CreatorSettingsFootNote {...props} holdKey="b" cost={null} pending />);
+    expect(container.textContent).toBe('Calculating...');
+    rerender(<CreatorSettingsFootNote {...props} holdKey="b" cost={50} />);
+    rerender(<CreatorSettingsFootNote {...props} holdKey="b" costLabel="Unavailable" cost={null} />);
+    expect(container.textContent).toBe('Unavailable');
   });
 });

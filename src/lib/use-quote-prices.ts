@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { optionPriceLabel } from '../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
+import { optionPriceLabel, samePriceForEach } from '../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
 import { GENERATION_MODEL_QUOTE_BATCH_MAX } from '../../ugc-mobile/lib/model-catalog/protocol';
 import type { CatalogPrimitive, GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { requestWebGenerationQuoteBatch, type WebGenerationQuoteBatchEntry } from '@/lib/generation-model-client';
@@ -86,6 +86,28 @@ export function optionPricesOf(
     const credits = `${cost} ${cost === 1 ? 'credit' : 'credits'}`;
     return { cost, ...label, spoken: label.over === null ? credits : `${credits}, ${label.over} more than ${balanceName}` };
   };
+}
+
+/** Whether an option's price is still on its way: asked and not in, or not asked yet (settings closed). */
+export function optionPricePendingOf(
+  variants: SettingsVariants,
+  priceOf: (request: GenerationModelQuoteInput | null) => ListedPrice,
+) {
+  return (key: string, value: CatalogPrimitive): boolean => priceOf(variants.get(variantKey(key, value)) ?? null).status === 'pending';
+}
+
+/**
+ * Whether every option of one setting costs the same (`samePriceForEach`), decided again only
+ * once none of their prices is on its way. Each step of the Length slider re-prices every option,
+ * and read while they were out the options looked unpriced: the aspect ratios dropped "Same price
+ * for each" for a price line each, 8px taller, and the settings panel's top jumped up and back
+ * on every step (owner's recording, 2026-12-17).
+ */
+export function useSamePriceForEach(costs: ReadonlyArray<number | null>, pending: boolean): boolean {
+  const same = samePriceForEach(costs);
+  const [settled, setSettled] = useState(same);
+  if (!pending && settled !== same) setSettled(same);
+  return pending ? settled : same;
 }
 
 /** How long a list that could not be priced (offline, the limit reached) waits before it is asked again. */

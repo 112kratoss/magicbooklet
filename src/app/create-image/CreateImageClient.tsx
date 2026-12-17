@@ -77,7 +77,7 @@ import { useConfirmation } from '@/components/useConfirmation';
 import { CreatorMentionMenu, useCreatorMentionMenu } from '@/components/CreatorMentionMenu';
 import { CreatorEmptyCanvas, CreatorStartPostsStrip, CreatorWhileYouWait, type StartPostsSource } from '@/components/CreatorStartPosts';
 import CreatorModelPickerRows, { CreatorModelPickerFoot, type PickerModelRow } from '@/components/CreatorModelPickerRows';
-import { referenceKeepWords, samePriceForEach } from '../../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
+import { referenceKeepWords } from '../../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
 import {
     fitImageFormToModel,
     imageRunOnModel,
@@ -88,9 +88,11 @@ import {
 import {
     listedFromQuote,
     NO_SETTINGS_VARIANTS,
+    optionPricePendingOf,
     optionPricesOf,
     settingsVariants,
     useQuotePrices,
+    useSamePriceForEach,
 } from '@/lib/use-quote-prices';
 import CreatorWelcomeCard, { type CreatorWelcome } from '@/components/CreatorWelcomeCard';
 import { creatorSignInPath, VISITOR_DRAFT_OWNER } from '@/lib/creator-visitor-draft';
@@ -1435,7 +1437,12 @@ function ImageCreator({
     })) : NO_SETTINGS_VARIANTS), [settingsOpen, quoteRequest, settingsAxes, selectedModel]);
     const priceOf = useQuotePrices([...[...modelRuns.values()].map((run) => run.quoteInput), ...variants.values()]);
     const optionPrice = optionPricesOf(variants, priceOf, listBalance, isVisitor ? 'the free credits' : 'your balance');
-    const sameRatioPrice = samePriceForEach(model.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null));
+    // Decided once every ratio's price is in, so re-pricing a setting keeps the panel still.
+    const optionPricePending = optionPricePendingOf(variants, priceOf);
+    const sameRatioPrice = useSamePriceForEach(
+        model.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null),
+        model.aspectRatios.some((ratio) => optionPricePending('aspectRatio', ratio)),
+    );
     // A page the start keeps refusing at its own price waits for a reload, not another press.
     const quotePending = quoteUi.blocksGenerate || quoteState.pageOutOfDate;
     const quoteRetry = quoteState.status === 'error' ? <StudioQuoteRetry message={quoteUi.message} onRetry={quoteState.retry} /> : null;
@@ -2516,7 +2523,7 @@ function ImageCreator({
                             holdsFootUnderColumn={!(publishPanel && !canvasPublish.posted)}
                             settingsSummary={settingsSummary}
                             settings={settingsPanel}
-                            settingsFootNote={<CreatorSettingsFootNote cost={notedCost} costLabel={quoteUi.costLabel} balance={listBalance} isVisitor={isVisitor} />}
+                            settingsFootNote={<CreatorSettingsFootNote cost={notedCost} costLabel={quoteUi.costLabel} balance={listBalance} isVisitor={isVisitor} pending={quoteState.status === 'pending'} holdKey={selectedModel} />}
                             settingsOpen={settingsOpen}
                             onSettingsOpenChange={setSettingsOpen}
                             status={barStatus}
