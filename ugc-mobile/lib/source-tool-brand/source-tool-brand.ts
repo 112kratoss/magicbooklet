@@ -106,7 +106,7 @@ const BRANDS: Record<string, BrandEntry> = {
   invokeai: { letters: 'In', fill: '#E3A03C', aliases: ['Invoke'] },
   replicate: { letters: 'Re', fill: '#262626' },
   fal: { letters: 'fa', fill: '#5F3BE6', aliases: ['fal ai'] },
-  'kie-ai': { letters: 'Ki', fill: '#0F766E', aliases: ['Kie'] },
+  'kie-ai': { letters: 'Ki', fill: '#0F766E', aliases: ['kie'] },
   'hugging-face': { letters: 'HF', fill: '#FFD21E', aliases: ['HuggingFace'] },
   sora: { letters: 'So', fill: '#1B1B1B', aliases: ['openai sora'] },
   veo: { letters: 'Vo', fill: '#4285F4', aliases: ['Google Veo'] },
@@ -223,6 +223,8 @@ export type MadeWithSource = {
   sourceTools?: Array<{ toolLabel: string; toolSlug: string | null; modelLabel?: string | null }> | null;
   sourceTool?: string | null;
   sourceToolSlug?: string | null;
+  /** The creation the post was made from: what makes a post naming no tool ours. */
+  generationId?: string | null;
 };
 
 export type MadeWithBadge = {
@@ -258,7 +260,9 @@ export function madeWithBadge(source: MadeWithSource, appModelLabel: string | nu
   const listed = tools.find((tool) => isAppTool({ slug: tool.toolSlug, label: tool.toolLabel })) ?? tools[0];
   const toolLabel = listed?.toolLabel.trim() ?? source.sourceTool?.trim() ?? '';
   const toolSlug = listed ? listed.toolSlug : source.sourceToolSlug ?? null;
-  const app = isAppTool({ slug: toolSlug, label: toolLabel }) || (!toolLabel && !toolSlug && Boolean(appModelLabel));
+  // A post naming no tool is ours when it carries a creation, never because
+  // its model is one the catalog knows: an upload can name such a model too.
+  const app = isAppTool({ slug: toolSlug, label: toolLabel }) || (!toolLabel && !toolSlug && Boolean(source.generationId));
 
   if (app) {
     const model = appModelLabel ?? (listed?.modelLabel?.trim() || null);

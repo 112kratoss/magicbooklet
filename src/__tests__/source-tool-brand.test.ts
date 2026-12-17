@@ -110,4 +110,22 @@ describe('madeWithBadge', () => {
   it('draws nothing for a post that names neither', () => {
     expect(madeWithBadge({}, null)).toBeNull();
   });
+
+  // Review of PR 1112: a post naming no tool is ours only when it carries a
+  // creation, never because its model is one the catalog knows.
+  it('credits Magic Booklet to a post with no tool only when it carries a creation', () => {
+    expect(madeWithBadge({ generationId: null }, 'Kling 2.5')).toBeNull();
+    expect(madeWithBadge({ generationId: 'gen-1' }, 'Kling 2.5')).toMatchObject({
+      platform: 'Magic Booklet',
+      model: 'Kling 2.5',
+      app: true,
+    });
+    // A creation whose model the catalog no longer lists: our name alone.
+    expect(madeWithBadge({ generationId: 'gen-1' }, null)).toMatchObject({
+      platform: 'Magic Booklet',
+      model: null,
+      accessibilityLabel: 'Made with Magic Booklet',
+      app: true,
+    });
+  });
 });

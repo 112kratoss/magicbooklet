@@ -106,3 +106,18 @@ export function useFeedVideoActivation(store: FeedVideoActivationStore | null, i
   );
   return useSyncExternalStore(subscribe, () => (store ? store.activationOf(id) : 'never'));
 }
+
+/**
+ * Whether this tile's player has drawn its clip (`setReady`): false before
+ * the first frame and on the poster after a failure. Read per card, so a tile
+ * re-renders for its own readiness only.
+ */
+export function useFeedVideoDrawn(store: FeedVideoActivationStore | null, id: string): boolean {
+  const subscribe = useCallback(
+    (listener: () => void) => (store
+      ? store.subscribeReady((changed) => { if (changed === id) listener(); })
+      : noSubscription()),
+    [id, store],
+  );
+  return useSyncExternalStore(subscribe, () => (store ? store.isReady(id) : false));
+}

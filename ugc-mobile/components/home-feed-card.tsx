@@ -13,7 +13,7 @@ import { FEED_CARD_MEDIA_RADIUS, feedCardMediaWidth } from '@/lib/feed-card-geom
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { feedClipCarriesSound, useFeedSoundMuted } from '@/lib/feed-sound';
-import { FeedVideoActivationContext, useFeedVideoActivation } from '@/lib/feed-video-activation';
+import { FeedVideoActivationContext, useFeedVideoActivation, useFeedVideoDrawn } from '@/lib/feed-video-activation';
 import { usePreviewPlaybackAllowed } from '@/lib/use-preview-playback-allowed';
 import { PostReadMore, PostTextBlock } from '@/components/post-text-block';
 import { SaveHeart } from '@/components/save-heart';
@@ -121,11 +121,13 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   const mediaItems = getShowcasePreviewMediaItems(card.item);
   // Home's speaker (lib/feed-sound.ts): over a clip that is playing and has
   // sound to give. Only such a card listens to the choice, so a toggle draws
-  // again the cards it is heard in and no other.
+  // again the cards it is heard in and no other. Playing means drawn: before
+  // the first frame, or on the poster after a failure, nothing is heard.
   const carriesSound = hasMedia && feedClipCarriesSound(mediaItems);
   const soundMuted = useFeedSoundMuted(carriesSound);
   const previewsAllowed = usePreviewPlaybackAllowed();
-  const playing = previewsAllowed && videoActivation === 'visible';
+  const videoDrawn = useFeedVideoDrawn(activationStore, card.id);
+  const playing = previewsAllowed && videoActivation === 'visible' && videoDrawn;
   const zoomSource = useMediaZoomSource({
     radius: FEED_CARD_MEDIA_RADIUS,
     itemId: card.item.id,

@@ -2,7 +2,7 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createFeedVideoActivationStore, useFeedVideoActivation } from '../lib/feed-video-activation';
+import { createFeedVideoActivationStore, useFeedVideoActivation, useFeedVideoDrawn } from '../lib/feed-video-activation';
 
 describe('createFeedVideoActivationStore', () => {
   it('notifies only the tiles whose activation changed', () => {
@@ -95,6 +95,46 @@ describe('useFeedVideoActivation', () => {
     let tree!: renderer.ReactTestRenderer;
     renderer.act(() => { tree = renderer.create(React.createElement(Bare)); });
     expect(tree.root.findAll((node) => String(node.type) === 'tile')[0].props.activation).toBe('never');
+    renderer.act(() => tree.unmount());
+  });
+});
+
+/**
+ * Home's speaker stands over a clip only once its player has drawn (review of
+ * PR 1112): before the first frame, or on the poster after a failure, a press
+ * would flip the sound for every clip while nothing is heard.
+ */
+describe('useFeedVideoDrawn', () => {
+  it('follows its own tile\'s readiness and no other', () => {
+    const store = createFeedVideoActivationStore();
+    const renders: string[] = [];
+    function Tile({ id }: { id: string }) {
+      const drawn = useFeedVideoDrawn(store, id);
+      renders.push(`${id}:${drawn}`);
+      return React.createElement('tile', { id, drawn });
+    }
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(React.createElement(React.Fragment, null,
+        React.createElement(Tile, { id: 'a' }),
+        React.createElement(Tile, { id: 'b' })));
+    });
+    expect(renders).toEqual(['a:false', 'b:false']);
+    renders.length = 0;
+    renderer.act(() => { store.setReady('a', true); });
+    expect(renders).toEqual(['a:true']);
+    renderer.act(() => { store.setReady('a', false); });
+    expect(renders).toEqual(['a:true', 'a:false']);
+    renderer.act(() => tree.unmount());
+  });
+
+  it('reads false without a store', () => {
+    function Bare() {
+      return React.createElement('tile', { drawn: useFeedVideoDrawn(null, 'a') });
+    }
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => { tree = renderer.create(React.createElement(Bare)); });
+    expect(tree.root.findAll((node) => String(node.type) === 'tile')[0].props.drawn).toBe(false);
     renderer.act(() => tree.unmount());
   });
 });

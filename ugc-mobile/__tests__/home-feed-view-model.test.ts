@@ -139,9 +139,12 @@ describe('home feed view model', () => {
       // The platform alone, from the legacy pair.
       expect(showcaseToHomeFeedCard(item({ model: 'manual', sourceTool: 'Runway', sourceToolSlug: 'runway' })).madeWith)
         .toMatchObject({ app: false, platform: 'Runway', model: null, tool: { slug: 'runway' } });
-      // Neither a known model nor a tool: nothing is drawn, never a slug or "Image".
-      expect(showcaseToHomeFeedCard(item({ model: 'manual' })).madeWith).toBeNull();
-      expect(showcaseToHomeFeedCard(item({ model: 'some-unknown-model' })).madeWith).toBeNull();
+      // An upload naming no tool (the feed reads its model as 'manual'): nothing
+      // is drawn, never a slug or "Image".
+      expect(showcaseToHomeFeedCard(item({ model: 'manual', generationId: null })).madeWith).toBeNull();
+      // A creation whose model the catalog does not list: our name alone, never the slug.
+      expect(showcaseToHomeFeedCard(item({ model: 'some-unknown-model' })).madeWith)
+        .toMatchObject({ app: true, platform: 'Magic Booklet', model: null });
       // A note has no media to be made with.
       expect(showcaseToHomeFeedCard(item({
         model: 'imagen-4',
