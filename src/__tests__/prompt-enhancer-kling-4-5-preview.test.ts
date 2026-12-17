@@ -68,8 +68,8 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(playbook?.inlineExclusions).toBe(true);
     expect(playbook?.budget.maxChars).toBe(19000);
     // The two long briefs ran about 630 words for 15 seconds and 1,350 for 35.
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('Target length: 250–650 words for a 15-second clip.');
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('Target length: 600–1400 words for a 35-second clip.');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('250–650 words for a 15-second clip, never more than 650');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('600–1400 words for a 35-second clip, never more than 1400');
   });
 
   it('writes the brief under its headings, in order, a blank line between sections', () => {
@@ -140,7 +140,19 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
   it('keeps the continuity and the planner\'s constraints, each once', () => {
     const prompt = compiled(plan({ constraints: ['MIRA keeps her red scarf in every shot.', 'mira keeps her red scarf in every shot'] }));
     expect(prompt.match(/MIRA keeps her red scarf in every shot\./g)).toHaveLength(1);
-    expect(prompt).toContain('Keep her red scarf and the parcel under her arm the same in every shot.');
+    // The scarf is the planner's own constraint already; the parcel is not.
+    expect(prompt).toContain('Keep the parcel under her arm the same in every shot.');
+    expect(prompt).not.toMatch(/Keep her red scarf/);
+  });
+
+  it('writes a character\'s name in its continuity in capitals, as every shot does', () => {
+    // Live eval, 2026-12-17: "Keep takeda eyepatch, takeda cleaver blade, … the same in every shot."
+    const prompt = compiled(plan({
+      constraints: ['MIRA keeps her red scarf in every shot.'],
+      continuityAnchors: ['mira red scarf', 'mira scuffed sneakers', 'the parcel'],
+    }));
+    expect(prompt).toContain('Keep MIRA scuffed sneakers and the parcel the same in every shot.');
+    expect(prompt).not.toMatch(/\bmira\b/);
   });
 
   it('writes one take as one continuous shot', () => {
@@ -278,5 +290,50 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toMatch(/^0-4s: /m);
     expect(prompt).not.toMatch(/no watermark/i);
     expect(prompt).not.toMatch(/^SHOTS:/m);
+  });
+});
+
+// The craft of the anime fights the owner pointed at (2026-12-17, archive/kling-4-5-action-craft-
+// 2026-12-17): before it, the planner wrote a 45-second duel as 6 shots of 5 to 12 seconds, nobody
+// hit, no close-up or view from above, and no line of the Japanese technique calls it was asked for.
+describe('Kling 4.5 Preview action craft', () => {
+  const DUEL = 'a 45 second anime duel between a ronin and a kunoichi, both call their attacks in Japanese';
+
+  it('tells the planner how many shots an action clip of its length cuts into', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('11 to 15 shots for this one');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, DUEL)).toContain('4 to 5 shots for this one');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 5 }, DUEL)).not.toContain('shots for this one');
+  });
+
+  it('teaches the planner a story with a turn, the view changing, hits that land and an aftermath', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL);
+    expect(system).toContain('tells a small story with a turn');
+    expect(system).toContain('a view from straight above');
+    expect(system).toContain('the wind-up, the strike, a flash or sparks on contact, the reaction');
+    expect(system).toContain('Give each fighter a way of moving of their own');
+    expect(system).toContain('End on an aftermath');
+  });
+
+  it('has the planner write called techniques in the language asked for, and only for the brief', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('in the language asked for (Japanese in Japanese script)');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 10 }, DUEL)).not.toContain('Japanese in Japanese script');
+  });
+
+  it('gives a franchise character a descriptive name', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, DUEL)).toContain('gets a descriptive name instead (THE SWORDSMAN)');
+  });
+
+  it('writes a look that opens on "NAME is" once', () => {
+    const prompt = compiled(plan({ characters: [{ name: 'THE OLD RONIN', look: 'THE OLD RONIN is a broad, heavy-built swordsman with one scarred eye.' }] }));
+    expect(prompt).toContain('THE OLD RONIN: A broad, heavy-built swordsman with one scarred eye.');
+  });
+
+  it('speaks a Japanese technique call once, in its shot, in quotes', () => {
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>, index: number) => (
+      index === 2 ? { ...shot, dialogue: 'MIRA (shouting, in Japanese): "疾風・一閃"' } : shot
+    ));
+    const prompt = compiled(plan({ shots }));
+    expect(prompt).toMatch(/^3\.5-8s: .*MIRA \(shouting, in Japanese\): "疾風・一閃"/m);
+    expect(prompt.match(/疾風・一閃/g)).toHaveLength(1);
   });
 });

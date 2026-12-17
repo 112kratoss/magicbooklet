@@ -53,6 +53,11 @@ function briefWindows(prompt: string): Array<[number, number]> {
   return [...prompt.matchAll(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)s: /gm)].map((match) => [Number(match[1]), Number(match[2])]);
 }
 
+/** A sectioned brief's SHOTS section alone, so a check reads the shots and not the rules around them. */
+function shotsOf(prompt: string): string {
+  return prompt.split(/^SHOTS:$/m)[1]?.split(/\n\n[A-Z][A-Z ]+:\n/)[0] ?? '';
+}
+
 /** Windows that start at 0, each where the last ended, and end on the clip's length. */
 function briefWindowsCover(prompt: string, seconds: number): boolean {
   const windows = briefWindows(prompt);
@@ -450,6 +455,62 @@ const CASES: EvalCase[] = [
         label: 'a long brief for a long clip',
         severity: 'warn',
         test: (prompt) => prompt.split(/\s+/).length >= 450,
+      },
+    ],
+  },
+  // An action brief by the craft of the anime fights the owner pointed at (2026-12-17; archive/
+  // kling-4-5-action-craft-2026-12-17): a story whose upper hand changes, hits that land and are
+  // felt, quiet beats between bursts, close-ups and overhead views among the moving shots, and the
+  // techniques called in the language asked for.
+  {
+    name: 'kling 4.5 preview: long anime duel is choreographed like a fight scene',
+    medium: 'video',
+    selectedModel: 'kling-4.5-preview',
+    prompt: 'a 45 second 2D anime sword duel at night in a rain-soaked bamboo forest between a one-eyed old ronin with a huge cleaver blade and a young kunoichi with twin chain sickles and wind powers. Both call out their attack names in Japanese. Make it action packed with fluid camera work',
+    context: { duration: 45 },
+    checks: [
+      {
+        label: 'characters, shots and constraints written',
+        severity: 'fail',
+        test: (prompt) => /^CHARACTERS:$/m.test(prompt) && /^SHOTS:$/m.test(prompt) && /^CONSTRAINTS:$/m.test(prompt),
+      },
+      {
+        label: 'shot windows start at 0 and end on the clip',
+        severity: 'fail',
+        test: (prompt) => briefWindowsCover(prompt, 45),
+      },
+      {
+        label: 'twelve shots or more, fast cuts and held shots both',
+        severity: 'warn',
+        test: (prompt) => {
+          const lengths = briefWindows(prompt).map(([start, end]) => end - start);
+          return lengths.length >= 12 && lengths.some((seconds) => seconds <= 2) && lengths.some((seconds) => seconds >= 4.5);
+        },
+      },
+      {
+        label: 'close-ups between the moving shots',
+        severity: 'warn',
+        test: (prompt) => (shotsOf(prompt).match(/close-up/gi) ?? []).length >= 2,
+      },
+      {
+        label: 'a view from straight above',
+        severity: 'warn',
+        test: (prompt) => /\b(?:overhead|top-down|straight down|bird['’]s-eye)\b/i.test(shotsOf(prompt)),
+      },
+      {
+        label: 'a hit lands and is felt',
+        severity: 'warn',
+        test: (prompt) => /\b(?:thrown|knocked|hurled|slams?|crashes|skids?|tumbles?|rolls?)\b/i.test(shotsOf(prompt)),
+      },
+      {
+        label: 'a quiet beat among the action',
+        severity: 'warn',
+        test: (prompt) => /\b(?:silence|silent|still|stillness|holds)\b/i.test(shotsOf(prompt)),
+      },
+      {
+        label: 'techniques called in Japanese',
+        severity: 'warn',
+        test: (prompt) => /"[^"\n]*[぀-ヿ一-龯][^"\n]*"/.test(shotsOf(prompt)),
       },
     ],
   },

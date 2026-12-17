@@ -582,6 +582,15 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null, context?: EnhancerC
   const forClip = typeof context?.duration === 'number'
     ? playbook.budget.wordsBySeconds?.find(([seconds]) => context.duration! <= seconds)
     : undefined;
+  // Kling 4.5 Preview's brief is the longest answer a writer gives, and the second writer, told a
+  // range and a cap of 19,000 characters, wrote 2,100 words for a 45-second duel in 49 to 52 s,
+  // past the 45 s an Enhance has (2026-12-17): the brief is told its top is a ceiling, and why.
+  if (forClip && playbook.compilerProfile === 'sectioned-brief') {
+    return [
+      'Length budget:',
+      `- ${forClip[1]}–${forClip[2]} words for a ${context!.duration}-second clip, never more than ${forClip[2]}: a longer answer takes more time than an Enhance is given, and fails. Spend the words on the shots; keep every other field short.`,
+    ].join('\n');
+  }
   const lines = [
     forClip
       ? `- Target length: ${forClip[1]}–${forClip[2]} words for a ${context!.duration}-second clip.`
@@ -1098,7 +1107,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
     : writesBrief
-      ? `This model reads one clip as a director's brief whose shots each run as long as the story needs. Return one shots entry per shot, in order, each with its seconds: fast action can cut every 1.5 to 2 seconds, an establishing shot or a held reaction runs 4 to 7, and the seconds add up to the clip's length${typeof context?.duration === 'number' ? ` (${context.duration} seconds)` : ''}. A clip the creator wants as one take, or one of 5 seconds or less with one action, has one shot. Give each shot its own camera and actionBeat, and from the second shot on a transition naming how it cuts in ("hard cut", "match cut on the turning door", "dissolve").`
+      ? `This model reads one clip as a director's brief whose shots each run as long as the story needs. Return one shots entry per shot, in order, each with its seconds: a fast shot runs 1.5 to 2 seconds, an establishing shot or a held reaction 4 to 7, and the seconds add up to the clip's length${typeof context?.duration === 'number' ? ` (${context.duration} seconds)` : ''}. ${briefActionShotCount(context?.duration)}A clip the creator wants as one take, or one of 5 seconds or less with one action, has one shot. Give each shot its own camera and actionBeat, and from the second shot on a transition naming how it cuts in ("hard cut", "match cut on the turning door", "dissolve"). Write about 12 words of camera and action for each second a shot runs: a 2-second shot in one or two short sentences, a 6-second take in about 70 words. Every other field takes three sentences at most, and a character's look five. Leave startState and endState empty unless the shot starts or ends somewhere its actionBeat does not say.`
     : readsTimeline
       ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
       : writesProseCuts
@@ -1123,17 +1132,20 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
         '- The app writes the fields as a brief under headings of its own, in this order: sceneGoal and pacing, style, lighting, characters, environment and ambience, geography, worldRules, cameraMovement, firstFrame, the shots, physics, audioCue, constraints and continuityAnchors. Write no headings yourself.',
         '- sceneGoal says what the film is, its genre and its tone; pacing says how it moves and cuts.',
         '- style is the look of the film: the medium, the era, the line and the colour, the texture, what it should look like. lighting is the light, where it comes from and how it changes.',
-        '- characters: one entry for each person, creature or thing that acts. name is the one name every shot uses, in capitals (MIRA, THE COURIER), kept as the creator wrote it; look describes them in full: size and build, face, hair, clothes and their colours, what they carry, how they move, and any power or change of form with what it looks like. In every shot call them by that name and nothing else.',
+        '- characters: one entry for each person, creature or thing that acts. name is the one name every shot uses, in capitals (MIRA, THE COURIER), kept as the creator wrote it, except a character from an existing film, show, game or comic, who gets a descriptive name instead (THE SWORDSMAN), since the model refuses briefs that name them; look describes them in full: size and build, face, hair, clothes and their colours, what they carry, how they move, and any power or change of form with what it looks like. In every shot call them by that name and nothing else.',
         '- environment is the place; ambience its atmosphere. geography says where things and people are, and which side of the screen each one holds. worldRules are the rules of the world or the story that hold all through, a sentence each ("The lantern is the only light in the cave.").',
         '- cameraMovement is how the whole film is shot: the lens, the camera\'s height, handheld or locked, how it moves. A shot\'s camera opens it: its framing, angle and move. firstFrame describes the opening picture.',
-        '- A shot\'s seconds is how long it runs (1.5, 2, 6). Its actionBeat holds each move in order, every strike, catch or throw landing where it is aimed, and says where the camera holds still or silence falls; its endState is how it ends, so the next shot starts from there.',
+        '- A shot\'s seconds is how long it runs (1.5, 2, 6). Its actionBeat holds each move in order, every strike, catch or throw landing where it is aimed, a hit followed by its flash, the reaction and the recovery, and says where the camera holds still or silence falls; its endState is how it ends, so the next shot starts from there.',
         '- physics says how things move and weigh: hair, cloth, water, smoke, dust, impacts and what they leave behind.',
-        '- constraints are rules every frame keeps, each a sentence that says what to do ("THE COURIER keeps his red scarf in every shot."), and only those this film needs that no other field says: never a general one ("everyone stays consistent"), since the app writes the continuity and the cuts itself. What the creator ruled out goes in exclusions, never in constraints.',
+        '- constraints are rules every frame keeps, each a sentence that says what to do ("THE COURIER keeps his red scarf in every shot."), at most four, and only those this film needs that no other field says: never a general one ("everyone stays consistent"), since the app writes the continuity and the cuts itself. What the creator ruled out goes in exclusions, never in constraints.',
         '- When the creator\'s prompt is already a brief with sections or timed shots, put every detail of it in its field, keep their names and use their timings as the shots\' seconds: never summarise it.',
       ]
       : []),
     ...(placesSpeech
-      ? ['- A line someone says goes in the dialogue of the shot it is said in (the speaker, then the line in quotes) and in the top-level dialogue, never in startState, actionBeat, endState or audioCue: the app writes it after the shot\'s action, in the marks this model reads.']
+      ? ['- A line someone says goes in the dialogue of the shot it is said in (the speaker, then the line in quotes) and in the top-level dialogue, never in startState, actionBeat, endState or audioCue: the app writes it after the shot\'s action, in the marks this model reads.',
+        ...(writesBrief
+          ? ['- When the creator asks for called techniques or spoken lines without giving the words, write the words yourself as dialogue in the shots they are said in, in the language asked for (Japanese in Japanese script), the speaker followed by how and in which language they say it ("THE SWORDSMAN (shouting, in Japanese): \"…\"").']
+          : [])]
       : context?.isMultiShot || readsTimeline
         ? []
         : ['- The spoken line goes only in dialogue (the speaker, then the line in quotes), never also in subjectAction, a shot or audioCue.']),
@@ -4295,6 +4307,46 @@ function compileShotScriptPrompt(
     .join('\n');
 }
 
+/** Words too small to say whether a constraint already holds an anchor. */
+const ANCHOR_FILLER_WORDS = new Set(['a', 'an', 'the', 'and', 'of', 'his', 'her', 'its', 'their', 's']);
+
+/**
+ * The continuity anchors a brief's constraints still need to say: one that names a character
+ * takes the character's name as the brief writes it, in capitals, and one whose every word a
+ * constraint of the planner's already holds is left to that constraint. A live brief wrote
+ * "TAKEDA retains his eyepatch and cleaver blade." and then "Keep takeda eyepatch, takeda cleaver
+ * blade, … the same in every shot." (eval, 2026-12-17).
+ */
+function briefContinuityAnchors(plan: VideoScenePlan): string[] {
+  const names = plan.characters
+    .map(({ name }) => normalizeText(name).replace(/[\s:]+$/, ''))
+    .filter((name) => name.length > 0);
+  const said = new Set(comparableWords(plan.constraints.join(' ')).split(' '));
+  return plan.continuityAnchors
+    .map((anchor) => names.reduce(
+      (text, name) => text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'giu'), name),
+      normalizeText(anchor),
+    ))
+    .filter((anchor) => {
+      const words = comparableWords(anchor).split(' ').filter((word) => word && !ANCHOR_FILLER_WORDS.has(word));
+      return words.length > 0 && !words.every((word) => said.has(word));
+    });
+}
+
+/**
+ * How many shots an action brief of this length cuts into, one every 3 to 4 seconds, for the
+ * planner's sequence guidance; '' under ten seconds, where one or two shots carry it. The planner
+ * wrote 6 shots of 5 to 12 seconds for a 45-second duel before it was told; told one every 2 to 3,
+ * it wrote 17 and a brief of 2,170 words that took the second writer 49 s, past the 45 s an
+ * Enhance is given (eval, 2026-12-17).
+ */
+function briefActionShotCount(duration: number | undefined): string {
+  if (typeof duration !== 'number' || duration < 10) {
+    return '';
+  }
+  return `An action clip cuts often, about one shot every 3 to 4 seconds: ${Math.round(duration / 4)} to ${Math.round(duration / 3)} shots for this one, fast shots of 1.5 to 2 seconds among them and its densest exchanges as continuous takes of 5 to 7 seconds. `;
+}
+
 /** The shortest shot a brief writes, and the step its windows are rounded to: half a second. */
 const BRIEF_SECONDS_STEP = 0.5;
 
@@ -4502,8 +4554,9 @@ function compileSectionedBriefPrompt(
 
   const characters = plan.characters.map(({ name, look }) => {
     const label = normalizeText(name).replace(/[\s:]+$/, '');
-    // A look that opens on the name again ("MIRA: a courier…") is written once.
-    const described = sentence(label ? look.replace(new RegExp(`^${escapeRegExp(label)}\\s*[:,-]\\s*`, 'i'), '') : look);
+    // A look that opens on the name again ("MIRA: a courier…", "THE OLD RONIN is a broad…", live
+    // 2026-12-17) is written once.
+    const described = sentence(label ? look.replace(new RegExp(`^${escapeRegExp(label)}(?:\\s*[:,-]|\\s+is\\b)\\s*`, 'i'), '') : look);
     return label ? `${label}: ${described}` : described;
   });
 
@@ -4535,14 +4588,15 @@ function compileSectionedBriefPrompt(
   ];
 
   const cutAskedFor = asksForACut(withoutQuotedStretches(writtenShots)) || asksForACut(withoutQuotedStretches(userPrompt));
+  const anchors = briefContinuityAnchors(plan);
   const constraints: string[] = [];
   const said = new Set<string>();
   for (const line of [
     ...plan.constraints.map(sentence),
-    plan.continuityAnchors.length > 0
+    anchors.length > 0
       ? ensureSentence(shots.length > 1
-        ? `Keep ${listWithAnd(plan.continuityAnchors)} the same in every shot`
-        : `Keep ${listWithAnd(plan.continuityAnchors)} unchanged throughout`)
+        ? `Keep ${listWithAnd(anchors)} the same in every shot`
+        : `Keep ${listWithAnd(anchors)} unchanged throughout`)
       : '',
     shots.length > 1
       ? windows
