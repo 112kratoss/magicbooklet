@@ -9,6 +9,7 @@ import {
   inkFor,
   knownSourceToolSlug,
   madeWithBadge,
+  modelMakerSlug,
   sourceToolBrand,
 } from '../../ugc-mobile/lib/source-tool-brand/source-tool-brand';
 
@@ -70,8 +71,8 @@ describe('source tool brand tiles', () => {
 
 describe('madeWithBadge', () => {
   it('names the model, beside the app icon, for a creation made here', () => {
-    expect(madeWithBadge({ sourceTool: 'Magic Booklet', sourceToolSlug: 'magicbooklet' }, 'Kling 2.5')).toEqual({
-      tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+    expect(madeWithBadge({ sourceTool: 'Magic Booklet', sourceToolSlug: 'magicbooklet' }, 'Kling 2.5', 'kling-2.5')).toEqual({
+      tool: { slug: 'kling', label: 'Kling 2.5' },
       text: 'Kling 2.5',
       accessibilityLabel: 'Made with Kling 2.5 in Magic Booklet',
       app: true,
@@ -85,6 +86,24 @@ describe('madeWithBadge', () => {
     }, 'Kling 2.5')).toMatchObject({ app: true, text: 'Kling 2.5' });
     // No model the catalog knows: no badge, never a slug.
     expect(madeWithBadge({ sourceToolSlug: 'magicbooklet' }, null)).toBeNull();
+  });
+
+  it("draws the model maker's tile for a creation made here, and the app's icon where the maker is not known", () => {
+    expect(madeWithBadge({}, 'Nano Banana 3', 'nano-banana-3')?.tool.slug).toBe('google-gemini-flow');
+    expect(madeWithBadge({}, 'GPT Image 2', 'gpt-image-2')?.tool.slug).toBe('openai-chatgpt');
+    // By its name, where only the composer's model row names it.
+    expect(madeWithBadge({ sourceTools: [{ toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet', modelLabel: 'Seedance 2 Mini' }] }, null)?.tool.slug)
+      .toBe('seedance');
+    expect(madeWithBadge({}, 'Z-Image', 'z-image')?.tool).toEqual({ slug: 'magicbooklet', label: 'Magic Booklet' });
+  });
+
+  it('knows a model by the start of its id or its name', () => {
+    expect(modelMakerSlug('kling-4.5-preview')).toBe('kling');
+    expect(modelMakerSlug('Kling 4.5 Preview')).toBe('kling');
+    expect(modelMakerSlug('seedream-5-pro')).toBe('dreamina');
+    expect(modelMakerSlug('FLUX.2 Pro')).toBe('black-forest-labs');
+    expect(modelMakerSlug('happywan')).toBeNull();
+    expect(modelMakerSlug(null)).toBeNull();
   });
 
   it('names the platform and the model it was made with elsewhere', () => {

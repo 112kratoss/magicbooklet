@@ -114,14 +114,19 @@ describe('home feed view model', () => {
     });
 
     it('names the platform a post was made with in place of its media kind (owner, 2026-12-17)', () => {
-      // Made here: the model, beside the app's own icon.
+      // Made here: the model, beside the tile of the company that made it.
       expect(showcaseToHomeFeedCard(item({ model: 'imagen-4', sourceTool: 'magicbooklet', sourceToolSlug: 'magicbooklet' })).madeWith)
         .toEqual({
-          tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+          tool: { slug: 'google-gemini-flow', label: 'Imagen 4' },
           text: 'Imagen 4',
           accessibilityLabel: 'Made with Imagen 4 in Magic Booklet',
           app: true,
         });
+      expect(showcaseToHomeFeedCard(item({ model: 'kling-4.5-preview' })).madeWith)
+        .toMatchObject({ tool: { slug: 'kling' }, text: 'Kling 4.5 Preview', app: true });
+      // A model whose maker the table does not know keeps the app's own icon.
+      expect(showcaseToHomeFeedCard(item({ model: 'z-image' })).madeWith)
+        .toMatchObject({ tool: { slug: 'magicbooklet', label: 'Magic Booklet' }, text: 'Z-Image', app: true });
       // An older creation that stored no tool still reads as made here.
       expect(showcaseToHomeFeedCard(item({ model: 'imagen-4' })).madeWith).toMatchObject({ app: true, text: 'Imagen 4' });
       // Made elsewhere: the platform and the model it named.
