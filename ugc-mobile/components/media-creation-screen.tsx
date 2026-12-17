@@ -213,6 +213,7 @@ import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limi
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { haptic } from '@/lib/haptics';
+import { ParameterSlider } from '@/components/parameter-slider';
 import { useFocusRequest } from '@/lib/use-focus-request';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { useRailReveal, type RailRevealRequest } from '@/lib/use-rail-reveal';
@@ -7684,23 +7685,16 @@ function CatalogEssentialControls({
           const current = typeof draftValue === 'number' ? draftValue : control.defaultValue;
           return (
             <OptionRow key={control.key} title={control.label}>
-              <ParameterStepper
+              <ParameterSlider
                 controlKey={control.key}
                 controlLabel={control.label}
-                value={`${current}${control.unit === 'seconds' ? 's' : ''}`}
+                value={current}
+                min={control.min}
+                max={control.max}
+                step={control.step}
+                unit={control.unit}
                 accent={draft.tool}
-                decrementDisabled={current <= control.min}
-                incrementDisabled={current >= control.max}
-                onDecrement={() => onChange(writeCatalogControlDraftValue(
-                  draft,
-                  control,
-                  Math.max(control.min, current - control.step),
-                ))}
-                onIncrement={() => onChange(writeCatalogControlDraftValue(
-                  draft,
-                  control,
-                  Math.min(control.max, current + control.step),
-                ))}
+                onChange={(value) => onChange(writeCatalogControlDraftValue(draft, control, value))}
               />
             </OptionRow>
           );
@@ -7846,23 +7840,16 @@ function CatalogAdvancedControls({ model, draft, onChange, hiddenControlKeys = [
         const current = typeof draftValue === 'number' ? draftValue : control.defaultValue;
         return (
           <OptionRow key={control.key} title={control.label}>
-            <ParameterStepper
+            <ParameterSlider
               controlKey={control.key}
               controlLabel={control.label}
-              value={`${current}${control.unit === 'seconds' ? 's' : ''}`}
+              value={current}
+              min={control.min}
+              max={control.max}
+              step={control.step}
+              unit={control.unit}
               accent={draft.tool}
-              decrementDisabled={current <= control.min}
-              incrementDisabled={current >= control.max}
-              onDecrement={() => onChange(writeCatalogControlDraftValue(
-                draft,
-                control,
-                Math.max(control.min, current - control.step),
-              ))}
-              onIncrement={() => onChange(writeCatalogControlDraftValue(
-                draft,
-                control,
-                Math.min(control.max, current + control.step),
-              ))}
+              onChange={(value) => onChange(writeCatalogControlDraftValue(draft, control, value))}
             />
           </OptionRow>
         );
@@ -7951,71 +7938,6 @@ function ParameterChoiceOptions({
           </Pressable>
         );
       })}
-    </View>
-  );
-}
-
-function ParameterStepper({
-  controlKey,
-  controlLabel,
-  value,
-  accent,
-  decrementDisabled,
-  incrementDisabled,
-  onDecrement,
-  onIncrement,
-}: {
-  controlKey: string;
-  controlLabel: string;
-  value: string;
-  accent: ToolAccent;
-  decrementDisabled: boolean;
-  incrementDisabled: boolean;
-  onDecrement: () => void;
-  onIncrement: () => void;
-}) {
-  const theme = useAppTheme();
-  const color = accentColor(accent, theme.colors);
-  const buttonStyle = (disabled: boolean, pressed: boolean) => ({
-    width: '31%' as const,
-    minWidth: 68,
-    minHeight: 48,
-    borderRadius: appTheme.radii.sm,
-    borderCurve: 'continuous' as const,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: pressed ? theme.colors.pressed : theme.colors.surfaceStrong,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
-  });
-  return (
-    <View testID={`parameter-stepper-${controlKey}`} style={{ width: '100%', flexDirection: 'row', gap: 8 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Decrease ${controlLabel.toLowerCase()}`}
-        disabled={decrementDisabled}
-        onPress={onDecrement}
-        style={({ pressed }) => buttonStyle(decrementDisabled, pressed)}
-      >
-        <Text style={{ color: theme.colors.muted, fontSize: 18, fontWeight: '700' }}>−</Text>
-      </Pressable>
-      <View
-        accessibilityRole="text"
-        accessibilityLabel={`${controlLabel}, ${value}`}
-        style={{ width: '31%', minWidth: 68, minHeight: 48, borderRadius: appTheme.radii.sm, borderCurve: 'continuous', borderWidth: 1, borderColor: `${color}8a`, backgroundColor: `${color}20`, alignItems: 'center', justifyContent: 'center' }}
-      >
-        <Text style={{ color: theme.colors.text, fontSize: 12, fontWeight: '800' }}>{value}</Text>
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Increase ${controlLabel.toLowerCase()}`}
-        disabled={incrementDisabled}
-        onPress={onIncrement}
-        style={({ pressed }) => buttonStyle(incrementDisabled, pressed)}
-      >
-        <Text style={{ color: theme.colors.muted, fontSize: 18, fontWeight: '700' }}>+</Text>
-      </Pressable>
     </View>
   );
 }

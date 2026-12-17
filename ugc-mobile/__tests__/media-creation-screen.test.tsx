@@ -1646,7 +1646,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
     expect(collectText(tree!.root)).toContain('Source duration');
     expect(collectText(tree!.root)).toContain('Add motion video');
+    // Neither form of the control: the stepper (here) or the native slider (on a phone).
     expect(tree!.root.findAllByProps({ testID: 'parameter-stepper-duration' })).toHaveLength(0);
+    expect(tree!.root.findAllByProps({ testID: 'parameter-slider-duration' })).toHaveLength(0);
+    expect(tree!.root.findAllByProps({ controlKey: 'duration' })).toHaveLength(0);
   });
 
   it('retries an unavailable local quote without remounting the creator', async () => {
