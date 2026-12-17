@@ -7692,7 +7692,7 @@ function CatalogEssentialControls({
                 min={control.min}
                 max={control.max}
                 step={control.step}
-                suffix={control.unit === 'seconds' ? 's' : ''}
+                unit={control.unit}
                 accent={draft.tool}
                 onChange={(value) => onChange(writeCatalogControlDraftValue(draft, control, value))}
               />
@@ -7847,7 +7847,7 @@ function CatalogAdvancedControls({ model, draft, onChange, hiddenControlKeys = [
               min={control.min}
               max={control.max}
               step={control.step}
-              suffix={control.unit === 'seconds' ? 's' : ''}
+              unit={control.unit}
               accent={draft.tool}
               onChange={(value) => onChange(writeCatalogControlDraftValue(draft, control, value))}
             />

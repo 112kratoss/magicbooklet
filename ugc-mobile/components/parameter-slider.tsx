@@ -2,8 +2,9 @@
  * A whole-number creator setting (a clip's duration, motion intensity) set by
  * dragging the system's own slider: SwiftUI's `Slider` on iOS and Material 3's
  * `Slider` on Android, both through Expo UI, which the store binaries carry
- * (`lib/native-menu-available.ts`). The value reads beside the track and the
- * range under it.
+ * (`lib/native-menu-available.ts`). Each platform's track is its own file
+ * (`parameter-slider-track.ios.tsx`, `.android.tsx`), so a bundle carries one
+ * half of Expo UI. The value reads beside the track and the range under it.
  *
  * Why native: the track, thumb, snapping to each step, VoiceOver and TalkBack
  * adjustment and the drag inside the creator's scroll view are the platform's,
@@ -11,17 +12,28 @@
  * binary without Expo UI (an old dev client), the web and the tests keep the
  * − / + stepper this replaced.
  *
- * The draft is written once per settled value, not on every frame of a drag:
- * the shown number follows the finger, and the screen re-renders (and asks the
- * price again) when the finger lifts. A change that comes with no drag around
- * it, VoiceOver's swipe up or down, is written at once.
+ * When the draft is written, and what the native slider is handed back, is
+ * `lib/parameter-slider-model.ts`: once per settled value, when the finger
+ * lifts, so the creator re-renders and asks the price once per drag.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 
+import { ParameterSliderTrack, PARAMETER_SLIDER_TRACK_HEIGHT } from '@/components/parameter-slider-track';
+import { AppText } from '@/components/ui';
 import { isNativeMenuAvailable } from '@/lib/native-menu-available';
+import {
+  initialParameterSliderState,
+  PARAMETER_SLIDER_DRAG_TIMEOUT_MS,
+  reduceParameterSlider,
+  shortParameterValue,
+  spokenParameterValue,
+  type ParameterSliderEvent,
+} from '@/lib/parameter-slider-model';
 import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+
+export { snapParameterValue } from '@/lib/parameter-slider-model';
 
 export type ParameterSliderProps = {
   controlKey: string;
@@ -30,135 +42,114 @@ export type ParameterSliderProps = {
   min: number;
   max: number;
   step: number;
-  /** Appended to the number, as "s" for seconds. */
-  suffix: string;
+  /** The catalog control's unit: `seconds` reads "8s" and is spoken "8 seconds". */
+  unit?: string;
   accent: ToolAccent;
   onChange: (value: number) => void;
 };
-
-/** Snaps a raw slider value onto the control's steps, inside its range. */
-export function snapParameterValue(raw: number, min: number, max: number, step: number): number {
-  const size = step > 0 ? step : 1;
-  const snapped = min + Math.round((raw - min) / size) * size;
-  return Math.min(max, Math.max(min, snapped));
-}
 
 export function ParameterSlider(props: ParameterSliderProps) {
   if (props.max <= props.min || !isNativeMenuAvailable()) return <ParameterStepper {...props} />;
   return <NativeParameterSlider {...props} />;
 }
 
-type SwiftUISlider = Pick<typeof import('@expo/ui/swift-ui'), 'Host' | 'Slider' | 'Text'> & {
-  tint: typeof import('@expo/ui/swift-ui/modifiers').tint;
-};
-type ComposeSlider = Pick<typeof import('@expo/ui/jetpack-compose'), 'Host' | 'Slider'>;
-
-let swiftUI: SwiftUISlider | undefined;
-let compose: ComposeSlider | undefined;
-
-/** Required on first use: the package requires its native views as it loads (`native-menu.ios.tsx`). */
-function loadSwiftUI(): SwiftUISlider {
-  if (!swiftUI) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const ui = require('@expo/ui/swift-ui') as typeof import('@expo/ui/swift-ui');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const modifiers = require('@expo/ui/swift-ui/modifiers') as typeof import('@expo/ui/swift-ui/modifiers');
-    swiftUI = { Host: ui.Host, Slider: ui.Slider, Text: ui.Text, tint: modifiers.tint };
-  }
-  return swiftUI;
-}
-
-function loadCompose(): ComposeSlider {
-  if (!compose) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const ui = require('@expo/ui/jetpack-compose') as typeof import('@expo/ui/jetpack-compose');
-    compose = { Host: ui.Host, Slider: ui.Slider };
-  }
-  return compose;
-}
-
-function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step, suffix, accent, onChange }: ParameterSliderProps) {
+function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step, unit, accent, onChange }: ParameterSliderProps) {
   const theme = useAppTheme();
   const color = accentColor(accent, theme.colors);
-  const [shown, setShown] = useState(value);
-  const dragging = useRef(false);
-  const shownRef = useRef(value);
+  const stateRef = useRef(initialParameterSliderState(value));
+  const [view, setView] = useState(() => ({ shown: value, track: value }));
+  // Counts the writes to the draft, so the draft's value is read again after
+  // each: the screen may turn a written value back to the one it already held,
+  // and then `value` alone would not change.
+  const [commits, setCommits] = useState(0);
+  const dragTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // A value set from outside (a remix, a model switch, a draft restored) moves the thumb.
+  const dispatch = (event: ParameterSliderEvent) => {
+    const result = reduceParameterSlider(stateRef.current, event, {
+      min,
+      max,
+      step,
+      echoWhileDragging: Platform.OS === 'ios',
+    });
+    stateRef.current = result.state;
+    setView((current) => (
+      current.shown === result.state.shown && current.track === result.state.track
+        ? current
+        : { shown: result.state.shown, track: result.state.track }
+    ));
+    if (result.commit !== undefined) {
+      onChange(result.commit);
+      setCommits((count) => count + 1);
+    }
+  };
+
+  const clearDragTimer = () => {
+    if (dragTimer.current) clearTimeout(dragTimer.current);
+    dragTimer.current = null;
+  };
+
+  // The draft's value, from outside or turned back by the screen, moves the thumb.
   useEffect(() => {
-    if (dragging.current) return;
-    shownRef.current = value;
-    setShown(value);
-  }, [value]);
+    dispatch({ type: 'external', value });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, commits]);
 
-  const follow = (raw: number) => {
-    const next = snapParameterValue(raw, min, max, step);
-    if (next === shownRef.current) return;
-    shownRef.current = next;
-    setShown(next);
-    if (!dragging.current) onChange(next);
+  useEffect(() => clearDragTimer, []);
+
+  const onBegin = () => {
+    clearDragTimer();
+    dispatch({ type: 'begin' });
   };
-  const settle = () => {
-    dragging.current = false;
-    if (shownRef.current !== value) onChange(shownRef.current);
+  const onTrackChange = (raw: number) => {
+    dispatch({ type: 'change', raw });
+    // iOS may never say a drag ended when a scroll cancels its touch.
+    if (Platform.OS === 'ios' && stateRef.current.dragging) {
+      clearDragTimer();
+      dragTimer.current = setTimeout(() => {
+        dragTimer.current = null;
+        dispatch({ type: 'timeout' });
+      }, PARAMETER_SLIDER_DRAG_TIMEOUT_MS);
+    }
+  };
+  const onEnd = () => {
+    clearDragTimer();
+    dispatch({ type: 'end' });
   };
 
-  const size = step > 0 ? step : 1;
-  const track = Platform.OS === 'ios'
-    ? (() => {
-      const { Host, Slider, Text: SwiftText, tint } = loadSwiftUI();
-      return (
-        <Host style={{ flex: 1, height: 44 }}>
-          <Slider
-            value={shown}
-            min={min}
-            max={max}
-            step={size}
-            // Not drawn by the default style; it is what VoiceOver names the slider.
-            label={<SwiftText>{controlLabel}</SwiftText>}
-            modifiers={[tint(color)]}
-            onValueChange={follow}
-            onEditingChanged={(editing) => {
-              if (editing) dragging.current = true;
-              else settle();
-            }}
-          />
-        </Host>
-      );
-    })()
-    : (() => {
-      const { Host, Slider } = loadCompose();
-      return (
-        <Host style={{ flex: 1, height: 48 }}>
-          <Slider
-            value={shown}
-            min={min}
-            max={max}
-            // Material counts the stops between the ends, not the ends themselves.
-            steps={Math.max(0, Math.round((max - min) / size) - 1)}
-            colors={{
-              thumbColor: color,
-              activeTrackColor: color,
-              inactiveTrackColor: theme.colors.surfaceStrong,
-              // Ticks drawn in the track's own colours: a stop per second reads as noise.
-              activeTickColor: color,
-              inactiveTickColor: theme.colors.surfaceStrong,
-            }}
-            onValueChange={(raw) => {
-              dragging.current = true;
-              follow(raw);
-            }}
-            onValueChangeFinished={settle}
-          />
-        </Host>
-      );
-    })();
-
+  const height = PARAMETER_SLIDER_TRACK_HEIGHT;
+  const rangeStyle = { color: theme.colors.muted, fontVariant: ['tabular-nums' as const] };
   return (
-    <View testID={`parameter-slider-${controlKey}`} style={{ width: '100%', gap: 2 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        {track}
+    <View testID={`parameter-slider-${controlKey}`} style={{ width: '100%', flexDirection: 'row', alignItems: 'flex-start', gap: appTheme.spacing.gap }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <ParameterSliderTrack
+          label={controlLabel}
+          spokenValue={spokenParameterValue(view.shown, unit)}
+          spokenRange={`${min} to ${spokenParameterValue(max, unit)}`}
+          value={view.track}
+          min={min}
+          max={max}
+          step={step}
+          color={color}
+          // Past the thumb, a 3:1 mark on the panel: the surface tokens are near it.
+          inactiveColor={theme.colors.faint}
+          height={height}
+          onBegin={onBegin}
+          onChange={onTrackChange}
+          onEnd={onEnd}
+        />
         <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ flexDirection: 'row', justifyContent: 'space-between' }}
+        >
+          <AppText variant="caption" style={rangeStyle}>{shortParameterValue(min, unit)}</AppText>
+          <AppText variant="caption" style={rangeStyle}>{shortParameterValue(max, unit)}</AppText>
+        </View>
+      </View>
+      {/* Level with the track, whatever the type size makes of the box. */}
+      <View style={{ minHeight: height, justifyContent: 'center' }}>
+        <View
+          // The slider says its own value.
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           style={{
@@ -174,31 +165,23 @@ function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step
             justifyContent: 'center',
           }}
         >
-          <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
-            {`${shown}${suffix}`}
-          </Text>
+          <AppText variant="label" style={{ fontVariant: ['tabular-nums'] }}>
+            {shortParameterValue(view.shown, unit)}
+          </AppText>
         </View>
-      </View>
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={{ flexDirection: 'row', justifyContent: 'space-between', paddingRight: 68 }}
-      >
-        <Text style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '700' }}>{`${min}${suffix}`}</Text>
-        <Text style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '700' }}>{`${max}${suffix}`}</Text>
       </View>
     </View>
   );
 }
 
 /** The − / + stepper, for a binary without Expo UI, the web and the tests. */
-function ParameterStepper({ controlKey, controlLabel, value, min, max, step, suffix, accent, onChange }: ParameterSliderProps) {
+function ParameterStepper({ controlKey, controlLabel, value, min, max, step, unit, accent, onChange }: ParameterSliderProps) {
   const theme = useAppTheme();
   const color = accentColor(accent, theme.colors);
   const size = step > 0 ? step : 1;
   const decrementDisabled = value <= min;
   const incrementDisabled = value >= max;
-  const label = `${value}${suffix}`;
+  const label = shortParameterValue(value, unit);
   const buttonStyle = (disabled: boolean, pressed: boolean) => ({
     width: '31%' as const,
     minWidth: 68,
@@ -225,7 +208,7 @@ function ParameterStepper({ controlKey, controlLabel, value, min, max, step, suf
       </Pressable>
       <View
         accessibilityRole="text"
-        accessibilityLabel={`${controlLabel}, ${label}`}
+        accessibilityLabel={`${controlLabel}, ${spokenParameterValue(value, unit)}`}
         style={{ width: '31%', minWidth: 68, minHeight: 48, borderRadius: appTheme.radii.sm, borderCurve: 'continuous', borderWidth: 1, borderColor: `${color}8a`, backgroundColor: `${color}20`, alignItems: 'center', justifyContent: 'center' }}
       >
         <Text style={{ color: theme.colors.text, fontSize: 12, fontWeight: '800' }}>{label}</Text>
