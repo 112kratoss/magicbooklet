@@ -517,6 +517,49 @@ test('a clip the viewer plays full screen keeps playing, and the feed under it s
   expect(await isPlaying(player(page, 2))).toBe(false);
 });
 
+// Below 768px the top bar's menu opens the navigation as a modal drawer; from 768px the sidebar
+// takes its place and the drawer's layer is hidden (`min-[768px]:hidden`). A drawer left open as
+// the window widened kept `aria-modal`, so every clip on the page counted as under a dialog
+// (#1097) and the one waiting behind the viewer's never got the page back.
+test.describe('after the navigation drawer was open as the window widened past 768px', () => {
+  test.use({ viewport: { width: 700, height: 900 } });
+
+  test('the drawer is gone, and the clip waiting behind the viewer’s plays again once they pause theirs', async ({ page }) => {
+    test.slow();
+    await answerHome(page);
+    await page.goto('/');
+    await expect(card(page, 2)).toBeAttached(SLOW_PAGE);
+
+    await page.getByRole('button', { name: /^Open navigation/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // What the open drawer held on the page goes with it: the hidden layer's dialog, the page
+    // hidden from screen readers (and from this spec's role queries) and the scroll lock.
+    await expect(page.locator('[role="dialog"][aria-label="Navigation"]')).toHaveCount(0);
+    await expect(page.locator('.app-shell-main')).not.toHaveAttribute('aria-hidden', 'true');
+    expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
+    // The menu button the drawer hands focus back to is hidden here: the content takes it.
+    await expect(page.locator('#main-content')).toBeFocused();
+
+    await scrollClipBottomTo(page, 0, 140);
+    await pointerAway(page);
+    await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+
+    const first = card(page, 0);
+    await pointAt(page, 0, 0.5, 0.85);
+    await first.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(() => isPlaying(player(page, 0))).toBe(true);
+    await expect.poll(() => isPlaying(player(page, 1))).toBe(false);
+
+    await pointAt(page, 0, 0.5, 0.85);
+    await first.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect.poll(() => isPlaying(player(page, 0))).toBe(false);
+    await pointerAway(page);
+    await expect.poll(() => isPlaying(player(page, 1)), SLOW_PAGE).toBe(true);
+  });
+});
+
 // Owner, 2026-12-15: Home plays one clip at a time, so a clip longer than 30 seconds plays in full
 // there, not the 8-second silent teaser the server cut from its head. The feed answer here carries
 // what the server's own policy streams (`resolvePostVideoFeedStreamUrl`).

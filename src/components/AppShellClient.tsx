@@ -171,6 +171,9 @@ function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
 
+/** Where the sidebar takes the drawer's place and the drawer's layer is hidden (`min-[768px]:hidden`). */
+const SIDEBAR_SHOWN_QUERY = '(min-width: 768px)';
+
 /**
  * Next scrolls a new page to its top only when the page's first element is out
  * of view, and a top hidden under the sticky bar still counts as in view. A
@@ -539,11 +542,30 @@ const AppShellFrame = memo(function AppShellFrame({
       }
     };
 
+    // The drawer closes as the window widens past it. Its layer is hidden there, but an open
+    // drawer kept its aria-modal, the page's aria-hidden and the scroll lock, so the page was
+    // hidden from screen readers and every inline clip counted as under a dialog (#1097).
+    const sidebarShown = typeof window.matchMedia === 'function' ? window.matchMedia(SIDEBAR_SHOWN_QUERY) : null;
+    let closedAsSidebarShows = false;
+    const closeAsSidebarShows = (event: MediaQueryListEvent) => {
+      if (!event.matches) return;
+      closedAsSidebarShows = true;
+      setMobileOpen(false);
+    };
+
     document.addEventListener('keydown', handleKeyDown);
+    sidebarShown?.addEventListener?.('change', closeAsSidebarShows);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
+      sidebarShown?.removeEventListener?.('change', closeAsSidebarShows);
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus();
+      // Closed by the widening, the menu button it hands focus back to is hidden and the close
+      // button that held it went with the drawer: the page's content takes focus instead, so
+      // the next Tab goes on from there, not from the top of the document.
+      if (closedAsSidebarShows && document.activeElement !== previouslyFocused) {
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      }
     };
   }, [mobileOpen]);
 

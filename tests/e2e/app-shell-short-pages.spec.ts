@@ -240,6 +240,27 @@ test.describe('the workflow pages in the app shell', () => {
     await expectFitsAtEveryWidth(page);
   });
 
+  // Below `md` the node library opens as a modal drawer over the canvas; from `md` it is the
+  // canvas's left rail, in place. A drawer left open as the window widened stayed a modal
+  // dialog there, so every clip and toast on the page counted as under it (#1097).
+  test('the node library opened as a drawer is the rail again once the window widens', async ({ page }) => {
+    await page.setViewportSize(VIEWPORTS[0]);
+    await openCanvas(page);
+    const rail = page.getByTestId('workflow-left-rail');
+    await page.getByRole('button', { name: /^Open (node library|nodes and workflows)$/ }).click();
+    await expect(rail).toHaveAttribute('aria-modal', 'true');
+
+    await page.setViewportSize(VIEWPORTS[3]);
+    await expect(rail).toBeVisible();
+    await expect(rail).not.toHaveAttribute('aria-modal');
+    await expect(rail).not.toHaveAttribute('role');
+
+    // Narrowed again, the canvas is back as it was before the drawer opened.
+    await page.setViewportSize(VIEWPORTS[0]);
+    await expect(page.getByRole('button', { name: /^Open (node library|nodes and workflows)$/ })).toBeVisible();
+    await expect(rail).toBeHidden();
+  });
+
   test('the workflow canvas fills what the shell leaves and never scrolls the page', async ({ page }) => {
     await page.setViewportSize(VIEWPORTS[0]);
     await openCanvas(page);
