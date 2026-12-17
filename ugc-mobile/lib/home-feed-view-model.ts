@@ -57,8 +57,7 @@ export interface HomeFeedCard {
    * What Home's header names in place of the media kind (owner, 2026-12-17:
    * "Video" or "Image" says nothing the picture does not): the platform's
    * tile and its name, with the model it named; for a creation made here, the
-   * tile of the company that made the model (the app's icon where that is not
-   * known) and the model. Null for a note, and where neither a platform
+   * app's icon and the model. Null for a note, and where neither a platform
    * nor a model the catalog knows is on the post, so the header holds nothing
    * rather than a slug.
    */
@@ -204,7 +203,7 @@ export function showcaseToHomeFeedCard(
     timeLabel: formatRelativeTime(item.createdAt, now),
     categoryLabel: homeCategoryLabel(item),
     modelLabel: previewKind === 'text' ? null : homeModelLabel(item.model),
-    madeWith: previewKind === 'text' ? null : madeWithBadge(item, homeModelLabel(item.model), item.model ?? null),
+    madeWith: previewKind === 'text' ? null : madeWithBadge(item, homeModelLabel(item.model)),
     accent: homeCardAccent(item),
     mediaUrl: item.mediaUrl,
     mediaKind: item.mediaKind,

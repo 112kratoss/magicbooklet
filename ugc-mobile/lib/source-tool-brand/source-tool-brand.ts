@@ -239,70 +239,16 @@ export type MadeWithBadge = {
 const APP_DISPLAY_LABEL = 'Magic Booklet';
 
 /**
- * The company behind a model the app runs, by the start of its catalog id or
- * its name once `normalizeToolName` has dropped case and punctuation
- * ("kling-4.5-preview" and "Kling 4.5 Preview" both read "kling45preview").
- * The first prefix that matches wins, so a longer one goes before a shorter.
- */
-const MODEL_MAKERS: ReadonlyArray<readonly [prefix: string, slug: string]> = [
-  ['kling', 'kling'],
-  ['nanobanana', 'google-gemini-flow'],
-  ['imagen', 'google-gemini-flow'],
-  ['gemini', 'google-gemini-flow'],
-  ['veo', 'veo'],
-  ['gptimage', 'openai-chatgpt'],
-  ['dalle', 'openai-chatgpt'],
-  ['sora', 'sora'],
-  ['seedance', 'seedance'],
-  ['seedream', 'dreamina'],
-  ['wan', 'wan-ai'],
-  ['qwen', 'qwen-image'],
-  ['ideogram', 'ideogram'],
-  ['flux', 'black-forest-labs'],
-  ['grok', 'xai-grok'],
-  ['hailuo', 'minimax-hailuo'],
-  ['minimax', 'minimax-hailuo'],
-  ['pixverse', 'pixverse'],
-  ['vidu', 'vidu'],
-  ['ltx', 'ltx-studio'],
-  ['midjourney', 'midjourney'],
-  ['niji', 'midjourney'],
-  ['pika', 'pika'],
-];
-
-/**
- * The brand tile of the company that made a model, for a creation made here
- * (owner, 2026-12-17: "can we give like the full branding also with the
- * model?"). Null for a model whose maker the table does not know: the card
- * then keeps the app's own icon.
- */
-export function modelMakerSlug(model: string | null | undefined): string | null {
-  const key = normalizeToolName(model);
-  if (!key) return null;
-  for (const [prefix, slug] of MODEL_MAKERS) {
-    if (key.startsWith(prefix)) return slug;
-  }
-  return null;
-}
-
-/**
  * The "made with" line a feed card draws in its header, in place of the old
  * "Video · Kling 2.5" (owner, 2026-12-17: the media kind is plain from the
- * media itself). A post made here names its model beside the tile of the
- * company that made the model (Kling's for "Kling 4.5 Preview"), or the app's
- * icon where that company is not known; one made elsewhere names its
- * platform, and its model where it gave one, beside that platform's tile.
- * Null where the post names neither.
+ * media itself). A post made here names its model beside the app's icon; one
+ * made elsewhere names its platform, and its model where it gave one, beside
+ * that platform's tile. Null where the post names neither.
  *
  * `appModelLabel` is the app creation's model as the client's catalog names
  * it, null for a model it does not know, so a slug is never shown.
- * `appModelId` is its catalog id, read for the maker's tile only.
  */
-export function madeWithBadge(
-  source: MadeWithSource,
-  appModelLabel: string | null,
-  appModelId: string | null = null,
-): MadeWithBadge | null {
+export function madeWithBadge(source: MadeWithSource, appModelLabel: string | null): MadeWithBadge | null {
   // A creation made here may list the tools it went through afterwards too:
   // the app's own row speaks for it wherever it stands in the list.
   const tools = (source.sourceTools ?? []).filter((tool) => tool.toolLabel?.trim());
@@ -314,9 +260,8 @@ export function madeWithBadge(
   if (app) {
     const model = appModelLabel ?? listed?.modelLabel?.trim() ?? null;
     if (!model) return null;
-    const maker = modelMakerSlug(appModelId) ?? modelMakerSlug(model);
     return {
-      tool: maker ? { slug: maker, label: model } : { slug: APP_SLUG, label: APP_DISPLAY_LABEL },
+      tool: { slug: APP_SLUG, label: APP_DISPLAY_LABEL },
       text: model,
       accessibilityLabel: `Made with ${model} in ${APP_DISPLAY_LABEL}`,
       app: true,
