@@ -69,10 +69,11 @@ describe('source tool brand tiles', () => {
 });
 
 describe('madeWithBadge', () => {
-  it('names the model, beside the app icon, for a creation made here', () => {
+  it('names Magic Booklet and the model, beside the app icon, for a creation made here', () => {
     expect(madeWithBadge({ sourceTool: 'Magic Booklet', sourceToolSlug: 'magicbooklet' }, 'Kling 2.5')).toEqual({
       tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
-      text: 'Kling 2.5',
+      platform: 'Magic Booklet',
+      model: 'Kling 2.5',
       accessibilityLabel: 'Made with Kling 2.5 in Magic Booklet',
       app: true,
     });
@@ -82,18 +83,28 @@ describe('madeWithBadge', () => {
         { toolLabel: 'Adobe Lightroom', toolSlug: 'adobe-lightroom' },
         { toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet' },
       ],
-    }, 'Kling 2.5')).toMatchObject({ app: true, text: 'Kling 2.5' });
-    // No model the catalog knows: no badge, never a slug.
-    expect(madeWithBadge({ sourceToolSlug: 'magicbooklet' }, null)).toBeNull();
+    }, 'Kling 2.5')).toMatchObject({ app: true, platform: 'Magic Booklet', model: 'Kling 2.5' });
+    // No model the catalog knows: our name alone, never a slug.
+    expect(madeWithBadge({ sourceToolSlug: 'magicbooklet' }, null)).toEqual({
+      tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+      platform: 'Magic Booklet',
+      model: null,
+      accessibilityLabel: 'Made with Magic Booklet',
+      app: true,
+    });
+    // The model the composer's own row named, where the catalog has none.
+    expect(madeWithBadge({ sourceTools: [{ toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet', modelLabel: 'Seedance 2 Mini' }] }, null))
+      .toMatchObject({ platform: 'Magic Booklet', model: 'Seedance 2 Mini' });
   });
 
   it('names the platform and the model it was made with elsewhere', () => {
     expect(madeWithBadge({ sourceTools: [{ toolLabel: 'Runway', toolSlug: 'runway', modelLabel: 'Gen-4.5' }] }, null)).toMatchObject({
-      text: 'Runway · Gen-4.5',
+      platform: 'Runway',
+      model: 'Gen-4.5',
       accessibilityLabel: 'Made with Runway, Gen-4.5',
       app: false,
     });
-    expect(madeWithBadge({ sourceTool: 'Krea', sourceToolSlug: 'krea' }, null)).toMatchObject({ text: 'Krea', app: false });
+    expect(madeWithBadge({ sourceTool: 'Krea', sourceToolSlug: 'krea' }, null)).toMatchObject({ platform: 'Krea', model: null, app: false });
   });
 
   it('draws nothing for a post that names neither', () => {

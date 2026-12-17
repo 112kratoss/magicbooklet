@@ -14,6 +14,10 @@ import { useAppTheme } from '@/lib/theme-context';
 
 /** The creator byline reads as a single line of text; its reach is widened rather than its height. */
 const CREATOR_ROW_HEIGHT = 32;
+/** The made-with tile, the creator avatar's size on the other side of the row. */
+const MADE_WITH_LOGO_SIZE = 22;
+/** Two caption lines at this height stay inside the creator row (2 × 15 ≤ 32), so a badge of two lines grows nothing. */
+const MADE_WITH_LINE_HEIGHT = 15;
 
 /**
  * How long a finger must rest on the card before it presses down. A feed is
@@ -232,19 +236,30 @@ export function FeedCardShell({
           </Text>
         </Pressable>
         {statusChip}
-        {/* At most half the row, on one line: a long model name loses its end
-            before it can crowd the byline out. */}
+        {/* The byline's mirror: the platform's tile, then its name over the
+            model, two short lines inside the row's own height. "Magic Booklet
+            · Kling 4.5 Preview" on one line is wider than the half of the row
+            the badge may take on a phone; stacked, each line ends on its own,
+            so a long model never takes the platform's name with it, nor a long
+            platform the model. */}
         {madeWith !== undefined ? (
           madeWith ? (
             <View
               accessible
               accessibilityLabel={madeWith.accessibilityLabel}
-              style={{ flexShrink: 1, maxWidth: '50%', flexDirection: 'row', alignItems: 'center', gap: 5 }}
+              style={{ flexShrink: 1, maxWidth: '50%', flexDirection: 'row', alignItems: 'center', gap: 6 }}
             >
-              <SourceToolLogo slug={madeWith.tool.slug} label={madeWith.tool.label} size={16} />
-              <Text numberOfLines={1} style={{ color: theme.colors.faint, ...appTheme.type.caption, flexShrink: 1 }}>
-                {madeWith.text}
-              </Text>
+              <SourceToolLogo slug={madeWith.tool.slug} label={madeWith.tool.label} size={MADE_WITH_LOGO_SIZE} />
+              <View style={{ flexShrink: 1 }}>
+                <Text numberOfLines={1} style={{ color: theme.colors.textSecondary, ...appTheme.type.caption, fontWeight: '700', lineHeight: MADE_WITH_LINE_HEIGHT }}>
+                  {madeWith.platform}
+                </Text>
+                {madeWith.model ? (
+                  <Text numberOfLines={1} style={{ color: theme.colors.faint, ...appTheme.type.caption, lineHeight: MADE_WITH_LINE_HEIGHT }}>
+                    {madeWith.model}
+                  </Text>
+                ) : null}
+              </View>
             </View>
           ) : null
         ) : categoryLabel ? (

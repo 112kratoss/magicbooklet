@@ -228,8 +228,10 @@ export type MadeWithSource = {
 export type MadeWithBadge = {
   /** What the tile is drawn for. */
   tool: { slug: string | null; label: string };
-  /** The line beside the tile: a model for the app's own creations, the platform (and its model) for any other. */
-  text: string;
+  /** The platform the post was made on, by name: "Magic Booklet" for a creation made here. */
+  platform: string;
+  /** The model it named, drawn as text under the platform; null where none was given. */
+  model: string | null;
   /** Spoken in place of the tile and the line. */
   accessibilityLabel: string;
   /** Whether the post was made in this app. */
@@ -241,9 +243,10 @@ const APP_DISPLAY_LABEL = 'Magic Booklet';
 /**
  * The "made with" line a feed card draws in its header, in place of the old
  * "Video · Kling 2.5" (owner, 2026-12-17: the media kind is plain from the
- * media itself). A post made here names its model beside the app's icon; one
- * made elsewhere names its platform, and its model where it gave one, beside
- * that platform's tile. Null where the post names neither.
+ * media itself). Every post names its platform beside that platform's tile,
+ * Magic Booklet's own included ("add our name", owner 2026-12-17), with the
+ * model as text where one is known: the logo is the platform's alone ("for
+ * models only text is enough"). Null where the post names no platform.
  *
  * `appModelLabel` is the app creation's model as the client's catalog names
  * it, null for a model it does not know, so a slug is never shown.
@@ -258,12 +261,12 @@ export function madeWithBadge(source: MadeWithSource, appModelLabel: string | nu
   const app = isAppTool({ slug: toolSlug, label: toolLabel }) || (!toolLabel && !toolSlug && Boolean(appModelLabel));
 
   if (app) {
-    const model = appModelLabel ?? listed?.modelLabel?.trim() ?? null;
-    if (!model) return null;
+    const model = appModelLabel ?? (listed?.modelLabel?.trim() || null);
     return {
       tool: { slug: APP_SLUG, label: APP_DISPLAY_LABEL },
-      text: model,
-      accessibilityLabel: `Made with ${model} in ${APP_DISPLAY_LABEL}`,
+      platform: APP_DISPLAY_LABEL,
+      model,
+      accessibilityLabel: model ? `Made with ${model} in ${APP_DISPLAY_LABEL}` : `Made with ${APP_DISPLAY_LABEL}`,
       app: true,
     };
   }
@@ -272,7 +275,8 @@ export function madeWithBadge(source: MadeWithSource, appModelLabel: string | nu
   const model = listed?.modelLabel?.trim() || null;
   return {
     tool: { slug: toolSlug, label: toolLabel },
-    text: model ? `${toolLabel} · ${model}` : toolLabel,
+    platform: toolLabel,
+    model,
     accessibilityLabel: model ? `Made with ${toolLabel}, ${model}` : `Made with ${toolLabel}`,
     app: false,
   };

@@ -160,27 +160,52 @@ describe('FeedCardShell media overlay', () => {
 });
 
 describe('FeedCardShell metadata line', () => {
-  it("draws Home's made-with badge in place of the kind: the platform's tile, then its line", async () => {
+  it("draws Home's made-with badge in place of the kind: the platform's tile, then its name over the model", async () => {
     const tree = await renderShell({
       madeWith: {
         tool: { slug: 'midjourney', label: 'Midjourney' },
-        text: 'Midjourney · V8.1',
+        platform: 'Midjourney',
+        model: 'V8.1',
         accessibilityLabel: 'Made with Midjourney, V8.1',
         app: false,
       },
     });
 
     const logo = tree.root.find((node) => isHost(node, 'source-tool-logo'));
-    expect(logo.props).toMatchObject({ slug: 'midjourney', label: 'Midjourney' });
+    // The creator avatar's size, on the other side of the row.
+    expect(logo.props).toMatchObject({ slug: 'midjourney', label: 'Midjourney', size: 22 });
     const badge = hostAbove(logo, 'view');
     // One stop for VoiceOver and TalkBack, which say what the tile and the line show.
     expect(badge.props).toMatchObject({ accessible: true, accessibilityLabel: 'Made with Midjourney, V8.1' });
     expect(badge.props.style).toMatchObject({ flexShrink: 1, maxWidth: '50%' });
-    const [line] = metadataLines(tree, 'Midjourney');
-    expect(textOf(line)).toBe('Midjourney · V8.1');
-    expect(line.props.numberOfLines).toBe(1);
+    // Two lines, each ending on its own, that stay inside the 32-point creator row.
+    const [platform] = metadataLines(tree, 'Midjourney');
+    const [model] = metadataLines(tree, 'V8.1');
+    expect(textOf(platform)).toBe('Midjourney');
+    expect(textOf(model)).toBe('V8.1');
+    for (const line of [platform, model]) {
+      expect(line.props.numberOfLines).toBe(1);
+      expect(line.props.style.lineHeight * 2).toBeLessThanOrEqual(32);
+    }
     expect(metadataLines(tree, 'Video')).toHaveLength(0);
     expect(metadataLines(tree, 'Image')).toHaveLength(0);
+
+    await act(async () => tree.unmount());
+  });
+
+  it('draws the platform alone, on one line, where the post names no model', async () => {
+    const tree = await renderShell({
+      madeWith: {
+        tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+        platform: 'Magic Booklet',
+        model: null,
+        accessibilityLabel: 'Made with Magic Booklet',
+        app: true,
+      },
+    });
+
+    const badge = hostAbove(tree.root.find((node) => isHost(node, 'source-tool-logo')), 'view');
+    expect(badge.findAll((node) => isHost(node, 'text')).map(textOf)).toEqual(['Magic Booklet']);
 
     await act(async () => tree.unmount());
   });

@@ -114,29 +114,31 @@ describe('home feed view model', () => {
     });
 
     it('names the platform a post was made with in place of its media kind (owner, 2026-12-17)', () => {
-      // Made here: the model, beside the app's own icon.
+      // Made here: our name and the model, beside the app's own icon.
       expect(showcaseToHomeFeedCard(item({ model: 'imagen-4', sourceTool: 'magicbooklet', sourceToolSlug: 'magicbooklet' })).madeWith)
         .toEqual({
           tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
-          text: 'Imagen 4',
+          platform: 'Magic Booklet',
+          model: 'Imagen 4',
           accessibilityLabel: 'Made with Imagen 4 in Magic Booklet',
           app: true,
         });
       // An older creation that stored no tool still reads as made here.
-      expect(showcaseToHomeFeedCard(item({ model: 'imagen-4' })).madeWith).toMatchObject({ app: true, text: 'Imagen 4' });
+      expect(showcaseToHomeFeedCard(item({ model: 'imagen-4' })).madeWith).toMatchObject({ app: true, platform: 'Magic Booklet', model: 'Imagen 4' });
       // Made elsewhere: the platform and the model it named.
       expect(showcaseToHomeFeedCard(item({
         model: 'manual',
         sourceTools: [{ toolLabel: 'Midjourney', toolSlug: 'midjourney', modelLabel: 'V8.1' }],
       })).madeWith).toEqual({
         tool: { slug: 'midjourney', label: 'Midjourney' },
-        text: 'Midjourney · V8.1',
+        platform: 'Midjourney',
+        model: 'V8.1',
         accessibilityLabel: 'Made with Midjourney, V8.1',
         app: false,
       });
       // The platform alone, from the legacy pair.
       expect(showcaseToHomeFeedCard(item({ model: 'manual', sourceTool: 'Runway', sourceToolSlug: 'runway' })).madeWith)
-        .toMatchObject({ app: false, text: 'Runway', tool: { slug: 'runway' } });
+        .toMatchObject({ app: false, platform: 'Runway', model: null, tool: { slug: 'runway' } });
       // Neither a known model nor a tool: nothing is drawn, never a slug or "Image".
       expect(showcaseToHomeFeedCard(item({ model: 'manual' })).madeWith).toBeNull();
       expect(showcaseToHomeFeedCard(item({ model: 'some-unknown-model' })).madeWith).toBeNull();
