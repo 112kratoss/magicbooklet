@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 import {
   callPromptEnhancer,
+  getPlannerResponseSchema,
   PROMPT_ENHANCER_FALLBACK_MODEL,
   PROMPT_ENHANCER_HEDGE_AFTER_MS,
   PROMPT_ENHANCER_PROVIDER_MODEL,
@@ -526,3 +528,36 @@ describe('the enhancer’s two writers', () => {
     });
   });
 });
+
+/**
+ * Terra gets every Enhance's plan schema in strict mode. A schema strict mode refuses is answered
+ * 400 and asked again without it, so every Enhance on that model would spend a refused ask first
+ * and lose its structured plan. Strict mode takes an object only when it closes its properties
+ * and requires each of them.
+ */
+describe('every planner schema, as Terra\'s strict mode takes it', () => {
+  const strictProblems = (schema: Record<string, unknown>, path: string): string[] => {
+    const found: string[] = [];
+    if (schema.type === 'object') {
+      const properties = (schema.properties as Record<string, Record<string, unknown>> | undefined) ?? {};
+      const required = new Set((schema.required as string[] | undefined) ?? []);
+      if (schema.additionalProperties !== false) found.push(`${path} leaves additionalProperties open`);
+      const optional = Object.keys(properties).filter((name) => !required.has(name));
+      if (optional.length > 0) found.push(`${path} does not require ${optional.join(', ')}`);
+      for (const [name, child] of Object.entries(properties)) found.push(...strictProblems(child, `${path}.${name}`));
+    }
+    if (schema.type === 'array' && schema.items) found.push(...strictProblems(schema.items as Record<string, unknown>, `${path}[]`));
+    for (const key of ['anyOf', 'oneOf', 'allOf']) {
+      ((schema[key] as Record<string, unknown>[] | undefined) ?? [])
+        .forEach((branch, index) => found.push(...strictProblems(branch, `${path}.${key}[${index}]`)));
+    }
+    return found;
+  };
+
+  const modelIds = [...Object.keys(IMAGE_MODELS), ...Object.keys(VIDEO_MODELS), ...Object.keys(MOTION_MODELS)];
+
+  it.each(modelIds.filter((id) => getPlannerResponseSchema(id) !== null))('%s', (id) => {
+    expect(strictProblems(getPlannerResponseSchema(id)!, '$')).toEqual([]);
+  });
+});
+
