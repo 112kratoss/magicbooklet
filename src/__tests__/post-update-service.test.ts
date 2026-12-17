@@ -2050,6 +2050,77 @@ describe('updateOwnerPostForRoute', () => {
       } satisfies PostUpdateDependencies;
     }
 
+    // A creation made public from its edit page gets its video's feed copy
+    // started as a publish does, behind the answer, rather than wait up to ten
+    // minutes for the sweep (review of #1106). A picture needs no wake.
+    describe('a creation made public here', () => {
+      async function makePublic(kind: 'video' | 'image') {
+        const isVideo = kind === 'video';
+        const { client } = createSupabaseMock({
+          post: {
+            ...generatedPost,
+            visibility: 'private',
+            category: kind,
+            showcase_asset_path: null,
+            output_url: isVideo ? 'generated_videos/user-1/fight.mp4' : generatedPost.output_url,
+          },
+          bundle: null,
+          generation: {
+            ...generationRow,
+            model: isVideo ? 'kling-4.5-preview' : generationRow.model,
+            category: kind,
+            output_url: isVideo ? 'generated_videos/user-1/fight.mp4' : generationRow.output_url,
+            showcase_asset_path: null,
+          },
+        });
+        const tasks: Array<() => Promise<unknown>> = [];
+        const wakeMediaPreviewRepair = vi.fn(async () => undefined);
+        const ensureGenerationPostCoverMedia = vi.fn(async () => ({ outcome: 'created' as const, error: null }));
+        const dependencies = createDependencies({
+          updatePostWithResourceBundleAtomically: vi.fn(async () => ({
+            postId: 'post-1',
+            visibility: 'public' as const,
+            bundleId: null,
+            bundleStatus: null,
+          })),
+          createGenerationShowcaseDerivative: vi.fn(async () => (
+            isVideo ? 'showcase/generation-1/fight.abc123.mp4' : 'showcase/generation-1/example.abc123.jpg'
+          )),
+          ensureGenerationPostCoverMedia,
+          wakeMediaPreviewRepair,
+        });
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: client,
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+          runAfterResponse: (task) => { tasks.push(task); },
+        });
+        return { result, tasks, wakeMediaPreviewRepair, ensureGenerationPostCoverMedia };
+      }
+
+      it('wakes the repair sweep behind the answer for a video', async () => {
+        const { result, tasks, wakeMediaPreviewRepair, ensureGenerationPostCoverMedia } = await makePublic('video');
+
+        expect(result).toMatchObject({ ok: true });
+        expect(ensureGenerationPostCoverMedia).toHaveBeenCalledTimes(1);
+        expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+        await Promise.all(tasks.map((task) => task()));
+        expect(wakeMediaPreviewRepair).toHaveBeenCalledTimes(1);
+      });
+
+      it('wakes nothing for a picture', async () => {
+        const { result, tasks, wakeMediaPreviewRepair, ensureGenerationPostCoverMedia } = await makePublic('image');
+
+        expect(result).toMatchObject({ ok: true });
+        expect(ensureGenerationPostCoverMedia).toHaveBeenCalledTimes(1);
+        await Promise.all(tasks.map((task) => task()));
+        expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+      });
+    });
+
     // The public bucket serves whatever is in it. A private post must stop
     // pointing at its public copy and the copy must go; this route used to
     // change the visibility column alone, which is how a post made private

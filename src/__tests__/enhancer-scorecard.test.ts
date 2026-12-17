@@ -208,6 +208,18 @@ describe('each model\'s own grammar, read from its playbook', () => {
     expect(grammar(evalCase, 'A reveal. Shot 1: A hand lifts the bottle and turns it.').detail).toMatch(/one-take/);
   });
 
+  it('Kling 4.5 Preview\'s brief: its shots under SHOTS, windows of half seconds from 0 to the clip\'s length', () => {
+    const evalCase: ScorecardCase = { id: 'x/brief', medium: 'video', model: 'kling-4.5-preview', prompt: 'a chase', context: { duration: 10 } };
+
+    expect(grammar(evalCase, 'SCENE:\nA chase.\n\nSHOTS:\n0-1.5s: She runs.\n1.5-10s: She leaps.').passed).toBe(true);
+    expect(grammar(evalCase, 'SCENE:\nA chase.\n\nSHOTS:\n0-1.5s: She runs.\n2-10s: She leaps.').detail).toMatch(/does not start where/);
+    expect(grammar(evalCase, 'A chase. 0-1.5s: She runs.').detail).toMatch(/no SHOTS/);
+    // More shots than a clip of 1 second holds at half a second each are numbered (review of #1107).
+    const short: ScorecardCase = { ...evalCase, context: { duration: 1 } };
+    expect(grammar(short, 'SHOTS:\nShot 1: A.\nShot 2: B.\nShot 3: C.').passed).toBe(true);
+    expect(grammar(evalCase, 'SHOTS:\nShot 1: A.\nShot 2: B.').passed).toBe(false);
+  });
+
   it('a single clip carries no shot label', () => {
     const evalCase: ScorecardCase = { id: 'x/single', medium: 'video', model: 'seedance-2-mini', prompt: 'a barista', context: { duration: 5, sound: true } };
 

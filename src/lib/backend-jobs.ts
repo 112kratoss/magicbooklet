@@ -79,6 +79,19 @@ export type BackendJobDefinition = {
  */
 export const BACKEND_JOB_DAILY_INVOCATION_BUDGET = 456;
 
+/**
+ * The label a `media-preview-repair` run carries when a creation's publish
+ * woke it early instead of its schedule: it is called as the cron calls it,
+ * through its own route, so it adds an invocation the arithmetic above does not
+ * count, one per video publish. The run log keeps the label
+ * (`metadata.triggerRoute`) so backend health can leave such runs out when it
+ * asks whether the schedule still fires (`media-repair-wake.ts`).
+ */
+export const MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER = 'creation-publish';
+
+/** Every label a run woken early (not by its schedule) records. */
+export const BACKEND_JOB_WAKE_TRIGGERS: readonly string[] = [MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER];
+
 function parseSupportedCronSchedule(schedule: string): {
   minute: string;
   hour: string;

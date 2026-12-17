@@ -32,9 +32,13 @@ export type VideoCompilerProfile =
   | 'kling-shot'
   | 'seedance'
   | 'single-clip'
-  // Timed beats ("0-5s: …") under a summary line, then an Audio line: Kling 4.5 Preview, and
-  // MiniMax H3's runs from a frame.
+  // Timed beats ("0-5s: …") under a summary line, then an Audio line: MiniMax H3's runs from a
+  // frame.
   | 'timeline'
+  // A brief in headed sections (scene, style, lighting, characters, location and its rules,
+  // camera, first frame, timed shots of their own lengths, physics, audio, constraints), in the
+  // shape of the long prompts that made good films on Kling 4.5 Preview.
+  | 'sectioned-brief'
   | 'bracket-camera'
   // LTX 2.5's one paragraph in Lightricks' order: the scene and its light, the action, the camera,
   // then the sound as a sentence with no label; cuts are sentences, never numbered shots.
@@ -114,8 +118,9 @@ export interface EnhancerPlaybook {
    * The planner's rules ask it to name each cut, and the compiler writes the cut where it lands.
    * The timeline compiler opens each later beat on the cut named for it ("A hard cut to a medium
    * shot of the bowl.") and writes the plan's pacing beside the scene, where a one-take note lands
-   * (Kling 4.5 Preview); the shot-script compiler opens each later segment on the cut into it,
-   * whichever of the two shots the planner named it on (Kling 4.0).
+   * (Kling 4.5 Preview until 2026-12-17; its sectioned brief names every cut but a plain one by
+   * itself); the shot-script compiler opens each later segment on the cut into it, whichever of
+   * the two shots the planner named it on (Kling 4.0).
    */
   writesCuts?: boolean;
   strategyRules: string[];
@@ -1588,47 +1593,56 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
   },
   // docs/model-api-references/kling-4-5-preview.md: text, or a start frame with an optional end
   // frame, 3 to 45 seconds, audio always generated, Kie's prompt cap 52,000 characters (22,000
-  // when none of it is English). No vendor prompt guide was published at launch (searched
-  // 2026-12-16); the rules follow Runware's prompting guide for the model, which quotes Kling's own
-  // examples, and Pika's (both read 2026-12-16; links and our summary in
-  // archive/kling-4-5-preview-2026-12-16/README.md): an overall-settings line, timed beats, the
-  // camera, the sound, then one line of what to leave out.
+  // when none of it is English). Kling's page for the model (kling.ai/feature/kling-4-5-preview,
+  // read 2026-12-17) takes a prompt of up to 16,000 tokens that sets the shot order, the framing,
+  // changes of view, each character's actions, the lines and the pacing, a multi-shot sequence
+  // written in order with where it cuts, and each speaker's language and accent; it still
+  // publishes no prompt guide. Runware's and Pika's guides (read 2026-12-16) agree. The layout is
+  // the sectioned brief of the two long prompts the owner judged to have made good films (shared
+  // 2026-12-17; their shape and our summary in archive/kling-4-5-director-brief-2026-12-17/README.md):
+  // the film, its look, its characters by name, the place and its rules, the camera's character,
+  // then the shots, each with its own seconds, the sound and the rules every frame keeps.
   'kling-4.5-preview': {
     modelId: 'kling-4.5-preview',
     label: 'Kling 4.5 Preview',
     medium: 'video',
     plannerMode: 'structured-video',
-    compilerProfile: 'timeline',
-    // Under the 22,000 Kie takes from a prompt with no English in it. The guides scale a prompt to
-    // the clip: a few sentences for a 5-second shot, a long brief for a 40-second take.
-    budget: { targetWords: [60, 450], maxChars: 19000 },
+    compilerProfile: 'sectioned-brief',
+    // Under the 22,000 Kie takes from a prompt with no English in it. The two briefs ran about 630
+    // words for 15 seconds and 1,350 for 35; a 5-second shot needs a few sections.
+    budget: {
+      targetWords: [150, 900],
+      maxChars: 19000,
+      wordsBySeconds: [[5, 80, 220], [10, 150, 400], [15, 250, 650], [25, 400, 950], [45, 600, 1400]],
+    },
     audioBehavior: 'always',
     inlineExclusions: true,
-    writesCuts: true,
     ownsShotLabels: true,
     strategyRules: [
-      'Write Kling 4.5 Preview a timed brief: open on the overall setting (the place, the light and where it comes from, the palette, the look of the film), then the beats in order, then the sound, and close on what to leave out.',
-      'Length, shape and resolution are the app’s settings and win over the text: never write them into the prompt.',
-      'Give each beat one main action and say how it ends, so the next beat starts from there; the app stamps the seconds, so write no time stamps yourself.',
-      'For one long take, say "one continuous shot, no cuts" and let the camera carry every change of place. For a sequence, open each new beat with how it cuts in and its framing ("hard cut to a medium shot"): the model cuts where the beats change.',
-      'Describe each person once in full under one name, use that name in every beat, and say what must stay the same (clothes, props, the place).',
-      'Name the camera in every beat: the move, its height and speed, and what the shot ends on. For handheld, describe the operator: a slight overshoot when the subject stops, focus pulled by hand, natural inertia.',
+      'Write Kling 4.5 Preview a director’s brief: what the film is, its look and light, its characters, the place and the rules of its world, how the film is shot, the first frame, then the shots in order, each with its own seconds, how things move and weigh, the sound, and the rules every frame keeps. The app writes the section headings and the time stamps: fill the fields.',
+      'Length, shape and resolution are the app’s settings and win over the text: never write them into a field.',
+      'Name each character once in capitals with a full look: size and build, face, hair, clothes and their colours, props, how they move, and any power or change of form with what it looks like. Use exactly that name in every shot, and say what must not change between shots (outfits, wounds and dirt that stay once they appear, which side of the screen each one holds).',
+      'Cut as the story needs and give every shot its own seconds: fast action can cut every 1.5 to 2 seconds, an establishing shot or a held reaction runs 4 to 7, and the seconds add up to the clip. For one long take, write a single shot and let the camera carry every change of place.',
+      'Open each shot on its camera: framing, height, lens or angle, and the move ("A low wide-angle camera arcs around the table"). Then the action in order, every strike, catch or throw readable and landing where it is aimed, and how the shot ends so the next starts from there. For handheld, describe the operator: a slight overshoot when the subject stops, focus pulled by hand, natural inertia.',
+      'Say where the camera holds still (an impact, a reaction) and where silence falls, by shot; a quiet moment gets its seconds as surely as a fast one.',
       'Compose for the chosen shape: in an ultrawide frame keep the subject small and let the width carry the place; in a vertical one keep it centred and close.',
-      'Audio is always generated and cannot be switched off: close with the voices, the ambience, the effects tied to what makes them and any music, or "no background music". A spoken line gives the speaker, how they say it, and the words in quotes.',
-      'With a start frame, describe only what moves, where the camera goes and how the clip ends, never the picture itself; with an end frame too, write the path between them and end "as in the last frame".',
+      'Audio is always generated and cannot be switched off: write the music or that there is none, the ambience, the effects tied to what makes them, and where silence falls. A spoken line gives the speaker, how they say it and its language, and the words in quotes, in the shot it is said in.',
+      'Constraints are rules every frame keeps, written as what to do ("every character looks as described in every shot"); what the creator ruled out goes in exclusions, never in constraints.',
+      'With a start frame the picture is given: leave the first frame and the place to it, name the characters without describing what the frame shows, and write what moves, where the camera goes and how the clip ends; with an end frame too, write the path between them and end "as in the last frame".',
     ],
     workflowRules: [
-      'If primaryModel is kling-4.5-preview, write an overall-settings line, one timed beat per action with its camera, an Audio line, and a closing line of what to leave out.',
+      'If primaryModel is kling-4.5-preview, fill the sectioned brief: the scene, style, lighting, characters, location and its rules, the camera, the first frame, the shots with their seconds, physics, audio and constraints.',
     ],
     plannerNotes: [
-      'Three to forty-five seconds: a few sentences for a short shot, a beat for every change in a long take.',
-      'A prompt with only a story in plain sentences is valid: the model fills in shots and camera. Every choice the creator made goes into the brief so the model does not choose it again.',
+      'Three to forty-five seconds: a short clip fills a few fields and one or two shots; a long one fills the brief, with a shot for every change of view.',
+      'When the creator’s prompt is already a brief with sections or timed shots, carry every detail into its field, keep their names and their timings as the shots’ seconds, and add only what is missing.',
+      'A prompt with only a story in plain sentences is valid: the model fills in what is left open. Every choice the creator made goes into the brief so the model does not choose it again.',
     ],
     agent: {
       id: 'kling-45-director',
       label: 'Kling 4.5 Preview director',
       strategyRules: [
-        'Keep each beat to one action sized to its seconds; a long clip is a progression, never a pile of simultaneous verbs.',
+        'Keep each shot to the moves its seconds can hold; a long clip is a progression of shots, never a pile of simultaneous verbs.',
       ],
       defaultSafeguards: [
         { code: 'duration_aware_motion', message: 'Keep Kling 4.5 Preview beats matched to the selected duration.' },

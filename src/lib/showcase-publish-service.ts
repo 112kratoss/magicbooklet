@@ -52,6 +52,7 @@ import { openAllowlistedRemoteMedia } from '@/lib/remote-media-security';
 import {
   createGenerationShowcaseDerivative,
   ensureGenerationPostCoverMedia,
+  generationCoverMediaKind,
   getCanonicalGenerationShowcaseAssetPath,
   normalizeGenerationShowcaseCategory,
   removeGenerationShowcaseDerivative,
@@ -82,6 +83,7 @@ import {
 } from '@/lib/showcase-feed-cache';
 import { notifyPostedRemix } from '@/lib/completed-remix-notification';
 import { sendDeferrableNotification, type RunAfterResponse } from '@/lib/deferrable-notification';
+import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import {
@@ -224,6 +226,11 @@ export type ShowcasePublishServiceDependencies = {
   loadGenerationPostVisibility: typeof loadGenerationPostVisibility;
   /** Where the route sends work that need not hold its answer (Next's `after`). */
   runAfterResponse?: RunAfterResponse;
+  /**
+   * Starts the media repair sweep now rather than at its next scheduled pass,
+   * in its own function and under its own job lock (`media-repair-wake.ts`).
+   */
+  wakeMediaPreviewRepair: () => Promise<unknown>;
 };
 
 export type ShowcasePublishServiceResult =
@@ -301,6 +308,7 @@ function resolveDependencies(
     notifyPostedRemix: dependencies?.notifyPostedRemix ?? notifyPostedRemix,
     loadGenerationPostVisibility: dependencies?.loadGenerationPostVisibility ?? loadGenerationPostVisibility,
     runAfterResponse: dependencies?.runAfterResponse,
+    wakeMediaPreviewRepair: dependencies?.wakeMediaPreviewRepair ?? wakeMediaPreviewRepair,
   };
 }
 
@@ -1425,6 +1433,21 @@ export async function publishGenerationToShowcaseForRoute({
       });
       if (coverMedia.error) {
         logBackendError('failed_to_record_generation_post_cover_media', { error: coverMedia.error });
+      } else {
+        // A video's feed copy starts pending, and until it exists the feed has
+        // nothing to play, so the repair sweep is woken behind the answer
+        // rather than left to its next pass, up to ten minutes later.
+        wakeMediaRepairForNewVideoCover({
+          coverOutcome: coverMedia.outcome,
+          mediaKind: generationCoverMediaKind({
+            generationId: generation.id,
+            category: detectedCategory ?? 'image',
+            showcaseAssetPath: nextShowcaseAssetPath,
+          }),
+          postId,
+          runAfterResponse: resolvedDependencies.runAfterResponse,
+          wake: resolvedDependencies.wakeMediaPreviewRepair,
+        });
       }
     } catch (coverMediaError) {
       // A thrown client error must not escape either: everything the caller

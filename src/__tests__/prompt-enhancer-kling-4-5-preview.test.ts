@@ -1,113 +1,282 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildPromptEnhancementArtifacts } from '@/lib/prompt-enhancer';
+import {
+  applyPromptEnhancementSafeguardsWithMetadata,
+  buildEnhancerSystemPrompt,
+  buildPromptEnhancementArtifacts,
+  getPlannerResponseSchema,
+  type EnhancerContext,
+} from '@/lib/prompt-enhancer';
 import { getEnhancerPlaybookById } from '@/lib/prompt-enhancer-playbooks';
 
 /**
- * Kling 4.5 Preview's playbook (docs/model-api-references/kling-4-5-preview.md, "Prompting"): the
- * timeline compiler's timed brief, closed on one line of what to leave out. The planner answers are
- * shaped like the ones the live eval got on 2026-12-16 (scripts/ops/enhancer-eval.ts, "kling 4.5").
+ * Kling 4.5 Preview's playbook (docs/model-api-references/kling-4-5-preview.md, "Prompting"): a
+ * director's brief in headed sections, with shots that each run their own seconds, in the shape
+ * of the long prompts the owner judged to have made good films (2026-12-17). The scene here is
+ * written for this file.
  */
 
-const USER_PROMPT = 'a street noodle chef at night pulls fresh noodles, tosses them into a bowl and tells the camera "best in the city", no background music';
+const USER_PROMPT = 'a 15 second 2D anime chase: a courier girl sprints across rooftops at dusk, leaps a gap and lands as she says "special delivery", no background music';
 
 function plan(overrides: Record<string, unknown> = {}) {
   return JSON.stringify({
-    sceneGoal: 'Capture a street noodle chef at night preparing fresh noodles and addressing the camera.',
-    subjectAction: 'The chef pulls noodles, tosses them into a bowl and speaks to the camera.',
-    environment: 'A night street noodle stall lit by its working lights.',
-    cameraMovement: 'Handheld at chest height.',
-    continuityAnchors: [],
-    ambience: '',
-    audioCue: 'Street ambience and cooking sounds tied to the noodle preparation, with no background music.',
-    pacing: '',
-    dialogue: 'The street noodle chef tells the camera, "best in the city"',
+    sceneGoal: 'A 2D anime chase, bright and breathless.',
+    subjectAction: 'MIRA sprints across the rooftops, leaps a gap and lands.',
+    environment: 'Flat tar rooftops of a dense city at dusk, water tanks and antennas.',
+    cameraMovement: 'Mostly handheld at shoulder height, with one wide locked-off shot.',
+    continuityAnchors: ['her red scarf', 'the parcel under her arm'],
+    ambience: 'Warm haze over the skyline.',
+    audioCue: 'Wind, her footsteps on tar and the city far below, with no background music.',
+    pacing: 'Fast cuts that slow for the leap.',
+    dialogue: 'MIRA (breathless): "special delivery"',
     durationBudget: '15 seconds',
     exclusions: ['no background music'],
+    style: 'Clean 2D cel animation with bold outlines and a warm orange palette.',
+    lighting: 'Low sun from screen left, long shadows that turn violet toward the end.',
+    characters: [{ name: 'MIRA', look: 'A wiry courier of about sixteen in a red scarf, cargo shorts and worn sneakers, a parcel under one arm.' }],
+    worldRules: ['The gap between the two roofs is the only one she must jump.'],
+    geography: 'MIRA runs from screen left to screen right the whole way.',
+    firstFrame: 'MIRA crouched on a roof edge, the skyline behind her.',
+    physics: 'Her scarf trails a beat behind every turn; tar dust kicks up at each step.',
+    constraints: ['MIRA keeps her red scarf in every shot.'],
     shots: [
-      { index: 1, title: '', startState: '', actionBeat: 'The chef pulls and stretches the noodles.', endState: '', camera: 'The camera moves with his hands.', transition: '' },
-      { index: 2, title: '', startState: '', actionBeat: 'The chef tosses the noodles into the bowl.', endState: '', camera: 'The camera follows them down.', transition: '' },
-      { index: 3, title: '', startState: '', actionBeat: 'The chef looks into the lens and says, "best in the city".', endState: '', camera: 'A gentle push in to his face.', transition: '' },
+      { index: 1, title: '', seconds: 1.5, startState: '', actionBeat: 'MIRA bursts into a sprint.', endState: '', camera: 'Low wide shot from behind.', transition: '', dialogue: '' },
+      { index: 2, title: '', seconds: 2, startState: '', actionBeat: 'Her sneakers slap across the tar.', endState: '', camera: 'Tracking close-up on her feet.', transition: 'hard cut', dialogue: '' },
+      { index: 3, title: '', seconds: 4.5, startState: '', actionBeat: 'She leaps the gap, scarf streaming.', endState: 'She is in mid-air over the gap.', camera: 'Wide locked-off profile.', transition: 'match cut on her stride', dialogue: '' },
+      { index: 4, title: '', seconds: 7, startState: '', actionBeat: 'She lands in a roll and rises.', endState: 'She grins at the lens.', camera: 'Handheld push in to her face.', transition: 'hard cut', dialogue: 'MIRA (breathless): "special delivery"' },
     ],
     ...overrides,
   });
 }
 
-function compiled(raw: string, context: Record<string, unknown> = { duration: 15 }, model = 'kling-4.5-preview') {
-  return buildPromptEnhancementArtifacts('video', model, raw, context, USER_PROMPT).compiledPrompt;
+function compiled(raw: string, context: EnhancerContext = { duration: 15 }, model = 'kling-4.5-preview', userPrompt = USER_PROMPT) {
+  return buildPromptEnhancementArtifacts('video', model, raw, context, userPrompt).compiledPrompt;
 }
 
+function shotsWith(seconds: Array<number | null>) {
+  return JSON.parse(plan()).shots.map((shot: Record<string, unknown>, index: number) => ({ ...shot, seconds: seconds[index] }));
+}
+
+const windowsOf = (prompt: string) => [...prompt.matchAll(/^(\d+(?:\.\d)?)-(\d+(?:\.\d)?)s: /gm)].map((match) => `${match[1]}-${match[2]}`);
+
 describe('Kling 4.5 Preview enhancer playbook', () => {
-  it('is its own playbook on the timeline compiler, taking the creator\'s exclusions', () => {
+  it('is its own playbook on the sectioned-brief compiler, taking the creator\'s exclusions', () => {
     const playbook = getEnhancerPlaybookById('kling-4.5-preview');
     expect(playbook?.modelId).toBe('kling-4.5-preview');
-    expect(playbook?.compilerProfile).toBe('timeline');
+    expect(playbook?.compilerProfile).toBe('sectioned-brief');
     expect(playbook?.audioBehavior).toBe('always');
     expect(playbook?.inlineExclusions).toBe(true);
     expect(playbook?.budget.maxChars).toBe(19000);
+    // The two long briefs ran about 630 words for 15 seconds and 1,350 for 35.
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('Target length: 250–650 words for a 15-second clip.');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('Target length: 600–1400 words for a 35-second clip.');
   });
 
-  it('writes timed beats, an Audio line and closes on what to leave out', () => {
+  it('writes the brief under its headings, in order, a blank line between sections', () => {
     const prompt = compiled(plan());
-    expect(prompt).toMatch(/^0-5s: /m);
-    expect(prompt).toMatch(/^10-15s: /m);
-    expect(prompt).toMatch(/^Audio: /m);
-    expect(prompt.split('\n').at(-1)).toMatch(/^No subtitles, no watermark\.$/);
+    const headings = prompt.split('\n\n').map((section) => section.split('\n')[0]);
+    expect(headings).toEqual([
+      'SCENE:', 'STYLE:', 'LIGHTING:', 'CHARACTERS:', 'LOCATION:', 'GEOGRAPHY:', 'WORLD RULES:', 'CAMERA:',
+      'FIRST FRAME:', 'SHOTS:', 'PHYSICS:', 'AUDIO:', 'CONSTRAINTS:',
+    ]);
+    expect(prompt).toContain('CHARACTERS:\nMIRA: A wiry courier of about sixteen');
+    expect(prompt).toContain('SCENE:\nA 2D anime chase, bright and breathless. Fast cuts that slow for the leap.');
   });
 
-  it('leaves out of the closing line a ban the prompt already states', () => {
-    // The Audio line already says "with no background music" (review of #1104, finding 3).
+  it('leaves out a section the plan has nothing for', () => {
+    const prompt = compiled(plan({ physics: '', worldRules: [], geography: '' }));
+    expect(prompt).not.toMatch(/^(?:PHYSICS|WORLD RULES|GEOGRAPHY):/m);
+  });
+
+  it('gives each shot the window of its own seconds', () => {
+    expect(windowsOf(compiled(plan()))).toEqual(['0-1.5', '1.5-3.5', '3.5-8', '8-15']);
+  });
+
+  it('scales the planned seconds to the clip, and fills a shot given none', () => {
+    // 2 + 2 + 2 + 2 seconds for a 12-second clip: each shot a quarter of it.
+    expect(windowsOf(compiled(plan({ shots: shotsWith([2, 2, 2, 2]) }), { duration: 12 }))).toEqual(['0-3', '3-6', '6-9', '9-12']);
+    // A shot with no seconds gets the others' average.
+    expect(windowsOf(compiled(plan({ shots: shotsWith([2, null, 2, 4]) }), { duration: 10 }))).toEqual(['0-2', '2-4.5', '4.5-6.5', '6.5-10']);
+  });
+
+  it('keeps every shot half a second at least', () => {
+    expect(windowsOf(compiled(plan({ shots: shotsWith([0.1, 0.1, 0.1, 9.7]) }), { duration: 10 }))).toEqual(['0-0.5', '0.5-1', '1-1.5', '1.5-10']);
+  });
+
+  it('numbers the shots without seconds where the clip\'s length is unknown and a shot has none', () => {
+    const prompt = compiled(plan({ durationBudget: '', shots: shotsWith([1.5, null, 4.5, 7]) }), {});
+    expect(windowsOf(prompt)).toEqual([]);
+    expect(prompt).toMatch(/^Shot 1: /m);
+    expect(prompt).toMatch(/^Shot 4: /m);
+    // Where every shot has its seconds, they are the clip.
+    expect(windowsOf(compiled(plan({ durationBudget: '' }), {}))).toEqual(['0-1.5', '1.5-3.5', '3.5-8', '8-15']);
+  });
+
+  it('opens each shot on its camera and names only a cut that is not a plain hard cut', () => {
     const prompt = compiled(plan());
+    expect(prompt).toMatch(/^0-1\.5s: Low wide shot from behind\. MIRA bursts into a sprint\.$/m);
+    expect(prompt).toMatch(/^1\.5-3\.5s: Tracking close-up on her feet\. /m);
+    expect(prompt).toMatch(/^3\.5-8s: Match cut on her stride\. Wide locked-off profile\. /m);
+    expect(prompt).toContain('Each time stamp starts a new shot, on a hard cut unless the shot names another transition.');
+    expect(prompt).not.toMatch(/\bHard cut\./);
+  });
+
+  it('speaks the creator\'s line once, in its shot, and closes on what to leave out', () => {
+    const prompt = compiled(plan());
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toMatch(/^8-15s: .*MIRA \(breathless\): "special delivery"/m);
+    // The sound already says "with no background music" (review of #1104, finding 3).
     expect(prompt.match(/no background music/gi)).toHaveLength(1);
-    expect(prompt.split('\n').at(-1)).not.toMatch(/background music/i);
+    expect(prompt.split('\n').at(-1)).toBe('No subtitles, no watermark.');
   });
 
-  it('closes on the creator\'s ban when nothing else states it', () => {
-    const prompt = compiled(plan({ audioCue: 'Street ambience and cooking sounds tied to the noodle preparation.' }));
-    expect(prompt.match(/no background music/gi)).toHaveLength(1);
-    expect(prompt.split('\n').at(-1)).toBe('No background music, no subtitles, no watermark.');
-  });
-
-  it('speaks the creator\'s line once when a beat already says it', () => {
-    const prompt = compiled(plan());
-    expect(prompt.match(/best in the city/gi)).toHaveLength(1);
-  });
-
-  it('knows the speaker an -ing word describes, so the line is spoken once', () => {
-    // "singing" is a speech verb, and the speaker is not the words before it (review of #1104, finding 2).
-    const prompt = compiled(plan({ dialogue: 'The singing chef says, "best in the city"' }));
-    expect(prompt.match(/best in the city/gi)).toHaveLength(1);
-  });
-
-  it('still writes the line in the Audio line when no beat says it', () => {
-    const shots = JSON.parse(plan()).shots.map((shot: { actionBeat: string }, index: number) => (
-      index === 2 ? { ...shot, actionBeat: 'The chef looks into the lens and grins.' } : shot
-    ));
+  it('writes a line no shot holds under the sound', () => {
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>) => ({ ...shot, dialogue: '' }));
     const prompt = compiled(plan({ shots }));
-    expect(prompt.match(/best in the city/gi)).toHaveLength(1);
-    expect(prompt).toMatch(/^Audio: .*"best in the city"/m);
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toMatch(/^AUDIO:\nMIRA \(breathless\): "special delivery"/m);
   });
 
-  it('names the cut into each later beat, and the pacing, as the playbook asks the planner for them', () => {
-    // Review of #1104, gap sweep: the timeline wrote neither, so the cuts asked for were lost.
-    const shots = JSON.parse(plan()).shots.map((shot: Record<string, string>, index: number) => (
-      index === 1 ? { ...shot, transition: 'hard cut', startState: 'A medium shot of the bowl' } : shot
+  it('keeps the continuity and the planner\'s constraints, each once', () => {
+    const prompt = compiled(plan({ constraints: ['MIRA keeps her red scarf in every shot.', 'mira keeps her red scarf in every shot'] }));
+    expect(prompt.match(/MIRA keeps her red scarf in every shot\./g)).toHaveLength(1);
+    expect(prompt).toContain('Keep her red scarf and the parcel under her arm the same in every shot.');
+  });
+
+  it('writes one take as one continuous shot', () => {
+    const shots = [{ index: 1, title: '', seconds: 5, startState: '', actionBeat: 'MIRA walks to the roof edge and looks down.', endState: '', camera: 'Slow orbit at waist height.', transition: '', dialogue: '' }];
+    const prompt = compiled(plan({ shots, dialogue: '' }), { duration: 5 }, 'kling-4.5-preview', 'a courier girl walks to a roof edge at dusk');
+    expect(windowsOf(prompt)).toEqual(['0-5']);
+    expect(prompt).toContain('One continuous shot, no cuts.');
+  });
+
+  it('leaves the opening picture to a start frame', () => {
+    expect(compiled(plan(), { duration: 15, hasStartImage: true })).not.toMatch(/^FIRST FRAME:/m);
+    expect(compiled(plan())).toContain('FIRST FRAME:\nMIRA crouched on a roof edge');
+  });
+
+  it('drops a heading the planner copied from the creator\'s brief, and a name its look repeats', () => {
+    const prompt = compiled(plan({
+      style: 'STYLE: Clean 2D cel animation.',
+      characters: [{ name: 'MIRA', look: 'MIRA: a wiry courier in a red scarf.' }],
+    }));
+    expect(prompt).toContain('STYLE:\nClean 2D cel animation.');
+    expect(prompt).toContain('CHARACTERS:\nMIRA: A wiry courier in a red scarf.');
+  });
+
+  it('passes the safeguards unchanged, every section and line break kept', () => {
+    // Review of #1107, finding 10: comparing the first section alone let a flattened brief pass.
+    const raw = compiled(plan());
+    const { enhancedPrompt } = applyPromptEnhancementSafeguardsWithMetadata(USER_PROMPT, raw, { duration: 15 }, 'kling-4.5-preview');
+    expect(enhancedPrompt).toBe(raw);
+  });
+
+  // Review of #1107: findings 1 to 7, each first reproduced here.
+  const withTransitions = (transitions: string[]) => JSON.parse(plan()).shots
+    .map((shot: Record<string, unknown>, index: number) => ({ ...shot, transition: transitions[index] }));
+
+  it('writes no cut after the last shot', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['hard cut', 'hard cut', 'hard cut', 'hard cut']) }));
+    expect(prompt).not.toMatch(/\bHard cut\b/);
+    expect(prompt).toMatch(/^8-15s: .*"special delivery"\.$/m);
+  });
+
+  it('writes a named cut on the shot it cuts into, as the planner is told', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['', 'match cut on her stride', 'hard cut', '']) }));
+    expect(prompt).toMatch(/^1\.5-3\.5s: Match cut on her stride\. Tracking close-up/m);
+    expect(prompt.match(/Match cut/g)).toHaveLength(1);
+  });
+
+  it('still ends on a fade the last shot names', () => {
+    const prompt = compiled(plan({ shots: withTransitions(['', '', 'match cut on her stride', 'fade to black']) }));
+    expect(prompt).toMatch(/^8-15s: .*Fade to black\.$/m);
+    expect(prompt).toMatch(/^3\.5-8s: Match cut on her stride\./m);
+  });
+
+  it('speaks every shot\'s line once, even where the sound repeats a second one', () => {
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>, index: number) => (
+      index === 2 ? { ...shot, dialogue: 'KAI (calling): "right behind you"' } : shot
     ));
-    const prompt = compiled(plan({ shots, pacing: 'Quick, with a beat of stillness before the line.' }));
-    expect(prompt).toMatch(/^5-10s: A hard cut to a medium shot of the bowl\. /m);
-    expect(prompt.split('\n')[0]).toContain('Quick, with a beat of stillness before the line.');
+    const prompt = compiled(plan({
+      shots,
+      audioCue: 'Wind and footsteps on tar. KAI shouts "right behind you" across the roofs. No background music.',
+    }), { duration: 15 }, 'kling-4.5-preview', `${USER_PROMPT}, her friend Kai calls "right behind you"`);
+    expect(prompt.match(/right behind you/gi)).toHaveLength(1);
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toContain('AUDIO:\nWind and footsteps on tar.');
   });
 
-  it('writes one continuous take as the pacing says it', () => {
-    const prompt = compiled(plan({ pacing: 'One continuous shot, no cuts.' }));
-    expect(prompt.split('\n')[0]).toContain('One continuous shot, no cuts.');
-    expect(prompt).not.toMatch(/\bhard cut\b/i);
+  it('holds a brief over the cap to it without losing its layout, its shots\' lines, its sound or its rules', () => {
+    // Review of #1107, finding 4: the trim flattened the brief and cut AUDIO and CONSTRAINTS.
+    const long = (words: string) => Array.from({ length: 90 }, (_, index) => `${words} beat ${index + 1} of the scene unfolds in detail.`).join(' ');
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>) => ({ ...shot, actionBeat: `${shot.actionBeat} ${long('The action continues as')}` }));
+    const prompt = compiled(plan({
+      shots,
+      physics: `Her scarf trails a beat behind every turn. ${long('Physics note')}`,
+      style: `Clean 2D cel animation. ${long('Style note')}`,
+    }));
+    expect(prompt.length).toBeLessThanOrEqual(19000);
+    const headings = prompt.split('\n\n').map((section) => section.split('\n')[0]);
+    expect(headings).toEqual(expect.arrayContaining(['STYLE:', 'SHOTS:', 'PHYSICS:', 'AUDIO:', 'CONSTRAINTS:']));
+    expect(windowsOf(prompt)).toEqual(['0-1.5', '1.5-3.5', '3.5-8', '8-15']);
+    expect(prompt.match(/special delivery/gi)).toHaveLength(1);
+    expect(prompt).toContain('AUDIO:\nWind, her footsteps on tar and the city far below, with no background music.');
+    expect(prompt.split('\n').at(-1)).toBe('No subtitles, no watermark.');
   });
 
-  // Seedance 2.5, the other timeline when this test was written, writes a shot list since PR 1099.
-  it('leaves a timeline whose playbook takes no exclusions (MiniMax H3 from a frame) without a leave-out line', () => {
+  it('keeps the music the creator asked for when the plan\'s sound says none', () => {
+    const prompt = compiled(plan({ audioCue: '' }), { duration: 15 }, 'kling-4.5-preview', 'a courier girl sprints across rooftops at dusk, gentle piano score');
+    expect(prompt).toMatch(/^AUDIO:\n.*gentle piano score/im);
+    expect(prompt).not.toMatch(/no music/i);
+  });
+
+  it('opens a section on a capital where a copied heading was dropped', () => {
+    expect(compiled(plan({ lighting: 'Light: low sun from screen left.' }))).toContain('LIGHTING:\nLow sun from screen left.');
+  });
+
+  it('keeps the first frame of a later shot in a multi-shot run, where the start frame is the first shot\'s', () => {
+    expect(compiled(plan(), { duration: 15, hasStartImage: true, isMultiShot: true, shotIndex: 1 })).toMatch(/^FIRST FRAME:/m);
+    expect(compiled(plan(), { duration: 15, hasStartImage: true, isMultiShot: true, shotIndex: 0 })).not.toMatch(/^FIRST FRAME:/m);
+  });
+
+  it('asks the planner for every section and each shot\'s seconds, in a strict schema', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT);
+    expect(system).toContain('"style":"","lighting":"","characters":[{"name":"","look":""}]');
+    expect(system).toContain('"seconds":0,');
+    expect(system).toContain('the seconds add up to the clip\'s length (15 seconds)');
+    expect(system).not.toContain('about one beat for every 3 to 5 seconds');
+
+    // Terra's strict schema: every object closes its properties and requires each of them.
+    const strict = (schema: Record<string, unknown>): void => {
+      if (schema.type === 'object') {
+        expect(schema.additionalProperties).toBe(false);
+        expect([...(schema.required as string[])].sort()).toEqual(Object.keys(schema.properties as object).sort());
+        Object.values(schema.properties as Record<string, Record<string, unknown>>).forEach(strict);
+      }
+      if (schema.type === 'array') strict(schema.items as Record<string, unknown>);
+    };
+    const schema = getPlannerResponseSchema('kling-4.5-preview') as Record<string, unknown>;
+    strict(schema);
+    expect(schema.required).toEqual(expect.arrayContaining(['style', 'characters', 'constraints', 'exclusions']));
+    expect((schema.properties as { shots: { items: { required: string[] } } }).shots.items.required).toEqual(expect.arrayContaining(['seconds', 'dialogue']));
+  });
+
+  it('tells the planner what a start frame leaves to it', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 10, hasStartImage: true }, 'she turns and runs');
+    expect(system).toContain('leave firstFrame, style, lighting, environment, ambience and the first shot\'s startState empty');
+  });
+
+  it('asks no other model for the brief\'s fields', () => {
+    for (const model of ['kling-4.0', 'veo-3.1', 'minimax-h3']) {
+      expect(buildEnhancerSystemPrompt('video', model, { duration: 10 }, 'a dog runs')).not.toContain('"worldRules"');
+      expect((getPlannerResponseSchema(model) as { required: string[] }).required).not.toContain('style');
+    }
+  });
+
+  it('leaves MiniMax H3\'s runs from a frame on the timeline, with no leave-out line', () => {
     const prompt = compiled(plan(), { duration: 15, sound: true, hasStartImage: true }, 'minimax-h3');
-    expect(prompt).toMatch(/^0-5s: /m);
+    expect(prompt).toMatch(/^0-4s: /m);
     expect(prompt).not.toMatch(/no watermark/i);
+    expect(prompt).not.toMatch(/^SHOTS:/m);
   });
 });
