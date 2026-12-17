@@ -3,10 +3,12 @@ import type { ReactNode, Ref } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { NativeMenuTrigger } from '@/components/native-menu';
+import { SourceToolLogo } from '@/components/source-tool-logo';
 import { CreatorAvatar } from '@/components/ui';
 import type { CreatorProfilePress } from '@/lib/creator-profile-opening';
 import { FEED_CARD_MEDIA_INSET } from '@/lib/feed-card-geometry';
 import { MotionView, usePressMotion } from '@/lib/motion';
+import type { MadeWithBadge } from '@/lib/source-tool-brand/source-tool-brand';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -40,6 +42,7 @@ export function FeedCardShell({
   creditLine,
   categoryLabel,
   modelLabel,
+  madeWith,
   creatorAvatar,
   creatorLabel,
   creatorName,
@@ -48,6 +51,7 @@ export function FeedCardShell({
   moreAccessibilityLabel,
   renderMoreMenu,
   media,
+  mediaOverlay,
   player,
   readMore,
   onOpen,
@@ -65,13 +69,20 @@ export function FeedCardShell({
    * so never inside the card's open button, where VoiceOver would not reach it.
    */
   creditLine?: ReactNode | null;
-  categoryLabel: string;
+  /** The media kind ("Image", "Video"): Profile's header. Home draws `madeWith` instead. */
+  categoryLabel?: string;
   /**
    * The model the post was made with, drawn after the category ("Video ·
    * Kling 2.5") where the web card's metadata line names it too. Absent when
    * the post names no model the catalog knows.
    */
   modelLabel?: string | null;
+  /**
+   * Home's header (owner, 2026-12-17): the platform's tile and name, with the
+   * model, in place of the media kind. Given, it replaces `categoryLabel`;
+   * null draws nothing there.
+   */
+  madeWith?: MadeWithBadge | null;
   creatorAvatar: string | null;
   creatorLabel: string;
   creatorName: string;
@@ -90,6 +101,13 @@ export function FeedCardShell({
    */
   renderMoreMenu?: (more: { trigger: NativeMenuTrigger; renderButton: (onPress: () => void) => ReactNode }) => ReactNode;
   media?: ReactNode;
+  /**
+   * Controls drawn over the media that own their taps, such as Home's speaker
+   * (`FeedSoundButton`): above the card's open button rather than inside it,
+   * where VoiceOver would read the card as one button and never reach them.
+   * Positions itself over the media; it is laid over the open button's frame.
+   */
+  mediaOverlay?: ReactNode;
   /**
    * Controls that own their taps, such as an audio creation's player. Drawn
    * outside the card's open target: nested inside it, VoiceOver would read the
@@ -216,11 +234,26 @@ export function FeedCardShell({
         {statusChip}
         {/* At most half the row, on one line: a long model name loses its end
             before it can crowd the byline out. */}
-        <View style={{ flexShrink: 1, maxWidth: '50%' }}>
-          <Text numberOfLines={1} style={{ color: theme.colors.faint, ...appTheme.type.caption }}>
-            {modelLabel ? `${categoryLabel} · ${modelLabel}` : categoryLabel}
-          </Text>
-        </View>
+        {madeWith !== undefined ? (
+          madeWith ? (
+            <View
+              accessible
+              accessibilityLabel={madeWith.accessibilityLabel}
+              style={{ flexShrink: 1, maxWidth: '50%', flexDirection: 'row', alignItems: 'center', gap: 5 }}
+            >
+              <SourceToolLogo slug={madeWith.tool.slug} label={madeWith.tool.label} size={16} />
+              <Text numberOfLines={1} style={{ color: theme.colors.faint, ...appTheme.type.caption, flexShrink: 1 }}>
+                {madeWith.text}
+              </Text>
+            </View>
+          ) : null
+        ) : categoryLabel ? (
+          <View style={{ flexShrink: 1, maxWidth: '50%' }}>
+            <Text numberOfLines={1} style={{ color: theme.colors.faint, ...appTheme.type.caption }}>
+              {modelLabel ? `${categoryLabel} · ${modelLabel}` : categoryLabel}
+            </Text>
+          </View>
+        ) : null}
         {renderMoreMenu ? renderMoreMenu({
           trigger: {
             width: 28,
@@ -241,18 +274,23 @@ export function FeedCardShell({
         </Pressable>
       ) : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={openAccessibilityLabel}
-        disabled={!onOpen}
-        onPress={open}
-        onPressIn={openMotion.onPressIn}
-        onPressOut={openMotion.onPressOut}
-        onTouchStart={onOpenTouchStart}
-        unstable_pressDelay={CARD_PRESS_DELAY_MS}
-      >
-        {media ?? heading}
-      </Pressable>
+      {/* One shape whether or not an overlay is drawn: the overlay comes and
+          goes after the open button, so the media inside it never remounts. */}
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={openAccessibilityLabel}
+          disabled={!onOpen}
+          onPress={open}
+          onPressIn={openMotion.onPressIn}
+          onPressOut={openMotion.onPressOut}
+          onTouchStart={onOpenTouchStart}
+          unstable_pressDelay={CARD_PRESS_DELAY_MS}
+        >
+          {media ?? heading}
+        </Pressable>
+        {media ? mediaOverlay : null}
+      </View>
 
       {media && body ? (
         <Pressable

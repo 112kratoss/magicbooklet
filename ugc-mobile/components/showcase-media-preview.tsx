@@ -58,6 +58,11 @@ type ShowcaseMediaPreviewProps = {
   videoBackdrop?: 'solid' | 'none';
   videoContentFit?: 'cover' | 'contain';
   /**
+   * Home's sound is on (lib/feed-sound.ts): a lone video heard while it plays,
+   * unless the feed streams its silent teaser. A carousel stays silent.
+   */
+  videoSound?: boolean;
+  /**
    * Arms display deadlines for the media on screen. A carousel passes it only to
    * its current page: Android detaches clipped pages, which never start loading.
    */
@@ -92,6 +97,7 @@ export function ShowcaseMediaPreview({
   onMediaUnavailable,
   videoBackdrop = 'solid',
   videoContentFit = 'contain',
+  videoSound = false,
   watchdog = false,
   diagnosticsSurface,
   width,
@@ -123,6 +129,7 @@ export function ShowcaseMediaPreview({
         onMediaUnavailable={onMediaUnavailable}
         videoBackdrop={videoBackdrop}
         videoContentFit={videoContentFit}
+        videoSound={videoSound}
         watchdog={watchdog}
         diagnosticsSurface={diagnosticsSurface}
         width={width}
@@ -300,6 +307,7 @@ function ShowcaseMediaSlide({
   onMediaUnavailable,
   videoBackdrop,
   videoContentFit,
+  videoSound = false,
   watchdog,
   diagnosticsSurface,
   width,
@@ -318,6 +326,8 @@ function ShowcaseMediaSlide({
   onMediaUnavailable?: (mediaItem: ShowcaseMediaItem) => void;
   videoBackdrop: 'solid' | 'none';
   videoContentFit: 'cover' | 'contain';
+  /** See ShowcaseMediaPreview's `videoSound`. */
+  videoSound?: boolean;
   watchdog: boolean;
   diagnosticsSurface?: string;
   width: number;
@@ -392,6 +402,7 @@ function ShowcaseMediaSlide({
           videoContentFit={videoContentFit}
           watchdog={watchdog}
           diagnosticsSurface={diagnosticsSurface}
+          audible={videoSound && !playingTeaser}
         />
       </View>
     );

@@ -3,6 +3,7 @@ import type { ShowcaseFeedItem } from '@/lib/types';
 import { formatCompactCount, formatRelativeTime } from './home-view-model';
 import { MODEL_DISPLAY_NAMES } from './model-display-names';
 import { postName } from './placeholder-title';
+import { madeWithBadge, type MadeWithBadge } from './source-tool-brand/source-tool-brand';
 import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import type { ShowcaseFeedFilters } from './showcase-feed-query';
 import { getShowcaseRemixAccess, type ShowcaseRemixAccess } from './showcase-remix-access';
@@ -52,6 +53,15 @@ export interface HomeFeedCard {
    * bundled catalog does not know, so a slug is never shown.
    */
   modelLabel: string | null;
+  /**
+   * What Home's header names in place of the media kind (owner, 2026-12-17:
+   * "Video" or "Image" says nothing the picture does not): the platform's
+   * tile and its name, with the model it named; for a creation made here, the
+   * app's icon and the model. Null for a note, and where neither a platform
+   * nor a model the catalog knows is on the post, so the header holds nothing
+   * rather than a slug.
+   */
+  madeWith: MadeWithBadge | null;
   accent: ToolAccent;
   mediaUrl: string | null;
   mediaKind: 'image' | 'video' | null;
@@ -193,6 +203,7 @@ export function showcaseToHomeFeedCard(
     timeLabel: formatRelativeTime(item.createdAt, now),
     categoryLabel: homeCategoryLabel(item),
     modelLabel: previewKind === 'text' ? null : homeModelLabel(item.model),
+    madeWith: previewKind === 'text' ? null : madeWithBadge(item, homeModelLabel(item.model)),
     accent: homeCardAccent(item),
     mediaUrl: item.mediaUrl,
     mediaKind: item.mediaKind,

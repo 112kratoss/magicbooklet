@@ -4,6 +4,7 @@ import { memo, useCallback, useContext } from 'react';
 import { View } from 'react-native';
 
 import { FeedCardAction, FeedCardShell } from '@/components/feed-card-shell';
+import { FeedSoundButton } from '@/components/feed-sound-button';
 import { PostViewCount } from '@/components/post-view-count';
 import { RemixCreditLine } from '@/components/remix-credit-line';
 import { NativeMenu } from '@/components/native-menu';
@@ -11,7 +12,9 @@ import { MediaZoomSourceView, useMediaZoomSource } from '@/components/media-zoom
 import { FEED_CARD_MEDIA_RADIUS, feedCardMediaWidth } from '@/lib/feed-card-geometry';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
+import { feedClipCarriesSound, useFeedSoundMuted } from '@/lib/feed-sound';
 import { FeedVideoActivationContext, useFeedVideoActivation } from '@/lib/feed-video-activation';
+import { usePreviewPlaybackAllowed } from '@/lib/use-preview-playback-allowed';
 import { PostReadMore, PostTextBlock } from '@/components/post-text-block';
 import { SaveHeart } from '@/components/save-heart';
 import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
@@ -33,6 +36,8 @@ import { useAppTheme } from '@/lib/theme-context';
 
 /** A capped picture, narrower than its row, sits in the middle of it. */
 const CAPPED_MEDIA_PLACE = { alignSelf: 'center' } as const;
+/** The speaker's 44pt place from the clip's corner: its 32pt disc then sits 10pt in. */
+const SOUND_BUTTON_INSET = 4;
 
 export const HomeFeedCardView = memo(function HomeFeedCardView({
   card,
@@ -114,6 +119,13 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   // The media is what opens: the reel grows out of this rectangle, carrying
   // this picture, and shrinks back into it when the reader comes back.
   const mediaItems = getShowcasePreviewMediaItems(card.item);
+  // Home's speaker (lib/feed-sound.ts): over a clip that is playing and has
+  // sound to give. Only such a card listens to the choice, so a toggle draws
+  // again the cards it is heard in and no other.
+  const carriesSound = hasMedia && feedClipCarriesSound(mediaItems);
+  const soundMuted = useFeedSoundMuted(carriesSound);
+  const previewsAllowed = usePreviewPlaybackAllowed();
+  const playing = previewsAllowed && videoActivation === 'visible';
   const zoomSource = useMediaZoomSource({
     radius: FEED_CARD_MEDIA_RADIUS,
     itemId: card.item.id,
@@ -127,8 +139,7 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
 
   return (
     <FeedCardShell
-      categoryLabel={card.categoryLabel}
-      modelLabel={card.modelLabel}
+      madeWith={card.madeWith}
       creatorAvatar={card.creatorAvatar}
       creatorLabel={card.creatorLabel}
       creatorName={card.creatorName}
@@ -183,8 +194,35 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
             onMediaUnavailable={onMediaUnavailable}
             videoBackdrop="none"
             videoContentFit="cover"
+            videoSound={carriesSound && !soundMuted}
           />
         </MediaZoomSourceView>
+      ) : null}
+      mediaOverlay={carriesSound && playing ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: mediaFrame.height,
+            alignItems: mediaCapped ? 'center' : 'flex-start',
+          }}
+        >
+          <View
+            pointerEvents="box-none"
+            style={{
+              width: mediaFrame.width,
+              height: mediaFrame.height,
+              alignItems: 'flex-end',
+              justifyContent: 'flex-end',
+              padding: SOUND_BUTTON_INSET,
+            }}
+          >
+            <FeedSoundButton muted={soundMuted} />
+          </View>
+        </View>
       ) : null}
       actions={(
         <>

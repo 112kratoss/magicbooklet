@@ -352,6 +352,17 @@ describe('the button primitives', () => {
     expect(hosts(renderNode(<SecondaryButton label="Share" />), 'pressable')[0].props.style.flexGrow).toBeUndefined();
   });
 
+  it('grows only into a flex place: a button merely aligned keeps its own height', () => {
+    // "Add another tool" in the composer's Made With was given `alignSelf`
+    // alone and was laid out 2,952 pt tall on Android, a blank dome under the
+    // Model field (2026-12-17).
+    const grows = (style: object) => hosts(renderNode(<SecondaryButton label="Add" style={style} />), 'pressable')[0].props.style.flexGrow;
+    expect(grows({ alignSelf: 'flex-start' })).toBeUndefined();
+    expect(grows({ marginTop: 8 })).toBeUndefined();
+    expect(grows({ flexGrow: 1 })).toBe(1);
+    expect(grows([{ marginTop: 8 }, { flex: 1 }])).toBe(1);
+  });
+
   it('steps a coral primary to its pressed fill', () => {
     const [pressable] = hosts(renderNode(<PrimaryButton label="Next" />), 'pressable');
     expect(pressable.props.style.backgroundColor).toBe(colors.primaryFill);

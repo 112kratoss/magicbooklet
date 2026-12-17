@@ -1167,6 +1167,21 @@ type ButtonProps = {
  * The one button behind `PrimaryButton`, `SecondaryButton` and `ToggleButton`,
  * so a button that changes rank with its state stays one view.
  */
+/**
+ * Whether the place a button is given has a flex share for it to fill: only
+ * then does the button grow into it, so a row of `flex: 1` buttons shares one
+ * height. A place that only aligns or spaces it (`alignSelf`, a margin) has no
+ * height to give, and growing into one there blew "Add another tool" up to
+ * 2,952 pt on Android, a blank dome in the composer's Made With (2026-12-17).
+ */
+function placeHasFlex(style: StyleProp<ViewStyle>): boolean {
+  if (!style) return false;
+  if (Array.isArray(style)) return style.some((entry) => placeHasFlex(entry as StyleProp<ViewStyle>));
+  if (typeof style !== 'object') return false;
+  const place = style as ViewStyle;
+  return (place.flex ?? 0) > 0 || (place.flexGrow ?? 0) > 0;
+}
+
 function ActionButton({
   prominence,
   selected,
@@ -1226,7 +1241,7 @@ function ActionButton({
         onPressIn={motion.onPressIn}
         onPressOut={motion.onPressOut}
         style={({ pressed }) => ({
-          flexGrow: style ? 1 : undefined,
+          flexGrow: placeHasFlex(style) ? 1 : undefined,
           minHeight: size === 'roomy' ? appTheme.touch.roomy : appTheme.touch.default,
           alignItems: 'center',
           justifyContent: 'center',

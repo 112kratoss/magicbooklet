@@ -8,6 +8,7 @@ import { AccessibilityInfo, ActivityIndicator, findNodeHandle, Keyboard, Modal, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ContentPolicyGate } from '@/components/content-policy-gate';
+import { SourceToolLogo } from '@/components/source-tool-logo';
 import { AppText, IconButton, PrimaryButton, ReadinessRow, SecondaryButton, StatusBlock, SurfaceSection, ToggleRow } from '@/components/ui';
 import { SideInsetArea } from '@/components/side-inset-area';
 import { ComposerMediaLightbox, getComposerMediaFileName, getComposerMediaLabel } from '@/components/composer-media-lightbox';
@@ -442,7 +443,11 @@ function PostDetailsPage({
             paddingHorizontal: 14,
           })}
         >
-          <Sparkles size={19} color={theme.colors.image} />
+          {primaryAttribution ? (
+            <SourceToolLogo slug={primaryAttribution.toolSlug} label={primaryAttribution.toolLabel} size={24} />
+          ) : (
+            <Sparkles size={19} color={theme.colors.image} />
+          )}
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <AppText variant="label">Made with <AppText variant="caption" color="faint">optional</AppText></AppText>
             <AppText variant="caption" color="muted" numberOfLines={1}>{attribution}</AppText>
@@ -4221,6 +4226,7 @@ function MadeWithSection({
             gap: appTheme.spacing.gap,
           }}
         >
+          <SourceToolLogo slug={lockedRow.toolSlug} label={toolLabel} size={28} />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <AppText variant="bodySm" color="text" numberOfLines={1}>
               {toolLabel}
@@ -4257,6 +4263,7 @@ function MadeWithSection({
             ...toolOptions.map((tool) => ({
               value: tool.slug,
               label: displaySourceToolLabel(tool.label),
+              logo: { slug: tool.slug, label: tool.label },
               keywords: [
                 ...(tool.aliases ?? []),
                 tool.toolType ?? '',
@@ -4276,6 +4283,7 @@ function MadeWithSection({
               .map((candidate) => ({
                 value: candidate.toolSlug,
                 label: candidate.toolLabel,
+                logo: { slug: candidate.toolSlug, label: candidate.toolLabel },
                 provisional: true,
               })),
           ]);
@@ -4319,6 +4327,7 @@ function MadeWithSection({
                   value={row.toolLabel}
                   options={toolPickerOptions}
                   placeholder="Choose or search tool"
+                  leadingLogo={row.toolLabel.trim() ? { slug: row.toolSlug, label: row.toolLabel } : null}
                   disabled={disabled}
                   allowCustomEdit={!toolIsCatalogEntry && !row.createTool}
                   onActivePickerChange={setActivePickerId}
@@ -4403,6 +4412,8 @@ function MadeWithSection({
 type MobilePickerOption = {
   value: string;
   label: string;
+  /** A Made With tool's tile, drawn before its name (`SourceToolLogo`). */
+  logo?: { slug: string | null; label: string };
   provisional?: boolean;
   keywords?: string[];
   meta?: string;
@@ -4455,12 +4466,16 @@ function readableSourceToolType(toolType?: SourceToolOption['toolType']) {
   }
 }
 
+/** The tool tiles in the Made With picker: rows and the chosen-tool field. */
+const PICKER_LOGO_SIZE = 22;
+
 function MobileCreatablePicker({
   pickerId,
   activePickerId,
   value,
   options,
   placeholder,
+  leadingLogo = null,
   disabled = false,
   emptyOptionLabel,
   allowCreate = true,
@@ -4475,6 +4490,8 @@ function MobileCreatablePicker({
   value: string;
   options: MobilePickerOption[];
   placeholder: string;
+  /** The chosen tool's tile, drawn inside the field while it shows that choice. */
+  leadingLogo?: { slug: string | null; label: string } | null;
   disabled?: boolean;
   emptyOptionLabel?: string;
   allowCreate?: boolean;
@@ -4551,6 +4568,8 @@ function MobileCreatablePicker({
     setDraftQuery(null);
   };
 
+  const fieldLogo = leadingLogo && draftQuery === null ? leadingLogo : null;
+
   return (
     <View style={{ gap: 8 }}>
       <View style={{ position: 'relative' }}>
@@ -4585,11 +4604,19 @@ function MobileCreatablePicker({
             color: disabled ? theme.colors.faint : theme.colors.text,
             ...fieldTypeStyle('bodySm'),
             fontWeight: '700',
-            paddingLeft: appTheme.spacing.gap,
+            paddingLeft: fieldLogo ? appTheme.spacing.gap + PICKER_LOGO_SIZE + 10 : appTheme.spacing.gap,
             paddingRight: appTheme.touch.compact,
             paddingVertical: appTheme.spacing.gap,
           }}
         />
+        {fieldLogo ? (
+          <View
+            pointerEvents="none"
+            style={{ position: 'absolute', top: 0, bottom: 0, left: appTheme.spacing.gap, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}
+          >
+            <SourceToolLogo slug={fieldLogo.slug} label={fieldLogo.label} size={PICKER_LOGO_SIZE} />
+          </View>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Open ${placeholder}`}
@@ -4651,6 +4678,9 @@ function MobileCreatablePicker({
                 >
                   {entry.type === 'create' ? (
                     <Plus size={15} color={theme.colors.image} />
+                  ) : null}
+                  {entry.type === 'option' && entry.option.logo ? (
+                    <SourceToolLogo slug={entry.option.logo.slug} label={entry.option.logo.label} size={PICKER_LOGO_SIZE} />
                   ) : null}
                   <AppText
                     variant="bodySm"
