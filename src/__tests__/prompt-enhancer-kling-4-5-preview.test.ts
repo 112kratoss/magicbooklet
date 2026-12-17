@@ -69,7 +69,7 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(playbook?.budget.maxChars).toBe(19000);
     // The two long briefs ran about 630 words for 15 seconds and 1,350 for 35.
     expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('250–650 words for a 15-second clip, never more than 650');
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('600–1400 words for a 35-second clip, never more than 1400');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('600–1000 words for a 35-second clip, never more than 1000');
   });
 
   it('writes the brief under its headings, in order, a blank line between sections', () => {
@@ -335,5 +335,48 @@ describe('Kling 4.5 Preview action craft', () => {
     const prompt = compiled(plan({ shots }));
     expect(prompt).toMatch(/^3\.5-8s: .*MIRA \(shouting, in Japanese\): "疾風・一閃"/m);
     expect(prompt.match(/疾風・一閃/g)).toHaveLength(1);
+  });
+});
+
+// From the model's community showcase (ten briefs read, two films stepped through frame by frame,
+// 2026-12-17): the same sections as ours, with more in five of them; and from timing the second
+// writer, which wrote 2,000 words or more for a long brief, past the 45 s an Enhance has.
+describe('Kling 4.5 Preview showcase craft and the long-brief budget', () => {
+  const DUEL = 'a 45 second anime duel between a ronin and a kunoichi, both call their attacks in Japanese';
+  const system = (duration: number) => buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration }, DUEL);
+
+  it('fills geography, style, lighting, camera and first frame the way the showcase briefs do', () => {
+    const rules = system(45);
+    expect(rules).toContain('geography locks the screen direction');
+    expect(rules).toContain('the line between them the camera never crosses');
+    expect(rules).toContain('never a word of praise');
+    expect(rules).toContain('on twos with bursts on ones');
+    expect(rules).toContain('sources in the scene that move');
+    expect(rules).toContain('jolts on every impact');
+    expect(rules).toContain('what sits on which third');
+    expect(rules).toContain('sounds go in audioCue');
+  });
+
+  it('teaches composition, impact frames, a stated cast and stylised blood', () => {
+    const rules = system(45);
+    expect(rules).toContain('the subject on a third, the action on a diagonal');
+    expect(rules).toContain('an impact frame');
+    expect(rules).toContain('Exactly two characters');
+    expect(rules).toContain('glossy ink-black');
+  });
+
+  it('gives a clip of 30 seconds or more a hard length budget, as the last thing the planner reads', () => {
+    for (const duration of [30, 45]) {
+      const rules = system(duration);
+      expect(rules).toContain('the whole plan stays under 1,000 words');
+      expect(rules.trimEnd().endsWith('Cut description, never shots.')).toBe(true);
+    }
+    expect(system(15)).not.toContain('hard length budget');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 30 }, DUEL)).not.toContain('hard length budget');
+  });
+
+  it('asks for short shots the budget can hold', () => {
+    expect(system(45)).toContain('camera is one sentence of at most 15 words');
+    expect(system(45)).not.toContain('a 6-second take in about 70 words');
   });
 });
