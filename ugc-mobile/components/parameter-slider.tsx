@@ -120,7 +120,14 @@ function NativeParameterSlider({ controlKey, controlLabel, value, min, max, step
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, commits]);
 
-  useEffect(() => clearDragTimer, []);
+  // A sheet closed while an end waits still keeps what the box showed.
+  useEffect(() => () => {
+    if (!dragTimer.current) return;
+    clearDragTimer();
+    const reported = endReported.current;
+    endReported.current = false;
+    latestDispatch.current({ type: reported ? 'end' : 'timeout' });
+  }, []);
 
   const onBegin = () => {
     endReported.current = false;

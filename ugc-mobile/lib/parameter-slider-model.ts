@@ -28,6 +28,12 @@ export type ParameterSliderState = {
   committed: number;
   dragging: boolean;
   /**
+   * Set when the draft's value changed from outside during a drag (a model
+   * switch while a cancelled drag waits out its timeout): that value wins, and
+   * the drag's end writes nothing over it.
+   */
+  outsideChanged: boolean;
+  /**
    * Set when a drag was ended by `timeout` rather than by the native slider:
    * the next change is taken as that drag going on, not as a change to write
    * at once.
@@ -106,7 +112,7 @@ export function shortParameterValue(value: number, unit: string | undefined): st
 }
 
 export function initialParameterSliderState(value: number): ParameterSliderState {
-  return { shown: value, track: value, committed: value, dragging: false, awaitingEnd: false };
+  return { shown: value, track: value, committed: value, dragging: false, outsideChanged: false, awaitingEnd: false };
 }
 
 export function reduceParameterSlider(
@@ -120,11 +126,13 @@ export function reduceParameterSlider(
       // screen turning a written value back) moves the thumb, unless a finger
       // is on it; then it is shown once the drag ends.
       const next = { ...state, committed: event.value };
-      if (state.dragging) return { state: next };
+      if (state.dragging) {
+        return { state: { ...next, outsideChanged: state.outsideChanged || event.value !== state.committed } };
+      }
       return { state: { ...next, shown: event.value, track: event.value } };
     }
     case 'begin':
-      return { state: { ...state, dragging: true, awaitingEnd: false } };
+      return { state: { ...state, dragging: true, outsideChanged: state.dragging && state.outsideChanged, awaitingEnd: false } };
     case 'change': {
       const value = snapParameterValue(event.raw, range.min, range.max, range.step);
       const dragging = state.dragging || state.awaitingEnd;
@@ -137,9 +145,16 @@ export function reduceParameterSlider(
     case 'end':
     case 'timeout': {
       if (!state.dragging) return { state: { ...state, awaitingEnd: false } };
-      const next = { ...state, dragging: false, awaitingEnd: event.type === 'timeout', track: state.shown };
-      if (state.shown === state.committed) return { state: next };
-      return { state: { ...next, committed: state.shown }, commit: state.shown };
+      const awaitingEnd = event.type === 'timeout';
+      if (state.outsideChanged) {
+        const value = state.committed;
+        return { state: { ...state, shown: value, track: value, dragging: false, outsideChanged: false, awaitingEnd } };
+      }
+      // The range may have changed under the drag.
+      const value = snapParameterValue(state.shown, range.min, range.max, range.step);
+      const next = { ...state, shown: value, track: value, dragging: false, awaitingEnd };
+      if (value === state.committed) return { state: next };
+      return { state: { ...next, committed: value }, commit: value };
     }
   }
 }

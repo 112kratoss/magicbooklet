@@ -67,11 +67,14 @@ describe('parameter slider model', () => {
     expect(run([...drag, { type: 'end' }], android).state).toMatchObject({ shown: 10, track: 10 });
   });
 
-  it('shows an outside value at once, or after the drag a finger is in', () => {
+  it('shows an outside value at once, or once the drag a finger is in ends', () => {
     expect(run([{ type: 'external', value: 12 }], ios).state).toMatchObject({ shown: 12, track: 12, committed: 12 });
     const during = run([{ type: 'begin' }, { type: 'change', raw: 9 }, { type: 'external', value: 12 }], ios);
     expect(during.state).toMatchObject({ shown: 9, committed: 12 });
-    expect(run([{ type: 'begin' }, { type: 'change', raw: 9 }, { type: 'external', value: 12 }, { type: 'end' }], ios).commits).toEqual([9]);
+    // Once the drag ends the outside value stands, and the drag writes nothing over it.
+    const after = run([{ type: 'begin' }, { type: 'change', raw: 9 }, { type: 'external', value: 12 }, { type: 'end' }], ios);
+    expect(after.commits).toEqual([]);
+    expect(after.state).toMatchObject({ shown: 12, track: 12 });
   });
 
   it('puts back a value the screen turned back after it was written', () => {
@@ -91,6 +94,22 @@ describe('parameter slider model', () => {
     expect(resumed.commits).toEqual([5, 7]);
     // An outside value moves the thumb again once the drag was ended.
     expect(run([{ type: 'begin' }, { type: 'change', raw: 5 }, { type: 'timeout' }, { type: 'external', value: 12 }], ios).state.shown).toBe(12);
+  });
+
+  it('lets a value set from outside during a waiting drag win over it', () => {
+    const { state, commits } = run([
+      { type: 'begin' }, { type: 'change', raw: 5 }, { type: 'external', value: 10 }, { type: 'timeout' },
+    ], ios);
+    expect(commits).toEqual([]);
+    expect(state).toMatchObject({ shown: 10, track: 10, committed: 10, dragging: false });
+  });
+
+  it('writes a drag that ends inside a range that changed under it', () => {
+    let state = run([{ type: 'begin' }, { type: 'change', raw: 15 }], ios).state;
+    const result = reduceParameterSlider(state, { type: 'end' }, { ...ios, max: 12 });
+    state = result.state;
+    expect(result.commit).toBe(12);
+    expect(state.shown).toBe(12);
   });
 
   it('snaps onto the steps, inside the range', () => {

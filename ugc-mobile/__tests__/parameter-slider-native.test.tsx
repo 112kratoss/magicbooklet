@@ -125,6 +125,13 @@ describe('ParameterSlider on a binary with Expo UI', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('on iOS still writes a waiting drag when the sheet closes', () => {
+    const { tree, track, onChange } = mount();
+    renderer.act(() => { track().onBegin(); track().onChange(6); });
+    renderer.act(() => { tree.unmount(); });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(6, '16:9');
+  });
+
   it('keeps the stepper where the range is empty', () => {
     const { tree } = mount({ min: 5, max: 5, value: 5 });
     expect(tree.root.findAllByProps({ testID: 'parameter-stepper-duration' }).length).toBeGreaterThan(0);
