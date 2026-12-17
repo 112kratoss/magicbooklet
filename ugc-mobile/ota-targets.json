@@ -7,7 +7,7 @@
     "tree against this file and refuses to publish on a mismatch.",
     "",
     "Update this file in the same commit that ships a new binary, and never to",
-    "silence the preflight \u2014 a mismatch means the update cannot land, not that",
+    "silence the preflight — a mismatch means the update cannot land, not that",
     "the record is stale.",
     "",
     "\"setAside\" lists files that landed on main after that binary was built and",
@@ -18,26 +18,26 @@
   ],
   "targets": {
     "android": {
-      "fingerprint": "c04c4cd5a603c71613ccd77edd41dcfa612d4c0b",
-      "appVersion": "0.2.1",
-      "buildNumber": 86,
-      "shipped": "2026-12-14",
+      "fingerprint": "6ad3900da4bae415057c8adaa5ca181821a9a9a4",
+      "appVersion": "0.2.2",
+      "buildNumber": 87,
+      "shipped": "2026-12-17",
       "tracks": [
         "production",
         "alpha"
       ],
-      "$note": "Build 86 (EAS build aa2562c1 from main 5a98258d0, store run 49169174440) went to the alpha track on 2026-12-14, Google approved the alpha at about 05:00 IST, and it was sent to production review with a 100% rollout at about 05:05 IST (managed publishing is off, so it went live once Google approved it); Play's public listing reads version 0.2.1, \"Updated on Dec 14, 2026\" (read 2026-12-15 10:00 IST). Its runtime c04c4cd5 is the one EAS recorded for the build, so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.2.0 (85, cab12f41) keep update group df700a41 (main 7f4a943d6) and are reached by no update from main, whose 0.2.1 tree (#1072) moved the runtime; they move by the store update."
+      "$note": "Build 87 (EAS build 5888d0c1 from main 2c9374231, store run 49953815868) went to the alpha track on 2026-12-17 and to production; Play's public listing reads version 0.2.2 (read 2026-12-17 22:30 IST). Its runtime 6ad3900d is the one EAS recorded for the build, so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.2.1 (86, c04c4cd5) keep update group 8110c47a (main e55016335) and are reached by no update from main, whose 0.2.2 tree (#1109) moved the runtime; they move by the store update."
     },
     "ios": {
-      "fingerprint": "8f956ee733d279374783740087103715c375d81e",
-      "appVersion": "0.2.1",
-      "buildNumber": 68,
-      "shipped": "2026-12-14",
+      "fingerprint": "288f3aa6c93cb778186ef4152ad1dac13f0bc0a1",
+      "appVersion": "0.2.2",
+      "buildNumber": 69,
+      "shipped": "2026-12-17",
       "tracks": [
         "appstore",
         "testflight"
       ],
-      "$note": "Build 68 (EAS build 3ee1838b from main 5a98258d0, store run 49169174440) was submitted to App Review on 2026-12-14 at about 03:55 IST with release set to automatic on approval; the App Store has served 0.2.1 since 2026-12-14 20:11 IST (the iTunes lookup's currentVersionReleaseDate is 2026-12-14T14:41:00Z in the IN and US storefronts, read 2026-12-15 10:00 IST). The same build is on TestFlight. Its runtime 8f956ee7 is the one EAS recorded for the build, so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.2.0 (67, a18c8bf8) keep update group a4d19b7b (main 7f4a943d6) and are reached by no update from main, whose 0.2.1 tree (#1072) moved the runtime; they move by the store update."
+      "$note": "Build 69 (EAS build 31a7b352 from main 2c9374231, store run 49953815868) went to TestFlight on 2026-12-17; the App Store has served 0.2.2 since 2026-12-17T16:25:53Z (the iTunes lookup's currentVersionReleaseDate in the IN and US storefronts, read 2026-12-17 22:30 IST). Its runtime 288f3aa6 is the one EAS recorded for the build, so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.2.1 (68, 8f956ee7) keep update group 3a238500 (main e55016335) and are reached by no update from main, whose 0.2.2 tree (#1109) moved the runtime; they move by the store update."
     }
   }
 }
