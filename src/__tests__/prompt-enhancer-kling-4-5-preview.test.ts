@@ -68,8 +68,8 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(playbook?.inlineExclusions).toBe(true);
     expect(playbook?.budget.maxChars).toBe(19000);
     // The two long briefs ran about 630 words for 15 seconds and 1,350 for 35.
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('Target length: 250–650 words for a 15-second clip.');
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('Target length: 600–1400 words for a 35-second clip.');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, USER_PROMPT)).toContain('250–650 words for a 15-second clip, never more than 650');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 35 }, USER_PROMPT)).toContain('600–1000 words for a 35-second clip, never more than 1000');
   });
 
   it('writes the brief under its headings, in order, a blank line between sections', () => {
@@ -140,7 +140,30 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
   it('keeps the continuity and the planner\'s constraints, each once', () => {
     const prompt = compiled(plan({ constraints: ['MIRA keeps her red scarf in every shot.', 'mira keeps her red scarf in every shot'] }));
     expect(prompt.match(/MIRA keeps her red scarf in every shot\./g)).toHaveLength(1);
-    expect(prompt).toContain('Keep her red scarf and the parcel under her arm the same in every shot.');
+    // The scarf is the planner's own constraint already; the parcel is not.
+    expect(prompt).toContain('Keep the parcel under her arm the same in every shot.');
+    expect(prompt).not.toMatch(/Keep her red scarf/);
+  });
+
+  it('writes a character\'s name in its continuity in capitals, as every shot does', () => {
+    // Live eval, 2026-12-17: a lowercase name in "Keep … the same in every shot.", repeating a constraint.
+    const prompt = compiled(plan({
+      constraints: ['MIRA keeps her red scarf in every shot.'],
+      continuityAnchors: ['mira red scarf', 'mira scuffed sneakers', 'the parcel'],
+    }));
+    expect(prompt).toContain('Keep MIRA scuffed sneakers and the parcel the same in every shot.');
+    expect(prompt).not.toMatch(/\bmira\b/);
+  });
+
+  it('keeps an anchor whose words are spread across different constraints', () => {
+    // Review of #1110: "the ronin left eye scar" was dropped because one constraint said "left"
+    // and another, about someone else, said "scar" and "eye".
+    const prompt = compiled(plan({
+      characters: [{ name: 'THE RONIN', look: 'An old swordsman with a scar over his left eye.' }, { name: 'MIRA', look: 'A wiry courier in a red scarf.' }],
+      constraints: ['THE RONIN holds screen left.', 'MIRA keeps the scar over her eye.'],
+      continuityAnchors: ['the ronin left eye scar'],
+    }));
+    expect(prompt).toContain('Keep THE RONIN left eye scar the same in every shot.');
   });
 
   it('writes one take as one continuous shot', () => {
@@ -278,5 +301,119 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toMatch(/^0-4s: /m);
     expect(prompt).not.toMatch(/no watermark/i);
     expect(prompt).not.toMatch(/^SHOTS:/m);
+  });
+});
+
+// The craft of the anime fights the owner pointed at (2026-12-17, archive/kling-4-5-action-craft-
+// 2026-12-17): before it, the planner wrote a 45-second duel as 6 shots of 5 to 12 seconds, nobody
+// hit, no close-up or view from above, and no line of the Japanese technique calls it was asked for.
+describe('Kling 4.5 Preview action craft', () => {
+  const DUEL = 'a 45 second anime duel between a ronin and a kunoichi, both call their attacks in Japanese';
+
+  it('tells the planner how many shots an action clip of its length cuts into', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('11 to 15 shots for this one, at least 5 fast shots of 1.5 to 2 seconds among them');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, DUEL)).toContain('4 to 5 shots for this one');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 10 }, DUEL)).toContain('about 3 shots for this one, at least 1 fast shot of');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 5 }, DUEL)).not.toContain('shots for this one');
+  });
+
+  it('teaches the planner a story with a turn, the view changing, hits that land and an aftermath', () => {
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL);
+    expect(system).toContain('tells a small story with a turn');
+    expect(system).toContain('a view from straight above');
+    expect(system).toContain('the wind-up, the strike, a flash or sparks on contact, the reaction');
+    expect(system).toContain('Give each fighter a way of moving of their own');
+    expect(system).toContain('end on an aftermath');
+  });
+
+  it('has the planner write called techniques in the language asked for, and only for the brief', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('Japanese in kana and kanji, never in romaji');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 10 }, DUEL)).not.toContain('never in romaji');
+  });
+
+  it('gives a franchise character a descriptive name', () => {
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, DUEL)).toContain('gets a descriptive name instead (THE SWORDSMAN)');
+  });
+
+  it('writes a look that opens on "NAME is" once', () => {
+    const prompt = compiled(plan({ characters: [{ name: 'THE OLD RONIN', look: 'THE OLD RONIN is a broad, heavy-built swordsman with one scarred eye.' }] }));
+    expect(prompt).toContain('THE OLD RONIN: A broad, heavy-built swordsman with one scarred eye.');
+  });
+
+  it('speaks a Japanese technique call once, in its shot, in quotes', () => {
+    const shots = JSON.parse(plan()).shots.map((shot: Record<string, unknown>, index: number) => (
+      index === 2 ? { ...shot, dialogue: 'MIRA (shouting, in Japanese): "疾風・一閃"' } : shot
+    ));
+    const prompt = compiled(plan({ shots }));
+    expect(prompt).toMatch(/^3\.5-8s: .*MIRA \(shouting, in Japanese\): "疾風・一閃"/m);
+    expect(prompt.match(/疾風・一閃/g)).toHaveLength(1);
+  });
+});
+
+// From the model's community showcase (ten briefs read, two films stepped through frame by frame,
+// 2026-12-17): the same sections as ours, with more in five of them; and from timing the second
+// writer, which wrote 2,000 words or more for a long brief, past the 45 s an Enhance has.
+describe('Kling 4.5 Preview showcase craft and the long-brief budget', () => {
+  const DUEL = 'a 45 second anime duel between a ronin and a kunoichi, both call their attacks in Japanese';
+  const system = (duration: number) => buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration }, DUEL);
+
+  it('fills geography, style, lighting, camera and first frame the way the showcase briefs do', () => {
+    const rules = system(45);
+    expect(rules).toContain('geography locks the screen direction');
+    expect(rules).toContain('the line between them the camera never crosses');
+    expect(rules).toContain('never a word of praise');
+    expect(rules).toContain('on twos with bursts on ones');
+    expect(rules).toContain('sources in the scene that move');
+    expect(rules).toContain('jolts on every impact');
+    expect(rules).toContain('what sits on which third');
+    expect(rules).toContain('sounds go in audioCue');
+  });
+
+  it('teaches composition, impact frames, a stated cast and stylised blood', () => {
+    const rules = system(45);
+    expect(rules).toContain('the subject on a third, the action on a diagonal');
+    expect(rules).toContain('an impact frame');
+    expect(rules).toContain('Exactly two characters');
+    expect(rules).toContain('glossy ink-black');
+  });
+
+  it('gives a clip of 30 seconds or more a hard length budget, as the last thing the planner reads', () => {
+    for (const duration of [30, 45]) {
+      const rules = system(duration);
+      expect(rules).toContain('the whole plan stays under 1,000 words');
+      expect(rules.trimEnd().endsWith('Cut description, never shots.')).toBe(true);
+    }
+    expect(system(15)).not.toContain('hard length budget');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 30 }, DUEL)).not.toContain('hard length budget');
+  });
+
+  it('asks for no more shot time than the clip has', () => {
+    // Review of #1110: at 10 s the planner was told "3 to 3 shots", two fast shots and a 5 to 7 s
+    // take, 8 to 11 s of a 10 s clip before any other shot.
+    for (let duration = 10; duration <= 45; duration += 1) {
+      const line = system(duration).match(/An action clip cuts often, [^\n]*?(?:about (\d+)|(\d+) to (\d+)) shots for this one, at least (\d+) fast shots? of 1\.5 to 2 seconds among them \([^)]*\)( and its densest exchanges as continuous takes of 5 to 7 seconds)?\./);
+      expect(line, `${duration} s`).not.toBeNull();
+      const [, about, fewest, most, fast, takes] = line!;
+      expect(Number(about ?? fewest)).toBeGreaterThanOrEqual(1);
+      if (most) expect(Number(most)).toBeGreaterThan(Number(fewest));
+      expect(Number(fast) * 2 + (takes ? 7 : 0)).toBeLessThanOrEqual(duration);
+    }
+  });
+
+  it('gives a shot one length limit, which the long-brief budget repeats and its total outranks', () => {
+    const rules = system(45);
+    const actionCaps = [...rules.matchAll(/actionBeat[^.;]*?at most (\d+)/g)].map((match) => match[1]);
+    const cameraCaps = [...rules.matchAll(/camera is one sentence of at most (\d+) words/g)].map((match) => match[1]);
+    expect(actionCaps.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(actionCaps).size).toBe(1);
+    expect(cameraCaps.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(cameraCaps).size).toBe(1);
+    expect(rules).toContain('The 1,000 words win over every other length in these instructions');
+  });
+
+  it('keeps the fight story to action and story clips, and a vertical frame centred', () => {
+    const rules = system(15);
+    expect(rules).toContain('A product shot, a turntable or a mood piece needs no turn');
+    expect(rules).toContain('in a vertical one keep the subject centred and close');
   });
 });

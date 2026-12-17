@@ -63,10 +63,7 @@ import { isRetryableProviderFailure } from '@/lib/provider-failure-messages';
 import { useCreatorDraftOwner, useCreatorForm, useCreatorSignOut, type CreatorDraftOwner, type CreatorForm } from '@/lib/use-creator-draft-owner';
 import { getAccentClasses, IconButton, SegmentedControl, type SegmentedControlOption } from '@/components/DesignSystem';
 import { videoRunShortSummary, videoSettingsSummary } from '../../../ugc-mobile/lib/creator-settings-summary/creator-settings-summary';
-import {
-    referenceKeepWords,
-    samePriceForEach,
-} from '../../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
+import { referenceKeepWords } from '../../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
 import {
     fitVideoFormToModel,
     videoRunInputTally,
@@ -78,9 +75,11 @@ import {
 import {
     listedFromQuote,
     NO_SETTINGS_VARIANTS,
+    optionPricePendingOf,
     optionPricesOf,
     settingsVariants,
     useQuotePrices,
+    useSamePriceForEach,
 } from '@/lib/use-quote-prices';
 import {
     StudioBackgroundProcessingNotice,
@@ -2234,6 +2233,13 @@ function VideoCreator({
     ]);
     // An option's price in the settings, against the balance: the total, "19", in amber past it.
     const optionPrice = optionPricesOf(variants, priceOf, listBalance, isVisitor ? 'the free credits' : 'your balance');
+    const optionPricePending = optionPricePendingOf(variants, priceOf);
+    // Decided once every ratio's price is in, so re-pricing (each step of Length) keeps the panel still.
+    const sameRatioPrice = useSamePriceForEach(
+        videoModel.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null),
+        videoModel.aspectRatios.some((ratio) => optionPricePending('aspectRatio', ratio)),
+        selectedModel,
+    );
     // A single-shot prompt may mention only what its run sends: the server refuses any
     // other handle. A saved image the run leaves out is named as on standby, the rest as
     // unknown.
@@ -5939,7 +5945,6 @@ function VideoCreator({
     ) : undefined;
 
     // The settings, each option priced (owner, 2026-10-28): the run with that one option.
-    const sameRatioPrice = samePriceForEach(videoModel.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null));
     const soundCosts = { on: optionPrice('sound', true), off: optionPrice('sound', false) };
     const soundPriceWords = soundCosts.on && soundCosts.off
         ? soundCosts.on.cost === soundCosts.off.cost
@@ -6915,7 +6920,7 @@ function VideoCreator({
                             settingsSummary={settingsSummary}
                             settingsSummaryShort={settingsSummaryShort}
                             settings={settingsPanel}
-                            settingsFootNote={<CreatorSettingsFootNote cost={notedCost} costLabel={quoteUi.costLabel} balance={listBalance} isVisitor={isVisitor} />}
+                            settingsFootNote={<CreatorSettingsFootNote cost={notedCost} costLabel={quoteUi.costLabel} balance={listBalance} isVisitor={isVisitor} pending={quoteState.status === 'pending'} holdKey={selectedModel} />}
                             settingsOpen={settingsOpen}
                             onSettingsOpenChange={setSettingsOpen}
                             status={barStatus}
