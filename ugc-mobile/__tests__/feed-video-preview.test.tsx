@@ -218,7 +218,7 @@ describe('FeedVideoPreview', () => {
   };
 
   /** A tile inside a zoom source, offering its playing player to the reel it opens. */
-  function mountLendingTile(): { tree: renderer.ReactTestRenderer; offer: MediaZoomVideoOffer } {
+  function mountLendingTile(audible = false): { tree: renderer.ReactTestRenderer; offer: MediaZoomVideoOffer } {
     let offer: MediaZoomVideoOffer | null = null;
     const offerVideo = (next: MediaZoomVideoOffer) => {
       offer = next;
@@ -228,7 +228,7 @@ describe('FeedVideoPreview', () => {
     renderer.act(() => {
       tree = renderer.create(
         <MediaZoomVideoOfferContext.Provider value={offerVideo}>
-          <FeedVideoPreview {...posterProps} lendableStreamUrl={posterProps.streamUrl} active />
+          <FeedVideoPreview {...posterProps} lendableStreamUrl={posterProps.streamUrl} active audible={audible} />
         </MediaZoomVideoOfferContext.Provider>,
       );
     });
@@ -424,6 +424,54 @@ describe('FeedVideoPreview', () => {
     // glance at a long clip whose rendition failed downloads 20s of source.
     expect(videoState.player.bufferOptions).toEqual({ preferredForwardBufferDuration: 8 });
     expect(videoState.player.muted).toBe(true);
+  });
+
+  // Home's speaker (lib/feed-sound.ts, owner 2026-12-17).
+  it('is heard only while it plays with Home\'s sound on, and a prepared tile stays silent', () => {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<FeedVideoPreview {...posterProps} active audible />);
+    });
+    expect(videoState.player.muted).toBe(false);
+    expect(videoState.player.volume).toBe(1);
+
+    renderer.act(() => tree.update(<FeedVideoPreview {...posterProps} active audible={false} />));
+    expect(videoState.player.muted).toBe(true);
+    expect(videoState.player.volume).toBe(0);
+
+    // Held paused for the next card: never heard, whatever the choice.
+    renderer.act(() => tree.update(<FeedVideoPreview {...posterProps} active={false} prepared audible />));
+    expect(videoState.player.muted).toBe(true);
+    expect(videoState.player.volume).toBe(0);
+    renderer.act(() => tree.unmount());
+  });
+
+  it('leaves the sound of a player out on loan to the reel, and takes Home\'s choice again when it comes back', () => {
+    const { tree, offer } = mountLendingTile(true);
+    expect(videoState.player.muted).toBe(false);
+    lendVideoPlayer(offer.player, offer.reattach);
+    // The reel says what it plays: the tile's own choice changing meanwhile touches nothing.
+    videoState.player.muted = false;
+    renderer.act(() => {
+      tree.update(
+        <MediaZoomVideoOfferContext.Provider value={() => () => undefined}>
+          <FeedVideoPreview {...posterProps} lendableStreamUrl={posterProps.streamUrl} active audible={false} />
+        </MediaZoomVideoOfferContext.Provider>,
+      );
+    });
+    expect(videoState.player.muted).toBe(false);
+    renderer.act(() => {
+      tree.update(
+        <MediaZoomVideoOfferContext.Provider value={() => () => undefined}>
+          <FeedVideoPreview {...posterProps} lendableStreamUrl={posterProps.streamUrl} active audible />
+        </MediaZoomVideoOfferContext.Provider>,
+      );
+    });
+    // Back from the reel, which leaves every player silent: Home's sound is on, so it is heard again.
+    renderer.act(() => returnVideoPlayer(offer.player));
+    expect(videoState.player.muted).toBe(false);
+    expect(videoState.player.volume).toBe(1);
+    renderer.act(() => tree.unmount());
   });
 
   it('keeps the poster mounted across activation handoffs', () => {

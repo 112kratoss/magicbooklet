@@ -57,6 +57,7 @@ const EXEMPT: Record<string, string> = {
   'app/onboarding.tsx': 'the first run stays dark in both schemes: its art is a night scene made for black',
   'components/onboarding-booklet.tsx': 'the first run stays dark in both schemes: its art is a night scene made for black',
   'components/google-g-mark.tsx': "Google's own mark, which its branding guidelines say is drawn in Google's four colours and never recoloured",
+  'lib/source-tool-brand/source-tool-brand.ts': "other companies' brand colours for the Made With tiles: a brand's tile is the same in both schemes, as its own mark is",
   'components/letterbox-bands.tsx': "the shade belongs to the picture: it darkens a mirrored, blurred copy of the picture's own edge",
   'lib/home-shelf-ring.ts': "a fully transparent background that changes at each turn of the shelf's ring, so Android redraws the row in the turn's own frame: never drawn, so no scheme to follow",
 };

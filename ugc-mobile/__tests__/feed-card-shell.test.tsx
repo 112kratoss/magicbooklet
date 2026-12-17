@@ -34,6 +34,10 @@ vi.mock('lucide-react-native', () => ({
   MoreVertical: (props: MockProps) => React.createElement('icon', props),
 }));
 
+vi.mock('@/components/source-tool-logo', () => ({
+  SourceToolLogo: (props: MockProps) => React.createElement('source-tool-logo', props),
+}));
+
 vi.mock('@/components/ui', () => ({
   CreatorAvatar: (props: MockProps) => React.createElement('creator-avatar', props),
 }));
@@ -60,13 +64,15 @@ function textOf(node: Instance): string {
 }
 
 async function renderShell(props: {
-  categoryLabel: string;
+  categoryLabel?: string;
   modelLabel?: string | null;
+  madeWith?: import('../lib/source-tool-brand/source-tool-brand').MadeWithBadge | null;
   creatorPress?: CreatorProfilePress | null;
   media?: React.ReactNode;
   body?: React.ReactNode;
   readMore?: React.ReactNode;
   creditLine?: React.ReactNode | null;
+  mediaOverlay?: React.ReactNode;
   onOpen?: () => void;
 }) {
   let tree: renderer.ReactTestRenderer | null = null;
@@ -107,7 +113,112 @@ function metadataLines(tree: renderer.ReactTestRenderer, kind: string) {
   return tree.root.findAll((node) => isHost(node, 'text') && textOf(node).startsWith(kind));
 }
 
+describe('FeedCardShell media overlay', () => {
+  it("draws Home's speaker beside the open button, never inside it, and keeps the media in place as it comes and goes", async () => {
+    const media = React.createElement('view', { testID: 'clip' });
+    const speaker = React.createElement('pressable', { accessibilityLabel: 'Turn sound on' });
+    const tree = await renderShell({ categoryLabel: 'Video', media, mediaOverlay: speaker, onOpen: () => {} });
+
+    // The open button the media sits in (another, behind the card's controls, takes the empty space).
+    const open = tree.root.find((node) => (
+      isHost(node, 'pressable')
+      && node.props.accessibilityLabel === 'Open A launch frame'
+      && node.findAll((inner) => inner.props.testID === 'clip').length > 0
+    ));
+    const overlay = tree.root.find((node) => isHost(node, 'pressable') && node.props.accessibilityLabel === 'Turn sound on');
+    // VoiceOver reads a button's inside as the button: the speaker has to be its own stop.
+    expect(open.findAll((node) => node === overlay)).toHaveLength(0);
+    expect(hostAbove(overlay, 'view')).toBe(hostAbove(open, 'view'));
+
+    const clip = tree.root.find((node) => node.props.testID === 'clip' && isHost(node, 'view'));
+    await act(async () => {
+      tree.update(
+        <FeedCardShell
+          actions={null}
+          categoryLabel="Video"
+          creatorAvatar={null}
+          creatorLabel="@ana"
+          creatorName="Ana"
+          creatorPress={creatorProfilePress('ana', () => {})}
+          media={media}
+          mediaOverlay={null}
+          onMorePress={() => {}}
+          onOpen={() => {}}
+          moreAccessibilityLabel="More options for A launch frame"
+          openAccessibilityLabel="Open A launch frame"
+          timeLabel="2h"
+          title="A launch frame"
+        />,
+      );
+    });
+    // The same instance: a clip playing in it is not mounted over again.
+    expect(tree.root.find((node) => node.props.testID === 'clip' && isHost(node, 'view'))).toBe(clip);
+    expect(tree.root.findAll((node) => isHost(node, 'pressable') && node.props.accessibilityLabel === 'Turn sound on')).toHaveLength(0);
+
+    await act(async () => tree.unmount());
+  });
+});
+
 describe('FeedCardShell metadata line', () => {
+  it("draws Home's made-with badge in place of the kind: the platform's tile, then its name over the model", async () => {
+    const tree = await renderShell({
+      madeWith: {
+        tool: { slug: 'midjourney', label: 'Midjourney' },
+        platform: 'Midjourney',
+        model: 'V8.1',
+        accessibilityLabel: 'Made with Midjourney, V8.1',
+        app: false,
+      },
+    });
+
+    const logo = tree.root.find((node) => isHost(node, 'source-tool-logo'));
+    // The creator avatar's size, on the other side of the row.
+    expect(logo.props).toMatchObject({ slug: 'midjourney', label: 'Midjourney', size: 22 });
+    const badge = hostAbove(logo, 'view');
+    // One stop for VoiceOver and TalkBack, which say what the tile and the line show.
+    expect(badge.props).toMatchObject({ accessible: true, accessibilityLabel: 'Made with Midjourney, V8.1' });
+    expect(badge.props.style).toMatchObject({ flexShrink: 1, maxWidth: '50%' });
+    // Two lines, each ending on its own, that stay inside the 32-point creator row.
+    const [platform] = metadataLines(tree, 'Midjourney');
+    const [model] = metadataLines(tree, 'V8.1');
+    expect(textOf(platform)).toBe('Midjourney');
+    expect(textOf(model)).toBe('V8.1');
+    for (const line of [platform, model]) {
+      expect(line.props.numberOfLines).toBe(1);
+      expect(line.props.style.lineHeight * 2).toBeLessThanOrEqual(32);
+    }
+    expect(metadataLines(tree, 'Video')).toHaveLength(0);
+    expect(metadataLines(tree, 'Image')).toHaveLength(0);
+
+    await act(async () => tree.unmount());
+  });
+
+  it('draws the platform alone, on one line, where the post names no model', async () => {
+    const tree = await renderShell({
+      madeWith: {
+        tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+        platform: 'Magic Booklet',
+        model: null,
+        accessibilityLabel: 'Made with Magic Booklet',
+        app: true,
+      },
+    });
+
+    const badge = hostAbove(tree.root.find((node) => isHost(node, 'source-tool-logo')), 'view');
+    expect(badge.findAll((node) => isHost(node, 'text')).map(textOf)).toEqual(['Magic Booklet']);
+
+    await act(async () => tree.unmount());
+  });
+
+  it('draws nothing there when Home has no badge for the post, never the kind', async () => {
+    const tree = await renderShell({ categoryLabel: 'Image', madeWith: null });
+
+    expect(tree.root.findAll((node) => isHost(node, 'source-tool-logo'))).toHaveLength(0);
+    expect(metadataLines(tree, 'Image')).toHaveLength(0);
+
+    await act(async () => tree.unmount());
+  });
+
   it('names the model after the category, on one line', async () => {
     const tree = await renderShell({ categoryLabel: 'Video', modelLabel: 'Kling 2.5' });
 

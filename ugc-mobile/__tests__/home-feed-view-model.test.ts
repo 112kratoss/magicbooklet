@@ -113,6 +113,48 @@ describe('home feed view model', () => {
       })).modelLabel).toBeNull();
     });
 
+    it('names the platform a post was made with in place of its media kind (owner, 2026-12-17)', () => {
+      // Made here: our name and the model, beside the app's own icon.
+      expect(showcaseToHomeFeedCard(item({ model: 'imagen-4', sourceTool: 'magicbooklet', sourceToolSlug: 'magicbooklet' })).madeWith)
+        .toEqual({
+          tool: { slug: 'magicbooklet', label: 'Magic Booklet' },
+          platform: 'Magic Booklet',
+          model: 'Imagen 4',
+          accessibilityLabel: 'Made with Imagen 4 in Magic Booklet',
+          app: true,
+        });
+      // An older creation that stored no tool still reads as made here.
+      expect(showcaseToHomeFeedCard(item({ model: 'imagen-4' })).madeWith).toMatchObject({ app: true, platform: 'Magic Booklet', model: 'Imagen 4' });
+      // Made elsewhere: the platform and the model it named.
+      expect(showcaseToHomeFeedCard(item({
+        model: 'manual',
+        sourceTools: [{ toolLabel: 'Midjourney', toolSlug: 'midjourney', modelLabel: 'V8.1' }],
+      })).madeWith).toEqual({
+        tool: { slug: 'midjourney', label: 'Midjourney' },
+        platform: 'Midjourney',
+        model: 'V8.1',
+        accessibilityLabel: 'Made with Midjourney, V8.1',
+        app: false,
+      });
+      // The platform alone, from the legacy pair.
+      expect(showcaseToHomeFeedCard(item({ model: 'manual', sourceTool: 'Runway', sourceToolSlug: 'runway' })).madeWith)
+        .toMatchObject({ app: false, platform: 'Runway', model: null, tool: { slug: 'runway' } });
+      // An upload naming no tool (the feed reads its model as 'manual'): nothing
+      // is drawn, never a slug or "Image".
+      expect(showcaseToHomeFeedCard(item({ model: 'manual', generationId: null })).madeWith).toBeNull();
+      // A creation whose model the catalog does not list: our name alone, never the slug.
+      expect(showcaseToHomeFeedCard(item({ model: 'some-unknown-model' })).madeWith)
+        .toMatchObject({ app: true, platform: 'Magic Booklet', model: null });
+      // A note has no media to be made with.
+      expect(showcaseToHomeFeedCard(item({
+        model: 'imagen-4',
+        postFormat: 'text',
+        mediaUrl: null,
+        mediaKind: null,
+        body: 'A note with no media.',
+      })).madeWith).toBeNull();
+    });
+
     it('renders a mixed post as title plus body plus media', () => {
       const card = showcaseToHomeFeedCard(item({
         postFormat: 'mixed',

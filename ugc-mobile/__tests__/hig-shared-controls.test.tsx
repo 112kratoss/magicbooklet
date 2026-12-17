@@ -352,6 +352,22 @@ describe('the button primitives', () => {
     expect(hosts(renderNode(<SecondaryButton label="Share" />), 'pressable')[0].props.style.flexGrow).toBeUndefined();
   });
 
+  it('grows into the place it is given, unless it aligns itself and keeps its own height', () => {
+    // "Add another tool" in the composer's Made With was given `alignSelf`
+    // alone and was laid out 2,952 pt tall on Android, a blank dome under the
+    // Model field (2026-12-17).
+    const grows = (style: object) => hosts(renderNode(<SecondaryButton label="Add" style={style} />), 'pressable')[0].props.style.flexGrow;
+    expect(grows({ alignSelf: 'flex-start' })).toBeUndefined();
+    expect(grows({ alignSelf: 'center' })).toBeUndefined();
+    expect(grows([{ alignSelf: 'stretch' }, { alignSelf: 'flex-start' }])).toBeUndefined();
+    // The composer footer's Visibility, placed beside Publish with `flexShrink: 0`
+    // alone: it fills the row's height when Publish's label wraps (review of #1112).
+    expect(grows({ flexShrink: 0 })).toBe(1);
+    expect(grows({ alignSelf: 'stretch' })).toBe(1);
+    expect(grows({ flexGrow: 1 })).toBe(1);
+    expect(grows([{ alignSelf: 'flex-start' }, { alignSelf: 'stretch' }, { flex: 1 }])).toBe(1);
+  });
+
   it('steps a coral primary to its pressed fill', () => {
     const [pressable] = hosts(renderNode(<PrimaryButton label="Next" />), 'pressable');
     expect(pressable.props.style.backgroundColor).toBe(colors.primaryFill);

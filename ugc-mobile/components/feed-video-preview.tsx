@@ -87,6 +87,21 @@ function resumePlayer(player: VideoPlayer, pausedHere = false) {
   }
 }
 
+/**
+ * Home's sound choice on one player (lib/feed-sound.ts). Silent is volume 0 as
+ * well as muted, as the player is made; audible is the whole volume. Never on a
+ * player out on loan: the reel that holds it says what it plays.
+ */
+function applyFeedSound(player: VideoPlayer, audible: boolean) {
+  if (isVideoPlayerOnLoan(player)) return;
+  try {
+    player.muted = !audible;
+    player.volume = audible ? 1 : 0;
+  } catch {
+    // Released, or its native side is gone.
+  }
+}
+
 /** Where a player's clock stands, or NaN for one already released. */
 function playerSeconds(player: VideoPlayer) {
   try {
@@ -159,6 +174,7 @@ export function FeedVideoPreview({
   retryable = true,
   metricsSurface = 'feed',
   onPlaybackFailed,
+  audible = false,
 }: {
   /** Source of record — identity, cache keys, downloads. Never streamed here. */
   url: string;
@@ -251,6 +267,12 @@ export function FeedVideoPreview({
    * to another clip with it.
    */
   onPlaybackFailed?: () => void;
+  /**
+   * Heard while it plays: Home's sound is on (lib/feed-sound.ts) and this
+   * stream carries sound. Only the playing tile is heard; a prepared one stays
+   * silent. Off everywhere else, where previews are silent by construction.
+   */
+  audible?: boolean;
 }) {
   const theme = useAppTheme();
   const { source: streamSource, requestKey } = useMediaSource(streamUrl || '');
@@ -526,6 +548,7 @@ export function FeedVideoPreview({
           onReturnedClipSpent={endReturnedClip}
           contentFit={videoContentFit}
           playing={canPlay}
+          audible={audible}
           uncached={loads.uncached}
           onFirstFrame={handleFirstFrame}
           onPlaybackError={handlePlaybackError}
@@ -621,6 +644,7 @@ function FeedVideoPlayerLayer({
   onReturnedClipSpent,
   contentFit,
   playing,
+  audible,
   uncached,
   onFirstFrame,
   onPlaybackError,
@@ -641,6 +665,8 @@ function FeedVideoPlayerLayer({
   onReturnedClipSpent: () => void;
   contentFit: 'cover' | 'contain';
   playing: boolean;
+  /** Heard while playing (FeedVideoPreview's `audible`). */
+  audible: boolean;
   /** Whether this attempt goes around expo-video's cache (lib/video-load-recovery.ts), read when it starts. */
   uncached: boolean;
   onFirstFrame: () => void;
@@ -692,6 +718,7 @@ function FeedVideoPlayerLayer({
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playingRef = useRef(playing);
   const returningRef = useRef(returning);
+  const audibleRef = useRef(audible);
 
   // Offered to the zoom out of the tile, which lends it to the flight and the
   // reel when the tile is tapped (see lib/video-player-loans.ts).
@@ -732,6 +759,9 @@ function FeedVideoPlayerLayer({
         // A loan that ends with the tile still holding the slot hands back a
         // player the app may have paused meanwhile (a trip away mid-flight).
         if (playingRef.current && !returningRef.current && isAppForeground()) resumePlayer(player);
+        // The loan's end left it silent (lib/video-player-loans.ts): Home's
+        // choice again, now that it is this tile's.
+        if (!returningRef.current) applyFeedSound(player, playingRef.current && audibleRef.current);
       },
     });
   }, [offerUrl, offerVideo, player]);
@@ -834,6 +864,14 @@ function FeedVideoPlayerLayer({
       player.pause();
     }
   }, [metricsKey, metricsSurface, player, playing, returning]);
+
+  // Heard only while it plays, and only once a reel handing it back has gone:
+  // until then the reel's own sound choice holds.
+  useEffect(() => {
+    audibleRef.current = audible;
+    if (returning) return;
+    applyFeedSound(player, playing && audible);
+  }, [audible, player, playing, returning]);
 
   // Both platforms pause a playing clip as the app leaves the foreground
   // (expo-video's VideoManager.onAppBackgrounded) and start none again when it
