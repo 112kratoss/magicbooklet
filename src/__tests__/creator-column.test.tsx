@@ -1497,6 +1497,15 @@ describe('CreatorSettingsFootNote', () => {
     expect(container.firstElementChild?.hasAttribute('aria-busy')).toBe(false);
   });
 
+  it('re-prices a retry after a failed quote from "Calculating...", not the price before it', () => {
+    const props = { balance: 163, isVisitor: false, holdKey: 'a' };
+    const { container, rerender } = render(<CreatorSettingsFootNote {...props} costLabel="" cost={40} />);
+    rerender(<CreatorSettingsFootNote {...props} costLabel="Unavailable" cost={null} />);
+    expect(container.textContent).toBe('Unavailable');
+    rerender(<CreatorSettingsFootNote {...props} costLabel="Calculating..." cost={null} pending />);
+    expect(container.textContent).toBe('Calculating...');
+  });
+
   it('holds nothing across a model change or a price that failed', () => {
     const props = { costLabel: 'Calculating...', balance: 163, isVisitor: false };
     const { container, rerender } = render(<CreatorSettingsFootNote {...props} holdKey="a" cost={40} />);

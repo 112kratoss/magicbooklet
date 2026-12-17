@@ -2238,6 +2238,7 @@ function VideoCreator({
     const sameRatioPrice = useSamePriceForEach(
         videoModel.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null),
         videoModel.aspectRatios.some((ratio) => optionPricePending('aspectRatio', ratio)),
+        selectedModel,
     );
     // A single-shot prompt may mention only what its run sends: the server refuses any
     // other handle. A saved image the run leaves out is named as on standby, the rest as

@@ -1442,6 +1442,7 @@ function ImageCreator({
     const sameRatioPrice = useSamePriceForEach(
         model.aspectRatios.map((ratio) => optionPrice('aspectRatio', ratio)?.cost ?? null),
         model.aspectRatios.some((ratio) => optionPricePending('aspectRatio', ratio)),
+        selectedModel,
     );
     // A page the start keeps refusing at its own price waits for a reload, not another press.
     const quotePending = quoteUi.blocksGenerate || quoteState.pageOutOfDate;

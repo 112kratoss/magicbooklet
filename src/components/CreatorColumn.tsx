@@ -1039,6 +1039,9 @@ export function CreatorSettingsFootNote({ cost, costLabel, balance, isVisitor, p
 }) {
   const [held, setHeld] = useState<{ key: string | undefined; cost: number } | null>(null);
   if (cost !== null && (held?.cost !== cost || held.key !== holdKey)) setHeld({ key: holdKey, cost });
+  // A price that could not be had ends the hold: a retry, or a start refused at its price, is
+  // re-priced from "Calculating...", never from the price before it.
+  if (cost === null && !pending && held !== null) setHeld(null);
   const shown = cost ?? (pending && held !== null && held.key === holdKey ? held.cost : null);
   if (shown === null) return <span>{costLabel}</span>;
   const stale = cost === null;
