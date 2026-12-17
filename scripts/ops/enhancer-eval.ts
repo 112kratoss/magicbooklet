@@ -500,12 +500,13 @@ const CASES: EvalCase[] = [
       {
         label: 'a hit lands and is felt',
         severity: 'warn',
-        test: (prompt) => /\b(?:thrown|throws|knock(?:s|ed)?|hurl(?:s|ed)?|slam(?:s|med)?|crash(?:es|ed|ing)?|skid(?:s|ded|ding)?|tumbl(?:es|ed|ing)|roll(?:s|ed|ing)?|stagger(?:s|ed|ing)?|launch(?:es|ed))\b/i.test(shotsOf(prompt)),
+        test: (prompt) => /\b(?:thrown|throws|knock(?:s|ed)?|hurl(?:s|ed)?|slam(?:s|med)?|crash(?:es|ed|ing)?(?!-zoom)|skid(?:s|ded|ding)?|tumbl(?:es|ed|ing)|stagger(?:s|ed|ing)?|launch(?:es|ed))\b/i.test(shotsOf(prompt)),
       },
       {
         label: 'a quiet beat among the action',
         severity: 'warn',
-        test: (prompt) => /\b(?:silence|silent|still|stillness|holds)\b/i.test(shotsOf(prompt)),
+        // Not "still" or "holds", which the camera rules ask of the camera itself (review of #1110).
+        test: (prompt) => /\b(?:silence|silent|stillness|motionless|frozen|quiet|pauses?)\b/i.test(shotsOf(prompt)),
       },
       {
         label: 'techniques called in Japanese',

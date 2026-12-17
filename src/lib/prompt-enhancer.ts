@@ -1090,7 +1090,7 @@ function buildImagePlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
 
 /** A Kling 4.5 brief this long gets a hard word budget. */
 const LONG_BRIEF_SECONDS = 30;
-const LONG_BRIEF_BUDGET_RULE = 'This clip is long, so the plan has a hard length budget: the whole plan stays under 1,000 words. Each shot\'s camera is one sentence of at most 15 words and its actionBeat at most 40 words; every other field one or two sentences; each character\'s look at most 45 words. Cut description, never shots.';
+const LONG_BRIEF_BUDGET_RULE = 'This clip is long, so the plan has a hard length budget: the whole plan stays under 1,000 words. Each shot\'s camera is one sentence of at most 15 words and its actionBeat at most 25 words; every other field one or two sentences; each character\'s look at most 45 words. The 1,000 words win over every other length in these instructions: with many shots, write each one shorter. Cut description, never shots.';
 
 function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: EnhancerPlaybook): string {
   // A shot-script or H3 clip is a run of beats, each a shots entry the compiler numbers and gives
@@ -1112,7 +1112,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       ? `Multi-shot is active. Build the sequence context lightly, but make shot ${context.shotIndex + 1} the most detailed shot in the shots array.`
       : 'Multi-shot is active. Return an ordered shots array that can map to the full sequence.'
     : writesBrief
-      ? `This model reads one clip as a director's brief whose shots each run as long as the story needs. Return one shots entry per shot, in order, each with its seconds: a fast shot runs 1.5 to 2 seconds, an establishing shot or a held reaction 4 to 7, and the seconds add up to the clip's length${typeof context?.duration === 'number' ? ` (${context.duration} seconds)` : ''}. ${briefActionShotCount(context?.duration)}A clip the creator wants as one take, or one of 5 seconds or less with one action, has one shot. Give each shot its own camera and actionBeat, and from the second shot on a transition naming how it cuts in ("hard cut", "match cut on the turning door", "dissolve"). A shot's camera is one sentence of at most 15 words, and its actionBeat about 10 words for each second the shot runs, at most 40. Every other field takes three sentences at most, and a character's look five. Leave startState and endState empty unless the shot starts or ends somewhere its actionBeat does not say.`
+      ? `This model reads one clip as a director's brief whose shots each run as long as the story needs. Return one shots entry per shot, in order, each with its seconds: a fast shot runs 1.5 to 2 seconds, an establishing shot or a held reaction 4 to 7, and the seconds add up to the clip's length${typeof context?.duration === 'number' ? ` (${context.duration} seconds)` : ''}. ${briefActionShotCount(context?.duration)}A clip the creator wants as one take, or one of 5 seconds or less with one action, has one shot. Give each shot its own camera and actionBeat, and from the second shot on a transition naming how it cuts in ("hard cut", "match cut on the turning door", "dissolve"). A shot's camera is one sentence of at most 15 words, and its actionBeat about 8 words for each second the shot runs, at most 25. Every other field takes three sentences at most, and a character's look five. Leave startState and endState empty unless the shot starts or ends somewhere its actionBeat does not say.`
     : readsTimeline
       ? `This model reads one clip as a timeline of beats. Return one entry in shots per beat, in order: about one beat for every 3 to 5 seconds of the clip, so a 10-second clip has 2 or 3${playbook?.compilerProfile === 'timeline' ? '' : ', and a clip of 5 seconds or less, or one the creator wants as a single take, has 1'}. Give each beat its own actionBeat and camera.`
       : writesProseCuts
@@ -4325,15 +4325,18 @@ const ANCHOR_FILLER_WORDS = new Set(['a', 'an', 'the', 'and', 'of', 'his', 'her'
 /**
  * The continuity anchors a brief's constraints still need to say: one that names a character
  * takes the character's name as the brief writes it, in capitals, and one whose every word a
- * constraint of the planner's already holds is left to that constraint. A live brief wrote
- * "TAKEDA retains his eyepatch and cleaver blade." and then "Keep takeda eyepatch, takeda cleaver
- * blade, … the same in every shot." (eval, 2026-12-17).
+ * constraint of the planner's already holds is left to that constraint. A live brief repeated a
+ * character's constraint as "Keep <name in lowercase> eyepatch, … the same in every shot."
+ * (eval, 2026-12-17).
  */
 function briefContinuityAnchors(plan: VideoScenePlan): string[] {
   const names = plan.characters
     .map(({ name }) => normalizeText(name).replace(/[\s:]+$/, ''))
     .filter((name) => name.length > 0);
-  const said = new Set(comparableWords(plan.constraints.join(' ')).split(' '));
+  // One constraint must hold every word: words spread over two constraints about different
+  // characters ("THE RONIN holds screen left", "MIRA keeps the scar over her eye") are not the
+  // anchor "the ronin left eye scar" (review of #1110).
+  const saidBy = plan.constraints.map((constraint) => new Set(comparableWords(constraint).split(' ')));
   return plan.continuityAnchors
     .map((anchor) => names.reduce(
       (text, name) => text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'giu'), name),
@@ -4341,7 +4344,7 @@ function briefContinuityAnchors(plan: VideoScenePlan): string[] {
     ))
     .filter((anchor) => {
       const words = comparableWords(anchor).split(' ').filter((word) => word && !ANCHOR_FILLER_WORDS.has(word));
-      return words.length > 0 && !words.every((word) => said.has(word));
+      return words.length > 0 && !saidBy.some((said) => words.every((word) => said.has(word)));
     });
 }
 
@@ -4357,8 +4360,15 @@ function briefActionShotCount(duration: number | undefined): string {
     return '';
   }
   // Told "fast shots among them", Gemini cut a 45-second duel evenly every 3 to 5 seconds
-  // (eval, 2026-12-17): the fast shots get a number.
-  return `An action clip cuts often, about one shot every 3 to 4 seconds: ${Math.round(duration / 4)} to ${Math.round(duration / 3)} shots for this one, at least ${Math.max(2, Math.round(duration / 10))} of them fast shots of 1.5 to 2 seconds (an impact, a hand, a face reacting) and its densest exchanges as continuous takes of 5 to 7 seconds. `;
+  // (eval, 2026-12-17): the fast shots get a number. A short clip is told no long take and one
+  // fast shot for each 10 seconds, so the shots it is told to write fit the clip (review of #1110:
+  // a 10 s clip was told "3 to 3 shots", two fast shots and a 5 to 7 s take).
+  const fewest = Math.max(1, Math.round(duration / 4));
+  const most = Math.max(fewest, Math.round(duration / 3));
+  const count = most > fewest ? `${fewest} to ${most}` : `about ${fewest}`;
+  const fast = Math.max(1, Math.round(duration / 10));
+  const takes = duration >= 20 ? ' and its densest exchanges as continuous takes of 5 to 7 seconds' : '';
+  return `An action clip cuts often, about one shot every 3 to 4 seconds: ${count} shots for this one, at least ${fast} fast ${fast === 1 ? 'shot' : 'shots'} of 1.5 to 2 seconds among them (an impact, a hand, a face reacting)${takes}. `;
 }
 
 /** The shortest shot a brief writes, and the step its windows are rounded to: half a second. */
