@@ -1144,7 +1144,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
     ...(placesSpeech
       ? ['- A line someone says goes in the dialogue of the shot it is said in (the speaker, then the line in quotes) and in the top-level dialogue, never in startState, actionBeat, endState or audioCue: the app writes it after the shot\'s action, in the marks this model reads.',
         ...(writesBrief
-          ? ['- When the creator asks for called techniques or spoken lines without giving the words, write the words yourself as dialogue in the shots they are said in, in the language asked for (Japanese in Japanese script), the speaker followed by how and in which language they say it ("THE SWORDSMAN (shouting, in Japanese): \"…\"").']
+          ? ['- When the creator asks for called techniques or spoken lines without giving the words, write the words yourself as dialogue in the shots they are said in, in the language asked for and in its own script (Japanese in kana and kanji, never in romaji: \"鬼斬り！\", not \"Oni Giri!\"), the speaker followed by how and in which language they say it ("THE SWORDSMAN (shouting, in Japanese): \"…\"").']
           : [])]
       : context?.isMultiShot || readsTimeline
         ? []
@@ -4344,7 +4344,9 @@ function briefActionShotCount(duration: number | undefined): string {
   if (typeof duration !== 'number' || duration < 10) {
     return '';
   }
-  return `An action clip cuts often, about one shot every 3 to 4 seconds: ${Math.round(duration / 4)} to ${Math.round(duration / 3)} shots for this one, fast shots of 1.5 to 2 seconds among them and its densest exchanges as continuous takes of 5 to 7 seconds. `;
+  // Told "fast shots among them", Gemini cut a 45-second duel evenly every 3 to 5 seconds
+  // (eval, 2026-12-17): the fast shots get a number.
+  return `An action clip cuts often, about one shot every 3 to 4 seconds: ${Math.round(duration / 4)} to ${Math.round(duration / 3)} shots for this one, at least ${Math.max(2, Math.round(duration / 10))} of them fast shots of 1.5 to 2 seconds (an impact, a hand, a face reacting) and its densest exchanges as continuous takes of 5 to 7 seconds. `;
 }
 
 /** The shortest shot a brief writes, and the step its windows are rounded to: half a second. */

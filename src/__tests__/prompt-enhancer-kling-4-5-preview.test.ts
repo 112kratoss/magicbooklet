@@ -300,7 +300,7 @@ describe('Kling 4.5 Preview action craft', () => {
   const DUEL = 'a 45 second anime duel between a ronin and a kunoichi, both call their attacks in Japanese';
 
   it('tells the planner how many shots an action clip of its length cuts into', () => {
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('11 to 15 shots for this one');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('11 to 15 shots for this one, at least 5 of them fast shots of 1.5 to 2 seconds');
     expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, DUEL)).toContain('4 to 5 shots for this one');
     expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 5 }, DUEL)).not.toContain('shots for this one');
   });
@@ -315,8 +315,8 @@ describe('Kling 4.5 Preview action craft', () => {
   });
 
   it('has the planner write called techniques in the language asked for, and only for the brief', () => {
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('in the language asked for (Japanese in Japanese script)');
-    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 10 }, DUEL)).not.toContain('Japanese in Japanese script');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 45 }, DUEL)).toContain('Japanese in kana and kanji, never in romaji');
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.0', { duration: 10 }, DUEL)).not.toContain('never in romaji');
   });
 
   it('gives a franchise character a descriptive name', () => {
