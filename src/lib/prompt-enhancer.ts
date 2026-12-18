@@ -222,7 +222,9 @@ const PROMPT_ENHANCER_TERRA_ENDPOINT = 'https://api.kie.ai/codex/v1/responses';
  * OpenAI-compatible variant on Kie's LLM proxy (chat/completions, reasoning_effort, image_url
  * content blocks, response_format). It is asked when an ask of the first writer failed on Kie's
  * side: Kie's endpoints fail in bursts, which a second ask of the same endpoint met again, and
- * this is another upstream, with a request and an answer of another shape.
+ * this is another upstream, with a request and an answer of another shape. It is asked too when
+ * the first writer declines the request (`isDeclinedRequest`), which another company's model
+ * may take.
  */
 export const PROMPT_ENHANCER_FALLBACK_MODEL = 'gemini-3.6-flash';
 const PROMPT_ENHANCER_GEMINI_ENDPOINT = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
@@ -5003,12 +5005,15 @@ function buildGeminiRequestBody(
 }
 
 /**
- * A refusal or an unreadable answer from Kie, with the status it came with. `endpointFailed` is
- * an answer that says the endpoint failed without a status to read, which Terra's endpoint sends
- * as an error object.
+ * What an answer with no status to read says. `endpoint`: the endpoint failed, which Terra's
+ * endpoint sends as an error object. `declined`: the model gave no plan, an answer cut short or
+ * with no text, which may be its refusal of the prompt.
  */
+type ProviderFailureKind = 'endpoint' | 'declined';
+
+/** A refusal or an unreadable answer from Kie, with the status it came with. */
 class PromptEnhancerProviderError extends Error {
-  constructor(message: string, readonly status: number | null, readonly endpointFailed = false) {
+  constructor(message: string, readonly status: number | null, readonly kind: ProviderFailureKind | null = null) {
     super(message);
     this.name = 'PromptEnhancerProviderError';
   }
@@ -5035,11 +5040,24 @@ function isWorthAskingAgain(error: unknown): boolean {
   // The deadline firing while an answer's body was still arriving.
   if ((error as { name?: unknown } | null)?.name === 'TimeoutError') return false;
   if (error instanceof PromptEnhancerProviderError) {
-    if (error.endpointFailed) return true;
+    if (error.kind === 'endpoint') return true;
     const { status } = error;
     return status === 408 || status === 425 || (status !== null && status >= 500 && status !== 505);
   }
   return true;
+}
+
+/**
+ * The first writer turning down this request rather than failing: the model gave no plan (a
+ * refusal, an answer cut short), or the request was refused as it stood, a 400 or 422 that
+ * still came after the ask without the schema (a picture in a format Terra does not read, such
+ * as HEIC or AVIF; a prompt its maker's policy stops). Asking it again would meet the same
+ * answer, but the second writer is another company's model with another request, which can take
+ * what this one would not: until 2026-12-17 Gemini was asked first and answered these.
+ */
+function isDeclinedRequest(error: unknown): boolean {
+  if (!(error instanceof PromptEnhancerProviderError)) return false;
+  return error.kind === 'declined' || error.status === 400 || error.status === 422;
 }
 
 /** Which of the two writers an ask goes to. */
@@ -5184,8 +5202,8 @@ async function askPromptEnhancer(
         'Invalid response from Kie API: no completed answer from Terra',
         status,
         // An error object is the endpoint's failure; an answer cut short or with no text may be
-        // the model's refusal of the prompt, which the other writer would meet too.
-        status === null && answer.failure === 'error',
+        // the model's refusal of the prompt, which Gemini is asked instead (`isDeclinedRequest`).
+        status !== null ? null : answer.failure === 'error' ? 'endpoint' : 'declined',
       );
     }
     return { enhancedPrompt: answer.text };
@@ -5210,6 +5228,9 @@ async function askPromptEnhancer(
  * - When an ask of the first writer fails on Kie's side, the second writer is asked, once,
  *   while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the deadline is left: Kie's endpoints fail
  *   in bursts, which a second ask of the same endpoint met again.
+ * - When the first writer declines the request (`isDeclinedRequest`: no plan, or a 400 or 422),
+ *   the second writer is asked on the same terms, and the first writer is not asked again,
+ *   since it would decline again.
  * - The first writer still gets its second ask, as it did before there was a second writer:
  *   when the second writer fails in its turn (whatever its failure, which says nothing of the
  *   first), when it has not answered in the hedge's wait, and when it could not be asked
@@ -5250,6 +5271,8 @@ export async function callPromptEnhancer(
       // Whether the same writer was asked a second time, and whether the second writer was asked.
       let askedSameAgain = false;
       let askedFallback = false;
+      // Whether the first writer declined the request, which a second ask of it would meet again.
+      let firstWriterDeclined = false;
 
       const launch = (writer: EnhancerWriter) => {
         const index = asked;
@@ -5297,38 +5320,40 @@ export async function callPromptEnhancer(
       const askAgainWhenSlow = (waitMs: number = PROMPT_ENHANCER_HEDGE_AFTER_MS) => {
         clearTimeout(hedge);
         hedge = setTimeout(() => {
-          if (settled || askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
+          if (settled || askedSameAgain || firstWriterDeclined || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
           askFirstWriterAgain('slow');
         }, waitMs);
       };
 
       const askAfterFailure = (error: unknown, writer: EnhancerWriter) => {
         // A failure of the second writer says nothing of the first, so it is not weighed.
-        if (writer === FIRST_WRITER && !isWorthAskingAgain(error)) return;
-        if (
-          writer === FIRST_WRITER
-          && fallbackEnabled
-          && !askedFallback
-          && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS
-        ) {
-          askedFallback = true;
-          logBackendWarning('promptenhancer_asked_again', {
-            reason: 'failed',
-            writer: PROMPT_ENHANCER_FALLBACK_MODEL,
-            afterMs: Date.now() - startedAtMs,
-          });
-          launch(SECOND_WRITER);
-          // A second writer that hangs is not waited on alone, nor for so long that the first
-          // writer's second ask could no longer be answered.
-          if (!askedSameAgain) {
-            askAgainWhenSlow(Math.max(0, Math.min(
-              PROMPT_ENHANCER_HEDGE_AFTER_MS,
-              remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS,
-            )));
+        if (writer === FIRST_WRITER) {
+          const declined = !isWorthAskingAgain(error) && isDeclinedRequest(error);
+          if (!declined && !isWorthAskingAgain(error)) return;
+          if (declined) {
+            firstWriterDeclined = true;
+            clearTimeout(hedge);
           }
-          return;
+          if (fallbackEnabled && !askedFallback && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS) {
+            askedFallback = true;
+            logBackendWarning('promptenhancer_asked_again', {
+              reason: declined ? 'declined' : 'failed',
+              writer: PROMPT_ENHANCER_FALLBACK_MODEL,
+              afterMs: Date.now() - startedAtMs,
+            });
+            launch(SECOND_WRITER);
+            // A second writer that hangs is not waited on alone, nor for so long that the first
+            // writer's second ask could no longer be answered.
+            if (!askedSameAgain && !firstWriterDeclined) {
+              askAgainWhenSlow(Math.max(0, Math.min(
+                PROMPT_ENHANCER_HEDGE_AFTER_MS,
+                remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS,
+              )));
+            }
+            return;
+          }
         }
-        if (askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
+        if (askedSameAgain || firstWriterDeclined || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
         askFirstWriterAgain('failed');
       };
 
