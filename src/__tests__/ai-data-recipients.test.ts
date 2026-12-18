@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { AI_MODEL_MAKER_BY_MODEL_ID, AI_MODEL_MAKERS, PROMPT_ENHANCER_MAKER } from '@/lib/ai-data-recipients';
+import { AI_MODEL_MAKER_BY_MODEL_ID, AI_MODEL_MAKERS, PROMPT_ENHANCER_MAKERS } from '@/lib/ai-data-recipients';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { IMAGE_MODELS, MOTION_MODELS, SOUND_EFFECT_MODELS, VIDEO_MODELS, VOICEOVER_MODELS } from '@/lib/models';
 
@@ -47,19 +47,25 @@ describe('who receives a person’s prompts and media', () => {
 
   it('lists every maker in the privacy policy, once', () => {
     for (const maker of Object.values(makerOf)) expect(policyMakers).toContain(maker);
-    expect(policyMakers).toContain(PROMPT_ENHANCER_MAKER);
+    for (const maker of PROMPT_ENHANCER_MAKERS) expect(policyMakers).toContain(maker);
     expect(policyMakers.size).toBe(AI_MODEL_MAKERS.length);
   });
 
   it('names exactly the makers the mobile app can send to, in the question it asks first', () => {
-    const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), PROMPT_ENHANCER_MAKER]);
+    const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS]);
     expect([...mobileMakers()].sort()).toEqual([...expected].sort());
   });
 
-  it('says the enhancer is Gemini, as the app does', async () => {
-    const { PROMPT_ENHANCER_PROVIDER_MODEL } = await import('@/lib/prompt-enhancer');
-    expect(PROMPT_ENHANCER_PROVIDER_MODEL).toMatch(/^gemini/);
-    expect(PROMPT_ENHANCER_MAKER).toBe('Google');
+  it('says the enhancer is GPT, and Gemini when GPT fails, as the app and the policy do', async () => {
+    const { PROMPT_ENHANCER_PROVIDER_MODEL, PROMPT_ENHANCER_FALLBACK_MODEL } = await import('@/lib/prompt-enhancer');
+    expect(PROMPT_ENHANCER_PROVIDER_MODEL).toMatch(/^gpt-/);
+    expect(PROMPT_ENHANCER_FALLBACK_MODEL).toMatch(/^gemini-/);
+    expect(PROMPT_ENHANCER_MAKERS).toEqual(['OpenAI', 'Google']);
+    // The app's module loads React Native storage, so its words are read from the source, as its list is above.
+    expect(readFileSync('ugc-mobile/lib/ai-data-consent.ts', 'utf8')).toContain('Enhance prompt uses OpenAI’s GPT, or Google’s Gemini');
+    const policyLine = (maker: string) => AI_MODEL_MAKERS.find((entry) => entry.maker === maker)?.models ?? '';
+    expect(policyLine('OpenAI')).toContain('GPT for Enhance prompt');
+    expect(policyLine('Google')).toContain('Gemini for Enhance prompt');
   });
 
   it('gives the policy an AI section the app can link to, naming Kie.ai and reading the maker list', () => {

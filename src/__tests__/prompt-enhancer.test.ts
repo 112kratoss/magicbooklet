@@ -36,8 +36,13 @@ describe('prompt enhancement price', () => {
 });
 
 describe('how long the enhancer waits for Kie', () => {
-  const answer = (content: string) => new Response(
-    JSON.stringify({ choices: [{ message: { content } }] }),
+  /** An answer of the first writer, Terra, in Kie's Responses envelope. */
+  const answer = (text: string, extra: Record<string, unknown> = {}) => new Response(
+    JSON.stringify({
+      status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+      ...extra,
+    }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
   );
 
@@ -140,9 +145,14 @@ describe('how long the enhancer waits for Kie', () => {
     { what: 'a rate limit, which a second ask would meet again', response: () => new Response('rate limited', { status: 429 }), error: 'Kie API returned 429' },
     { what: 'a field it rejects', response: () => new Response('bad field', { status: 422 }), error: 'Kie API returned 422' },
     {
-      what: 'an answer with no content and no code',
-      response: () => new Response(JSON.stringify({ choices: [{ message: { content: null } }] }), { status: 200 }),
-      error: 'Invalid response from Kie API: no content in choices',
+      what: 'an answer with no text and no code',
+      response: () => answer(''),
+      error: 'Invalid response from Kie API: no completed answer from Terra',
+    },
+    {
+      what: 'an answer cut short',
+      response: () => answer('{"sceneGoal":"half', { status: 'incomplete' }),
+      error: 'Invalid response from Kie API: no completed answer from Terra',
     },
   ])('does not ask again after $what, however long is left', async ({ response, error }) => {
     const fetchMock = vi.fn(async () => response());
@@ -195,12 +205,12 @@ describe('how long the enhancer waits for Kie', () => {
     expect(timeoutSpy.mock.calls).toEqual([[25_000], [13_000]]);
   });
 
-  it('falls back to an unconstrained completion when Kie rejects response_format, within the same deadline', async () => {
+  it('falls back to an unconstrained answer when Kie rejects the schema, within the same deadline', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
       return bodies.length === 1
-        ? new Response('response_format is not supported', { status: 400 })
+        ? new Response('text.format is not supported', { status: 400 })
         : answer('Answered without the schema');
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -211,19 +221,19 @@ describe('how long the enhancer waits for Kie', () => {
     });
 
     await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered without the schema' });
-    expect(bodies[0]).toHaveProperty('response_format');
-    expect(bodies[1]).not.toHaveProperty('response_format');
+    expect(bodies[0]).toHaveProperty('text');
+    expect(bodies[1]).not.toHaveProperty('text');
     expect(timeoutSpy.mock.calls).toEqual([[45_000], [45_000]]);
   });
 
   it('reports the rejection itself when too little is left to fall back', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('response_format is not supported', { status: 400 }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response('text.format is not supported', { status: 400 }));
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', {
       deadlineMs: 1_500,
       responseSchema: { type: 'object' },
-    })).rejects.toThrow('Kie API returned 400: response_format is not supported');
+    })).rejects.toThrow('Kie API returned 400: text.format is not supported');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

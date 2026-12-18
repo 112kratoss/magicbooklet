@@ -11,9 +11,9 @@
  *   npm run eval:enhancer -- --only seedance   # only the cases whose name or model contains the text
  *   npm run eval:enhancer -- --with-second-writer   # let a failed ask be answered by the second writer
  *
- * A case is judged as its playbook's result, so the plan has to come from the writer the
- * playbooks were written against: the enhancer's second writer is switched off here unless it
- * is asked for, and a case Gemini does not answer is skipped, not answered by another model.
+ * A case is judged as its playbook's result, so the plan has to come from one writer: the
+ * enhancer's first, Terra since 2026-12-17. Its second writer is switched off here unless it is
+ * asked for, and a case Terra does not answer is skipped, not answered by another model.
  *
  * It reaches Kie and nothing else. The enhancer's provider wrapper records each slow or failed
  * call in `provider_dependency_events` wherever a Supabase service config is in the environment,

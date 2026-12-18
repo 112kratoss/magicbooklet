@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import * as enhancer from '@/lib/prompt-enhancer';
-import { promptsFromPlan, readSecondWriterAnswer } from '../../scripts/ops/enhancer-scorecard-answer';
+import { promptsFromPlan, readTerraScorecardAnswer } from '../../scripts/ops/enhancer-scorecard-answer';
 import { SCORECARD_CASES } from '../../scripts/ops/enhancer-scorecard-cases';
 
 // The safeguards run as they are; the stand-in only records how the scorecard calls them.
@@ -18,7 +18,7 @@ vi.mock('@/lib/prompt-enhancer', async (importOriginal) => {
 
 /**
  * The scorecard (`npm run eval:enhancer:scorecard`) scores what a creator would get. These hold
- * the two steps it shares with the app: the prompt a plan becomes, and how the second writer's
+ * the two steps it shares with the app: the prompt a plan becomes, and how Terra's
  * answer is read.
  */
 
@@ -84,13 +84,13 @@ describe('the prompt a plan becomes', () => {
 });
 
 // The runner (`enhancer-scorecard.ts`) runs on import, so no test can load it: this holds that it
-// makes its prompt and reads the second writer with the two helpers above, and keeps no copy of
+// makes its prompt and reads Terra with the two helpers above, and keeps no copy of
 // either step of its own.
 describe('the scorecard runner', () => {
   const runner = readFileSync(path.join(process.cwd(), 'scripts/ops/enhancer-scorecard.ts'), 'utf8');
 
   it('makes its prompt with promptsFromPlan, and scores the compiled prompt it returns', () => {
-    expect(runner).toContain("import { promptsFromPlan, readSecondWriterAnswer } from './enhancer-scorecard-answer';");
+    expect(runner).toContain("import { promptsFromPlan, readTerraScorecardAnswer } from './enhancer-scorecard-answer';");
     expect(runner).toContain('const prompts = promptsFromPlan(evalCase, answer.text);');
     // The prompt it scores and writes to rows.jsonl is the creator's, after the safeguards.
     expect(runner).toContain('prompt = prompts.prompt;');
@@ -99,45 +99,45 @@ describe('the scorecard runner', () => {
     expect(runner).not.toContain('buildPromptEnhancementArtifacts');
   });
 
-  it('reads the second writer with readSecondWriterAnswer, and parses no Responses answer itself', () => {
-    expect(runner).toContain('readSecondWriterAnswer(status, data)');
+  it('reads Terra with readTerraScorecardAnswer, and parses no Responses answer itself', () => {
+    expect(runner).toContain('readTerraScorecardAnswer(status, data)');
     expect(runner).not.toContain('output_text');
     expect(runner).not.toMatch(/\.output\b/);
   });
 });
 
-describe('the second writer\'s answer, read as the app reads it', () => {
+describe('Terra\'s answer, read as the app reads it', () => {
   const message = (...parts: string[]) => ({ type: 'message', content: parts.map((text) => ({ type: 'output_text', text })) });
 
   it('joins a message\'s parts with nothing, so a plan cut inside a string reads whole', () => {
-    expect(readSecondWriterAnswer('ok', { status: 'completed', output: [message('{"sceneGoal":"a red', ' car"}')] }))
+    expect(readTerraScorecardAnswer('ok', { status: 'completed', output: [message('{"sceneGoal":"a red', ' car"}')] }))
       .toEqual({ status: 'ok', text: '{"sceneGoal":"a red car"}' });
   });
 
   it('puts two messages on two lines and leaves out a reasoning item', () => {
     const data = { status: 'completed', output: [{ type: 'reasoning', summary: [] }, message('first'), message('second')] };
 
-    expect(readSecondWriterAnswer('ok', data)).toEqual({ status: 'ok', text: 'first\nsecond' });
+    expect(readTerraScorecardAnswer('ok', data)).toEqual({ status: 'ok', text: 'first\nsecond' });
   });
 
   it('fails an answer with an error object beside its text, as the app does', () => {
     const data = { status: 'completed', error: { code: 'server_error' }, output: [message('{"sceneGoal":"x"}')] };
 
-    expect(readSecondWriterAnswer('ok', data).status).toBe('error');
+    expect(readTerraScorecardAnswer('ok', data).status).toBe('error');
   });
 
   it('calls an answer cut short incomplete, and one with no text empty', () => {
-    expect(readSecondWriterAnswer('ok', { status: 'incomplete', output: [message('{"scene')] }).status).toBe('incomplete');
-    expect(readSecondWriterAnswer('ok', { status: 'completed', output: [] }).status).toBe('empty');
-    expect(readSecondWriterAnswer('ok', null).status).toBe('empty');
+    expect(readTerraScorecardAnswer('ok', { status: 'incomplete', output: [message('{"scene')] }).status).toBe('incomplete');
+    expect(readTerraScorecardAnswer('ok', { status: 'completed', output: [] }).status).toBe('empty');
+    expect(readTerraScorecardAnswer('ok', null).status).toBe('empty');
   });
 
   it('keeps a failure of the request as it was', () => {
-    expect(readSecondWriterAnswer('http_500', null)).toEqual({ status: 'http_500', text: '' });
-    expect(readSecondWriterAnswer('timeout', { output: [message('late')] })).toEqual({ status: 'timeout', text: '' });
+    expect(readTerraScorecardAnswer('http_500', null)).toEqual({ status: 'http_500', text: '' });
+    expect(readTerraScorecardAnswer('timeout', { output: [message('late')] })).toEqual({ status: 'timeout', text: '' });
   });
 
-  it('takes exactly the answers the app takes (judgeFallbackAnswer)', () => {
+  it('takes exactly the answers the app takes (judgeTerraAnswer)', () => {
     const answers = [
       { status: 'completed', output: [message('ok')] },
       { status: 'completed', error: { message: 'x' }, output: [message('ok')] },
@@ -146,8 +146,8 @@ describe('the second writer\'s answer, read as the app reads it', () => {
       { output: [message('no status')] },
     ];
     for (const data of answers) {
-      const app = enhancer.judgeFallbackAnswer(data);
-      expect(readSecondWriterAnswer('ok', data).status === 'ok', JSON.stringify(data)).toBe(app.failure === null);
+      const app = enhancer.judgeTerraAnswer(data);
+      expect(readTerraScorecardAnswer('ok', data).status === 'ok', JSON.stringify(data)).toBe(app.failure === null);
     }
   });
 });

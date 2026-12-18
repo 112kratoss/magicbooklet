@@ -1,26 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 import {
   callPromptEnhancer,
+  getPlannerResponseSchema,
   PROMPT_ENHANCER_FALLBACK_MODEL,
   PROMPT_ENHANCER_HEDGE_AFTER_MS,
+  PROMPT_ENHANCER_PROVIDER_MODEL,
 } from '@/lib/prompt-enhancer';
 
 /**
- * The enhancer's second writer. Kie's Gemini endpoint fails in bursts (on 2026-12-14 a run of
- * live probes lost cases with both asks answered `{"code":500,"msg":"internal error"}`), and
- * asking the same endpoint again meets the same burst. So an ask that failed on Kie's side is
- * followed by one to another upstream at Kie, GPT 6.1 Terra on the Responses endpoint, whose
- * request and answer have another shape.
+ * The enhancer's two writers. Kie's endpoints fail in bursts (on 2026-12-14 a run of live probes
+ * lost cases with both asks answered `{"code":500,"msg":"internal error"}`), and asking the same
+ * endpoint again meets the same burst. So an ask that failed on Kie's side is followed by one to
+ * another upstream at Kie, whose request and answer have another shape.
+ *
+ * Since 2026-12-17 the first writer is GPT 6.1 Terra, on the Responses endpoint, and the second
+ * is Gemini 3.6 Flash: Kie's Gemini endpoint had failed every ask for hours on four days in two
+ * weeks, the last from 12-16 07:30 IST into 12-17, while Terra answered all 70 asks of the 12-15
+ * scorecard.
  */
 
-const GEMINI = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
 const TERRA = 'https://api.kie.ai/codex/v1/responses';
-
-const geminiAnswer = (content: string) => new Response(
-  JSON.stringify({ choices: [{ message: { content } }] }),
-  { status: 200, headers: { 'Content-Type': 'application/json' } },
-);
+const GEMINI = 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions';
 
 /** Kie's Responses envelope, as read from a live call on 2026-12-14. */
 const terraAnswer = (text: string, extra: Record<string, unknown> = {}) => new Response(
@@ -39,8 +41,18 @@ const terraAnswer = (text: string, extra: Record<string, unknown> = {}) => new R
   { status: 200, headers: { 'Content-Type': 'application/json' } },
 );
 
+const geminiAnswer = (content: string) => new Response(
+  JSON.stringify({ choices: [{ message: { content } }] }),
+  { status: 200, headers: { 'Content-Type': 'application/json' } },
+);
+
 const hangUntilAborted = (init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
   init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+});
+
+/** An answer that arrives after `ms` on the faked clock. */
+const after = (ms: number, respond: () => Response) => new Promise<Response>((resolve) => {
+  setTimeout(() => resolve(respond()), ms);
 });
 
 interface Sent {
@@ -59,7 +71,7 @@ function stubFetch(respond: (sent: Sent, index: number) => Response | Promise<Re
   return sent;
 }
 
-describe('the enhancer’s second writer', () => {
+describe('the enhancer’s two writers', () => {
   let deadlines: AbortController[];
 
   beforeEach(() => {
@@ -90,22 +102,35 @@ describe('the enhancer’s second writer', () => {
     vi.restoreAllMocks();
   });
 
+  it('asks Terra first, and Terra alone when it answers', async () => {
+    const sent = stubFetch(() => terraAnswer('{"sceneGoal":"from Terra"}'));
+
+    await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
+      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Terra"}' });
+    expect(PROMPT_ENHANCER_PROVIDER_MODEL).toBe('gpt-6-1-terra');
+    expect(PROMPT_ENHANCER_FALLBACK_MODEL).toBe('gemini-3.6-flash');
+    expect(sent.map((request) => request.url)).toEqual([TERRA]);
+    expect(vi.mocked(console.warn).mock.calls.filter((call) => String(call[0]).includes('promptenhancer_answered_by_fallback')))
+      .toHaveLength(0);
+  });
+
   it.each([
     ['a 500', () => new Response('internal error, please try again later', { status: 500 })],
     ['a 524 from Cloudflare', () => new Response('timeout', { status: 524 })],
     ['a server error wrapped in a 200', () => new Response(JSON.stringify({ code: 500, msg: 'internal error' }), { status: 200 })],
-  ])('is asked when Gemini fails on Kie’s side with %s', async (_what, failure) => {
-    const sent = stubFetch((_request, index) => (index === 0 ? failure() : terraAnswer('{"sceneGoal":"from Terra"}')));
+    ['an error object', () => new Response(JSON.stringify({ error: { type: 'server_error', message: 'boom' } }), { status: 200 })],
+  ])('asks Gemini when Terra fails on Kie’s side with %s', async (_what, failure) => {
+    const sent = stubFetch((_request, index) => (index === 0 ? failure() : geminiAnswer('{"sceneGoal":"from Gemini"}')));
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
-      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Terra"}' });
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Gemini"}' });
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
   });
 
-  it('is sent the same system prompt, user prompt, pictures and plan schema, in the Responses shape', async () => {
+  it('sends both writers the same system prompt, user prompt, pictures and plan schema, each in its own shape', async () => {
     const schema = { type: 'object', additionalProperties: false, required: ['sceneGoal'], properties: { sceneGoal: { type: 'string' } } };
     const sent = stubFetch((_request, index) => (
-      index === 0 ? new Response('internal error', { status: 503 }) : terraAnswer('{"sceneGoal":"ok"}')
+      index === 0 ? new Response('internal error', { status: 503 }) : geminiAnswer('{"sceneGoal":"ok"}')
     ));
 
     await callPromptEnhancer('the system prompt', 'the user prompt', {
@@ -114,8 +139,7 @@ describe('the enhancer’s second writer', () => {
       imageUrls: ['https://example.com/frame.jpg'],
     });
 
-    expect(PROMPT_ENHANCER_FALLBACK_MODEL).toBe('gpt-6-1-terra');
-    expect(sent[1].body).toEqual({
+    expect(sent[0].body).toEqual({
       model: 'gpt-6-1-terra',
       stream: false,
       input: [
@@ -131,65 +155,162 @@ describe('the enhancer’s second writer', () => {
       reasoning: { effort: 'none' },
       text: { format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema } },
     });
+    expect(sent[1].body).toEqual({
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'the system prompt' }] },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'the user prompt' },
+            { type: 'image_url', image_url: { url: 'https://example.com/frame.jpg' } },
+          ],
+        },
+      ],
+      stream: false,
+      include_thoughts: false,
+      reasoning_effort: 'low',
+      response_format: { type: 'json_schema', json_schema: { name: 'prompt_plan', schema } },
+    });
   });
 
   it('asks for no schema where the plan has none', async () => {
     const sent = stubFetch((_request, index) => (
-      index === 0 ? new Response('internal error', { status: 500 }) : terraAnswer('Plain rewritten prompt.')
+      index === 0 ? new Response('internal error', { status: 500 }) : geminiAnswer('Plain rewritten prompt.')
     ));
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
       .resolves.toEqual({ enhancedPrompt: 'Plain rewritten prompt.' });
-    expect(sent[1].body).not.toHaveProperty('text');
+    expect(sent[0].body).not.toHaveProperty('text');
+    expect(sent[1].body).not.toHaveProperty('response_format');
   });
 
-  it('is asked again without the schema when it refuses the schema', async () => {
+  it('asks Gemini again without the schema when it refuses the schema', async () => {
     const sent = stubFetch((_request, index) => {
       if (index === 0) return new Response('internal error', { status: 500 });
       return index === 1
-        ? new Response(JSON.stringify({ error: { type: 'invalid_request_error', message: 'bad schema' } }), { status: 400 })
-        : terraAnswer('{"sceneGoal":"unconstrained"}');
+        ? new Response('response_format is not supported', { status: 400 })
+        : geminiAnswer('{"sceneGoal":"unconstrained"}');
     });
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000, responseSchema: { type: 'object' } }))
       .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"unconstrained"}' });
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, TERRA]);
-    expect(sent[1].body).toHaveProperty('text');
-    expect(sent[2].body).not.toHaveProperty('text');
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, GEMINI]);
+    expect(sent[1].body).toHaveProperty('response_format');
+    expect(sent[2].body).not.toHaveProperty('response_format');
   });
 
   it.each([
     ['an error envelope in a 200', () => new Response(JSON.stringify({ code: 500, msg: 'internal error' }), { status: 200 })],
-    ['an error object', () => new Response(JSON.stringify({ error: { type: 'server_error', message: 'boom' } }), { status: 200 })],
-    ['an answer cut short', () => terraAnswer('{"sceneGoal":"half', { status: 'incomplete' })],
-    ['an answer with no text', () => terraAnswer('')],
+    ['an answer with no content', () => new Response(JSON.stringify({ choices: [{ message: { content: null } }] }), { status: 200 })],
+    ['an answer that cannot be read', () => new Response('<html>bad gateway</html>', { status: 200 })],
     ['a 502', () => new Response('bad gateway', { status: 502 })],
-  ])('failing too with %s, the first ask’s failure is the one reported', async (_what, failure) => {
+  ])('Gemini failing too with %s, the first ask’s failure is the one reported', async (_what, failure) => {
     const sent = stubFetch((_request, index) => (
       index === 0 ? new Response('first failure', { status: 503 }) : failure()
     ));
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
       .rejects.toThrow('Kie API returned 503: first failure');
-    // Gemini is asked its second time after the second writer's failure, and fails here too.
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+    // Terra is asked its second time after Gemini's failure, and fails here too.
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
   });
 
   it.each([
     ['an empty balance', () => new Response('insufficient balance', { status: 402 })],
     ['a rate limit', () => new Response('rate limited', { status: 429 })],
-    ['a field Kie rejects', () => new Response('bad field', { status: 422 })],
-    ['an answer with no content and no code, which may be a refusal of the prompt', () => new Response(JSON.stringify({ choices: [{ message: { content: null } }] }), { status: 200 })],
-  ])('is not asked after %s', async (_what, failure) => {
+    ['a rate limit inside a 200', () => new Response(JSON.stringify({ code: 429, msg: 'rate limited' }), { status: 200 })],
+    ['a key Kie refuses', () => new Response('unauthorized', { status: 401 })],
+  ])('asks Gemini nothing after %s', async (_what, failure) => {
     const sent = stubFetch(() => failure());
 
     const outcome = expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 })).rejects.toThrow();
     await vi.advanceTimersByTimeAsync(45_000);
     await outcome;
-    expect(sent.map((request) => request.url)).toEqual([GEMINI]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA]);
   });
 
-  it('is not asked when too little of the deadline is left to be answered', async () => {
+  describe('when Terra declines the request (from the review of the swap, 2026-12-18)', () => {
+    // Until 2026-12-17 Gemini was asked first and answered these; Terra would decline them again.
+    it.each([
+      ['an answer cut short, which may be the model stopping on the prompt', () => terraAnswer('{"sceneGoal":"half', { status: 'incomplete' })],
+      ['an answer with no text, which may be a refusal of the prompt', () => terraAnswer('')],
+      ['a refusal of the prompt as a 400', () => new Response(JSON.stringify({ error: { code: 'invalid_prompt', message: 'flagged' } }), { status: 400 })],
+      ['a field Kie rejects', () => new Response('bad field', { status: 422 })],
+      ['a 422 inside a 200', () => new Response(JSON.stringify({ code: 422, msg: 'bad field' }), { status: 200 })],
+    ])('Gemini is asked after %s, and its answer kept', async (_what, decline) => {
+      const sent = stubFetch((request) => (request.url === TERRA ? decline() : geminiAnswer('{"sceneGoal":"from Gemini"}')));
+
+      await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
+        .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Gemini"}' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
+      expect(vi.mocked(console.warn).mock.calls.filter((call) => String(call[0]).includes('promptenhancer_answered_by_fallback')))
+        .toHaveLength(1);
+    });
+
+    it('a picture Terra cannot read is asked again without the schema, then of Gemini, which gets the same picture', async () => {
+      const heic = 'https://project.supabase.co/storage/v1/object/sign/uploads/frame.heic';
+      const sent = stubFetch((request) => (request.url === TERRA
+        ? new Response(JSON.stringify({ error: { code: 'invalid_image_format', message: 'unsupported image' } }), { status: 400 })
+        : geminiAnswer('{"sceneGoal":"from the frame"}')));
+
+      await expect(callPromptEnhancer('system prompt', 'user prompt', {
+        deadlineMs: 45_000,
+        responseSchema: { type: 'object' },
+        imageUrls: [heic],
+      })).resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from the frame"}' });
+
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
+      expect(sent[1].body).not.toHaveProperty('text');
+      expect(JSON.stringify(sent[2].body)).toContain(heic);
+    });
+
+    it('Terra is not asked again, by the failure or by the wait, when Gemini fails or hangs', async () => {
+      const failing = stubFetch((request) => (request.url === TERRA
+        ? terraAnswer('')
+        : new Response('internal error', { status: 500 })));
+      await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
+        .rejects.toThrow('Invalid response from Kie API: no completed answer from Terra');
+      expect(failing.map((request) => request.url)).toEqual([TERRA, GEMINI]);
+
+      const hanging = stubFetch((request) => (request.url === TERRA
+        ? terraAnswer('')
+        : hangUntilAborted({ signal: request.signal })));
+      const outcome = expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
+        .rejects.toThrow('Invalid response from Kie API: no completed answer from Terra');
+      await vi.advanceTimersByTimeAsync(45_000);
+      passTheDeadline();
+      await outcome;
+      expect(hanging.map((request) => request.url)).toEqual([TERRA, GEMINI]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('with too little of the deadline left for Gemini, or Gemini switched off, nothing more is asked', async () => {
+      let sent = stubFetch(() => terraAnswer(''));
+      await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 10_000 })).rejects.toThrow();
+      expect(sent.map((request) => request.url)).toEqual([TERRA]);
+
+      vi.stubEnv('PROMPT_ENHANCER_FALLBACK_DISABLED', '1');
+      sent = stubFetch(() => new Response('bad field', { status: 422 }));
+      await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 })).rejects.toThrow('Kie API returned 422');
+      expect(sent.map((request) => request.url)).toEqual([TERRA]);
+    });
+
+    it('a slow Terra ask still out when the other declines is kept if it answers first', async () => {
+      const sent = stubFetch((request, index) => {
+        if (index === 0) return after(20_000, () => terraAnswer('The first ask, late'));
+        return request.url === TERRA ? terraAnswer('') : hangUntilAborted({ signal: request.signal });
+      });
+
+      const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'The first ask, late' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
+      expect(sent[2].signal.aborted).toBe(true);
+    });
+  });
+
+  it('asks nothing more when too little of the deadline is left to be answered', async () => {
     const sent = stubFetch(() => new Response('internal error', { status: 500 }));
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 1_500 }))
@@ -197,17 +318,17 @@ describe('the enhancer’s second writer', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('a slow Gemini is still asked again as before, and the second writer is asked if one of the two then fails', async () => {
+  it('a slow Terra is asked again, and Gemini is asked if one of the two then fails', async () => {
     const sent = stubFetch((request, index) => {
       if (index === 0) return hangUntilAborted({ signal: request.signal });
-      return index === 1 ? new Response('internal error', { status: 500 }) : terraAnswer('{"sceneGoal":"third"}');
+      return index === 1 ? new Response('internal error', { status: 500 }) : geminiAnswer('{"sceneGoal":"third"}');
     });
 
     const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
     await vi.advanceTimersByTimeAsync(PROMPT_ENHANCER_HEDGE_AFTER_MS);
 
     await expect(enhanced).resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"third"}' });
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI, TERRA]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
     // The ask that never answered is let go.
     expect(sent[0].signal.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
@@ -226,22 +347,22 @@ describe('the enhancer’s second writer', () => {
 
     // The first ask's failure, its timeout, is the one reported.
     await outcome;
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI, TERRA]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
   });
 
-  it('a second writer that hangs is not waited on alone: Gemini is asked its second time', async () => {
+  it('a Gemini that hangs is not waited on alone: Terra is asked its second time', async () => {
     const sent = stubFetch((request, index) => {
       if (index === 0) return new Response('first failure', { status: 500 });
-      return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('Answered by Gemini');
+      return index === 1 ? hangUntilAborted({ signal: request.signal }) : terraAnswer('Answered by Terra');
     });
 
     const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
     await vi.advanceTimersByTimeAsync(PROMPT_ENHANCER_HEDGE_AFTER_MS - 1);
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
     await vi.advanceTimersByTimeAsync(1);
 
-    await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Gemini' });
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+    await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Terra' });
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
     expect(sent[1].signal.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -257,25 +378,22 @@ describe('the enhancer’s second writer', () => {
     passTheDeadline();
 
     await outcome;
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('switched off, Gemini is asked a second time, as before', async () => {
+  it('switched off, Terra is asked a second time instead of Gemini', async () => {
     vi.stubEnv('PROMPT_ENHANCER_FALLBACK_DISABLED', '1');
     const sent = stubFetch((_request, index) => (
-      index === 0 ? new Response('internal error', { status: 500 }) : geminiAnswer('Answered on the second ask')
+      index === 0 ? new Response('internal error', { status: 500 }) : terraAnswer('Answered on the second ask')
     ));
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
       .resolves.toEqual({ enhancedPrompt: 'Answered on the second ask' });
-    expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI]);
+    expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA]);
   });
 
-  describe('from the review of this change (2026-12-15)', () => {
-    const after = (ms: number, respond: () => Response) => new Promise<Response>((resolve) => {
-      setTimeout(() => resolve(respond()), ms);
-    });
+  describe('from the reviews of the second writer (2026-12-15) and of the swap (2026-12-17)', () => {
     const warned = (event: string) => vi.mocked(console.warn).mock.calls
       .filter((call) => String(call[0]).includes(event));
 
@@ -283,59 +401,61 @@ describe('the enhancer’s second writer', () => {
       ['a 500', () => new Response('internal error', { status: 500 })],
       ['a rate limit of its own inside a 200', () => new Response(JSON.stringify({ code: 429, msg: 'rate limited' }), { status: 200 })],
       ['a 402', () => new Response('insufficient balance', { status: 402 })],
-      ['an answer with no text', () => terraAnswer('')],
-    ])('the second writer failing with %s, Gemini still gets its second ask and its answer is kept', async (_what, failure) => {
+      ['an answer with no content', () => new Response(JSON.stringify({ choices: [{ message: { content: null } }] }), { status: 200 })],
+    ])('Gemini failing with %s, Terra still gets its second ask and its answer is kept', async (_what, failure) => {
       const sent = stubFetch((_request, index) => {
         if (index === 0) return new Response('first failure', { status: 500 });
-        return index === 1 ? failure() : geminiAnswer('Answered on the second Gemini ask');
+        return index === 1 ? failure() : terraAnswer('Answered on the second Terra ask');
       });
 
       await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
-        .resolves.toEqual({ enhancedPrompt: 'Answered on the second Gemini ask' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+        .resolves.toEqual({ enhancedPrompt: 'Answered on the second Terra ask' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
       expect(warned('promptenhancer_answered_by_fallback')).toHaveLength(0);
     });
 
     it.each(['1', 'true', 'TRUE', ' 1', '1 ', '1\n', 'True\n'])('the switch reads %j as off', async (value) => {
       vi.stubEnv('PROMPT_ENHANCER_FALLBACK_DISABLED', value);
       const sent = stubFetch((_request, index) => (
-        index === 0 ? new Response('internal error', { status: 500 }) : geminiAnswer('Second Gemini ask')
+        index === 0 ? new Response('internal error', { status: 500 }) : terraAnswer('Second Terra ask')
       ));
 
       await callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA]);
     });
 
     it.each(['', '0', 'false', 'off'])('the switch reads %j as on', async (value) => {
       vi.stubEnv('PROMPT_ENHANCER_FALLBACK_DISABLED', value);
       const sent = stubFetch((_request, index) => (
-        index === 0 ? new Response('internal error', { status: 500 }) : terraAnswer('{"sceneGoal":"x"}')
+        index === 0 ? new Response('internal error', { status: 500 }) : geminiAnswer('{"sceneGoal":"x"}')
       ));
 
       await callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
     });
 
-    it('a failure with seven seconds of the wait left is asked of Gemini, and with nine of the second writer', async () => {
+    it('a failure with thirteen seconds of the wait left is asked of Terra, and with fifteen of Gemini', async () => {
+      // Gemini's answers took 13.7 s at the median of the 12-15 scorecard: with less than 14 s
+      // left an ask of it would mostly time out, and a timeout counts in backend health.
       const failing = (index: number, second: () => Response) => (
         index === 0 ? after(1_000, () => new Response('internal error', { status: 500 })) : second()
       );
-      let sent = stubFetch((_request, index) => failing(index, () => geminiAnswer('Second Gemini ask')));
-      let enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 8_000 });
+      let sent = stubFetch((_request, index) => failing(index, () => terraAnswer('Second Terra ask')));
+      let enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 14_000 });
       await vi.advanceTimersByTimeAsync(1_000);
-      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Second Gemini ask' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI]);
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Second Terra ask' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA]);
 
-      sent = stubFetch((_request, index) => failing(index, () => terraAnswer('{"sceneGoal":"x"}')));
-      enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 10_000 });
+      sent = stubFetch((_request, index) => failing(index, () => geminiAnswer('{"sceneGoal":"x"}')));
+      enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 16_000 });
       await vi.advanceTimersByTimeAsync(1_000);
       await expect(enhanced).resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"x"}' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
     });
 
-    it('the second writer is given what is left of the deadline, not the whole of it', async () => {
+    it('Gemini is given what is left of the deadline, not the whole of it', async () => {
       stubFetch((_request, index) => (
-        index === 0 ? after(5_000, () => new Response('internal error', { status: 500 })) : terraAnswer('{"sceneGoal":"x"}')
+        index === 0 ? after(5_000, () => new Response('internal error', { status: 500 })) : geminiAnswer('{"sceneGoal":"x"}')
       ));
 
       const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
@@ -345,9 +465,9 @@ describe('the enhancer’s second writer', () => {
       expect(vi.mocked(AbortSignal.timeout).mock.calls.map((call) => call[0])).toEqual([45_000, 40_000]);
     });
 
-    it('logs the kept answer of the second writer, which is the operator\'s only sign of it', async () => {
+    it('logs the kept answer of Gemini, which is the operator\'s only sign of it', async () => {
       stubFetch((_request, index) => (
-        index === 0 ? new Response('internal error', { status: 500 }) : terraAnswer('{"sceneGoal":"x"}')
+        index === 0 ? new Response('internal error', { status: 500 }) : geminiAnswer('{"sceneGoal":"x"}')
       ));
 
       await callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
@@ -356,9 +476,9 @@ describe('the enhancer’s second writer', () => {
       expect(String(warned('promptenhancer_answered_by_fallback')[0][0])).toContain(PROMPT_ENHANCER_FALLBACK_MODEL);
     });
 
-    it('Gemini answering while the second writer is still out is the answer kept, and no such line is logged', async () => {
+    it('Terra answering while Gemini is still out is the answer kept, and no such line is logged', async () => {
       const sent = stubFetch((request, index) => {
-        if (index === 0) return after(20_000, () => geminiAnswer('The first ask, late'));
+        if (index === 0) return after(20_000, () => terraAnswer('The first ask, late'));
         return index === 1 ? new Response('internal error', { status: 500 }) : hangUntilAborted({ signal: request.signal });
       });
 
@@ -366,22 +486,22 @@ describe('the enhancer’s second writer', () => {
       await vi.advanceTimersByTimeAsync(20_000);
 
       await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'The first ask, late' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
       expect(sent[2].signal.aborted).toBe(true);
       expect(warned('promptenhancer_answered_by_fallback')).toHaveLength(0);
     });
 
-    it('the first ask failing after its slow second was sent brings the second writer', async () => {
+    it('the first ask failing after its slow second was sent brings Gemini', async () => {
       const sent = stubFetch((request, index) => {
         if (index === 0) return after(14_000, () => new Response('internal error', { status: 500 }));
-        return index === 1 ? hangUntilAborted({ signal: request.signal }) : terraAnswer('{"sceneGoal":"third"}');
+        return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('{"sceneGoal":"third"}');
       });
 
       const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
       await vi.advanceTimersByTimeAsync(14_000);
 
       await expect(enhanced).resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"third"}' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, TERRA, GEMINI]);
     });
 
     it.each([
@@ -389,34 +509,33 @@ describe('the enhancer’s second writer', () => {
       ['an answer that cannot be read', () => new Response('<html>bad gateway</html>', { status: 200 })],
       ['a 408', () => new Response('request timeout', { status: 408 })],
       ['a 425', () => new Response('too early', { status: 425 })],
-    ] as Array<[string, () => Response | Promise<Response>]>)('is asked after %s', async (_what, failure) => {
-      const sent = stubFetch((_request, index) => (index === 0 ? failure() : terraAnswer('{"sceneGoal":"x"}')));
+    ] as Array<[string, () => Response | Promise<Response>]>)('asks Gemini after %s', async (_what, failure) => {
+      const sent = stubFetch((_request, index) => (index === 0 ? failure() : geminiAnswer('{"sceneGoal":"x"}')));
 
       await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
         .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"x"}' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
     });
 
-    it('is not asked after a 505, which is the feature switched off at Kie', async () => {
+    it('asks Gemini nothing after a 505, which is the feature switched off at Kie', async () => {
       const sent = stubFetch(() => new Response('not supported', { status: 505 }));
 
       const outcome = expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 })).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(45_000);
       await outcome;
-      expect(sent.map((request) => request.url)).not.toContain(TERRA);
+      expect(sent.map((request) => request.url)).not.toContain(GEMINI);
     });
 
     it('an error object beside a text is a failure, not a plan', async () => {
-      const sent = stubFetch((_request, index) => {
-        if (index === 0) return new Response('first failure', { status: 500 });
-        return index === 1
+      const sent = stubFetch((_request, index) => (
+        index === 0
           ? terraAnswer('{"sceneGoal":"half a plan"}', { error: { type: 'server_error', message: 'boom' } })
-          : geminiAnswer('From Gemini');
-      });
+          : geminiAnswer('From Gemini')
+      ));
 
       await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
         .resolves.toEqual({ enhancedPrompt: 'From Gemini' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
     });
 
     it.each([
@@ -424,56 +543,57 @@ describe('the enhancer’s second writer', () => {
       [['{"sceneGoal":"a red', ' car"}'], '{"sceneGoal":"a red car"}'],
       [['in a busy ca', 'fe at dawn.'], 'in a busy cafe at dawn.'],
     ])('one message whose text arrives in two parts is one text: %j', async (parts, whole) => {
-      stubFetch((_request, index) => (index === 0 ? new Response('first failure', { status: 500 }) : new Response(
+      stubFetch(() => new Response(
         JSON.stringify({
           status: 'completed',
           output: [{ type: 'message', content: parts.map((text) => ({ type: 'output_text', text })) }],
         }),
         { status: 200 },
-      )));
+      ));
 
       await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
         .resolves.toEqual({ enhancedPrompt: whole });
     });
 
-    it('the wait on a silent second writer runs from when it was asked', async () => {
+    it('the wait on a silent Gemini runs from when it was asked', async () => {
       const sent = stubFetch((request, index) => {
         if (index === 0) return after(5_000, () => new Response('first failure', { status: 500 }));
-        return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('Answered by Gemini');
+        return index === 1 ? hangUntilAborted({ signal: request.signal }) : terraAnswer('Answered by Terra');
       });
 
       const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 });
       await vi.advanceTimersByTimeAsync(5_000 + PROMPT_ENHANCER_HEDGE_AFTER_MS - 1);
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA]);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
       await vi.advanceTimersByTimeAsync(1);
 
-      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Gemini' });
-      expect(sent.map((request) => request.url)).toEqual([GEMINI, TERRA, GEMINI]);
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Terra' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
     });
 
     it.each([
-      // [deadline, Gemini fails at, Gemini's second ask is sent at]
+      // [deadline, Terra fails at, Terra's second ask is sent at]
       [25_000, 1_000, 12_000],
-      [25_000, 11_500, 12_000],
+      [25_000, 9_000, 12_000],
       [45_000, 1_000, 13_000],
-    ])('near the deadline (%i ms, a failure at %i ms) the wait is cut so the second Gemini ask has room: sent at %i ms', async (deadlineMs, failsAt, sentAt) => {
+    ])('near the deadline (%i ms, a failure at %i ms) the wait is cut so the second Terra ask has room: sent at %i ms', async (deadlineMs, failsAt, sentAt) => {
       const sentTimes: number[] = [];
       const started = Date.now();
-      stubFetch((request, index) => {
+      const sent = stubFetch((request, index) => {
         sentTimes.push(Date.now() - started);
         if (index === 0) return after(failsAt, () => new Response('first failure', { status: 500 }));
-        return index === 1 ? hangUntilAborted({ signal: request.signal }) : geminiAnswer('Answered by Gemini');
+        return index === 1 ? hangUntilAborted({ signal: request.signal }) : terraAnswer('Answered by Terra');
       });
 
       const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs });
       await vi.advanceTimersByTimeAsync(sentAt);
 
-      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Gemini' });
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered by Terra' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
       expect(sentTimes).toEqual([0, failsAt, sentAt]);
     });
 
     it('two message items are read as two lines, not run together', async () => {
-      stubFetch((_request, index) => (index === 0 ? new Response('first failure', { status: 500 }) : new Response(
+      stubFetch(() => new Response(
         JSON.stringify({
           status: 'completed',
           output: [
@@ -482,10 +602,43 @@ describe('the enhancer’s second writer', () => {
           ],
         }),
         { status: 200 },
-      )));
+      ));
 
       await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000 }))
         .resolves.toEqual({ enhancedPrompt: 'Here is the prompt.\nA barista steams milk.' });
     });
   });
 });
+
+/**
+ * Terra gets every Enhance's plan schema in strict mode. A schema strict mode refuses is answered
+ * 400 and asked again without it, so every Enhance on that model would spend a refused ask first
+ * and lose its structured plan. Strict mode takes an object only when it closes its properties
+ * and requires each of them.
+ */
+describe('every planner schema, as Terra\'s strict mode takes it', () => {
+  const strictProblems = (schema: Record<string, unknown>, path: string): string[] => {
+    const found: string[] = [];
+    if (schema.type === 'object') {
+      const properties = (schema.properties as Record<string, Record<string, unknown>> | undefined) ?? {};
+      const required = new Set((schema.required as string[] | undefined) ?? []);
+      if (schema.additionalProperties !== false) found.push(`${path} leaves additionalProperties open`);
+      const optional = Object.keys(properties).filter((name) => !required.has(name));
+      if (optional.length > 0) found.push(`${path} does not require ${optional.join(', ')}`);
+      for (const [name, child] of Object.entries(properties)) found.push(...strictProblems(child, `${path}.${name}`));
+    }
+    if (schema.type === 'array' && schema.items) found.push(...strictProblems(schema.items as Record<string, unknown>, `${path}[]`));
+    for (const key of ['anyOf', 'oneOf', 'allOf']) {
+      ((schema[key] as Record<string, unknown>[] | undefined) ?? [])
+        .forEach((branch, index) => found.push(...strictProblems(branch, `${path}.${key}[${index}]`)));
+    }
+    return found;
+  };
+
+  const modelIds = [...Object.keys(IMAGE_MODELS), ...Object.keys(VIDEO_MODELS), ...Object.keys(MOTION_MODELS)];
+
+  it.each(modelIds.filter((id) => getPlannerResponseSchema(id) !== null))('%s', (id) => {
+    expect(strictProblems(getPlannerResponseSchema(id)!, '$')).toEqual([]);
+  });
+});
+
