@@ -5,7 +5,8 @@ import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
  * release test written before it holds its entries to the code build of its day, so it reads
  * today's build through these and compares like with like. The release took three entries to the
  * rules on Kie's pages of 2026-12-16 (docs/model-api-references/kie-resolution-rules-2026-12-16.md):
- * Grok Imagine Video and Video 1.5 at 1080p (8 a second, one picture) and GPT Image 2's five new
+ * Grok Imagine Video and Video 1.5 at 1080p (8 a second; one picture, and for 1.5 text or a start
+ * frame alone, as Kie answered paid runs on 2026-12-18) and GPT Image 2's five new
  * shapes, each at the sizes Kie renders it. Each function fails when today's build is not the one
  * this release made, so a later change to the same entries is caught here instead of being folded
  * into this release's undo.

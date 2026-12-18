@@ -93,5 +93,5 @@ until a paid run shows Kie takes more.
 
 GPT Image 2 at `5:4` 4K and `2:1` 4K: both rendered, charged 16 each (our quote 16). Grok Imagine
 Video at 1080p with one picture: rendered, charged 48 (our quote 48). Grok Imagine Video 1.5 at 1080p
-with a picture and a start frame, and with a start and end frame: both refused, as above. Still owed
-before publishing: Video 1.5 at 1080p with a start frame alone.
+with a picture and a start frame, and with a start and end frame: both refused, as above. Retest the
+same day, Video 1.5 at 1080p with a start frame alone: rendered 1664×1248, charged 64 (our quote 64).

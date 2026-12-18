@@ -1364,9 +1364,9 @@ export const VIDEO_MODELS = {
             max: 15,
             default: 8,
         } as const,
-        // 1080p, priced since (8 a second), takes one picture: the catalog's input constraint
-        // holds a 1080p run to one, the frames riding beside it in their own fields
-        // (docs/model-api-references/kie-resolution-rules-2026-12-16.md).
+        // 1080p, priced since (8 a second), takes text or a start frame alone: Kie refused a
+        // picture and an end frame there in paid runs (2026-12-18), and the catalog's input
+        // constraints hold a 1080p run to that (docs/model-api-references/kie-resolution-rules-2026-12-16.md).
         resolutions: ['480p', '720p', '1080p'] as const,
         modeOptions: [] as const,
         pricing: {
