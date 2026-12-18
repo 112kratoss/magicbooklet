@@ -40,13 +40,17 @@ mode: the pictures alone), so at 1080p the run takes one picture in either mode.
 - Price (`price grok-imagine-video-1.5`): "480p: 2.4 credits per second …, 720p: 4.5 …, 1080p: 8
   credits per second (≈ $0.04)".
 
-The app sends its pictures (references mode) in `image_urls` and its frames in the frame fields, so
-the 1080p cap is on the pictures: one picture, with the start frame beside it as before.
-
-The cap is conditioned on references mode (`referenceMode` `elements`), as Wan 2.7's reference cap
-is. Workflows and templates quote by kind, and there a frames run's start and end frames are
-counted as pictures. Without the condition, a Video 1.5 frames run with both frames was refused at
-1080p, although Kie takes those frames in their own fields (found in the PR review, 2026-12-16).
+**Superseded by Kie's own answer, 2026-12-18.** Paid runs at 1080p (record:
+`UGC copy/archive/kie-rules-2026-12-16/`) were refused for a picture beside a start frame and for a
+start frame with an end frame, both with: "1080p is only supported for text-to-video or a single
+image used as the first frame". Neither run was charged. So Video 1.5 at 1080p takes text or a start
+frame alone, with no picture (`image_urls`) and no end frame (`last_frame_url`). The page's "only one
+[picture]" does not hold for this id. The app holds 1.5 to that with two caps of 0 at 1080p: pictures
+in references mode, and the end frame. The older id's cap stays one picture, which a paid run took
+(G1, 6 s, charged 48). Both caps name the mode their slot lives in, as Wan 2.7's does, because
+workflows and templates quote by kind and count a frames run's frames as pictures there. The server
+also refuses these runs before any hold, for routes that quote without the input counts
+(`src/lib/generation-services.ts`).
 
 ## GPT Image 2 (`gpt-image-2-text-to-image`, `gpt-image-2-image-to-image`)
 
@@ -77,14 +81,17 @@ until a paid run shows Kie takes more.
 
 | Model | Shape or setting | Offered |
 |---|---|---|
-| Grok Imagine Video, Video 1.5 | `1080p` | 8 credits a second; one picture |
+| Grok Imagine Video | `1080p` | 8 credits a second; one picture |
+| Grok Imagine Video 1.5 | `1080p` | 8 credits a second; text or a start frame alone |
 | GPT Image 2 | `auto` | 1K |
 | GPT Image 2 | `1:1` | 1K, 2K |
 | GPT Image 2 | `5:4`, `4:5` | 1K, 4K |
 | GPT Image 2 | `3:1`, `1:3`, `9:21` | 1K |
 | GPT Image 2 | `2:1`, `1:2` and the other shapes | 1K, 2K, 4K |
 
-## Left for the owner
+## Paid runs (2026-12-18)
 
-Paid runs before publishing: Grok Imagine Video and Video 1.5 at 1080p with one picture (and 1.5
-with a start frame beside it), GPT Image 2 at `5:4` 4K and at one of `2:1` / `3:1` / `9:21`.
+GPT Image 2 at `5:4` 4K and `2:1` 4K: both rendered, charged 16 each (our quote 16). Grok Imagine
+Video at 1080p with one picture: rendered, charged 48 (our quote 48). Grok Imagine Video 1.5 at 1080p
+with a picture and a start frame, and with a start and end frame: both refused, as above. Still owed
+before publishing: Video 1.5 at 1080p with a start frame alone.

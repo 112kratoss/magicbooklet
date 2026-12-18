@@ -4320,6 +4320,16 @@ export async function startVideoGeneration(params: {
       const firstFrameUrl = isGrokPreview ? frameImageUrls[0] : undefined;
       const lastFrameUrl = isGrokPreview && !hasPictures ? frameImageUrls[1] : undefined;
       const sendsPictures = imageUrls.length > 0 || Boolean(firstFrameUrl);
+      // 1080p as Kie runs it (paid runs 2026-12-18; docs/model-api-references/
+      // kie-resolution-rules-2026-12-16.md): 1.5 from text or a start frame alone, the older id
+      // from one picture. The catalog quote refuses the rest; routes that quote without the input
+      // counts are refused here, before any hold, rather than sent for Kie to refuse.
+      if (resolution === '1080p' && isGrokPreview && (hasPictures || frameImageUrls.length > 1)) {
+        throw new GenerationServiceError('Grok Imagine Video 1.5 takes text or a start frame alone at 1080p.', 400);
+      }
+      if (resolution === '1080p' && !isGrokPreview && imageUrls.length > 1) {
+        throw new GenerationServiceError('Grok Imagine Video takes one picture at 1080p.', 400);
+      }
       providerModelId = resolveProviderModelId(
         runtimeConfig,
         sendsPictures ? 'image' : 'text',

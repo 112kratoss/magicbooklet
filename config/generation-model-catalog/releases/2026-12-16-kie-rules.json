@@ -4,8 +4,8 @@
   "release": {
     "schemaVersion": 2,
     "revision": "kie-rules-20261216",
-    "basedOnRevision": "kie-models-20261219",
-    "changeNote": "Kie per-resolution rules 2026-12-16: Grok Imagine Video and Video 1.5 at 1080p (8 a second, one picture); GPT Image 2's 2:1, 1:2, 3:1, 1:3 and 9:21 shapes, and 5:4 and 4:5 at 4K, on Kie's resolution-by-shape rules.",
+    "basedOnRevision": "kling-4-5-preview-20261216",
+    "changeNote": "Kie per-resolution rules 2026-12-16: Grok Imagine Video and Video 1.5 at 1080p (8 a second; one picture, and for 1.5 text or a start frame alone, as Kie answered paid runs on 2026-12-18); GPT Image 2's 2:1, 1:2, 3:1, 1:3 and 9:21 shapes, and 5:4 and 4:5 at 4K, on Kie's resolution-by-shape rules.",
     "createdBy": "catalog-operations"
   },
   "upgrade": {
@@ -29,7 +29,6 @@
     "happyhorse-1.1",
     "happywan",
     "happywan-prime",
-    "ideogram-4.6-dev",
     "ideogram-character",
     "ideogram-v3",
     "imagen-4",
@@ -48,7 +47,6 @@
     "ltx-2.5-pro",
     "minimax-h3",
     "minimax-h3-image",
-    "muse-video-2.0",
     "nano-banana-2",
     "nano-banana-2-lite",
     "nano-banana-2.1",
@@ -56,7 +54,6 @@
     "nano-banana-pro",
     "pixverse-v6",
     "pixverse-v6-max",
-    "pixverse-v7",
     "qwen-image-2.1",
     "qwen3",
     "qwen3-pro",
@@ -844,7 +841,7 @@
             "slotKeys": [
               "imageReferences"
             ],
-            "max": 1,
+            "max": 0,
             "conditions": [
               {
                 "source": "setting",
@@ -859,7 +856,23 @@
                 "value": "1080p"
               }
             ],
-            "message": "Grok Imagine Video 1.5 takes one picture at 1080p."
+            "message": "Grok Imagine Video 1.5 takes text or a start frame alone at 1080p."
+          },
+          {
+            "type": "total-count",
+            "slotKeys": [
+              "endFrame"
+            ],
+            "max": 0,
+            "conditions": [
+              {
+                "source": "setting",
+                "key": "resolution",
+                "operator": "equals",
+                "value": "1080p"
+              }
+            ],
+            "message": "Grok Imagine Video 1.5 takes text or a start frame alone at 1080p."
           }
         ]
       },

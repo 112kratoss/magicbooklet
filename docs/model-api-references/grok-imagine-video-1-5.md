@@ -7,6 +7,9 @@
 > **Superseded 2026-12-16 for 1080p:** offered at 8 credits a second. The page says "Only one is supported when
 > the resolution is 1080p" of `image_urls` (the pictures); the start and end frames travel in their own fields.
 > See `kie-resolution-rules-2026-12-16.md`.
+> **Superseded again 2026-12-18:** Kie refused paid 1080p runs with a picture beside a start frame and with a start
+> and end frame: "1080p is only supported for text-to-video or a single image used as the first frame". At 1080p
+> this id takes text or a start frame alone. Record: `kie-resolution-rules-2026-12-16.md`.
 
 Captured from `https://docs.kie.ai/market/grok-imagine/1-5-preview.md` (OpenAPI body) and the
 market page `https://kie.ai/grok-imagine-video-1.5` (`pricingDesc`,

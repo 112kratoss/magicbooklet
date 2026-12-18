@@ -2181,6 +2181,30 @@ describe('generation services', () => {
         .rejects.toThrow('supports up to 7 image references');
     });
 
+    it('holds both Grok ids at 1080p to what Kie runs there, before any provider call', async () => {
+      const pictures = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/picture-${index + 1}.jpg`);
+      const start = 'https://cdn.example.com/start.jpg';
+      const end = 'https://cdn.example.com/end.jpg';
+      // Kie, paid runs 2026-12-18: "1080p is only supported for text-to-video or a single image
+      // used as the first frame". Routes that quote without the input counts reach this point too.
+      const preview = { model: 'grok-imagine-video-1.5', duration: 8, resolution: '1080p', aspectRatio: '16:9' };
+      expect(await providerBodyFor(preview)).toMatchObject({ input: { resolution: '1080p' } });
+      expect(await providerBodyFor({ ...preview, startImageUrl: start }))
+        .toMatchObject({ input: { resolution: '1080p', first_frame_url: start } });
+      const NOT_AT_1080P = 'Grok Imagine Video 1.5 takes text or a start frame alone at 1080p.';
+      await expect(providerBodyFor({ ...preview, startImageUrl: start, endImageUrl: end })).rejects.toThrow(NOT_AT_1080P);
+      await expect(providerBodyFor({ ...preview, referenceMode: 'elements', imageUrls: pictures(1) })).rejects.toThrow(NOT_AT_1080P);
+      await expect(providerBodyFor({ ...preview, referenceMode: 'elements', startImageUrl: start, imageUrls: pictures(1) }))
+        .rejects.toThrow(NOT_AT_1080P);
+
+      // The older id takes one picture at 1080p (a paid run took one on 2026-12-18).
+      const older = { model: 'grok-imagine-video', duration: 6, resolution: '1080p', aspectRatio: '16:9', mode: 'normal' };
+      expect(await providerBodyFor({ ...older, referenceMode: 'elements', imageUrls: pictures(1) }))
+        .toMatchObject({ input: { resolution: '1080p', image_urls: pictures(1) } });
+      await expect(providerBodyFor({ ...older, referenceMode: 'elements', imageUrls: pictures(2) }))
+        .rejects.toThrow('Grok Imagine Video takes one picture at 1080p.');
+    });
+
     it('sends Grok Imagine Video up to seven pictures, and its start frame alone', async () => {
       const inputOf = (body: Record<string, unknown> | null) => (body as { input: Record<string, unknown> }).input;
       const pictures = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/picture-${index + 1}.jpg`);
