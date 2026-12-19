@@ -19,6 +19,7 @@ import {
   getMotionCost,
   getVideoCost,
   getVideoElementSupport,
+  IDEOGRAM_4_6_IMAGE_SIZES,
   isValidImageResolution,
   isValidImageQualityMode,
   isValidVideoDuration,
@@ -66,6 +67,8 @@ import {
 } from '@/lib/generation-input-media';
 import { importSharedGenerationInputMedia, resolveRemixResultMedia } from '@/lib/generation-input-media-import';
 import { kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
+import { museVideoProviderPrompt } from '@/lib/muse-video-prompt';
+import { pixverseV7ProviderPrompt } from '@/lib/pixverse-v7-prompt';
 import {
   createRecipeCopyReads,
   reuseRecipeFile,
@@ -1894,6 +1897,12 @@ export function getKieImageModelId(model: ImageModelId, referenceCount: number):
   // Character references are mandatory, so both admission modes hit the same endpoint.
   if (model === 'ideogram-character') return 'ideogram/character';
 
+  // docs/model-api-references/ideogram-4-6-dev.md (2026-12-19): an edit takes the picture to
+  // change, so any picture sends the run to the edit endpoint.
+  if (model === 'ideogram-4.6-dev') {
+    return referenceCount > 0 ? 'ideogram/v4-6-dev-edit' : 'ideogram/v4-6-dev-text-to-image';
+  }
+
   // Verified 2026-10-08 against docs.kie.ai/market/seedream/5-flash-*.md.
   if (model === 'seedream-5-flash') {
     return referenceCount > 0 ? 'seedream/5-flash-image-to-image' : 'seedream/5-flash-text-to-image';
@@ -2781,6 +2790,32 @@ export async function startImageGeneration(params: {
         input.num_images = '1';
         input.strength = 0.6;
       }
+    } else if (model === 'ideogram-4.6-dev') {
+      // docs/model-api-references/ideogram-4-6-dev.md (2026-12-19): the size goes as a custom
+      // width and height for the ratio and tier, the figure Kie bills by (5 credits up to
+      // 2048×2048 pixels, 10 above), never `auto`. Text runs say whether Kie rewrites the prompt
+      // first (`enable_prompt_expansion`, on by default), off for a prompt that locks exact
+      // wording, as Ideogram V3's `expand_prompt` is. The edit endpoint refuses that field and
+      // any other it does not name: an edit sends the picture to change as `image_url`, up to four
+      // more as `reference_image_urls`, and the size.
+      const ideogramSizes = IDEOGRAM_4_6_IMAGE_SIZES[aspectRatio as keyof typeof IDEOGRAM_4_6_IMAGE_SIZES];
+      const ideogramSize = ideogramSizes?.[resolution as '2K' | '4K'];
+      if (!ideogramSize) {
+        throw new GenerationServiceError(
+          `${modelConfig.displayName} supports ${Object.keys(IDEOGRAM_4_6_IMAGE_SIZES).join(', ')} at 2K or 4K.`,
+          400,
+        );
+      }
+      input = {
+        prompt: compiledPrompt,
+        image_size: { width: ideogramSize.width, height: ideogramSize.height },
+      };
+      if (resolvedImageUrls[0]) {
+        input.image_url = resolvedImageUrls[0];
+        if (resolvedImageUrls.length > 1) input.reference_image_urls = resolvedImageUrls.slice(1, 5);
+      } else {
+        input.enable_prompt_expansion = !promptLocksExactText(compiledPrompt);
+      }
     } else if (model === 'flux-2-pro') {
       input = {
         prompt: compiledPrompt,
@@ -3447,6 +3482,16 @@ export async function startVideoGeneration(params: {
     throw new GenerationServiceError('Vidu Q4 needs a start frame or at least one reference picture.', 400);
   }
 
+  // muse/video-2-0 has no frame field: a picture opens the clip only as a reference the prompt
+  // says to open on (docs/model-api-references/muse-video-2-0.md), so a frame is refused here
+  // rather than dropped after the hold.
+  if (model === 'muse-video-2.0' && frameImageUrls.length > 0) {
+    throw new GenerationServiceError(
+      'Muse Video 2.0 takes reference pictures, not a start frame: attach the picture as a reference and say in the prompt that the clip opens on it.',
+      400,
+    );
+  }
+
   // google/gemini-omni-flash-1-1: one video_list item, "occupying two image slots" of
   // seven; and both image_urls and video_list are "mutually exclusive with the
   // first-frame image".
@@ -3565,6 +3610,21 @@ export async function startVideoGeneration(params: {
       PROVIDER_INPUT_REFUSED,
     );
   }
+  // Muse Video 2.0 reads its pictures by place, `@Image1` …, as Kling 4.0 does by its own names,
+  // so it too is sent the typed prompt with each picture's @handle as the name of its place
+  // (muse-video-prompt.ts), not the legend the other models are sent.
+  const musePrompt = model === 'muse-video-2.0'
+    ? museVideoProviderPrompt(
+      trimmedPrompt,
+      providerReferenceImageUrls.length === 0
+        ? []
+        : normalizedReferences.length > 0
+          ? normalizedReferences.map((reference) => reference.handle)
+          : resolvedReferenceImageUrls.length > 0
+            ? providerReferenceImageUrls.map(() => null)
+            : normalizedElements.map((element) => element.handle),
+    )
+    : null;
   // What the provider is sent, held to its limits for the model before anything is
   // held. Kling 3.0's multi-shot body carries its shots and no prompt of its own.
   assertProviderPromptAccepted(model, {
@@ -3572,7 +3632,9 @@ export async function startVideoGeneration(params: {
       ? klingO3Prompt
       : kling4Prompt
         ? kling4Prompt.prompt
-        : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
+        : musePrompt !== null
+          ? musePrompt
+          : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
     typedPrompt: trimmedPrompt || undefined,
     shots: isMultiShot ? normalizedMultiPrompts.map((shot) => shot.prompt) : [],
     hasReferenceImages: totalReferenceImageCount > 0,
@@ -3812,6 +3874,23 @@ export async function startVideoGeneration(params: {
         input.aspect_ratio = aspectRatio;
       }
       body = { model: providerModelId, input };
+    } else if (selectedModel.provider === 'muse') {
+      // docs/model-api-references/muse-video-2-0.md (2026-12-19): one endpoint, whose input
+      // refuses any field it does not name. Pictures go as `reference_images`, read as @Image1 …
+      // in the order sent (the prompt's @names rewritten above). `ratio` is the shape and
+      // `resolution` always 720p; `duration` is always a whole number of seconds, never Kie's -1,
+      // so the quote is the bill. Audio is always generated, so there is no sound field. Kie's
+      // content check is asked for, as for the other models that offer one. Its one id is the
+      // entry's own, resolved as `providerModelId` above.
+      const input: Record<string, unknown> = {
+        prompt: musePrompt ?? trimmedPrompt,
+        ratio: aspectRatio,
+        resolution: '720p',
+        duration,
+        nsfw_checker: true,
+      };
+      if (providerReferenceImageUrls.length > 0) input.reference_images = providerReferenceImageUrls;
+      body = { model: providerModelId, input };
     } else if (selectedModel.provider === 'minimax') {
       const usesReferences = providerReferenceImageUrls.length > 0
         || resolvedReferenceVideoUrls.length > 0
@@ -4040,24 +4119,35 @@ export async function startVideoGeneration(params: {
       // V6 Max has the text and image-to-video endpoints only
       // (docs/model-api-references/pixverse-v6-max.md); the checks above refuse its frame pair
       // and its pictures, so its other two shapes never reach here.
+      // V7 has text, image-to-video and reference-to-video, and no transition
+      // (docs/model-api-references/pixverse-v7.md); the catalog's end-frame check refuses its
+      // frame pair above.
       const pixverseProviderIds: Partial<Record<typeof pixverseVariant, string>> = model === 'pixverse-v6-max'
         ? {
             image: 'pixverse-v6-max/image-to-video',
             text: 'pixverse-v6-max/text-to-video',
           }
-        : {
-            reference: 'pixverse-v6/reference-to-video',
-            transition: 'pixverse-v6/transition',
-            image: 'pixverse-v6/image-to-video',
-            text: 'pixverse-v6/text-to-video',
-          };
+        : model === 'pixverse-v7'
+          ? {
+              reference: 'pixverse-v7/reference-to-video',
+              image: 'pixverse-v7/image-to-video',
+              text: 'pixverse-v7/text-to-video',
+            }
+          : {
+              reference: 'pixverse-v6/reference-to-video',
+              transition: 'pixverse-v6/transition',
+              image: 'pixverse-v6/image-to-video',
+              text: 'pixverse-v6/text-to-video',
+            };
       const pixverseProviderId = pixverseProviderIds[pixverseVariant];
       if (!pixverseProviderId) {
         throw new GenerationServiceError(`${selectedModel.displayName} takes text or one start frame.`, 400);
       }
       providerModelId = resolveProviderModelId(runtimeConfig, pixverseVariant, pixverseProviderId);
+      // V7's image-to-video takes its prompt as optional (`prompt` has no minLength there), so an
+      // empty one is left out rather than sent as "".
       const input: Record<string, unknown> = {
-        prompt: compiledPrompt,
+        ...(model !== 'pixverse-v7' || compiledPrompt || pixverseVariant !== 'image' ? { prompt: compiledPrompt } : {}),
         quality: resolution,
         duration,
         generate_audio_switch: soundEnabled,
@@ -4070,10 +4160,19 @@ export async function startVideoGeneration(params: {
             : normalizedElements[index]?.handle;
           return {
             image_url: url,
-            type: 'subject',
+            // V6's items carry a `type`; V7's declare only `image_url` and `ref_name`.
+            ...(model === 'pixverse-v7' ? {} : { type: 'subject' }),
             ...(handle ? { ref_name: handle.replace(/^@/, '').slice(0, 30) } : {}),
           };
         });
+        if (model === 'pixverse-v7') {
+          // V7 reads `@name` only with a space after it (pixverse-v7-prompt.ts).
+          input.prompt = pixverseV7ProviderPrompt(
+            compiledPrompt,
+            (input.image_references as Array<{ ref_name?: string }>)
+              .flatMap((reference) => (reference.ref_name ? [reference.ref_name] : [])),
+          );
+        }
       } else if (pixverseVariant === 'transition') {
         input.first_frame_image_url = frameImageUrls[0];
         input.last_frame_image_url = frameImageUrls[1];

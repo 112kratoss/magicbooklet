@@ -132,6 +132,17 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
     limit('first_frame_image_url', 'frame', 20),
     limit('last_frame_image_url', 'frame', 20),
   ],
+  // PixVerse V7 (read 2026-12-19): the start frame "up to 20 MB" (pixverse-v7/image-to-video:123-136),
+  // each reference picture "up to 10 MB" (pixverse-v7/reference-to-video:163-170), read from the
+  // `image_url` of each `image_references` item.
+  'pixverse-v7/image-to-video': [limit('image_urls', 'frame', 20)],
+  'pixverse-v7/reference-to-video': [limit('image_references', 'reference', 10)],
+  // Ideogram 4.6 Dev's edit (read 2026-12-19): image_url "up to 30 MB", reference_image_urls
+  // "Same requirements as image_url" (ideogram/v4-6-dev-edit:276-292).
+  'ideogram/v4-6-dev-edit': [
+    limit('image_url', 'image', 30),
+    limit('reference_image_urls', 'reference', 30),
+  ],
   // Wan 3.0 and 3.0 Prime: first_frame_url "≤ 20MB", last_frame_url "Same format limits",
   // reference_image_urls "the same as `first_frame_url`" (wan/3-0-video:111-140,
   // wan/3-0-video-prime:111-140).
@@ -231,7 +242,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function links(value: unknown): string[] {
   const values = Array.isArray(value) ? value : [value];
-  return values.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
+  // PixVerse V7's `image_references` are `{ image_url, ref_name }` items, not links.
+  return values
+    .map((entry) => (isRecord(entry) && typeof entry.image_url === 'string' ? entry.image_url : entry))
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
 }
 
 function labelFor(fieldLimit: ProviderImageFieldLimit, index: number, count: number): string {

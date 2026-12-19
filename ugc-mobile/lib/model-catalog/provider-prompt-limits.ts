@@ -116,6 +116,12 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   // kling/v4-5-preview-text-to-video:127-148 and image-to-video:128-144 (read 2026-12-16): 52,000
   // characters, 22,000 with no English in them; held to the ceiling, which is under both.
   'kling-4.5-preview': { maxLength: 20480 },
+  // Read 2026-12-19 (docs/model-api-references/*): PixVerse V7 takes 20,000 on all three endpoints
+  // (1–20,000 on text and references, up to 20,000 on a start frame, where it is optional).
+  'pixverse-v7': { maxLength: 20000 }, // pixverse-v7/text-to-video:119-122; image-to-video:137-139; reference-to-video:151-154
+  // muse/video-2-0:142-157: 1–32,000 characters; held to the ceiling, which is under it.
+  'muse-video-2.0': { maxLength: 20480 },
+  'ideogram-4.6-dev': { maxLength: 5000 }, // ideogram/v4-6-dev-text-to-image:246-249; v4-6-dev-edit:265-268
 };
 
 /** The rule a model's provider sets on its prompt, or null where only the shared limit applies. */

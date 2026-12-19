@@ -655,6 +655,48 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
     },
   },
+  // docs/model-api-references/ideogram-4-6-dev.md: Ideogram's own pages (docs.ideogram.ai
+  // "Prompting Basics", "Prompt structure", "Text in images" and "Edit", read 2026-12-19) with
+  // Runware's Ideogram 4.6 guides (read 2026-12-19). Kie takes 5,000 characters from both
+  // endpoints. Text runs keep Kie's prompt expansion on unless the prompt locks exact wording; with
+  // pictures attached the prompt is an edit instruction, which Ideogram's app shows by hiding its
+  // Magic Prompt.
+  'ideogram-4.6-dev': {
+    modelId: 'ideogram-4.6-dev',
+    label: 'Ideogram 4.6 Dev',
+    medium: 'image',
+    plannerMode: 'structured-image',
+    compilerProfile: 'intent-compact',
+    // Neither guide gives a length: Ideogram's says short prompts leave room for surprise and long
+    // ones give control, and Runware's 4.6 examples run 60 to 90 dense words.
+    budget: { targetWords: [50, 160], maxChars: 4800 },
+    strategyRules: [
+      'Write Ideogram 4.6 in the order its own guide gives: the kind of image first ("Poster design of…", "Product photograph of…"), then the main subject and where it sits in the frame, the setting, the light, and one style direction. Drop any part that does not change the result.',
+      'Write sentences, never a list of tags, with the main idea first: earlier words weigh more. Describe only what can be seen, and say what should be there rather than what should not ("a plain white background", not "no clutter").',
+      'Every word that must appear in the image goes in double quotes, early in the prompt, each with its own place ("across the top", "on the bottle’s label") and a described type style (weight, width, capitals, spacing), never a font name.',
+      'The ratio and size are settings: write no ratio, size, resolution or file format. Say where things sit and what fills the empty space instead.',
+      'With pictures attached the prompt is an edit instruction: the one change first, which picture each borrowed element comes from ("the jacket from the second picture"), how it is lit where it lands, then what stays exactly as it is.',
+    ],
+    workflowRules: [
+      'If stillImageModel is ideogram-4.6-dev, open with the image type, keep quoted copy early with its place, and for an edit write the change, where each element comes from and what stays.',
+    ],
+    plannerNotes: [
+      'Short copy renders reliably and long body text drifts: keep each quoted block to a title, a line, a name or a price.',
+      'English text is the most reliable; text in another language is written in its own script and its direction stated.',
+    ],
+    textRenderingRules: [
+      'Quote each string verbatim and early, each with its own place and a described type style; make the most important line the largest.',
+      'Describe several text blocks in reading order, top to bottom, each a few words.',
+    ],
+    agent: {
+      id: 'ideogram-4-6-designer',
+      label: 'Ideogram 4.6 designer',
+      strategyRules: [
+        'For a layout write like a spec: where the picture sits and what each panel, strip or corner holds.',
+      ],
+      defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
+    },
+  },
   'ideogram-character': {
     modelId: 'ideogram-character',
     label: 'Ideogram Character',
@@ -1660,6 +1702,110 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
       defaultSafeguards: [
         { code: 'duration_aware_motion', message: 'Keep Kling 4.5 Preview beats matched to the selected duration.' },
+      ],
+    },
+  },
+  // docs/model-api-references/pixverse-v7.md: PixVerse's own V7 prompt guide and its 60-second
+  // guide (pixverse.ai/en/blog, both dated 2026-12-13, read 2026-12-19), with Runware's V7 guides
+  // (read 2026-12-19) for a start frame and named references. Kie takes 20,000 characters, and
+  // audio follows the sound toggle at no extra charge. The guide lays a prompt out as the format
+  // and a one-sentence concept, the subjects that stay fixed, beats as time ranges with the camera
+  // route, the sound, and the exclusions last: the timeline compiler's order.
+  'pixverse-v7': {
+    modelId: 'pixverse-v7',
+    label: 'PixVerse V7',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'timeline',
+    // Neither guide gives a word count: V7 follows the whole structure of a long prompt, and extra
+    // length belongs in timed beats, not in adjectives. The words grow with the clip (a house
+    // scale, from the guides' examples).
+    budget: {
+      targetWords: [60, 260],
+      maxChars: 19000,
+      wordsBySeconds: [[5, 50, 110], [15, 90, 200], [30, 150, 300], [60, 220, 420]],
+    },
+    audioBehavior: 'optional',
+    // Both guides close a prompt on what to leave out (no captions, no logos, no voice-over).
+    inlineExclusions: true,
+    ownsShotLabels: true,
+    writesCuts: true,
+    strategyRules: [
+      'Write PixVerse V7 as its own guide lays a prompt out: open on what the clip is in one sentence (the format and the concept), then what stays fixed (the subjects with their visible traits and the props), then the beats in order with the camera’s route through them, then the sound. The app writes each beat’s seconds: fill the beats, never write time stamps.',
+      'Each beat is one clear visual decision: what is seen and the action, then the camera as a physical move tied to the subject and a moment of the action ("tracks beside her as she jumps", "cranes up and back"). The route must be one a real camera could take.',
+      'A clip the creator wants as one take is written as stages of one camera movement, never cuts. Where the creator asks for cuts, the shot before each one names it as its transition; a long clip (up to sixty seconds) is a few connected shots of about seven or eight seconds with a small cast and fixed geography.',
+      'When audio is on, write the sound as named sources tied to the action that makes them ("the click of the cabinet door"), the music by genre, tempo and instruments and whether it leads or sits under the scene, or that there is none. A spoken line goes in dialogue with the speaker and how they say it, in the language it is spoken in, one speaker at a time. When audio is off, write nothing about sound.',
+      'With reference pictures, say what to keep from each @name and describe only what is new. Keep every @name exactly as the user wrote it, followed by a space, and never add one: the provider matches each to its picture.',
+      'With a start frame the picture carries the look: write the motion, the camera and the sound, refer to subjects by role ("she", "the bottle"), and let the camera line say how the clip ends.',
+      'Name a style by its medium and marks (ink outlines and flat shading, clay with fingerprints and stepped motion), never a bare style word; replace "cinematic", "epic" and other praise with what is seen. Never call a shot one take and then describe cuts.',
+      'What the creator ruled out goes in exclusions, which the app writes last as one sentence; write no ban anywhere else.',
+    ],
+    workflowRules: [
+      'If primaryModel is pixverse-v7, write the concept, what stays fixed, one beat per segment with its camera route, and the sound when it is on; keep @names verbatim.',
+    ],
+    plannerNotes: [
+      'Three to sixty seconds; sixty is labelled beta by PixVerse, so keep a long clip to a few connected shots.',
+      'Up to ten named reference pictures, or one start frame, never both.',
+    ],
+    agent: {
+      id: 'pixverse-v7-director',
+      label: 'PixVerse V7 director',
+      strategyRules: [
+        'If a subject drifts, fewer characters and fewer camera moves hold it; merge beats that repeat.',
+      ],
+      defaultSafeguards: [
+        { code: 'named_references_verbatim', message: 'Keep PixVerse @names exactly as the user wrote them, and add none.' },
+        { code: 'duration_aware_motion', message: 'Keep PixVerse V7 beats matched to the selected duration.' },
+      ],
+    },
+  },
+  // docs/model-api-references/muse-video-2-0.md: Meta's own "Video Generation Prompting: Best
+  // Practices" (dev.meta.ai/docs/skills/muse-video-2-guide.md, linked from Meta's 2026-12-16
+  // launch post; read 2026-12-19), with Runware's and fal's Muse Video 2 guides (read 2026-12-19).
+  // Audio is always generated; the start sends the prompt with each picture's @name as @ImageN.
+  // Meta's showcase prompts open on the look, then timed beats, then the sound, with "Hard cut to"
+  // at a scene change: the timeline compiler's order.
+  'muse-video-2.0': {
+    modelId: 'muse-video-2.0',
+    label: 'Muse Video 2.0',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'timeline',
+    // Kie takes 32,000 characters, held under the app's 20,480 ceiling. Meta warns that heavy
+    // rewriting makes results worse: the words stay close to the creator's (a house scale).
+    budget: {
+      targetWords: [50, 220],
+      maxChars: 19000,
+      wordsBySeconds: [[5, 40, 100], [10, 60, 160], [20, 100, 230], [30, 140, 280]],
+    },
+    audioBehavior: 'always',
+    writesCuts: true,
+    ownsShotLabels: true,
+    strategyRules: [
+      'Write Muse Video 2.0 like a brief for a crew on set, in the order Meta’s own prompts use: who and where, with the look and the light, then the beats in order with what the camera does in each, then the sound. The app writes each beat’s seconds: fill the beats, never write time stamps.',
+      'Keep the creator’s own wording and add only what is missing: Meta’s guide says heavy rewriting makes results worse. Say what should be seen in positive terms, and never name something only to rule it out, since naming it can make it appear.',
+      'About ten seconds suits it best. A longer single take suits one continuous action with few beats; for a scene change the beat after it opens on a hard cut, and each shot holds about three seconds or more.',
+      'Audio is always generated: write the sound as what makes it and when (a click as the handle locks), the music or "no music", and "no speech" when no one should talk, since characters may talk unasked. A spoken line goes in dialogue once, in quotes, with the speaker named beside it and how they say it; the action it cues is a sentence of its own.',
+      'With reference pictures, say at each subject’s first mention which picture it comes from and what to keep of it ("the woman from @hero, the same face and the green coat"), then call the subject by name. Keep every @name exactly as the user wrote it and never add one: the app turns each into the place of its picture. A clip that must open on a picture says so plainly ("The clip opens exactly on @hero.").',
+      'Camera: say what stays in frame and whether the camera holds or tracks; big or fast moves cost detail, and a static camera on a sprint rarely works.',
+      'Words on a surface are quoted exactly, with the surface they sit on, and stay unchanged as the camera moves. Write no production notes ("add a title later"): everything written is rendered.',
+    ],
+    workflowRules: [
+      'If primaryModel is muse-video-2.0, write who and where with the look, one beat per segment with its camera, and the always-on sound; keep @names verbatim.',
+    ],
+    plannerNotes: [
+      'Four to thirty seconds at 720p; about ten is the sweet spot.',
+      'Up to ten reference pictures; with many people in the shot faces and props are more likely to drift.',
+    ],
+    agent: {
+      id: 'muse-video-2-director',
+      label: 'Muse Video 2.0 director',
+      strategyRules: [
+        'Fewer, clearer beats beat a crowded script: results vary between takes, and a simple brief holds.',
+      ],
+      defaultSafeguards: [
+        { code: 'named_references_verbatim', message: 'Keep Muse Video @names exactly as the user wrote them, and add none.' },
+        { code: 'preserve_user_intent', message: 'Keep the creator’s own wording; add only what is missing.' },
       ],
     },
   },

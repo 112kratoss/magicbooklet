@@ -35,6 +35,7 @@ export type AiModelMaker =
   | 'PixVerse'
   | 'ShengShu'
   | 'Lightricks'
+  | 'Meta'
   | 'ElevenLabs';
 
 type CatalogModelId = MotionModelId | ImageModelId | VideoModelId | VoiceoverModelId | SoundEffectModelId;
@@ -64,6 +65,7 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'z-image': 'Alibaba',
   'ideogram-v3': 'Ideogram',
   'ideogram-character': 'Ideogram',
+  'ideogram-4.6-dev': 'Ideogram',
   'flux-2-pro': 'Black Forest Labs',
   'grok-imagine-image': 'xAI',
   'grok-imagine-image-2': 'xAI',
@@ -97,6 +99,7 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'grok-imagine-video-1.5': 'xAI',
   'pixverse-v6': 'PixVerse',
   'pixverse-v6-max': 'PixVerse',
+  'pixverse-v7': 'PixVerse',
   'kling-4.0': 'Kuaishou',
   'kling-4.0-flash': 'Kuaishou',
   'gemini-omni-1.2-flash': 'Google',
@@ -110,6 +113,9 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'ltx-2.5-pro': 'Lightricks',
   // Kuaishou makes Kling, as for Kling 4.0 above (docs/model-api-references/kling-4-0.md).
   'kling-4.5-preview': 'Kuaishou',
+  // Meta makes Muse. Web only, as LTX 2.5 was, until an app update names Meta in the AI-data
+  // question (docs/model-api-references/muse-video-2-0.md).
+  'muse-video-2.0': 'Meta',
   // Voice and sound effects, in web workflows only
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',
@@ -137,5 +143,6 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'PixVerse', models: 'PixVerse' },
   { maker: 'ShengShu', models: 'Vidu' },
   { maker: 'Lightricks', models: 'LTX' },
+  { maker: 'Meta', models: 'Muse Video, on the web' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
 ];

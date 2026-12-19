@@ -87,6 +87,9 @@ const IMAGE_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   'imagen-4': 90_000,
   'imagen-4-ultra': 120_000,
   'ideogram-v3': 90_000,
+  // 2026-12-19: Kie's sample Ideogram 4.6 Dev task took 21 s at 2048×2048; the resolution
+  // estimate adds the 2K and 4K time on top until real runs give it its own figure.
+  'ideogram-4.6-dev': 30_000,
 };
 
 const IMAGE_RESOLUTION_ESTIMATE_MS: Record<string, number> = {
@@ -138,6 +141,10 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // 2026-12-16: Kling 4.0's figure (clips up to 30 s) until real runs give Kling 4.5 Preview its
   // own; its clips reach 45 s.
   'kling-4.5-preview': 180_000,
+  // 2026-12-19: Kling 4.5 Preview's figure for PixVerse V7 (clips up to 60 s) and Muse Video 2.0
+  // (fal reports one to four minutes a render) until real runs give each its own.
+  'pixverse-v7': 180_000,
+  'muse-video-2.0': 180_000,
 };
 
 const MOTION_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {

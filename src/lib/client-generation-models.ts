@@ -394,6 +394,20 @@ export const IMAGE_MODELS = {
     resolutions: ['2K', '4K'] as const,
     outputFormats: ['jpg'] as const,
   },
+  'ideogram-4.6-dev': {
+    id: 'ideogram-4.6-dev' as const,
+    displayName: 'Ideogram 4.6 Dev',
+    description: 'Ideogram 4.6 type and design at 2K or 4K, from text or an edit of up to five pictures',
+    badge: 'Design',
+    badgeColor: 'from-fuchsia-500 to-violet-500',
+    accentColor: 'amber',
+    maxImages: 5,
+    supportsGoogleSearch: false,
+    supportsOutputFormat: false,
+    aspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3'] as const,
+    resolutions: ['2K', '4K'] as const,
+    outputFormats: ['jpg'] as const,
+  },
 } as const;
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
@@ -839,6 +853,39 @@ export const VIDEO_MODELS = {
     resolutions: ['480p', '1080p'] as const,
     modeOptions: [] as const,
   },
+  'pixverse-v7': {
+    id: 'pixverse-v7' as const,
+    displayName: 'PixVerse V7',
+    description: 'PixVerse V7 from text, a start frame, or up to ten named references, 3 to 60 seconds up to 2K, with optional audio',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'] as const,
+    durations: [
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+      25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+      46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+    ] as const,
+    singleShotDurationRange: { min: 3, max: 60, default: 5 } as const,
+    resolutions: ['480p', '720p', '1080p', '2k'] as const,
+    modeOptions: [] as const,
+  },
+  'muse-video-2.0': {
+    id: 'muse-video-2.0' as const,
+    displayName: 'Muse Video 2.0',
+    description: 'Meta’s Muse Video 2.0 with native audio from text or up to ten reference pictures, 4 to 30 seconds at 720p',
+    supportsMultiShot: false,
+    supportsSound: false,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+    durations: [
+      4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+      26, 27, 28, 29, 30,
+    ] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 10 } as const,
+    resolutions: ['720p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -893,6 +940,8 @@ export function getVideoElementSupport(
   if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // Vidu Q4's reference_image_urls takes 1 to 15.
   if (modelId === 'vidu-q4') return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
+  // PixVerse V7's image_references takes 30 and Muse Video 2.0's reference_images 20; the app offers ten of each.
+  if (modelId === 'pixverse-v7' || modelId === 'muse-video-2.0') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   if (modelId === 'kling-3.0-video') return { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable image references are not available for Kling yet.' };
   return { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable references are not available for this model yet.' };
 }
@@ -1011,4 +1060,7 @@ export const ALWAYS_ON_AUDIO_VIDEO_MODELS: ReadonlySet<string> = new Set([
   // Both Kling 4.5 Preview endpoints: "Audio is generated together with the video; there is no
   // switch to turn it off" (docs/model-api-references/kling-4-5-preview.md, read 2026-12-16).
   'kling-4.5-preview',
+  // muse/video-2-0 takes no sound field: every clip comes with its audio, and Meta's guide says
+  // to write "no speech" or "no music" for a quiet one (docs/model-api-references/muse-video-2-0.md).
+  'muse-video-2.0',
 ]);

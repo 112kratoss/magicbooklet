@@ -191,8 +191,10 @@ function legacyFallbackAffordances(
   });
   const references = getVideoReferenceSupport(modelId);
   const isKling = modelId === 'kling-3.0-video';
+  // Gemini Omni Video and Muse Video 2.0 take no frame: a run of theirs is references or text.
+  const takesNoFrame = modelId === 'gemini-omni-video' || modelId === 'muse-video-2.0';
   const activeMode: 'frames' | 'elements' = support.enabled
-    ? (modelId === 'gemini-omni-video' ? 'elements' : (settings.referenceMode === 'elements' ? 'elements' : 'frames'))
+    ? (takesNoFrame ? 'elements' : (settings.referenceMode === 'elements' ? 'elements' : 'frames'))
     : 'frames';
   return {
     activeMode,
@@ -215,10 +217,10 @@ function legacyFallbackAffordances(
     frames: {
       // Gemini Omni video takes references only: its descriptor declares no frame slot, and a
       // start frame here drew a frames side the page dropped once the catalog arrived.
-      start: modelId !== 'gemini-omni-video',
+      start: !takesNoFrame,
       // kling-o3 takes a single start image and no end frame; it was missing from this
       // list, so the surface offered an end-frame slot the model cannot use.
-      end: !['grok-imagine-video', 'kling-3.0-turbo', 'hailuo-2.3', 'happyhorse-1.1', 'gemini-omni-video', 'kling-o3', 'pixverse-v6-max', 'vidu-q4', 'kling-4.0-flash', 'ltx-2.5-fast', 'ltx-2.5-pro'].includes(modelId),
+      end: !['grok-imagine-video', 'kling-3.0-turbo', 'hailuo-2.3', 'happyhorse-1.1', 'gemini-omni-video', 'kling-o3', 'pixverse-v6-max', 'vidu-q4', 'kling-4.0-flash', 'ltx-2.5-fast', 'ltx-2.5-pro', 'pixverse-v7', 'muse-video-2.0'].includes(modelId),
       // Mirrors VIDEO_MODELS_NEEDING_AN_IMAGE in generation-model-catalog.
       startRequired: modelId === 'hailuo-2.3' || modelId === 'vidu-q4',
     },

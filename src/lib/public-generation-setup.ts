@@ -322,6 +322,9 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   // kling-4.5-preview/image-to-video takes no aspect_ratio: the clip has its first frame's shape
   // (docs/model-api-references/kling-4-5-preview.md).
   'kling-4.5-preview',
+  // pixverse-v7/image-to-video: "The output aspect ratio follows this image"
+  // (docs/model-api-references/pixverse-v7.md).
+  'pixverse-v7',
 ]);
 
 /**

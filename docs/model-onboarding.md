@@ -293,7 +293,7 @@ setting keeps its model. So a changed default reaches existing accounts' untouch
 
 - `docs/audits/model-onboarding-audit-2026-08-16.md`: why the registration tests and the
   exhaustive video checks exist.
-- `docs/audits/kie-new-models-2026-12-12.md`: the latest scan of Kie models we do not run yet
-  (the 2026-10-07, 2026-11-05 and 2026-11-14 scans are beside it).
+- `docs/audits/kie-new-models-2026-12-19.md`: the latest scan of Kie models we do not run yet
+  (the 2026-10-07, 2026-11-05, 2026-11-14 and 2026-12-12 scans are beside it).
 - Worked examples: GPT Image 2.5 (#148, two image tiers on the declarative adapter) and commit
   `c4ab9b10` (seven models, video included).

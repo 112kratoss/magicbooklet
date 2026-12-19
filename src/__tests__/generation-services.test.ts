@@ -1575,6 +1575,146 @@ describe('generation services', () => {
     });
   });
 
+  describe('PixVerse V7 and Muse Video 2.0, added 2026-12-19', () => {
+    // Bodies pinned to docs/model-api-references/pixverse-v7.md and muse-video-2-0.md.
+    async function providerBodyFor(params: Record<string, unknown>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      let providerBody: Record<string, unknown> | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return {
+          ok: true,
+          json: async () => ({ code: 200, data: { taskId: 'task-kie-2026-12-19' } }),
+        } as Response;
+      });
+      const { supabase } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        ...(params as object),
+      } as Parameters<typeof startVideoGeneration>[0]);
+      return providerBody as Record<string, unknown> | null;
+    }
+    const PROMPT = 'A potter shapes a tall vase on a spinning wheel as rain streaks the window.';
+    const chef = { id: 'element-1', displayName: 'The chef', handle: '@chef', storagePath: null, sourceGenerationId: null };
+    const dish = { id: 'element-2', displayName: 'The dish', handle: '@dish', storagePath: null, sourceGenerationId: null };
+
+    it('sends PixVerse V7 text to text-to-video with quality, a whole-number duration, the sound switch and a ratio', async () => {
+      expect(await providerBodyFor({ model: 'pixverse-v7', duration: 60, resolution: '2k', aspectRatio: '21:9', sound: true })).toEqual({
+        model: 'pixverse-v7/text-to-video',
+        input: { prompt: PROMPT, quality: '2k', duration: 60, generate_audio_switch: true, aspect_ratio: '21:9' },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends a PixVerse V7 start frame as the one image_urls entry, with no ratio, and refuses a frame pair', async () => {
+      expect(await providerBodyFor({
+        model: 'pixverse-v7',
+        duration: 8,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        sound: false,
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toEqual({
+        model: 'pixverse-v7/image-to-video',
+        input: {
+          prompt: PROMPT,
+          quality: '720p',
+          duration: 8,
+          generate_audio_switch: false,
+          image_urls: ['https://cdn.example.com/start.jpg'],
+        },
+        callBackUrl: expect.any(String),
+      });
+
+      await expect(providerBodyFor({
+        model: 'pixverse-v7',
+        duration: 8,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      })).rejects.toThrow('PixVerse V7 supports a start frame only.');
+    });
+
+    it('sends PixVerse V7 named pictures as image_references with a ref_name each and no type', async () => {
+      const body = await providerBodyFor({
+        model: 'pixverse-v7',
+        duration: 10,
+        resolution: '1080p',
+        aspectRatio: '9:16',
+        sound: true,
+        prompt: 'Close on @chef, who lifts @dish.',
+        referenceMode: 'elements',
+        elements: [chef, dish],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg', 'https://cdn.example.com/dish.jpg'],
+      });
+      expect(body).toMatchObject({
+        model: 'pixverse-v7/reference-to-video',
+        input: {
+          quality: '1080p',
+          duration: 10,
+          generate_audio_switch: true,
+          aspect_ratio: '9:16',
+          image_references: [
+            { image_url: 'https://cdn.example.com/chef.jpg', ref_name: 'chef' },
+            { image_url: 'https://cdn.example.com/dish.jpg', ref_name: 'dish' },
+          ],
+        },
+      });
+      const input = (body as { input: { prompt: string; image_references: Array<Record<string, unknown>> } }).input;
+      expect(input.image_references.every((reference) => !('type' in reference))).toBe(true);
+      // The provider matches each @name to its ref_name only with a space after it.
+      expect(input.prompt).toContain('Close on @chef , who lifts @dish .');
+    });
+
+    it('sends Muse Video 2.0 text with ratio, 720p, a whole-number duration and the content check, and no sound field', async () => {
+      expect(await providerBodyFor({ model: 'muse-video-2.0', duration: 10, resolution: '720p', aspectRatio: '9:16' })).toEqual({
+        model: 'muse/video-2-0',
+        input: { prompt: PROMPT, ratio: '9:16', resolution: '720p', duration: 10, nsfw_checker: true },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends Muse Video 2.0 pictures as reference_images, each @name as the @ImageN of its place', async () => {
+      expect(await providerBodyFor({
+        model: 'muse-video-2.0',
+        duration: 12,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        prompt: '@chef lifts @dish toward the camera, then @chef smiles.',
+        referenceMode: 'elements',
+        elements: [chef, dish],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg', 'https://cdn.example.com/dish.jpg'],
+      })).toEqual({
+        model: 'muse/video-2-0',
+        input: {
+          // The typed prompt, not the legend the other models are sent.
+          prompt: '@Image1 lifts @Image2 toward the camera, then @Image1 smiles.',
+          ratio: '16:9',
+          resolution: '720p',
+          duration: 12,
+          nsfw_checker: true,
+          reference_images: ['https://cdn.example.com/chef.jpg', 'https://cdn.example.com/dish.jpg'],
+        },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('refuses a Muse Video 2.0 start frame before anything is held', async () => {
+      await expect(providerBodyFor({
+        model: 'muse-video-2.0',
+        duration: 10,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).rejects.toThrow('Muse Video 2.0 takes reference pictures, not a start frame');
+      expect(fetch).not.toHaveBeenCalledWith('https://api.kie.ai/api/v1/jobs/createTask', expect.anything());
+    });
+  });
+
   describe('the two Kie video models added 2026-11-14', () => {
     // Bodies pinned to docs/model-api-references/{kling-4-0-flash,gemini-omni-1-2-flash}.md.
     async function providerBodyFor(params: Record<string, unknown>) {
@@ -2220,6 +2360,61 @@ describe('generation services', () => {
       expect({ model: sent.model, input: sent.input }, `${modelId} with ${imageUrls.length} references`)
         .toEqual({ model: adapted.model, input: adapted.input });
     }
+  });
+
+  describe('Ideogram 4.6 Dev (docs/model-api-references/ideogram-4-6-dev.md, 2026-12-19)', () => {
+    async function ideogramBody(params: Record<string, unknown>) {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      let providerBody: Record<string, unknown> | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-ideogram-4-6' } }) } as Response;
+      });
+      const { supabase } = createSupabaseMock();
+      await startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A travel poster for a seaside town, bold lettering across the top.',
+        model: 'ideogram-4.6-dev',
+        aspectRatio: '3:4',
+        resolution: '2K',
+        outputFormat: 'jpg',
+        persistInputMedia: false,
+        ...(params as object),
+      } as Parameters<typeof startImageGeneration>[0]);
+      return providerBody as unknown as Record<string, unknown>;
+    }
+
+    it('sends text with a custom size for the ratio and tier, and Kie\'s prompt expansion on', async () => {
+      expect(await ideogramBody({})).toEqual({
+        model: 'ideogram/v4-6-dev-text-to-image',
+        input: {
+          prompt: 'A travel poster for a seaside town, bold lettering across the top.',
+          image_size: { width: 1536, height: 2048 },
+          enable_prompt_expansion: true,
+        },
+        callBackUrl: expect.any(String),
+      });
+      const fourK = await ideogramBody({ aspectRatio: '16:9', resolution: '4K' });
+      expect((fourK.input as Record<string, unknown>).image_size).toEqual({ width: 4096, height: 2304 });
+    });
+
+    it('sends an edit with the first picture as image_url, the rest as reference_image_urls, and no expansion field', async () => {
+      const body = await ideogramBody({
+        prompt: 'Swap the jacket for the one in the second picture; keep everything else the same.',
+        imageUrls: ['https://cdn.example.com/portrait.jpg', 'https://cdn.example.com/jacket.jpg'],
+      });
+      expect(body).toMatchObject({
+        model: 'ideogram/v4-6-dev-edit',
+        input: {
+          image_size: { width: 1536, height: 2048 },
+          image_url: 'https://cdn.example.com/portrait.jpg',
+          reference_image_urls: ['https://cdn.example.com/jacket.jpg'],
+        },
+      });
+      expect(body.input as Record<string, unknown>).not.toHaveProperty('enable_prompt_expansion');
+    });
   });
 
   describe('Kling Image 4.0 (docs/model-api-references/kling-4-0-image.md, 2026-12-12)', () => {
@@ -6767,6 +6962,25 @@ describe('generation services', () => {
         model: 'happywan-prime',
         settings: { duration: 5, resolution: '480P' },
         request: { model: 'happywan/video-prime', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      // Added 2026-12-19 (docs/model-api-references/pixverse-v7.md, muse-video-2-0.md). V7's
+      // reference items carry no type; Muse reads its pictures by place, so its prompt names the
+      // picture @Image1 rather than carrying the legend.
+      {
+        label: 'PixVerse V7',
+        model: 'pixverse-v7',
+        settings: { duration: 5, resolution: '480p' },
+        request: {
+          model: 'pixverse-v7/reference-to-video',
+          input: { image_references: [{ image_url: REFERENCE, ref_name: 'lead' }], aspect_ratio: '16:9' },
+        },
+      },
+      {
+        label: 'Muse Video 2.0',
+        model: 'muse-video-2.0',
+        settings: { duration: 10, resolution: '720p' },
+        request: { model: 'muse/video-2-0', input: { reference_images: [REFERENCE], ratio: '16:9' } },
+        promptNames: '@Image1 walks along the harbour at dusk.',
       },
     ];
 

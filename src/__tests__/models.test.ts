@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { VIDEO_MODELS, getDefaultVideoDuration, getMotionCost, getImageCost, getImageResolutionOptions, getSoundEffectCost, getVideoCost, getVideoDurationRange, getVoiceoverCost, isAudioModel, isImageModel, isMotionModel, isSoundEffectModel, isVideoModel, isVoiceoverModel, isValidImageResolution, isValidVideoDuration, kling3VideoResolution, supportsImageResolutionControl } from '@/lib/models';
+import { IDEOGRAM_4_6_IMAGE_SIZES, IMAGE_MODELS, VIDEO_MODELS, getDefaultVideoDuration, getMotionCost, getImageCost, getImageResolutionOptions, getSoundEffectCost, getVideoCost, getVideoDurationRange, getVoiceoverCost, isAudioModel, isImageModel, isMotionModel, isSoundEffectModel, isVideoModel, isVoiceoverModel, isValidImageResolution, isValidVideoDuration, kling3VideoResolution, supportsImageResolutionControl } from '@/lib/models';
 
 describe('Model Pricing', () => {
     describe('getMotionCost', () => {
@@ -456,6 +456,62 @@ describe('Model Pricing', () => {
             expect(isValidVideoDuration('kling-4.5-preview', 45)).toBe(true);
             expect(isValidVideoDuration('kling-4.5-preview', 46)).toBe(false);
             expect(isValidVideoDuration('kling-4.5-preview', 2)).toBe(false);
+        });
+        it('prices PixVerse V7 per second of output by resolution, sound on or off (2026-12-19)', () => {
+            // docs/model-api-references/pixverse-v7.md: 7.2 / 14.2 / 28.4 / 53.4 credits/s at 480p /
+            // 720p / 1080p / 2K, generated audio at no extra charge; 3–60 s in whole seconds.
+            expect(getVideoCost('pixverse-v7', { resolution: '480p', durationSeconds: 5 })).toBe(36);
+            expect(getVideoCost('pixverse-v7', { resolution: '720p', durationSeconds: 5, sound: true })).toBe(71);
+            expect(getVideoCost('pixverse-v7', { resolution: '1080p', durationSeconds: 10, sound: false })).toBe(284);
+            expect(getVideoCost('pixverse-v7', { resolution: '2k', durationSeconds: 60, sound: true })).toBe(3204);
+            for (let seconds = 3; seconds <= 60; seconds += 1) {
+                expect(getVideoCost('pixverse-v7', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((72 * seconds) / 10));
+                expect(getVideoCost('pixverse-v7', { resolution: '720p', durationSeconds: seconds })).toBe(Math.ceil((142 * seconds) / 10));
+                expect(getVideoCost('pixverse-v7', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((284 * seconds) / 10));
+                expect(getVideoCost('pixverse-v7', { resolution: '2k', durationSeconds: seconds })).toBe(Math.ceil((534 * seconds) / 10));
+            }
+            expect(getVideoCost('pixverse-v7', {})).toBe(36);
+            expect(getVideoDurationRange('pixverse-v7')).toEqual({ min: 3, max: 60, default: 5 });
+            expect(isValidVideoDuration('pixverse-v7', 60)).toBe(true);
+            expect(isValidVideoDuration('pixverse-v7', 61)).toBe(false);
+            expect(isValidVideoDuration('pixverse-v7', 2)).toBe(false);
+        });
+
+        it('prices Muse Video 2.0 at 6 credits per second of 720p output (2026-12-19)', () => {
+            // docs/model-api-references/muse-video-2-0.md: 6 credits/s at 720p; 4–30 s in whole
+            // seconds, never Kie's -1, with ten seconds the default.
+            expect(getVideoCost('muse-video-2.0', { resolution: '720p', durationSeconds: 4 })).toBe(24);
+            expect(getVideoCost('muse-video-2.0', { resolution: '720p', durationSeconds: 30 })).toBe(180);
+            expect(getVideoCost('muse-video-2.0', {})).toBe(60);
+            expect(getVideoDurationRange('muse-video-2.0')).toEqual({ min: 4, max: 30, default: 10 });
+            expect(isValidVideoDuration('muse-video-2.0', 3)).toBe(false);
+            expect(isValidVideoDuration('muse-video-2.0', 31)).toBe(false);
+            expect(isValidVideoDuration('muse-video-2.0', -1)).toBe(false);
+        });
+
+        it('prices Ideogram 4.6 Dev by its output size tier, with no per-picture charge (2026-12-19)', () => {
+            // docs/model-api-references/ideogram-4-6-dev.md: 5 credits up to 2048×2048 pixels, 10 above.
+            expect(getImageCost('ideogram-4.6-dev', '2K')).toBe(5);
+            expect(getImageCost('ideogram-4.6-dev', '4K')).toBe(10);
+            expect(getImageCost('ideogram-4.6-dev', '2K', { referenceCount: 5 })).toBe(5);
+            expect(getImageResolutionOptions('ideogram-4.6-dev', '16:9')).toEqual(['2K', '4K']);
+            expect(isValidImageResolution('ideogram-4.6-dev', '1K', '1:1')).toBe(false);
+        });
+
+        it('sends Ideogram 4.6 Dev a size Kie bills at the tier the app charges, in multiples of 32', () => {
+            for (const [ratio, tiers] of Object.entries(IDEOGRAM_4_6_IMAGE_SIZES)) {
+                for (const [tier, { width, height }] of Object.entries(tiers)) {
+                    expect(width % 32, `${ratio} ${tier} width`).toBe(0);
+                    expect(height % 32, `${ratio} ${tier} height`).toBe(0);
+                    expect(Math.max(width, height), `${ratio} ${tier}`).toBeLessThanOrEqual(4096);
+                    expect(Math.min(width, height), `${ratio} ${tier}`).toBeGreaterThanOrEqual(256);
+                    // Kie: "outputs up to 2048×2048 pixels are billed at the 2K tier, larger outputs at the 4K tier".
+                    expect(width * height > 2048 * 2048, `${ratio} ${tier}`).toBe(tier === '4K');
+                    const [w, h] = ratio.split(':').map(Number);
+                    expect(Math.abs(width / height - w / h), `${ratio} ${tier} shape`).toBeLessThan(0.01);
+                }
+            }
+            expect(Object.keys(IDEOGRAM_4_6_IMAGE_SIZES).sort()).toEqual([...IMAGE_MODELS['ideogram-4.6-dev'].aspectRatios].sort());
         });
     });
 
