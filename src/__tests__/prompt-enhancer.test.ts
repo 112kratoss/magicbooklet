@@ -255,10 +255,11 @@ describe('the deadline each caller gets', () => {
       .toBe(PROMPT_ENHANCER_MAX_DEADLINE_MS);
   });
 
-  // An iPhone may stop waiting at 60 s whatever the app's timer says.
-  it('keeps the whole budget under the 60 s an iPhone may wait, with 5 s for the rest of the request', () => {
-    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS).toBe(55_000);
-    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS + 5_000).toBeLessThanOrEqual(60_000);
+  // An iPhone may stop waiting at 60 s whatever the app's timer says, and the budget's clock
+  // starts only once admission, sign-in and the body are done (review of #1123, 2026-12-20).
+  it('keeps the whole budget under the 60 s an iPhone may wait, with 7 s for the rest of the request', () => {
+    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS).toBe(53_000);
+    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS + 7_000).toBeLessThanOrEqual(60_000);
   });
 
   // 2026-12-20, 01:20 IST: Terra alone took 46 s to rewrite a 5,000-character Kling 4.5 Preview
