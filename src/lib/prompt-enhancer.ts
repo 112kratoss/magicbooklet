@@ -266,7 +266,10 @@ export const PROMPT_ENHANCER_DEFAULT_DEADLINE_MS = UNSTATED_WAIT_MS - PROMPT_ENH
  * 30 s, four of ten from 2026-08-30 to 10-25 (Gemini, then the first writer); on
  * 08-30 an ask sent while one hung was answered in 3 s. Terra, the first writer
  * since 2026-12-17, answered in 5 to 8 s when measured (2026-12-14) and in 8.7 s
- * at the median of the 12-15 scorecard. An ask still open after this long is sent again.
+ * at the median of the 12-15 scorecard, but a long plan takes it far longer: 24 to
+ * 42 s for each of nine asks of a Kling 4.5 Preview brief on 2026-12-19, where Gemini
+ * took 8.9 and 12.5 s. An ask still open after this long brings the second writer,
+ * or the same writer again where the second cannot be asked (`callPromptEnhancer`).
  */
 export const PROMPT_ENHANCER_HEDGE_AFTER_MS = 12_000;
 /** With less than this left, a send cannot be answered and is not made. */
@@ -5301,8 +5304,12 @@ async function askPromptEnhancer(
  * writer is Terra (`PROMPT_ENHANCER_PROVIDER_MODEL`), the second Gemini
  * (`PROMPT_ENHANCER_FALLBACK_MODEL`):
  *
- * - When the first ask has not answered in `PROMPT_ENHANCER_HEDGE_AFTER_MS`, the same writer
- *   is asked a second time, and the first answer of the two is kept.
+ * - When the first ask has not answered in `PROMPT_ENHANCER_HEDGE_AFTER_MS`, the second writer
+ *   is asked, once, while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the deadline is left, and
+ *   the first answer of the two is kept. A first writer that slow is writing a long plan, which
+ *   a second ask of it would write from the start: on 2026-12-19 Terra took 24 to 42 s for a
+ *   Kling 4.5 Preview brief and Gemini 9 to 13 s. Where the second writer cannot be asked, the
+ *   same writer is asked a second time, as it was until then.
  * - When an ask of the first writer fails on Kie's side, the second writer is asked, once,
  *   while `PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS` of the deadline is left: Kie's endpoints fail
  *   in bursts, which a second ask of the same endpoint met again.
@@ -5312,11 +5319,13 @@ async function askPromptEnhancer(
  * - The first writer still gets its second ask, as it did before there was a second writer:
  *   when the second writer fails in its turn (whatever its failure, which says nothing of the
  *   first), when it has not answered in the hedge's wait, and when it could not be asked
- *   (switched off, or too little of the deadline left for it). The wait on a silent second
- *   writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS`, or less where the deadline is near, so that
- *   the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`. That ask comes later than it did
- *   when it followed the failure at once, so an Enhance whose second answer would have taken
- *   most of a short deadline can still be lost to a silent second writer.
+ *   (switched off, or too little of the deadline left for it). After a slow first ask this is
+ *   what saves an Enhance whose first ask hangs while the second writer fails. The wait on a
+ *   silent second writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS` after a failure, or less where the
+ *   deadline is near, so that the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`; after a slow
+ *   first ask, which may still answer, the ask waits until only that room is left. That ask
+ *   comes later than it did when it followed the failure at once, so an Enhance whose second
+ *   answer would have taken most of a short deadline can still be lost to a silent second writer.
  *
  * So there are three asks at most, two of the first writer and one of the second. The first
  * answer is kept and the other asks let go; all end by the one deadline. Asking again is safe:
@@ -5395,12 +5404,37 @@ export async function callPromptEnhancer(
       };
 
       /** The first writer's second ask, once the newest ask has gone unanswered for `waitMs`. */
-      const askAgainWhenSlow = (waitMs: number = PROMPT_ENHANCER_HEDGE_AFTER_MS) => {
+      const askAgainWhenSlow = (waitMs: number) => {
         clearTimeout(hedge);
         hedge = setTimeout(() => {
           if (settled || askedSameAgain || firstWriterDeclined || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
           askFirstWriterAgain('slow');
         }, waitMs);
+      };
+
+      /** Whether the second writer may still be asked: switched on, not asked yet, and with time to answer. */
+      const canAskSecondWriter = () => (
+        fallbackEnabled && !askedFallback && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS
+      );
+
+      const askSecondWriter = (reason: 'failed' | 'declined' | 'slow') => {
+        askedFallback = true;
+        logBackendWarning('promptenhancer_asked_again', {
+          reason,
+          writer: PROMPT_ENHANCER_FALLBACK_MODEL,
+          afterMs: Date.now() - startedAtMs,
+        });
+        launch(SECOND_WRITER);
+        // A second writer that hangs is not waited on alone, nor for so long that the first
+        // writer's second ask could no longer be answered. After a failure that ask is the first
+        // writer's only other chance, so it comes after the hedge's wait; after a slow first ask,
+        // which is still writing, it is kept for last, when just the room for an answer is left.
+        if (!askedSameAgain && !firstWriterDeclined) {
+          const untilLastRoomMs = remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS;
+          askAgainWhenSlow(Math.max(0, reason === 'slow'
+            ? untilLastRoomMs
+            : Math.min(PROMPT_ENHANCER_HEDGE_AFTER_MS, untilLastRoomMs)));
+        }
       };
 
       const askAfterFailure = (error: unknown, writer: EnhancerWriter) => {
@@ -5412,22 +5446,8 @@ export async function callPromptEnhancer(
             firstWriterDeclined = true;
             clearTimeout(hedge);
           }
-          if (fallbackEnabled && !askedFallback && remainingMs() >= PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS) {
-            askedFallback = true;
-            logBackendWarning('promptenhancer_asked_again', {
-              reason: declined ? 'declined' : 'failed',
-              writer: PROMPT_ENHANCER_FALLBACK_MODEL,
-              afterMs: Date.now() - startedAtMs,
-            });
-            launch(SECOND_WRITER);
-            // A second writer that hangs is not waited on alone, nor for so long that the first
-            // writer's second ask could no longer be answered.
-            if (!askedSameAgain && !firstWriterDeclined) {
-              askAgainWhenSlow(Math.max(0, Math.min(
-                PROMPT_ENHANCER_HEDGE_AFTER_MS,
-                remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS,
-              )));
-            }
+          if (canAskSecondWriter()) {
+            askSecondWriter(declined ? 'declined' : 'failed');
             return;
           }
         }
@@ -5435,7 +5455,18 @@ export async function callPromptEnhancer(
         askFirstWriterAgain('failed');
       };
 
-      askAgainWhenSlow();
+      // The first ask unanswered in the hedge's wait brings the second writer, where it can be asked:
+      // a slow first writer is writing a long plan, which its own second ask would write from the
+      // start. Where the second writer cannot be asked, the first is asked again, as before.
+      hedge = setTimeout(() => {
+        if (settled || firstWriterDeclined) return;
+        if (canAskSecondWriter()) {
+          askSecondWriter('slow');
+          return;
+        }
+        if (askedSameAgain || remainingMs() < PROMPT_ENHANCER_MIN_SEND_MS) return;
+        askFirstWriterAgain('slow');
+      }, PROMPT_ENHANCER_HEDGE_AFTER_MS);
       launch(FIRST_WRITER);
     });
   } finally {
