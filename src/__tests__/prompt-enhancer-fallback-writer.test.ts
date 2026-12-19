@@ -7,6 +7,8 @@ import {
   PROMPT_ENHANCER_FALLBACK_MODEL,
   PROMPT_ENHANCER_HEDGE_AFTER_MS,
   PROMPT_ENHANCER_PROVIDER_MODEL,
+  PROMPT_ENHANCER_WAIT_HEADER,
+  resolvePromptEnhancerDeadlineMs,
 } from '@/lib/prompt-enhancer';
 
 /**
@@ -408,6 +410,49 @@ describe('the enhancer’s two writers', () => {
       expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
       expect(vi.mocked(AbortSignal.timeout).mock.calls.map((call) => call[0])).toEqual([45_000, 33_000, 13_000]);
       expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('a long brief while Kie\'s Gemini is down (2026-12-20)', () => {
+    // 01:20 IST: a 5,000-character Kling 4.5 Preview brief for a 20 s clip. Gemini, asked at 12 s,
+    // answered Kie's code 500 at 20.3 s; Terra alone needed 46 s, and the 45 s budget refunded the
+    // press. Here every ask's deadline ends on the faked clock, as AbortSignal.timeout's would.
+    it('Terra\'s answer at 46 s is kept within the wait the app and the web state', async () => {
+      vi.mocked(AbortSignal.timeout).mockImplementation((ms: number) => {
+        const deadline = new AbortController();
+        setTimeout(() => deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms);
+        return deadline.signal;
+      });
+      const answerUnlessAborted = (ms: number, respond: () => Response, signal: AbortSignal) => (
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(respond()), ms);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          }, { once: true });
+        })
+      );
+      const sent = stubFetch((request, index) => {
+        if (index === 0) return answerUnlessAborted(46_000, () => terraAnswer('{"sceneGoal":"from Terra"}'), request.signal);
+        if (request.url === GEMINI) {
+          return after(8_300, () => new Response(
+            JSON.stringify({ code: 500, msg: 'internal error, please try again later.' }),
+            { status: 200 },
+          ));
+        }
+        return hangUntilAborted({ signal: request.signal });
+      });
+
+      const deadlineMs = resolvePromptEnhancerDeadlineMs(new Headers({ [PROMPT_ENHANCER_WAIT_HEADER]: '70000' }));
+      const enhanced = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs });
+      const settled = enhanced.then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      await vi.advanceTimersByTimeAsync(46_000);
+
+      await expect(settled).resolves.toEqual({ value: { enhancedPrompt: '{"sceneGoal":"from Terra"}' } });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
     });
   });
 

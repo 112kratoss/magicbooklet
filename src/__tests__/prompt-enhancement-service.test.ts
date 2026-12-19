@@ -297,7 +297,7 @@ describe('enhancePromptForUser', () => {
   // so Kie gets what the caller waits, less what the route itself spent first.
   it.each<{ caller: string; headers: Record<string, string>; deadlineMs: number }>([
     { caller: 'an app that has not said how long it waits', headers: { 'x-magicbooklet-client': 'mobile' }, deadlineMs: 25_000 },
-    { caller: 'a caller that states 70 s', headers: { 'x-magicbooklet-wait-ms': '70000' }, deadlineMs: 45_000 },
+    { caller: 'a caller that states 70 s', headers: { 'x-magicbooklet-wait-ms': '70000' }, deadlineMs: 55_000 },
   ])('gives Kie only the time $caller can wait for, counted from the request’s arrival', async ({ headers, deadlineMs }) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
