@@ -210,6 +210,10 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   // happywan/video: `reference_image_urls` takes 50; the app offers Wan 3.0's 10.
   'happywan': 10,
   'happywan-prime': 10,
+  // pixverse-v7/reference-to-video: `image_references` takes 30; muse/video-2-0:
+  // `reference_images` takes 20. The app offers ten of each.
+  'pixverse-v7': 10,
+  'muse-video-2.0': 10,
 };
 
 export const GENERATION_MODEL_VALIDATION_RULE_TYPES = [
@@ -297,6 +301,12 @@ const IMAGE_PROVIDER_MODELS: Record<ImageModelId, Record<string, string>> = {
   'ideogram-v3': {
     text: 'ideogram/v3-text-to-image',
     reference: 'ideogram/v3-remix',
+  },
+  // docs/model-api-references/ideogram-4-6-dev.md (2026-12-19): text, or an edit of the first
+  // picture with up to four more as references.
+  'ideogram-4.6-dev': {
+    text: 'ideogram/v4-6-dev-text-to-image',
+    reference: 'ideogram/v4-6-dev-edit',
   },
   'flux-2-pro': {
     text: 'flux-2/pro-text-to-image',
@@ -668,6 +678,16 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     text: 'kling-4.5-preview/text-to-video',
     image: 'kling-4.5-preview/image-to-video',
   },
+  // docs/model-api-references/pixverse-v7.md (2026-12-19): text, one start frame, or named
+  // pictures, each on its own id; V7 has no transition endpoint.
+  'pixverse-v7': {
+    default: 'pixverse-v7/text-to-video',
+    text: 'pixverse-v7/text-to-video',
+    image: 'pixverse-v7/image-to-video',
+    reference: 'pixverse-v7/reference-to-video',
+  },
+  // docs/model-api-references/muse-video-2-0.md (2026-12-19): one id for text and pictures.
+  'muse-video-2.0': { default: 'muse/video-2-0' },
 };
 
 function cloneJson<T>(value: T): T {
@@ -901,6 +921,11 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'ltx-2.5-pro':
     // kling-4.5-preview: one rate per second of output by resolution, text and frames alike.
     case 'kling-4.5-preview':
+    // pixverse-v7: one rate per second of output by resolution, every shape, generated audio
+    // included; no clip is sent, so no reference seconds are billed (pixverse-v7.md).
+    case 'pixverse-v7':
+    // muse-video-2.0: one rate per second of output at 720p (muse-video-2-0.md).
+    case 'muse-video-2.0':
       return perSecond(lookup(
         [selector('setting', 'resolution', { defaultValue: model.resolutions[0] })],
         model.pricing,

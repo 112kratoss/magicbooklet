@@ -50,6 +50,11 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'ltx-2.5-fast': 5000,
   'ltx-2.5-pro': 5000,
   'kling-4.5-preview': 20480,
+  // 2026-12-19: pixverse-v7.md (20,000 on all three endpoints), muse-video-2-0.md (32,000, held to
+  // the ceiling), ideogram-4-6-dev.md (5,000 on both).
+  'pixverse-v7': 20000,
+  'muse-video-2.0': 20480,
+  'ideogram-4.6-dev': 5000,
   // Switched off in the catalog; their pages say 5,000.
   'imagen-4': 5000,
   'imagen-4-fast': 5000,

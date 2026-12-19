@@ -66,6 +66,11 @@ const RULES_ADDED_SINCE = {
   'ltx-2.5-pro': { maxLength: 5000 },
   // 2026-12-16: kling-4-5-preview.md (52,000, or 22,000 with no English), held to the ceiling.
   'kling-4.5-preview': { maxLength: 20480 },
+  // 2026-12-19: pixverse-v7.md (up to 20,000 on all three endpoints), muse-video-2-0.md (1–32,000,
+  // held to the ceiling), ideogram-4-6-dev.md (1–5,000 on both endpoints).
+  'pixverse-v7': { maxLength: 20000 },
+  'muse-video-2.0': { maxLength: 20480 },
+  'ideogram-4.6-dev': { maxLength: 5000 },
 };
 
 /**

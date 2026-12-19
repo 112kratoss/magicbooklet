@@ -66,10 +66,11 @@ function read(name: string): Manifest {
 }
 
 const manifest = read('2026-12-16-kie-rules.json');
-// The release this one follows: Kling 4.5 Preview, the newest release on main when this one was
-// emitted (kie-sync-20261216 → seedance-preview-20261216 → kling-4-5-preview-20261216). All three
-// are published before this one.
-const base = read('2026-12-16-kling-4-5-preview.json');
+// The release this one follows: the 2026-12-19 Kie models, the newest release on main when this one
+// was re-emitted (kie-sync-20261216 → seedance-preview-20261216 → kling-4-5-preview-20261216 →
+// kie-models-20261219; it was first emitted on Kling 4.5 Preview). All four are published before
+// this one.
+const base = read('2026-12-19-kie-models.json');
 
 const CHANGED = ['gpt-image-2', 'grok-imagine-video', 'grok-imagine-video-1.5'] as const;
 type ChangedModelId = (typeof CHANGED)[number];
@@ -146,10 +147,10 @@ const endFrame: CatalogRunInputFact = { slot: 'endFrame', kind: 'image' };
 const times = (count: number, input: CatalogRunInputFact) => Array.from({ length: count }, () => input);
 
 describe('kie-rules release', () => {
-  it('chains onto Kling 4.5 Preview and changes the three models only', () => {
+  it('chains onto the 2026-12-19 Kie models and changes the three models only', () => {
     expect(manifest.release.revision).toBe('kie-rules-20261216');
     expect(manifest.release.basedOnRevision).toBe(base.release.revision);
-    expect(base.release.revision).toBe('kling-4-5-preview-20261216');
+    expect(base.release.revision).toBe('kie-models-20261219');
     expect(manifest.release.schemaVersion).toBe(2);
     expect(manifest.mode).toBe('clone-active');
     expect(manifest.entries.map((candidate) => candidate.modelId).sort()).toEqual([...CHANGED].sort());

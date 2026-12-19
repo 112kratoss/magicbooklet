@@ -648,7 +648,52 @@ export const IMAGE_MODELS = {
         additionalReferenceCredit: 0.5,
         referenceCreditIncludesFirst: true,
     },
+    // docs/model-api-references/ideogram-4-6-dev.md (read 2026-12-19): text on
+    // ideogram/v4-6-dev-text-to-image, an edit on ideogram/v4-6-dev-edit, which takes the first
+    // picture as `image_url` and up to four more as `reference_image_urls`. Billed per picture by
+    // its output size: 5 credits up to 2048×2048 pixels, 10 above. The size always goes as a custom
+    // width and height for the ratio and tier (IDEOGRAM_4_6_IMAGE_SIZES), so the quote is the bill;
+    // Kie's `auto` is not offered, since an edit's `auto` takes the source picture's size, and with
+    // it the price tier, which the quote cannot measure.
+    'ideogram-4.6-dev': {
+        id: 'ideogram-4.6-dev' as const,
+        displayName: 'Ideogram 4.6 Dev',
+        description: 'Ideogram 4.6 type and design at 2K or 4K, from text or an edit of up to five pictures',
+        badge: 'Design',
+        badgeColor: 'from-fuchsia-500 to-violet-500',
+        accentColor: 'amber',
+        maxImages: 5,
+        supportsGoogleSearch: false,
+        supportsOutputFormat: false,
+        aspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3'] as const,
+        resolutions: ['2K', '4K'] as const,
+        outputFormats: ['jpg'] as const,
+        pricing: {
+            '2K': 5,
+            '4K': 10,
+        },
+    },
 } as const;
+
+/**
+ * The width and height Ideogram 4.6 Dev is sent for each ratio and tier. Kie's custom size takes
+ * each side from 256 to 4096 pixels in multiples of 32, and bills an output of at most 2048×2048
+ * pixels at the 2K tier and anything larger at the 4K tier (docs/model-api-references/
+ * ideogram-4-6-dev.md), so every 2K size here holds at most 4,194,304 pixels and every 4K size more.
+ * 3:2 and 2:3 take the largest exact sizes in multiples of 32 under each tier's long side.
+ */
+export const IDEOGRAM_4_6_IMAGE_SIZES: Readonly<Record<
+    (typeof IMAGE_MODELS)['ideogram-4.6-dev']['aspectRatios'][number],
+    Readonly<Record<'2K' | '4K', { width: number; height: number }>>
+>> = {
+    '1:1': { '2K': { width: 2048, height: 2048 }, '4K': { width: 4096, height: 4096 } },
+    '4:3': { '2K': { width: 2048, height: 1536 }, '4K': { width: 4096, height: 3072 } },
+    '3:4': { '2K': { width: 1536, height: 2048 }, '4K': { width: 3072, height: 4096 } },
+    '16:9': { '2K': { width: 2048, height: 1152 }, '4K': { width: 4096, height: 2304 } },
+    '9:16': { '2K': { width: 1152, height: 2048 }, '4K': { width: 2304, height: 4096 } },
+    '3:2': { '2K': { width: 2016, height: 1344 }, '4K': { width: 4032, height: 2688 } },
+    '2:3': { '2K': { width: 1344, height: 2016 }, '4K': { width: 2688, height: 4032 } },
+};
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
 export type ImageResolution = '1K' | '2K' | '3K' | '4K';
@@ -1651,6 +1696,77 @@ export const VIDEO_MODELS = {
             '1080p': 35.4,
         },
     },
+    // docs/model-api-references/pixverse-v7.md (read 2026-12-19): text on pixverse-v7/text-to-video,
+    // one start frame on pixverse-v7/image-to-video (the clip takes the picture's shape), and named
+    // pictures on pixverse-v7/reference-to-video as `image_references`, each `ref_name` the @name
+    // the prompt mentions. One rate per second of output by resolution, sound on or off. Reference
+    // clips and tracks are not offered yet: a clip adds its own seconds to the bill, and the app
+    // sends neither. Kie takes 30 pictures; the app offers ten, as for Wan 3.0 and HappyWan.
+    'pixverse-v7': {
+        id: 'pixverse-v7' as const,
+        displayName: 'PixVerse V7',
+        description: 'PixVerse V7 from text, a start frame, or up to ten named references, 3 to 60 seconds up to 2K, with optional audio',
+        provider: 'pixverse' as const,
+        apiModelId: 'pixverse-v7/text-to-video',
+        enhancerModelId: 'pixverse-v7',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'] as const,
+        durations: [
+            3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+        ] as const,
+        singleShotDurationRange: {
+            min: 3,
+            max: 60,
+            default: 5,
+        } as const,
+        resolutions: ['480p', '720p', '1080p', '2k'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, every shape, with or without generated audio. */
+        pricing: {
+            '480p': 7.2,
+            '720p': 14.2,
+            '1080p': 28.4,
+            '2k': 53.4,
+        },
+    },
+    // docs/model-api-references/muse-video-2-0.md (read 2026-12-19): Meta's Muse Video 2.0 on
+    // muse/video-2-0, from text or reference pictures, which the prompt reads as @Image1 … in the
+    // order sent (the start rewrites each picture's @name to its place). 720p only, and audio is
+    // always generated, so there is no sound toggle. Kie's `auto` shape and `duration: -1` are not
+    // offered: neither can be priced before the run. Reference clips and tracks and
+    // `previous_video` are not offered yet. Kie takes 20 pictures; the app offers ten.
+    'muse-video-2.0': {
+        id: 'muse-video-2.0' as const,
+        displayName: 'Muse Video 2.0',
+        description: 'Meta’s Muse Video 2.0 with native audio from text or up to ten reference pictures, 4 to 30 seconds at 720p',
+        provider: 'muse' as const,
+        apiModelId: 'muse/video-2-0',
+        enhancerModelId: 'muse-video-2.0',
+        supportsMultiShot: false,
+        supportsSound: false,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+        durations: [
+            4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+            26, 27, 28, 29, 30,
+        ] as const,
+        // Meta's own guide calls about ten seconds the sweet spot for quality and prompt-following.
+        singleShotDurationRange: {
+            min: 4,
+            max: 30,
+            default: 10,
+        } as const,
+        resolutions: ['720p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output. */
+        pricing: {
+            '720p': 6,
+        },
+    },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -1798,6 +1914,13 @@ export function getVideoElementSupport(
     // vidu-q4/reference-to-video: `reference_image_urls`, 1 to 15.
     if (modelId === 'vidu-q4') {
         return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
+    }
+
+    // pixverse-v7/reference-to-video's `image_references` takes 30, each named by its `ref_name`,
+    // and muse/video-2-0's `reference_images` 20, each @ImageN in the prompt; the app offers ten of
+    // each (docs/model-api-references/pixverse-v7.md, muse-video-2-0.md).
+    if (modelId === 'pixverse-v7' || modelId === 'muse-video-2.0') {
+        return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
     }
 
     if (modelId === 'kling-3.0-video') {
@@ -2151,7 +2274,9 @@ export function getVideoCost(
     // 1.2 Flash one rate per second of output.
     // LTX 2.5 Fast and Pro bill one rate per second of output by resolution, text and start
     // frame alike (docs/model-api-references/ltx-2-5.md). Kling 4.5 Preview bills one rate per
-    // second of output by resolution, text and frames alike (kling-4-5-preview.md).
+    // second of output by resolution, text and frames alike (kling-4-5-preview.md). PixVerse V7
+    // bills one rate per second by resolution, audio or not, with no clip sent (pixverse-v7.md);
+    // Muse Video 2.0 one rate per second at its one resolution (muse-video-2-0.md).
     if (
         modelId === 'kling-4.0'
         || modelId === 'kling-4.0-flash'
@@ -2160,6 +2285,8 @@ export function getVideoCost(
         || modelId === 'ltx-2.5-fast'
         || modelId === 'ltx-2.5-pro'
         || modelId === 'kling-4.5-preview'
+        || modelId === 'pixverse-v7'
+        || modelId === 'muse-video-2.0'
     ) {
         const pricingTable: Readonly<Record<string, number>> = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable

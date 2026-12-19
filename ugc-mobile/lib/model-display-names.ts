@@ -71,4 +71,7 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'ltx-2.5-fast': 'LTX 2.5 Fast',
   'ltx-2.5-pro': 'LTX 2.5 Pro',
   'kling-4.5-preview': 'Kling 4.5 Preview',
+  'pixverse-v7': 'PixVerse V7',
+  'muse-video-2.0': 'Muse Video 2.0',
+  'ideogram-4.6-dev': 'Ideogram 4.6 Dev',
 };

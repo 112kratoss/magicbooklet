@@ -18,6 +18,10 @@ const MB = 1024 * 1024;
 const KIE_IMAGE_LIMITS: Record<string, Array<[string, number] | [string, number, 'total']>> = {
   'flux-2/pro-image-to-image': [['input_urls', 10]],
   'kling-4.5-preview/image-to-video': [['first_frame_url', 30], ['last_frame_url', 30]],
+  // Read 2026-12-19 (pixverse-v7.md, ideogram-4-6-dev.md).
+  'pixverse-v7/image-to-video': [['image_urls', 20]],
+  'pixverse-v7/reference-to-video': [['image_references', 10]],
+  'ideogram/v4-6-dev-edit': [['image_url', 30], ['reference_image_urls', 30]],
   'grok-imagine/image-to-image': [['image_urls', 10]],
   'grok-imagine/image-to-video': [['image_urls', 10]],
   'hailuo/2-3-image-to-video-standard': [['image_url', 10]],
@@ -105,6 +109,8 @@ const NO_DOCUMENTED_IMAGE_LIMIT = new Set([
   // Seedance 2.5's finish is sent a draft's task id and a resolution, never a picture
   // (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
   'bytedance/seedance-2-5-draft',
+  // Read 2026-12-19: Muse Video 2.0's `reference_images` name no file size (muse-video-2-0.md).
+  'muse/video-2-0',
 ]);
 
 function measured(images: ProviderRequestImage[], sizes: Array<number | null>) {

@@ -103,6 +103,12 @@ const VERIFIED_PROVIDER_IDS: Partial<Record<ImageModelId, { text: string; refere
     text: 'kling-4-0/image',
     reference: 'kling-4-0/image',
   },
+  // Verified 2026-12-19 against docs.kie.ai/market/ideogram/v4-6-dev-*.md, each `model` enum, with
+  // zero-cost probes (docs/model-api-references/ideogram-4-6-dev.md): any picture makes an edit.
+  'ideogram-4.6-dev': {
+    text: 'ideogram/v4-6-dev-text-to-image',
+    reference: 'ideogram/v4-6-dev-edit',
+  },
   // UNVERIFIED. No published spec was found for z-image under any probed path
   // on docs.kie.ai, so this records current behaviour rather than a confirmed
   // provider id. It is listed so the completeness check below still forces a

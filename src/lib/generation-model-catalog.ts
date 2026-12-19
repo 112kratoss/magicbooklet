@@ -457,6 +457,14 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // kling-4.5-preview/image-to-video (2026-12-16): `first_frame_url`, and `last_frame_url` only
   // with it; no reference pictures, clips or tracks (docs/model-api-references/kling-4-5-preview.md).
   'kling-4.5-preview': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: true },
+  // pixverse-v7 (2026-12-19): image-to-video takes one start frame, reference-to-video up to 30
+  // named pictures (the app offers ten); no transition endpoint, so no end frame. Its clips and
+  // tracks are not sent yet (docs/model-api-references/pixverse-v7.md).
+  'pixverse-v7': { images: 10, videos: 0, audios: 0, startFrame: true, endFrame: false },
+  // muse/video-2-0 (2026-12-19): up to 20 `reference_images` read as @Image1 … (the app offers
+  // ten), and no frame fields: a picture opens the clip only when the prompt says so. Clips,
+  // tracks and `previous_video` are not sent yet (docs/model-api-references/muse-video-2-0.md).
+  'muse-video-2.0': { images: 10, videos: 0, audios: 0, startFrame: false, endFrame: false },
 };
 
 /**
@@ -470,11 +478,12 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * Video models offered on the web only: the installed apps' AI-data question
  * (ugc-mobile/lib/ai-data-consent.ts) does not yet name their maker, so the published release
  * keeps them off mobile until an app update that names it is in people's hands on both
- * platforms, as PixVerse V6 was kept in October 2026. None today: Vidu Q4 (ShengShu) and LTX 2.5
+ * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 (ShengShu) and LTX 2.5
  * (Lightricks) were kept here from 2026-11-05 and 2026-12-12 until the apps named both makers
- * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turns mobile on for them.
+ * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turned mobile on for them.
+ * Muse Video 2.0 is Meta's (2026-12-19), a maker the apps do not name yet.
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>([]);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>(['muse-video-2.0']);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor
@@ -851,6 +860,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
         'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
+        'pixverse-v7', 'muse-video-2.0',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,
