@@ -62,7 +62,8 @@ Image-to-video's block is the text block's figures. No "limited-time" or "% off"
 - Text, one start frame (no ratio sent), or up to **ten** named pictures (Kie takes 30; ten as for
   Wan 3.0 and HappyWan). Each picture's @name goes as its `ref_name`; V7's items carry no `type`
   (V6's did). Since V7 matches a name only with a space after it, a named picture's @name typed
-  straight into punctuation is sent with a space before it (`src/lib/pixverse-v7-prompt.ts`). A
+  straight into punctuation, or ending the prompt, is sent with a space after it
+  (`src/lib/pixverse-v7-prompt.ts`), and the prompt is held to the 20,000 characters as sent. A
   start frame and pictures never travel together, and no end frame is offered.
 - All four resolutions, 3–60 s, the Sound toggle. One rate per second by resolution, sound on or
   off, rounded up to whole credits.

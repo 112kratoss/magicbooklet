@@ -3625,6 +3625,21 @@ export async function startVideoGeneration(params: {
             : normalizedElements.map((element) => element.handle),
     )
     : null;
+  // PixVerse sends each named picture with its @handle, without the `@` and cut to 30
+  // characters, as its `ref_name` (pixverse-v6.md, pixverse-v7.md). V7 reads `@name` only with a
+  // space after it (pixverse-v7-prompt.ts), so a V7 run with pictures is sent that spaced prompt,
+  // and the check below holds the prompt as sent to the provider's limit.
+  const pixverseRefNames = selectedModel.provider === 'pixverse'
+    ? providerReferenceImageUrls.map((_url, index) => {
+      const handle = normalizedReferences.length > 0
+        ? normalizedReferences[index]?.handle
+        : normalizedElements[index]?.handle;
+      return handle ? handle.replace(/^@/, '').slice(0, 30) : null;
+    })
+    : [];
+  const pixverseV7Prompt = model === 'pixverse-v7' && providerReferenceImageUrls.length > 0
+    ? pixverseV7ProviderPrompt(compiledPrompt, pixverseRefNames.filter((name): name is string => Boolean(name)))
+    : null;
   // What the provider is sent, held to its limits for the model before anything is
   // held. Kling 3.0's multi-shot body carries its shots and no prompt of its own.
   assertProviderPromptAccepted(model, {
@@ -3634,7 +3649,9 @@ export async function startVideoGeneration(params: {
         ? kling4Prompt.prompt
         : musePrompt !== null
           ? musePrompt
-          : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
+          : pixverseV7Prompt !== null
+            ? pixverseV7Prompt
+            : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
     typedPrompt: trimmedPrompt || undefined,
     shots: isMultiShot ? normalizedMultiPrompts.map((shot) => shot.prompt) : [],
     hasReferenceImages: totalReferenceImageCount > 0,
@@ -4155,24 +4172,16 @@ export async function startVideoGeneration(params: {
       if (pixverseVariant === 'reference') {
         input.aspect_ratio = aspectRatio;
         input.image_references = providerReferenceImageUrls.map((url, index) => {
-          const handle = normalizedReferences.length > 0
-            ? normalizedReferences[index]?.handle
-            : normalizedElements[index]?.handle;
+          const refName = pixverseRefNames[index];
           return {
             image_url: url,
             // V6's items carry a `type`; V7's declare only `image_url` and `ref_name`.
             ...(model === 'pixverse-v7' ? {} : { type: 'subject' }),
-            ...(handle ? { ref_name: handle.replace(/^@/, '').slice(0, 30) } : {}),
+            ...(refName ? { ref_name: refName } : {}),
           };
         });
-        if (model === 'pixverse-v7') {
-          // V7 reads `@name` only with a space after it (pixverse-v7-prompt.ts).
-          input.prompt = pixverseV7ProviderPrompt(
-            compiledPrompt,
-            (input.image_references as Array<{ ref_name?: string }>)
-              .flatMap((reference) => (reference.ref_name ? [reference.ref_name] : [])),
-          );
-        }
+        // V7 is sent the spaced prompt the check above held to its limit.
+        if (pixverseV7Prompt !== null) input.prompt = pixverseV7Prompt;
       } else if (pixverseVariant === 'transition') {
         input.first_frame_image_url = frameImageUrls[0];
         input.last_frame_image_url = frameImageUrls[1];

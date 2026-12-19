@@ -1670,6 +1670,34 @@ describe('generation services', () => {
       expect(input.prompt).toContain('Close on @chef , who lifts @dish .');
     });
 
+    it('holds the spaced PixVerse V7 prompt, as sent, to Kie’s 20,000 characters before the hold', async () => {
+      const named = {
+        model: 'pixverse-v7',
+        duration: 5,
+        resolution: '480p',
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        elements: [chef],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg'],
+      };
+      // What the start adds around a typed prompt (the legend), measured on a short one. The space
+      // the V7 rewrite puts after "@chef" is the one character sent beyond the compiled prompt.
+      const probe = await providerBodyFor({ ...named, prompt: 'x @chef.' });
+      const sent = String((probe as { input: { prompt: string } }).input.prompt);
+      expect(sent).toContain('x @chef .');
+      const added = sent.length - 1 - 'x @chef.'.length;
+      const typedOfLength = (length: number) => `${'a'.repeat(length - ' @chef.'.length)} @chef.`;
+
+      // Compiled at 19,999 characters, sent at 20,000: accepted.
+      const fits = await providerBodyFor({ ...named, prompt: typedOfLength(19_999 - added) });
+      expect(String((fits as { input: { prompt: string } }).input.prompt)).toHaveLength(20_000);
+      // Compiled at 20,000, which the old check passed, sent at 20,001: refused before anything is held.
+      vi.mocked(fetch).mockClear();
+      await expect(providerBodyFor({ ...named, prompt: typedOfLength(20_000 - added) }))
+        .rejects.toMatchObject({ status: 400 });
+      expect(fetch).not.toHaveBeenCalledWith('https://api.kie.ai/api/v1/jobs/createTask', expect.anything());
+    });
+
     it('sends Muse Video 2.0 text with ratio, 720p, a whole-number duration and the content check, and no sound field', async () => {
       expect(await providerBodyFor({ model: 'muse-video-2.0', duration: 10, resolution: '720p', aspectRatio: '9:16' })).toEqual({
         model: 'muse/video-2-0',
