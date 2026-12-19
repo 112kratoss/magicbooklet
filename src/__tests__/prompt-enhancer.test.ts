@@ -255,9 +255,18 @@ describe('the deadline each caller gets', () => {
       .toBe(PROMPT_ENHANCER_MAX_DEADLINE_MS);
   });
 
-  // An iPhone may stop waiting at 60 s whatever the app's timer says.
-  it('keeps the whole budget well under the 60 s an iPhone may wait', () => {
-    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS).toBe(45_000);
+  // An iPhone may stop waiting at 60 s whatever the app's timer says, and the budget's clock
+  // starts only once admission, sign-in and the body are done (review of #1123, 2026-12-20).
+  it('keeps the whole budget under the 60 s an iPhone may wait, with 7 s for the rest of the request', () => {
+    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS).toBe(53_000);
+    expect(PROMPT_ENHANCER_MAX_DEADLINE_MS + 7_000).toBeLessThanOrEqual(60_000);
+  });
+
+  // 2026-12-20, 01:20 IST: Terra alone took 46 s to rewrite a 5,000-character Kling 4.5 Preview
+  // brief for a 20 s clip while Kie's Gemini answered code 500, and the 45 s budget refunded it.
+  it('gives the app and the web, which state 70 s, room for Terra\'s 46 s on a long brief', () => {
+    expect(resolvePromptEnhancerDeadlineMs(headers({ [PROMPT_ENHANCER_WAIT_HEADER]: '70000' })))
+      .toBeGreaterThan(46_000);
   });
 
   it('reads a wait that is not a whole positive number of ms as no wait at all', () => {

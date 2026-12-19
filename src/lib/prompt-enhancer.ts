@@ -241,11 +241,16 @@ function isFallbackWriterEnabled(): boolean {
 
 /**
  * The longest Kie may take for one enhancement, every ask included, counted from
- * the request's arrival. Kept well under 60 s: React Native hands iOS a request
- * timeout of 0, which iOS may read as its 60 s default, so an iPhone can stop
- * waiting there whatever the app's own timer says.
+ * when `enhancePromptForUser` takes the request. Kept 7 s under 60 s for what that
+ * clock does not see: the proxy's admission, sign-in, reading the body and a cold
+ * start before it, the ledger's settle and the way back after it. React Native hands
+ * iOS a request timeout of 0, which iOS may read as its 60 s default, so an iPhone can
+ * stop waiting there whatever the app's own timer says, and an answer that lands after
+ * that is charged and never shown. 45 s until 2026-12-20, when Terra alone took 46 s
+ * to rewrite a 5,000-character Kling 4.5 Preview brief for a 20 s clip while Kie's
+ * Gemini answered code 500, and the press was refunded at 45 s.
  */
-export const PROMPT_ENHANCER_MAX_DEADLINE_MS = 45_000;
+export const PROMPT_ENHANCER_MAX_DEADLINE_MS = 53_000;
 /** The header in which a caller states, in whole ms, how long it waits for the route's answer. */
 export const PROMPT_ENHANCER_WAIT_HEADER = 'x-magicbooklet-wait-ms';
 /**
@@ -596,7 +601,7 @@ function buildBudgetBlock(playbook: EnhancerPlaybook | null, context?: EnhancerC
     : undefined;
   // Kling 4.5 Preview's brief is the longest answer a writer gives, and the second writer, told a
   // range and a cap of 19,000 characters, wrote 2,100 words for a 45-second duel in 49 to 52 s,
-  // past the 45 s an Enhance has (2026-12-17): the brief is told its top is a ceiling, and why. A
+  // past the 45 s an Enhance had then (2026-12-17): the brief is told its top is a ceiling, and why. A
   // long one is also given a hard budget as the last thing it reads (LONG_BRIEF_BUDGET_RULE).
   if (forClip && playbook.compilerProfile === 'sectioned-brief') {
     return [
@@ -1198,7 +1203,7 @@ function buildVideoPlannerSchemaBlock(context?: EnhancerContext, playbook?: Enha
       : '- Write no time stamps: the app adds them.',
     // The second writer writes about 70 words' worth a second whatever a range or a schema's field
     // descriptions say, and a long brief of 2,000 words or more took it 47 to 51 s, past the 45 s an
-    // Enhance has once the first writer has failed. This sentence, read last, held it to about
+    // Enhance had then once the first writer had failed. This sentence, read last, held it to about
     // 1,000 words in 29 to 33 s with every shot kept (archive/enhance-long-kling-deadline-2026-12-17).
     ...(writesBrief && !context?.isMultiShot && typeof context?.duration === 'number' && context.duration >= LONG_BRIEF_SECONDS
       ? [LONG_BRIEF_BUDGET_RULE]
@@ -4365,7 +4370,7 @@ function briefContinuityAnchors(plan: VideoScenePlan): string[] {
  * planner's sequence guidance; '' under ten seconds, where one or two shots carry it. The planner
  * wrote 6 shots of 5 to 12 seconds for a 45-second duel before it was told; told one every 2 to 3,
  * it wrote 17 and a brief of 2,170 words that took the second writer 49 s, past the 45 s an
- * Enhance is given (eval, 2026-12-17).
+ * Enhance was given then (eval, 2026-12-17).
  */
 function briefActionShotCount(duration: number | undefined): string {
   if (typeof duration !== 'number' || duration < 10) {
