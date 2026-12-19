@@ -730,22 +730,30 @@ function videoInputModes(
 }
 
 function videoInputConstraints(modelId: VideoModelId): CatalogInputConstraint[] {
-  // Kie: "Only one is supported when the resolution is 1080p" (`image_urls`, where both ids
-  // send the pictures; 1.5 sends its frames in fields of their own, and the older id's start
-  // frame is alone in its frames mode). docs/model-api-references/kie-resolution-rules-2026-12-16.md
-  // References mode only, as Wan 2.7's cap: a quote that counts by kind reads a frames run's
-  // start and end frames as `imageReferences` too, and those go in the frame fields.
-  if (modelId === 'grok-imagine-video' || modelId === 'grok-imagine-video-1.5') {
+  // Grok at 1080p (docs/model-api-references/kie-resolution-rules-2026-12-16.md). The older id
+  // takes one picture ("Only one is supported when the resolution is 1080p"; a paid run took one on
+  // 2026-12-18). Video 1.5 takes text or a start frame alone: Kie refused a picture beside a start
+  // frame and a start and end frame with "1080p is only supported for text-to-video or a single
+  // image used as the first frame" (paid runs, 2026-12-18). Each cap names the mode its slot lives
+  // in, as Wan 2.7's does: a quote that counts by kind reads a frames run's frames as pictures.
+  const atTenEighty: CatalogCondition = { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' };
+  const references: CatalogCondition = { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' };
+  if (modelId === 'grok-imagine-video') {
     return [{
       type: 'total-count',
       slotKeys: ['imageReferences'],
       max: 1,
-      conditions: [
-        { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' },
-        { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' },
-      ],
+      conditions: [references, atTenEighty],
       message: `${VIDEO_MODELS[modelId].displayName} takes one picture at 1080p.`,
     }];
+  }
+  if (modelId === 'grok-imagine-video-1.5') {
+    const message = `${VIDEO_MODELS[modelId].displayName} takes text or a start frame alone at 1080p.`;
+    return [
+      { type: 'total-count', slotKeys: ['imageReferences'], max: 0, conditions: [references, atTenEighty], message },
+      // The end frame lives in frames mode only, and a quote by kind reads none in references mode.
+      { type: 'total-count', slotKeys: ['endFrame'], max: 0, conditions: [atTenEighty], message },
+    ];
   }
   if (modelId === 'wan-2.7') {
     return [{

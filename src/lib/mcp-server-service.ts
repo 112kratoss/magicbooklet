@@ -417,7 +417,7 @@ const INPUT_COUNTS = z.object({
   audios: z.int().min(0).optional(),
   prepared_audios: z.int().min(0).optional(),
   characters: z.int().min(0).optional(),
-}).describe('How many inputs of each kind the run will carry, so the quote prices them.');
+}).describe('How many inputs of each kind the run will carry, so the quote prices them. Pictures counted here are read as references; for a run of a start frame (and an end frame) on a model whose get_model lists a referenceMode control, also send settings.referenceMode "frames".');
 const INPUT_METADATA = z.object({
   reference_video_durations_seconds: z.array(z.number().nonnegative()).max(64).optional()
     .describe('The length of each reference clip in seconds, for models that price by it. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),

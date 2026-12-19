@@ -27,10 +27,11 @@ import {
 /**
  * Release 2026-12-16-kie-rules: the two options the 2026-12-16 sync left out until the app had a
  * rule for them (docs/model-api-references/kie-resolution-rules-2026-12-16.md). Grok Imagine Video
- * and Video 1.5 offer 1080p at 8 credits a second, held to one picture by a catalog input
- * constraint both creators and the quote read ("Only one is supported when the resolution is
- * 1080p"). GPT Image 2 offers 2:1, 1:2, 3:1, 1:3 and 9:21 and renders each shape at the sizes Kie's
- * pages allow.
+ * and Video 1.5 offer 1080p at 8 credits a second, held by catalog input constraints both creators
+ * and the quote read: Grok Imagine Video to one picture ("Only one is supported when the
+ * resolution is 1080p"), Video 1.5 to text or a start frame alone (Kie's answer to paid runs on
+ * 2026-12-18). GPT Image 2 offers 2:1, 1:2, 3:1, 1:3 and 9:21 and renders each shape at the sizes
+ * Kie's pages allow.
  */
 
 interface ManifestEntry {
@@ -204,24 +205,30 @@ describe('kie-rules release', () => {
   });
 
   it('holds a 1080p Grok run to one picture, and leaves 480p and 720p at seven', () => {
-    const references = { aspectRatio: '16:9', duration: 8, referenceMode: 'elements' };
-    for (const modelId of ['grok-imagine-video', 'grok-imagine-video-1.5'] as const) {
-      const settings = modelId === 'grok-imagine-video' ? { ...references, mode: 'normal', duration: 6 } : references;
-      expect(quote(modelId, { ...settings, resolution: '1080p' }, [picture])).toBeGreaterThan(0);
-      expect(refusal(() => quote(modelId, { ...settings, resolution: '1080p' }, times(2, picture))))
-        .toBe(`${published.get(modelId)!.displayName} takes one picture at 1080p.`);
-      expect(quote(modelId, { ...settings, resolution: '720p' }, times(7, picture))).toBeGreaterThan(0);
-    }
-    // 1.5 sends its frames in fields of their own: a start frame rides beside the one picture, and
-    // a frames run keeps both frames at 1080p.
-    expect(quote('grok-imagine-video-1.5', { ...references, resolution: '1080p' }, [picture, startFrame])).toBe(64);
-    expect(quote(
-      'grok-imagine-video-1.5',
-      { aspectRatio: '16:9', duration: 8, referenceMode: 'frames', resolution: '1080p' },
-      [startFrame, endFrame],
-    )).toBe(64);
-    // Workflows and templates count pictures by kind, and a frames run's two pictures are still
-    // its start and end frames there (first_frame_url and last_frame_url), so 1080p keeps both.
+    const references = { aspectRatio: '16:9', duration: 6, mode: 'normal', referenceMode: 'elements' };
+    expect(quote('grok-imagine-video', { ...references, resolution: '1080p' }, [picture])).toBe(48);
+    expect(refusal(() => quote('grok-imagine-video', { ...references, resolution: '1080p' }, times(2, picture))))
+      .toBe('Grok Imagine Video takes one picture at 1080p.');
+    expect(quote('grok-imagine-video', { ...references, resolution: '720p' }, times(7, picture))).toBeGreaterThan(0);
+  });
+
+  it('holds Grok Imagine Video 1.5 at 1080p to text or a start frame alone, as Kie answered paid runs', () => {
+    // Kie, 2026-12-18, refusing a picture beside a start frame and a start and end frame at 1080p:
+    // "1080p is only supported for text-to-video or a single image used as the first frame".
+    const NOT_AT_1080P = 'Grok Imagine Video 1.5 takes text or a start frame alone at 1080p.';
+    const at = (referenceMode: string, resolution = '1080p') => ({ aspectRatio: '16:9', duration: 8, referenceMode, resolution });
+    expect(quote('grok-imagine-video-1.5', at('frames'))).toBe(64);
+    expect(quote('grok-imagine-video-1.5', at('frames'), [startFrame])).toBe(64);
+    expect(quote('grok-imagine-video-1.5', at('elements'), [startFrame])).toBe(64);
+    expect(refusal(() => quote('grok-imagine-video-1.5', at('frames'), [startFrame, endFrame]))).toBe(NOT_AT_1080P);
+    expect(refusal(() => quote('grok-imagine-video-1.5', at('elements'), [picture]))).toBe(NOT_AT_1080P);
+    expect(refusal(() => quote('grok-imagine-video-1.5', at('elements'), [picture, startFrame]))).toBe(NOT_AT_1080P);
+    // 720p and below are as before: seven pictures, a start frame beside them, or both frames.
+    expect(quote('grok-imagine-video-1.5', at('elements', '720p'), [...times(7, picture), startFrame])).toBeGreaterThan(0);
+    expect(quote('grok-imagine-video-1.5', at('frames', '720p'), [startFrame, endFrame])).toBeGreaterThan(0);
+
+    // Workflows and templates count pictures by kind: a frames run's first picture is its start
+    // frame and its second its end frame, and a references run's pictures are pictures.
     const byKind = (settings: Record<string, string | number>, images: number) => quoteGenerationModel({
       kind: 'video',
       modelId: 'grok-imagine-video-1.5',
@@ -229,12 +236,12 @@ describe('kie-rules release', () => {
       settings,
       inputCounts: { images },
     }, { catalog: publishedCatalog, operations: publishedOperations }).costCredits;
-    const atTenEighty = { aspectRatio: '16:9', duration: 8, resolution: '1080p' };
-    expect(byKind({ ...atTenEighty, referenceMode: 'frames' }, 2)).toBe(64);
-    expect(refusal(() => byKind({ ...atTenEighty, referenceMode: 'elements' }, 2)))
-      .toBe('Grok Imagine Video 1.5 takes one picture at 1080p.');
+    expect(byKind(at('frames'), 1)).toBe(64);
+    expect(refusal(() => byKind(at('frames'), 2))).toBe(NOT_AT_1080P);
+    expect(refusal(() => byKind(at('elements'), 1))).toBe(NOT_AT_1080P);
     // A client too old to send the mode is read as a references run when it sends pictures.
-    expect(refusal(() => byKind(atTenEighty, 2))).toBe('Grok Imagine Video 1.5 takes one picture at 1080p.');
+    const { referenceMode: _mode, ...noMode } = at('elements');
+    expect(refusal(() => byKind(noMode, 1))).toBe(NOT_AT_1080P);
   });
 
   it("renders GPT Image 2's shapes at the sizes Kie's pages allow, here and on the create pages", () => {
@@ -282,14 +289,20 @@ describe('kie-rules release', () => {
         expect(CLIENT_RENDERED_INPUT_CONSTRAINT_TYPES as readonly string[], modelId).toContain(constraint.type);
       }
     }
-    // The 1080p cap is the shape Wan 2.7's reference cap has shipped in: a total count with a
-    // setting condition, which the app's creator matches against its own settings.
-    for (const modelId of ['grok-imagine-video', 'grok-imagine-video-1.5'] as const) {
-      const [cap] = published.get(modelId)!.inputConstraints ?? [];
-      expect(cap).toMatchObject({ type: 'total-count', slotKeys: ['imageReferences'], max: 1 });
-      expect(catalogConditionsMatch(cap.conditions, { resolution: '1080p', referenceMode: 'elements' })).toBe(true);
-      expect(catalogConditionsMatch(cap.conditions, { resolution: '1080p', referenceMode: 'frames' })).toBe(false);
-      expect(catalogConditionsMatch(cap.conditions, { resolution: '720p', referenceMode: 'elements' })).toBe(false);
-    }
+    // The 1080p caps are the shape Wan 2.7's reference cap has shipped in: a total count with
+    // setting conditions, which the app's creator matches against its own settings. The app's
+    // parser has taken a cap of 0 since its catalog v2 (2026-07-24).
+    const [oneOnly] = published.get('grok-imagine-video')!.inputConstraints ?? [];
+    expect(oneOnly).toMatchObject({ type: 'total-count', slotKeys: ['imageReferences'], max: 1 });
+    expect(catalogConditionsMatch(oneOnly.conditions, { resolution: '1080p', referenceMode: 'elements' })).toBe(true);
+    expect(catalogConditionsMatch(oneOnly.conditions, { resolution: '1080p', referenceMode: 'frames' })).toBe(false);
+    expect(catalogConditionsMatch(oneOnly.conditions, { resolution: '720p', referenceMode: 'elements' })).toBe(false);
+    const [noPictures, noEndFrame] = published.get('grok-imagine-video-1.5')!.inputConstraints ?? [];
+    expect(noPictures).toMatchObject({ type: 'total-count', slotKeys: ['imageReferences'], max: 0 });
+    expect(catalogConditionsMatch(noPictures.conditions, { resolution: '1080p', referenceMode: 'elements' })).toBe(true);
+    expect(catalogConditionsMatch(noPictures.conditions, { resolution: '1080p', referenceMode: 'frames' })).toBe(false);
+    expect(noEndFrame).toMatchObject({ type: 'total-count', slotKeys: ['endFrame'], max: 0 });
+    expect(catalogConditionsMatch(noEndFrame.conditions, { resolution: '1080p', referenceMode: 'frames' })).toBe(true);
+    expect(catalogConditionsMatch(noEndFrame.conditions, { resolution: '720p', referenceMode: 'frames' })).toBe(false);
   });
 });

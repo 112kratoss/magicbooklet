@@ -5,7 +5,8 @@ import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
  * release test written before it holds its entries to the code build of its day, so it reads
  * today's build through these and compares like with like. The release took three entries to the
  * rules on Kie's pages of 2026-12-16 (docs/model-api-references/kie-resolution-rules-2026-12-16.md):
- * Grok Imagine Video and Video 1.5 at 1080p (8 a second, one picture) and GPT Image 2's five new
+ * Grok Imagine Video and Video 1.5 at 1080p (8 a second; one picture, and for 1.5 text or a start
+ * frame alone, as Kie answered paid runs on 2026-12-18) and GPT Image 2's five new
  * shapes, each at the sizes Kie renders it. Each function fails when today's build is not the one
  * this release made, so a later change to the same entries is caught here instead of being folded
  * into this release's undo.
@@ -18,20 +19,22 @@ const OPTIONS_ADDED: Record<string, Record<string, readonly string[]>> = {
   'grok-imagine-video-1.5': { resolution: ['1080p'] },
 };
 
-/** The input constraint this release added: one picture at 1080p. */
-const ONE_PICTURE_AT_1080P = (displayName: string) => ({
-  type: 'total-count',
-  slotKeys: ['imageReferences'],
-  max: 1,
-  conditions: [
-    { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' },
-    { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' },
+/** The input constraints this release added at 1080p. */
+const AT_1080P = { source: 'setting', key: 'resolution', operator: 'equals', value: '1080p' };
+const REFERENCES = { source: 'setting', key: 'referenceMode', operator: 'equals', value: 'elements' };
+const NOT_AT_1080P = 'Grok Imagine Video 1.5 takes text or a start frame alone at 1080p.';
+const CONSTRAINTS_ADDED: Record<string, ReadonlyArray<Record<string, unknown>>> = {
+  'grok-imagine-video': [{
+    type: 'total-count',
+    slotKeys: ['imageReferences'],
+    max: 1,
+    conditions: [REFERENCES, AT_1080P],
+    message: 'Grok Imagine Video takes one picture at 1080p.',
+  }],
+  'grok-imagine-video-1.5': [
+    { type: 'total-count', slotKeys: ['imageReferences'], max: 0, conditions: [REFERENCES, AT_1080P], message: NOT_AT_1080P },
+    { type: 'total-count', slotKeys: ['endFrame'], max: 0, conditions: [AT_1080P], message: NOT_AT_1080P },
   ],
-  message: `${displayName} takes one picture at 1080p.`,
-});
-const CONSTRAINTS_ADDED: Record<string, ReturnType<typeof ONE_PICTURE_AT_1080P>> = {
-  'grok-imagine-video': ONE_PICTURE_AT_1080P('Grok Imagine Video'),
-  'grok-imagine-video-1.5': ONE_PICTURE_AT_1080P('Grok Imagine Video 1.5'),
 };
 
 /** Price keys this release added to a table it otherwise left alone. */
@@ -124,11 +127,10 @@ export function descriptorBeforeKieRules<T extends GenerationModelDescriptor>(cu
     }
     control.options = control.options.filter((option) => !values.includes(option.value));
   }
-  const constraint = CONSTRAINTS_ADDED[descriptor.id];
-  if (constraint) {
+  for (const constraint of CONSTRAINTS_ADDED[descriptor.id] ?? []) {
     const constraints = descriptor.inputConstraints ?? [];
     if (!constraints.some((candidate) => same(candidate, constraint))) {
-      fail(descriptor.id, 'it has no one-picture constraint at 1080p');
+      fail(descriptor.id, `it has no 1080p constraint on ${String(constraint.slotKeys)}`);
     }
     descriptor.inputConstraints = constraints.filter((candidate) => !same(candidate, constraint));
   }

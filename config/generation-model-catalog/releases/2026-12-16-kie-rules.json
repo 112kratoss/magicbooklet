@@ -5,7 +5,7 @@
     "schemaVersion": 2,
     "revision": "kie-rules-20261216",
     "basedOnRevision": "kie-models-20261219",
-    "changeNote": "Kie per-resolution rules 2026-12-16: Grok Imagine Video and Video 1.5 at 1080p (8 a second, one picture); GPT Image 2's 2:1, 1:2, 3:1, 1:3 and 9:21 shapes, and 5:4 and 4:5 at 4K, on Kie's resolution-by-shape rules.",
+    "changeNote": "Kie per-resolution rules 2026-12-16: Grok Imagine Video and Video 1.5 at 1080p (8 a second; one picture, and for 1.5 text or a start frame alone, as Kie answered paid runs on 2026-12-18); GPT Image 2's 2:1, 1:2, 3:1, 1:3 and 9:21 shapes, and 5:4 and 4:5 at 4K, on Kie's resolution-by-shape rules.",
     "createdBy": "catalog-operations"
   },
   "upgrade": {
@@ -844,7 +844,7 @@
             "slotKeys": [
               "imageReferences"
             ],
-            "max": 1,
+            "max": 0,
             "conditions": [
               {
                 "source": "setting",
@@ -859,7 +859,23 @@
                 "value": "1080p"
               }
             ],
-            "message": "Grok Imagine Video 1.5 takes one picture at 1080p."
+            "message": "Grok Imagine Video 1.5 takes text or a start frame alone at 1080p."
+          },
+          {
+            "type": "total-count",
+            "slotKeys": [
+              "endFrame"
+            ],
+            "max": 0,
+            "conditions": [
+              {
+                "source": "setting",
+                "key": "resolution",
+                "operator": "equals",
+                "value": "1080p"
+              }
+            ],
+            "message": "Grok Imagine Video 1.5 takes text or a start frame alone at 1080p."
           }
         ]
       },
