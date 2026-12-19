@@ -103,11 +103,15 @@ Gemini 3.6 Flash at Kie with the same prompts, pictures and plan schema, and log
 `promptenhancer_answered_by_fallback` when that answer is the one kept. Gemini is asked the same
 way when Terra declines the request: no plan (an answer cut short or with no text), or a 400 or
 422 that survives the ask without the schema, such as a HEIC or AVIF picture Terra cannot read or
-a prompt its policy stops. Terra still gets its second ask after a failure on Kie's side, though
-not after a decline: when Gemini fails in its turn, when Gemini has not answered in twelve seconds
-(sooner where the deadline is near), and when under fourteen seconds of the wait are left, which
-is too little for Gemini to answer in. So an Enhance makes three asks at most, each sent a second time without its schema
-where Kie refuses the schema, and can leave three provider rows where it left two. `1` or `true` (trimmed, any case) takes the second writer out. Leave it unset.
+a prompt its policy stops. Gemini is also asked when Terra has not answered in twelve seconds
+(since 2026-12-19): Terra that slow is writing a long plan, 24 to 42 s for a Kling 4.5 Preview
+brief that day against Gemini's 9 to 13 s, so a second Terra ask could not overtake the first;
+the first answer of the two is kept. Terra still gets its second ask after a failure on Kie's
+side, though not after a decline: when Gemini fails in its turn, when Gemini has not answered in
+twelve seconds after a failure (sooner where the deadline is near), or after a slow first ask
+only once thirteen seconds of the wait are left, and when under fourteen seconds of the wait are
+left, which is too little for Gemini to answer in. So an Enhance makes three asks at most, each sent a second time without its schema
+where Kie refuses the schema, and can leave three provider rows where it left two. `1` or `true` (trimmed, any case) takes the second writer out, and a slow Terra is then asked again, as before. Leave it unset.
 Both writers bill the same Kie account and are recorded under the one provider service name,
 `KIE prompt enhancer`, so backend health reads them together. Two things an operator should
 know: a failure Kie answers inside an HTTP 200 leaves no provider row for either writer, so how
