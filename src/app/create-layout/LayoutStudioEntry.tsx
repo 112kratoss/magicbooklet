@@ -1,11 +1,14 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { readLayoutStudioOpen } from '@/lib/layout-list';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
+import LayoutList from './LayoutList';
 import { LayoutStudioLoadBoundary } from './LayoutStudioLoadBoundary';
 import LayoutStudioPlaceholder from './LayoutStudioPlaceholder';
 
@@ -40,10 +43,20 @@ function LoadFailed() {
   );
 }
 
+/**
+ * The page's two faces. An address that names a layout (`?id=`) or asks for a new one (`?new=`)
+ * is the studio; any other is the list of the creator's layouts, which needs none of the studio's
+ * code. The address is read from the router, not from `window.location`: on a navigation inside
+ * the app the page is drawn before the browser's own address has changed. The studio is handed
+ * what it opens once, as it mounts: the id it puts in the address when a new layout is first
+ * stored changes nothing it holds.
+ */
 export default function LayoutStudioEntry() {
+  const open = readLayoutStudioOpen(useSearchParams());
+  if (!open) return <LayoutList />;
   return (
     <LayoutStudioLoadBoundary fallback={<LoadFailed />}>
-      <LayoutStudioClient />
+      <LayoutStudioClient open={open} />
     </LayoutStudioLoadBoundary>
   );
 }

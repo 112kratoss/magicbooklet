@@ -138,7 +138,65 @@ export const LAYOUT_STUDIO_WORDS = {
   notFound: {
     title: 'This layout is not here',
     body: 'It may have been deleted, or it belongs to another account.',
-    startNew: 'Start a new layout',
+    toLayouts: 'Your layouts',
+  },
+
+  /** The list of a creator's layouts: the page before a layout is open. */
+  layouts: {
+    title: 'Your layouts',
+    intro: 'Block a shot in 3D, then export a grey layout clip a video model follows.',
+    /** In the studio's bar: the way back to the list. */
+    back: 'Your layouts',
+    newTitle: 'New layout',
+    newSample: 'Start from the sample',
+    newBlank: 'Blank layout',
+    /** A new layout's name until its creator gives it one. */
+    untitled: 'Untitled layout',
+    /** In the studio's bar, for a blank layout nothing has been added to. */
+    blankNotStored: 'New layout',
+    loading: 'Loading your layouts',
+    loadFailed: {
+      title: 'Your layouts did not load',
+      body: 'Check your connection, then try again.',
+      retry: 'Try again',
+    },
+    empty: {
+      title: 'No layouts yet',
+      body: 'The sample is a finished shot to take apart. A layout is kept from the first change you make to it.',
+    },
+    count: (held: number, limit: number) => `${held} of ${limit}`,
+    full: (limit: number) => `You have ${limit} layouts, the most one account keeps. Delete one to start another.`,
+    facts: ({ subjects, shots }: { subjects: number; shots: number }) =>
+      `${subjects} ${subjects === 1 ? 'subject' : 'subjects'} · ${shots} ${shots === 1 ? 'shot' : 'shots'}`,
+    edited: {
+      now: 'Edited just now',
+      minutes: (n: number) => `Edited ${n} ${n === 1 ? 'minute' : 'minutes'} ago`,
+      hours: (n: number) => `Edited ${n} ${n === 1 ? 'hour' : 'hours'} ago`,
+      days: (n: number) => `Edited ${n} ${n === 1 ? 'day' : 'days'} ago`,
+      date: (date: string) => `Edited ${date}`,
+    },
+    open: (title: string) => `Open ${title}`,
+    rename: (title: string) => `Rename ${title}`,
+    nameLabel: 'Name',
+    save: 'Save',
+    cancel: 'Cancel',
+    nameProblems: {
+      empty: 'Give the layout a name.',
+      tooLong: (max: number) => `A name is ${max} characters at most.`,
+      notPlain: 'A name is plain text, without < or >.',
+    },
+    renamed: (title: string) => `Renamed to ${title}`,
+    renameFailed: 'The name was not saved. Try again.',
+    gone: 'This layout is no longer here.',
+    remove: (title: string) => `Delete ${title}`,
+    removeConfirm: {
+      title: (title: string) => `Delete “${title}”?`,
+      message: 'The layout and its saved versions are deleted. This can’t be undone. Clips you have downloaded are yours to keep.',
+      confirm: 'Delete layout',
+      cancel: 'Keep it',
+    },
+    removed: (title: string) => `Deleted ${title}`,
+    removeFailed: 'The layout was not deleted. Try again.',
   },
 
   openFailed: {

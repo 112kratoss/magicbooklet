@@ -1,9 +1,12 @@
 'use client';
 
-import type { Ref } from 'react';
-import { CircleHelp, Redo2, Undo2 } from 'lucide-react';
+import type { MouseEvent, Ref } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ChevronLeft, CircleHelp, Redo2, Undo2 } from 'lucide-react';
 
 import { Button, SegmentedControl, Text, type SegmentedControlOption } from '@/components/DesignSystem';
+import { layoutStudioAddress } from '@/lib/layout-list';
 import { enterLayoutMode } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import type { LayoutStudioMode } from '@/lib/layout-view-host';
@@ -26,7 +29,8 @@ export default function LayoutStudioBar({
   helpButtonRef: Ref<HTMLButtonElement>;
 }) {
   const store = useLayoutStudioStore();
-  const { controller, saves } = useLayoutStudioActions();
+  const { controller, saves, start } = useLayoutStudioActions();
+  const router = useRouter();
   const title = useLayoutStudio((state) => state.title);
   const mode = useLayoutStudio((state) => state.mode);
   const canUndo = useLayoutStudio((state) => state.canUndo);
@@ -34,9 +38,33 @@ export default function LayoutStudioBar({
   const saveState = useLayoutStudio((state) => state.saveState);
   const notice = useLayoutStudio((state) => state.notice);
   const words = LAYOUT_STUDIO_WORDS.bar;
+  const listAddress = layoutStudioAddress(null);
+
+  // The list is read as it opens, so what is unsaved is sent first and the list shows it. A layout
+  // that could not be stored keeps the creator here, where the bar says so and offers to try again.
+  const toLayouts = (event: MouseEvent<HTMLAnchorElement>) => {
+    // A press that asks for a new tab or window leaves this page as it is.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    void saves.flush().then(() => {
+      const owed = store.getState().saveState;
+      if (owed === 'saved' || owed === 'local') router.push(listAddress);
+    });
+  };
 
   return (
-    <div className="col-span-2 flex h-14 items-center gap-3 rounded-2xl bg-[var(--ui-surface-1)] pl-5 pr-1">
+    <div className="col-span-2 flex h-14 items-center gap-3 rounded-2xl bg-[var(--ui-surface-1)] px-1">
+      <Link
+        href={listAddress}
+        prefetch={false}
+        className="ui-icon-button ui-focus-ring"
+        aria-label={LAYOUT_STUDIO_WORDS.layouts.back}
+        title={LAYOUT_STUDIO_WORDS.layouts.back}
+        onClick={toLayouts}
+        data-layout-studio-back
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden />
+      </Link>
       <div className="min-w-0 shrink-0" data-layout-studio-title>
         <Text as="p" variant="cardTitle" className="truncate">
           {title}
@@ -64,7 +92,7 @@ export default function LayoutStudioBar({
       </div>
       <div className="flex shrink-0 items-center gap-2" data-layout-studio-save={saveState}>
         <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
-          {words.save[saveState]}
+          {saveState === 'local' && start === 'blank' ? LAYOUT_STUDIO_WORDS.layouts.blankNotStored : words.save[saveState]}
         </Text>
         {saveState === 'failed' ? (
           <Button variant="ghost" onClick={() => void saves.retry()}>

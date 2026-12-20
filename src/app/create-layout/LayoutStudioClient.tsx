@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { createLayoutDoc } from '@/lib/layout-doc';
+import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { layoutStudioCommandFor, layoutStudioKeyTargetOf, type LayoutStudioCommand } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
@@ -58,24 +60,37 @@ export interface LayoutStudio {
   deliver: LayoutDeliver;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
+  /** What a new layout began as, or null for a stored one. */
+  start: LayoutStart | null;
 }
 
-/** The address of a stored layout: the studio's own page with the layout's id. */
-const layoutAddress = (id: string): string => `${window.location.pathname}?id=${encodeURIComponent(id)}`;
+const BLANK_SCENE_ID = 'scene-1';
+const BLANK_SHOT_ID = 'shot-1';
+
+/** A new layout before anything is changed: the sample's finished shot, or one empty scene. */
+function newLayoutState(from: LayoutStart) {
+  if (from === 'sample') {
+    return { title: SAMPLE_LAYOUT_TITLE, doc: buildSampleLayout(), sceneId: SAMPLE_LAYOUT_SCENE_ID, shotId: SAMPLE_LAYOUT_SHOT_ID };
+  }
+  const title = LAYOUT_STUDIO_WORDS.layouts.untitled;
+  return {
+    title,
+    doc: createLayoutDoc({ docId: 'new-layout', name: title, sceneId: BLANK_SCENE_ID, shotId: BLANK_SHOT_ID }),
+    sceneId: BLANK_SCENE_ID,
+    shotId: BLANK_SHOT_ID,
+  };
+}
 
 /**
- * One studio: its store, the one writer of its document, and what stores it. An address with `?id=`
- * opens that layout. Without one the page opens on the sample, which is stored as a layout of the
- * creator's own by the first change they make to it.
+ * One studio: its store, the one writer of its document, and what stores it. It opens a stored
+ * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
+ * the first change they make to it.
  */
-function createStudio(): LayoutStudio {
-  const openId = new URLSearchParams(window.location.search).get('id');
+function createStudio(open: LayoutStudioOpen): LayoutStudio {
+  const openId = open.kind === 'layout' ? open.id : null;
+  const start = open.kind === 'new' ? open.from : null;
   const store = createLayoutStudioStore(
-    initialLayoutStudioState(
-      openId
-        ? { loadState: 'loading' }
-        : { title: SAMPLE_LAYOUT_TITLE, doc: buildSampleLayout(), sceneId: SAMPLE_LAYOUT_SCENE_ID, shotId: SAMPLE_LAYOUT_SHOT_ID },
-    ),
+    initialLayoutStudioState(open.kind === 'layout' ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
   const api = createLayoutStudioApi();
@@ -85,10 +100,10 @@ function createStudio(): LayoutStudio {
     replaceDocument: controller.replaceDocument,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not the sample.
-    onStored: (id) => window.history.replaceState(window.history.state, '', layoutAddress(id)),
+    onStored: (id) => window.history.replaceState(window.history.state, '', layoutStudioAddress({ kind: 'layout', id })),
   });
   const deliver = createLayoutDeliver({ store, api, saves });
-  return { store, controller, saves, deliver, openId };
+  return { store, controller, saves, deliver, openId, start };
 }
 
 type LayoutStudioTransportCommand = Extract<
@@ -166,9 +181,10 @@ export function runLayoutStudioCommand(store: LayoutStudioStore, command: Layout
   }
 }
 
-export default function LayoutStudioClient() {
-  // One studio for this page, made once: nothing about it lives at module level.
-  const [studio] = useState(createStudio);
+export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen }) {
+  // One studio for this page, made once, from what the address asked for as the page opened:
+  // nothing about it lives at module level.
+  const [studio] = useState(() => createStudio(open));
   const { store, saves, openId } = studio;
   const loadState = useSyncExternalStore(store.subscribe, () => store.getState().loadState, () => store.getState().loadState);
   const mode = useSyncExternalStore(store.subscribe, () => store.getState().mode, () => store.getState().mode);
@@ -191,6 +207,9 @@ export default function LayoutStudioClient() {
     return () => {
       window.removeEventListener('pagehide', onLeave);
       document.removeEventListener('visibilitychange', onHidden);
+      // Leaving for another page of the app (the list, by Back) fires no `pagehide`: what is
+      // unsaved is sent now, before the coordinator stops listening.
+      onLeave();
       stop();
     };
   }, [saves, store, openId]);
@@ -255,8 +274,8 @@ export default function LayoutStudioClient() {
           body={words.body}
           action={
             loadState === 'missing' ? (
-              <Button variant="primary" href="/create-layout" prefetch={false}>
-                {LAYOUT_STUDIO_WORDS.notFound.startNew}
+              <Button variant="primary" href={layoutStudioAddress(null)} prefetch={false}>
+                {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
               </Button>
             ) : (
               <Button variant="primary" onClick={() => (openId ? void saves.open(openId) : undefined)}>
