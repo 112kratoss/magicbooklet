@@ -30,7 +30,7 @@ describe('the layout the studio opens on', () => {
     expect(scene.shots[0].id).toBe(SAMPLE_LAYOUT_SHOT_ID);
     const known = new Set(ASSET_CATALOG.map((asset) => asset.id));
     expect(scene.entities.map((entity) => entity.assetId).filter((id) => !known.has(id))).toEqual([]);
-    expect(scene.entities.map((entity) => entity.id)).toEqual(['street', 'amara', 'kenji', 'car']);
+    expect(scene.entities.map((entity) => entity.id)).toEqual(['scene-1-kit', 'amara', 'kenji', 'car']);
     expect(scene.entities.filter((entity) => entity.label).map((entity) => entity.label!.text)).toEqual(['AMARA', 'KENJI']);
   });
 
@@ -81,6 +81,7 @@ describe('the layout the studio opens on', () => {
     expect(new Set(ids).size).toBe(ids.length);
     // The engine's own ids end in a time stamp and random letters.
     expect(ids.every((id) => /^[a-z][a-z0-9.-]*$/.test(id))).toBe(true);
-    expect(scene.shots[0].camera.seed).toBe(12345);
+    // The camera's seed comes from the shot's id: the same number every time the sample is built.
+    expect(buildSampleLayout().scenes[0].shots[0].camera.seed).toBe(scene.shots[0].camera.seed);
   });
 });

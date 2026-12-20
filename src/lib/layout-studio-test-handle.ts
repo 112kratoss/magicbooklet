@@ -7,6 +7,7 @@
 // gate. Imports three.js through the stills module: only the studio's lazy chunk may import this.
 import type { SceneManager, ViewBuildCounts } from '@/vendor/blockout/viewport/SceneManager';
 
+import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
 import type { ViewportGesture } from './layout-view-host';
 import type { LayoutLook } from './layout-view-looks';
@@ -42,6 +43,8 @@ export interface LayoutStudioTestHandle {
   snapSelectionToGround(): void;
   /** The gestures the view has reported that would change the document. */
   gestures(): ViewportGesture[];
+  /** Hands the controller a gesture as the view would after a drag or a press the spec cannot aim. */
+  gesture(gesture: Exclude<ViewportGesture, { kind: 'picked' }>): void;
 }
 
 interface RendererFacts {
@@ -71,6 +74,7 @@ export function createLayoutStudioTestHandle(
   view: SceneManager,
   store: LayoutStudioStore,
   reported: readonly ViewportGesture[],
+  controller: Pick<LayoutStudioController, 'gesture'>,
 ): LayoutStudioTestHandle & { dispose(): void } {
   let target: CleanFrameTarget | null = null;
   const cleanTarget = (): CleanFrameTarget => (target ??= createCleanFrameTarget());
@@ -108,6 +112,7 @@ export function createLayoutStudioTestHandle(
     },
     snapSelectionToGround: () => view.snapSelectionToGround(),
     gestures: () => reported.map((gesture) => ({ ...gesture })),
+    gesture: (gesture) => controller.gesture(gesture),
     dispose() {
       target?.dispose();
       target = null;

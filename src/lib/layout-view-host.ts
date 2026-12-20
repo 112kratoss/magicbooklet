@@ -6,7 +6,7 @@
 // press, a drop or a finished drag is reported as a gesture, and whoever owns the document decides
 // what it becomes. Upstream's viewport imported a module-level store and edited the document in
 // eleven places; that is the part of it we replaced.
-import type { ProjectDoc, Scene, Shot } from '@/vendor/blockout/engine/types';
+import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 
 export type LayoutStudioMode = 'stage' | 'shoot' | 'deliver';
 
@@ -14,6 +14,8 @@ export type ViewSelection =
   | { kind: 'entity'; entityId: string }
   | { kind: 'entities'; entityIds: string[] }
   | { kind: 'camera' }
+  /** One mark of a subject, or one key of the camera (`entityId: 'camera'`), picked on the timeline. */
+  | { kind: 'mark'; entityId: string; markId: string }
   | null;
 
 /** What the next press on the ground does, when it does anything. */
@@ -25,7 +27,7 @@ export interface ViewportHostState {
   mode: LayoutStudioMode;
   /** True while nothing in the view may change the scene: no gizmo, no tool. Picking still works. */
   readOnly: boolean;
-  doc: ProjectDoc | null;
+  doc: LayoutDoc | null;
   sceneId: string | null;
   shotId: string | null;
   selection: ViewSelection;
@@ -43,13 +45,18 @@ export interface ViewportHostState {
   loop: boolean;
 }
 
-/** A subject's place after a drag, in the document's own units (metres, radians). */
+/**
+ * How far a drag took a subject, in the document's own units (metres, radians). A distance and not
+ * a place: a subject with marks is drawn where the shot has it at the playhead, which is not where
+ * its own transform says, so only the distance the hand moved it is true of both.
+ */
 export interface ViewEntityMove {
   entityId: string;
-  x: number;
-  y: number;
-  z: number;
-  rotationY: number;
+  dx: number;
+  dy: number;
+  dz: number;
+  /** How far it was turned about the vertical, counter-clockwise seen from above. */
+  dRotationY: number;
 }
 
 export type ViewportGesture =
@@ -83,11 +90,11 @@ export interface ViewportHost {
   report(gesture: ViewportGesture): void;
 }
 
-export function sceneOf(state: Pick<ViewportHostState, 'doc' | 'sceneId'>): Scene | null {
+export function sceneOf(state: Pick<ViewportHostState, 'doc' | 'sceneId'>): LayoutScene | null {
   return state.doc?.scenes.find((scene) => scene.id === state.sceneId) ?? null;
 }
 
-export function shotOf(state: Pick<ViewportHostState, 'doc' | 'sceneId' | 'shotId'>): Shot | null {
+export function shotOf(state: Pick<ViewportHostState, 'doc' | 'sceneId' | 'shotId'>): LayoutShot | null {
   return sceneOf(state)?.shots.find((shot) => shot.id === state.shotId) ?? null;
 }
 
@@ -95,4 +102,31 @@ export function selectedEntityIds(selection: ViewSelection): string[] {
   if (selection?.kind === 'entity') return [selection.entityId];
   if (selection?.kind === 'entities') return selection.entityIds;
   return [];
+}
+
+/** The scene's take that the shot plays: every shot of a scene shares one. */
+export function takeOf(state: Pick<ViewportHostState, 'doc' | 'sceneId' | 'shotId'>) {
+  const shot = shotOf(state);
+  return sceneOf(state)?.blocking.find((take) => take.id === shot?.blockingTakeId) ?? null;
+}
+
+/** A set (the street, the room) is an entity too, but it is the place, not a thing put in it. */
+export function isKitAsset(assetId: string | undefined): boolean {
+  return !!assetId && assetId.startsWith('env.');
+}
+
+/**
+ * The subjects a panel's action is about: the selected ones, or the one whose mark is selected. The
+ * view's own `selectedEntityIds` leaves a mark out, since a mark is not dragged by the gizmo.
+ */
+export function selectionSubjectIds(selection: ViewSelection): string[] {
+  if (selection?.kind === 'mark') return selection.entityId === CAMERA_LANE_ID ? [] : [selection.entityId];
+  return selectedEntityIds(selection);
+}
+
+/** The id the camera's keys are selected under, where a subject's marks are selected under its own. */
+export const CAMERA_LANE_ID = 'camera';
+
+export function selectionIsCamera(selection: ViewSelection): boolean {
+  return selection?.kind === 'camera' || (selection?.kind === 'mark' && selection.entityId === CAMERA_LANE_ID);
 }

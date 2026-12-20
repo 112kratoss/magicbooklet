@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+import type { LayoutStudioController } from './layout-studio-controller';
+import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
 
 const LayoutStudioContext = createContext<LayoutStudioStore | null>(null);
@@ -27,4 +29,20 @@ export function useLayoutStudio<Slice>(selector: (state: LayoutStudioState) => S
     () => selector(store.getState()),
     () => selector(store.getState()),
   );
+}
+
+/** What changes a layout and what stores it. Panels call these; none of them writes the document. */
+export interface LayoutStudioActions {
+  controller: LayoutStudioController;
+  saves: LayoutSaveCoordinator;
+}
+
+const LayoutStudioActionsContext = createContext<LayoutStudioActions | null>(null);
+
+export const LayoutStudioActionsProvider = LayoutStudioActionsContext.Provider;
+
+export function useLayoutStudioActions(): LayoutStudioActions {
+  const actions = useContext(LayoutStudioActionsContext);
+  if (!actions) throw new Error('useLayoutStudioActions is used outside the layout studio.');
+  return actions;
 }

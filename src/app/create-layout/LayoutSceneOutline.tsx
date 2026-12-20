@@ -1,17 +1,16 @@
 'use client';
 
-import { Box, PersonStanding, Video } from 'lucide-react';
+import { Box, Mountain, PersonStanding, Video } from 'lucide-react';
 
 import { Surface, Text } from '@/components/DesignSystem';
 import { useLayoutStudioStore, useLayoutStudio } from '@/lib/use-layout-studio';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { sceneOf, selectedEntityIds, type ViewSelection } from '@/lib/layout-view-host';
+import { isKitAsset, sceneOf, selectionIsCamera, selectionSubjectIds, type ViewSelection } from '@/lib/layout-view-host';
 
-import { LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
+import { STUDIO_SELECTED_ROW_STYLE } from './layout-studio-styles';
+import { StudioSectionTitle } from './LayoutStudioFields';
 
-const SELECTED_ROW_STYLE = { backgroundColor: 'var(--ui-primary-selected)' } as const;
-
-const ROW_CLASS =
+export const STUDIO_ROW_CLASS =
   'ui-focus-ring flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left hover:bg-[var(--ui-surface-2)]';
 
 function OutlineRow({
@@ -33,8 +32,8 @@ function OutlineRow({
         type="button"
         aria-pressed={selected}
         onClick={onPress}
-        className={ROW_CLASS}
-        style={selected ? SELECTED_ROW_STYLE : undefined}
+        className={STUDIO_ROW_CLASS}
+        style={selected ? STUDIO_SELECTED_ROW_STYLE : undefined}
       >
         <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--ui-text-muted)]" aria-hidden>
           {icon}
@@ -56,35 +55,40 @@ export default function LayoutSceneOutline() {
   const store = useLayoutStudioStore();
   const entities = useLayoutStudio((state) => sceneOf(state)?.entities);
   const selection = useLayoutStudio((state) => state.selection);
-  const selectedIds = selectedEntityIds(selection);
+  const selectedIds = selectionSubjectIds(selection);
+  const cameraSelected = selectionIsCamera(selection);
 
   const select = (next: Exclude<ViewSelection, null>, isSelected: boolean) => {
     store.setState({ selection: isSelected ? null : next });
   };
 
   return (
-    <Surface variant="panel" padding="sm" className={LAYOUT_STUDIO_SIDE_CLASS}>
-      <Text as="h2" variant="label" className="px-3 pb-2 pt-1">
-        {LAYOUT_STUDIO_WORDS.outline.title}
-      </Text>
+    <Surface variant="panel" padding="sm" className="rounded-3xl">
+      <StudioSectionTitle>{LAYOUT_STUDIO_WORDS.outline.title}</StudioSectionTitle>
       <ul className="flex flex-col gap-1" data-layout-studio-outline>
         {(entities ?? []).map((entity) => {
           const selected = selectedIds.includes(entity.id);
-          const isPerson = entity.assetId.startsWith('person.');
+          const icon = isKitAsset(entity.assetId) ? (
+            <Mountain className="h-4 w-4" />
+          ) : entity.assetId.startsWith('person.') ? (
+            <PersonStanding className="h-4 w-4" />
+          ) : (
+            <Box className="h-4 w-4" />
+          );
           return (
             <OutlineRow
               key={entity.id}
               selected={selected}
               onPress={() => select({ kind: 'entity', entityId: entity.id }, selected)}
-              icon={isPerson ? <PersonStanding className="h-4 w-4" /> : <Box className="h-4 w-4" />}
+              icon={icon}
               swatch={entity.label?.color}
               name={entity.label?.text || entity.name}
             />
           );
         })}
         <OutlineRow
-          selected={selection?.kind === 'camera'}
-          onPress={() => select({ kind: 'camera' }, selection?.kind === 'camera')}
+          selected={cameraSelected}
+          onPress={() => select({ kind: 'camera' }, cameraSelected)}
           icon={<Video className="h-4 w-4" />}
           name={LAYOUT_STUDIO_WORDS.outline.camera}
         />

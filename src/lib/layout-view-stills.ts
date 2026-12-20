@@ -57,6 +57,8 @@ export function renderCleanFrame(view: SceneManager, target: CleanFrameTarget, r
     undoGuard();
     undoLook?.();
     view.suspendLive = liveWasSuspended;
+    // The clean pass moved the scene to another moment and look: the live view draws itself again.
+    view.requestRender();
   }
 }
 

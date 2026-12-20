@@ -8,6 +8,7 @@
 // `time`: the playhead and the timecode are written straight to the page by a subscriber.
 import {
   sceneOf,
+  selectedEntityIds,
   shotOf,
   type ViewSelection,
   type ViewportGesture,
@@ -15,8 +16,32 @@ import {
   type ViewportHostState,
 } from './layout-view-host';
 
+/** Where the open layout stands with the server. `local` is a layout not yet stored: the sample. */
+export type LayoutSaveState = 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
+
+/** What the studio last had to say, for its live region and its toast. `n` makes a repeat a change. */
+export interface LayoutStudioNotice {
+  text: string;
+  tone: 'done' | 'refused';
+  n: number;
+}
+
+/** Whether the layout the page was opened on is here yet. The sample is `ready` at once. */
+export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed';
+
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
+  loadState: LayoutLoadState;
+  /** What a drag of the gizmo does: move the selection, or turn it. */
+  gizmo: 'translate' | 'rotate';
+  /** The stored layout's id, or null while the layout lives only on this page. */
+  layoutId: string | null;
+  /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
+  docVersion: number;
+  saveState: LayoutSaveState;
+  canUndo: boolean;
+  canRedo: boolean;
+  notice: LayoutStudioNotice | null;
 }
 
 export type LayoutStudioListener = (state: LayoutStudioState, previous: LayoutStudioState) => void;
@@ -26,6 +51,36 @@ export interface LayoutStudioStore {
   /** Merges a patch. A patch that changes nothing tells no listener. */
   setState(patch: Partial<LayoutStudioState>): void;
   subscribe(listener: LayoutStudioListener): () => void;
+}
+
+/** A studio's state with nothing open, for a caller to fill in what it has. */
+export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> = {}): LayoutStudioState {
+  return {
+    title: '',
+    loadState: 'ready',
+    gizmo: 'translate',
+    layoutId: null,
+    docVersion: 0,
+    saveState: 'local',
+    canUndo: false,
+    canRedo: false,
+    notice: null,
+    mode: 'stage',
+    readOnly: false,
+    doc: null,
+    sceneId: null,
+    shotId: null,
+    selection: null,
+    tool: null,
+    lookThrough: false,
+    pipSize: 'small',
+    showMarks: true,
+    showPaths: true,
+    playing: false,
+    time: 0,
+    loop: true,
+    ...overrides,
+  };
 }
 
 export function createLayoutStudioStore(initial: LayoutStudioState): LayoutStudioStore {
@@ -78,7 +133,7 @@ export function selectionAfterPick(
   if (!target) return additive ? selection : null;
   if (target.kind === 'camera') return { kind: 'camera' };
   if (!additive) return { kind: 'entity', entityId: target.entityId };
-  const held = selection?.kind === 'entity' ? [selection.entityId] : selection?.kind === 'entities' ? selection.entityIds : [];
+  const held = selectedEntityIds(selection);
   const next = held.includes(target.entityId) ? held.filter((id) => id !== target.entityId) : [...held, target.entityId];
   if (next.length === 0) return null;
   return next.length === 1 ? { kind: 'entity', entityId: next[0] } : { kind: 'entities', entityIds: next };

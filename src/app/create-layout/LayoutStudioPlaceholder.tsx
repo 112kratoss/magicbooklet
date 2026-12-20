@@ -1,5 +1,6 @@
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
+import { STUDIO_TIMELINE_STYLE } from './layout-studio-styles';
 import {
   LAYOUT_STUDIO_FRAME_CLASS,
   LAYOUT_STUDIO_FRAME_STYLE,
@@ -22,7 +23,7 @@ export default function LayoutStudioPlaceholder() {
       <div className="col-span-2 h-14 rounded-2xl bg-[var(--ui-surface-1)]" aria-hidden />
       <div className={`${LAYOUT_STUDIO_SIDE_CLASS} bg-[var(--ui-surface-1)]`} aria-hidden />
       <div className={`${LAYOUT_STUDIO_VIEW_CLASS} bg-[var(--ui-surface-inset)]`} aria-hidden />
-      <div className="col-span-2 h-16 rounded-3xl bg-[var(--ui-surface-1)]" aria-hidden />
+      <div className="col-span-2 rounded-3xl bg-[var(--ui-surface-1)]" style={STUDIO_TIMELINE_STYLE} aria-hidden />
     </div>
   );
 }

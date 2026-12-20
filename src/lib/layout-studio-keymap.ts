@@ -11,7 +11,16 @@ export type LayoutStudioCommand =
   | { kind: 'toStart' }
   | { kind: 'toEnd' }
   | { kind: 'toggleCameraView' }
-  | { kind: 'openHelp' };
+  | { kind: 'openHelp' }
+  | { kind: 'undo' }
+  | { kind: 'redo' }
+  | { kind: 'duplicate' }
+  | { kind: 'remove' }
+  | { kind: 'gizmo'; gizmo: 'translate' | 'rotate' }
+  | { kind: 'toggleMarkTool' }
+  | { kind: 'mode'; mode: 'stage' | 'shoot' }
+  /** Puts down what is held: the tool first, then the selection. */
+  | { kind: 'letGo' };
 
 export interface LayoutStudioKey {
   key: string;
@@ -34,8 +43,21 @@ export interface LayoutStudioKeyTarget {
 
 export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudioKeyTarget): LayoutStudioCommand | null {
   if (key.isComposing || target.editable) return null;
-  // A chord with Alt, Ctrl or Cmd is the browser's (Cmd+← goes back) until the studio claims one.
-  if (key.altKey || key.ctrlKey || key.metaKey) return null;
+  // A chord with Alt, Ctrl or Cmd is the browser's (Cmd+← goes back), but for the three the studio
+  // claims: undo, redo and duplicate. In a text field they stay the field's own, by the line above.
+  if (key.altKey) return null;
+  if (key.ctrlKey || key.metaKey) {
+    switch (key.key.toLowerCase()) {
+      case 'z':
+        return key.shiftKey ? { kind: 'redo' } : { kind: 'undo' };
+      case 'y':
+        return key.shiftKey ? null : { kind: 'redo' };
+      case 'd':
+        return key.shiftKey ? null : { kind: 'duplicate' };
+      default:
+        return null;
+    }
+  }
 
   switch (key.key) {
     case ' ':
@@ -59,6 +81,24 @@ export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudi
       return { kind: 'toggleCameraView' };
     case '?':
       return { kind: 'openHelp' };
+    case 'g':
+    case 'G':
+      return { kind: 'gizmo', gizmo: 'translate' };
+    case 'r':
+    case 'R':
+      return { kind: 'gizmo', gizmo: 'rotate' };
+    case 'm':
+    case 'M':
+      return { kind: 'toggleMarkTool' };
+    case '1':
+      return { kind: 'mode', mode: 'stage' };
+    case '2':
+      return { kind: 'mode', mode: 'shoot' };
+    case 'Delete':
+    case 'Backspace':
+      return { kind: 'remove' };
+    case 'Escape':
+      return { kind: 'letGo' };
     default:
       return null;
   }

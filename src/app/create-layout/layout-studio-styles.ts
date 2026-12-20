@@ -1,0 +1,70 @@
+// The studio's one-off looks, as styles. They are used by this one page, and every utility class
+// the signed-in stylesheet holds is sent with every signed-in page (route-style-two-sheet-order.test.ts
+// caps its size), so what only the studio needs is written here and not as a utility.
+import type { CSSProperties } from 'react';
+
+/** A text field, a number field or a select: 44px tall, the floor for something pressed. */
+export const STUDIO_FIELD_STYLE: CSSProperties = {
+  height: '2.75rem',
+  width: '100%',
+  minWidth: 0,
+  borderRadius: 'var(--ui-radius-md)',
+  border: '1px solid var(--ui-border-default)',
+  backgroundColor: 'var(--ui-surface-inset)',
+  color: 'var(--ui-text-primary)',
+  padding: '0 0.75rem',
+  fontSize: '0.875rem',
+};
+
+export const STUDIO_STACK_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem' };
+export const STUDIO_SECTION_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.25rem 0.75rem 0.75rem' };
+export const STUDIO_PAIR_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' };
+export const STUDIO_FIELD_WITH_BUTTON_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end' };
+export const STUDIO_LIST_STYLE: CSSProperties = { maxHeight: '17rem', overflowY: 'auto' };
+export const STUDIO_SWATCH_GRID_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(4, 2.75rem)', gap: '0.25rem' };
+export const STUDIO_SWATCH_STYLE: CSSProperties = { height: '2.75rem', width: '2.75rem', borderRadius: 'var(--ui-radius-md)' };
+export const STUDIO_SWATCH_ON_STYLE: CSSProperties = { ...STUDIO_SWATCH_STYLE, backgroundColor: 'var(--ui-primary-selected)' };
+export const STUDIO_DISABLED_STYLE: CSSProperties = { opacity: 0.4, cursor: 'default' };
+export const STUDIO_PRESSED_STYLE: CSSProperties = { color: 'var(--ui-primary)' };
+export const STUDIO_REFUSED_STYLE: CSSProperties = { color: 'var(--ui-accent-danger)' };
+export const STUDIO_SELECTED_ROW_STYLE: CSSProperties = { backgroundColor: 'var(--ui-primary-selected)' };
+
+/** The timeline: the transport's row over the lane of marks. Shared with the loading placeholder. */
+export const STUDIO_TIMELINE_STYLE: CSSProperties = { height: '6.5rem' };
+export const STUDIO_TIMELINE_TRACKS_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: '1 1 0%' };
+// A range's thumb stops half its width short of each end; the lane is inset by as much, so a mark
+// stands under the place the scrubber shows for its time.
+export const STUDIO_LANE_STYLE: CSSProperties = { position: 'relative', height: '2.75rem', margin: '0 0.5rem' };
+export const STUDIO_LANE_NOTE_STYLE: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center' };
+export const STUDIO_CONFLICT_STYLE: CSSProperties = {
+  position: 'fixed',
+  top: '5rem',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  width: 'min(40rem, calc(100vw - 2rem))',
+  zIndex: 30,
+};
+
+export function markChipStyle(fraction: number, selected: boolean): CSSProperties {
+  return {
+    position: 'absolute',
+    top: 0,
+    left: `${(fraction * 100).toFixed(3)}%`,
+    transform: 'translateX(-50%)',
+    height: '2.75rem',
+    width: '1.75rem',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 'var(--ui-radius-sm)',
+    color: selected ? 'var(--ui-primary)' : 'var(--ui-text-secondary)',
+  };
+}
+
+export const STUDIO_MARK_GLYPH_STYLE: CSSProperties = {
+  height: '0.75rem',
+  width: '0.75rem',
+  transform: 'rotate(45deg)',
+  borderRadius: '2px',
+  backgroundColor: 'currentColor',
+};

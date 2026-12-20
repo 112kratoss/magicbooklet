@@ -32,7 +32,7 @@ describe("Layout Studio's keys", () => {
   });
 
   it('does nothing for a key it has no use for', () => {
-    for (const key of ['a', 'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'Delete']) {
+    for (const key of ['a', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'x', '3']) {
       expect(layoutStudioCommandFor(press(key), onView)).toBeNull();
     }
   });

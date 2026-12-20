@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { MonitorUp } from 'lucide-react';
+import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
-import { StatusCallout } from '@/components/DesignSystem';
+import { Button, StatusCallout } from '@/components/DesignSystem';
 import { layoutStudioCommandFor, layoutStudioKeyTargetOf, type LayoutStudioCommand } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
@@ -11,20 +11,27 @@ import {
   SAMPLE_LAYOUT_SHOT_ID,
   SAMPLE_LAYOUT_TITLE,
 } from '@/lib/layout-studio-sample-scene';
+import { createLayoutStudioApi } from '@/lib/layout-studio-api';
+import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
+import { createLayoutSaveCoordinator, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import {
   clampToShot,
   createLayoutStudioStore,
+  initialLayoutStudioState,
   shotDuration,
   shotFps,
   type LayoutStudioStore,
 } from '@/lib/layout-studio-store';
 import { snapToFrame, stepFrames } from '@/lib/layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { LayoutStudioProvider } from '@/lib/use-layout-studio';
+import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
-import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE } from './layout-studio-frame';
+import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSceneOutline from './LayoutSceneOutline';
+import LayoutShootPanel from './LayoutShootPanel';
+import LayoutStagePanel from './LayoutStagePanel';
+import { STUDIO_CONFLICT_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
 import LayoutStudioBar from './LayoutStudioBar';
 import LayoutTimeline from './LayoutTimeline';
 import LayoutViewport from './LayoutViewport';
@@ -41,29 +48,87 @@ function subscribeToScreen(onChange: () => void): () => void {
 
 const screenIsRoomy = (): boolean => (typeof window.matchMedia === 'function' ? window.matchMedia(ROOMY_SCREEN).matches : true);
 
-function createSampleStore(): LayoutStudioStore {
-  return createLayoutStudioStore({
-    title: SAMPLE_LAYOUT_TITLE,
-    mode: 'shoot',
-    // Until editing lands the view only shows and plays the layout.
-    readOnly: true,
-    doc: buildSampleLayout(),
-    sceneId: SAMPLE_LAYOUT_SCENE_ID,
-    shotId: SAMPLE_LAYOUT_SHOT_ID,
-    selection: null,
-    tool: null,
-    lookThrough: false,
-    pipSize: 'small',
-    showMarks: true,
-    showPaths: true,
-    playing: false,
-    time: 0,
-    loop: true,
+export interface LayoutStudio {
+  store: LayoutStudioStore;
+  controller: LayoutStudioController;
+  saves: LayoutSaveCoordinator;
+  /** The stored layout the page's address names, to be opened once the studio is up. */
+  openId: string | null;
+}
+
+/** The address of a stored layout: the studio's own page with the layout's id. */
+const layoutAddress = (id: string): string => `${window.location.pathname}?id=${encodeURIComponent(id)}`;
+
+/**
+ * One studio: its store, the one writer of its document, and what stores it. An address with `?id=`
+ * opens that layout. Without one the page opens on the sample, which is stored as a layout of the
+ * creator's own by the first change they make to it.
+ */
+function createStudio(): LayoutStudio {
+  const openId = new URLSearchParams(window.location.search).get('id');
+  const store = createLayoutStudioStore(
+    initialLayoutStudioState(
+      openId
+        ? { loadState: 'loading' }
+        : { title: SAMPLE_LAYOUT_TITLE, doc: buildSampleLayout(), sceneId: SAMPLE_LAYOUT_SCENE_ID, shotId: SAMPLE_LAYOUT_SHOT_ID },
+    ),
+  );
+  const controller = createLayoutStudioController(store);
+  const saves = createLayoutSaveCoordinator({
+    store,
+    api: createLayoutStudioApi(),
+    replaceDocument: controller.replaceDocument,
+    copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
+    // The address then names the layout, so a reload opens it and not the sample.
+    onStored: (id) => window.history.replaceState(window.history.state, '', layoutAddress(id)),
   });
+  return { store, controller, saves, openId };
+}
+
+type LayoutStudioTransportCommand = Extract<
+  LayoutStudioCommand,
+  { kind: 'togglePlay' | 'stepFrames' | 'stepSeconds' | 'toStart' | 'toEnd' | 'toggleCameraView' }
+>;
+type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioTransportCommand | { kind: 'openHelp' }>;
+
+/** Runs a key's editing command: the same calls the panels' buttons make. */
+export function runLayoutStudioEdit({ store, controller }: Pick<LayoutStudio, 'store' | 'controller'>, command: LayoutStudioEditCommand): void {
+  const state = store.getState();
+  switch (command.kind) {
+    case 'undo':
+      controller.undo();
+      return;
+    case 'redo':
+      controller.redo();
+      return;
+    case 'duplicate':
+      controller.duplicateSelected();
+      return;
+    case 'remove':
+      // A key pressed with nothing selected is a slip, not a request to be told off for.
+      if (state.selection) controller.removeSelected();
+      return;
+    case 'gizmo':
+      store.setState({ gizmo: command.gizmo });
+      return;
+    case 'toggleMarkTool':
+      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
+      return;
+    case 'mode':
+      store.setState({ mode: command.mode, tool: null });
+      return;
+    case 'letGo':
+      store.setState(state.tool ? { tool: null } : { selection: null });
+      return;
+  }
+}
+
+function isTransportCommand(command: LayoutStudioCommand): command is LayoutStudioTransportCommand {
+  return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView'].includes(command.kind);
 }
 
 /** Runs a transport command against the store. The one place the clock is moved from the page. */
-export function runLayoutStudioCommand(store: LayoutStudioStore, command: Exclude<LayoutStudioCommand, { kind: 'openHelp' }>): void {
+export function runLayoutStudioCommand(store: LayoutStudioStore, command: LayoutStudioTransportCommand): void {
   const state = store.getState();
   const duration = shotDuration(state);
   const fps = shotFps(state);
@@ -93,8 +158,33 @@ export function runLayoutStudioCommand(store: LayoutStudioStore, command: Exclud
 }
 
 export default function LayoutStudioClient() {
-  // One store for this studio, made once: nothing about it lives at module level.
-  const [store] = useState(createSampleStore);
+  // One studio for this page, made once: nothing about it lives at module level.
+  const [studio] = useState(createStudio);
+  const { store, saves, openId } = studio;
+  const loadState = useSyncExternalStore(store.subscribe, () => store.getState().loadState, () => store.getState().loadState);
+  const mode = useSyncExternalStore(store.subscribe, () => store.getState().mode, () => store.getState().mode);
+  const conflict = useSyncExternalStore(
+    store.subscribe,
+    () => store.getState().saveState === 'conflict',
+    () => false,
+  );
+
+  useEffect(() => {
+    const stop = saves.start();
+    if (openId && store.getState().loadState === 'loading') void saves.open(openId);
+    // Leaving the page sends what is unsaved, as a request the browser finishes after the page.
+    const onLeave = () => void saves.flush({ leaving: true });
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') onLeave();
+    };
+    window.addEventListener('pagehide', onLeave);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      window.removeEventListener('pagehide', onLeave);
+      document.removeEventListener('visibilitychange', onHidden);
+      stop();
+    };
+  }, [saves, store, openId]);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const roomy = useSyncExternalStore(subscribeToScreen, screenIsRoomy, () => true);
@@ -125,11 +215,12 @@ export default function LayoutStudioClient() {
       if (!command) return;
       event.preventDefault();
       if (command.kind === 'openHelp') setHelpOpen(true);
-      else runLayoutStudioCommand(store, command);
+      else if (isTransportCommand(command)) runLayoutStudioCommand(store, command);
+      else runLayoutStudioEdit(studio, command);
     };
     root.addEventListener('keydown', onKeyDown);
     return () => root.removeEventListener('keydown', onKeyDown);
-  }, [store, roomy]);
+  }, [store, studio, roomy, loadState]);
 
   if (!roomy) {
     return (
@@ -144,16 +235,71 @@ export default function LayoutStudioClient() {
     );
   }
 
+  if (loadState === 'missing' || loadState === 'failed') {
+    const words = loadState === 'missing' ? LAYOUT_STUDIO_WORDS.notFound : LAYOUT_STUDIO_WORDS.openFailed;
+    return (
+      <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6" data-layout-studio={loadState}>
+        <StatusCallout
+          tone={loadState === 'missing' ? 'neutral' : 'danger'}
+          icon={loadState === 'missing' ? FileQuestion : TriangleAlert}
+          title={words.title}
+          body={words.body}
+          action={
+            loadState === 'missing' ? (
+              <Button variant="primary" href="/create-layout" prefetch={false}>
+                {LAYOUT_STUDIO_WORDS.notFound.startNew}
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={() => (openId ? void saves.open(openId) : undefined)}>
+                {LAYOUT_STUDIO_WORDS.openFailed.retry}
+              </Button>
+            )
+          }
+          className="max-w-xl"
+        />
+      </div>
+    );
+  }
+
   return (
     <LayoutStudioProvider value={store}>
-      <div ref={rootRef} className={LAYOUT_STUDIO_FRAME_CLASS} style={LAYOUT_STUDIO_FRAME_STYLE} data-layout-studio="ready">
-        <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
-        <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
-        <LayoutSceneOutline />
-        <LayoutViewport />
-        <LayoutTimeline />
-      </div>
-      {helpOpen ? <LayoutHelpPanel onClose={closeHelp} /> : null}
+      <LayoutStudioActionsProvider value={studio}>
+        <div
+          ref={rootRef}
+          className={LAYOUT_STUDIO_FRAME_CLASS}
+          style={LAYOUT_STUDIO_FRAME_STYLE}
+          data-layout-studio={loadState === 'loading' ? 'opening' : 'ready'}
+        >
+          <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
+          <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
+          <div className={LAYOUT_STUDIO_SIDE_CLASS} style={STUDIO_STACK_STYLE} data-layout-studio-side={mode}>
+            <LayoutSceneOutline />
+            {mode === 'shoot' ? <LayoutShootPanel /> : <LayoutStagePanel />}
+          </div>
+          <LayoutViewport />
+          <LayoutTimeline />
+        </div>
+        {conflict ? (
+          <div style={STUDIO_CONFLICT_STYLE} data-layout-studio-conflict>
+            <StatusCallout
+              tone="warning"
+              icon={TriangleAlert}
+              title={LAYOUT_STUDIO_WORDS.changedElsewhere.title}
+              action={
+                <div className="flex items-center gap-2">
+                  <Button variant="primary" onClick={() => void saves.loadNewer()}>
+                    {LAYOUT_STUDIO_WORDS.changedElsewhere.loadNewer}
+                  </Button>
+                  <Button variant="secondary" onClick={() => void saves.keepMineAsCopy()}>
+                    {LAYOUT_STUDIO_WORDS.changedElsewhere.keepMine}
+                  </Button>
+                </div>
+              }
+            />
+          </div>
+        ) : null}
+        {helpOpen ? <LayoutHelpPanel onClose={closeHelp} /> : null}
+      </LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );
 }

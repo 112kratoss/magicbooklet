@@ -24,6 +24,7 @@ import { entityHeight } from '../engine/assets'
 import { headingOf } from '../engine/path'
 import type { Entity, LightingPresetId, Scene as DocScene, Shot } from '../engine/types'
 import {
+  isKitAsset,
   sceneOf,
   selectedEntityIds,
   shotOf,
@@ -80,6 +81,7 @@ export class SceneManager {
   private resizeObserver: ResizeObserver | null = null
   /** The canvas's size in CSS pixels, kept by the observer so the loop never measures layout. */
   private viewSize = { w: 1, h: 1 }
+  private sizeScratch = new THREE.Vector2()
 
   /** Free navigation camera. */
   private freeCam: THREE.PerspectiveCamera
@@ -157,6 +159,10 @@ export class SceneManager {
 
   private raf = 0
   private lastFrameAt = 0
+  // Upstream drew every frame of every second. The view now draws when
+  // something it shows has changed: the document, the session, the clock, the
+  // view's own camera, a drag, its size. An idle studio draws nothing.
+  private needsRender = true
   private disposed = false
   private unsubscribers: (() => void)[] = []
   /** True while an export owns the scene — the live loop stands down. */
@@ -251,6 +257,8 @@ export class SceneManager {
     this.transform = new TransformControls(this.freeCam, canvas)
     this.transform.setTranslationSnap(0.05)
     this.transform.setRotationSnap(THREE.MathUtils.degToRad(15))
+    // The gizmo tells of a hover that lights an axis and of every step of a drag.
+    this.transform.addEventListener('change', () => this.requestRender())
     this.transform.addEventListener('dragging-changed', (e) => {
       const dragging = (e as unknown as { value: boolean }).value
       this.controls.enabled = !dragging
@@ -276,6 +284,7 @@ export class SceneManager {
     // Store subscriptions: rebuild world on doc/scene/shot change.
     this.unsubscribers.push(
       this.host.subscribe((state, prev) => {
+        this.needsRender = true
         if (
           state.doc !== prev.doc ||
           state.sceneId !== prev.sceneId ||
@@ -302,8 +311,14 @@ export class SceneManager {
     this.loop()
   }
 
+  /** Asks for one more frame. For whoever changed something the view cannot see change. */
+  requestRender(): void {
+    this.needsRender = true
+  }
+
   /** Points the free view at what is selected. */
   focusSelection(): void {
+    this.needsRender = true
     const target = this.selectedObject()
     if (target) {
       const p = new THREE.Vector3()
@@ -324,6 +339,7 @@ export class SceneManager {
   private measureCanvas(): void {
     const rect = this.canvas.getBoundingClientRect()
     this.viewSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) }
+    this.needsRender = true
   }
 
   /* ------------------------------ lifecycle ----------------------------- */
@@ -858,15 +874,20 @@ export class SceneManager {
     if (!sel) return null
     if (sel.kind === 'entity') return this.visuals.get(sel.entityId)?.root ?? null
     if (sel.kind === 'entities') {
-      const last = sel.entityIds[sel.entityIds.length - 1]
+      // The last subject that is not the set: the gizmo sits on it, and the
+      // rest of the group follows it.
+      const ids = sel.entityIds.filter((id) => !isKitAsset(this.visuals.get(id)?.entity.assetId))
+      const last = ids[ids.length - 1] ?? sel.entityIds[sel.entityIds.length - 1]
       return last ? (this.visuals.get(last)?.root ?? null) : null
     }
+    if (sel.kind === 'mark') return sel.entityId === 'camera' ? this.cameraBody : (this.visuals.get(sel.entityId)?.root ?? null)
     if (sel.kind === 'camera') return this.cameraBody
     return null
   }
 
   /** Set the gizmo mode; entities rotate around Y only (they stay upright). */
   setGizmoMode(mode: 'translate' | 'rotate'): void {
+    this.needsRender = true
     this.transform.setMode(mode)
     this.applyGizmoAxisLimits()
   }
@@ -900,7 +921,9 @@ export class SceneManager {
     if (obj && !s.lookThrough && s.mode !== 'deliver' && !s.readOnly) {
       // Entities are transformable in BOTH Stage and Shoot (move/rotate);
       // the camera body likewise (drags commit to the active camera mark).
-      if (isEntitySel) this.transform.attach(obj)
+      // A set is the room, not a thing in it: it is picked, never dragged.
+      const kitOnly = selectedEntityIds(s.selection).every((id) => isKitAsset(this.visuals.get(id)?.entity.assetId))
+      if (isEntitySel && !kitOnly) this.transform.attach(obj)
       if (s.selection?.kind === 'camera') this.transform.attach(this.cameraBody)
       this.applyGizmoAxisLimits()
     }
@@ -976,7 +999,7 @@ export class SceneManager {
   /** Snapshot doc transforms of every selected entity when a drag starts. */
   private beginGizmoDrag(): void {
     const s = this.currentState()
-    const ids = selectedEntityIds(s.selection)
+    const ids = selectedEntityIds(s.selection).filter((id) => !isKitAsset(this.visuals.get(id)?.entity.assetId))
     if (ids.length === 0) {
       this.dragStart = null
       this.dragAnchorId = null
@@ -1029,7 +1052,7 @@ export class SceneManager {
       return
     }
 
-    const ids = selectedEntityIds(sel)
+    const ids = selectedEntityIds(sel).filter((id) => !isKitAsset(this.visuals.get(id)?.entity.assetId))
     if (ids.length === 0) return
     const anchorId = this.dragAnchorId ?? ids[ids.length - 1]!
     const anchorVisual = this.visuals.get(anchorId)
@@ -1048,10 +1071,20 @@ export class SceneManager {
       const start = dragStart?.get(id)
       const next =
         id === anchorId ? anchorNow : anchorStart && start ? this.groupTransformed(start, anchorStart, anchorNow) : null
-      if (!next) continue
-      moves.push({ entityId: id, x: next.pos.x, y: Math.max(0, next.pos.y), z: next.pos.z, rotationY: next.rotY })
+      if (!next || !start) continue
+      // How far the hand moved it, not where it ended: a subject that walks
+      // is drawn where its path has it, which is not where the document's
+      // transform is, and the owner of the document moves both by this much.
+      moves.push({
+        entityId: id,
+        dx: next.pos.x - start.pos.x,
+        dy: next.pos.y - start.pos.y,
+        dz: next.pos.z - start.pos.z,
+        dRotationY: next.rotY - start.rotY
+      })
     }
     if (moves.length > 0) this.host.report({ kind: 'moved', moves })
+    this.requestRender()
   }
 
   /**
@@ -1063,6 +1096,7 @@ export class SceneManager {
     for (const visual of this.visuals.values()) this.applyEntityBase(visual)
     this.applyTime(this.currentState().time)
     this.syncSelection()
+    this.requestRender()
   }
 
   /**
@@ -1094,9 +1128,9 @@ export class SceneManager {
         .intersectObjects(others, true)
         .filter((h) => !(h.object instanceof THREE.Sprite))
       const surfaceY = hits.length > 0 ? Math.max(0, hits[0]!.point.y) : 0
-      const newY = visual.root.position.y + (surfaceY - box.min.y)
-      const t = visual.entity.transform
-      moves.push({ entityId: id, x: t.position.x, y: newY, z: t.position.z, rotationY: t.rotationY })
+      const dy = surfaceY - box.min.y
+      if (Math.abs(dy) < 1e-4 || isKitAsset(visual.entity.assetId)) continue
+      moves.push({ entityId: id, dx: 0, dy, dz: 0, dRotationY: 0 })
     }
     if (moves.length > 0) this.host.report({ kind: 'moved', moves })
   }
@@ -1281,18 +1315,24 @@ export class SceneManager {
       else this.host.setClock({ time: this.shot.duration, playing: false })
       s = this.currentState()
     }
-    this.applyTime(s.time)
-    this.controls.update()
-    if (this.viewHelper?.animating) this.viewHelper.update(dt)
+    // true while the view's camera is still moving: a drag, or the glide after one.
+    const cameraMoved = this.controls.update()
+    const helperMoving = !!this.viewHelper?.animating
+    if (helperMoving) this.viewHelper!.update(dt)
 
     // Resize
     const { w, h } = this.viewSize
-    const size = this.renderer.getSize(new THREE.Vector2())
-    if (size.x !== w || size.y !== h) {
+    const size = this.renderer.getSize(this.sizeScratch)
+    const resized = size.x !== w || size.y !== h
+    if (resized) {
       this.renderer.setSize(w, h, false)
       this.freeCam.aspect = w / h
       this.freeCam.updateProjectionMatrix()
     }
+
+    if (!(this.needsRender || cameraMoved || helperMoving || resized || s.playing || this.transform.dragging)) return
+    this.needsRender = false
+    this.applyTime(s.time)
 
     this.overlay.visible = s.mode !== 'deliver'
     this.cameraBody.visible = !s.lookThrough && s.mode !== 'deliver'

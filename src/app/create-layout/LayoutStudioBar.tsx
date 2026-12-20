@@ -1,11 +1,21 @@
 'use client';
 
 import type { Ref } from 'react';
-import { CircleHelp } from 'lucide-react';
+import { CircleHelp, Redo2, Undo2 } from 'lucide-react';
 
-import { Text } from '@/components/DesignSystem';
+import { Button, SegmentedControl, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { useLayoutStudio } from '@/lib/use-layout-studio';
+import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
+
+import { STUDIO_REFUSED_STYLE } from './layout-studio-styles';
+import { StudioIconButton } from './LayoutStudioFields';
+
+type EditMode = 'stage' | 'shoot';
+
+const MODE_OPTIONS: readonly SegmentedControlOption<EditMode>[] = [
+  { value: 'stage', label: LAYOUT_STUDIO_WORDS.modes.stage },
+  { value: 'shoot', label: LAYOUT_STUDIO_WORDS.modes.shoot },
+];
 
 export default function LayoutStudioBar({
   onOpenHelp,
@@ -14,14 +24,56 @@ export default function LayoutStudioBar({
   onOpenHelp: () => void;
   helpButtonRef: Ref<HTMLButtonElement>;
 }) {
+  const store = useLayoutStudioStore();
+  const { controller, saves } = useLayoutStudioActions();
   const title = useLayoutStudio((state) => state.title);
+  const mode = useLayoutStudio((state) => state.mode);
+  const canUndo = useLayoutStudio((state) => state.canUndo);
+  const canRedo = useLayoutStudio((state) => state.canRedo);
+  const saveState = useLayoutStudio((state) => state.saveState);
+  const notice = useLayoutStudio((state) => state.notice);
+  const words = LAYOUT_STUDIO_WORDS.bar;
+
   return (
-    <div className="col-span-2 flex h-14 items-center justify-between gap-3 rounded-2xl bg-[var(--ui-surface-1)] pl-5 pr-1">
-      <div className="min-w-0" data-layout-studio-title>
+    <div className="col-span-2 flex h-14 items-center gap-3 rounded-2xl bg-[var(--ui-surface-1)] pl-5 pr-1">
+      <div className="min-w-0 shrink-0" data-layout-studio-title>
         <Text as="p" variant="cardTitle" className="truncate">
           {title}
         </Text>
       </div>
+      <SegmentedControl<EditMode>
+        options={MODE_OPTIONS}
+        value={mode === 'shoot' ? 'shoot' : 'stage'}
+        // Changing step puts the tool down: a tool belongs to the panel that offered it.
+        onChange={(value) => store.setState({ mode: value, tool: null })}
+        ariaLabel={LAYOUT_STUDIO_WORDS.modes.label}
+        size="compact"
+        fill={false}
+      />
+      {/* What the last edit was, or why one was turned down. A screen reader hears each as it changes. */}
+      <div className="min-w-0 flex-1" role="status" data-layout-studio-notice>
+        <Text
+          as="p"
+          variant="bodySm"
+          className="truncate"
+          // The key says a repeat of the same words again.
+          key={notice?.n ?? 0}
+        >
+          <span style={notice?.tone === 'refused' ? STUDIO_REFUSED_STYLE : undefined}>{notice?.text ?? ''}</span>
+        </Text>
+      </div>
+      <div className="flex shrink-0 items-center gap-2" data-layout-studio-save={saveState}>
+        <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
+          {words.save[saveState]}
+        </Text>
+        {saveState === 'failed' ? (
+          <Button variant="ghost" onClick={() => void saves.retry()}>
+            {words.saveAgain}
+          </Button>
+        ) : null}
+      </div>
+      <StudioIconButton label={words.undo} icon={Undo2} disabled={!canUndo} onClick={() => controller.undo()} dataName="undo" />
+      <StudioIconButton label={words.redo} icon={Redo2} disabled={!canRedo} onClick={() => controller.redo()} dataName="redo" />
       {/* The design system's icon button, by its class: the help dialog gives the focus back to this one. */}
       <button
         ref={helpButtonRef}

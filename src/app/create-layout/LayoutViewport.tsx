@@ -6,7 +6,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Button, SegmentedControl, StatusCallout, type SegmentedControlOption } from '@/components/DesignSystem';
 import { createViewportHost } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
+import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import type { ViewportGesture } from '@/lib/layout-view-host';
 import { SceneManager } from '@/vendor/blockout/viewport/SceneManager';
 
@@ -31,6 +31,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
  */
 export default function LayoutViewport() {
   const store = useLayoutStudioStore();
+  const { controller } = useLayoutStudioActions();
   const wellRef = useRef<HTMLDivElement | null>(null);
   const descriptionId = useId();
   const [failed, setFailed] = useState(false);
@@ -64,6 +65,8 @@ export default function LayoutViewport() {
         canvas,
         createViewportHost(store, (gesture) => {
           if (reported.length < 100) reported.push(gesture);
+          // The view says what the hand did; the controller decides what it does to the layout.
+          controller.gesture(gesture);
         }),
       );
     } catch (error) {
@@ -73,6 +76,12 @@ export default function LayoutViewport() {
       window.reportError?.(error);
       return;
     }
+
+    controller.attachView(view);
+    view.setGizmoMode(store.getState().gizmo);
+    const unsubscribeGizmo = store.subscribe((state, previous) => {
+      if (state.gizmo !== previous.gizmo) view.setGizmoMode(state.gizmo);
+    });
 
     // The sign that the page's script has run and the scene is on screen; the E2E spec waits for it.
     const markReady = () => {
@@ -94,7 +103,7 @@ export default function LayoutViewport() {
     if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1') {
       void import('@/lib/layout-studio-test-handle').then(({ createLayoutStudioTestHandle, LAYOUT_STUDIO_TEST_GLOBAL }) => {
         if (unmounted) return;
-        const handle = createLayoutStudioTestHandle(view, store, reported);
+        const handle = createLayoutStudioTestHandle(view, store, reported, controller);
         const globals = window as unknown as Record<string, unknown>;
         globals[LAYOUT_STUDIO_TEST_GLOBAL] = handle;
         removeTestHandle = () => {
@@ -112,10 +121,12 @@ export default function LayoutViewport() {
       canvas.removeEventListener('blur', onBlur);
       setCanvasFocused(false);
       removeTestHandle?.();
+      unsubscribeGizmo();
+      controller.attachView(null);
       view.dispose();
       canvas.remove();
     };
-  }, [store, descriptionId, attempt]);
+  }, [store, controller, descriptionId, attempt]);
 
   return (
     <div

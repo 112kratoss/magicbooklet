@@ -160,6 +160,20 @@ Also changed:
 - A press picks on the way up and only if it stayed put, so starting an orbit
   over a subject no longer selects it.
 - A shot that does not loop stops on its last moment.
+- **It draws when something changed, not every frame.** Upstream rendered at
+  the display's rate whether or not anything moved. The loop still runs, but a
+  frame is drawn only when the host's state changed, the view's own camera is
+  moving, a shot is playing, a gizmo is hovered or dragged, or the canvas
+  changed size; `requestRender()` asks for one more. An idle studio draws
+  nothing (`counts.frames` stands still), which
+  `tests/e2e/layout-studio.spec.ts` holds.
+- **A drag is reported as a distance.** `moved` carries how far each subject
+  was moved and turned (`dx`, `dy`, `dz`, `dRotationY`), not where it ended. A
+  subject with marks is drawn where the shot has it at the playhead, which is
+  not where its transform says, so only the distance is true of both, and the
+  document's owner moves the transform and the marks by it.
+- **A set is picked, never dragged.** The gizmo does not attach to an
+  environment kit, and a kit in a group selection is left where it is.
 - Through the shot camera, the camera's own key marks and the boxes around the
   other members of a multi-selection are not drawn: a key's mark stands where
   the camera does, and the nearest one filled a third of the frame.

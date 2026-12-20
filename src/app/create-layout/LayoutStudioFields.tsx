@@ -1,0 +1,180 @@
+'use client';
+
+import { useId, type ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
+
+import { Text } from '@/components/DesignSystem';
+
+import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_STYLE, STUDIO_PRESSED_STYLE } from './layout-studio-styles';
+
+/** A label over what it names. `children` is given the id the label points at. */
+export function StudioField({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={id}>
+        <Text as="span" variant="label" className="text-[var(--ui-text-secondary)]">
+          {label}
+        </Text>
+      </label>
+      {children(id)}
+    </div>
+  );
+}
+
+/**
+ * A number that is written to the layout when the field is left or Enter is pressed, not on every
+ * keystroke: "1" on the way to "12" is not a place to put anyone. The field is keyed by the value
+ * it shows, so an undo or an edit made elsewhere puts the new number in it.
+ */
+export function StudioNumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+  dataName,
+}: {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onCommit: (value: number) => void;
+  dataName?: string;
+}) {
+  const shown = String(Math.round(value * 100) / 100);
+  return (
+    <StudioField label={label}>
+      {(id) => (
+        <input
+          key={shown}
+          id={id}
+          type="number"
+          inputMode="decimal"
+          defaultValue={shown}
+          min={min}
+          max={max}
+          step={step ?? 'any'}
+          className="ui-focus-ring"
+          style={STUDIO_FIELD_STYLE}
+          data-layout-studio-field={dataName}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
+          onBlur={(event) => {
+            const typed = event.currentTarget.value.trim();
+            const next = Number(typed);
+            if (typed === '' || !Number.isFinite(next) || typed === shown) {
+              event.currentTarget.value = shown;
+              return;
+            }
+            onCommit(next);
+          }}
+        />
+      )}
+    </StudioField>
+  );
+}
+
+export interface StudioSelectOption {
+  value: string;
+  label: string;
+  group?: string;
+}
+
+export function StudioSelect({
+  label,
+  value,
+  options,
+  placeholder,
+  onChange,
+  dataName,
+}: {
+  label: string;
+  value: string;
+  options: readonly StudioSelectOption[];
+  /** A first, empty choice: "Choose". */
+  placeholder?: string;
+  onChange: (value: string) => void;
+  dataName?: string;
+}) {
+  const groups = [...new Set(options.map((option) => option.group ?? ''))];
+  return (
+    <StudioField label={label}>
+      {(id) => (
+        <select
+          id={id}
+          value={value}
+          className="ui-focus-ring"
+          style={STUDIO_FIELD_STYLE}
+          data-layout-studio-field={dataName}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        >
+          {placeholder !== undefined ? <option value="">{placeholder}</option> : null}
+          {groups.map((group) => {
+            const members = options
+              .filter((option) => (option.group ?? '') === group)
+              .map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ));
+            return group ? (
+              <optgroup key={group} label={group}>
+                {members}
+              </optgroup>
+            ) : (
+              members
+            );
+          })}
+        </select>
+      )}
+    </StudioField>
+  );
+}
+
+/** The design system's icon button, with the two states its component does not take. */
+export function StudioIconButton({
+  label,
+  icon: Icon,
+  onClick,
+  disabled = false,
+  pressed,
+  dataName,
+}: {
+  label: string;
+  icon: LucideIcon;
+  onClick: () => void;
+  disabled?: boolean;
+  pressed?: boolean;
+  dataName?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="ui-icon-button ui-focus-ring"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      // aria-disabled, not disabled: the button keeps the focus when the last undo empties the list.
+      aria-disabled={disabled || undefined}
+      style={disabled ? STUDIO_DISABLED_STYLE : pressed ? STUDIO_PRESSED_STYLE : undefined}
+      data-layout-studio-action={dataName}
+      onClick={() => {
+        if (!disabled) onClick();
+      }}
+    >
+      <Icon className="h-4 w-4" aria-hidden />
+    </button>
+  );
+}
+
+export function StudioSectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <Text as="h2" variant="label" className="px-3 pb-2 pt-1">
+      {children}
+    </Text>
+  );
+}

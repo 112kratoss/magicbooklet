@@ -145,7 +145,7 @@ describe("the layout studio's outline", () => {
   it('lists every subject by its label, and the camera', () => {
     render(inStudio(store(), <LayoutSceneOutline />));
     const rows = within(document.querySelector('[data-layout-studio-outline]') as HTMLElement).getAllByRole('button');
-    expect(rows.map((row) => row.textContent)).toEqual(['City street', 'AMARA', 'KENJI', 'Car', 'Camera']);
+    expect(rows.map((row) => row.textContent)).toEqual(['City street', 'AMARA', 'KENJI', 'Sedan', 'Camera']);
   });
 
   it('selects from the list, which is how to select without a pointer on the canvas', () => {
@@ -168,7 +168,7 @@ describe("the layout studio's outline", () => {
     render(inStudio(studio, <LayoutSceneOutline />));
     act(() => studio.setState({ selection: { kind: 'entities', entityIds: ['amara', 'car'] } }));
     const pressed = screen.getAllByRole('button').filter((row) => row.getAttribute('aria-pressed') === 'true');
-    expect(pressed.map((row) => row.textContent)).toEqual(['AMARA', 'Car']);
+    expect(pressed.map((row) => row.textContent)).toEqual(['AMARA', 'Sedan']);
   });
 
   it('does not render again for the clock', () => {
