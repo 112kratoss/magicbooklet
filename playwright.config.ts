@@ -44,6 +44,10 @@ const UNSET_APP_ENV = Object.fromEntries(
 // hands its server process only the last --require it was given, so this one goes last.
 const DEV_SERVER_PRELOAD = `--require=${JSON.stringify(path.join(__dirname, 'tests/e2e/support/dev-server.cjs'))}`;
 
+// Specs that need a 3D canvas. They run in a project of their own (below) and the default one
+// leaves them out; each begins by failing loudly where there is no WebGL, never by skipping.
+const WEBGL_SPECS = /layout-studio.*\.spec\.ts$/;
+
 export default defineConfig({
   testDir: './tests/e2e',
   // One worker, as in CI, so that only one page is open at a time. `next dev` sends its
@@ -83,8 +87,22 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: WEBGL_SPECS,
       use: {
         ...devices['Desktop Chrome'],
+      },
+    },
+    {
+      // The layout studio draws with WebGL, which Playwright's default browser, the headless shell,
+      // does not have. This project runs the full bundled Chromium in its new headless mode
+      // (`channel: 'chromium'`), which does. A runner with no GPU (CI's) draws in software.
+      name: 'chromium-webgl',
+      testMatch: WEBGL_SPECS,
+      use: {
+        ...devices['Desktop Chrome'],
+        channel: 'chromium',
+        viewport: { width: 1440, height: 900 },
+        launchOptions: { args: process.env.CI ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [] },
       },
     },
   ],

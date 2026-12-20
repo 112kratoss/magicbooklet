@@ -1,0 +1,120 @@
+// The layout studio's state: one small store per open studio, with no React and no three.js in it.
+// The 3D view reads it through a host (layout-view-host.ts) and React reads it with
+// `useLayoutStudio` (use-layout-studio.ts), each from its own slice.
+//
+// Three kinds of state live here and change at three speeds. The document changes when an edit is
+// committed. The session (mode, selection, tool, which view) changes on a press. The clock (time,
+// playing) changes every frame while a shot plays, which is why nothing drawn by React selects
+// `time`: the playhead and the timecode are written straight to the page by a subscriber.
+import {
+  sceneOf,
+  shotOf,
+  type ViewSelection,
+  type ViewportGesture,
+  type ViewportHost,
+  type ViewportHostState,
+} from './layout-view-host';
+
+export interface LayoutStudioState extends ViewportHostState {
+  title: string;
+}
+
+export type LayoutStudioListener = (state: LayoutStudioState, previous: LayoutStudioState) => void;
+
+export interface LayoutStudioStore {
+  getState(): LayoutStudioState;
+  /** Merges a patch. A patch that changes nothing tells no listener. */
+  setState(patch: Partial<LayoutStudioState>): void;
+  subscribe(listener: LayoutStudioListener): () => void;
+}
+
+export function createLayoutStudioStore(initial: LayoutStudioState): LayoutStudioStore {
+  let state = initial;
+  const listeners = new Set<LayoutStudioListener>();
+  return {
+    getState: () => state,
+    setState(patch) {
+      const keys = Object.keys(patch) as (keyof LayoutStudioState)[];
+      if (keys.every((key) => Object.is(state[key], patch[key]))) return;
+      const previous = state;
+      state = { ...state, ...patch };
+      // A copy, so a listener that unsubscribes while being told does not skip the next one.
+      for (const listener of [...listeners]) listener(state, previous);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** The length of the open shot in seconds, or 0 with no shot. */
+export function shotDuration(state: LayoutStudioState): number {
+  return shotOf(state)?.duration ?? 0;
+}
+
+/** The open shot's frame rate, or 24 with no shot. */
+export function shotFps(state: LayoutStudioState): number {
+  return shotOf(state)?.fps ?? 24;
+}
+
+/** A time held to the open shot, in seconds. */
+export function clampToShot(state: LayoutStudioState, time: number): number {
+  return Math.min(Math.max(Number.isFinite(time) ? time : 0, 0), shotDuration(state));
+}
+
+/**
+ * What a press in the view makes of the selection. A plain press selects what it landed on, or
+ * nothing. A shift-press on a subject adds it to the selection or takes it out; a shift-press on
+ * nothing keeps the selection.
+ */
+export function selectionAfterPick(
+  selection: ViewSelection,
+  target: Extract<ViewportGesture, { kind: 'picked' }>['target'],
+  additive: boolean,
+): ViewSelection {
+  if (!target) return additive ? selection : null;
+  if (target.kind === 'camera') return { kind: 'camera' };
+  if (!additive) return { kind: 'entity', entityId: target.entityId };
+  const held = selection?.kind === 'entity' ? [selection.entityId] : selection?.kind === 'entities' ? selection.entityIds : [];
+  const next = held.includes(target.entityId) ? held.filter((id) => id !== target.entityId) : [...held, target.entityId];
+  if (next.length === 0) return null;
+  return next.length === 1 ? { kind: 'entity', entityId: next[0] } : { kind: 'entities', entityIds: next };
+}
+
+/**
+ * The host the 3D view is handed. A press that picks something is a session write and is made here.
+ * Every other gesture would change the document, which only its owner may do, so it goes to
+ * `onGesture`.
+ */
+export function createViewportHost(
+  store: LayoutStudioStore,
+  onGesture: (gesture: Exclude<ViewportGesture, { kind: 'picked' }>) => void = () => {},
+): ViewportHost {
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    setClock(patch) {
+      const state = store.getState();
+      store.setState({
+        ...(patch.time === undefined ? {} : { time: clampToShot(state, patch.time) }),
+        ...(patch.playing === undefined ? {} : { playing: patch.playing }),
+      });
+    },
+    report(gesture) {
+      if (gesture.kind === 'picked') {
+        store.setState({ selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive) });
+        return;
+      }
+      if (store.getState().readOnly) return;
+      onGesture(gesture);
+    },
+  };
+}
+
+/** How many subjects the open scene holds, its set not counted. */
+export function subjectCount(state: LayoutStudioState): number {
+  return (sceneOf(state)?.entities ?? []).filter((entity) => !entity.assetId.startsWith('env.')).length;
+}

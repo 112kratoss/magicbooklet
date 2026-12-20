@@ -1,0 +1,98 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import clsx from 'clsx';
+
+import { IconButton, Surface } from '@/components/DesignSystem';
+import { shotDuration, shotFps } from '@/lib/layout-studio-store';
+import { LAYOUT_STUDIO_WORDS, scrubberValueText, timecodeReadout } from '@/lib/layout-studio-words';
+import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
+
+import { runLayoutStudioCommand } from './LayoutStudioClient';
+
+/**
+ * The transport and the scrubber.
+ *
+ * The clock changes every frame while a shot plays, so no part of this component is rendered from
+ * `time`. A subscriber writes the scrubber's position, what a screen reader hears for it and the
+ * timecode straight to their elements, and React renders the timeline again only when the shot's
+ * length, the play state or the loop switch changes.
+ */
+export default function LayoutTimeline() {
+  const store = useLayoutStudioStore();
+  const playing = useLayoutStudio((state) => state.playing);
+  const loop = useLayoutStudio((state) => state.loop);
+  const duration = useLayoutStudio(shotDuration);
+  const fps = useLayoutStudio(shotFps);
+  const scrubberRef = useRef<HTMLInputElement | null>(null);
+  const readoutRef = useRef<HTMLSpanElement | null>(null);
+  // The scrubber counts in whole frames, so its steps are exact where seconds would round.
+  const lastFrame = Math.max(1, Math.round(duration * fps));
+
+  useEffect(() => {
+    const draw = (time: number) => {
+      const scrubber = scrubberRef.current;
+      if (scrubber) {
+        scrubber.value = String(Math.round(time * fps));
+        scrubber.setAttribute('aria-valuetext', scrubberValueText(time, duration));
+      }
+      if (readoutRef.current) readoutRef.current.textContent = timecodeReadout(time, duration);
+    };
+    draw(store.getState().time);
+    return store.subscribe((state, previous) => {
+      if (state.time !== previous.time) draw(state.time);
+    });
+  }, [store, duration, fps]);
+
+  const words = LAYOUT_STUDIO_WORDS.transport;
+  return (
+    <div role="group" aria-label={words.region} className="col-span-2" data-layout-studio-timeline>
+      <Surface variant="panel" padding="none" className="flex h-18 items-center gap-2 px-3">
+      <IconButton label={words.toStart} icon={SkipBack} onClick={() => runLayoutStudioCommand(store, { kind: 'toStart' })} />
+      <IconButton
+        label={words.previousFrame}
+        icon={ChevronLeft}
+        onClick={() => runLayoutStudioCommand(store, { kind: 'stepFrames', frames: -1 })}
+      />
+      <IconButton
+        label={playing ? words.pause : words.play}
+        icon={playing ? Pause : Play}
+        onClick={() => runLayoutStudioCommand(store, { kind: 'togglePlay' })}
+      />
+      <IconButton
+        label={words.nextFrame}
+        icon={ChevronRight}
+        onClick={() => runLayoutStudioCommand(store, { kind: 'stepFrames', frames: 1 })}
+      />
+      <IconButton label={words.toEnd} icon={SkipForward} onClick={() => runLayoutStudioCommand(store, { kind: 'toEnd' })} />
+      <button
+        type="button"
+        className={clsx('ui-icon-button ui-focus-ring', loop && 'text-[var(--ui-primary)]')}
+        aria-label={words.loop}
+        title={words.loop}
+        aria-pressed={loop}
+        onClick={() => store.setState({ loop: !loop })}
+      >
+        <Repeat className="h-4 w-4" aria-hidden />
+      </button>
+      <span ref={readoutRef} className="w-36 shrink-0 text-center font-mono text-sm text-ui-text-secondary tabular-nums" data-layout-studio-timecode />
+      <input
+        ref={scrubberRef}
+        type="range"
+        min={0}
+        max={lastFrame}
+        step={1}
+        defaultValue={0}
+        aria-label={words.scrubber}
+        className="ui-focus-ring h-12 min-w-0 flex-1 cursor-pointer rounded-full accent-[var(--ui-primary)]"
+        onInput={(event) => {
+          // Scrubbing moves the playhead only: it is not an edit, so nothing but the clock changes.
+          store.setState({ playing: false, time: Math.min(Number(event.currentTarget.value) / fps, duration) });
+        }}
+        data-layout-studio-scrubber
+      />
+      </Surface>
+    </div>
+  );
+}

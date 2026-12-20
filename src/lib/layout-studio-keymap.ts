@@ -1,0 +1,83 @@
+// Which key does what in Layout Studio. Pure: a key event's facts in, a command out, so every row
+// of the table and every exclusion is tested without a page.
+//
+// The studio hears keys on its own root element, never on the window, so a shortcut cannot fire
+// while the focus is in another part of the app (upstream's viewport listened on the window).
+
+export type LayoutStudioCommand =
+  | { kind: 'togglePlay' }
+  | { kind: 'stepFrames'; frames: number }
+  | { kind: 'stepSeconds'; seconds: number }
+  | { kind: 'toStart' }
+  | { kind: 'toEnd' }
+  | { kind: 'toggleCameraView' }
+  | { kind: 'openHelp' };
+
+export interface LayoutStudioKey {
+  key: string;
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  /** True while an input method is composing text (also Safari's key code 229). */
+  isComposing: boolean;
+}
+
+export interface LayoutStudioKeyTarget {
+  /** The focused element takes typing: a text field, a select, anything editable. */
+  editable: boolean;
+  /** The focused element is pressed by Space or Enter itself: a button, a link, a tab. */
+  pressable: boolean;
+  /** The focused element moves by the arrow keys itself: a range, a radio group, a tab list. */
+  ownsArrows: boolean;
+}
+
+export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudioKeyTarget): LayoutStudioCommand | null {
+  if (key.isComposing || target.editable) return null;
+  // A chord with Alt, Ctrl or Cmd is the browser's (Cmd+← goes back) until the studio claims one.
+  if (key.altKey || key.ctrlKey || key.metaKey) return null;
+
+  switch (key.key) {
+    case ' ':
+      // Space presses the focused button; it plays only from the view or the page itself.
+      return target.pressable || target.ownsArrows ? null : { kind: 'togglePlay' };
+    case 'k':
+    case 'K':
+      return { kind: 'togglePlay' };
+    case 'ArrowLeft':
+    case 'ArrowRight': {
+      if (target.ownsArrows) return null;
+      const direction = key.key === 'ArrowLeft' ? -1 : 1;
+      return key.shiftKey ? { kind: 'stepSeconds', seconds: direction } : { kind: 'stepFrames', frames: direction };
+    }
+    case 'Home':
+      return target.ownsArrows ? null : { kind: 'toStart' };
+    case 'End':
+      return target.ownsArrows ? null : { kind: 'toEnd' };
+    case 'c':
+    case 'C':
+      return { kind: 'toggleCameraView' };
+    case '?':
+      return { kind: 'openHelp' };
+    default:
+      return null;
+  }
+}
+
+/** Reads what the keymap needs to know about the element that has the focus. */
+export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKeyTarget {
+  if (!element) return { editable: false, pressable: false, ownsArrows: false };
+  const tag = element.tagName;
+  const role = element.getAttribute('role');
+  const type = tag === 'INPUT' ? (element.getAttribute('type') ?? 'text').toLowerCase() : '';
+  const isRange = type === 'range';
+  const isChoiceInput = type === 'checkbox' || type === 'radio' || type === 'button' || type === 'submit';
+  const editable =
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    (tag === 'INPUT' && !isRange && !isChoiceInput) ||
+    (element as HTMLElement).isContentEditable === true;
+  const pressable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || isChoiceInput || role === 'button' || role === 'tab';
+  const ownsArrows = isRange || type === 'radio' || role === 'radio' || role === 'tab' || role === 'slider' || role === 'option';
+  return { editable, pressable, ownsArrows };
+}

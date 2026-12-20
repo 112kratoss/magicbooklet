@@ -1,0 +1,30 @@
+'use client';
+
+import { createContext, useContext, useSyncExternalStore } from 'react';
+
+import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
+
+const LayoutStudioContext = createContext<LayoutStudioStore | null>(null);
+
+export const LayoutStudioProvider = LayoutStudioContext.Provider;
+
+export function useLayoutStudioStore(): LayoutStudioStore {
+  const store = useContext(LayoutStudioContext);
+  if (!store) throw new Error('useLayoutStudioStore is used outside the layout studio.');
+  return store;
+}
+
+/**
+ * One slice of the studio's state. The component renders again only when its slice changes, so a
+ * selector must return a value that is the same (by `Object.is`) while nothing it reads has changed:
+ * a field of the state, or something worked out from fields into a string, number or boolean. Never
+ * select `time`: it changes every frame while a shot plays (layout-studio-store.ts).
+ */
+export function useLayoutStudio<Slice>(selector: (state: LayoutStudioState) => Slice): Slice {
+  const store = useLayoutStudioStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getState()),
+    () => selector(store.getState()),
+  );
+}
