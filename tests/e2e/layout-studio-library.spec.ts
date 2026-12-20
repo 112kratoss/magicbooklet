@@ -27,13 +27,17 @@ interface LayoutServer {
   calls: Call[];
   stored: Map<string, Stored>;
   limit: number;
+  /** How long a save's answer is held back, to keep one in flight. */
+  holdSaveMs: number;
+  /** Saves the server refused as made from an old version. */
+  conflicts: number;
 }
 
 const MINUTE = 60_000;
 
 /** `/api/layouts` as the real routes answer it: the list newest first, a rename, a delete, a create and a save. */
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
-  const server: LayoutServer = { calls: [], stored: new Map(), limit: 50 };
+  const server: LayoutServer = { calls: [], stored: new Map(), limit: 50, holdSaveMs: 0, conflicts: 0 };
   let created = 0;
   await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
     const request = route.request();
@@ -62,7 +66,9 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       return json(200, { deleted: true });
     }
     if (request.method() === 'PATCH') {
+      if (server.holdSaveMs > 0) await new Promise((resolve) => setTimeout(resolve, server.holdSaveMs));
       if (body?.docVersion !== layout.docVersion) {
+        server.conflicts += 1;
         return json(409, { error: 'The layout has newer changes. Reload it and try again.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: layout.docVersion });
       }
       layout.docVersion += 1;
@@ -241,6 +247,29 @@ test.describe("Layout Studio's list of layouts", () => {
     await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
     await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'CHEF' })).toBeVisible();
+
+    // Back again in the middle of a save: what was changed while it flew is stored too. The second
+    // save has to be made from the version the first one reached, though the studio is gone by then.
+    const kenji = () =>
+      (server.stored.get('layout-kitchen')!.doc as { scenes: { entities: { id: string; label?: { text: string } }[] }[] }).scenes[0].entities.find(
+        (entity) => entity.id === 'kenji',
+      )?.label?.text;
+    server.holdSaveMs = 1500;
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'CHEF' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    const firstSave = page.waitForRequest((request) => request.method() === 'PATCH' && request.url().endsWith('/api/layouts/layout-kitchen'));
+    await name.fill('SOUS');
+    await name.press('Enter');
+    await firstSave;
+    await name.fill('COOK');
+    await name.press('Enter');
+    await page.goBack();
+    await expect(page).toHaveURL(/\/create-layout$/);
+    await expect.poll(kenji, { timeout: 15_000 }).toBe('COOK');
+    expect(server.conflicts).toBe(0);
+    expect(server.stored.get('layout-kitchen')!.docVersion).toBe(5);
+    expect(server.calls.filter((call) => call.method === 'PATCH').map((call) => call.body?.docVersion)).toEqual([2, 3, 4]);
+    server.holdSaveMs = 0;
     expect(pageErrors).toEqual([]);
   });
 

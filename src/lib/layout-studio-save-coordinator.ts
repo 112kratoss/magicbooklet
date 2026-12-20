@@ -80,16 +80,22 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       sent.layoutId === null
         ? await api.create({ title: sent.title, doc }, sendOptions)
         : await api.save(sent.layoutId, { docVersion: sent.docVersion, doc }, sendOptions);
-    if (disposed) return;
     if (answer.ok) {
       const now = store.getState();
       // What was edited while the save flew is not stored yet.
       const settled = now.doc === doc;
+      // Kept also once the studio has stopped: a studio left in the middle of a save still owes
+      // what was changed during it, and that save is made from the version this one reached
+      // (`flush`, as the page is left, waits for this answer and then sends the rest).
       store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: settled ? 'saved' : 'unsaved' });
+      // The page that was left is another page now: its address is not this layout's to set, and
+      // nothing is scheduled for a studio nobody is in.
+      if (disposed) return;
       if (sent.layoutId === null) options.onStored?.(answer.id);
       if (!settled) schedule();
       return;
     }
+    if (disposed) return;
     if (answer.reason === 'conflict') {
       cancelTimer();
       store.setState({ saveState: 'conflict' });

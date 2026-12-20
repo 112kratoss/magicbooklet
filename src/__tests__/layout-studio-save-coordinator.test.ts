@@ -220,6 +220,51 @@ describe("the layout studio's autosave", () => {
     expect(conflicted.api.save).not.toHaveBeenCalled();
   });
 
+  it('left in the middle of a save, sends what was changed during it from the version that save reached', async () => {
+    // Back, or a link to another page of the app, while a save is in flight: the page is left as
+    // the studio's cleanup runs (flush, then stop), and no `pagehide` fires.
+    const { store, controller, api, saves, onStored, stop, wait } = studio({ layoutId: 'layout-1', docVersion: 4, saveState: 'saved' });
+    const first = held<LayoutSaveAnswer>();
+    api.save.mockImplementationOnce(() => first.promise);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    // Changed again while that save flies, and the page is left at once.
+    controller.setLabel('kenji', 'B');
+    const leaving = saves.flush({ leaving: true });
+    stop();
+    first.settle({ ok: true, id: 'layout-1', docVersion: 5 });
+    await leaving;
+
+    // The second save is made from version 5, not from the 4 the first one was made from, which
+    // the server would have refused, losing the last change.
+    expect(api.save).toHaveBeenCalledTimes(2);
+    expect(api.save.mock.calls[1]).toEqual(['layout-1', { docVersion: 5, doc: store.getState().doc }, { leaving: true }]);
+    expect(store.getState()).toMatchObject({ docVersion: 6, saveState: 'saved' });
+    // Nothing is left ticking for a studio nobody is in.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(onStored).not.toHaveBeenCalled();
+  });
+
+  it('left while a new layout is first being stored, saves the rest to that layout and leaves the address alone', async () => {
+    const { store, controller, api, saves, onStored, stop, wait } = studio();
+    const first = held<LayoutSaveAnswer>();
+    api.create.mockImplementationOnce(() => first.promise);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    controller.setLabel('kenji', 'B');
+    const leaving = saves.flush({ leaving: true });
+    stop();
+    first.settle({ ok: true, id: 'layout-9', docVersion: 1 });
+    await leaving;
+
+    // One layout, not two: the rest is a save of the layout the create made.
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.save.mock.calls).toEqual([['layout-9', { docVersion: 1, doc: store.getState().doc }, { leaving: true }]]);
+    // The page that was left is the list now: its address is not set to the layout's.
+    expect(onStored).not.toHaveBeenCalled();
+  });
+
   it('stops when the page is gone, and can be started again', async () => {
     const { controller, api, saves, stop, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
     controller.setLabel('kenji', 'A');
