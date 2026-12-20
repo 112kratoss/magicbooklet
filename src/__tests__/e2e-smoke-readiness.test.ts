@@ -285,9 +285,9 @@ describe('E2E smoke job', () => {
   // above; its windows or its order changed without the stub, the read would fail offline the same
   // slow way.
   it('answers the shelf\'s trending read, by the windows and the order it asks with', async () => {
-    const { HOME_SHELF_TREND_ORDER_COLUMN, HOME_SHELF_TREND_WINDOWS } = await import('@/lib/home-shelf-trending');
+    const { HOME_SHELF_TREND_READ_ORDER_PARAM, HOME_SHELF_TREND_WINDOWS } = await import('@/lib/home-shelf-trending');
     const stub = read('tests/e2e/support/supabase-server-stub.cjs');
 
-    expect(stub).toContain(`filters: { window_key: 'in.(${HOME_SHELF_TREND_WINDOWS.join(',')})', order: '${HOME_SHELF_TREND_ORDER_COLUMN}.desc' }`);
+    expect(stub).toContain(`filters: { window_key: 'in.(${HOME_SHELF_TREND_WINDOWS.join(',')})', order: '${HOME_SHELF_TREND_READ_ORDER_PARAM}' }`);
   });
 });

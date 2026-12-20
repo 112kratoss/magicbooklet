@@ -159,7 +159,7 @@ describe('the start posts\' remix forecasts', () => {
     expect(asked[0]).toMatchObject({ modelId: 'gemini-omni-video', inputCounts: { preparedAudios: 1, characters: 1 } });
   });
 
-  it('has no forecast where the catalog refuses the run, and fails the build on any other answer', async () => {
+  it('has no forecast where the catalog refuses the run, and fails the build where the catalog changed or no run could be priced', async () => {
     const refusing = deps([row('gen-1', KLING_RUN)], async (inputs) => inputs.map(() => (
       { status: 'rejected', reason: new CatalogError('Unsupported settings', 'INVALID_MODEL_SETTINGS', 422) }
     )));
@@ -176,8 +176,8 @@ describe('the start posts\' remix forecasts', () => {
     await expect(buildStartPostRemixForecasts([{ postId: 'post-1', generationId: 'gen-1' }], unreadable)).rejects.toThrow('price table unreadable');
   });
 
-  // One request prices every post: a refused run costs only its own card, any other failure the whole build.
-  it('keeps the other posts\' forecasts beside a refused run, and keeps no half-priced build', async () => {
+  // One request prices every post: a refused run costs only its own card, a changed catalog the whole build.
+  it('keeps the other posts\' forecasts beside a refused run, and keeps no build priced on a changed catalog', async () => {
     const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
     const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
     const failingMini = (reason: Error) => deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
@@ -188,6 +188,20 @@ describe('the start posts\' remix forecasts', () => {
       .toEqual({ 'post-1': { cost: 76 } });
     await expect(buildStartPostRemixForecasts(posts, failingMini(new CatalogError('The catalog changed', 'CATALOG_CHANGED', 409))))
       .rejects.toMatchObject({ code: 'CATALOG_CHANGED' });
+  });
+
+  // The review of PR 1134: the shelf holds any trending video, so one post's stored settings must
+  // not cost every other card its forecast.
+  it('keeps the other posts\' forecasts beside a run whose price could not be worked out, and logs it', async () => {
+    logBackendErrorMock.mockClear();
+    const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
+    const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
+    const failingMini = deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
+      inputs[index].modelId === 'seedance-2-mini' ? { status: 'rejected', reason: new Error('price table unreadable') } : answer
+    )));
+
+    expect(await buildStartPostRemixForecasts(posts, failingMini)).toEqual({ 'post-1': { cost: 76 } });
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_unpriced', expect.objectContaining({ unpriced: 1 }));
   });
 
   it('has nothing to forecast where the page would not read the run alone', async () => {

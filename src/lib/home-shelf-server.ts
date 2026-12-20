@@ -29,7 +29,7 @@ import {
 import { HOME_SHELF_EARN_CARD_ENABLED, HOME_SHELF_PINS } from '@/lib/home-shelf-lineup';
 import {
   HOME_SHELF_TREND_ACTIVITY_FILTER,
-  HOME_SHELF_TREND_ORDER_COLUMN,
+  HOME_SHELF_TREND_READ_ORDER,
   HOME_SHELF_TREND_STATS_COLUMNS,
   HOME_SHELF_TREND_WINDOWS,
   rankHomeShelfTrendingPosts,
@@ -63,7 +63,7 @@ export const HOME_SHELF_REVALIDATE_SECONDS = 300;
  * Part of the build's cache key. The Data Cache outlives a deploy, so bump this
  * whenever what a build holds or which posts it lets in changes.
  */
-const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v5';
+const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v6';
 
 /**
  * How many trending posts a build checks: more than a row holds, since the
@@ -74,8 +74,8 @@ export const HOME_SHELF_TRENDING_CANDIDATES = 30;
 
 /**
  * The most rows the trending read takes (a post has two: its day and its week).
- * Far more than the posts acted on in a week today; past it, the rows with the
- * fewest finished remixes are the ones left unread.
+ * Far more than the posts acted on in a week today; past it, the read keeps
+ * the rows with a qualifying act first (`HOME_SHELF_TREND_READ_ORDER`).
  */
 const HOME_SHELF_TREND_ROWS_READ = 1000;
 
@@ -122,6 +122,8 @@ interface ShelfCatalogs {
 export interface HomeShelfCreationDependencies {
   /** The trending posts' ids, best first (`rankHomeShelfTrendingPosts`). */
   loadTrendingPostIds: () => Promise<string[]>;
+  /** Which of these posts have a report still waiting in the moderation queue (`post_reports`). */
+  loadOpenReportPostIds: (postIds: string[]) => Promise<Set<string>>;
   getPosts: (postIds: string[]) => Promise<ShowcaseFeedItem[]>;
   /** Which of these posts are versions of someone's paid recipe (`posts.remix_recipe_mode`). */
   loadPaidVersionPostIds: (postIds: string[]) => Promise<Set<string>>;
@@ -141,15 +143,27 @@ async function loadCatalogModels(platform: 'web' | 'mobile') {
 
 const defaultCreationDependencies: HomeShelfCreationDependencies = {
   async loadTrendingPostIds() {
-    const { data, error } = await createServiceClient()
+    let read = createServiceClient()
       .from('post_feed_stats')
       .select(HOME_SHELF_TREND_STATS_COLUMNS)
       .in('window_key', [...HOME_SHELF_TREND_WINDOWS])
-      .or(HOME_SHELF_TREND_ACTIVITY_FILTER)
-      .order(HOME_SHELF_TREND_ORDER_COLUMN, { ascending: false })
-      .limit(HOME_SHELF_TREND_ROWS_READ);
+      .or(HOME_SHELF_TREND_ACTIVITY_FILTER);
+    for (const { column, ascending } of HOME_SHELF_TREND_READ_ORDER) read = read.order(column, { ascending });
+    const { data, error } = await read.limit(HOME_SHELF_TREND_ROWS_READ);
     if (error) throw error;
     return rankHomeShelfTrendingPosts((data ?? []) as unknown as HomeShelfTrendStatsRow[], HOME_SHELF_TRENDING_CANDIDATES);
+  },
+  async loadOpenReportPostIds(postIds) {
+    // Every report, wherever it was made: the feed's own count holds only those made from a
+    // feed card. A report a moderator dismissed no longer holds a post back, and one they upheld
+    // took the post down, so the posts read no longer finds it.
+    const { data, error } = await createServiceClient()
+      .from('post_reports')
+      .select('post_id')
+      .in('post_id', postIds)
+      .eq('status', 'open');
+    if (error) throw error;
+    return new Set(((data ?? []) as Array<{ post_id: string }>).map((row) => row.post_id));
   },
   getPosts: (postIds) => getShowcaseFeedItemsByPostIds({ postIds, viewerUserId: null, countryCode: null }),
   async loadPaidVersionPostIds(postIds) {
@@ -249,6 +263,18 @@ async function describeShelfPost(
 }
 
 /**
+ * The trending posts a build reads: the ranked ones less any with a report
+ * still waiting in the moderation queue, which the shelf is no place to show
+ * meanwhile. Throws if either read fails, so no unchecked post gets through.
+ */
+async function loadTrendingCandidates(resolved: HomeShelfCreationDependencies): Promise<string[]> {
+  const ranked = await resolved.loadTrendingPostIds();
+  if (ranked.length === 0) return ranked;
+  const reported = await resolved.loadOpenReportPostIds(ranked);
+  return ranked.filter((postId) => !reported.has(postId));
+}
+
+/**
  * Every qualifying post as a shelf card with its post, in the shelf's order
  * (`poolHomeShelfCreations`): the trending ones, best first and one per
  * creator, then the pins. A trending read that fails leaves the pins. Not
@@ -271,7 +297,7 @@ export async function buildHomeShelfCreations(
   // The posts read waits for the trending ids. The catalogs read is joined
   // only once the posts are in, so it is given a handler now: a posts read that
   // fails would otherwise leave its rejection unhandled.
-  const trendingRead = resolved.loadTrendingPostIds().catch((error) => {
+  const trendingRead = loadTrendingCandidates(resolved).catch((error) => {
     logBackendError('home_shelf_trending_load_failed', { error });
     return [] as string[];
   });

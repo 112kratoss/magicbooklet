@@ -5,9 +5,10 @@
  * kept by `refresh_post_feed_stats`), with the last day counted a second time, so a post rising
  * now leads one that peaked a week ago. A finished remix weighs most: each one is a paid run.
  *
- * Pure: the server reads the rows (`home-shelf-server.ts`), and the shelf's own checks
- * (`toHomeShelfCreation`) decide which of the ranked posts can be a card at all. The pins
- * (`home-shelf-lineup.ts`) fill what trending leaves.
+ * Pure: the server reads the rows and leaves out a post with a report still waiting in the
+ * moderation queue (`home-shelf-server.ts`), and the shelf's own checks (`toHomeShelfCreation`)
+ * decide which of the ranked posts can be a card at all. The pins (`home-shelf-lineup.ts`) fill
+ * what trending leaves.
  */
 
 /** The windows read: the week ranks a post, and the day is counted again on top of it. */
@@ -25,10 +26,8 @@ export interface HomeShelfTrendStatsRow {
   save_count: number;
   share_count: number;
   comment_count: number;
-  open_count: number;
   not_interested_count: number;
   hide_creator_count: number;
-  report_count: number;
 }
 
 /** The columns the read selects: the row above. */
@@ -41,17 +40,15 @@ export const HOME_SHELF_TREND_STATS_COLUMNS = [
   'save_count',
   'share_count',
   'comment_count',
-  'open_count',
   'not_interested_count',
   'hide_creator_count',
-  'report_count',
 ].join(',');
 
 /**
  * What each act on a post is worth. A finished remix is a paid run made from the post, so it
  * weighs most, and a purchase of what the post sells comes next; opening its remix, saving it
- * and sharing it are intent; a comment is talk; an open is attention, worth little alone.
- * Turning it down (Not interested, hiding its creator) takes away.
+ * and sharing it are intent; a comment is talk. Turning it down (Not interested, hiding its
+ * creator) takes away. An open counts for nothing: it is the cheapest act to repeat.
  */
 export const HOME_SHELF_TREND_WEIGHTS = {
   remix_complete_count: 5,
@@ -60,17 +57,19 @@ export const HOME_SHELF_TREND_WEIGHTS = {
   save_count: 2,
   share_count: 2,
   comment_count: 1,
-  open_count: 0.2,
   not_interested_count: -1,
   hide_creator_count: -2,
 } as const satisfies Partial<Record<keyof HomeShelfTrendStatsRow, number>>;
 
 /**
- * What a post's week must be worth for it to be trending: one finished remix, or a few saves,
- * shares and remixes opened. Below it a post is not ranked at all, so a quiet week leaves the
- * row to the pins rather than to a post a handful of people glanced at.
+ * The acts that make a post trending at all, one of them in its week: a finished remix by
+ * someone else (the creator's own and their linked accounts' are never counted,
+ * `notifyCompletedRemix`) or a purchase of what the post sells. Each costs the one who makes it
+ * credits or tokens. The other acts only rank the posts that qualify: a save counts once per
+ * person, but a share, a remix opened or a comment counts again each time the feed serves the
+ * post again, so one person repeating them could otherwise put a post on every viewer's shelf.
  */
-export const HOME_SHELF_TREND_MIN_POINTS = 5;
+export const HOME_SHELF_TREND_QUALIFYING_COLUMNS = ['remix_complete_count', 'purchase_count'] as const;
 
 /**
  * The read asks only for rows with at least one act worth something: a row with none is worth
@@ -82,10 +81,22 @@ export const HOME_SHELF_TREND_ACTIVITY_FILTER = Object.entries(HOME_SHELF_TREND_
   .join(',');
 
 /**
- * The column a read too large for its limit keeps the top of: the rows with the fewest finished
- * remixes are the ones it leaves unread.
+ * The order the read keeps the top of when it has more rows than its limit: the rows with a
+ * qualifying act first, so a post that qualifies keeps its week row until that many rows have
+ * one; then by post, the week before the day (a week holds its day, so it never comes after
+ * it), so the same rows are always the ones read and the shelf does not change on nothing.
  */
-export const HOME_SHELF_TREND_ORDER_COLUMN = 'remix_complete_count';
+export const HOME_SHELF_TREND_READ_ORDER = [
+  { column: 'remix_complete_count', ascending: false },
+  { column: 'purchase_count', ascending: false },
+  { column: 'post_id', ascending: true },
+  { column: 'window_key', ascending: false },
+] as const;
+
+/** The read's order as PostgREST's `order` parameter carries it. */
+export const HOME_SHELF_TREND_READ_ORDER_PARAM = HOME_SHELF_TREND_READ_ORDER
+  .map(({ column, ascending }) => `${column}.${ascending ? 'asc' : 'desc'}`)
+  .join(',');
 
 function count(row: HomeShelfTrendStatsRow, column: keyof HomeShelfTrendStatsRow): number {
   const value = Number(row[column]);
@@ -101,16 +112,20 @@ export function homeShelfTrendPoints(row: HomeShelfTrendStatsRow): number {
   return points;
 }
 
+/** Whether a week holds an act that makes its post trending. */
+export function homeShelfTrendQualifies(week: HomeShelfTrendStatsRow): boolean {
+  return HOME_SHELF_TREND_QUALIFYING_COLUMNS.some((column) => count(week, column) > 0);
+}
+
 function isTrendWindow(value: string): value is HomeShelfTrendWindow {
   return (HOME_SHELF_TREND_WINDOWS as readonly string[]).includes(value);
 }
 
 /**
  * The trending posts' ids, best first, at most `limit` of them: the week's points with the
- * day's counted again on top. A post whose week is worth less than the floor is left out, and
- * so is one reported in the week: the report waits for the moderation queue, and the shelf is no
- * place to show the post meanwhile. Ties go to the post with more finished remixes, then to the
- * lower id, so the same rows always rank the same way.
+ * day's counted again on top. A post whose week holds no qualifying act is left out. Ties go to
+ * the post with more finished remixes, then to the lower id, so the same rows always rank the
+ * same way.
  */
 export function rankHomeShelfTrendingPosts(rows: readonly HomeShelfTrendStatsRow[], limit: number): string[] {
   const windowsByPost = new Map<string, Partial<Record<HomeShelfTrendWindow, HomeShelfTrendStatsRow>>>();
@@ -123,14 +138,12 @@ export function rankHomeShelfTrendingPosts(rows: readonly HomeShelfTrendStatsRow
 
   const ranked = [...windowsByPost].flatMap(([postId, windows]) => {
     const day = windows['24h'];
-    // The week holds the day, so a week row a full read left unread is worth the day at least.
+    // The week holds the day, so a week row the read left out is worth the day at least.
     const week = windows['7d'] ?? day;
-    if (!week || count(week, 'report_count') > 0) return [];
-    const weekPoints = homeShelfTrendPoints(week);
-    if (weekPoints < HOME_SHELF_TREND_MIN_POINTS) return [];
+    if (!week || !homeShelfTrendQualifies(week)) return [];
     return [{
       postId,
-      points: weekPoints + (day ? homeShelfTrendPoints(day) : 0),
+      points: homeShelfTrendPoints(week) + (day ? homeShelfTrendPoints(day) : 0),
       remixes: count(week, 'remix_complete_count'),
     }];
   });

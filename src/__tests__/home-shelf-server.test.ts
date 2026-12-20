@@ -451,6 +451,65 @@ describe('buildHomeShelfCreations', () => {
       expect(logBackendErrorMock).toHaveBeenCalledWith('home_shelf_trending_load_failed', expect.anything());
     });
 
+    // The review of PR 1134: the feed's own count holds only the reports made from a feed card, so
+    // the build asks the moderation queue about every report, wherever it was made.
+    describe('a trending post with a report waiting in the moderation queue', () => {
+      it('is left out, the pins are not asked about, and the post is never read', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadOpenReportPostIds = vi.fn(async () => new Set(['reported']));
+        const getPosts = vi.fn(async () => [post('fine'), post('pin')]);
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => ['reported', 'fine'],
+          loadOpenReportPostIds,
+          getPosts,
+          loadGenerations: async () => [generation('fine'), generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(loadOpenReportPostIds).toHaveBeenCalledWith(['reported', 'fine']);
+        expect(getPosts).toHaveBeenCalledWith(['fine', 'pin']);
+        expect(creations.map((creation) => creation.id)).toEqual(['fine', 'pin']);
+      });
+
+      it('leaves the pins alone when the reports cannot be read, and logs it', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        logBackendErrorMock.mockClear();
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => ['fine'],
+          loadOpenReportPostIds: async () => { throw new Error('post_reports is unavailable'); },
+          getPosts: async () => [post('fine'), post('pin')],
+          loadGenerations: async () => [generation('fine'), generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(creations.map((creation) => creation.id)).toEqual(['pin']);
+        expect(logBackendErrorMock).toHaveBeenCalledWith('home_shelf_trending_load_failed', expect.anything());
+      });
+
+      it('is not asked about where nothing is trending', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadOpenReportPostIds = vi.fn(async () => new Set<string>());
+
+        await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => [],
+          loadOpenReportPostIds,
+          getPosts: async () => [post('pin')],
+          loadGenerations: async () => [generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(loadOpenReportPostIds).not.toHaveBeenCalled();
+      });
+    });
+
     // A free recipe on a version of someone's paid recipe is never given away (owner, 2026-11-05),
     // so its card would open a creator with nothing restored. Pins were kept clear of it by hand;
     // trending posts are chosen by no one, so the build asks.
@@ -607,29 +666,61 @@ describe('loadHomeShelf', () => {
     expect(home.map((item) => item.id)).toEqual(ids.slice(0, 6));
   });
 
-  it("leads with the posts the feed's counts show trending this week, then the pins", async () => {
-    const { loadHomeShelf } = await import('@/lib/home-shelf-server');
-    tableResults.set('post_feed_stats', {
-      data: [
-        { post_id: 'warm', window_key: '7d', save_count: 3 },
-        { post_id: 'hot', window_key: '7d', remix_complete_count: 2 },
-        { post_id: 'hot', window_key: '24h', remix_complete_count: 1 },
-        { post_id: 'quiet', window_key: '7d', open_count: 4 },
-      ],
-      error: null,
+  describe('the posts trending this week', () => {
+    const statsRows = [
+      { post_id: 'shared', window_key: '7d', save_count: 9, share_count: 9 },
+      { post_id: 'bought', window_key: '7d', purchase_count: 1, save_count: 3 },
+      { post_id: 'hot', window_key: '7d', remix_complete_count: 2 },
+      { post_id: 'hot', window_key: '24h', remix_complete_count: 1 },
+    ];
+
+    beforeEach(() => {
+      tableResults.set('post_feed_stats', { data: statsRows, error: null });
+      getShowcaseFeedItemsByPostIdsMock.mockResolvedValue(['hot', 'bought', 'a', 'b', 'c'].map((id) => post(id)));
+      tableResults.set('generations', { data: ['hot', 'bought', 'a', 'b', 'c'].map((id) => generation(id)), error: null });
     });
-    getShowcaseFeedItemsByPostIdsMock.mockResolvedValue(['hot', 'warm', 'a', 'b', 'c'].map((id) => post(id)));
-    tableResults.set('generations', { data: ['hot', 'warm', 'a', 'b', 'c'].map((id) => generation(id)), error: null });
 
-    const items = await loadHomeShelf();
+    it("lead the pins, read from the feed's counts, and only one someone remixed or bought from trends", async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
 
-    expect(getShowcaseFeedItemsByPostIdsMock).toHaveBeenCalledWith({ postIds: ['hot', 'warm', 'a', 'b', 'c'], viewerUserId: null, countryCode: null });
-    expect(items.map((item) => item.id)).toEqual(['hot', 'warm', 'a', 'b', 'c']);
-    const statsRead = tableCalls.filter((call) => call.table === 'post_feed_stats');
-    expect(statsRead).toEqual(expect.arrayContaining([
-      { table: 'post_feed_stats', method: 'in', args: ['window_key', ['24h', '7d']] },
-      { table: 'post_feed_stats', method: 'order', args: ['remix_complete_count', { ascending: false }] },
-    ]));
+      const items = await loadHomeShelf();
+
+      expect(getShowcaseFeedItemsByPostIdsMock).toHaveBeenCalledWith({ postIds: ['hot', 'bought', 'a', 'b', 'c'], viewerUserId: null, countryCode: null });
+      expect(items.map((item) => item.id)).toEqual(['hot', 'bought', 'a', 'b', 'c']);
+      const statsRead = tableCalls.filter((call) => call.table === 'post_feed_stats');
+      expect(statsRead).toEqual(expect.arrayContaining([
+        { table: 'post_feed_stats', method: 'in', args: ['window_key', ['24h', '7d']] },
+      ]));
+      expect(statsRead.filter((call) => call.method === 'order')).toEqual([
+        { table: 'post_feed_stats', method: 'order', args: ['remix_complete_count', { ascending: false }] },
+        { table: 'post_feed_stats', method: 'order', args: ['purchase_count', { ascending: false }] },
+        { table: 'post_feed_stats', method: 'order', args: ['post_id', { ascending: true }] },
+        { table: 'post_feed_stats', method: 'order', args: ['window_key', { ascending: false }] },
+      ]);
+    });
+
+    it('asks the moderation queue about every report on them, and leaves out one still waiting there', async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+      tableResults.set('post_reports', { data: [{ post_id: 'hot' }], error: null });
+
+      const items = await loadHomeShelf();
+
+      expect(items.map((item) => item.id)).toEqual(['bought', 'a', 'b', 'c']);
+      expect(tableCalls.filter((call) => call.table === 'post_reports')).toEqual([
+        { table: 'post_reports', method: 'select', args: ['post_id'] },
+        { table: 'post_reports', method: 'in', args: ['post_id', ['hot', 'bought']] },
+        { table: 'post_reports', method: 'eq', args: ['status', 'open'] },
+      ]);
+    });
+
+    it('are left out, the pins kept, when the reports cannot be read', async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+      tableResults.set('post_reports', { data: null, error: new Error('post_reports is unavailable') });
+
+      const items = await loadHomeShelf();
+
+      expect(items.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    });
   });
 
   it('is its pins when the feed counts cannot be read', async () => {
