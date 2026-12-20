@@ -21,6 +21,7 @@ const MODULES = [
   'layout-doc.ts',
   'layout-op-schemas.ts',
   'layout-ops.ts',
+  'layout-projects.ts',
   'layout-shot-report.ts',
 ];
 
