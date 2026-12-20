@@ -369,8 +369,11 @@ insert into fx select 'advanced_kept', (public.start_ai_usage_event('c7000005-00
 select is(public.settle_ai_usage_event((select id from fx where name = 'advanced_kept'), 'succeeded', 'claude-opus-5.5 wrote it', '{}'::jsonb, null)->>'status', 'succeeded',
   'fixture: an Advanced model wrote the prompt');
 insert into fx select 'advanced_not_used', (public.start_ai_usage_event('c7000005-0000-4000-8000-000000000005', 13, 'prompt_enhancement_advanced', 'kie', 'gpt-6.3-astra', 'video', 'a duel', null)->>'event_id')::uuid;
-select is(public.settle_ai_usage_event((select id from fx where name = 'advanced_not_used'), 'refunded', null, null, 'gpt-6.3-astra could not answer; Fast wrote it')->>'status', 'refunded',
+select is(public.settle_ai_usage_event((select id from fx where name = 'advanced_not_used'), 'refunded', null, null, 'Advanced writer not used: gpt-6.3-astra could not answer; Fast wrote it')->>'status', 'refunded',
   'fixture: Fast wrote the prompt');
+insert into fx select 'advanced_failed', (public.start_ai_usage_event('c7000005-0000-4000-8000-000000000005', 13, 'prompt_enhancement_advanced', 'kie', 'gemini-4-argon', 'video', 'a duel', null)->>'event_id')::uuid;
+select is(public.settle_ai_usage_event((select id from fx where name = 'advanced_failed'), 'refunded', null, null, 'every writer failed')->>'status', 'refunded',
+  'fixture: nothing was written');
 create temp table h_advanced on commit drop as
 select * from public.list_credit_history(array['c7000005-0000-4000-8000-000000000005']::uuid[], null, null, 101);
 select is((select concat_ws(' | ', kind, amount::text, title) from h_advanced where entry_id = 'ai-usage:' || (select id from fx where name = 'advanced_kept') || ':charge'),
@@ -381,6 +384,9 @@ select is((select count(*)::int from h_advanced where entry_id = 'ai-usage:' || 
 select is((select concat_ws(' | ', kind, amount::text, title) from h_advanced where entry_id = 'ai-usage:' || (select id from fx where name = 'advanced_not_used') || ':refund'),
   'refund | 13 | Refund: Advanced writer not used',
   'given back when Fast wrote the prompt, it is not called a failed Enhance');
+select is((select concat_ws(' | ', kind, amount::text, title) from h_advanced where entry_id = 'ai-usage:' || (select id from fx where name = 'advanced_failed') || ':refund'),
+  'refund | 13 | Refund: failed Advanced prompt enhancement',
+  'given back when nothing was written, it says the Enhance failed');
 
 -- ─── Closed to clients ──────────────────────────────────────────────────────
 select ok(not has_function_privilege('anon', 'public.list_credit_history(uuid[], timestamp with time zone, text, integer)', 'EXECUTE'),

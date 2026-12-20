@@ -5,12 +5,13 @@
 -- prompt and refunded when Fast does (src/lib/prompt-enhancement-service.ts). That second
 -- row is now recorded under a feature of its own, prompt_enhancement_advanced, and named
 -- here: "Advanced prompt enhancement" as a spend, and "Refund: Advanced writer not used"
--- as its refund, since the creator was given the prompt Fast wrote. Before, both rows read
--- "Prompt enhancement", and a press Fast finished listed "Refund: failed prompt enhancement"
--- for a prompt that was delivered (max review of PR 1133, 2026-12-20).
+-- as its refund when the creator was given the prompt Fast wrote (the refund's reason says
+-- so), or "Refund: failed Advanced prompt enhancement" when nothing was written. Before,
+-- both rows read "Prompt enhancement", and a press Fast finished listed "Refund: failed
+-- prompt enhancement" for a prompt that was delivered (reviews of PR 1133, 2026-12-20/21).
 --
--- The function is the one of 20261015174548_credit_history.sql with those two names
--- added; everything else is unchanged.
+-- The function is the one of 20261015174548_credit_history.sql with those names added;
+-- everything else is unchanged.
 CREATE OR REPLACE FUNCTION public.list_credit_history(
   p_user_ids uuid[],
   p_before_occurred_at timestamp with time zone DEFAULT NULL,
@@ -311,10 +312,14 @@ BEGIN
       'refund',
       e.cost,
       coalesce(e.settled_at, e.created_at),
-      CASE e.feature
-        WHEN 'prompt_enhancement_advanced' THEN 'Refund: Advanced writer not used'
+      CASE
+        -- The price above Fast's given back because Fast wrote the prompt the creator was given: the
+        -- service's reason for that refund (ADVANCED_WRITER_NOT_USED_REFUND_REASON).
+        WHEN e.feature = 'prompt_enhancement_advanced'
+          AND e.error_message LIKE 'Advanced writer not used:%' THEN 'Refund: Advanced writer not used'
         ELSE 'Refund: failed ' || CASE e.feature
           WHEN 'prompt_enhancement' THEN 'prompt enhancement'
+          WHEN 'prompt_enhancement_advanced' THEN 'Advanced prompt enhancement'
           WHEN 'workflow_blueprint' THEN 'workflow blueprint'
           WHEN 'workflow_assistant' THEN 'assistant reply'
           ELSE 'AI assist'

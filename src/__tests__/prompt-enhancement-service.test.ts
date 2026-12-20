@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashAiUsageLedgerIdempotencyKey } from '@/lib/ai-usage-ledger';
 import {
   enhancePromptForUser,
+  ADVANCED_WRITER_NOT_USED_REFUND_REASON,
   PROMPT_ENHANCEMENT_POLL_DELAY_MS,
   PROMPT_ENHANCEMENT_RUNNING_STATUS,
   type PromptEnhancementClient,
@@ -468,8 +469,11 @@ describe('a background Enhance', () => {
     args: { p_scope: 'prompt-enhancement-follow', p_subject_key: 'user-1', p_limit: 300, p_window_seconds: 600 },
   };
 
-  it('answers an ask about a press still being written from one read, counted as a follow and charging nothing', async () => {
-    const client = createClient({ earlierPress: { status: 'pending' } });
+  // Re-review of PR 1133: polls counted against the follow limit, so a few presses followed at once
+  // were refused while the server went on writing and charging them. A press is written for three
+  // minutes at most and each is a press counted and charged, so its polls need no limit of their own.
+  it('answers an ask about a press still being written from one read, counted against no limit and charging nothing', async () => {
+    const client = createClient({ earlierPress: { status: 'pending' }, rateLimitAllowed: false });
     const beforeNewPress = vi.fn(async () => null);
 
     await expect(enhancePromptForUser({
@@ -479,13 +483,13 @@ describe('a background Enhance', () => {
       status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
       response: { status: 'running', retryAfterMs: PROMPT_ENHANCEMENT_POLL_DELAY_MS, idempotentReplay: true },
     });
-    // Max review of PR 1133: asks under an old key were not counted at all.
-    expect(client.rpcCalls).toEqual([followLimitCheck]);
+    expect(client.rpcCalls).toEqual([]);
     expect(beforeNewPress).not.toHaveBeenCalled();
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
   });
 
-  it('refuses an ask after a press past the follow limit, reading and charging nothing more', async () => {
+  // Max review of PR 1133: asks under an old key were not counted at all.
+  it('refuses an ask after a settled press past the follow limit, reading and charging nothing more', async () => {
     const client = createClient({ earlierPress: { status: 'succeeded' }, rateLimitAllowed: false });
 
     await expect(enhancePromptForUser({
@@ -712,6 +716,9 @@ describe('an Advanced Enhance', () => {
     expect(settles(ledger.rpcCalls)).toEqual([['event-2', 'refunded'], ['event-1', 'succeeded']]);
     expect(ledger.rpcCalls.find((call) => call.fn === 'settle_ai_usage_event' && call.args.p_outcome === 'succeeded')?.args.p_response_payload)
       .toMatchObject({ remainingCredits: 98, fellBack: true, refundedCredits: 13 });
+    // The reason credit history names the refund by (re-review of PR 1133).
+    expect(String(ledger.rpcCalls.find((call) => call.fn === 'settle_ai_usage_event' && call.args.p_outcome === 'refunded')?.args.p_error_message))
+      .toMatch(new RegExp(`^${ADVANCED_WRITER_NOT_USED_REFUND_REASON}`));
     expect(ledger.balance()).toBe(98);
   });
 
@@ -730,6 +737,10 @@ describe('an Advanced Enhance', () => {
       remainingCredits: 100,
     });
     expect(ledger.statuses()).toEqual(['refunded', 'refunded']);
+    // A failed press is not one an Advanced model sat out: its history says it failed.
+    for (const call of ledger.rpcCalls.filter((candidate) => candidate.fn === 'settle_ai_usage_event')) {
+      expect(String(call.args.p_error_message)).not.toMatch(new RegExp(`^${ADVANCED_WRITER_NOT_USED_REFUND_REASON}`));
+    }
     expect(ledger.balance()).toBe(100);
   });
 

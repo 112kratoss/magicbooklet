@@ -77,6 +77,7 @@ function renderInteractiveInspector(
     uploadAssetImpl?: (file: File, bucket: 'generated_images' | 'generated_videos' | 'generated_audio') => Promise<{ signedUrl: string; storagePath: string }>;
     // Filled in by the harness: selects another node, as a click on the canvas would.
     controls?: { selectNode?: (nodeId: string) => void };
+    onSetError?: (message: string | null) => void;
   }
 ) {
   const uploadAsset = vi.fn(async (file: File, bucket: 'generated_images' | 'generated_videos' | 'generated_audio') => {
@@ -139,7 +140,7 @@ function renderInteractiveInspector(
           onOpenPreview={vi.fn()}
           onRunBranch={vi.fn()}
           onRunNode={vi.fn()}
-          onSetError={vi.fn()}
+          onSetError={options?.onSetError ?? vi.fn()}
           onPanelChange={vi.fn()}
           onUpdateNode={(nodeId, updates) => {
             setGraph((current) => ({
@@ -1254,7 +1255,7 @@ describe('WorkflowNodeEditors', () => {
       expect(requestPromptEnhancementMock).toHaveBeenCalledWith(expect.objectContaining({
         medium: 'audio',
         selectedModel: 'text-to-speech-turbo-2-5',
-      }), expect.objectContaining({ account: 'user-1', signal: expect.any(AbortSignal), onBalance: expect.any(Function) }));
+      }), expect.objectContaining({ account: 'user-1', onBalance: expect.any(Function) }));
     });
   });
 
@@ -1292,7 +1293,7 @@ describe('WorkflowNodeEditors', () => {
           googleSearch: false,
           referenceImageCount: 0,
         }),
-      }), expect.objectContaining({ account: 'user-1', signal: expect.any(AbortSignal), onBalance: expect.any(Function) }));
+      }), expect.objectContaining({ account: 'user-1', onBalance: expect.any(Function) }));
     });
 
     expect(screen.getByDisplayValue('Refined still-image prompt')).toBeInTheDocument();
@@ -1326,10 +1327,11 @@ describe('WorkflowNodeEditors', () => {
     expect(screen.queryByText('Your edits were kept.')).toBeNull();
   });
 
-  // Max review of PR 1133: the node panel was not keyed by its node and its press had no signal, so
-  // selecting another prompt node while a press was being written (up to three minutes) put the
-  // press, its answer or its offer on that node.
-  it('ends a press with its node: another prompt node selected meanwhile is left as it was', async () => {
+  // Max review of PR 1133: the node panel was not keyed by its node, so selecting another prompt node
+  // while a press was written (up to three minutes) put the press, its answer or its offer on that
+  // node. Re-review: stopping the press with its panel then dropped a paid prompt, so it goes on and
+  // its answer goes to its own node, while that node still holds the words sent.
+  function twoPromptGraph() {
     const promptA = createWorkflowNode('text-input', { x: 0, y: 0 });
     const promptB = createWorkflowNode('text-input', { x: 0, y: 240 });
     const imageA = createWorkflowNode('image-generate', { x: 240, y: 0 });
@@ -1346,34 +1348,57 @@ describe('WorkflowNodeEditors', () => {
         { id: 'b-image', source: promptB.id, target: imageB.id, sourceHandle: 'text', targetHandle: 'prompt' },
       ],
     });
-    let answer: (result: { enhancedPrompt: string; remainingCredits?: number }) => void = () => undefined;
-    let pressSignal: AbortSignal | undefined;
+    return { graph, promptA, promptB };
+  }
+
+  function holdPress() {
+    const held: { answer: (result: { enhancedPrompt: string; remainingCredits?: number }) => void; signal?: AbortSignal } = {
+      answer: () => undefined,
+    };
     requestPromptEnhancementMock.mockImplementationOnce((_request: unknown, press?: { signal?: AbortSignal }) => {
-      pressSignal = press?.signal;
-      return new Promise((resolve) => { answer = resolve; });
+      held.signal = press?.signal;
+      return new Promise((resolve) => { held.answer = resolve; });
     });
+    return held;
+  }
+
+  it('keeps a press going when another node is selected, and puts its answer on its own node', async () => {
+    const { graph, promptA, promptB } = twoPromptGraph();
+    const held = holdPress();
     const onCreditsUpdate = vi.fn();
-    const balanceReadAgain = vi.fn();
-    window.addEventListener('credits_updated', balanceReadAgain);
     const controls: { selectNode?: (nodeId: string) => void } = {};
     renderInteractiveInspector(graph, { selectedNodeId: promptA.id, onCreditsUpdate, controls });
 
     fireEvent.click(screen.getByRole('button', { name: /enhance prompt/i }));
     act(() => { controls.selectNode?.(promptB.id); });
 
-    // The press asks no more once its node's panel has gone, and B's panel has no press of A's.
-    expect(pressSignal?.aborted).toBe(true);
+    // B's panel is its own, with no press of A's on it; A's press goes on.
     expect(screen.getByRole('button', { name: /enhance prompt/i })).not.toHaveTextContent('Enhancing');
-    await act(async () => { answer({ enhancedPrompt: 'Refined still-image prompt', remainingCredits: 40 }); });
+    expect(held.signal?.aborted ?? false).toBe(false);
+    await act(async () => { held.answer({ enhancedPrompt: 'Refined still-image prompt', remainingCredits: 40 }); });
 
     expect(screen.getByDisplayValue('A cup on slate')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use enhanced' })).toBeNull();
-    // A's answer has no panel to go to: the balance it was paid from is read again instead.
-    expect(onCreditsUpdate).not.toHaveBeenCalled();
-    expect(balanceReadAgain).toHaveBeenCalled();
+    expect(onCreditsUpdate).toHaveBeenCalledWith(40);
     act(() => { controls.selectNode?.(promptA.id); });
-    expect(screen.getByDisplayValue('A bottle on oak')).toBeInTheDocument();
-    window.removeEventListener('credits_updated', balanceReadAgain);
+    expect(screen.getByDisplayValue('Refined still-image prompt')).toBeInTheDocument();
+  });
+
+  it('keeps words written on its node since its panel closed, and says the answer was not used', async () => {
+    const { graph, promptA, promptB } = twoPromptGraph();
+    const held = holdPress();
+    const onSetError = vi.fn();
+    const controls: { selectNode?: (nodeId: string) => void } = {};
+    renderInteractiveInspector(graph, { selectedNodeId: promptA.id, onSetError, controls });
+
+    fireEvent.click(screen.getByRole('button', { name: /enhance prompt/i }));
+    act(() => { controls.selectNode?.(promptB.id); });
+    act(() => { controls.selectNode?.(promptA.id); });
+    fireEvent.change(screen.getByDisplayValue('A bottle on oak'), { target: { value: 'A bottle on walnut' } });
+    await act(async () => { held.answer({ enhancedPrompt: 'Refined still-image prompt', remainingCredits: 40 }); });
+
+    expect(screen.getByDisplayValue('A bottle on walnut')).toBeInTheDocument();
+    expect(onSetError).toHaveBeenCalledWith(expect.stringMatching(/changed/i));
   });
 
   it('opens a target picker for multiple supported branches and enhances against the chosen branch', async () => {
@@ -1419,7 +1444,7 @@ describe('WorkflowNodeEditors', () => {
           hasStartImage: true,
           referenceImageCount: 1,
         }),
-      }), expect.objectContaining({ account: 'user-1', signal: expect.any(AbortSignal), onBalance: expect.any(Function) }));
+      }), expect.objectContaining({ account: 'user-1', onBalance: expect.any(Function) }));
     });
 
     expect(screen.getByDisplayValue('Enhanced video branch prompt')).toBeInTheDocument();

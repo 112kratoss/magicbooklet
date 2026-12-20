@@ -115,6 +115,12 @@ const PROMPT_ENHANCEMENT_FEATURE = 'prompt_enhancement';
  * wrote the press, `list_credit_history`) and the cost report counts it apart from Fast's price.
  */
 const ADVANCED_SURCHARGE_FEATURE = 'prompt_enhancement_advanced';
+/**
+ * How the refund of an Advanced press's price above Fast's begins when Fast wrote the prompt the
+ * creator was given: credit history reads it to name that refund "Advanced writer not used", and any
+ * other refund of the row a failed Enhance (migration 20261220184521, re-review of PR 1133).
+ */
+export const ADVANCED_WRITER_NOT_USED_REFUND_REASON = 'Advanced writer not used:';
 
 /**
  * The key an Advanced Enhance holds its price above Fast's under: the press's own key with this
@@ -382,9 +388,16 @@ export async function enhancePromptForUser({
 
       throw error;
     }
+    if (earlier === 'pending') {
+      // A press still being written: one read, counted against no limit. It is written for three
+      // minutes at most and was itself counted and charged, so polling it cannot go on without end,
+      // and a limit here refused the polls of a few presses followed at once while the server went on
+      // writing and charging them (re-review of PR 1133).
+      return stillWriting({ idempotentReplay: true });
+    }
     if (earlier !== null) {
-      // An ask after a press spends no press, and is counted against a follow's own looser limit,
-      // so a client cannot ask under an old key without end.
+      // An ask after a settled press spends no press, and is counted against a follow's own looser
+      // limit, so a client cannot ask under an old key without end.
       try {
         await enforceBackendRateLimit(resolvedClient, {
           ...PROMPT_ENHANCEMENT_FOLLOW_RATE_LIMIT,
@@ -397,9 +410,6 @@ export async function enhancePromptForUser({
 
         throw error;
       }
-    }
-    if (earlier === 'pending') {
-      return stillWriting({ idempotentReplay: true });
     }
     askAfterPress = earlier === 'settled';
   }
@@ -649,7 +659,7 @@ async function writeEnhancement(
     // Given back before the press is settled, so its stored answer, and each replay of it, carry the
     // balance after the refund. One that fails stays held, and the stale-charge run gives it back ten
     // minutes on (`stale-ai-usage-refunds.ts`).
-    const refund = await refundAiUsageLedger(client, surcharge, new Error(`${validated.writer} could not answer; Fast wrote it`))
+    const refund = await refundAiUsageLedger(client, surcharge, new Error(`${ADVANCED_WRITER_NOT_USED_REFUND_REASON} ${validated.writer} could not answer; Fast wrote it`))
       .catch((error: unknown) => {
         logBackendError('enhanceprompt_advanced_settle_failed', { error, writer: validated.writer, fellBack });
         return null;

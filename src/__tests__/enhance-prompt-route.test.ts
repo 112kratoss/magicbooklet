@@ -464,8 +464,8 @@ describe('/api/enhance-prompt route', () => {
         retryAfterMs: background.pollDelayMs,
         idempotentReplay: true,
       });
-      // Counted as a follow, apart from presses (max review of PR 1133).
-      expect(currentAdminClient.rpcCalls.map((call) => [call.fn, call.args.p_scope])).toEqual([['check_backend_rate_limit', 'prompt-enhancement-follow']]);
+      // Counted against no limit: a press is written for three minutes at most (re-review of PR 1133).
+      expect(currentAdminClient.rpcCalls).toEqual([]);
       expect(callPromptEnhancerMock).not.toHaveBeenCalled();
     });
 

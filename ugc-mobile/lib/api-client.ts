@@ -1292,8 +1292,19 @@ export function createApiClient({
     // An ask ended without the press's outcome (a running answer, a timeout, a dropped connection): it
     // may have started the press, so a server's failure after it is an answer lost, not the press's end.
     let unanswered = false;
+    let lastAskAt: number | null = null;
     let connectionFailuresInARow = 0;
     let timeoutsInARow = 0;
+    // A press given up on while the server may still be writing it says by when the server is done with
+    // it, charged or refunded: the end of the follow from the answer that said it is being written, or,
+    // before one, from the last ask, which may be the one that made it. The screen reads the balance
+    // again then, since a running answer lowered it (re-review of PR 1133).
+    const withSettleTime = (error: unknown): unknown => {
+      if (!unanswered || !(error instanceof ApiError)) return error;
+      const details = typeof error.details === 'object' && error.details !== null ? error.details : {};
+      error.details = { ...details, settlesBy: (followFrom ?? lastAskAt ?? Date.now()) + PROMPT_ENHANCE_FOLLOW_MS };
+      return error;
+    };
     // A press still being written is asked after again, until the follow ends.
     const stillWriting = (retryAfterMs: number): number => {
       followFrom ??= Date.now();
@@ -1321,6 +1332,21 @@ export function createApiClient({
         if (givesUp) throw new ApiError(PROMPT_ENHANCE_LOST_ANSWER_MESSAGE, error.status, error.details);
         return PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS;
       }
+      // After an answer said the press is being written, a limit only slows the asks of a press the
+      // server goes on writing and charging: they wait as long as it says, within the follow, rather
+      // than end on a prompt charged and never shown (re-review of PR 1133). Before one, it refused the
+      // press itself.
+      if (error.status === 429 && followFrom !== null) {
+        const left = followFrom + PROMPT_ENHANCE_FOLLOW_MS - Date.now();
+        if (left <= 0) return null;
+        const seconds = typeof error.details === 'object' && error.details !== null
+          ? (error.details as { retryAfterSeconds?: unknown }).retryAfterSeconds
+          : undefined;
+        const retryAfterMs = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+          ? seconds * 1000
+          : PROMPT_ENHANCE_POLL_DELAY_MS;
+        return Math.min(Math.max(retryAfterMs, PROMPT_ENHANCE_POLL_DELAY_MS), left);
+      }
       if (isRequestTimeoutError(error)) {
         return ++timeoutsInARow <= PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT ? PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS : null;
       }
@@ -1337,6 +1363,7 @@ export function createApiClient({
       }
       let delayMs: number;
       try {
+        lastAskAt = Date.now();
         const answer = await request<PromptEnhancementResponse | PromptEnhancementRunning>('/api/enhance-prompt', init, PROMPT_ENHANCE_REQUEST_OPTIONS);
         if (!isPromptEnhancementRunning(answer)) return answer;
         // Only the press's own first answer carries the balance after its hold.
@@ -1344,8 +1371,13 @@ export function createApiClient({
         unanswered = true;
         delayMs = stillWriting(readPromptEnhanceRetryAfterMs(answer));
       } catch (error) {
-        const next = askAgainAfter(error);
-        if (next === null) throw error;
+        let next: number | null;
+        try {
+          next = askAgainAfter(error);
+        } catch (ended) {
+          throw withSettleTime(ended);
+        }
+        if (next === null) throw withSettleTime(error);
         unanswered = true;
         delayMs = next;
       }

@@ -2832,6 +2832,13 @@ function IdentityCreationScreen({
     const details = error && typeof error === 'object' && 'details' in error ? (error as { details?: unknown }).details : null;
     const remainingCredits = details && typeof details === 'object' ? (details as { remainingCredits?: unknown }).remainingCredits : undefined;
     if (typeof remainingCredits === 'number' && Number.isFinite(remainingCredits)) updateCredits(remainingCredits);
+    // A press given up on while the server may still be writing it is charged or refunded by the time
+    // the error says, and a running answer lowered the balance shown: it is read again then (re-review
+    // of PR 1133).
+    const settlesBy = details && typeof details === 'object' ? (details as { settlesBy?: unknown }).settlesBy : undefined;
+    if (typeof settlesBy === 'number' && Number.isFinite(settlesBy)) {
+      setTimeout(() => { void refreshProfile().catch(() => undefined); }, Math.max(0, settlesBy - Date.now()));
+    }
     haptic.error();
   };
 

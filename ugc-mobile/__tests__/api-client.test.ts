@@ -1005,12 +1005,19 @@ describe('mobile api client caching', () => {
     // stopped on the server, and the stale-charge refund pays it back.
     it('stops following a press still running once the follow has passed since its first ask', async () => {
       vi.useFakeTimers();
+      const pressedAt = Date.now();
       const { api, asks } = stubAsks(Array.from({ length: 200 }, () => running()));
 
       const outcome = api.enhancePrompt(poster).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(background.followMs + background.pollDelayMs * 2);
 
-      expect(await outcome).toMatchObject({ name: 'ApiError', message: background.tookTooLong });
+      // Re-review of PR 1133: the error says by when the server is done with the press, charged or
+      // refunded, for the balance to be read again then.
+      expect(await outcome).toMatchObject({
+        name: 'ApiError',
+        message: background.tookTooLong,
+        details: { settlesBy: pressedAt + background.followMs },
+      });
       expect(asks).toHaveLength(background.followMs / background.pollDelayMs + 1);
     });
 
@@ -1063,6 +1070,52 @@ describe('mobile api client caching', () => {
 
       expect(await outcome).toMatchObject({ name: 'ApiError', message: PROMPT_ENHANCE_LOST_ANSWER_MESSAGE });
       expect(lost.asks).toHaveLength(1 + askAgain.afterConnectionFailure);
+    });
+
+    // Re-review of PR 1133: a limit's 429 during a follow ended it while the server went on writing and
+    // charging the press. After an answer said it is being written, a limit only slows the asks.
+    const limited = (retryAfterSeconds: number) => refusal({
+      status: 429,
+      response: { error: 'Too many requests. Please wait before trying again.', code: 'RATE_LIMITED', retryAfterSeconds },
+    });
+
+    it('waits out a limit that refuses an ask about a press being written, then takes the prompt', async () => {
+      vi.useFakeTimers();
+      const { api, asks } = stubAsks([running(), limited(5), jsonResponse({ enhancedPrompt: 'The written brief', idempotentReplay: true })]);
+
+      const pressed = api.enhancePrompt(poster);
+      await vi.advanceTimersByTimeAsync(background.pollDelayMs);
+      expect(asks).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(5_000 - 1);
+      expect(asks).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+      expect(asks).toHaveLength(3);
+      expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
+    });
+
+    it('says the limit stopped it, and when the server is done, when the limit outlasts the follow', async () => {
+      vi.useFakeTimers();
+      const pressedAt = Date.now();
+      const { api, asks } = stubAsks([running(), limited(600), limited(600), jsonResponse({ enhancedPrompt: 'Never asked for' })]);
+
+      const outcome = api.enhancePrompt(poster).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(background.followMs + background.pollDelayMs);
+
+      expect(await outcome).toMatchObject({ name: 'ApiError', status: 429, details: { settlesBy: pressedAt + background.followMs } });
+      // It asked once more at the follow's end, never past it.
+      expect(asks).toHaveLength(3);
+    });
+
+    it('says nothing of the kind for a limit that refused the press itself', async () => {
+      const { api, asks } = stubAsks([limited(30), jsonResponse({ enhancedPrompt: 'Never asked for' })]);
+
+      const error = await api.enhancePrompt(poster).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ name: 'ApiError', status: 429 });
+      expect((error as { details?: { settlesBy?: unknown } }).details?.settlesBy).toBeUndefined();
+      expect(asks).toHaveLength(1);
     });
 
     // Max review of PR 1133: the follow ran from the first ask, so a press whose first ask was lost

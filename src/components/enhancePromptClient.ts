@@ -116,7 +116,8 @@ type Ask =
   | { outcome: 'answered'; result: PromptEnhancementResult }
   | { outcome: 'timed-out' | 'connection-failed' }
   | { outcome: 'still-running'; retryAfterMs: number; remainingCredits?: number }
-  | { outcome: 'server-failed'; error: PromptEnhancementError };
+  | { outcome: 'server-failed'; error: PromptEnhancementError }
+  | { outcome: 'rate-limited'; retryAfterMs: number; error: PromptEnhancementError };
 
 function createPressKey(): string {
   // randomUUID exists only in a secure context, which a phone on the dev server's LAN address is not.
@@ -203,6 +204,8 @@ export async function requestPromptEnhancement(
       // A server's failure is the press's own answer while nothing says the press may be running on
       // the server: no ask before it went unanswered, and none was answered as being written.
       if (ask.outcome === 'server-failed' && !unanswered) throw ask.error;
+      // Before an answer said the press is being written, a limit refused the press itself.
+      if (ask.outcome === 'rate-limited' && followFrom === null) throw ask.error;
       unanswered = true;
       let delayMs = PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS;
       if (ask.outcome === 'still-running') {
@@ -224,6 +227,13 @@ export async function requestPromptEnhancement(
           ? ++connectionFailuresInARow > PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE
           : Date.now() - followFrom >= PROMPT_ENHANCE_FOLLOW_MS;
         if (givesUp) throw new PromptEnhancementError(LOST_ANSWER_MESSAGE);
+      } else if (ask.outcome === 'rate-limited') {
+        // After one, a limit only slows the asks of a press the server goes on writing and charging:
+        // they wait as long as it says, within the follow, rather than end on a prompt charged and
+        // never shown (re-review of PR 1133).
+        const left = followFrom === null ? 0 : followFrom + PROMPT_ENHANCE_FOLLOW_MS - Date.now();
+        if (left <= 0) throw ask.error;
+        delayMs = Math.min(Math.max(ask.retryAfterMs, PROMPT_ENHANCE_POLL_DELAY_MS), left);
       } else if (ask.outcome === 'timed-out') {
         if (++timeoutsInARow > PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT) throw new PromptEnhancementError(LOST_ANSWER_MESSAGE);
       } else if (++connectionFailuresInARow > PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE) {
@@ -314,6 +324,15 @@ async function askOnce(
     const error = new PromptEnhancementError(message, {
       remainingCredits: typeof data.remainingCredits === 'number' ? data.remainingCredits : undefined,
     });
+    // A limit's refusal is the caller's to weigh too: after the press was answered as being written,
+    // it only slows the asks.
+    if (response.status === 429) {
+      const seconds = data.retryAfterSeconds;
+      const retryAfterMs = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+        ? seconds * 1000
+        : PROMPT_ENHANCE_POLL_DELAY_MS;
+      return { outcome: 'rate-limited', retryAfterMs, error };
+    }
     // A server's failure is the caller's to weigh: after the press was answered as being written, it
     // is an answer lost, not the press's end.
     if (response.status >= 500) return { outcome: 'server-failed', error };

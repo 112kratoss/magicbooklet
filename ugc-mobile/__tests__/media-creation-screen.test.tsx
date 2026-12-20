@@ -10754,6 +10754,28 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         expect(hasLabel(tree.root, 'Undo enhancement')).toBe(true);
       });
 
+      // Re-review of PR 1133: the balance shown is lowered while a press is written, and a press given
+      // up on without its outcome left it so, refund or not.
+      it('reads the balance again when a press it gave up on is settled', async () => {
+        vi.useFakeTimers();
+        try {
+          authState.api.enhancePrompt.mockRejectedValue(Object.assign(new Error('Enhance took too long and stopped. Your credits will be refunded.'), {
+            status: 409,
+            details: { settlesBy: Date.now() + 30_000 },
+          }));
+          const tree = await open(<MediaCreationScreen initialTool="image" />);
+          await typePrompt(tree, 'A bottle on linen');
+          authState.refreshProfile.mockClear();
+          await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
+
+          expect(authState.refreshProfile).not.toHaveBeenCalled();
+          await renderer.act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+          expect(authState.refreshProfile).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it('applies the balance a failed enhancement returns with its refund', async () => {
         authState.api.enhancePrompt.mockRejectedValue(Object.assign(new Error('Prompt enhancement failed. Your credits have been refunded.'), {
           status: 502,

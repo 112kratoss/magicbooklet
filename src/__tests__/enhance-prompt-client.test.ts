@@ -262,6 +262,45 @@ describe('one press, one key', () => {
     expect(error.settlesBy).toBe(pressedAt + background.followMs);
   });
 
+  // Re-review of PR 1133: a limit's 429 during a follow ended it while the server went on writing and
+  // charging the press. After an answer said it is being written, a limit only slows the asks.
+  const limited = (retryAfterSeconds: number) => refusal({
+    status: 429,
+    response: { error: 'Too many requests. Please wait before trying again.', code: 'RATE_LIMITED', retryAfterSeconds },
+  });
+
+  it('waits out a limit that refuses an ask about a press being written, then takes the prompt', async () => {
+    vi.useFakeTimers();
+    const asks = stubAsks([running(), limited(5), answer('The written brief')]);
+
+    const pressed = requestPromptEnhancement(poster);
+    await vi.advanceTimersByTimeAsync(background.pollDelayMs);
+    expect(asks).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5_000 - 1);
+    expect(asks).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+    expect(asks).toHaveLength(3);
+    expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
+  });
+
+  it('says the limit stopped it, and when the server is done, when the limit outlasts the follow', async () => {
+    vi.useFakeTimers();
+    const pressedAt = Date.now();
+    const asks = stubAsks([running(), limited(600), limited(600), answer('Never asked for')]);
+
+    const ended = requestPromptEnhancement(poster).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(background.followMs + background.pollDelayMs);
+
+    const error = await ended as PromptEnhancementError;
+    expect(error).toBeInstanceOf(PromptEnhancementError);
+    expect(error.message).toMatch(/too many/i);
+    expect(error.settlesBy).toBe(pressedAt + background.followMs);
+    // It asked once more at the follow's end, never past it.
+    expect(asks).toHaveLength(3);
+  });
+
   // Max review of PR 1133: the follow ran from the first ask, so a press whose first ask was lost
   // and whose second made it was given up on while the server still wrote it, and then charged.
   it('follows a press for the follow from the first answer saying it is being written', async () => {
@@ -374,6 +413,7 @@ describe('one press, one key', () => {
 
   it.each([
     { status: 402, response: { error: 'Insufficient credits', required: 2 } },
+    { status: 429, response: { error: 'Too many prompt enhancements. Try again shortly.', code: 'RATE_LIMITED', retryAfterSeconds: 30 } },
     { status: 502, response: { error: 'Prompt enhancement failed. Your credits have been refunded.', remainingCredits: 40 } },
   ])('says nothing of the kind for a $status the server gave its first ask', async (answered) => {
     stubAsks([refusal(answered)]);

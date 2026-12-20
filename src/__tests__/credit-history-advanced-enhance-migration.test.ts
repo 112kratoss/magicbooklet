@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { ADVANCED_WRITER_NOT_USED_REFUND_REASON } from '@/lib/prompt-enhancement-service';
+
 const migrationsDirectory = join(process.cwd(), 'supabase', 'migrations');
 const read = (suffix: string) => {
   const name = readdirSync(migrationsDirectory).find((file) => file.endsWith(suffix));
@@ -16,10 +18,14 @@ const advanced = read('_credit_history_advanced_enhance.sql');
 const signature = 'public.list_credit_history(uuid[], timestamp with time zone, text, integer)';
 
 const ADDED_SPEND = "        WHEN 'prompt_enhancement_advanced' THEN 'Advanced prompt enhancement'\n";
-const NEW_REFUND = `      CASE e.feature
-        WHEN 'prompt_enhancement_advanced' THEN 'Refund: Advanced writer not used'
+const NEW_REFUND = `      CASE
+        -- The price above Fast's given back because Fast wrote the prompt the creator was given: the
+        -- service's reason for that refund (ADVANCED_WRITER_NOT_USED_REFUND_REASON).
+        WHEN e.feature = 'prompt_enhancement_advanced'
+          AND e.error_message LIKE '${ADVANCED_WRITER_NOT_USED_REFUND_REASON}%' THEN 'Refund: Advanced writer not used'
         ELSE 'Refund: failed ' || CASE e.feature
           WHEN 'prompt_enhancement' THEN 'prompt enhancement'
+          WHEN 'prompt_enhancement_advanced' THEN 'Advanced prompt enhancement'
           WHEN 'workflow_blueprint' THEN 'workflow blueprint'
           WHEN 'workflow_assistant' THEN 'assistant reply'
           ELSE 'AI assist'
@@ -43,9 +49,12 @@ describe('credit history names an Advanced Enhance\'s price above Fast\'s', () =
     expect(advanced.sql).toContain(`GRANT EXECUTE ON FUNCTION ${signature} TO service_role;`);
   });
 
-  it('names the spend and the refund of the Advanced row in their own words', () => {
+  // Re-review of PR 1133: every refund of the row read "Advanced writer not used", a failed press's too.
+  it('names the spend, and the refund by its reason, in their own words', () => {
     expect(functionText(advanced.sql)).toContain(ADDED_SPEND);
     expect(functionText(advanced.sql)).toContain(NEW_REFUND);
+    // A reason LIKE reads literally: no pattern characters in it.
+    expect(ADVANCED_WRITER_NOT_USED_REFUND_REASON).toMatch(/^[A-Za-z :]+$/);
   });
 
   it('changes nothing else in the function', () => {
