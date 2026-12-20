@@ -903,8 +903,9 @@ export class SceneManager {
       this.selectionBox.setFromObject(obj)
       this.selectionBox.visible = true
     }
-    // Extra boxes for the other members of a multi-selection.
-    if (s.selection?.kind === 'entities') {
+    // Extra boxes for the other members of a multi-selection. Not through the
+    // shot camera, where the main box is hidden too.
+    if (s.selection?.kind === 'entities' && !s.lookThrough && s.mode !== 'deliver') {
       for (const id of s.selection.entityIds.slice(0, -1)) {
         const visual = this.visuals.get(id)
         if (!visual) continue
