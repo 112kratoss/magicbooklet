@@ -1,5 +1,5 @@
 {
-  "note": "Provenance pins for the vendored engine. Each file records what it was at the upstream commit (SHA-256 and git blob id) and what it is now. src/__tests__/layout-engine-vendor-pins.test.ts holds the folder to this file and to MODIFICATIONS.md.",
+  "note": "Provenance pins for the vendored engine and viewport. Each file records what it was at the upstream commit (SHA-256 and git blob id) and what it is now. src/__tests__/layout-engine-vendor-pins.test.ts holds the folder to this file and to MODIFICATIONS.md.",
   "upstream": {
     "name": "Blockout",
     "author": "Sam Wasserman (wassermanproductions.com)",
@@ -145,6 +145,18 @@
       "upstreamGitBlob": "439d5136c11784b76079c7b7b3765c0f3adc741e",
       "upstreamSha256": "d1aec6e5e32c3d0eef3c2885b306a4f3c1bb58b47015966532b4de27dd5848d7",
       "sha256": "d1aec6e5e32c3d0eef3c2885b306a4f3c1bb58b47015966532b4de27dd5848d7"
+    },
+    "viewport/SceneManager.ts": {
+      "upstreamPath": "src/renderer/viewport/SceneManager.ts",
+      "upstreamGitBlob": "feed350268286f610691badf3dbcaa141447fa23",
+      "upstreamSha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76",
+      "sha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76"
+    },
+    "viewport/builders.ts": {
+      "upstreamPath": "src/renderer/viewport/builders.ts",
+      "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
+      "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
+      "sha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba"
     }
   }
 }

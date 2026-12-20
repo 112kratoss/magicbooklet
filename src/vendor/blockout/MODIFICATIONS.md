@@ -52,7 +52,9 @@ section is ours, appended as that file asks of downstream distributors.
 
 ## Files taken
 
-Twenty source files, at the paths they have upstream under `src/`:
+Twenty-two source files. The engine's twenty are at the paths they have upstream
+under `src/`; the viewport's two are upstream's `src/renderer/viewport/`, here
+`viewport/`:
 
 - `engine/action-presets.ts`, `engine/assets.ts`, `engine/camera-moves.ts`,
   `engine/camera.ts`, `engine/choreography.ts`, `engine/easing.ts`,
@@ -61,13 +63,17 @@ Twenty source files, at the paths they have upstream under `src/`:
   `engine/rigs.ts`, `engine/schema.ts`, `engine/sequences.ts`,
   `engine/strings.ts`, `engine/types.ts`
 - `shared/portable-paths.ts`, which `engine/schema.ts` imports
+- `viewport/SceneManager.ts` and `viewport/builders.ts`, the three.js viewport:
+  the class that draws a scene and plays a shot, and the code that builds every
+  asset's grey-box geometry
 
-Nothing else of upstream is in this repository: not its interface, its desktop
-shell, its control server, its build scripts or its other `src/shared` files.
+Nothing else of upstream is in this repository: not its panels, styles or
+other interface code, its exporter, its desktop shell, its control server, its
+build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Eighteen of the twenty files are byte-identical to the pinned commit. Two are
+Twenty of the twenty-two files are byte-identical to the pinned commit. Two are
 changed, and each says so in its first line:
 
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer

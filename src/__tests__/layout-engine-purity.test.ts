@@ -20,7 +20,11 @@ function sourcesUnder(dir: string): string[] {
   });
 }
 
-const SOURCES = sourcesUnder(VENDOR).sort();
+// The engine's own folders. The viewport beside them (viewport/) is the opposite kind of code: it
+// draws with three.js on a canvas, runs only in the browser, and is held to the studio's lazy chunk
+// by layout-studio-lazy-boundary.test.ts.
+const ENGINE_FOLDERS = ['engine', 'shared'];
+const SOURCES = ENGINE_FOLDERS.flatMap((folder) => sourcesUnder(path.join(VENDOR, folder))).sort();
 const relative = (full: string): string => path.relative(VENDOR, full).split(path.sep).join('/');
 const parse = (full: string): ts.SourceFile =>
   ts.createSourceFile(full, readFileSync(full, 'utf8'), ts.ScriptTarget.ESNext, true);
@@ -75,6 +79,12 @@ function problems(program: ts.Program): string[] {
 
 describe('the vendored layout engine is plain TypeScript', () => {
   it('is the twenty files that were taken', () => {
+    // Every folder of the vendored tree is either the engine's or the viewport's: a new one has to
+    // be put on one side or the other here.
+    expect(readdirSync(VENDOR).filter((name) => statSync(path.join(VENDOR, name)).isDirectory()).sort()).toEqual([
+      ...ENGINE_FOLDERS,
+      'viewport',
+    ]);
     expect(SOURCES.map(relative)).toHaveLength(20);
     expect(SOURCES.map(relative).filter((file) => !file.startsWith('engine/'))).toEqual(['shared/portable-paths.ts']);
   });

@@ -4,8 +4,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// src/vendor/blockout/ is third-party code: the engine of Blockout by Sam Wasserman, Apache-2.0,
-// taken at one upstream commit. Its licence asks that we keep LICENSE and NOTICE and say which files
+// src/vendor/blockout/ is third-party code: the engine and the three.js viewport of Blockout by Sam
+// Wasserman, Apache-2.0, taken at one upstream commit. Its licence asks that we keep LICENSE and NOTICE and say which files
 // we changed, and anyone reading the folder should be able to tell upstream's bytes from ours. So
 // PINS.json records what every file was at the pin and what it is now, and this test holds the
 // folder to it: an edit there fails here until the file's pin, its first-lines notice and its entry
@@ -17,7 +17,7 @@ const UPSTREAM_COMMIT = '3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9';
 // One digest over every `path upstreamSha256` line of PINS.json, sorted. PINS.json says what
 // upstream was; this says PINS.json still says it. Moving to another upstream commit changes this
 // line, the commit above and MODIFICATIONS.md together, which is what a reviewer should see.
-const UPSTREAM_RECORD_DIGEST = 'ed2ca6be48f96bca4d3cbf93084c355d5878546e6453115786dcff69c50e8ec1';
+const UPSTREAM_RECORD_DIGEST = '6214c4a1589d9308c18b715fbe21d6898620604bd842c38bd64bd7bc0ce6f8b8';
 
 const PORT_NOTICE = '// Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md.';
 const OUR_NOTICE = /Modified by Magic Booklet in 20\d\d; see MODIFICATIONS\.md\./;
@@ -70,7 +70,7 @@ describe('the vendored layout engine is what its pins say', () => {
     expect(sha256(Buffer.from(record, 'utf8'))).toBe(UPSTREAM_RECORD_DIGEST);
   });
 
-  it('holds exactly the pinned files: the engine, the one helper it imports, the licence and the notice', () => {
+  it('holds exactly the pinned files: the engine, the one helper it imports, the viewport, the licence and the notice', () => {
     const onDisk = filesUnder(VENDOR)
       .map((full) => path.relative(VENDOR, full).split(path.sep).join('/'))
       .filter((file) => file !== 'PINS.json' && file !== 'MODIFICATIONS.md')
@@ -81,6 +81,9 @@ describe('the vendored layout engine is what its pins say', () => {
       'LICENSE',
       'NOTICE',
       'shared/portable-paths.ts',
+      // The three.js viewport the studio's 3D view is (upstream's src/renderer/viewport/).
+      'viewport/SceneManager.ts',
+      'viewport/builders.ts',
     ]);
   });
 
