@@ -171,7 +171,8 @@ test('a clip handed over from Layout Studio arrives as the layout: first, marked
   await expect(page.getByRole('button', { name: 'Unmark layout: Layout clip', exact: true })).toBeVisible();
   // On the model the studio made it for, whose lines stand in the prompt box.
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5');
-  await expect(promptBox(page)).toHaveValue(SEEDANCE_LINES);
+  // The lines, and under them the blank line the creator's own words go on.
+  await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n`);
   await expect(page.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.', { exact: true })).toBeVisible();
   // The run takes the clip's length and the studio's shape.
   await expect(settingsChip(page)).toHaveAccessibleName(/ · 5s/);
@@ -187,15 +188,20 @@ test('a clip handed over from Layout Studio arrives as the layout: first, marked
   await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/);
   if (EVIDENCE_DIR) {
     fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+    await clips(page).scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, '16-creator-with-layout-clip.png') });
   }
 
   // The creator's own words go under the lines, and a reload keeps the clip and its mark without
   // reading the hand-off again: the clip is the browser's saved one by then.
-  await promptBox(page).fill(`${SEEDANCE_LINES}\n\nA courier runs through a night market.`);
+  const withWords = `${SEEDANCE_LINES}\n\nA courier runs through a night market.`;
+  await promptBox(page).fill(withWords);
+  // The draft is written half a second after the last change.
+  await page.waitForTimeout(1_500);
   await page.reload(COLD_PAGE);
   await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
+  await expect(promptBox(page)).toHaveValue(withWords);
   expect(await clipOrder(page)).toEqual(['Layout clip*']);
   expect(exportReads).toHaveLength(1);
   expect(clipFetches).toHaveLength(1);

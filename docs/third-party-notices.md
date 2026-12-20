@@ -30,3 +30,10 @@ The layout engine and the 3D viewport in `src/vendor/blockout/` are based on **B
 - **How the copy is held to upstream:** `src/vendor/blockout/PINS.json` records each file's SHA-256 and git blob id at the pinned commit and its SHA-256 now. `src/__tests__/layout-engine-vendor-pins.test.ts` fails on an edit that does not update the pin, the file's notice and `MODIFICATIONS.md` together, and `src/__tests__/layout-engine-purity.test.ts` fails if the engine starts to import anything but its own files or to name a browser, Node or three.js global.
 
 "Blockout" is its author's name for his work. Magic Booklet's interface and marketing do not use it. It appears in this credit and in the one the licence asks for inside the product: Layout Studio's Help, under Credits (`src/lib/layout-studio-words.ts`, held there by `layout-studio-words.test.ts`).
+
+## Mediabunny (Layout Studio's clip file)
+
+- **What:** the `mediabunny` npm package, pinned at `1.66.8`, by Vanilagy (https://mediabunny.dev, https://github.com/Vanilagy/mediabunny). Layout Studio uses it to write the layout clip: it takes the frames the browser's own H.264 encoder makes and writes them into an MP4.
+- **How it is used:** unmodified, as a dependency. No file of it is copied into this repository or changed. It is imported by one file, `src/lib/layout-export.ts`, which is fetched only when a clip is made (`src/__tests__/layout-studio-lazy-boundary.test.ts`).
+- **Licence:** the Mozilla Public License 2.0 (`node_modules/mediabunny/LICENSE`). Its source is public at the address above. A change to one of its files, if one is ever made, would have to be published under the same licence; code of ours that only imports it is not covered.
+
