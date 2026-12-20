@@ -188,6 +188,33 @@ describe("Deliver's panel", () => {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
+  it('keeps the focus in the card when the pressed button goes away, so the studio still hears its keys', () => {
+    const { store, show, clip } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const card = document.querySelector('[data-layout-studio-export]') as HTMLElement;
+    // Opening Deliver takes no focus.
+    expect(document.activeElement).toBe(document.body);
+
+    const start = screen.getByRole('button', { name: 'Export layout clip' });
+    start.focus();
+    fireEvent.click(start);
+    // The export starts: Export is gone, and the focus with it would be on the body.
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 1, total: 168 } }));
+    expect(document.activeElement).toBe(card);
+    expect(card.getAttribute('role')).toBe('group');
+    expect(card.getAttribute('aria-label')).toBe('Layout clip');
+
+    // Focus somewhere else in the studio is left alone when the clip arrives.
+    const select = screen.getByRole('combobox', { name: 'Make the clip for' });
+    select.focus();
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    expect(document.activeElement).toBe(select);
+
+    // The player and the stills hold the clip's shape before they have loaded.
+    const shown = document.querySelector('[data-layout-studio-clip]') as HTMLElement;
+    for (const box of shown.querySelectorAll<HTMLElement>('video, img')) expect(box.style.aspectRatio).toBe('1280 / 720');
+  });
+
   it('says when the layout has changed since the clip was made, and takes the way to the creator away', () => {
     const { store, controller, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));

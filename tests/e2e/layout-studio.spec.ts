@@ -765,17 +765,18 @@ test.describe('Layout Studio', () => {
       firstFramePath: 'uploads/e2e-user/street-crossing-layout-first.png',
       lastFramePath: 'uploads/e2e-user/street-crossing-layout-last.png',
     });
-    // The finished clip was brought to the top of the column: the player and both next steps are in
-    // sight together, and making it again is one scroll of the same column away.
+    // The finished clip was brought into sight, whole: the player, both next steps, the stills and
+    // Export again, with nothing cut at the column's edge at this height. The player and the stills
+    // held their shape before they loaded, so nothing moved after the column was scrolled.
     await expect(player).toBeInViewport({ ratio: 1 });
     await expect(handOff).toBeInViewport({ ratio: 1 });
     await expect(page.locator('[data-layout-studio-download]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-layout-studio-clip] img').last()).toBeInViewport({ ratio: 1 });
+    await expect(card.getByRole('button', { name: 'Export again' })).toBeInViewport({ ratio: 1 });
     expect(await deliverColumn(page)).toMatchObject({ overlaps: [], innerScrollers: 0 });
+    // The pressed button is gone; the focus is still in the studio, in the clip's card.
+    expect(await card.evaluate((element) => element === document.activeElement)).toBe(true);
     await saveEvidence(page, '15-deliver-exported');
-    const again = card.getByRole('button', { name: 'Export again' });
-    await again.scrollIntoViewIfNeeded();
-    await expect(again).toBeInViewport({ ratio: 1 });
-    await saveEvidence(page, '15b-deliver-export-again');
 
     // An edit makes the clip an old one: the creator is told, and the way on is to export again.
     await page.keyboard.press('ControlOrMeta+z');

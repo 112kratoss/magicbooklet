@@ -130,6 +130,25 @@ export default function LayoutDeliverPanel() {
     if (clipUrl) clipRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
   }, [clipUrl]);
 
+  // The button that was pressed goes away as the export starts, and again as the clip arrives.
+  // The focus would fall to the page's body, outside the studio, where its keys are not heard and
+  // a screen reader is nowhere: it is kept in this card.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const phaseBefore = useRef(phase);
+  useEffect(() => {
+    if (phaseBefore.current === phase) return;
+    phaseBefore.current = phase;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body) cardRef.current?.focus({ preventScroll: true });
+  }, [phase]);
+
+  // The player and the stills hold their shape before their pictures load, so the card is its
+  // full height when it is scrolled to and nothing under it moves after.
+  const clipBoxStyle = useMemo(
+    () => (clip ? { ...STUDIO_CLIP_PLAYER_STYLE, aspectRatio: `${clip.width} / ${clip.height}` } : STUDIO_CLIP_PLAYER_STYLE),
+    [clip],
+  );
+
   return (
     <>
       <Surface variant="panel" padding="sm" className="rounded-3xl">
@@ -208,7 +227,15 @@ export default function LayoutDeliverPanel() {
 
       <Surface variant="panel" padding="sm" className="rounded-3xl">
         <StudioSectionTitle>{words.exportTitle}</StudioSectionTitle>
-        <div style={STUDIO_SECTION_STYLE} data-layout-studio-export={phase}>
+        <div
+          ref={cardRef}
+          tabIndex={-1}
+          role="group"
+          aria-label={words.exportTitle}
+          className="outline-none"
+          style={STUDIO_SECTION_STYLE}
+          data-layout-studio-export={phase}
+        >
           {phase === 'unsupported' ? (
             <div role="alert">
               <Text variant="label" as="p">
@@ -256,7 +283,7 @@ export default function LayoutDeliverPanel() {
           {clip && !busy ? (
             <div ref={clipRef} style={STUDIO_CLIP_STYLE} data-layout-studio-clip>
               {/* A layout clip has no sound, so there is nothing to mute or caption. */}
-              <video src={clip.url} controls loop playsInline muted aria-label={words.player} style={STUDIO_CLIP_PLAYER_STYLE} />
+              <video src={clip.url} controls loop playsInline muted aria-label={words.player} style={clipBoxStyle} />
               {state.storing === 'failed' ? (
                 <>
                   <Text variant="bodySm">
@@ -285,11 +312,11 @@ export default function LayoutDeliverPanel() {
               <div style={STUDIO_PAIR_STYLE}>
                 {clip.firstFrameUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- an object URL of a frame just drawn: nothing for the image optimizer to fetch
-                  <img src={clip.firstFrameUrl} alt={words.firstFrame} title={words.firstFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
+                  <img src={clip.firstFrameUrl} alt={words.firstFrame} title={words.firstFrame} style={clipBoxStyle} />
                 ) : null}
                 {clip.lastFrameUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- as above
-                  <img src={clip.lastFrameUrl} alt={words.lastFrame} title={words.lastFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
+                  <img src={clip.lastFrameUrl} alt={words.lastFrame} title={words.lastFrame} style={clipBoxStyle} />
                 ) : null}
               </div>
               <Text variant="bodySm" className="tabular-nums text-[var(--ui-text-muted)]">
