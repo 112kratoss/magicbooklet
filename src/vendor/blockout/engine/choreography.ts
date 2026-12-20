@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * Choreography engine: routines that read as REAL staged choreography —
  * timed dance phrases hit on the count and change formation with real walking;
@@ -22,7 +23,7 @@ import type { GaitId } from './types'
 
 export type ChoreoKind = 'dance' | 'fight' | 'chase'
 export type FormationId = 'line' | 'twoRows' | 'vShape' | 'circle' | 'diamond'
-export type DanceStyle = 'hiphop' | 'party' | 'latin' | 'robot' | 'mixed'
+export type DanceStyle = 'hiphop' | 'party' | 'latin' | 'mixed'
 export type FightStyle = 'brawl' | 'martial-arts' | 'sparring'
 export type FightEnding = 'sparring' | 'finish'
 export type ChaseEnding = 'caught' | 'escape'
@@ -250,13 +251,12 @@ function playLooped(
 /* =============================== DANCE ================================== */
 
 const DANCE_VOCAB: Record<DanceStyle, string[]> = {
-  hiphop: ['top-rock', 'running-man', 'shuffle-step', 'dab', 'floss-dance', 'body-roll', 'chest-pop', 'c-walk'],
-  party: ['groove-loop', 'arms-up-party', 'disco-point', 'shoulder-bounce', 'raise-the-roof', 'clap-groove', 'macarena', 'shopping-cart'],
-  latin: ['salsa-step', 'hip-sway-groove', 'two-step', 'grapevine', 'charleston', 'slow-sway-partner'],
-  robot: ['robot', 'robot-wave', 'arm-wave', 'vogue-frames', 'chest-pop', 'dab'],
-  mixed: ['groove-loop', 'top-rock', 'salsa-step', 'robot', 'running-man', 'hip-sway-groove', 'shuffle-step', 'disco-point', 'body-roll', 'two-step']
+  hiphop: ['top-rock', 'shuffle-step', 'body-roll', 'chest-pop'],
+  party: ['groove-loop', 'arms-up-party', 'disco-point', 'shoulder-bounce', 'clap-groove'],
+  latin: ['salsa-step', 'hip-sway-groove', 'two-step', 'grapevine', 'slow-sway-partner'],
+  mixed: ['groove-loop', 'top-rock', 'salsa-step', 'hip-sway-groove', 'shuffle-step', 'disco-point', 'body-roll', 'two-step']
 }
-const FREEZE_MOVES = ['spin-freeze', 'breakdance-freeze', 'vogue-frames', 'dab']
+const FREEZE_MOVES = ['spin-freeze', 'breakdance-freeze']
 
 const FORMATION_ORDER: FormationId[] = ['line', 'twoRows', 'vShape', 'diamond', 'circle']
 
@@ -316,7 +316,7 @@ function danceRoutine(spec: RoutineSpec, ctx: RoutineCtx): ChoreoEntitySpec[] {
   const beatDur = 60 / bpm
   const phraseDur = 8 * beatDur
   const facing = ctx.origin.heading
-  const styleKey: DanceStyle = (['hiphop', 'party', 'latin', 'robot', 'mixed'] as DanceStyle[]).includes(
+  const styleKey: DanceStyle = (['hiphop', 'party', 'latin', 'mixed'] as DanceStyle[]).includes(
     spec.style as DanceStyle
   )
     ? (spec.style as DanceStyle)
@@ -998,8 +998,7 @@ export function choreoStyles(kind: ChoreoKind): { id: string; name: string }[] {
         { id: 'mixed', name: 'Mixed' },
         { id: 'hiphop', name: 'Hip-hop' },
         { id: 'party', name: 'Party' },
-        { id: 'latin', name: 'Latin' },
-        { id: 'robot', name: 'Robot' }
+        { id: 'latin', name: 'Latin' }
       ]
     case 'fight':
       return [

@@ -67,7 +67,59 @@ shell, its control server, its build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-None. Every file listed above is byte-identical to the pinned commit.
+Eighteen of the twenty files are byte-identical to the pinned commit. Two are
+changed, and each says so in its first line:
+
+- `engine/choreography.ts`: the sixteen removed presets (below) are no longer
+  named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
+  style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
+  `danceRoutine` and `choreoStyles('dance')`. A routine asked for that style is
+  staged as `mixed`, which is what upstream already does for a style it does
+  not know. Nothing else in the file differs.
+- `engine/motions.ts`: sixteen dance presets removed, whole object literals
+  and nothing else. The 178 presets that remain are unchanged and in
+  upstream's order.
+
+## Removed motion presets
+
+Magic Booklet ships the motion library without the presets named after
+well-known dances (the owner's decision, 2026-12-20). Upstream has 194 presets,
+40 of them in the `dance` category. A preset was removed when its id or its
+title is the proper name of one particular dance: doing "the X" means one
+recognisable routine or signature move. Sixteen were:
+
+| Preset id | Upstream title | Named after |
+|---|---|---|
+| `macarena` | Macarena | the Macarena, the dance to the song of that name |
+| `moonwalk-lean` | Moonwalk Lean | the Moonwalk, the step Michael Jackson made famous |
+| `floss-dance` | Floss Dance | the Floss, the viral dance of 2017 |
+| `dab` | Dab | the Dab, the pose that spread from hip-hop in 2015 |
+| `twist` | The Twist | the Twist, the dance craze of the early 1960s |
+| `charleston` | Charleston | the Charleston, the dance of the 1920s |
+| `c-walk` | C-Walk | the Crip Walk |
+| `running-man` | Running Man | the Running Man |
+| `robot` | Robot | the Robot |
+| `robot-wave` | Robot Wave | the Robot |
+| `vogue-pose-chain` | Vogue Pose Chain | Vogue, the ballroom dance style and the 1990 song |
+| `vogue-frames` | Vogue Frames | Vogue |
+| `sprinkler` | Sprinkler | the Sprinkler |
+| `swim-dance` | Swim Dance | the Swim, a dance craze of the 1960s |
+| `shopping-cart` | Shopping Cart | the Shopping Cart |
+| `raise-the-roof` | Raise the Roof | Raise the Roof |
+
+The 24 dance presets that stay are named in one of three other ways:
+
+- by description: `groove-loop`, `arms-up-party`, `mosh-jump`, `slow-sway`,
+  `headbang`, `freestyle-dance`, `body-roll`, `chest-pop`, `arm-wave`,
+  `shoulder-bounce`, `hip-sway-groove`, `spin-freeze`, `clap-groove`,
+  `slow-sway-partner`;
+- by a genre and a description: `disco-point`, `hip-hop-bounce`, `salsa-step`,
+  `breakdance-freeze`;
+- by a step that dance classes teach under that name: `grapevine`, `two-step`,
+  `shuffle-step`, `top-rock`, `kick-ball-change`, `jazz-square`.
+
+`src/__tests__/layout-engine-removed-presets.test.ts` keeps the sixteen out by
+id and by title.
 
 ## Tests ported
 

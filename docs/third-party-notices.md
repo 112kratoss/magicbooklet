@@ -9,6 +9,7 @@ The layout engine in `src/vendor/blockout/` is based on **Blockout by Sam Wasser
 - **Upstream:** https://github.com/wassermanproductions/blockout
 - **Taken at:** commit `3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9`, on 2026-12-20.
 - **What was taken:** the engine only. The 19 files of upstream's `src/engine/` (the scene document, the evaluator that says where everything is at a given time, the camera and lens maths, the camera-move, motion, routine and action-path presets) and the one helper they import, `src/shared/portable-paths.ts`. Upstream's twelve engine unit test files were ported into `src/__tests__/layout-engine-*.test.ts`.
+- **What was left out of what was taken:** 16 motion presets named after well-known dances (the Macarena, the Floss, the Moonwalk and the like), and the one dance style built on them. `MODIFICATIONS.md` lists each.
 - **What was not taken:** its interface, its desktop shell, its control server, its build scripts, its name and its logo.
 - **Licence:** [`src/vendor/blockout/LICENSE`](../src/vendor/blockout/LICENSE), the Apache License 2.0, unchanged.
 - **Notice:** [`src/vendor/blockout/NOTICE`](../src/vendor/blockout/NOTICE), unchanged. It reads:
