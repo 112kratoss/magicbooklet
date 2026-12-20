@@ -10,6 +10,7 @@ import {
   type LayoutExportClipType,
   type LayoutExportRecord,
 } from '@/lib/layout-projects';
+import { MEDIA_UPLOAD_INTENTS_TABLE, normalizeUploadIntentPath } from '@/lib/media-upload-staging-paths';
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
 
 /**
@@ -19,7 +20,12 @@ import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
  * `readLayoutExport`.
  *
  * A record names staged uploads, and they stay ordinary uploads: the reclaim sweep removes one
- * that no run consumed, so a record can outlive its clip. Nothing here reads Storage.
+ * that no run consumed, and a run that takes its copy clears the staged file, so a record can
+ * outlive its clip. A layout clip is cheap to make again and identical each time, so a record
+ * whose clip is gone is not an error to hide: every read says so (`clipAvailable`, and the code
+ * `LAYOUT_EXPORT_CLIP_GONE` on a read of one), and the studio and the video creator offer to
+ * export the shot again. Whether a clip is there is read from the upload bookkeeping
+ * (`media_upload_intents`), never from Storage.
  */
 
 /** The one bucket an export's files may be in: where the upload path stages a creator's files. */
@@ -50,7 +56,7 @@ type ExportRow = {
   created_at: string;
 };
 
-const toRecord = (row: ExportRow): LayoutExportRecord => ({
+const toRecord = (row: ExportRow, clipAvailable: boolean): LayoutExportRecord => ({
   id: row.id,
   projectId: row.project_id,
   docVersion: row.doc_version,
@@ -68,7 +74,37 @@ const toRecord = (row: ExportRow): LayoutExportRecord => ({
   firstFramePath: row.first_frame_path,
   lastFramePath: row.last_frame_path,
   createdAt: row.created_at,
+  clipAvailable,
 });
+
+/**
+ * Which of these clips are still staged: the paths with an upload record of this account's whose
+ * file has not been cleared. A path with no record was never uploaded, so it is not there either.
+ * Null when the bookkeeping cannot be read: the caller must not guess.
+ */
+async function clipsStillStaged(
+  serviceClient: SupabaseClient,
+  userId: string,
+  clipPaths: string[],
+): Promise<Set<string> | null> {
+  const byIntentPath = new Map(clipPaths.map((path) => [normalizeUploadIntentPath(path), path]));
+  if (byIntentPath.size === 0) return new Set();
+  const { data, error } = await serviceClient
+    .from(MEDIA_UPLOAD_INTENTS_TABLE)
+    .select('storage_path, storage_cleared_at')
+    .eq('user_id', userId)
+    .in('storage_path', [...byIntentPath.keys()]);
+  if (error) {
+    logBackendError('failed_to_read_layout_export_upload_records', { error });
+    return null;
+  }
+  const staged = new Set<string>();
+  for (const intent of (data ?? []) as Array<{ storage_path: string; storage_cleared_at: string | null }>) {
+    const clipPath = byIntentPath.get(intent.storage_path);
+    if (clipPath && intent.storage_cleared_at === null) staged.add(clipPath);
+  }
+  return staged;
+}
 
 const NOT_FOUND = {
   ok: false,
@@ -94,10 +130,12 @@ function ownStagedUpload(path: string, userId: string): string | null {
 
 export async function listLayoutExports({
   supabase,
+  serviceClient,
   userId,
   projectId,
 }: {
   supabase: SupabaseClient;
+  serviceClient: SupabaseClient;
   userId: string;
   projectId: string;
 }): Promise<LayoutServiceResult<{ exports: LayoutExportRecord[] }>> {
@@ -125,31 +163,67 @@ export async function listLayoutExports({
     logBackendError('failed_to_list_layout_exports', { error });
     return failed('load the exports');
   }
-  return { ok: true, status: 200, body: { exports: ((data ?? []) as unknown as ExportRow[]).map(toRecord) } };
+  const rows = (data ?? []) as unknown as ExportRow[];
+  const staged = await clipsStillStaged(serviceClient, userId, rows.map((row) => row.clip_path));
+  if (!staged) return failed('load the exports');
+  return {
+    ok: true,
+    status: 200,
+    body: { exports: rows.map((row) => toRecord(row, staged.has(row.clip_path))) },
+  };
 }
 
-/** One export by its id alone, for the page the video creator opens on. Null when it is not the caller's. */
+/**
+ * One export by its id alone: what the video creator opens on (`layout=<export id>`), and what
+ * the studio asks before it hands a clip over. Three answers a caller must tell apart: the export
+ * with its clip (200); the export whose clip is gone (410 `LAYOUT_EXPORT_CLIP_GONE`, with the
+ * record, so the shot can be exported again); and no such export of the caller's (404).
+ */
 export async function readLayoutExport({
   supabase,
+  serviceClient,
   userId,
   exportId,
+  projectId,
 }: {
   supabase: SupabaseClient;
+  serviceClient: SupabaseClient;
   userId: string;
   exportId: string;
-}): Promise<LayoutExportRecord | null> {
-  if (!isLayoutRowId(exportId)) return null;
-  const { data, error } = await supabase
-    .from('layout_exports')
-    .select(EXPORT_COLUMNS)
-    .eq('id', exportId)
-    .eq('user_id', userId)
-    .maybeSingle();
+  /** When given, the export must be of this layout. */
+  projectId?: string;
+}): Promise<LayoutServiceResult<{ export: LayoutExportRecord }>> {
+  const notFound = {
+    ok: false,
+    status: 404,
+    body: { error: 'Export not found.', code: 'LAYOUT_EXPORT_NOT_FOUND' },
+  } as const;
+  if (!isLayoutRowId(exportId) || (projectId !== undefined && !isLayoutRowId(projectId))) return notFound;
+
+  let query = supabase.from('layout_exports').select(EXPORT_COLUMNS).eq('id', exportId).eq('user_id', userId);
+  if (projectId !== undefined) query = query.eq('project_id', projectId);
+  const { data, error } = await query.maybeSingle();
   if (error) {
     logBackendError('failed_to_read_layout_export', { error });
-    return null;
+    return failed('load the export');
   }
-  return data ? toRecord(data as unknown as ExportRow) : null;
+  if (!data) return notFound;
+
+  const row = data as unknown as ExportRow;
+  const staged = await clipsStillStaged(serviceClient, userId, [row.clip_path]);
+  if (!staged) return failed('load the export');
+  if (!staged.has(row.clip_path)) {
+    return {
+      ok: false,
+      status: 410,
+      body: {
+        error: 'This export’s clip is no longer stored. Export the shot again.',
+        code: 'LAYOUT_EXPORT_CLIP_GONE',
+        export: toRecord(row, false),
+      },
+    };
+  }
+  return { ok: true, status: 200, body: { export: toRecord(row, true) } };
 }
 
 export async function recordLayoutExport({
@@ -223,5 +297,6 @@ export async function recordLayoutExport({
     logBackendError('unexpected_record_layout_export_answer', { status: answer.status });
     return failed('record the export');
   }
-  return { ok: true, status: 201, body: { export: toRecord(answer.export) } };
+  // Just recorded: the browser finalized the clip's upload before it sent this.
+  return { ok: true, status: 201, body: { export: toRecord(answer.export, true) } };
 }

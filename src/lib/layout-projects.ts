@@ -106,6 +106,11 @@ export interface LayoutExportRecord {
   firstFramePath: string | null;
   lastFramePath: string | null;
   createdAt: string;
+  /**
+   * False once the clip's staged upload is gone: reclaimed unused, or cleared after a run took its
+   * copy. The record stays, and says which shot of which version to export again.
+   */
+  clipAvailable: boolean;
 }
 
 /** What a client sends to record an export. */
@@ -139,6 +144,9 @@ export const LAYOUT_API_ERROR_CODES = [
   'LAYOUT_EXPORT_INVALID',
   /** The export names a version the layout has not reached: save first. */
   'LAYOUT_EXPORT_VERSION_UNKNOWN',
+  'LAYOUT_EXPORT_NOT_FOUND',
+  /** The record is there and its clip is not. The answer carries `export`: offer to export that shot again. */
+  'LAYOUT_EXPORT_CLIP_GONE',
   'RATE_LIMITED',
 ] as const;
 export type LayoutApiErrorCode = (typeof LAYOUT_API_ERROR_CODES)[number];

@@ -12,7 +12,7 @@ import {
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
-import { listLayoutExports, recordLayoutExport } from '@/lib/layout-export-service';
+import { listLayoutExports, readLayoutExport, recordLayoutExport } from '@/lib/layout-export-service';
 import {
   createLayoutProject,
   deleteLayoutProject,
@@ -45,6 +45,7 @@ export type LayoutRouteAdapterDependencies = {
   listLayoutExports?: typeof listLayoutExports;
   listLayoutProjectHistory?: typeof listLayoutProjectHistory;
   listLayoutProjects?: typeof listLayoutProjects;
+  readLayoutExport?: typeof readLayoutExport;
   readLayoutProject?: typeof readLayoutProject;
   readLayoutProjectVersion?: typeof readLayoutProjectVersion;
   recordLayoutExport?: typeof recordLayoutExport;
@@ -62,6 +63,7 @@ function resolveDependencies(dependencies: LayoutRouteAdapterDependencies | unde
     listLayoutExports: dependencies?.listLayoutExports ?? listLayoutExports,
     listLayoutProjectHistory: dependencies?.listLayoutProjectHistory ?? listLayoutProjectHistory,
     listLayoutProjects: dependencies?.listLayoutProjects ?? listLayoutProjects,
+    readLayoutExport: dependencies?.readLayoutExport ?? readLayoutExport,
     readLayoutProject: dependencies?.readLayoutProject ?? readLayoutProject,
     readLayoutProjectVersion: dependencies?.readLayoutProjectVersion ?? readLayoutProjectVersion,
     recordLayoutExport: dependencies?.recordLayoutExport ?? recordLayoutExport,
@@ -250,13 +252,20 @@ export function createLayoutHistoryRestoreRouteHandlers({ dependencies }: Option
   };
 }
 
-/** `/api/layouts/[id]/exports`: the clips exported from the layout, and the record of a new one. */
+/**
+ * `/api/layouts/[id]/exports`: the clips exported from the layout, and the record of a new one.
+ * `?export=<export id>` reads one, answered 410 `LAYOUT_EXPORT_CLIP_GONE` when its clip is gone.
+ */
 export function createLayoutExportsRouteHandlers({ dependencies }: Options = {}) {
   return {
     GET(request: Request, context: ProjectContext) {
-      return handle(request, dependencies, null, async ({ auth }, resolved) => {
+      return handle(request, dependencies, null, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
-        return toResponse(await resolved.listLayoutExports({ supabase: auth.supabase, userId: auth.userId, projectId: id }));
+        const of = { supabase: auth.supabase, serviceClient, userId: auth.userId, projectId: id };
+        const exportId = new URL(request.url).searchParams.get('export');
+        return exportId === null
+          ? toResponse(await resolved.listLayoutExports(of))
+          : toResponse(await resolved.readLayoutExport({ ...of, exportId }));
       });
     },
     POST(request: Request, context: ProjectContext) {

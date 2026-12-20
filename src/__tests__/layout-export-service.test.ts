@@ -66,6 +66,7 @@ const record = {
   firstFramePath: null,
   lastFramePath: null,
   createdAt: '2026-12-20T09:00:00+00:00',
+  clipAvailable: true,
 };
 
 describe('recording an export', () => {
@@ -77,7 +78,7 @@ describe('recording an export', () => {
     };
   };
 
-  it('records the clip of a shot of a version, through the function, and answers the record', async () => {
+  it('records the clip of a shot of a version, through the function, and answers the record with its clip there', async () => {
     const { service, result } = run(
       input({ firstFramePath: `uploads/${USER}/layout/first.png`, lastFramePath: `uploads/${USER}/layout/last.png` }),
     );
@@ -152,41 +153,128 @@ describe('recording an export', () => {
 });
 
 describe('reading exports', () => {
-  it('lists a layout’s exports, newest first, as the caller', async () => {
-    const { client, tableCalls } = fakeLayoutSupabase({
+  const CLIP = `${USER}/layout/clip.mp4`;
+  // The upload bookkeeping, which only the service role reads. Its paths have no bucket in front.
+  const uploads = (rows: Array<{ storage_path: string; storage_cleared_at: string | null }> | 'fails') =>
+    fakeLayoutSupabase({
+      tables: { media_upload_intents: () => (rows === 'fails' ? { error: { message: 'boom' } } : { data: rows }) },
+    });
+  const staged = [{ storage_path: CLIP, storage_cleared_at: null }];
+  const cleared = [{ storage_path: CLIP, storage_cleared_at: '2026-12-21T09:00:00+00:00' }];
+
+  it('lists a layout’s exports, newest first, as the caller, and says of each whether its clip is still stored', async () => {
+    const gone = `uploads/${USER}/layout/older.mp4`;
+    const user = fakeLayoutSupabase({
       tables: {
         layout_projects: () => ({ data: [{ id: PROJECT }] }),
         // A numeric and a bigint column can arrive as text.
-        layout_exports: () => ({ data: [storedRow({ duration_s: '8.000', clip_bytes: '250000' })] }),
+        layout_exports: () => ({
+          data: [storedRow({ duration_s: '8.000', clip_bytes: '250000' }), storedRow({ id: OTHER, clip_path: gone })],
+        }),
       },
     });
-    expect(await listLayoutExports({ supabase: client, userId: USER, projectId: PROJECT })).toEqual({
+    const service = uploads([
+      ...staged,
+      { storage_path: `${USER}/layout/older.mp4`, storage_cleared_at: '2026-12-19T09:00:00+00:00' },
+    ]);
+    expect(await listLayoutExports({ supabase: user.client, serviceClient: service.client, userId: USER, projectId: PROJECT })).toEqual({
       ok: true,
       status: 200,
-      body: { exports: [record] },
+      body: { exports: [record, { ...record, id: OTHER, clipPath: gone, clipAvailable: false }] },
     });
-    expect(tableCalls[1]).toMatchObject({
+    expect(user.tableCalls[1]).toMatchObject({
       table: 'layout_exports',
       filters: [['project_id', PROJECT], ['user_id', USER]],
       order: ['created_at', { ascending: false }],
       limit: LAYOUT_STORAGE_LIMITS.exportsKept,
     });
+    // One read of the bookkeeping for the whole list, as the service role, for this account's uploads only.
+    expect(service.tableCalls).toHaveLength(1);
+    expect(service.tableCalls[0]).toMatchObject({
+      table: 'media_upload_intents',
+      filters: [['user_id', USER], ['storage_path', [CLIP, `${USER}/layout/older.mp4`]]],
+    });
+    expect(user.tableCalls.map((call) => call.table)).not.toContain('media_upload_intents');
   });
 
   it('answers 404 for a layout that is not the caller’s', async () => {
     const { client, tableCalls } = fakeLayoutSupabase();
-    expect(await listLayoutExports({ supabase: client, userId: USER, projectId: PROJECT })).toMatchObject({ status: 404 });
+    const service = uploads(staged);
+    expect(await listLayoutExports({ supabase: client, serviceClient: service.client, userId: USER, projectId: PROJECT })).toMatchObject({ status: 404 });
     expect(tableCalls.map((call) => call.table)).toEqual(['layout_projects']);
+    expect(service.tableCalls).toEqual([]);
   });
 
-  it('reads one export by its id for the page the video creator opens on, or null', async () => {
-    const found = fakeLayoutSupabase({ tables: { layout_exports: () => ({ data: [storedRow()] }) } });
-    expect(await readLayoutExport({ supabase: found.client, userId: USER, exportId: EXPORT })).toEqual(record);
-    expect(found.tableCalls[0]!.filters).toEqual([['id', EXPORT], ['user_id', USER]]);
+  const read = (rows: Parameters<typeof uploads>[0], found = true, extra: { projectId?: string } = {}) => {
+    const user = fakeLayoutSupabase({ tables: { layout_exports: () => ({ data: found ? [storedRow()] : [] }) } });
+    const service = uploads(rows);
+    return {
+      user,
+      service,
+      result: readLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, exportId: EXPORT, ...extra }),
+    };
+  };
 
-    const none = fakeLayoutSupabase();
-    expect(await readLayoutExport({ supabase: none.client, userId: USER, exportId: EXPORT })).toBeNull();
-    expect(await readLayoutExport({ supabase: none.client, userId: USER, exportId: 'latest' })).toBeNull();
-    expect(none.tableCalls).toHaveLength(1);
+  it('reads one export by its id, for the page the video creator opens on', async () => {
+    const { user, result } = read(staged);
+    expect(await result).toEqual({ ok: true, status: 200, body: { export: record } });
+    expect(user.tableCalls[0]!.filters).toEqual([['id', EXPORT], ['user_id', USER]]);
+  });
+
+  it('holds the export to a layout when one is named', async () => {
+    const { user, result } = read(staged, true, { projectId: PROJECT });
+    expect(await result).toMatchObject({ ok: true });
+    expect(user.tableCalls[0]!.filters).toEqual([['id', EXPORT], ['user_id', USER], ['project_id', PROJECT]]);
+  });
+
+  it('says plainly that the clip is gone, with the record, so the shot can be exported again', async () => {
+    // Reclaimed unused, or cleared after a run took its copy: either way the staged file is not there.
+    expect(await read(cleared).result).toEqual({
+      ok: false,
+      status: 410,
+      body: {
+        error: 'This export’s clip is no longer stored. Export the shot again.',
+        code: 'LAYOUT_EXPORT_CLIP_GONE',
+        export: { ...record, clipAvailable: false },
+      },
+    });
+  });
+
+  it('counts a clip with no upload record, or another account’s record, as gone', async () => {
+    expect(await read([]).result).toMatchObject({ status: 410, body: { code: 'LAYOUT_EXPORT_CLIP_GONE' } });
+    // The bookkeeping is asked for this account's rows only, so another's can never vouch for the clip.
+    const { service, result } = read(staged);
+    await result;
+    expect(service.tableCalls[0]!.filters[0]).toEqual(['user_id', USER]);
+  });
+
+  it('answers 404, a different code, for an export that is not the caller’s or is no id', async () => {
+    const missing = read(staged, false);
+    expect(await missing.result).toEqual({
+      ok: false,
+      status: 404,
+      body: { error: 'Export not found.', code: 'LAYOUT_EXPORT_NOT_FOUND' },
+    });
+    expect(missing.service.tableCalls).toEqual([]);
+
+    const user = fakeLayoutSupabase();
+    const service = uploads(staged);
+    for (const ids of [{ exportId: 'latest' }, { exportId: EXPORT, projectId: 'mine' }]) {
+      expect(await readLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, ...ids })).toMatchObject({
+        status: 404,
+        body: { code: 'LAYOUT_EXPORT_NOT_FOUND' },
+      });
+    }
+    expect(user.tableCalls).toEqual([]);
+  });
+
+  it('answers 500, and never "gone", when the bookkeeping cannot be read', async () => {
+    expect(await read('fails').result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_STORAGE_FAILED' } });
+    const user = fakeLayoutSupabase({
+      tables: { layout_projects: () => ({ data: [{ id: PROJECT }] }), layout_exports: () => ({ data: [storedRow()] }) },
+    });
+    expect(
+      await listLayoutExports({ supabase: user.client, serviceClient: uploads('fails').client, userId: USER, projectId: PROJECT }),
+    ).toMatchObject({ ok: false, status: 500 });
   });
 });

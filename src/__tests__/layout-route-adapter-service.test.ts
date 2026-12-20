@@ -44,6 +44,7 @@ function setup(overrides: LayoutRouteAdapterDependencies = {}) {
     listLayoutExports: mock('listLayoutExports', async () => okResult({ exports: [] })),
     listLayoutProjectHistory: mock('listLayoutProjectHistory', async () => okResult({ history: [] })),
     listLayoutProjects: mock('listLayoutProjects', async () => okResult({ layouts: [] })),
+    readLayoutExport: mock('readLayoutExport', async () => okResult({ export: {} })),
     readLayoutProject: mock('readLayoutProject', async () => okResult({ layout: { id: PROJECT, doc: {} } })),
     readLayoutProjectVersion: mock('readLayoutProjectVersion', async () => okResult({ layout: { id: PROJECT } })),
     recordLayoutExport: mock('recordLayoutExport', async () => okResult({ export: {} }, 201)),
@@ -221,11 +222,37 @@ describe('what is passed on', () => {
 
     expect(dependencies.deleteLayoutProject.mock.calls).toEqual([[{ serviceClient, userId: USER, projectId: PROJECT }]]);
     expect(dependencies.listLayoutProjectHistory.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
-    expect(dependencies.listLayoutExports.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
+    expect(dependencies.listLayoutExports.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT }],
+    ]);
+    expect(dependencies.readLayoutExport).not.toHaveBeenCalled();
     expect(dependencies.recordLayoutExport.mock.calls).toEqual([
       [{ serviceClient, userId: USER, projectId: PROJECT, input: { shotId: 'sh1' } }],
     ]);
     expect(recorded.status).toBe(201);
+  });
+
+  it('reads one export with ?export=, and sends on the answer that its clip is gone', async () => {
+    const gone = {
+      ok: false,
+      status: 410,
+      body: { error: 'Gone.', code: 'LAYOUT_EXPORT_CLIP_GONE', export: { id: REVISION, shotId: 'sh1', clipAvailable: false } },
+    } as never;
+    const { dependencies, exports } = setup({ readLayoutExport: mock('readLayoutExport', async () => gone) });
+    const response = await exports.GET(request(`/${PROJECT}/exports?export=${REVISION}`), ofProject);
+
+    expect(response.status).toBe(410);
+    expect(await response.json()).toEqual({
+      error: 'Gone.',
+      code: 'LAYOUT_EXPORT_CLIP_GONE',
+      export: { id: REVISION, shotId: 'sh1', clipAvailable: false },
+    });
+    isPrivate(response);
+    expect(dependencies.readLayoutExport.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT, exportId: REVISION }],
+    ]);
+    expect(dependencies.listLayoutExports).not.toHaveBeenCalled();
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
   });
 
   it('sends a refusal with its status, its code and whatever the service said with it', async () => {

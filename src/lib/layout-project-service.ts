@@ -37,7 +37,7 @@ export type LayoutServiceResult<Body> =
   | { ok: true; status: 200 | 201; body: Body }
   | {
       ok: false;
-      status: 400 | 404 | 409 | 413 | 422 | 500;
+      status: 400 | 404 | 409 | 410 | 413 | 422 | 500;
       body: { error: string; code: LayoutApiErrorCode | 'LAYOUT_STORAGE_FAILED' } & Record<string, unknown>;
     };
 
