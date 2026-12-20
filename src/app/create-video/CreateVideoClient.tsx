@@ -24,6 +24,8 @@ import {
     CreatorColumnBar,
     CreatorColumnLayout,
     CreatorInputsCard,
+    CreatorLayoutBadge,
+    CreatorLayoutNote,
     CreatorModelChip,
     CreatorPendingStartNotice,
     CreatorMediaReferenceTile,
@@ -99,6 +101,23 @@ import {
 import StudioModelPicker from '@/components/StudioModelPicker';
 import CatalogAdditionalControls, { catalogChoiceDefault, catalogChoiceLabel, useAdditionalCatalogSettings } from '@/components/CatalogAdditionalControls';
 import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
+import {
+    LAYOUT_DOCUMENTED_MODEL_IDS,
+    LAYOUT_REFERENCE_WORDS,
+    layoutBlockAside,
+    layoutGrammarForModel,
+    layoutModelLine,
+    readLayoutBlock,
+    withoutLayoutBlock,
+} from '../../../ugc-mobile/lib/layout-reference/layout-reference';
+import {
+    layoutClipOf,
+    layoutLengthOutcome,
+    layoutPromptOnModel,
+    withLayoutClip,
+    withoutLayoutClip,
+    withRestoredLayoutClip,
+} from '@/lib/creator-layout-reference';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
 import EnhancePromptButton from '@/components/EnhancePromptButton';
@@ -734,6 +753,11 @@ type SeedanceMediaReferenceDraft = {
     staged: StagedUpload | null;
     /** Brought back by a remix from its original, and replaceable (as a picture's is). */
     restoredFromRemix: boolean;
+    /**
+     * A reference video marked as the run's layout (`creator-layout-reference.ts`): at most one,
+     * and then the first. The page's and the browser's saved clip's alone, never sent.
+     */
+    role?: 'layout' | null;
 };
 
 type SeedanceMediaReferenceSeed = {
@@ -749,6 +773,7 @@ type SeedanceMediaReferenceSeed = {
     seedanceAsset?: Partial<SeedanceAssetMetadata>;
     staged?: StagedUpload | null;
     restoredFromRemix?: boolean;
+    role?: 'layout' | null;
 };
 
 type KlingVideoElementDescriptor = {
@@ -1128,6 +1153,7 @@ function hydrateSeedanceMediaReferences(
         }),
         staged: seed.staged ?? null,
         restoredFromRemix: seed.restoredFromRemix ?? seed.source === 'remix',
+        ...(seed.role === 'layout' ? { role: 'layout' as const } : {}),
     }));
 }
 
@@ -1329,6 +1355,9 @@ function VideoCreator({
         promptRef.current = prompt;
     }, [prompt]);
     const [singleDuration, setSingleDuration] = useState<number>(drawnForm.duration);
+    // What marking a clip as the layout did to the run's length, said under the clips while the
+    // length is still the one the mark left.
+    const [layoutLength, setLayoutLength] = useState<{ clipId: string; duration: number; note: string } | null>(null);
     const [multiPrompts, setMultiPrompts] = useState<MultiShot[]>(openingShots);
     const [elements, setElements] = useState<VideoElementDraft[]>([]);
     const [referenceVideos, setReferenceVideos] = useState<SeedanceMediaReferenceDraft[]>([]);
@@ -1626,6 +1655,13 @@ function VideoCreator({
         setElements(nextElements);
     };
     const commitReferenceVideos = (nextReferences: SeedanceMediaReferenceDraft[]) => {
+        // A layout clip that goes, however it goes (its mark taken off, the clip removed, the
+        // references cleared for frames), takes the lines the app wrote for it out of the prompt:
+        // they name a first clip the run no longer has. Lines the creator edited stay.
+        if (layoutClipOf(referenceVideosRef.current) && !layoutClipOf(nextReferences)) {
+            setPrompt(withoutLayoutBlock);
+            setLayoutLength(null);
+        }
         referenceVideosRef.current = nextReferences;
         setReferenceVideos(nextReferences);
     };
@@ -1676,6 +1712,7 @@ function VideoCreator({
                     id: reference.id,
                     displayName: reference.displayName,
                     durationSeconds: reference.durationSeconds ?? null,
+                    role: reference.role ?? null,
                     file: reference.file as File,
                 }))
         );
@@ -2202,6 +2239,24 @@ function VideoCreator({
         () => videoLengthOptions(singleShotDurationRange, videoModel.durations),
         [singleShotDurationRange, videoModel.durations],
     );
+    // The layout role (owner, 2026-12-20; `creator-layout-reference.ts`): one reference video the
+    // model is asked to follow for its camera, positions and timing. Offered where the run carries
+    // its clips on a model that names them, and drawn only there: a marked clip on standby keeps
+    // its mark for the way back.
+    const layoutGrammar = runReferenceVideos.length > 0 ? layoutGrammarForModel(selectedModel) : null;
+    const layoutClip = layoutGrammar ? layoutClipOf(runReferenceVideos) : null;
+    const layoutNoteLines = layoutClip ? [
+        layoutModelLine(
+            { id: selectedModel, name: videoModel.displayName },
+            VIDEO_MODELS[LAYOUT_DOCUMENTED_MODEL_IDS[0] as VideoModelId]?.displayName ?? LAYOUT_DOCUMENTED_MODEL_IDS[0],
+        ),
+        // The length's line goes once the creator sets another length.
+        ...(layoutLength && layoutLength.clipId === layoutClip.id && layoutLength.duration === currentDuration ? [layoutLength.note] : []),
+    ] : [];
+    // Enhance rewrites the creator's words, never lines the app wrote and still owns: they are
+    // kept out of what it is sent and put back on top of what it answers.
+    const promptBesideLayout = layoutBlockAside(prompt);
+    const promptHasLayoutLines = readLayoutBlock(prompt) !== null;
     const lengthPriced = !currentIsMultiShot && lengthOptions.length > 1;
     const lengthButtons = lengthPriced && (!singleShotDurationRange || lengthOptions.length <= PRICED_LENGTH_BUTTONS_MAX);
     const settingsAxes = useMemo<Array<readonly [string, readonly CatalogPrimitive[]]>>(() => [
@@ -2801,10 +2856,15 @@ function VideoCreator({
                 ownPictures,
                 ownWordsStay,
             )));
-            const commitClips = (originalClips: SeedanceMediaReferenceSeed[]) => commitReferenceVideos([
-                ...hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(originalClips), ownClips, formAffordances.referenceVideos.max, 'reference clip')),
-                ...ownClips,
-            ]);
+            const commitClips = (originalClips: SeedanceMediaReferenceSeed[]) => {
+                const restoredClips = hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(originalClips), ownClips, formAffordances.referenceVideos.max, 'reference clip'));
+                commitReferenceVideos([
+                    // A layout run's remix: the run kept no role, so its first clip is the layout again
+                    // where the prompt the form took from it still opens with the app's own lines.
+                    ...(ownWordsStay || layoutClipOf(ownClips) ? restoredClips : withRestoredLayoutClip(restoredClips, bundle.generation.prompt)),
+                    ...ownClips,
+                ]);
+            };
             const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios([
                 ...hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
                 ...ownTracks,
@@ -3084,6 +3144,7 @@ function VideoCreator({
                             id: reference.id,
                             displayName: reference.displayName,
                             durationSeconds: reference.durationSeconds ?? null,
+                            role: reference.role ?? null,
                             file: reference.file,
                             previewUrl: URL.createObjectURL(reference.file),
                             source: 'upload',
@@ -3490,6 +3551,34 @@ function VideoCreator({
         ...(kind === 'video' ? referenceVideosRef : referenceAudiosRef).current,
         ...hydrateSeedanceMediaReferences(kind === 'video' ? 'Video' : 'Audio', seeds),
     ]);
+
+    /**
+     * The run's length set from the layout clip's, once, with the line that says what was set. A
+     * clip whose length could not be read leaves the length as it is, and the line says so.
+     */
+    const followLayoutClipLength = (clip: SeedanceMediaReferenceDraft) => {
+        const outcome = layoutLengthOutcome({ clipSeconds: clip.durationSeconds, lengths: lengthOptions, modelName: videoModel.displayName });
+        if (outcome.duration !== null) {
+            // The creator's own choice, as a length picked by hand: a remix still loading leaves it.
+            remixRead.noteEdit('duration');
+            setSingleDuration(outcome.duration);
+        }
+        setLayoutLength({ clipId: clip.id, duration: outcome.duration ?? currentDuration, note: outcome.note });
+    };
+    /**
+     * A reference video marked as the run's layout: it goes first, where the model's prompt
+     * reads it, any other mark comes off, the model's lines go on top of the prompt and the run
+     * takes the clip's length.
+     */
+    const markLayoutClip = async (clipId: string) => {
+        const clip = referenceVideosRef.current.find((reference) => reference.id === clipId);
+        if (!clip || !layoutGrammar) return;
+        setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId: selectedModel, carriesClips: true }));
+        followLayoutClipLength(clip);
+        await saveMediaReferences('video', withLayoutClip(referenceVideosRef.current, clipId));
+    };
+    /** The mark taken off: the clip stays where it is, and the lines the app wrote go (`commitReferenceVideos`). */
+    const unmarkLayoutClip = () => saveMediaReferences('video', withoutLayoutClip(referenceVideosRef.current));
 
     /**
      * The clip a remix opens on, as one of its reference clips (owner, 2026-11-02, as the image
@@ -3970,8 +4059,11 @@ function VideoCreator({
             ...uploadedMediaSeed(kind, file, target.displayName, durationSeconds),
             id: target.id,
             restoredFromRemix: target.restoredFromRemix,
+            // The layout's replacement is the layout, and the run takes its length.
+            role: target.role,
         }]);
         revokeObjectUrl(target.previewUrl);
+        if (replaced.role === 'layout') followLayoutClipLength(replaced);
         await saveMediaReferences(kind, current.map((reference) => (reference.id === referenceId ? replaced : reference)));
     };
 
@@ -4972,6 +5064,18 @@ function VideoCreator({
             setIsMultiShot(false);
         }
 
+        // A layout clip's lines follow the model: rewritten in its grammar, off where the run
+        // takes no clip, back on the way back. The line about the length was the mark's.
+        if (layoutClipOf(referenceVideosRef.current)) {
+            const carriesClips = getVideoInputAffordances(
+                (nextModel as { catalogDescriptor?: GenerationModelDescriptor }).catalogDescriptor,
+                modelId,
+                { mode: settings.mode, isMultiShot: nextModel.supportsMultiShot ? isMultiShot : false },
+            ).referenceVideos.max > 0;
+            setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId, carriesClips }));
+            setLayoutLength(null);
+        }
+
         // A model that takes no end frame drops the one the form holds: its catalog descriptor
         // says so once the catalog has reached the registry, the fallback tables before. A list
         // kept here went stale when Grok Imagine Video 1.5 gained an end frame (2026-10-29).
@@ -5704,6 +5808,12 @@ function VideoCreator({
                     accent="video"
                     replace={{ accept: 'video/*', onFile: (file) => void replaceMediaReference('video', reference.id, file) }}
                     onRemove={() => removeFromDetails(requestRemoveReferenceVideo, target)}
+                    note={reference.id === layoutClip?.id ? (
+                        <span className="flex flex-col gap-1.5">
+                            <CreatorLayoutBadge inline>{LAYOUT_REFERENCE_WORDS.badge}</CreatorLayoutBadge>
+                            {layoutNoteLines[0]}
+                        </span>
+                    ) : undefined}
                 />
             ),
         };
@@ -6292,21 +6402,24 @@ function VideoCreator({
                                 <EnhancePromptButton
                                     variant="toolbar"
                                     leading={templatesLive ? <CreatorTemplatesTile /> : null}
-                                    prompt={prompt}
+                                    prompt={promptBesideLayout.body}
                                     onEnhanced={(text, result) => {
-                                        setPrompt(text);
+                                        const nextPrompt = promptBesideLayout.restore(text);
+                                        setPrompt(nextPrompt);
                                         setPromptQualityWarnings(result?.warnings ?? []);
                                         setActiveMentionQuery(null);
-                                        requestAnimationFrame(() => updateMentionState(text));
+                                        requestAnimationFrame(() => updateMentionState(nextPrompt));
                                     }}
                                     onCreditsUpdate={updateCredits}
                                     account={formAccount}
                                     medium="video"
                                     selectedModel={selectedModel}
                                     helperText={
-                                        activeReferenceMode === 'elements' && runElements.length > 0
-                                            ? 'Reusable references keep their @handles. This enhances the scene while preserving those identities.'
-                                            : undefined
+                                        promptHasLayoutLines
+                                            ? LAYOUT_REFERENCE_WORDS.enhanceHint
+                                            : activeReferenceMode === 'elements' && runElements.length > 0
+                                                ? 'Reusable references keep their @handles. This enhances the scene while preserving those identities.'
+                                                : undefined
                                     }
                                     context={buildSinglePromptQualityContext()}
                                     prepareContext={prepareSinglePromptEnhancerContext}
@@ -6531,6 +6644,16 @@ function VideoCreator({
                                                                     accept: 'video/*',
                                                                     onFile: (file) => void replaceMediaReference('video', reference.id, file),
                                                                 }}
+                                                                layout={layoutGrammar ? {
+                                                                    accent: 'video',
+                                                                    marked: reference.id === layoutClip?.id,
+                                                                    words: reference.id === layoutClip?.id ? LAYOUT_REFERENCE_WORDS.unmark : LAYOUT_REFERENCE_WORDS.mark,
+                                                                    label: reference.id === layoutClip?.id
+                                                                        ? LAYOUT_REFERENCE_WORDS.unmarkLabel(reference.displayName)
+                                                                        : LAYOUT_REFERENCE_WORDS.markLabel(reference.displayName),
+                                                                    badge: LAYOUT_REFERENCE_WORDS.badge,
+                                                                    onToggle: () => void (reference.id === layoutClip?.id ? unmarkLayoutClip() : markLayoutClip(reference.id)),
+                                                                } : undefined}
                                                             />
                                                         );
                                                     })}
@@ -6546,6 +6669,18 @@ function VideoCreator({
                                                         />
                                                     ))}
                                                 </CreatorReferenceRow>
+                                            ) : null}
+                                            {/* What a layout is, wherever a clip can be marked as one, and under a marked
+                                                clip what the mark does on this model and did to the run's length. */}
+                                            {videoReferenceKind && layoutGrammar ? (
+                                                <CreatorLayoutNote
+                                                    lines={layoutNoteLines}
+                                                    help={{
+                                                        button: LAYOUT_REFERENCE_WORDS.helpButton,
+                                                        body: LAYOUT_REFERENCE_WORDS.helpBody,
+                                                        points: LAYOUT_REFERENCE_WORDS.helpPoints,
+                                                    }}
+                                                />
                                             ) : null}
                                             {audioReferenceKind ? (
                                                 <CreatorReferenceRow accent="video" kind={audioReferenceKind} stripLabel="Reference audio" wide>
