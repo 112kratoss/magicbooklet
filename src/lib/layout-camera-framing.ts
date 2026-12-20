@@ -1,0 +1,205 @@
+/**
+ * Where to put the camera to frame subjects at a shot size, an angle and a height.
+ *
+ * The two-shot, over-the-shoulder and top-down rules follow Blockout's editor
+ * (`applyFraming` in its `src/renderer/viewport/SceneManager.ts`, by Sam Wasserman, Apache-2.0; see
+ * docs/third-party-notices.md), rewritten as plain maths with no three.js and no selection: the
+ * subjects are named by id. The distance for a named shot size is the engine's own `frameSubject`.
+ * Named angles (front, three-quarter, side, back) and heights (eye, low, high) are ours.
+ */
+
+import { entityHeight } from '@/vendor/blockout/engine/assets';
+import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { headingOf } from '@/vendor/blockout/engine/path';
+import type { Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
+
+import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
+
+const DEG = Math.PI / 180;
+
+export interface LayoutFramingRequest {
+  subjectIds: string[];
+  size?: ShotSizeId;
+  angle?:
+    'front' | 'three_quarter_left' | 'three_quarter_right' | 'left' | 'right' | 'back' | 'over_shoulder' | 'top_down';
+  height?: 'eye' | 'low' | 'high';
+  atS?: number;
+  focalLengthMm?: number;
+}
+
+export interface LayoutCameraPose {
+  position: V3;
+  pan: number;
+  tilt: number;
+  focal: number;
+}
+
+/** A framing that cannot be made, with the field of the request that is at fault. */
+export class LayoutFramingError extends Error {
+  constructor(
+    message: string,
+    readonly path: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Pan and tilt, in radians, that point a camera at `target` from `from`, by the engine's rule. */
+export function aimAngles(from: V3, target: V3): { pan: number; tilt: number } {
+  const dx = target.x - from.x;
+  const dy = target.y - from.y;
+  const dz = target.z - from.z;
+  const flat = Math.hypot(dx, dz);
+  return { pan: headingOf({ x: dx, y: 0, z: dz }), tilt: Math.atan2(dy, Math.max(flat, 1e-4)) };
+}
+
+/** The lens the camera has at time t: the last key at or before it, else the first key, else 35 mm. */
+export function focalLengthAt(shot: Shot, t: number): number {
+  const marks = [...shot.camera.marks].sort((a, b) => a.time - b.time);
+  let focal = 35;
+  for (const mark of marks) if (mark.time <= t + 1e-9) focal = mark.focalLength;
+  if (marks.length > 0 && marks[0]!.time > t) focal = marks[0]!.focalLength;
+  return focal;
+}
+
+/** Turn from the group's facing to the camera's side, degrees; positive is toward the subject's left. */
+const ANGLE_TURN_DEG: Record<string, number> = {
+  front: 0,
+  three_quarter_left: 45,
+  left: 90,
+  back: 180,
+  right: -90,
+  three_quarter_right: -45,
+};
+
+export function frameSubjectsPose(scene: Scene, shot: Shot, request: LayoutFramingRequest): LayoutCameraPose {
+  const t = Math.min(request.atS ?? 0, shot.duration);
+  const state = new ShotEvaluator(scene, shot).evaluate(t);
+  const subjects = request.subjectIds.map((subjectId) => {
+    const entity = scene.entities.find((candidate) => candidate.id === subjectId);
+    if (!entity) throw new LayoutFramingError(`no entity "${subjectId}" in scene "${scene.id}"`, 'subjectIds');
+    const evaluated = state.entities.find((candidate) => candidate.entityId === subjectId);
+    return {
+      pos: evaluated?.position ?? entity.transform.position,
+      heading: evaluated?.heading ?? entity.transform.rotationY,
+      height: entityHeight(entity.assetId, entity.transform.scale, entity.params),
+    };
+  });
+  const focal = request.focalLengthMm ?? focalLengthAt(shot, t);
+  const sensor = shot.camera.sensorId;
+  const aspect = shot.aspect;
+  const size: ShotSizeId = request.size ?? 'MS';
+  const angle = request.angle ?? 'front';
+  const tallest = Math.max(...subjects.map((subject) => subject.height));
+  const mid = {
+    x: subjects.reduce((sum, subject) => sum + subject.pos.x, 0) / subjects.length,
+    y: Math.min(...subjects.map((subject) => subject.pos.y)),
+    z: subjects.reduce((sum, subject) => sum + subject.pos.z, 0) / subjects.length,
+  };
+
+  if (angle === 'over_shoulder') {
+    if (subjects.length !== 2) {
+      throw new LayoutFramingError('over_shoulder needs exactly two subjects: [near, far]', 'subjectIds');
+    }
+    const near = subjects[0]!;
+    const far = subjects[1]!;
+    let bx = near.pos.x - far.pos.x;
+    let bz = near.pos.z - far.pos.z;
+    const length = Math.hypot(bx, bz);
+    if (length < 1e-6) {
+      bx = 0;
+      bz = 1;
+    } else {
+      bx /= length;
+      bz /= length;
+    }
+    // Upstream's numbers: 0.75 m behind the near subject, 0.45 m aside, at 0.92 of its height.
+    const side = { x: bz, z: -bx };
+    const position = {
+      x: near.pos.x + bx * 0.75 + side.x * 0.45,
+      y: Math.max(LIMITS.cameraYMinM, near.pos.y + near.height * 0.92),
+      z: near.pos.z + bz * 0.75 + side.z * 0.45,
+    };
+    const look = { x: far.pos.x, y: far.pos.y + far.height * 0.88, z: far.pos.z };
+    return { position, ...aimAngles(position, look), focal };
+  }
+
+  if (angle === 'top_down') {
+    let span = 3;
+    for (const subject of subjects) {
+      span = Math.max(span, Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z) * 2 + 2);
+    }
+    const height = Math.max(4, span / 2 / Math.tan(verticalFov(sensor, focal, aspect) / 2) + 1);
+    return {
+      position: { x: mid.x, y: mid.y + height, z: mid.z + 0.01 },
+      pan: subjects[0]!.heading,
+      tilt: -Math.PI / 2 + 0.001,
+      focal,
+    };
+  }
+
+  // Distance for the size (the engine's frameSubject), widened to fit a group's span (upstream's two-shot).
+  const framing = frameSubject(size, tallest, sensor, focal, aspect);
+  let distance = framing.distance;
+  // Facing direction: the subject's own heading for one; across the line between them for more.
+  let fx = 0;
+  let fz = 0;
+  for (const subject of subjects) {
+    fx += -Math.sin(subject.heading);
+    fz += -Math.cos(subject.heading);
+  }
+  if (subjects.length >= 2) {
+    const first = subjects[0]!;
+    const last = subjects[subjects.length - 1]!;
+    let ax = last.pos.x - first.pos.x;
+    let az = last.pos.z - first.pos.z;
+    const axisLength = Math.hypot(ax, az);
+    if (axisLength < 1e-6) {
+      ax = 1;
+      az = 0;
+    } else {
+      ax /= axisLength;
+      az /= axisLength;
+    }
+    let px = az;
+    let pz = -ax;
+    const facingDot = px * fx + pz * fz;
+    // When the group faces along the line (or at each other), stay on the camera's current side
+    // of it, as upstream's two-shot does: the 180-degree rule.
+    const camera = state.camera.position;
+    const sideDot = (camera.x - mid.x) * px + (camera.z - mid.z) * pz;
+    if (Math.abs(facingDot) < 0.2 ? sideDot < 0 : facingDot < 0) {
+      px = -px;
+      pz = -pz;
+    }
+    fx = px;
+    fz = pz;
+    let span = 0;
+    for (const subject of subjects) {
+      span = Math.max(span, Math.abs((subject.pos.x - mid.x) * ax + (subject.pos.z - mid.z) * az) * 2);
+    }
+    span += 1.6;
+    const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
+    distance = Math.max(distance, span / 2 / halfHorizontal, 1.5);
+  }
+  const facingLength = Math.hypot(fx, fz);
+  if (facingLength < 1e-6) {
+    fx = 0;
+    fz = -1;
+  } else {
+    fx /= facingLength;
+    fz /= facingLength;
+  }
+  // Turning a horizontal direction counter-clockwise seen from above by r takes heading h to h + r.
+  const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
+  const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
+  const target = { x: mid.x, y: mid.y + framing.targetHeight, z: mid.z };
+  const elevation = (request.height === 'low' ? -20 : request.height === 'high' ? 30 : 0) * DEG;
+  const position = {
+    x: target.x + direction.x * distance * Math.cos(elevation),
+    y: Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation)),
+    z: target.z + direction.z * distance * Math.cos(elevation),
+  };
+  return { position, ...aimAngles(position, target), focal };
+}
