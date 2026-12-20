@@ -1,0 +1,210 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import type { LayoutLoadAnswer, LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
+import { createLayoutStudioController } from '@/lib/layout-studio-controller';
+import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS } from '@/lib/layout-studio-save-coordinator';
+import type { LayoutStudioState } from '@/lib/layout-studio-store';
+
+import { sampleStudioStore } from './layout-studio-test-support';
+
+/** A promise the test settles by hand, to hold a save in flight. */
+function held<Value>() {
+  let settle!: (value: Value) => void;
+  const promise = new Promise<Value>((resolve) => {
+    settle = resolve;
+  });
+  return { promise, settle };
+}
+
+function studio(more: Partial<LayoutStudioState> = {}) {
+  vi.useFakeTimers();
+  const store = sampleStudioStore(more);
+  const controller = createLayoutStudioController(store);
+  const api = {
+    create: vi.fn<LayoutStudioApi['create']>(async () => ({ ok: true, id: 'layout-1', docVersion: 1 })),
+    save: vi.fn<LayoutStudioApi['save']>(async (_id, input) => ({ ok: true, id: 'layout-1', docVersion: input.docVersion + 1 })),
+    load: vi.fn<LayoutStudioApi['load']>(async () => ({ ok: false, reason: 'missing' })),
+  };
+  const onStored = vi.fn();
+  const saves = createLayoutSaveCoordinator({
+    store,
+    api,
+    onStored,
+    replaceDocument: controller.replaceDocument,
+    copyTitle: (title) => `${title} (copy)`,
+  });
+  const stop = saves.start();
+  const wait = () => vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS);
+  return { store, controller, api, saves, onStored, stop, wait };
+}
+
+describe("the layout studio's autosave", () => {
+  it('stores the sample as a new layout on its first change, after a pause, and names it in the address', async () => {
+    const { store, controller, api, onStored, wait } = studio();
+    controller.setLabel('kenji', 'K');
+    expect(api.create).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS - 1);
+    expect(api.create).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.create.mock.calls[0][0]).toEqual({ title: 'Street crossing', doc: store.getState().doc });
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    expect(onStored).toHaveBeenCalledWith('layout-1');
+
+    // From then on a change is a save that names the version it was made from.
+    controller.setLabel('kenji', 'KK');
+    await wait();
+    expect(api.save).toHaveBeenCalledWith('layout-1', { docVersion: 1, doc: store.getState().doc }, undefined);
+    expect(store.getState()).toMatchObject({ docVersion: 2, saveState: 'saved' });
+    expect(onStored).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes one save of a run of edits', async () => {
+    const { controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 3, saveState: 'saved' });
+    for (const name of ['A', 'AB', 'ABC']) {
+      controller.setLabel('kenji', name);
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.save.mock.calls[0][1].docVersion).toBe(3);
+  });
+
+  it('keeps one save in flight, and sends what changed meanwhile after it', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    const first = held<LayoutSaveAnswer>();
+    api.save.mockImplementationOnce(() => first.promise);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState().saveState).toBe('saving');
+
+    controller.setLabel('kenji', 'AB');
+    await wait();
+    // The second change waits its turn: nothing is sent while the first is in flight.
+    expect(api.save).toHaveBeenCalledTimes(1);
+
+    first.settle({ ok: true, id: 'layout-1', docVersion: 2 });
+    await vi.advanceTimersByTimeAsync(0);
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(2);
+    // Made from the version the first save produced, with the newest document.
+    expect(api.save.mock.calls[1][1]).toEqual({ docVersion: 2, doc: store.getState().doc });
+    expect(store.getState()).toMatchObject({ docVersion: 3, saveState: 'saved' });
+  });
+
+  it('stops at a newer version on the server and waits for a choice', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 5 });
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState().saveState).toBe('conflict');
+
+    // Editing on does not send anything over the newer copy.
+    controller.setLabel('kenji', 'AB');
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a conflict, takes the newer version with an empty history', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 5 });
+    controller.setLabel('kenji', 'MINE');
+    await wait();
+    const newer = { ...store.getState().doc! } as LayoutDoc;
+    api.load.mockResolvedValueOnce({ ok: true, id: 'layout-1', title: 'Theirs', docVersion: 5, doc: newer } satisfies LayoutLoadAnswer);
+
+    await saves.loadNewer();
+    expect(store.getState()).toMatchObject({ doc: newer, title: 'Theirs', docVersion: 5, saveState: 'saved', canUndo: false });
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a conflict, keeps mine as a new layout and leaves the other alone', async () => {
+    const { store, controller, api, saves, onStored, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 5 });
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-2', docVersion: 1 });
+    controller.setLabel('kenji', 'MINE');
+    await wait();
+
+    await saves.keepMineAsCopy();
+    expect(api.create).toHaveBeenCalledWith({ title: 'Street crossing (copy)', doc: store.getState().doc }, undefined);
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-2', docVersion: 1, title: 'Street crossing (copy)', saveState: 'saved' });
+    expect(onStored).toHaveBeenCalledWith('layout-2');
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('says a save failed, and sends it again when asked or at the next change', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState().saveState).toBe('failed');
+
+    await saves.retry();
+    expect(api.save).toHaveBeenCalledTimes(2);
+    expect(store.getState()).toMatchObject({ docVersion: 2, saveState: 'saved' });
+
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    controller.setLabel('kenji', 'AB');
+    await wait();
+    controller.setLabel('kenji', 'ABC');
+    await wait();
+    expect(store.getState()).toMatchObject({ docVersion: 3, saveState: 'saved' });
+  });
+
+  it('sends what is unsaved at once when the page is left', async () => {
+    const { controller, api, saves } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    controller.setLabel('kenji', 'A');
+    await saves.flush({ leaving: true });
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.save.mock.calls[0][2]).toEqual({ leaving: true });
+    // The pause that was waiting does not send it a second time.
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS * 2);
+    expect(api.save).toHaveBeenCalledTimes(1);
+    // With nothing unsaved, leaving sends nothing.
+    await saves.flush({ leaving: true });
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a stored layout on its first scene and shot, saved and with nothing to undo', async () => {
+    const { store, api, saves, wait } = studio();
+    const doc = store.getState().doc!;
+    api.load.mockResolvedValueOnce({ ok: true, id: 'layout-9', title: 'Stored', docVersion: 7, doc });
+    store.setState({ doc: null, sceneId: null, shotId: null });
+
+    await saves.open('layout-9');
+    expect(store.getState()).toMatchObject({
+      loadState: 'ready',
+      doc,
+      title: 'Stored',
+      layoutId: 'layout-9',
+      docVersion: 7,
+      saveState: 'saved',
+      sceneId: 'scene-1',
+      shotId: 'shot-1',
+    });
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+
+    api.load.mockResolvedValueOnce({ ok: false, reason: 'missing' });
+    await saves.open('gone');
+    expect(store.getState().loadState).toBe('missing');
+  });
+
+  it('stops when the page is gone, and can be started again', async () => {
+    const { controller, api, saves, stop, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    controller.setLabel('kenji', 'A');
+    stop();
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+
+    // React runs every effect twice in development: the change made meanwhile is still owed a save.
+    saves.start();
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+});

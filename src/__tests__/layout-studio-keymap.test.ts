@@ -31,6 +31,37 @@ describe("Layout Studio's keys", () => {
     expect(layoutStudioCommandFor(press('?', { shiftKey: true }), onView)).toEqual({ kind: 'openHelp' });
   });
 
+  it('maps the editing keys', () => {
+    const command = (key: string, more: Partial<LayoutStudioKey> = {}) => layoutStudioCommandFor(press(key, more), onView);
+    expect(command('g')).toEqual({ kind: 'gizmo', gizmo: 'translate' });
+    expect(command('R', { shiftKey: true })).toEqual({ kind: 'gizmo', gizmo: 'rotate' });
+    expect(command('m')).toEqual({ kind: 'toggleMarkTool' });
+    expect(command('1')).toEqual({ kind: 'mode', mode: 'stage' });
+    expect(command('2')).toEqual({ kind: 'mode', mode: 'shoot' });
+    expect(command('Delete')).toEqual({ kind: 'remove' });
+    expect(command('Backspace')).toEqual({ kind: 'remove' });
+    expect(command('Escape')).toEqual({ kind: 'letGo' });
+  });
+
+  it('claims three chords, on Ctrl or on Cmd, and leaves the rest to the browser', () => {
+    for (const held of [{ ctrlKey: true }, { metaKey: true }]) {
+      const command = (key: string, more: Partial<LayoutStudioKey> = {}) => layoutStudioCommandFor(press(key, { ...held, ...more }), onView);
+      expect(command('z')).toEqual({ kind: 'undo' });
+      expect(command('Z', { shiftKey: true })).toEqual({ kind: 'redo' });
+      expect(command('y')).toEqual({ kind: 'redo' });
+      expect(command('d')).toEqual({ kind: 'duplicate' });
+      // Cmd+← goes back, Ctrl+R reloads, Cmd+G finds again: none is the studio's.
+      for (const key of ['ArrowLeft', 'r', 'g', 'c', 'k', ' ', '1', 'Backspace']) expect(command(key)).toBeNull();
+    }
+    expect(layoutStudioCommandFor(press('z', { altKey: true, ctrlKey: true }), onView)).toBeNull();
+  });
+
+  it('leaves undo, delete and the rest to a field that is being typed in', () => {
+    for (const key of ['g', 'r', 'm', '1', 'Delete', 'Backspace', 'Escape']) expect(layoutStudioCommandFor(press(key), inField)).toBeNull();
+    expect(layoutStudioCommandFor(press('z', { metaKey: true }), inField)).toBeNull();
+    expect(layoutStudioCommandFor(press('d', { ctrlKey: true }), inField)).toBeNull();
+  });
+
   it('does nothing for a key it has no use for', () => {
     for (const key of ['a', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'x', '3']) {
       expect(layoutStudioCommandFor(press(key), onView)).toBeNull();

@@ -1,15 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  buildSampleLayout,
-  SAMPLE_LAYOUT_SCENE_ID,
-  SAMPLE_LAYOUT_SHOT_ID,
-} from '@/lib/layout-studio-sample-scene';
+import { SAMPLE_LAYOUT_SCENE_ID, SAMPLE_LAYOUT_SHOT_ID } from '@/lib/layout-studio-sample-scene';
 import {
   clampToShot,
   createLayoutStudioStore,
   createViewportHost,
+  initialLayoutStudioState,
   selectionAfterPick,
   shotDuration,
   shotFps,
@@ -18,26 +15,27 @@ import {
 } from '@/lib/layout-studio-store';
 import { sceneOf, selectedEntityIds, shotOf } from '@/lib/layout-view-host';
 
-const initial = (more: Partial<LayoutStudioState> = {}): LayoutStudioState => ({
-  title: 'Street crossing',
-  mode: 'shoot',
-  readOnly: false,
-  doc: buildSampleLayout(),
-  sceneId: SAMPLE_LAYOUT_SCENE_ID,
-  shotId: SAMPLE_LAYOUT_SHOT_ID,
-  selection: null,
-  tool: null,
-  lookThrough: false,
-  pipSize: 'small',
-  showMarks: true,
-  showPaths: true,
-  playing: false,
-  time: 0,
-  loop: true,
-  ...more,
-});
+import { sampleStudioState } from './layout-studio-test-support';
+
+const initial = (more: Partial<LayoutStudioState> = {}): LayoutStudioState => sampleStudioState({ mode: 'shoot', ...more });
 
 describe("the layout studio's store", () => {
+  it('starts with nothing open, nothing to undo and nothing to save', () => {
+    expect(initialLayoutStudioState()).toMatchObject({
+      doc: null,
+      layoutId: null,
+      docVersion: 0,
+      saveState: 'local',
+      loadState: 'ready',
+      canUndo: false,
+      canRedo: false,
+      readOnly: false,
+      mode: 'stage',
+      gizmo: 'translate',
+    });
+    expect(initialLayoutStudioState({ loadState: 'loading' }).loadState).toBe('loading');
+  });
+
   it('tells a listener the state and the state before it', () => {
     const store = createLayoutStudioStore(initial());
     const listener = vi.fn();
@@ -160,7 +158,7 @@ describe('the host the layout view is handed', () => {
     const onGesture = vi.fn();
     const host = createViewportHost(store, onGesture);
     const before = store.getState();
-    const moved = { kind: 'moved', moves: [{ entityId: 'amara', x: 1, y: 0, z: 1, rotationY: 0 }] } as const;
+    const moved = { kind: 'moved', moves: [{ entityId: 'amara', dx: 1, dy: 0, dz: 1, dRotationY: 0 }] } as const;
     const placed = { kind: 'placed', assetId: 'person.child', x: 0, y: 0, z: 0, keepTool: false } as const;
     host.report({ ...moved, moves: [...moved.moves] });
     host.report(placed);

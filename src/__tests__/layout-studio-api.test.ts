@@ -1,0 +1,78 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { createLayoutStudioApi } from '@/lib/layout-studio-api';
+
+const doc = { id: 'd' } as unknown as LayoutDoc;
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+describe("the layout studio's calls to the layout routes", () => {
+  it('creates with a POST and saves with a PATCH that names the version', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(201, { layout: { id: 'layout-1', docVersion: 1 } }))
+      .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
+    const api = createLayoutStudioApi(fetchImpl);
+
+    expect(await api.create({ title: 'T', doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 1 });
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts');
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: 'POST', keepalive: false });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ title: 'T', doc });
+
+    expect(await api.save('layout-1', { docVersion: 1, doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 2 });
+    expect(fetchImpl.mock.calls[1][0]).toBe('/api/layouts/layout-1');
+    expect(fetchImpl.mock.calls[1][1].method).toBe('PATCH');
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ docVersion: 1, doc });
+  });
+
+  it('reads a stale save as a conflict with the server version, and tells the other refusals apart', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(409, { error: 'newer', code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 }))
+      .mockResolvedValueOnce(json(404, { error: 'Not found.', code: 'LAYOUT_NOT_FOUND' }))
+      .mockResolvedValueOnce(json(422, { error: 'The layout is not valid.', code: 'LAYOUT_INVALID' }))
+      // The platform's own page for a function that timed out.
+      .mockResolvedValueOnce(new Response('<html>504</html>', { status: 504 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      // A success whose body cannot be read is not a save.
+      .mockResolvedValueOnce(new Response('', { status: 200 }));
+    const api = createLayoutStudioApi(fetchImpl);
+    const save = () => api.save('layout-1', { docVersion: 1, doc });
+
+    expect(await save()).toEqual({ ok: false, reason: 'conflict', docVersion: 9 });
+    expect(await save()).toEqual({ ok: false, reason: 'missing', message: 'Not found.' });
+    expect(await save()).toEqual({ ok: false, reason: 'refused', message: 'The layout is not valid.' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
+  });
+
+  it('asks the browser to finish a save sent as the page is left, when it is small enough to be', async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
+    const api = createLayoutStudioApi(fetchImpl);
+    await api.save('layout-1', { docVersion: 1, doc }, { leaving: true });
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ keepalive: true });
+
+    const big = { id: 'd', notes: 'x'.repeat(70_000) } as unknown as LayoutDoc;
+    await api.save('layout-1', { docVersion: 1, doc: big }, { leaving: true });
+    expect(fetchImpl.mock.calls[1][1]).toMatchObject({ keepalive: false });
+  });
+
+  it('loads a layout, and says missing or failed', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', title: 'Stored', docVersion: 3, doc } }))
+      .mockResolvedValueOnce(json(404, { error: 'Not found.' }))
+      .mockResolvedValueOnce(json(500, { error: 'Something went wrong. Try again.' }))
+      .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 3 } }));
+    const api = createLayoutStudioApi(fetchImpl);
+
+    expect(await api.load('layout 1')).toEqual({ ok: true, id: 'layout-1', title: 'Stored', docVersion: 3, doc });
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts/layout%201');
+    expect(await api.load('gone')).toEqual({ ok: false, reason: 'missing' });
+    expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    // An answer with no document in it is not a layout to open.
+    expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
+  });
+});
