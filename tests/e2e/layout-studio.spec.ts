@@ -689,15 +689,22 @@ test.describe('Layout Studio', () => {
     const clipFile = path.join(EVIDENCE_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'layout-clip-')), 'street-crossing-layout.mp4');
     fs.mkdirSync(path.dirname(clipFile), { recursive: true });
     fs.writeFileSync(clipFile, bytes);
-    const probe = spawnSync(ffmpegPath as unknown as string, ['-hide_banner', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8' });
+    // `-progress pipe:1` writes the count as `frame=168` lines on stdout, with or without a terminal.
+    // The progress line on stderr is not there to read: ffmpeg 6.1 prints none when it has no terminal.
+    const probe = spawnSync(
+      ffmpegPath as unknown as string,
+      ['-hide_banner', '-nostats', '-progress', 'pipe:1', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'],
+      { encoding: 'utf8' },
+    );
     expect(probe.stderr).toMatch(/Video: h264/);
     expect(probe.stderr).toMatch(/1280x720/);
-    // ffmpeg rewrites its progress line in place: the last count it printed is the file's.
-    expect(Number([...probe.stderr.matchAll(/frame=\s*(\d+)/g)].pop()?.[1])).toBe(168);
+    expect(probe.stdout).toMatch(/^progress=end$/m);
+    const framesInFile = Number([...probe.stdout.matchAll(/^frame=\s*(\d+)$/gm)].pop()?.[1]);
+    expect(framesInFile).toBe(168);
     if (EVIDENCE_DIR) {
       fs.writeFileSync(
         path.join(EVIDENCE_DIR, 'export.json'),
-        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, ffmpeg: probe.stderr.split(/[\r\n]+/).filter((line) => /Stream #|Duration|frame=/.test(line)).map((line) => line.trim()) }, null, 2)}\n`,
+        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, framesInFile, ffmpeg: probe.stderr.split(/[\r\n]+/).filter((line) => /Stream #|Duration/.test(line)).map((line) => line.trim()) }, null, 2)}\n`,
       );
     }
 
