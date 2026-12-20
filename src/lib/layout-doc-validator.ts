@@ -296,14 +296,16 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
 
 function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>): string | null {
   const track = issues.dict(value, path, '');
-  if (!track || !issues.keys(track, path, '', ['entityId', 'marks'])) return null;
+  if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'])) return null;
   const entity = typeof track.entityId === 'string' ? entities.get(track.entityId) : undefined;
   if (!entity) {
     issues.add(`${path}.entityId`, 'names an entity that is not in the scene');
     return null;
   }
   if (entity.isKit) issues.add(`${path}.entityId`, 'the environment kit takes no marks');
-  const marks = issues.listOf(track.marks, path, '.marks', LIMITS.marksPerTrack, 1);
+  // A track may be empty: its marks were removed and it stays to keep its count of them.
+  const marks = issues.listOf(track.marks, path, '.marks', LIMITS.marksPerTrack);
+  const okSeq = issues.integer(track.markSeq, path, '.markSeq', 0, LIMITS.markSeqMax);
   if (!marks) return entity.id;
 
   const seenIds = new Set<string>();
@@ -330,6 +332,9 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
       issues.add(`${markPath}.id`, 'is used by another mark of this track');
     } else {
       seenIds.add(mark.id as string);
+      if (okSeq && Number(idMatch[2]) > (track.markSeq as number)) {
+        issues.add(`${markPath}.id`, "carries a number above the track's markSeq");
+      }
     }
     const time = markBase(issues, mark, markPath, LIMITS.shotDurationMaxS);
     const position = point(issues, mark.position, markPath, '.position', LIMITS.entityYMinM);
@@ -413,7 +418,7 @@ function checkShot(
       camera,
       cameraPath,
       '',
-      ['sensorId', 'rig', 'rigIntensity', 'seed', 'marks'],
+      ['sensorId', 'rig', 'rigIntensity', 'seed', 'marks', 'markSeq'],
       ['mountEntityId', 'trackEntityId'],
     )
   ) {
@@ -433,6 +438,7 @@ function checkShot(
       issues.add(`${cameraPath}.rig`, 'the carMount rig needs mountEntityId, the vehicle it rides');
     }
     const marks = issues.listOf(camera.marks, cameraPath, '.marks', LIMITS.cameraMarksPerShot);
+    const okSeq = issues.integer(camera.markSeq, cameraPath, '.markSeq', 0, LIMITS.markSeqMax);
     const seenIds = new Set<string>();
     let previousTime: number | null = null;
     for (let i = 0; marks && i < marks.length && !issues.full; i++) {
@@ -458,6 +464,9 @@ function checkShot(
         issues.add(`${markPath}.id`, 'is used by another camera mark of this shot');
       } else {
         seenIds.add(mark.id as string);
+        if (okSeq && Number(idMatch[2]) > (camera.markSeq as number)) {
+          issues.add(`${markPath}.id`, "carries a number above the camera's markSeq");
+        }
       }
       const time = markBase(
         issues,

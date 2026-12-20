@@ -10,8 +10,10 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 // mark while it moves: its id is its name, and no edit to it or around it changes that name. The
 // Phase 0 prototype renumbered a track's marks by time after every change, so dragging the second
 // mark past the third swapped their ids under the editor's selection. Ids are now kept for the
-// life of a mark, and a new mark takes the next number after the highest in its track, which is
-// read off the document: the same operations still give the same bytes.
+// life of a mark and never given to another: each track, and each shot's camera, stores the
+// highest number it has given out (`markSeq`), and a new mark takes the next. The count is in the
+// document, so the same operations still give the same bytes, and a selection, an undo entry and
+// a stored revision that name a mark go on meaning that mark.
 
 const ok = (result: LayoutApplyResult): LayoutDoc => {
   if (!result.ok) throw new Error(JSON.stringify(result.errors));
@@ -23,8 +25,9 @@ const refusal = (doc: LayoutDoc, ops: unknown[]): string => {
   return result.errors.map((error) => `${error.index} ${error.path ?? ''} ${error.message}`).join(' | ');
 };
 
-const marksOf = (doc: LayoutDoc, entityId = 'a') =>
-  doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === entityId)?.marks ?? [];
+const trackOf = (doc: LayoutDoc, entityId = 'a') =>
+  doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === entityId);
+const marksOf = (doc: LayoutDoc, entityId = 'a') => trackOf(doc, entityId)?.marks ?? [];
 const idsAndTimes = (doc: LayoutDoc, entityId = 'a') => marksOf(doc, entityId).map((mark) => [mark.id, mark.time]);
 const cameraOf = (doc: LayoutDoc) => doc.scenes[0]!.shots[0]!.camera.marks;
 const cameraIdsAndTimes = (doc: LayoutDoc) => cameraOf(doc).map((mark) => [mark.id, mark.time]);
@@ -120,7 +123,7 @@ describe("a subject's marks keep their ids", () => {
     expect(marksOf(moved).map((candidate) => candidate.position.x)).toEqual([0, 2, 4, 6]);
   });
 
-  it('replacing the whole track starts the count again, in time order', () => {
+  it('replacing the whole track names the new marks after every number the track has used', () => {
     const doc = ok(
       applyLayoutOps(staged(), [
         {
@@ -135,16 +138,57 @@ describe("a subject's marks keep their ids", () => {
       ]),
     );
     expect(idsAndTimes(doc)).toEqual([
-      ['a.m1', 0],
-      ['a.m2', 5],
+      ['a.m5', 0],
+      ['a.m6', 5],
     ]);
+    expect(trackOf(doc)!.markSeq).toBe(6);
   });
 
-  it('a number can come back once its mark is gone: the highest was removed, the next mark takes it', () => {
+  it('a number never comes back: the highest mark was removed, and the next mark takes a new one', () => {
     const doc = ok(
       applyLayoutOps(staged(), [{ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId: 'a.m4' }, mark(7, 3)]),
     );
-    expect(idsAndTimes(doc).at(-1)).toEqual(['a.m4', 7]);
+    expect(idsAndTimes(doc).at(-1)).toEqual(['a.m5', 7]);
+    expect(trackOf(doc)!.markSeq).toBe(5);
+  });
+
+  it('nor after every mark is removed: the track stays, empty, and keeps its count', () => {
+    let doc = staged();
+    for (const markId of ['a.m4', 'a.m3', 'a.m2', 'a.m1']) {
+      doc = ok(applyLayoutOps(doc, [{ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId }]));
+    }
+    expect(trackOf(doc)).toEqual({ entityId: 'a', marks: [], markSeq: 4 });
+    expect(idsAndTimes(ok(applyLayoutOps(doc, [mark(0, -4), mark(3, 0)])))).toEqual([
+      ['a.m5', 0],
+      ['a.m6', 3],
+    ]);
+  });
+
+  it('the count is in the document, so two runs of the same operations give the same bytes', () => {
+    const ops = [{ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId: 'a.m3' }, mark(5, 1), key(4, 1)];
+    const once = serializeLayoutDoc(ok(applyLayoutOps(staged(), ops)));
+    expect(serializeLayoutDoc(ok(applyLayoutOps(staged(), ops)))).toBe(once);
+    expect(once).toContain('"markSeq": 5');
+  });
+
+  it("the count ends with its owner: an entity made again under a removed one's id starts at 1", () => {
+    const doc = ok(
+      applyLayoutOps(staged(), [
+        { op: 'remove_entity', entityId: 'a' },
+        { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 },
+        mark(2, 1),
+      ]),
+    );
+    expect(idsAndTimes(doc)).toEqual([
+      ['a.m1', 0],
+      ['a.m2', 2],
+    ]);
+  });
+
+  it('a list that has used every number refuses a new mark, and says so', () => {
+    const spent = staged();
+    trackOf(spent)!.markSeq = 999_999;
+    expect(refusal(spent, [mark(7, 3)])).toMatch(/has named 999999 marks/);
   });
 });
 
@@ -247,13 +291,17 @@ describe('remove_mark removes one mark', () => {
     expect(at(4)).toBeCloseTo(0, 6);
   });
 
-  it('removing the last mark removes the track, and the entity stands where it was placed', () => {
+  it('removing the last mark leaves an empty track, and the entity stands where it was placed', () => {
     let doc = staged();
     for (const markId of ['a.m4', 'a.m3', 'a.m2']) doc = ok(remove(markId, doc));
     expect(idsAndTimes(doc)).toEqual([['a.m1', 0]]);
     doc = ok(remove('a.m1', doc));
-    expect(doc.scenes[0]!.blocking[0]!.tracks).toEqual([]);
+    expect(doc.scenes[0]!.blocking[0]!.tracks).toEqual([{ entityId: 'a', marks: [], markSeq: 4 }]);
     expect(doc.scenes[0]!.entities[0]!.transform.position).toEqual({ x: -4, y: 0, z: 0 });
+    // The engine plays an empty track as it plays none: the entity is where it was placed, all shot long.
+    const scene = doc.scenes[0]!;
+    const played = new ShotEvaluator(scene, scene.shots[0]!).evaluate(4);
+    expect(played.entities.find((entity) => entity.entityId === 'a')!.position).toMatchObject({ x: -4, z: 0 });
   });
 
   it('removing the mark at 0 s puts the start back where the entity was placed', () => {
@@ -298,16 +346,48 @@ describe("the camera's keys keep their ids", () => {
     expect(cameraOf(replaced)[1]).toMatchObject({ id: 'sh1.c2', focalLength: 85, position: { x: 1, y: 1.6, z: 8 } });
   });
 
-  it('frame_subject in add_mark mode keeps the ids too, and in replace mode starts again', () => {
+  it('frame_subject in add_mark mode keeps the ids too, and in replace mode names its key anew', () => {
     const framing = { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a'], size: 'MS' };
     const added = ok(applyLayoutOps(staged(), [{ ...framing, mode: 'add_mark', atS: 3 }]));
     expect(cameraIdsAndTimes(added)).toEqual(cameraIdsAndTimes(staged()));
-    expect(cameraIdsAndTimes(ok(applyLayoutOps(staged(), [framing])))).toEqual([['sh1.c1', 0]]);
+    const replaced = ok(applyLayoutOps(staged(), [framing]));
+    expect(cameraIdsAndTimes(replaced)).toEqual([['sh1.c4', 0]]);
+    expect(replaced.scenes[0]!.shots[0]!.camera.markSeq).toBe(4);
   });
 
-  it('a shot that copies another camera gets keys of its own', () => {
+  it("a removed key's number is not given to the next key, even after the camera is cleared", () => {
+    const cleared = ok(applyLayoutOps(staged(), [{ op: 'set_camera_marks', shotId: 'sh1', marks: [] }]));
+    expect(cleared.scenes[0]!.shots[0]!.camera).toMatchObject({ marks: [], markSeq: 3 });
+    expect(cameraIdsAndTimes(ok(applyLayoutOps(cleared, [key(1, 0)])))).toEqual([['sh1.c4', 1]]);
+  });
+
+  it('a shot that copies another camera gets keys of its own, counted from 1', () => {
     const doc = ok(
       applyLayoutOps(staged(), [
+        { op: 'remove_camera_mark', shotId: 'sh1', markId: 'sh1.c2' },
+        key(2, 0),
+        { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', durationS: 8, copyCameraFrom: 'sh1' },
+      ]),
+    );
+    expect(cameraIdsAndTimes(doc)).toEqual([
+      ['sh1.c1', 0],
+      ['sh1.c4', 2],
+      ['sh1.c3', 6],
+    ]);
+    const copy = doc.scenes[0]!.shots[1]!.camera;
+    expect(copy.marks.map((candidate) => [candidate.id, candidate.time])).toEqual([
+      ['sh2.c1', 0],
+      ['sh2.c2', 2],
+      ['sh2.c3', 6],
+    ]);
+    expect(copy.markSeq).toBe(3);
+  });
+
+  it('and leaves out the keys past its own end', () => {
+    // Nobody moves here, so a 4 s shot of the scene is allowed; the 6 s key has no place in it.
+    const cameraOnly = ok(applyLayoutOps(createLayoutDoc(), [key(0, -3), key(3, 0), key(6, 3)]));
+    const doc = ok(
+      applyLayoutOps(cameraOnly, [
         { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', durationS: 4, copyCameraFrom: 'sh1' },
       ]),
     );
@@ -315,6 +395,28 @@ describe("the camera's keys keep their ids", () => {
       ['sh2.c1', 0],
       ['sh2.c2', 3],
     ]);
+  });
+});
+
+describe('a shot is never shorter than the blocking it films', () => {
+  // Shots of a scene share one blocking. The marks of staged() run to 6 s.
+  it('create_shot refuses a shorter shot, as update_shot does, and takes one as long', () => {
+    const create = (durationS?: number) => [
+      { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', ...(durationS === undefined ? {} : { durationS }) },
+    ];
+    expect(refusal(staged(), create(4))).toMatch(/0 durationS the scene's marks run to 6 s/);
+    expect(refusal(staged(), [{ op: 'update_shot', shotId: 'sh1', durationS: 4 }])).toMatch(
+      /0 durationS marks run to 6 s/,
+    );
+    expect(ok(applyLayoutOps(staged(), create(6))).scenes[0]!.shots[1]!.duration).toBe(6);
+    expect(ok(applyLayoutOps(staged(), create())).scenes[0]!.shots[1]!.duration).toBe(8);
+  });
+
+  it('the default 8 s is refused too when the marks run past it', () => {
+    const long = ok(
+      applyLayoutOps(staged(), [{ op: 'update_shot', shotId: 'sh1', durationS: 12 }, mark(11, 4, { gait: 'run' })]),
+    );
+    expect(refusal(long, [{ op: 'create_shot', sceneId: 'sc1', shotId: 'sh2' }])).toMatch(/run to 11 s/);
   });
 });
 

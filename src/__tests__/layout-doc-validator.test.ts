@@ -65,7 +65,8 @@ const expectRefused = (edit: Edit, pattern: RegExp): void => {
 
 const scene = (doc: any) => doc.scenes[0]; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ana = (doc: any) => scene(doc).entities.find((entity: any) => entity.id === 'ana'); // eslint-disable-line @typescript-eslint/no-explicit-any
-const anaMarks = (doc: any) => scene(doc).blocking[0].tracks.find((track: any) => track.entityId === 'ana').marks; // eslint-disable-line @typescript-eslint/no-explicit-any
+const anaTrack = (doc: any) => scene(doc).blocking[0].tracks.find((track: any) => track.entityId === 'ana'); // eslint-disable-line @typescript-eslint/no-explicit-any
+const anaMarks = (doc: any) => anaTrack(doc).marks; // eslint-disable-line @typescript-eslint/no-explicit-any
 const camera = (doc: any) => scene(doc).shots[0].camera; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('a document the operations wrote', () => {
@@ -273,12 +274,32 @@ describe('references and structure', () => {
     expectRefused((doc) => (scene(doc).shots = []), /shots: needs at least 1/);
   });
 
-  it('marks out of time order, two at one time, a track that does not start at 0 s, an empty track', () => {
+  it('marks out of time order, two at one time, a track that does not start at 0 s', () => {
     expectRefused((doc) => anaMarks(doc).reverse(), /marks are in time order and no two share a time/);
     expectRefused((doc) => (anaMarks(doc)[1].time = 0), /no two share a time/);
     expectRefused((doc) => anaMarks(doc).shift(), /the first mark of a track is at 0 s/);
-    expectRefused((doc) => (scene(doc).blocking[0].tracks[0].marks = []), /marks: needs at least 1/);
     expectRefused((doc) => (camera(doc).marks[1].time = 99), /marks\[1\]\.time: must be between 0 and 8/);
+  });
+
+  it('a list of marks without its count, with a count below a mark it holds, or with one that is no count', () => {
+    expectRefused((doc) => delete anaTrack(doc).markSeq, /tracks\[\d+\]\.markSeq: is missing/);
+    expectRefused((doc) => delete camera(doc).markSeq, /camera\.markSeq: is missing/);
+    expectRefused(
+      (doc) => (anaTrack(doc).markSeq = anaMarks(doc).length - 1),
+      /marks\[\d+\]\.id: carries a number above the track's markSeq/,
+    );
+    expectRefused(
+      (doc) => (camera(doc).markSeq = camera(doc).marks.length - 1),
+      /marks\[\d+\]\.id: carries a number above the camera's markSeq/,
+    );
+    for (const bad of [-1, 1.5, 1_000_000, '3', null]) {
+      expectRefused((doc) => (anaTrack(doc).markSeq = bad), /tracks\[\d+\]\.markSeq: /);
+      expectRefused((doc) => (camera(doc).markSeq = bad), /camera\.markSeq: /);
+    }
+  });
+
+  it('an empty track is a layout: its marks were removed and it keeps its count', () => {
+    expect(after((doc) => (anaTrack(doc).marks = []))).toEqual([]);
   });
 });
 

@@ -33,16 +33,7 @@ import {
 } from '@/vendor/blockout/engine/choreography';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { choreographMotion, generateSequence } from '@/vendor/blockout/engine/sequences';
-import type {
-  ActorMark,
-  BlockingTake,
-  CameraMark,
-  Entity,
-  GaitId,
-  Scene,
-  Shot,
-  V3,
-} from '@/vendor/blockout/engine/types';
+import type { ActorMark, CameraMark, Entity, GaitId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LayoutFramingError, aimAngles, focalLengthAt, frameSubjectsPose } from './layout-camera-framing';
 import {
@@ -50,13 +41,21 @@ import {
   defaultLayoutEnvironment,
   hashLayoutSeed,
   layoutKitId,
+  LayoutMarkIdsSpentError,
   layoutTakeId,
   nameActorMarks,
   nameCameraMarks,
   newLayoutScene,
   newLayoutShot,
 } from './layout-doc';
-import { LAYOUT_KIT_IDS, LAYOUT_LIMITS as LIMITS, type LayoutDoc } from './layout-doc-limits';
+import {
+  LAYOUT_KIT_IDS,
+  LAYOUT_LIMITS as LIMITS,
+  type LayoutBlockingTake as BlockingTake,
+  type LayoutDoc,
+  type LayoutScene as Scene,
+  type LayoutShot as Shot,
+} from './layout-doc-limits';
 import { layoutLegSpeed, validateLayoutDoc } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -159,6 +158,13 @@ const isPerson = (entity: Entity): boolean => entity.assetId.startsWith('person.
 
 /* ------------------------------------------- marks ------------------------------------------- */
 
+/** The time of the last mark of a scene's blocking, 0 when nobody moves. Every shot of the scene films it. */
+function takeEnd(take: BlockingTake | undefined): number {
+  let latest = 0;
+  for (const track of take?.tracks ?? []) for (const mark of track.marks) latest = Math.max(latest, mark.time);
+  return latest;
+}
+
 type NewActorMark = Omit<ActorMark, 'id'>;
 
 /** A mark with no id yet; `nameActorMarks` gives it one. */
@@ -196,21 +202,27 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
   return [start, ...marks];
 }
 
-/** Write an entity's marks: sorted, started at 0 s, the new ones named. An empty list removes the track. */
+/**
+ * Write an entity's marks: sorted, started at 0 s, the new ones named. An empty list leaves the
+ * track in place with no marks, so the numbers it has given out are not given out again; the
+ * engine plays an entity with an empty track as it plays one with none, standing where it was put.
+ */
 function setTrack(take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
-  if (marks.length === 0) {
-    take.tracks = take.tracks.filter((track) => track.entityId !== entity.id);
-    return;
-  }
-  const named = nameActorMarks(entity.id, withStartMark(entity, marks));
-  if (named.length > LIMITS.marksPerTrack) {
+  const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
+  if (marks.length === 0 && !track) return;
+  const started = withStartMark(entity, marks);
+  if (started.length > LIMITS.marksPerTrack) {
     throw new ApplyError(
-      `"${entity.id}" would have ${named.length} marks; a track holds at most ${LIMITS.marksPerTrack}`,
+      `"${entity.id}" would have ${started.length} marks; a track holds at most ${LIMITS.marksPerTrack}`,
     );
   }
-  const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
-  if (track) track.marks = named;
-  else take.tracks.push({ entityId: entity.id, marks: named });
+  if (track) {
+    nameActorMarks(track, started);
+    return;
+  }
+  const made = { entityId: entity.id, marks: [], markSeq: 0 };
+  nameActorMarks(made, started);
+  take.tracks.push(made);
 }
 
 function toActorMark(input: LayoutActorMarkInput): ActorMark {
@@ -316,7 +328,7 @@ function setCameraMarks(shot: Shot, marks: CameraMark[]): void {
   if (marks.length > LIMITS.cameraMarksPerShot) {
     throw new ApplyError(`a shot holds at most ${LIMITS.cameraMarksPerShot} camera keys`);
   }
-  shot.camera.marks = nameCameraMarks(shot.id, marks);
+  nameCameraMarks(shot.id, shot.camera, marks);
 }
 
 /** Put a camera key in: at a time that already has one it takes that key's place and keeps its id. */
@@ -759,14 +771,24 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       requireFreeId(doc, op.shotId, 'shotId');
       const letter = String.fromCharCode(65 + scene.shots.length);
       const shot = newLayoutShot(scene.id, op.shotId, op.name ?? `${scene.number}${letter}`, op.durationS ?? 8);
+      // The same rule as update_shot: a shot is never made shorter than the blocking it films.
+      const blockingEnd = takeEnd(scene.blocking[0]);
+      if (shot.duration + 1e-9 < blockingEnd) {
+        throw new ApplyError(
+          `the scene's marks run to ${blockingEnd} s; give the new shot a durationS of at least that`,
+          'durationS',
+        );
+      }
       if (op.copyCameraFrom) {
         const source = scene.shots.find((candidate) => candidate.id === op.copyCameraFrom);
         if (!source) throw new ApplyError(`no shot "${op.copyCameraFrom}" in scene "${scene.id}"`, 'copyCameraFrom');
         const camera = cloneLayoutData(source.camera);
         camera.seed = hashLayoutSeed(op.shotId);
-        // The copied keys are the new shot's own: they are named for it, in time order.
-        camera.marks = nameCameraMarks(
+        // The copied keys are the new shot's own: they are named for it, in time order, from 1.
+        camera.markSeq = 0;
+        nameCameraMarks(
           op.shotId,
+          camera,
           camera.marks.filter((mark) => mark.time <= shot.duration).map((mark) => ({ ...mark, id: '' })),
         );
         shot.camera = camera;
@@ -779,11 +801,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
     case 'update_shot': {
       const { shot, take } = findShot(doc, op.shotId);
       if (op.durationS !== undefined) {
-        const latest = Math.max(
-          0,
-          ...shot.camera.marks.map((mark) => mark.time),
-          ...take.tracks.flatMap((track) => track.marks.map((mark) => mark.time)),
-        );
+        const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
         if (op.durationS + 1e-9 < latest) {
           throw new ApplyError(
             `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long`,
@@ -1014,6 +1032,9 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown): LayoutApplyResu
           ok: false,
           errors: [{ index, op: op.op, ...(error.path ? { path: error.path } : {}), message: error.message }],
         };
+      }
+      if (error instanceof LayoutMarkIdsSpentError) {
+        return { ok: false, errors: [{ index, op: op.op, message: error.message }] };
       }
       const detail = error instanceof Error ? error.message : String(error);
       return { ok: false, errors: [{ index, op: op.op, message: `internal error: ${detail}` }] };

@@ -8,9 +8,16 @@
  */
 
 import { serializeProject } from '@/vendor/blockout/engine/schema';
-import type { ActorMark, CameraMark, Scene, Shot } from '@/vendor/blockout/engine/types';
+import type { ActorMark, CameraMark } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_ACTOR_MARK_ID_PATTERN, LAYOUT_CAMERA_MARK_ID_PATTERN, type LayoutDoc } from './layout-doc-limits';
+import {
+  LAYOUT_LIMITS,
+  type LayoutDoc,
+  type LayoutEntityTrack,
+  type LayoutScene,
+  type LayoutShot,
+  type LayoutShotCamera,
+} from './layout-doc-limits';
 
 /** FNV-1a, 32 bit, kept to 31 bits: a seed from a name, the same on every run. */
 export function hashLayoutSeed(text: string): number {
@@ -32,7 +39,7 @@ export function layoutKitId(sceneId: string): string {
   return `${sceneId}-kit`;
 }
 
-export function newLayoutShot(sceneId: string, shotId: string, name: string, durationS = 8): Shot {
+export function newLayoutShot(sceneId: string, shotId: string, name: string, durationS = 8): LayoutShot {
   return {
     id: shotId,
     name,
@@ -40,11 +47,18 @@ export function newLayoutShot(sceneId: string, shotId: string, name: string, dur
     fps: 24,
     aspect: '16:9',
     blockingTakeId: layoutTakeId(sceneId),
-    camera: { sensorId: 'super35', rig: 'sticks', rigIntensity: 0.5, seed: hashLayoutSeed(shotId), marks: [] },
+    camera: {
+      sensorId: 'super35',
+      rig: 'sticks',
+      rigIntensity: 0.5,
+      seed: hashLayoutSeed(shotId),
+      marks: [],
+      markSeq: 0,
+    },
   };
 }
 
-export function newLayoutScene(sceneId: string, number: number, shotId: string, name?: string): Scene {
+export function newLayoutScene(sceneId: string, number: number, shotId: string, name?: string): LayoutScene {
   return {
     id: sceneId,
     name: name ?? `Scene ${number}`,
@@ -56,7 +70,7 @@ export function newLayoutScene(sceneId: string, number: number, shotId: string, 
   };
 }
 
-export function defaultLayoutEnvironment(): Scene['environment'] {
+export function defaultLayoutEnvironment(): LayoutScene['environment'] {
   return { lighting: 'day', sunAzimuth: 0.8, sunElevation: 0.9, fog: 0 };
 }
 
@@ -104,10 +118,15 @@ export function serializeLayoutDoc(doc: LayoutDoc): string {
 /* ------------------------------------------ mark ids ------------------------------------------ */
 
 /**
- * A mark keeps its id for as long as it exists: retiming it, moving it or adding marks around it
- * changes no id, so an editor can hold on to "the selected mark" by id. A new mark takes the next
- * number after the highest in its track, which is read off the document and so the same on every
- * run. A number can come back after its mark is removed and a new one added.
+ * A mark keeps its id for as long as it exists, and no other mark ever gets it. Retiming a mark,
+ * moving it or adding marks around it changes no id, so a selection, an undo entry and a stored
+ * revision that name a mark go on meaning that mark.
+ *
+ * Each list of marks (a subject's track, a shot's camera) carries `markSeq`, the highest number it
+ * has ever given out. A new mark takes the next one. Removing a mark does not give its number
+ * back, and a track whose marks are all removed stays in the document, empty, to keep its count.
+ * The count ends with its owner: removing the entity removes its track, and deleting the shot
+ * removes its camera, so an entity or a shot made later under the same id starts again at 1.
  */
 export function actorMarkId(entityId: string, number: number): string {
   return `${entityId}.m${number}`;
@@ -117,38 +136,39 @@ export function cameraMarkId(shotId: string, number: number): string {
   return `${shotId}.c${number}`;
 }
 
-function highestMarkNumber(ids: Iterable<string>, pattern: RegExp, owner: string): number {
-  let highest = 0;
-  for (const id of ids) {
-    const match = pattern.exec(id);
-    if (match && match[1] === owner) highest = Math.max(highest, Number(match[2]));
+/** Thrown when a list of marks has used every number an id can hold. */
+export class LayoutMarkIdsSpentError extends Error {
+  constructor(owner: string) {
+    super(`"${owner}" has named ${LAYOUT_LIMITS.markSeqMax} marks, the most one list can; remove it and make it again`);
+    this.name = 'LayoutMarkIdsSpentError';
   }
-  return highest;
 }
 
 const byTime = (a: { time: number }, b: { time: number }): number => a.time - b.time;
 
-/**
- * Sort a subject's marks by time and name the new ones (those with an empty id), in time order,
- * after the highest number already in the list.
- */
-export function nameActorMarks(entityId: string, marks: ActorMark[]): ActorMark[] {
+function nameMarks<M extends { id: string; time: number }>(
+  owner: string,
+  list: { marks: M[]; markSeq: number },
+  marks: M[],
+  idOf: (owner: string, number: number) => string,
+): void {
   const sorted = [...marks].sort(byTime);
-  let next = highestMarkNumber(
-    sorted.map((mark) => mark.id),
-    LAYOUT_ACTOR_MARK_ID_PATTERN,
-    entityId,
-  );
-  return sorted.map((mark) => (mark.id === '' ? { ...mark, id: actorMarkId(entityId, ++next) } : mark));
+  let next = list.markSeq;
+  const fresh = sorted.filter((mark) => mark.id === '').length;
+  if (next + fresh > LAYOUT_LIMITS.markSeqMax) throw new LayoutMarkIdsSpentError(owner);
+  list.marks = sorted.map((mark) => (mark.id === '' ? { ...mark, id: idOf(owner, ++next) } : mark));
+  list.markSeq = next;
+}
+
+/**
+ * Write a subject's marks to its track: sorted by time, the new ones (those with an empty id)
+ * named in time order after the highest number the track has ever used.
+ */
+export function nameActorMarks(track: LayoutEntityTrack, marks: ActorMark[]): void {
+  nameMarks(track.entityId, track, marks, actorMarkId);
 }
 
 /** The same for a shot's camera marks. */
-export function nameCameraMarks(shotId: string, marks: CameraMark[]): CameraMark[] {
-  const sorted = [...marks].sort(byTime);
-  let next = highestMarkNumber(
-    sorted.map((mark) => mark.id),
-    LAYOUT_CAMERA_MARK_ID_PATTERN,
-    shotId,
-  );
-  return sorted.map((mark) => (mark.id === '' ? { ...mark, id: cameraMarkId(shotId, ++next) } : mark));
+export function nameCameraMarks(shotId: string, camera: LayoutShotCamera, marks: CameraMark[]): void {
+  nameMarks(shotId, camera, marks, cameraMarkId);
 }

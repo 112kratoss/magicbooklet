@@ -20,16 +20,45 @@ import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import { RIGS } from '@/vendor/blockout/engine/rigs';
 import type {
   AspectId,
+  BlockingTake,
+  EntityTrack,
   GaitId,
   LightingPresetId,
   ProjectDoc,
   RigId,
+  Scene,
   SensorId,
+  Shot,
+  ShotCamera,
   ShotSizeId,
 } from '@/vendor/blockout/engine/types';
 
-/** A layout document: the engine's project document, held to the rules of layout-doc-validator.ts. */
-export type LayoutDoc = ProjectDoc;
+/**
+ * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
+ * with one field of ours on every list of marks. `markSeq` is the highest number that list has
+ * ever given a mark, so a mark's id is never given to another mark, whatever was removed since
+ * (layout-doc.ts). The engine reads past a field it does not know, so a layout is still a project
+ * to every engine function.
+ */
+export interface LayoutEntityTrack extends EntityTrack {
+  markSeq: number;
+}
+export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
+  tracks: LayoutEntityTrack[];
+}
+export interface LayoutShotCamera extends ShotCamera {
+  markSeq: number;
+}
+export interface LayoutShot extends Omit<Shot, 'camera'> {
+  camera: LayoutShotCamera;
+}
+export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots'> {
+  blocking: LayoutBlockingTake[];
+  shots: LayoutShot[];
+}
+export interface LayoutDoc extends Omit<ProjectDoc, 'scenes'> {
+  scenes: LayoutScene[];
+}
 
 export const LAYOUT_LIMITS = {
   opsPerBatch: 80,
@@ -41,6 +70,8 @@ export const LAYOUT_LIMITS = {
   marksPerOp: 60,
   cameraMarksPerShot: 100,
   cameraMarksPerOp: 40,
+  /** The highest number a mark's id may carry: six digits, the most its id shape holds. */
+  markSeqMax: 999_999,
   viaPointsPerMark: 8,
   shotDurationMinS: 0.5,
   shotDurationMaxS: 60,
