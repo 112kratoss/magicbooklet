@@ -35,8 +35,12 @@ export default function LayoutMarkLane() {
     return id ? subjectName(sceneOf(state), id) : null;
   });
   const words = LAYOUT_STUDIO_WORDS.lane;
+  const delivering = useLayoutStudio((state) => state.mode === 'deliver');
   const selectedMarkId = selection?.kind === 'mark' ? selection.markId : null;
   const isCamera = laneId === CAMERA_LANE_ID;
+
+  // Deliver selects nothing, so there is nothing to ask for here: the lane keeps its height and is empty.
+  if (delivering) return <div style={STUDIO_LANE_STYLE} data-layout-studio-lane="" />;
 
   if (!laneId) {
     return (

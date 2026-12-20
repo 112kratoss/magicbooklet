@@ -12,6 +12,7 @@ import LayoutShootPanel from '@/app/create-layout/LayoutShootPanel';
 import LayoutStagePanel from '@/app/create-layout/LayoutStagePanel';
 import LayoutStudioBar from '@/app/create-layout/LayoutStudioBar';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
+import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from '@/lib/layout-studio-store';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
@@ -35,7 +36,7 @@ function editing(more: Partial<LayoutStudioState> = {}) {
   const saves = { retry: vi.fn(async () => {}) } as unknown as LayoutSaveCoordinator;
   const within_ = (children: ReactNode) => (
     <LayoutStudioProvider value={studio}>
-      <LayoutStudioActionsProvider value={{ controller, saves }}>{children}</LayoutStudioActionsProvider>
+      <LayoutStudioActionsProvider value={{ controller, saves, deliver: {} as LayoutDeliver }}>{children}</LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );
   const entity = (id: string) => sceneOf(studio.getState())!.entities.find((candidate) => candidate.id === id);

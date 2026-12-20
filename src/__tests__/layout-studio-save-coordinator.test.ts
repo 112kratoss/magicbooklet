@@ -195,6 +195,31 @@ describe("the layout studio's autosave", () => {
     expect(store.getState().loadState).toBe('missing');
   });
 
+  it('stores the layout at once when an export needs a stored version, the untouched sample included', async () => {
+    const sample = studio();
+    expect(await sample.saves.ensureSaved()).toBe(true);
+    expect(sample.api.create).toHaveBeenCalledTimes(1);
+    expect(sample.store.getState()).toMatchObject({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    // Already stored and unchanged: nothing is sent.
+    expect(await sample.saves.ensureSaved()).toBe(true);
+    expect(sample.api.create).toHaveBeenCalledTimes(1);
+    expect(sample.api.save).not.toHaveBeenCalled();
+
+    // An edit still waiting out its pause is sent now, not in a second and a half.
+    sample.controller.setLabel('kenji', 'A');
+    expect(await sample.saves.ensureSaved()).toBe(true);
+    expect(sample.api.save).toHaveBeenCalledTimes(1);
+    await sample.wait();
+    expect(sample.api.save).toHaveBeenCalledTimes(1);
+
+    const failing = studio();
+    failing.api.create.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    expect(await failing.saves.ensureSaved()).toBe(false);
+    const conflicted = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'conflict' });
+    expect(await conflicted.saves.ensureSaved()).toBe(false);
+    expect(conflicted.api.save).not.toHaveBeenCalled();
+  });
+
   it('stops when the page is gone, and can be started again', async () => {
     const { controller, api, saves, stop, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
     controller.setLabel('kenji', 'A');

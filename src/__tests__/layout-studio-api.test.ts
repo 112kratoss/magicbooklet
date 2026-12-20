@@ -75,4 +75,40 @@ describe("the layout studio's calls to the layout routes", () => {
     // An answer with no document in it is not a layout to open.
     expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
   });
+
+  it('records an export, and tells an unsaved version from the other refusals', async () => {
+    const report = {
+      docVersion: 4,
+      sceneId: 'scene-1',
+      shotId: 'shot-1',
+      durationS: 7,
+      fps: 24,
+      aspect: '16:9',
+      width: 1280,
+      height: 720,
+      frameCount: 168,
+      clipPath: 'uploads/user-1/clip.mp4',
+      clipContentType: 'video/mp4' as const,
+      clipBytes: 10,
+      firstFramePath: null,
+      lastFramePath: null,
+    };
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(201, { export: { id: 'export-1' } }))
+      .mockResolvedValueOnce(json(409, { error: 'Save the layout, then export.', code: 'LAYOUT_EXPORT_VERSION_UNKNOWN', docVersion: 3 }))
+      .mockResolvedValueOnce(json(400, { error: "The export's clipPath is missing or not allowed.", code: 'LAYOUT_EXPORT_INVALID' }))
+      .mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const api = createLayoutStudioApi(fetchImpl);
+
+    expect(await api.recordExport('layout 1', report)).toEqual({ ok: true, exportId: 'export-1' });
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts/layout%201/exports');
+    expect(fetchImpl.mock.calls[0][1].method).toBe('POST');
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual(report);
+    expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'unsaved', message: 'Save the layout, then export.' });
+    expect(await api.recordExport('layout-1', report)).toMatchObject({ ok: false, reason: 'refused' });
+    expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
+    expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
+  });
 });

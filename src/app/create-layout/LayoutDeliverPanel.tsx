@@ -35,6 +35,7 @@ import {
   STUDIO_ROW_TEXT_STYLE,
   STUDIO_SECTION_STYLE,
   STUDIO_SELECTED_ROW_STYLE,
+  STUDIO_SHORT_LIST_STYLE,
 } from './layout-studio-styles';
 import { STUDIO_ROW_CLASS } from './LayoutSceneOutline';
 import { StudioSectionTitle } from './LayoutStudioFields';
@@ -134,7 +135,7 @@ export default function LayoutDeliverPanel() {
             <Text variant="bodySm">{words.noModels}</Text>
           </div>
         ) : (
-          <ul role="radiogroup" aria-label={words.modelTitle} className="flex flex-col gap-1" data-layout-studio-models>
+          <ul role="radiogroup" aria-label={words.modelTitle} className="flex flex-col gap-1" style={STUDIO_SHORT_LIST_STYLE} data-layout-studio-models>
             {models.map((candidate) => {
               const on = candidate.id === model?.id;
               return (

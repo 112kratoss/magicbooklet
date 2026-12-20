@@ -21,6 +21,8 @@ export const STUDIO_SECTION_STYLE: CSSProperties = { display: 'flex', flexDirect
 export const STUDIO_PAIR_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' };
 export const STUDIO_FIELD_WITH_BUTTON_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end' };
 export const STUDIO_LIST_STYLE: CSSProperties = { maxHeight: '17rem', overflowY: 'auto' };
+/** Deliver's models: a little over two rows, so the clip and its Export stay on a laptop's screen and the list reads as one that scrolls. */
+export const STUDIO_SHORT_LIST_STYLE: CSSProperties = { maxHeight: '11.5rem', overflowY: 'auto' };
 export const STUDIO_SWATCH_GRID_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(4, 2.75rem)', gap: '0.25rem' };
 export const STUDIO_SWATCH_STYLE: CSSProperties = { height: '2.75rem', width: '2.75rem', borderRadius: 'var(--ui-radius-md)' };
 export const STUDIO_SWATCH_ON_STYLE: CSSProperties = { ...STUDIO_SWATCH_STYLE, backgroundColor: 'var(--ui-primary-selected)' };

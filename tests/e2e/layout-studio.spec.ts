@@ -692,11 +692,12 @@ test.describe('Layout Studio', () => {
     const probe = spawnSync(ffmpegPath as unknown as string, ['-hide_banner', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8' });
     expect(probe.stderr).toMatch(/Video: h264/);
     expect(probe.stderr).toMatch(/1280x720/);
-    expect(Number(/frame=\s*(\d+)/.exec(probe.stderr.split('\n').reverse().find((line) => line.includes('frame=')) ?? '')?.[1])).toBe(168);
+    // ffmpeg rewrites its progress line in place: the last count it printed is the file's.
+    expect(Number([...probe.stderr.matchAll(/frame=\s*(\d+)/g)].pop()?.[1])).toBe(168);
     if (EVIDENCE_DIR) {
       fs.writeFileSync(
         path.join(EVIDENCE_DIR, 'export.json'),
-        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, ffmpeg: probe.stderr.split('\n').filter((line) => /Stream|Duration|frame=/.test(line)) }, null, 2)}\n`,
+        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, ffmpeg: probe.stderr.split(/[\r\n]+/).filter((line) => /Stream #|Duration|frame=/.test(line)).map((line) => line.trim()) }, null, 2)}\n`,
       );
     }
 

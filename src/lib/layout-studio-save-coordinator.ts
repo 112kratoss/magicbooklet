@@ -13,7 +13,7 @@ export const LAYOUT_SAVE_DEBOUNCE_MS = 1500;
 
 export interface LayoutSaveCoordinatorOptions {
   store: LayoutStudioStore;
-  api: LayoutStudioApi;
+  api: Pick<LayoutStudioApi, 'create' | 'save' | 'load'>;
   /** Told the id a layout was first stored under, to put it in the page's address. */
   onStored?: (id: string) => void;
   /** Hands a loaded document to the document's owner, which starts its history over. */
