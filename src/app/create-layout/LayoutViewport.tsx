@@ -29,7 +29,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
  * The canvas is made here rather than drawn by React, one per manager, because a manager gives its
  * WebGL context back when it is disposed and a canvas whose context is gone cannot be given another.
  */
-export default function LayoutViewport() {
+export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode }) {
   const store = useLayoutStudioStore();
   const { controller } = useLayoutStudioActions();
   const wellRef = useRef<HTMLDivElement | null>(null);
@@ -173,6 +173,8 @@ export default function LayoutViewport() {
           />
         </div>
       )}
+      {/* What the studio has to say over the view: a save that waits on a choice. */}
+      {overlay}
     </div>
   );
 }

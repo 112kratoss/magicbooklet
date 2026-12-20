@@ -36,13 +36,17 @@ export const STUDIO_TIMELINE_TRACKS_STYLE: CSSProperties = { display: 'flex', fl
 // stands under the place the scrubber shows for its time.
 export const STUDIO_LANE_STYLE: CSSProperties = { position: 'relative', height: '2.75rem', margin: '0 0.5rem' };
 export const STUDIO_LANE_NOTE_STYLE: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center' };
+// Over the 3D view, under its view switch: opaque, since the scene behind it is busy.
 export const STUDIO_CONFLICT_STYLE: CSSProperties = {
-  position: 'fixed',
-  top: '5rem',
+  position: 'absolute',
+  top: '4.5rem',
   left: '50%',
   transform: 'translateX(-50%)',
-  width: 'min(40rem, calc(100vw - 2rem))',
-  zIndex: 30,
+  width: 'min(40rem, calc(100% - 1.5rem))',
+  zIndex: 5,
+  backgroundColor: 'var(--ui-surface-raised)',
+  borderRadius: 'var(--ui-radius-2xl)',
+  boxShadow: 'var(--ui-shadow-panel)',
 };
 
 export function markChipStyle(fraction: number, selected: boolean): CSSProperties {

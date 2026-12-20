@@ -276,28 +276,31 @@ export default function LayoutStudioClient() {
             <LayoutSceneOutline />
             {mode === 'shoot' ? <LayoutShootPanel /> : <LayoutStagePanel />}
           </div>
-          <LayoutViewport />
+          <LayoutViewport
+            overlay={
+              conflict ? (
+                <div style={STUDIO_CONFLICT_STYLE} data-layout-studio-conflict>
+                  <StatusCallout
+                    tone="warning"
+                    icon={TriangleAlert}
+                    title={LAYOUT_STUDIO_WORDS.changedElsewhere.title}
+                    action={
+                      <div className="flex items-center gap-2">
+                        <Button variant="primary" onClick={() => void saves.loadNewer()}>
+                          {LAYOUT_STUDIO_WORDS.changedElsewhere.loadNewer}
+                        </Button>
+                        <Button variant="secondary" onClick={() => void saves.keepMineAsCopy()}>
+                          {LAYOUT_STUDIO_WORDS.changedElsewhere.keepMine}
+                        </Button>
+                      </div>
+                    }
+                  />
+                </div>
+              ) : null
+            }
+          />
           <LayoutTimeline />
         </div>
-        {conflict ? (
-          <div style={STUDIO_CONFLICT_STYLE} data-layout-studio-conflict>
-            <StatusCallout
-              tone="warning"
-              icon={TriangleAlert}
-              title={LAYOUT_STUDIO_WORDS.changedElsewhere.title}
-              action={
-                <div className="flex items-center gap-2">
-                  <Button variant="primary" onClick={() => void saves.loadNewer()}>
-                    {LAYOUT_STUDIO_WORDS.changedElsewhere.loadNewer}
-                  </Button>
-                  <Button variant="secondary" onClick={() => void saves.keepMineAsCopy()}>
-                    {LAYOUT_STUDIO_WORDS.changedElsewhere.keepMine}
-                  </Button>
-                </div>
-              }
-            />
-          </div>
-        ) : null}
         {helpOpen ? <LayoutHelpPanel onClose={closeHelp} /> : null}
       </LayoutStudioActionsProvider>
     </LayoutStudioProvider>
