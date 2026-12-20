@@ -634,29 +634,52 @@ export const ACCOUNT_DELETION_TIMEOUT_MS = 120_000;
 export const POST_CREATE_TIMEOUT_MS = 310_000;
 const POST_CREATE_REQUEST_OPTIONS: RequestOptions = { timeoutMs: POST_CREATE_TIMEOUT_MS };
 /**
- * The enhancer may wait on Kie for 53 s, asking again when an answer is slow
- * (src/lib/prompt-enhancer.ts), but only for a request that says it waits that
- * long: at the usual 30 s a slow answer was given up on here, then charged on
- * the server and never shown. The wait is stated in `PROMPT_ENHANCE_WAIT_HEADER`.
+ * The app follows an Enhance in the background (`background: true` in the body:
+ * contracts/mobile-api-v1.json, enhancePrompt.background). The server answers each ask within the
+ * wait stated in `PROMPT_ENHANCE_WAIT_HEADER`, written or not: a prompt not yet written is answered
+ * 202, `status: "running"`, and keeps being written for up to three minutes
+ * (src/lib/prompt-enhancer.ts, PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS). The press is asked after under
+ * its key every `retryAfterMs` (`PROMPT_ENHANCE_POLL_DELAY_MS` when the answer gives none) until it is
+ * written or refunded, for up to `PROMPT_ENHANCE_FOLLOW_MS` from its first ask. Each ask waits
+ * `PROMPT_ENHANCE_TIMEOUT_MS`, which outlasts the server's answer by its margin, well inside the 60 s
+ * an iPhone may give a request.
  */
-export const PROMPT_ENHANCE_TIMEOUT_MS = 70_000;
+export const PROMPT_ENHANCE_TIMEOUT_MS = 25_000;
+export const PROMPT_ENHANCE_POLL_DELAY_MS = 2_000;
+export const PROMPT_ENHANCE_FOLLOW_MS = 210_000;
+const PROMPT_ENHANCE_POLL_DELAY_MIN_MS = 1_000;
+const PROMPT_ENHANCE_POLL_DELAY_MAX_MS = 10_000;
 const PROMPT_ENHANCE_WAIT_HEADER = 'x-magicbooklet-wait-ms';
 const PROMPT_ENHANCE_REQUEST_OPTIONS: RequestOptions = { timeoutMs: PROMPT_ENHANCE_TIMEOUT_MS };
 /**
  * A press is one paid request: every ask it makes carries the same key, and the
- * ledger answers a second ask with the answer the first one settled, or says it
- * is still running, instead of charging again. So a lost answer is asked for
- * again: after a dropped connection twice at most, since that fails fast and
- * may be a moment's loss of signal; after an ask that got nothing in the whole
- * wait once, since the server is done with the key by then. A still-running
- * first ask is asked after again until the wait has passed since it was sent,
- * the longest the server works on one key. Each ask spends one of the
- * enhancer's rate-limit allowance (src/lib/backend-rate-limit.ts).
+ * ledger answers a later ask with the answer the press settled, or says it is
+ * still being written, instead of charging again. So a lost answer is asked for
+ * again, after `PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS`: after a dropped connection
+ * twice in a row at most, since that fails fast and may be a moment's loss of
+ * signal; after an ask that got nothing in the whole wait once in a row. Any
+ * answer, a "still running" one included, starts both counts again.
  */
 export const PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS = 5_000;
 export const PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE = 2;
 export const PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT = 1;
 const PROMPT_ENHANCE_STILL_RUNNING_CODE = 'AI_USAGE_IN_PROGRESS';
+/** A press still running once followed for `PROMPT_ENHANCE_FOLLOW_MS`: its work stopped, and the refund comes on its own. */
+export const PROMPT_ENHANCE_TOOK_TOO_LONG_MESSAGE = 'Enhance took too long and stopped. Your credits will be refunded.';
+/** The answer to an ask about a press not yet written (202). */
+type PromptEnhancementRunning = { status: 'running'; retryAfterMs?: number; remainingCredits?: number };
+
+function isPromptEnhancementRunning(answer: PromptEnhancementResponse | PromptEnhancementRunning): answer is PromptEnhancementRunning {
+  return (answer as { status?: unknown }).status === 'running';
+}
+
+/** The server's suggested delay before the next ask, kept within bounds. */
+function readPromptEnhanceRetryAfterMs(answer: PromptEnhancementRunning): number {
+  const stated = answer.retryAfterMs;
+  if (typeof stated !== 'number' || !Number.isFinite(stated)) return PROMPT_ENHANCE_POLL_DELAY_MS;
+  return Math.min(PROMPT_ENHANCE_POLL_DELAY_MAX_MS, Math.max(PROMPT_ENHANCE_POLL_DELAY_MIN_MS, stated));
+}
+
 const REQUEST_ID_HEADER = 'x-request-id';
 const FEED_INSTALLATION_ID_HEADER = 'x-magicbooklet-installation-id';
 
@@ -1232,37 +1255,56 @@ export function createApiClient({
     return promise;
   }
 
-  // One press, one key, asked again by the rule at PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS.
+  // One press, one key, followed by the rule at PROMPT_ENHANCE_POLL_DELAY_MS and asked again after a
+  // lost answer by the rule at PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS.
   async function enhancePrompt(body: PromptEnhancementRequest): Promise<PromptEnhancementResponse> {
     const init: RequestInit = {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, background: true }),
       headers: {
         [PROMPT_ENHANCE_WAIT_HEADER]: String(PROMPT_ENHANCE_TIMEOUT_MS),
         'Idempotency-Key': createGenerationIdempotencyKey('enhance'),
       },
     };
     const firstAskAt = Date.now();
-    let connectionFailures = 0;
-    let timeouts = 0;
-    const asksAgain = (error: unknown) => {
-      if (!(error instanceof ApiError)) return false;
-      if (error.status === 409 && error.code === PROMPT_ENHANCE_STILL_RUNNING_CODE) {
-        return Date.now() - firstAskAt < PROMPT_ENHANCE_TIMEOUT_MS;
+    let connectionFailuresInARow = 0;
+    let timeoutsInARow = 0;
+    // A press still being written is asked after again, until the follow ends.
+    const stillWriting = (retryAfterMs: number): number => {
+      connectionFailuresInARow = 0;
+      timeoutsInARow = 0;
+      if (Date.now() - firstAskAt >= PROMPT_ENHANCE_FOLLOW_MS) {
+        throw new ApiError(PROMPT_ENHANCE_TOOK_TOO_LONG_MESSAGE, 409, undefined, undefined, PROMPT_ENHANCE_STILL_RUNNING_CODE);
       }
-      if (isRequestTimeoutError(error)) return ++timeouts <= PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT;
+      return retryAfterMs;
+    };
+    // After an ask that brought no prompt: how long until the next, or null where the press is over.
+    const askAgainAfter = (error: unknown): number | null => {
+      if (!(error instanceof ApiError)) return null;
+      // Two asks crossing: the second is told the first is still being written, as a 202 would.
+      if (error.status === 409 && error.code === PROMPT_ENHANCE_STILL_RUNNING_CODE) return stillWriting(PROMPT_ENHANCE_POLL_DELAY_MS);
+      if (isRequestTimeoutError(error)) {
+        return ++timeoutsInARow <= PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT ? PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS : null;
+      }
       // A request that never left the device (a session token that never came) reached nothing to ask after.
       const neverSent = typeof error.details === 'object' && error.details !== null
         && (error.details as { sent?: unknown }).sent === false;
-      return error.status === 0 && !neverSent && ++connectionFailures <= PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE;
+      return error.status === 0 && !neverSent && ++connectionFailuresInARow <= PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE
+        ? PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS
+        : null;
     };
     for (;;) {
+      let delayMs: number;
       try {
-        return await request<PromptEnhancementResponse>('/api/enhance-prompt', init, PROMPT_ENHANCE_REQUEST_OPTIONS);
+        const answer = await request<PromptEnhancementResponse | PromptEnhancementRunning>('/api/enhance-prompt', init, PROMPT_ENHANCE_REQUEST_OPTIONS);
+        if (!isPromptEnhancementRunning(answer)) return answer;
+        delayMs = stillWriting(readPromptEnhanceRetryAfterMs(answer));
       } catch (error) {
-        if (!asksAgain(error)) throw error;
+        const next = askAgainAfter(error);
+        if (next === null) throw error;
+        delayMs = next;
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS));
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
     }
   }
 

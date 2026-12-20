@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import EnhancePromptButton from '@/components/EnhancePromptButton';
+import EnhancePromptButton, { ENHANCE_LONG_WAIT_NOTE, ENHANCE_LONG_WAIT_NOTE_AFTER_MS } from '@/components/EnhancePromptButton';
 import {
   PromptEnhancementError,
   requestPromptEnhancement,
@@ -36,6 +36,36 @@ describe('EnhancePromptButton', () => {
 
     expect(screen.getByRole('button', { name: `Enhance, ${PROMPT_ENHANCEMENT_COST_CREDITS} credits` })).toBeEnabled();
     expect(screen.getByText(`${PROMPT_ENHANCEMENT_COST_CREDITS} credits`)).toBeInTheDocument();
+  });
+
+  // A long video brief takes the writer a minute or more: past 15 s the press says it is still
+  // being written, so a spinner alone does not look stuck, and says nothing once it is done.
+  it('says a press out for long is still being written, and stops saying it once answered', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (result: PromptEnhancementResult) => void = () => undefined;
+      vi.mocked(requestPromptEnhancement).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      render(
+        <EnhancePromptButton
+          prompt="Two rivals duel on a rooftop"
+          onEnhanced={vi.fn()}
+          onCreditsUpdate={vi.fn()}
+          medium="video"
+          selectedModel="kling-4.5-preview"
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(ENHANCE_LONG_WAIT_NOTE_AFTER_MS - 1); });
+      expect(screen.queryByText(ENHANCE_LONG_WAIT_NOTE)).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByRole('status')).toHaveTextContent(ENHANCE_LONG_WAIT_NOTE);
+
+      await act(async () => { answer({ enhancedPrompt: 'The written brief' }); });
+      expect(screen.queryByText(ENHANCE_LONG_WAIT_NOTE)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The image creator's column draws Enhance as a tile beside Templates, as the app does.

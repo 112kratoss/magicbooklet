@@ -788,11 +788,37 @@ function startRefusalActionLabel(code: string | null): string | null {
 type EnhanceVerb = 'Enhance' | 'Polish';
 
 /**
+ * After this long a press says it is still being written, as the web button does: a long video
+ * brief takes the writer a minute or more, which "Enhancing" alone would leave looking stuck.
+ */
+const ENHANCE_LONG_WAIT_AFTER_MS = 15_000;
+
+/** Whether a press has been out for `ENHANCE_LONG_WAIT_AFTER_MS`. */
+function useEnhanceLongWait(isEnhancing: boolean): boolean {
+  const [longWait, setLongWait] = useState(false);
+  useEffect(() => {
+    if (!isEnhancing) {
+      setLongWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setLongWait(true), ENHANCE_LONG_WAIT_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [isEnhancing]);
+  return isEnhancing && longWait;
+}
+
+/** The busy word: what the press does, and after `ENHANCE_LONG_WAIT_AFTER_MS` that it is still at it. */
+function enhanceBusyWord(verb: EnhanceVerb, longWait: boolean) {
+  if (longWait) return 'Still writing';
+  return verb === 'Polish' ? 'Polishing' : 'Enhancing';
+}
+
+/**
  * An Enhance button's words. Every press debits the enhancer's price, so the button states it, and
  * so does what is announced while the press runs, as on the web button.
  */
-function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean) {
-  const word = busy ? (verb === 'Polish' ? 'Polishing' : 'Enhancing') : verb;
+function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean, longWait = false) {
+  const word = busy ? enhanceBusyWord(verb, longWait) : verb;
   return {
     label: busy ? word : withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
     accessibilityLabel: withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
@@ -800,8 +826,8 @@ function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean) {
 }
 
 /** A shot's Enhance names its shot, so it is not taken for the prompt's, priced as every Enhance is. */
-function shotEnhanceButtonLabels(shotNumber: number, busy: boolean) {
-  const word = `${busy ? 'Enhancing' : 'Enhance'} shot ${shotNumber}`;
+function shotEnhanceButtonLabels(shotNumber: number, busy: boolean, longWait = false) {
+  const word = `${busy ? enhanceBusyWord('Enhance', longWait) : 'Enhance'} shot ${shotNumber}`;
   return {
     label: busy ? word : withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
     accessibilityLabel: withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
@@ -2816,7 +2842,7 @@ function IdentityCreationScreen({
     try {
       const { tool, prompt: previousPrompt } = currentDraft;
       const result = await api.enhancePrompt(promptEnhancementRequest(currentDraft));
-      // The box stays open while the enhancer works, for up to 45 s: the answer replaces
+      // The box stays open while the enhancer works, for up to three minutes: the answer replaces
       // only the words it was asked about, and is offered beside any typed since.
       const promptNow = latestDrafts.current[tool].prompt;
       if (promptNow === previousPrompt) {
@@ -4473,6 +4499,7 @@ function ImagePromptComposer({
   onBlur: () => void;
   onMentionStateChange: (active: boolean) => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -4574,7 +4601,7 @@ function ImagePromptComposer({
       </View>
 
         <View testID="composer-action-grid" style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing)} onPress={onEnhance} disabled={isEnhancing} accent />
+          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing, enhanceLongWait)} onPress={onEnhance} disabled={isEnhancing} accent />
         </View>
 
         <EnhanceControlsRow
@@ -4824,7 +4851,8 @@ function CompactShotEditor({
   const selectedShotNumber = selectedShot ? draft.multiPrompts.findIndex((shot) => shot.id === selectedShot.id) + 1 : 0;
   // Each shot against its model's shot limit (Kling 3.0 takes 500 characters, Kling O3 512).
   const shotMeters = catalogPromptMeters(draft, model).shots;
-  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing);
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
+  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing, enhanceLongWait);
   // A shot with no words has nothing to enhance, as the web's per-shot button says by being off.
   const shotEnhanceDisabled = isEnhancing || !selectedShot?.prompt.trim();
 
@@ -5049,6 +5077,7 @@ function VideoCreatorComposer({
   onBlur: () => void;
   onMentionStateChange: (active: boolean) => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -5349,7 +5378,7 @@ function VideoCreatorComposer({
       )}
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
       </View>
 
         <EnhanceControlsRow
@@ -5809,6 +5838,7 @@ function MotionCreatorComposer({
   onFocus: () => void;
   onBlur: () => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const theme = useAppTheme();
   const promptInputRef = useRef<TextInput>(null);
   useFocusRequest(promptFocusRequest, promptInputRef);
@@ -5917,7 +5947,7 @@ function MotionCreatorComposer({
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
       </View>
 
         <EnhanceControlsRow

@@ -2,9 +2,10 @@ import 'server-only';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { logBackendError } from '@/lib/backend-logger';
 
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 
 import { createPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import {
   enhancePromptForUser,
   type PromptEnhancementResult,
@@ -15,6 +16,8 @@ type PromptEnhancementRouteAdapterDependencies = {
   createUserClient?: typeof createUserClient;
   createServiceClient?: typeof createServiceClient;
   enhancePromptForUser?: typeof enhancePromptForUser;
+  /** Where a background Enhance's writing goes on once its caller is answered; Next's `after` by default. */
+  runAfterResponse?: RunAfterResponse;
 };
 
 function resolveDependencies(dependencies: PromptEnhancementRouteAdapterDependencies | undefined) {
@@ -22,6 +25,7 @@ function resolveDependencies(dependencies: PromptEnhancementRouteAdapterDependen
     createUserClient: dependencies?.createUserClient ?? createUserClient,
     createServiceClient: dependencies?.createServiceClient ?? createServiceClient,
     enhancePromptForUser: dependencies?.enhancePromptForUser ?? enhancePromptForUser,
+    runAfterResponse: dependencies?.runAfterResponse ?? ((task: () => Promise<unknown>) => after(task)),
   };
 }
 
@@ -105,13 +109,15 @@ export async function postPromptEnhancementRouteResponse({
       userId: user.id,
       request,
       client: resolvedDependencies.createServiceClient,
+      runAfterResponse: resolvedDependencies.runAfterResponse,
     });
 
     if (!result.ok) {
       return createPromptEnhancementErrorResponse(request, result);
     }
 
-    return createJsonResponse(request, result.response);
+    // 202 for a background Enhance still being written: the caller asks again under its key.
+    return createJsonResponse(request, result.response, result.status ?? 200);
   } catch (error) {
     logBackendError('enhanceprompt_unexpected_error', { error: error });
     return createJsonResponse(request, { error: 'Internal server error' }, 500);

@@ -417,6 +417,70 @@ describe('/api/enhance-prompt route', () => {
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
   });
 
+  // A client following a press in the background asks after it every few seconds: each ask about
+  // a press still being written is one read of the ledger, answered as the contract says, and none
+  // spends the enhancer's rate limit or charges again.
+  describe('an ask after a background press', () => {
+    const { background } = mobileApiContract.endpoints.enhancePrompt;
+    const ask = async () => {
+      const { POST } = await import('@/app/api/enhance-prompt/route');
+      return POST(
+        new Request('http://localhost/api/enhance-prompt', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token',
+            'Idempotency-Key': 'enhance:press-1',
+            'x-magicbooklet-wait-ms': String(background.clientWaitMs),
+          },
+          body: JSON.stringify({
+            medium: 'video',
+            selectedModel: 'veo-3.1',
+            prompt: 'Two rivals duel on a rooftop at dusk',
+            [background.bodyField]: true,
+          }),
+        }) as never
+      );
+    };
+    const earlierPress = (status: string, response_payload?: Record<string, unknown>) => ({
+      id: 'event-existing',
+      user_id: 'user-1',
+      feature: 'prompt_enhancement',
+      client_request_key_hash: testKeyHash('user-1', 'prompt_enhancement', 'enhance:press-1'),
+      status,
+      cost: 2,
+      ...(response_payload ? { response_payload } : {}),
+    });
+
+    it('answers a press still being written 202, from one read', async () => {
+      currentAdminClient = createAdminClient({ existingUsageEvent: earlierPress('pending') });
+
+      const response = await ask();
+
+      expect(response.status).toBe(background.status);
+      await expect(response.json()).resolves.toEqual({
+        status: background.response.status,
+        retryAfterMs: background.pollDelayMs,
+        idempotentReplay: true,
+      });
+      expect(currentAdminClient.rpcCalls).toEqual([]);
+      expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+    });
+
+    it('answers a written press with its replay, spending no rate limit', async () => {
+      currentAdminClient = createAdminClient({
+        existingUsageEvent: earlierPress('succeeded', { enhancedPrompt: 'The written brief', remainingCredits: 96 }),
+      });
+
+      const response = await ask();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ enhancedPrompt: 'The written brief', remainingCredits: 98, idempotentReplay: true });
+      expect(currentAdminClient.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+      expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('rejects unsupported models before calling the enhancer', async () => {
     const { POST } = await import('@/app/api/enhance-prompt/route');
     const response = await POST(

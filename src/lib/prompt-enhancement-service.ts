@@ -8,10 +8,15 @@ import {
   buildAiUsageReplayResponse,
   getAiUsageLedgerIdempotencyKey,
   markAiUsageSucceeded,
+  readAiUsageEventStatusByKey,
   refundAiUsageLedger,
   startAiUsageLedger,
+  type AiUsageLedger,
 } from '@/lib/ai-usage-ledger';
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import {
+  PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+  PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
   PROMPT_ENHANCER_PROVIDER_MODEL,
   SUPPORTED_ENHANCEMENT_MODELS,
   applyPromptEnhancementSafeguardsWithMetadata,
@@ -37,6 +42,8 @@ export type PromptEnhancementResult =
   | {
     ok: true;
     response: Record<string, unknown>;
+    /** 202 for a background Enhance still being written (`PROMPT_ENHANCEMENT_RUNNING_STATUS`); 200 when absent. */
+    status?: number;
   }
   | {
     ok: false;
@@ -62,6 +69,17 @@ type EnhancePromptForUserInput = {
    * from an agent's client (`MCP_ENHANCE_CALLER_WAIT_MS`). It outranks the header.
    */
   callerWaitMs?: number;
+  /**
+   * Where a background Enhance's writing goes on once its caller has been answered (Next's
+   * `after`). Without it, a request that asks for the background is answered as one that does not.
+   */
+  runAfterResponse?: RunAfterResponse;
+  /**
+   * Asked before a press is charged, and not before an ask after a background press already
+   * charged: a refusal it returns is the answer, and nothing is spent. The MCP server holds an
+   * agent to its daily spend here, so an agent asking for an Enhance it has paid for is not refused.
+   */
+  beforeNewPress?: () => Promise<Extract<PromptEnhancementResult, { ok: false }> | null>;
 };
 
 type PromptEnhancementRequest = {
@@ -70,7 +88,23 @@ type PromptEnhancementRequest = {
   prompt: string;
   context?: EnhancerContext;
   bodyRecord: Record<string, unknown>;
+  /**
+   * The caller follows this Enhance in the background (`background: true` in the body): it is
+   * answered within its wait, written or not, and asks again under the press's key until it is.
+   */
+  background: boolean;
 };
+
+/** The ledger's name for an Enhance. */
+const PROMPT_ENHANCEMENT_FEATURE = 'prompt_enhancement';
+/**
+ * How long a caller following a background Enhance is asked to wait before asking again
+ * (contracts/mobile-api-v1.json, enhancePrompt.background.pollDelayMs). Each ask about a running
+ * Enhance is one indexed read, and is not counted against the enhancer's rate limit.
+ */
+export const PROMPT_ENHANCEMENT_POLL_DELAY_MS = 2_000;
+/** The status of the answer to a background Enhance still being written. */
+export const PROMPT_ENHANCEMENT_RUNNING_STATUS = 202;
 
 const VALID_MEDIUMS: Medium[] = ['image', 'video', 'motion', 'audio'];
 
@@ -157,6 +191,7 @@ function validatePromptEnhancementBody(body: unknown): PromptEnhancementRequest 
       selectedModel,
     ),
     bodyRecord: body,
+    background: body.background === true,
   };
 }
 
@@ -205,6 +240,7 @@ function mapLedgerError(error: AiUsageLedgerError, cost: number): PromptEnhancem
       status: 409,
       code: error.code,
       error: 'Prompt enhancement failed. Your credits have been refunded.',
+      ...(error.remainingCredits !== undefined ? { remainingCredits: error.remainingCredits } : {}),
     };
   }
 
@@ -215,16 +251,48 @@ function mapLedgerError(error: AiUsageLedgerError, cost: number): PromptEnhancem
   };
 }
 
+/**
+ * The answer to a background Enhance not yet written: ask again under the same key after
+ * `retryAfterMs` (contracts/mobile-api-v1.json, enhancePrompt.background). The press's own first
+ * answer carries the balance after the hold; an ask after it is marked a replay, so a caller that
+ * counts charges (the MCP server's audit) counts this one once.
+ */
+function stillWriting(extra: Record<string, unknown>): PromptEnhancementResult {
+  return {
+    ok: true,
+    status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
+    response: { status: 'running', retryAfterMs: PROMPT_ENHANCEMENT_POLL_DELAY_MS, ...extra },
+  };
+}
+
+/** The work's own answer if it settles within `waitMs`, or null, without letting go of the work. */
+async function settledWithin<T>(work: Promise<T>, waitMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), Math.max(0, waitMs));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function enhancePromptForUser({
   body,
   userId,
   request,
   client,
   callerWaitMs,
+  runAfterResponse,
+  beforeNewPress,
 }: EnhancePromptForUserInput): Promise<PromptEnhancementResult> {
   // The caller's clock has been running since it sent the request, so Kie's
   // deadline counts from here, before the rate limit and the ledger hold.
-  const answerBy = Date.now() + (callerWaitMs === undefined
+  const takenAt = Date.now();
+  const answerBy = takenAt + (callerWaitMs === undefined
     ? resolvePromptEnhancerDeadlineMs(request.headers)
     : promptEnhancerDeadlineMsForWait(callerWaitMs));
   const validated = validatePromptEnhancementBody(body);
@@ -239,25 +307,67 @@ export async function enhancePromptForUser({
   const cost = getPromptEnhancementCost();
   const resolvedClient = resolveClient(client);
 
+  let idempotencyKey: string | null;
   try {
-    await enforceBackendRateLimit(resolvedClient, {
-      ...PROMPT_ENHANCEMENT_RATE_LIMIT,
-      key: userId,
-    });
+    idempotencyKey = getAiUsageLedgerIdempotencyKey(request, validated.bodyRecord);
   } catch (error) {
-    if (error instanceof BackendRateLimitError) {
-      return mapRateLimitError(error);
+    if (error instanceof AiUsageLedgerError) {
+      return mapLedgerError(error, cost);
     }
 
     throw error;
   }
 
-  let ledger;
+  // A press can be followed in the background only under a key, the one its later asks carry,
+  // and only where its writing can go on behind the answer.
+  const background = validated.background && idempotencyKey !== null && runAfterResponse !== undefined;
+  // An ask after a background press is answered from the ledger: one read while the press runs,
+  // and its replay once settled. Neither is a new press, so neither spends the rate limit.
+  let askAfterPress = false;
+  if (background && idempotencyKey !== null) {
+    let earlier: Awaited<ReturnType<typeof readAiUsageEventStatusByKey>>;
+    try {
+      earlier = await readAiUsageEventStatusByKey(resolvedClient, {
+        userId,
+        feature: PROMPT_ENHANCEMENT_FEATURE,
+        idempotencyKey,
+      });
+    } catch (error) {
+      if (error instanceof AiUsageLedgerError) {
+        return mapLedgerError(error, cost);
+      }
+
+      throw error;
+    }
+    if (earlier === 'pending') {
+      return stillWriting({ idempotentReplay: true });
+    }
+    askAfterPress = earlier === 'settled';
+  }
+
+  if (!askAfterPress) {
+    const refusal = await beforeNewPress?.();
+    if (refusal) return refusal;
+
+    try {
+      await enforceBackendRateLimit(resolvedClient, {
+        ...PROMPT_ENHANCEMENT_RATE_LIMIT,
+        key: userId,
+      });
+    } catch (error) {
+      if (error instanceof BackendRateLimitError) {
+        return mapRateLimitError(error);
+      }
+
+      throw error;
+    }
+  }
+
+  let ledger: AiUsageLedger;
   try {
-    const idempotencyKey = getAiUsageLedgerIdempotencyKey(request, validated.bodyRecord);
     ledger = await startAiUsageLedger(resolvedClient, {
       userId,
-      feature: 'prompt_enhancement',
+      feature: PROMPT_ENHANCEMENT_FEATURE,
       provider: 'kie',
       model: PROMPT_ENHANCER_PROVIDER_MODEL,
       medium: validated.medium,
@@ -280,6 +390,43 @@ export async function enhancePromptForUser({
     };
   }
 
+  if (!background || !runAfterResponse) {
+    return writeEnhancement(resolvedClient, validated, ledger, cost, answerBy, false);
+  }
+
+  // Answered within the caller's wait, written or not; the writer has the background's deadline.
+  const writing = writeEnhancement(
+    resolvedClient,
+    validated,
+    ledger,
+    cost,
+    takenAt + PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+    true,
+  );
+  const written = await settledWithin(writing, answerBy - Date.now());
+  if (written) return written;
+
+  runAfterResponse(() => writing.then(
+    () => undefined,
+    // The writer settles its own charge, refunding on any failure; only a settle that itself
+    // failed reaches here, and the stale-charge refund catches that one after ten minutes.
+    (error: unknown) => logBackendError('enhanceprompt_background_failed', { error }),
+  ));
+  return stillWriting({ remainingCredits: ledger.remainingCredits });
+}
+
+/**
+ * One Enhance's writing, after its hold: Kie writes until `writeBy`, and the charge is settled,
+ * kept with the answer or refunded on any failure.
+ */
+async function writeEnhancement(
+  client: PromptEnhancementClient,
+  validated: PromptEnhancementRequest,
+  ledger: AiUsageLedger,
+  cost: number,
+  writeBy: number,
+  background: boolean,
+): Promise<PromptEnhancementResult> {
   try {
     const systemPrompt = buildEnhancerSystemPrompt(
       validated.medium,
@@ -292,7 +439,8 @@ export async function enhancePromptForUser({
     const result = await callPromptEnhancer(systemPrompt, validated.prompt, {
       ...(validated.context?.frameImageUrls?.length ? { imageUrls: validated.context.frameImageUrls } : {}),
       ...(responseSchema ? { responseSchema } : {}),
-      deadlineMs: Math.max(0, answerBy - Date.now()),
+      deadlineMs: Math.max(0, writeBy - Date.now()),
+      ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
     });
     const artifacts = buildPromptEnhancementArtifacts(
       validated.medium,
@@ -327,16 +475,16 @@ export async function enhancePromptForUser({
       ],
     };
 
-    await markAiUsageSucceeded(resolvedClient, ledger, enhancedPrompt, responsePayload);
+    await markAiUsageSucceeded(client, ledger, enhancedPrompt, responsePayload);
 
     return {
       ok: true,
       response: responsePayload,
     };
   } catch (error) {
-    logBackendError('enhanceprompt_enhancement_failed', { error: error });
+    logBackendError('enhanceprompt_enhancement_failed', { error: error, ...(background ? { background } : {}) });
 
-    await refundAiUsageLedger(resolvedClient, ledger, error);
+    await refundAiUsageLedger(client, ledger, error);
 
     return {
       ok: false,

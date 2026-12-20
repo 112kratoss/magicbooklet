@@ -93,8 +93,8 @@ import {
 } from '@/lib/post-resource-bundles';
 import { updateOwnerPostForRoute } from '@/lib/post-update-service';
 import { BODY_MAX_LENGTH } from '@/lib/posts-server';
-import { enhancePromptForUser } from '@/lib/prompt-enhancement-service';
-import { getPromptEnhancementCost } from '@/lib/prompt-enhancer';
+import { enhancePromptForUser, PROMPT_ENHANCEMENT_RUNNING_STATUS } from '@/lib/prompt-enhancement-service';
+import { getPromptEnhancementCost, promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
@@ -153,19 +153,25 @@ export const MCP_GENERATION_WAIT_MAX_SECONDS = 45;
 export const MCP_GENERATION_WAIT_SUGGESTED_SECONDS = 30;
 export const MCP_GENERATION_POLL_INTERVAL_MS = 3_000;
 /**
- * The wait enhance_prompt states for its caller, of which the enhancer gives Kie all but its own
- * margin (`promptEnhancerDeadlineMsForWait`): 45 s. An agent's client states no wait in a header,
- * and a caller that states none is held to 25 s, which a long video brief never met: the first
- * writer takes 24 to 42 s on one, and with 13 s left at the hedge the second writer was never
- * asked, so the call failed and was refunded (2026-12-20). The client gives up after about 60
- * seconds, as above (ChatGPT and Codex; Claude.ai documents 300 s and Claude Code waits far
- * longer). The enhancer's clock starts only when the service is called, so the 10 s of the 60 left
- * outside this wait are for what comes first: a cold start, the token lookup and the daily spend
- * check, each a database round trip that can be slow on a cold function. An answer later than the
- * client's wait is charged and never shown, so 50 and not more; 45 s still asks the second writer
- * at the hedge.
+ * The wait enhance_prompt states for its caller. Its press is a background one
+ * (prompt-enhancement-service.ts): the service answers within this wait less its margin, 45 s,
+ * whether or not the writer is done, and a brief still being written goes on behind the answer for
+ * up to three minutes, which the agent collects by the request_id it is given; a call collecting it
+ * waits as long again. An agent's client gives up after about 60 seconds (ChatGPT and Codex;
+ * Claude.ai documents 300 s and Claude Code waits far longer), and an answer later than that is
+ * charged and never shown, so 50 and not more: the 10 s of the 60 left outside the service's clock
+ * are for what comes first, a cold start, the token lookup and the daily spend check, each a
+ * database round trip that can be slow on a cold function. Until 2026-12-20 a caller that stated no
+ * wait was held to 25 s, which a long video brief never met: it failed and was refunded.
  */
 export const MCP_ENHANCE_CALLER_WAIT_MS = 50_000;
+/**
+ * enhance_prompt's press key is this and its request_id (prompt-enhancement-service.ts): one key
+ * for a press and every call collecting it, apart from any key the website or the app uses.
+ */
+const MCP_ENHANCE_KEY_PREFIX = 'agent-enhance:';
+/** How long a "running" enhance_prompt answer asks the agent to wait before collecting it. */
+export const MCP_ENHANCE_RETRY_AFTER_SECONDS = 15;
 export const MCP_LIST_PAGE_MAX = 50;
 
 /** How upload_input's answer names the file it staged, each kind with its own article. */
@@ -1196,6 +1202,7 @@ const enhancePromptTool = defineTool({
     // The cost is a constant of the service, so the agent reads it here before the call: there is
     // no quote step for an enhancement.
     `Returns enhanced_prompt with quality warnings. Each call spends a fixed ${credits(getPromptEnhancementCost())} of the creator's, with no quote step, so tell the person before calling it repeatedly.`,
+    `A long video brief can take one to three minutes to write: then the answer is status "running" with a request_id, and calling enhance_prompt again with that request_id and the same prompt waits for it, without charging again.`,
     'Call it when the person\'s prompt is short or vague, show them the result, and create with it only once they agree.',
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1204,25 +1211,60 @@ const enhancePromptTool = defineTool({
     medium: z.enum(['image', 'video', 'motion', 'audio']).describe('What the prompt will make.'),
     model_id: z.string().min(1).max(200).describe('The model_id the prompt is for, from list_models.'),
     context: z.record(z.string(), z.unknown()).optional().describe('Optional hints the creators send: aspectRatio, duration, resolution, googleSearch, frameImageUrls.'),
+    request_id: z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/)
+      .optional()
+      .describe('Only to collect an Enhance still running: the request_id its "running" answer gave. Never charged again.'),
   }),
-  async handle({ prompt, medium, model_id: modelId, context: hints }, context) {
+  async handle({ prompt, medium, model_id: modelId, context: hints, request_id: givenRequestId }, context) {
     const { services } = context;
-    const overSpend = await refuseSpendOverDailyLimit(context, services.promptEnhancementCost(), 'enhancing a prompt');
-    if (overSpend) return overSpend;
-    const result = await services.enhancePromptForUser({
+    const cost = services.promptEnhancementCost();
+    // One press, one key: a later call with the request_id is an ask after it, which the ledger
+    // answers without charging (prompt-enhancement-service.ts).
+    const requestId = givenRequestId ?? randomUUID();
+    let spendRefusal: CallToolResult | null = null;
+    const ask = () => services.enhancePromptForUser({
       body: {
         prompt,
         medium,
         selectedModel: modelId,
         ...(hints ? { context: hints } : {}),
-        idempotencyKey: randomUUID(),
+        idempotencyKey: `${MCP_ENHANCE_KEY_PREFIX}${requestId}`,
+        background: true,
       },
       userId: context.userId,
       request: context.request,
       client: context.createAdminSupabase,
       callerWaitMs: MCP_ENHANCE_CALLER_WAIT_MS,
+      runAfterResponse: context.runAfterResponse,
+      // Held to the agents' daily spend only where a press would be charged, never for an ask
+      // after one already paid for.
+      beforeNewPress: async () => {
+        spendRefusal = await refuseSpendOverDailyLimit(context, cost, 'enhancing a prompt');
+        return spendRefusal
+          ? { ok: false, status: 429, code: MCP_ERROR_CODES.RATE_LIMITED, error: 'Daily agent spend reached.' }
+          : null;
+      },
     });
-    const cost = services.promptEnhancementCost();
+    // A call collecting a running Enhance waits for it, as get_generation waits for a run, within
+    // the wait the press's own first call had: an answer later than the client's wait is never seen.
+    const waitUntil = services.now() + promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS);
+    let result = await ask();
+    // Whether this call started the press, and so charged it. Every later answer for the press is a
+    // replay, which the audit leaves out of the day's spend (`runMcpTool`), so the charge is counted
+    // on the call that made it, collected in the same call or not.
+    const startedHere = result.ok && result.response.idempotentReplay !== true;
+    // The press's first answer carries the balance after its hold; an ask after it carries none until settled.
+    let balance = result.ok ? numberOrNull(result.response.remainingCredits) : null;
+    while (
+      result.ok
+      && result.status === PROMPT_ENHANCEMENT_RUNNING_STATUS
+      && services.now() + MCP_GENERATION_POLL_INTERVAL_MS < waitUntil
+    ) {
+      await services.sleep(MCP_GENERATION_POLL_INTERVAL_MS);
+      result = await ask();
+      if (result.ok) balance = numberOrNull(result.response.remainingCredits) ?? balance;
+    }
+    if (spendRefusal) return spendRefusal;
     if (!result.ok) {
       if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
       if (result.status === 402) {
@@ -1237,25 +1279,47 @@ const enhancePromptTool = defineTool({
       return toolFailure(result.code ?? MCP_ERROR_CODES.UNAVAILABLE, result.error);
     }
     const response = result.response;
+    const replay = !startedHere;
+    if (result.status === PROMPT_ENHANCEMENT_RUNNING_STATUS) {
+      return toolSuccess(
+        [
+          `Still writing the prompt for ${modelId}${replay ? '' : ` (${credits(cost)} spent${balance !== null ? `, ${credits(balance)} left` : ''})`}.`,
+          `A long brief takes one to three minutes. Call enhance_prompt again in about ${MCP_ENHANCE_RETRY_AFTER_SECONDS} seconds with request_id "${requestId}" and the same prompt, medium and model_id: it waits for the prompt and is not charged again.`,
+        ].join('\n'),
+        {
+          status: 'running',
+          request_id: requestId,
+          retry_after_seconds: MCP_ENHANCE_RETRY_AFTER_SECONDS,
+          model_id: modelId,
+          medium,
+          cost_credits: cost,
+          balance_credits: balance,
+          idempotent_replay: replay,
+        },
+      );
+    }
     const enhanced = stringOrNull(response.enhancedPrompt) ?? prompt;
     const warnings = Array.isArray(response.warnings) ? response.warnings : [];
     return toolSuccess(
       [
-        `Enhanced prompt for ${modelId} (${credits(cost)} spent${typeof response.remainingCredits === 'number' ? `, ${credits(response.remainingCredits)} left` : ''}):`,
+        `Enhanced prompt for ${modelId} (${credits(cost)} ${replay ? 'charged when it started' : 'spent'}${balance !== null ? `, ${credits(balance)} left` : ''}):`,
         enhanced,
         warnings.length ? `Warnings: ${warnings.map(String).join('; ')}` : '',
         'Show it to the person; create with it once they agree.',
       ].filter(Boolean).join('\n'),
       {
+        status: 'succeeded',
+        request_id: requestId,
         enhanced_prompt: enhanced,
         original_prompt: prompt,
         model_id: modelId,
         medium,
         cost_credits: cost,
-        balance_credits: numberOrNull(response.remainingCredits),
+        balance_credits: balance,
         quality_score: numberOrNull(response.qualityScore),
         warnings,
         applied_safeguards: Array.isArray(response.appliedSafeguards) ? response.appliedSafeguards : [],
+        idempotent_replay: replay,
       },
     );
   },

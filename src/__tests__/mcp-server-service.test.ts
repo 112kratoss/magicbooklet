@@ -27,6 +27,7 @@ import {
 import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
 import {
   MCP_ENHANCE_CALLER_WAIT_MS,
+  MCP_ENHANCE_RETRY_AFTER_SECONDS,
   MCP_GENERATION_POLL_INTERVAL_MS,
   MCP_POSTS_SERVER_INSTRUCTIONS,
   MCP_POSTS_TOOL_NAMES,
@@ -56,6 +57,7 @@ import {
 } from '@/lib/mcp-tool-results';
 import { preparePostCreationSubmission } from '@/lib/post-creation-submission-service';
 import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
+import { PROMPT_ENHANCEMENT_RUNNING_STATUS } from '@/lib/prompt-enhancement-service';
 import { promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
 
 const SITE = 'https://magicbooklet.test';
@@ -246,17 +248,22 @@ function harness(overrides: Partial<McpToolServices> = {}) {
       generations: [generation()],
       pagination: { limit: 20, hasMore: false, nextCursor: null },
     })) as unknown as McpToolServices['listOwnerGenerationsForRoute'],
-    enhancePromptForUser: vi.fn(async () => ({
-      ok: true as const,
-      response: {
-        enhancedPrompt: 'A red bicycle leaning on a stone wall at dawn, soft film grain, 35mm.',
-        remainingCredits: 99,
-        agentId: 'image-v1',
-        qualityScore: 0.9,
-        warnings: [],
-        appliedSafeguards: [],
-      },
-    })) as unknown as McpToolServices['enhancePromptForUser'],
+    // As the service does, a new press is put to the caller's check before anything is charged.
+    enhancePromptForUser: vi.fn(async ({ beforeNewPress }: { beforeNewPress?: () => Promise<unknown> }) => {
+      const refusal = await beforeNewPress?.();
+      if (refusal) return refusal;
+      return {
+        ok: true as const,
+        response: {
+          enhancedPrompt: 'A red bicycle leaning on a stone wall at dawn, soft film grain, 35mm.',
+          remainingCredits: 99,
+          agentId: 'image-v1',
+          qualityScore: 0.9,
+          warnings: [],
+          appliedSafeguards: [],
+        },
+      };
+    }) as unknown as McpToolServices['enhancePromptForUser'],
     publishGenerationToShowcaseForRoute: vi.fn(async () => published()) as unknown as McpToolServices['publishGenerationToShowcaseForRoute'],
     // The composer's create, as it answers: the post under the id it was given, at the visibility the form asked for.
     createOwnerPostForRoute: vi.fn(async ({ readFormData, createPostId }: { readFormData: () => Promise<FormData>; createPostId?: () => string }) => {
@@ -981,7 +988,11 @@ describe('the agents\' daily spend cap', () => {
     const result = await tool('enhance_prompt').handle({ prompt: 'red bike', medium: 'image', model_id: 'img-1' }, context);
     expect(toolFailureCode(result)).toBe('RATE_LIMITED');
     expect(structured(result).error).toMatchObject({ limit_credits: AGENT_DAILY_SPEND_LIMIT_CREDITS, cost_credits: 1 });
-    expect(services.enhancePromptForUser).not.toHaveBeenCalled();
+    // The cap is put to the service as its check before a new press is charged, so an ask
+    // collecting a press already paid for is never refused by it (prompt-enhancement-service.ts).
+    expect(services.enhancePromptForUser).toHaveBeenCalledTimes(1);
+    const [input] = vi.mocked(services.enhancePromptForUser).mock.calls[0] as unknown as [{ beforeNewPress?: unknown }];
+    expect(typeof input.beforeNewPress).toBe('function');
   });
 
   it('charges nothing when the day\'s sum cannot be read', async () => {
@@ -1177,6 +1188,92 @@ describe('enhance_prompt', () => {
     const [input] = vi.mocked(services.enhancePromptForUser).mock.calls[0] as unknown as [{ callerWaitMs?: number }];
     expect(input.callerWaitMs).toBe(MCP_ENHANCE_CALLER_WAIT_MS);
     expect(promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS)).toBe(45_000);
+  });
+
+  // A long video brief takes the writer longer than an agent's client waits: the press goes on
+  // behind the answer (prompt-enhancement-service.ts), and the agent collects it by its request_id.
+  describe('a brief still being written', () => {
+    const running = (extra: Record<string, unknown> = {}) => ({
+      ok: true as const,
+      status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
+      response: { status: 'running', retryAfterMs: 2_000, ...extra },
+    });
+    const written = (extra: Record<string, unknown> = {}) => ({
+      ok: true as const,
+      response: { enhancedPrompt: 'A long brief, shot by shot.', remainingCredits: 98, warnings: [], appliedSafeguards: [], ...extra },
+    });
+
+    it('asks for the background and answers "running" with the request_id to collect it by', async () => {
+      // The press's first answer, after the service's own wait; every ask after it, a read.
+      const enhancePromptForUser = vi.fn()
+        .mockResolvedValueOnce(running({ remainingCredits: 98 }))
+        .mockResolvedValue(running({ idempotentReplay: true }));
+      const { context, time } = harness({ enhancePromptForUser: enhancePromptForUser as never });
+      const result = await runMcpTool(tool('enhance_prompt'), { prompt: 'a duel', medium: 'video', model_id: 'kling-4.5-preview' }, context);
+
+      expect(result.isError).toBeUndefined();
+      const answer = structured(result);
+      expect(answer).toMatchObject({
+        status: 'running',
+        retry_after_seconds: MCP_ENHANCE_RETRY_AFTER_SECONDS,
+        cost_credits: 1,
+        balance_credits: 98,
+        idempotent_replay: false,
+      });
+      expect(answer.request_id).toEqual(expect.stringMatching(/^[A-Za-z0-9_-]{8,100}$/));
+      expect(text(result)).toContain(`request_id "${String(answer.request_id)}"`);
+      // Every ask carries the background and the one key of this request_id.
+      const inputs = enhancePromptForUser.mock.calls.map(([input]) => input as { body: Record<string, unknown> });
+      expect(inputs.every((input) => input.body.background === true)).toBe(true);
+      expect(new Set(inputs.map((input) => input.body.idempotencyKey))).toEqual(new Set([`agent-enhance:${String(answer.request_id)}`]));
+      // It waited within the client's minute, three seconds apart, and no longer.
+      expect(time.sleeps.every((ms) => ms === 3_000)).toBe(true);
+      expect(time.sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS));
+    });
+
+    it('counts the charge once, on the call that started the press, even when it collects it too', async () => {
+      const enhancePromptForUser = vi.fn()
+        .mockResolvedValueOnce(running({ remainingCredits: 98 }))
+        .mockResolvedValueOnce(running({ idempotentReplay: true }))
+        .mockResolvedValue(written({ idempotentReplay: true }));
+      const { context, records } = harness({ enhancePromptForUser: enhancePromptForUser as never });
+      const result = await runMcpTool(tool('enhance_prompt'), { prompt: 'a duel', medium: 'video', model_id: 'kling-4.5-preview' }, context);
+
+      expect(structured(result)).toMatchObject({ status: 'succeeded', enhanced_prompt: 'A long brief, shot by shot.', idempotent_replay: false });
+      expect(records[0]).toMatchObject({ tool: 'enhance_prompt', outcome: 'ok', costCredits: 1 });
+    });
+
+    it('collects a press by its request_id, and the audit counts no second charge', async () => {
+      const enhancePromptForUser = vi.fn().mockResolvedValue(written({ idempotentReplay: true }));
+      const { context, records } = harness({
+        enhancePromptForUser: enhancePromptForUser as never,
+        // The day's cap is reached: an ask collecting a paid press is not a new charge.
+        sumAgentSpendSince: vi.fn(async () => AGENT_DAILY_SPEND_LIMIT_CREDITS) as never,
+      });
+      const result = await runMcpTool(tool('enhance_prompt'), {
+        prompt: 'a duel', medium: 'video', model_id: 'kling-4.5-preview', request_id: 'press-0001',
+      }, context);
+
+      expect(structured(result)).toMatchObject({
+        status: 'succeeded',
+        request_id: 'press-0001',
+        enhanced_prompt: 'A long brief, shot by shot.',
+        balance_credits: 98,
+        idempotent_replay: true,
+      });
+      expect(text(result)).toContain('charged when it started');
+      const [input] = enhancePromptForUser.mock.calls[0] as [{ body: Record<string, unknown> }];
+      expect(input.body.idempotencyKey).toBe('agent-enhance:press-0001');
+      expect(records[0]).toMatchObject({ tool: 'enhance_prompt', outcome: 'ok', costCredits: null });
+    });
+
+    it('takes a request_id only in the shape it gives one', () => {
+      const schema = tool('enhance_prompt').inputSchema;
+      const base = { prompt: 'a duel', medium: 'video', model_id: 'kling-4.5-preview' };
+      expect(schema.safeParse({ ...base, request_id: '8d0c1c63-5d5e-4d0e-9e5b-3f2a9a0c7b11' }).success).toBe(true);
+      expect(schema.safeParse({ ...base, request_id: 'no spaces or slashes/' }).success).toBe(false);
+      expect(schema.safeParse({ ...base, request_id: 'short' }).success).toBe(false);
+    });
   });
 
   it('answers a short balance with the shortfall and an unsupported model as an invalid request', async () => {

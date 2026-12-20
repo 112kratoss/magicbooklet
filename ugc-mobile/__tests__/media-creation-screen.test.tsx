@@ -10427,6 +10427,12 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const running = labelled(tree.root, 'Enhancing · 2 credits');
         expect(collectText(running)).toContain('Enhancing');
         expect(running.props.disabled).toBe(true);
+
+        // A long brief takes the writer a minute or more: past 15 s the press says it is still at it.
+        await renderer.act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+        const stillWriting = labelled(tree.root, 'Still writing · 2 credits');
+        expect(collectText(stillWriting)).toContain('Still writing');
+        expect(stillWriting.props.disabled).toBe(true);
       });
 
       it('polishes a prompt that names a reference, with the run’s settings and only what the run sends, and shows up to three notes', async () => {

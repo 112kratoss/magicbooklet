@@ -848,6 +848,19 @@
         "header": "x-magicbooklet-wait-ms",
         "timeoutMs": 70000
       },
+      "background": {
+        "bodyField": "background",
+        "clientWaitMs": 25000,
+        "status": 202,
+        "response": {
+          "status": "running",
+          "retryAfterMs": 2000,
+          "remainingCredits": 96
+        },
+        "pollDelayMs": 2000,
+        "followMs": 210000,
+        "tookTooLong": "Enhance took too long and stopped. Your credits will be refunded."
+      },
       "askAgain": {
         "keyHeader": "Idempotency-Key",
         "delayMs": 5000,
@@ -866,7 +879,8 @@
           "status": 409,
           "response": {
             "code": "AI_USAGE_KEY_ALREADY_USED",
-            "error": "Prompt enhancement failed. Your credits have been refunded."
+            "error": "Prompt enhancement failed. Your credits have been refunded.",
+            "remainingCredits": 98
           }
         }
       },

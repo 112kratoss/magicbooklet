@@ -1,9 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hashAiUsageLedgerIdempotencyKey } from '@/lib/ai-usage-ledger';
 import {
   enhancePromptForUser,
+  PROMPT_ENHANCEMENT_POLL_DELAY_MS,
+  PROMPT_ENHANCEMENT_RUNNING_STATUS,
   type PromptEnhancementClient,
 } from '@/lib/prompt-enhancement-service';
+import {
+  PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+  PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
+} from '@/lib/prompt-enhancer';
 
 const buildEnhancerSystemPromptMock = vi.fn();
 const callPromptEnhancerMock = vi.fn();
@@ -31,9 +38,12 @@ function createClient({
   remainingCredits = 98,
   rateLimitAllowed = true,
   usageStartError = null as Error | null,
+  // A press started earlier under the request's key, as the ledger holds it.
+  earlierPress = null as null | { status: 'pending' | 'succeeded' | 'refunded'; responsePayload?: Record<string, unknown> },
 } = {}) {
   const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
   const updates: Record<string, unknown>[] = [];
+  const reads: Array<{ columns: string; filters: Array<[string, unknown]> }> = [];
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => {
     rpcCalls.push({ fn, args });
 
@@ -53,6 +63,26 @@ function createClient({
     if (fn === 'start_ai_usage_event') {
       if (usageStartError) {
         return { data: null, error: usageStartError };
+      }
+
+      if (earlierPress?.status === 'succeeded') {
+        return {
+          data: {
+            status: 'succeeded_replay',
+            event_id: 'event-earlier',
+            remaining_credits: remainingCredits,
+            cost: args.p_cost,
+            response_payload: earlierPress.responsePayload ?? {},
+          },
+          error: null,
+        };
+      }
+
+      if (earlierPress?.status === 'refunded') {
+        return {
+          data: { status: 'key_already_used', event_id: 'event-earlier', remaining_credits: remainingCredits, cost: args.p_cost },
+          error: null,
+        };
       }
 
       return {
@@ -98,6 +128,20 @@ function createClient({
           },
         };
       },
+      select(columns: string) {
+        const read = { columns, filters: [] as Array<[string, unknown]> };
+        reads.push(read);
+        const query = {
+          eq(column: string, value: unknown) {
+            read.filters.push([column, value]);
+            return query;
+          },
+          async maybeSingle() {
+            return { data: earlierPress ? { status: earlierPress.status } : null, error: null };
+          },
+        };
+        return query;
+      },
     };
   });
 
@@ -106,6 +150,7 @@ function createClient({
     rpc,
     rpcCalls,
     updates,
+    reads,
   };
 }
 
@@ -329,5 +374,161 @@ describe('enhancePromptForUser', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// A long video brief takes the writer longer than a phone waits for one answer. A caller that
+// follows the press in the background is answered within its wait, written or not, and the writer
+// keeps the background's three minutes behind the answer; the caller asks again under its key.
+describe('a background Enhance', () => {
+  const brief = { medium: 'video', selectedModel: 'veo-3.1', prompt: 'Two rivals duel on a rooftop at dusk', background: true };
+  const KEY = 'enhance:press-1';
+  const followRequest = () => new Request('http://localhost/api/enhance-prompt', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': KEY, 'x-magicbooklet-wait-ms': '25000' },
+  });
+
+  beforeEach(() => {
+    callPromptEnhancerMock.mockReset();
+    buildEnhancerSystemPromptMock.mockReset().mockReturnValue('system prompt');
+    buildPromptEnhancementArtifactsMock.mockReset().mockReturnValue({ compiledPrompt: 'compiled brief', agentId: 'video-enhancer', appliedSafeguards: [] });
+    applyPromptEnhancementSafeguardsWithMetadataMock.mockReset().mockReturnValue({ enhancedPrompt: 'the written brief', appliedSafeguards: [] });
+    inspectPromptQualityMock.mockReset().mockReturnValue({ qualityScore: 90, warnings: [] });
+  });
+
+  it('answers a press written within the caller\'s wait whole, the writer given the background\'s time', async () => {
+    const client = createClient({ remainingCredits: 96 });
+    const runAfterResponse = vi.fn();
+    callPromptEnhancerMock.mockResolvedValue({ enhancedPrompt: 'provider brief' });
+
+    const result = await enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse,
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief', remainingCredits: 96 } });
+    expect(result).not.toHaveProperty('status');
+    expect(runAfterResponse).not.toHaveBeenCalled();
+    const options = callPromptEnhancerMock.mock.lastCall?.[2] as { deadlineMs: number; slowSecondAskAfterMs?: number };
+    expect(options.deadlineMs).toBeGreaterThan(PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS - 1_000);
+    expect(options.deadlineMs).toBeLessThanOrEqual(PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS);
+    expect(options.slowSecondAskAfterMs).toBe(PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS);
+    // The ledger was asked for the key once, and found no press under it.
+    expect(client.reads).toEqual([{
+      columns: 'status',
+      filters: [
+        ['user_id', 'user-1'],
+        ['feature', 'prompt_enhancement'],
+        ['client_request_key_hash', hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', KEY)],
+      ],
+    }]);
+  });
+
+  it.each([
+    { outcome: 'written', settle: (resolve: (value: unknown) => void) => resolve({ enhancedPrompt: 'provider brief' }), settled: 'succeeded' },
+    { outcome: 'refunded', settle: (_resolve: unknown, reject: (error: Error) => void) => reject(new Error('provider failure')), settled: 'refunded' },
+  ])('answers 202 at the end of the caller\'s wait, and settles the press behind the answer once $outcome', async ({ settle, settled }) => {
+    vi.useFakeTimers();
+    try {
+      const client = createClient({ remainingCredits: 96 });
+      const scheduled: Array<() => Promise<unknown>> = [];
+      let finish: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null;
+      callPromptEnhancerMock.mockImplementation(() => new Promise((resolve, reject) => { finish = { resolve, reject }; }));
+
+      const answered = enhancePromptForUser({
+        body: brief, userId: 'user-1', request: followRequest(), client: client.client,
+        runAfterResponse: (task) => { scheduled.push(task); },
+      });
+      // The caller stated 25 s, of which the answer keeps 5 back.
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      await expect(answered).resolves.toEqual({
+        ok: true,
+        status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
+        response: { status: 'running', retryAfterMs: PROMPT_ENHANCEMENT_POLL_DELAY_MS, remainingCredits: 96 },
+      });
+      expect(scheduled).toHaveLength(1);
+      expect(client.rpcCalls.map((call) => call.fn)).toEqual(['check_backend_rate_limit', 'start_ai_usage_event']);
+
+      const behind = scheduled[0]();
+      settle(finish!.resolve, finish!.reject);
+      await expect(behind).resolves.toBeUndefined();
+      expect(client.rpcCalls.at(-1)).toMatchObject({ fn: 'settle_ai_usage_event', args: { p_outcome: settled } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers an ask about a press still being written from one read, spending no rate limit and charging nothing', async () => {
+    const client = createClient({ earlierPress: { status: 'pending' } });
+    const beforeNewPress = vi.fn(async () => null);
+
+    await expect(enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse: vi.fn(), beforeNewPress,
+    })).resolves.toEqual({
+      ok: true,
+      status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
+      response: { status: 'running', retryAfterMs: PROMPT_ENHANCEMENT_POLL_DELAY_MS, idempotentReplay: true },
+    });
+    expect(client.rpcCalls).toEqual([]);
+    expect(beforeNewPress).not.toHaveBeenCalled();
+    expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+  });
+
+  it('answers an ask about a written press with its replay, without spending the rate limit', async () => {
+    const client = createClient({ remainingCredits: 96, earlierPress: { status: 'succeeded', responsePayload: { enhancedPrompt: 'the written brief', remainingCredits: 96 } } });
+    const beforeNewPress = vi.fn(async () => null);
+
+    await expect(enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse: vi.fn(), beforeNewPress,
+    })).resolves.toEqual({
+      ok: true,
+      response: { enhancedPrompt: 'the written brief', remainingCredits: 96, idempotentReplay: true },
+    });
+    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+    expect(beforeNewPress).not.toHaveBeenCalled();
+    expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+  });
+
+  it('tells an ask about a refunded press that it failed, with the refunded balance', async () => {
+    const client = createClient({ remainingCredits: 98, earlierPress: { status: 'refunded' } });
+
+    await expect(enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse: vi.fn(),
+    })).resolves.toEqual({
+      ok: false,
+      status: 409,
+      code: 'AI_USAGE_KEY_ALREADY_USED',
+      error: 'Prompt enhancement failed. Your credits have been refunded.',
+      remainingCredits: 98,
+    });
+    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+  });
+
+  it('puts a new press to the caller\'s check before the rate limit and the hold', async () => {
+    const client = createClient();
+    const refusal = { ok: false as const, status: 429, code: 'RATE_LIMITED', error: 'Daily agent spend reached.' };
+
+    await expect(enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse: vi.fn(),
+      beforeNewPress: async () => refusal,
+    })).resolves.toEqual(refusal);
+    expect(client.rpcCalls).toEqual([]);
+    expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { without: 'a key', request: () => new Request('http://localhost/api/enhance-prompt', { method: 'POST', headers: { 'x-magicbooklet-wait-ms': '25000' } }), runAfterResponse: vi.fn() },
+    { without: 'a scheduler', request: followRequest, runAfterResponse: undefined },
+  ])('answers a press asking for the background without $without whole, within the stated wait', async ({ request, runAfterResponse }) => {
+    const client = createClient();
+    callPromptEnhancerMock.mockResolvedValue({ enhancedPrompt: 'provider brief' });
+
+    const result = await enhancePromptForUser({ body: brief, userId: 'user-1', request: request(), client: client.client, runAfterResponse });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief' } });
+    expect(client.reads).toEqual([]);
+    const options = callPromptEnhancerMock.mock.lastCall?.[2] as { deadlineMs: number; slowSecondAskAfterMs?: number };
+    expect(options.deadlineMs).toBeLessThanOrEqual(20_000);
+    expect(options.slowSecondAskAfterMs).toBeUndefined();
   });
 });

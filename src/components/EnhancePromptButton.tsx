@@ -24,6 +24,12 @@ const ENHANCE_IDLE_CLASS = 'bg-zinc-900/30 text-zinc-600 border border-white/5 c
 const PRICE_READY_CLASS = 'bg-black/25 text-[#ffc1b2]';
 const PRICE_IDLE_CLASS = 'bg-zinc-800 text-zinc-600';
 
+/**
+ * After this long, a press says it is still being written: a long video brief takes the writer a
+ * minute or more, which a spinner alone would leave looking stuck.
+ */
+export const ENHANCE_LONG_WAIT_NOTE_AFTER_MS = 15_000;
+export const ENHANCE_LONG_WAIT_NOTE = 'Still writing. A long brief can take a minute or two.';
 // The level, in the app's words: Full rewrites with the model's craft, Light keeps the creator's.
 const ENHANCEMENT_LEVEL_OPTIONS = [
     { value: 'cinematic', label: 'Full', title: 'Full rewrite with model-specific craft' },
@@ -97,6 +103,16 @@ export default function EnhancePromptButton({
     // An answer that came back after the prompt was typed over, kept beside the words it found there.
     const [offer, setOffer] = useState<{ result: PromptEnhancementResult; kept: string } | null>(null);
     const loadingLabel = label === 'Polish' ? 'Polishing...' : 'Enhancing...';
+    // Whether the press has been out long enough to say it is still being written.
+    const [longWait, setLongWait] = useState(false);
+    useEffect(() => {
+        if (!isEnhancing) {
+            setLongWait(false);
+            return;
+        }
+        const timeoutId = window.setTimeout(() => setLongWait(true), ENHANCE_LONG_WAIT_NOTE_AFTER_MS);
+        return () => window.clearTimeout(timeoutId);
+    }, [isEnhancing]);
     // The prompt and the parent's callbacks as they are now. The box stays open while
     // the enhancer works, so an answer is applied only to the words it was asked about,
     // and through the newest callback: the one drawn at the press would write a shot
@@ -267,6 +283,10 @@ export default function EnhancePromptButton({
 
     const notes = (
         <>
+            {isEnhancing && longWait && (
+                <p className="px-1 text-xs text-zinc-500" role="status">{ENHANCE_LONG_WAIT_NOTE}</p>
+            )}
+
             {canUseOffer && (
                 <p className="px-1 text-xs text-zinc-500" role="status">Your edits were kept.</p>
             )}

@@ -251,6 +251,25 @@ function isFallbackWriterEnabled(): boolean {
  * Gemini answered code 500, and the press was refunded at 45 s.
  */
 export const PROMPT_ENHANCER_MAX_DEADLINE_MS = 53_000;
+/**
+ * The longest Kie may take for an Enhance its caller follows in the background (`background` in
+ * the body: contracts/mobile-api-v1.json, enhancePrompt.background), counted, like the deadline
+ * above, from when `enhancePromptForUser` takes the request. Such a caller is answered within its
+ * own wait whether or not the writer is done, and asks again under the press's key until it is, so
+ * the writer's time is no longer what a phone waits. The work goes on behind the answer (Next's
+ * `after`), inside the route's 300 s (`maxDuration` in src/app/api/enhance-prompt/route.ts), with
+ * two minutes left over for the ledger's settle; the stale-charge refund
+ * (`stale-ai-usage-refunds.ts`) only acts after ten.
+ */
+export const PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS = 180_000;
+/**
+ * In a background Enhance, the most the first writer's second ask waits once a slow first ask has
+ * brought the second writer: 48 s after the hedge, 60 s after the first ask. Without it that ask
+ * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` is left, which under a three-minute deadline
+ * is two and a half minutes on, too late for a brief the writer takes 24 to 46 s to write. A first
+ * ask still open at 60 s has outlasted every long brief on record (2026-12-19/20).
+ */
+export const PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS = 48_000;
 /** The header in which a caller states, in whole ms, how long it waits for the route's answer. */
 export const PROMPT_ENHANCER_WAIT_HEADER = 'x-magicbooklet-wait-ms';
 /**
@@ -5051,6 +5070,12 @@ export interface PromptEnhancerCallOptions {
   responseSchema?: Record<string, unknown>;
   /** How long Kie may take from now, every ask included (`resolvePromptEnhancerDeadlineMs`), in whole ms. */
   deadlineMs: number;
+  /**
+   * The most the first writer's second ask waits after a slow first ask brought the second writer
+   * (`PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS` for a background Enhance). Without it, it
+   * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` of the deadline is left.
+   */
+  slowSecondAskAfterMs?: number;
 }
 
 type EnhancerContentBlock =
@@ -5336,7 +5361,8 @@ async function askPromptEnhancer(
  *   what saves an Enhance whose first ask hangs while the second writer fails. The wait on a
  *   silent second writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS` after a failure, or less where the
  *   deadline is near, so that the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`; after a slow
- *   first ask, which may still answer, the ask waits until only that room is left. That ask
+ *   first ask, which may still answer, the ask waits until only that room is left, or for
+ *   `slowSecondAskAfterMs` where the caller gives it (a background Enhance). That ask
  *   comes later than it did when it followed the failure at once, so an Enhance whose second
  *   answer would have taken most of a short deadline can still be lost to a silent second writer.
  *
@@ -5441,11 +5467,12 @@ export async function callPromptEnhancer(
         // A second writer that hangs is not waited on alone, nor for so long that the first
         // writer's second ask could no longer be answered. After a failure that ask is the first
         // writer's only other chance, so it comes after the hedge's wait; after a slow first ask,
-        // which is still writing, it is kept for last, when just the room for an answer is left.
+        // which is still writing, it is kept for last, when just the room for an answer is left,
+        // or sooner where the caller set a limit (a background Enhance's three-minute deadline).
         if (!askedSameAgain && !firstWriterDeclined) {
           const untilLastRoomMs = remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS;
           askAgainWhenSlow(Math.max(0, reason === 'slow'
-            ? untilLastRoomMs
+            ? Math.min(untilLastRoomMs, options.slowSecondAskAfterMs ?? Number.POSITIVE_INFINITY)
             : Math.min(PROMPT_ENHANCER_HEDGE_AFTER_MS, untilLastRoomMs)));
         }
       };
