@@ -46,7 +46,9 @@ const DEV_SERVER_PRELOAD = `--require=${JSON.stringify(path.join(__dirname, 'tes
 
 // Specs that need a 3D canvas. They run in a project of their own (below) and the default one
 // leaves them out; each begins by failing loudly where there is no WebGL, never by skipping.
-const WEBGL_SPECS = /layout-studio.*\.spec\.ts$/;
+// Matched on the file's own name: Playwright tests the whole path, and a checkout in a folder named
+// `layout-studio-…` would otherwise put every spec in the WebGL project and none in the default one.
+const WEBGL_SPECS = /[\\/]layout-studio[^\\/]*\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './tests/e2e',
