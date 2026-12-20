@@ -59,6 +59,8 @@ const twoFrames = (page: Page) =>
 async function saveEvidence(page: Page, name: string): Promise<void> {
   if (!EVIDENCE_DIR) return;
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  // Past the controls' 150 ms colour transitions, so the picture shows the state it is named for.
+  await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`) });
 }
 
@@ -302,11 +304,14 @@ test.describe('Layout Studio', () => {
     await expect(help).toBeFocused();
   });
 
-  test('measures how the view feels, for a build record', async ({ page }) => {
+  test('measures how the view feels, for a build record', async ({ browser }) => {
     // Numbers for the record, not assertions: frame times depend on the machine and on whether it
     // has a GPU, so nothing here can fail a run on CI. It runs only when a record is being made.
     test.skip(!EVIDENCE_DIR, 'runs only with LAYOUT_STUDIO_EVIDENCE_DIR set');
     test.setTimeout(180_000);
+    // A context of its own with no video: the recorder captures every frame and slows them all.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
     await openStudio(page);
 
     const sampleFrames = async (seconds: number, drive: () => Promise<void>) => {
@@ -375,15 +380,19 @@ test.describe('Layout Studio', () => {
             requestAnimationFrame(tick);
           }),
       );
-    const play = async () => {
-      await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 0, loop: false, playing: true }));
-      await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing), { timeout: 20_000 }).toBe(false);
-    };
-    const playWallClock = async () => {
-      const started = await page.evaluate(() => performance.now());
-      await play();
-      return Math.round((await page.evaluate(() => performance.now())) - started);
-    };
+    // Plays the shot once from its start and answers how long that took, timed inside the page.
+    const play = () =>
+      page.evaluate(
+        () =>
+          new Promise<number>((done) => {
+            const handle = window.__layoutStudioTest!;
+            handle.setState({ time: 0, loop: false, playing: true });
+            const began = performance.now();
+            const watch = (now: number) => (handle.state().playing ? requestAnimationFrame(watch) : done(Math.round(now - began)));
+            requestAnimationFrame(watch);
+          }),
+      );
+    let playedInMs = 0;
     const cleanFrameMs = (look: Look) =>
       page.evaluate(async ([chosen, size]) => {
         const handle = window.__layoutStudioTest!;
@@ -397,8 +406,10 @@ test.describe('Layout Studio', () => {
     const measure = async () => ({
       orbit: await sampleFrames(4, orbit),
       scrub: await sampleFrames(4, scrub),
-      play: await sampleFrames(7, play),
-      playSevenSecondShotMs: await playWallClock(),
+      play: await sampleFrames(7, async () => {
+        playedInMs = await play();
+      }),
+      playSevenSecondShotMs: playedInMs,
       cleanFrame720pMs: { flat: await cleanFrameMs('flat'), editor: await cleanFrameMs('editor') },
       counts: await page.evaluate(() => window.__layoutStudioTest!.counts()),
     });
@@ -459,6 +470,7 @@ test.describe('Layout Studio', () => {
       path.join(EVIDENCE_DIR!, 'feel.json'),
       `${JSON.stringify({ measuredAt: new Date().toISOString(), server: 'next dev (the E2E server)', renderer, viewport: page.viewportSize(), sample, thirty }, null, 2)}\n`,
     );
+    await context.close();
   });
 
   test('no other page fetches the studio or three.js', async ({ page }) => {
@@ -470,8 +482,11 @@ test.describe('Layout Studio', () => {
 
     await page.context().addCookies([AUTH_COOKIE]);
     await page.goto('/create-video', { timeout: 0 });
+    // Drawn and running: the creator's own script has priced its Generate. (Not `networkidle`: the
+    // dev server's socket and the page's polling never let the network fall idle.)
     await expect(page.getByRole('textbox').first()).toBeVisible(COLD_PAGE);
-    await page.waitForLoadState('networkidle', COLD_PAGE);
+    await expect(page.getByRole('button', { name: /Generate/ }).first()).toBeVisible(COLD_PAGE);
+    await page.waitForTimeout(2000);
     expect(studioScripts(), 'the video creator fetched a script of the studio').toEqual([]);
 
     // The detector sees the studio's scripts where they are fetched: on the studio's own page.

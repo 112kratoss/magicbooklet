@@ -69,6 +69,7 @@ describe('app shell navigation', () => {
   it('names the pages that have no heading of their own', () => {
     expect(getAppShellTitle('/')).toBe('Home');
     expect(getAppShellTitle('/create-image')).toBe('Create');
+    expect(getAppShellTitle('/create-layout')).toBe('Layout Studio');
     expect(getAppShellTitle('/create-workflow')).toBe('Workflow Canvas');
     expect(getAppShellTitle('/templates/ghost-rider')).toBe('Templates');
     // The support page heads itself ("Help & Support"): the top bar names nothing over it.

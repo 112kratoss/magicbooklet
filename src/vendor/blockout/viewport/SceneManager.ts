@@ -356,6 +356,7 @@ export class SceneManager {
     this.normalMaterial.dispose()
     this.visuals.clear()
     this.markObjects = []
+    this.cameraMarkObjects = []
     this.selectionPathObjects = []
     this.extraSelectionBoxes = []
     this.renderer.dispose()
@@ -503,6 +504,8 @@ export class SceneManager {
 
   /** Marks + paths + camera path visuals. */
   private markObjects: THREE.Object3D[] = []
+  /** The camera's own key marks, a subset of markObjects. */
+  private cameraMarkObjects: THREE.Object3D[] = []
 
   private rebuildOverlay(): void {
     // This runs on every mutation — dispose or the mark sprites' canvas
@@ -522,6 +525,7 @@ export class SceneManager {
       })
     }
     this.markObjects = []
+    this.cameraMarkObjects = []
     this.counts.overlays++
     const scene = this.docScene
     const shot = this.shot
@@ -551,6 +555,7 @@ export class SceneManager {
       m.userData.entityId = 'camera'
       this.marksGroup.add(m)
       this.markObjects.push(m)
+      this.cameraMarkObjects.push(m)
     })
 
     // Paths
@@ -1291,6 +1296,9 @@ export class SceneManager {
 
     this.overlay.visible = s.mode !== 'deliver'
     this.cameraBody.visible = !s.lookThrough && s.mode !== 'deliver'
+    // A camera key's mark is drawn where the camera stands, so through the
+    // lens the nearest one filled a third of the frame.
+    for (const mark of this.cameraMarkObjects) mark.visible = !s.lookThrough
 
     if (s.lookThrough || s.mode === 'deliver') {
       // Letterboxed shot-camera view.

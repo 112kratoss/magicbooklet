@@ -160,6 +160,9 @@ Also changed:
 - A press picks on the way up and only if it stayed put, so starting an orbit
   over a subject no longer selects it.
 - A shot that does not loop stops on its last moment.
+- Through the shot camera, the camera's own key marks and the boxes around the
+  other members of a multi-selection are not drawn: a key's mark stands where
+  the camera does, and the nearest one filled a third of the frame.
 - The canvas's size is kept by a `ResizeObserver`; upstream measured layout on
   every frame.
 - `dispose()` frees the scene's geometries, materials and textures and gives

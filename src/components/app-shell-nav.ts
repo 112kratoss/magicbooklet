@@ -257,6 +257,8 @@ export function getAppShellTitle(pathname: string): string | null {
   if (isExactOrChild(pathname, '/delete-account')) return 'Delete account';
   if (pathname.startsWith('/login')) return 'Sign in';
   if (pathname.startsWith('/signup')) return 'Sign up';
+  // No navigation item claims the layout studio yet, so without this the bar read "Workspace".
+  if (isExactOrChild(pathname, '/create-layout')) return 'Layout Studio';
   if (pathname.startsWith('/templates/new')) return 'Create Template';
   if (pathname.startsWith('/template-runs')) return 'Create From Template';
   if (pathname.startsWith('/templates')) return 'Templates';
