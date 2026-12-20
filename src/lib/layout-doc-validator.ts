@@ -46,6 +46,24 @@ export interface LayoutDocIssue {
 
 type Dict = Record<string, unknown>;
 
+/**
+ * A value of the document, as a refusal repeats it: its first 40 characters, in quotes, with
+ * anything that is not a plain character escaped. A stored document is somebody's input, and a
+ * refusal is read by people and by models: neither should be handed back megabytes of it, or a
+ * line break and a sentence of the sender's choosing.
+ */
+export function echoLayoutValue(value: unknown): string {
+  const text = typeof value === 'string' ? value : String(value);
+  const shown = JSON.stringify(text.slice(0, LIMITS.echoLength));
+  return text.length > LIMITS.echoLength ? `${shown}…` : shown;
+}
+
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+/** A key as part of a path: itself when it is an ordinary name, else as `echoLayoutValue` gives it. */
+const echoKey = (key: string): string => (PLAIN_KEY.test(key) ? key : echoLayoutValue(key));
+
+const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+
 const TIME_STEP = 1e-6;
 const DOC_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -65,7 +83,10 @@ class Issues {
   }
 
   add(path: string, message: string): void {
-    if (!this.full) this.list.push({ path, message });
+    // Whatever a check interpolated, no problem is longer than this.
+    if (!this.full) {
+      this.list.push({ path: clip(path, LIMITS.issuePathLength), message: clip(message, LIMITS.issueMessageLength) });
+    }
   }
 
   /** A plain object, or null with the problem recorded. */
@@ -90,7 +111,7 @@ class Issues {
       if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
       if (required.includes(key)) found++;
       else if (!optional.includes(key)) {
-        this.add(`${at}${field}.${key}`, 'is not a field of a layout');
+        this.add(`${at}${field}.${echoKey(key)}`, 'is not a field of a layout');
         ok = false;
       }
     }
@@ -163,18 +184,25 @@ class Issues {
 
 const XYZ = ['x', 'y', 'z'] as const;
 
-function point(issues: Issues, value: unknown, at: string, field: string, yMin: number): Point | null {
+function point(
+  issues: Issues,
+  value: unknown,
+  at: string,
+  field: string,
+  yMin: number,
+  yMax: number = LIMITS.storedCoordM,
+): Point | null {
   const p = issues.dict(value, at, field);
   if (!p || !issues.keys(p, at, field, XYZ)) return null;
   const max = LIMITS.storedCoordM;
   // Checked together first: almost every point is fine, and then no path is built for it.
   if (
     !(typeof p.x === 'number' && p.x >= -max && p.x <= max && typeof p.z === 'number' && p.z >= -max && p.z <= max) ||
-    !(typeof p.y === 'number' && p.y >= yMin && p.y <= max)
+    !(typeof p.y === 'number' && p.y >= yMin && p.y <= yMax)
   ) {
     const where = at + field;
     issues.number(p.x, where, '.x', -max, max);
-    issues.number(p.y, where, '.y', yMin, max);
+    issues.number(p.y, where, '.y', yMin, yMax);
     issues.number(p.z, where, '.z', -max, max);
     return null;
   }
@@ -236,6 +264,11 @@ export function layoutLegSpeed(assetId: string, from: LayoutLegEnd, to: LayoutLe
   const travel = Math.max(to.time, depart + 0.001) - depart;
   const tooFast = length > 0.05 && length > ceilingMs * Math.max(travel, LIMITS.speedWindowS);
   return { length, travel, impliedMs: length / travel, ceilingMs, tooFast };
+}
+
+/** How fast an entity of this asset runs, m/s: the pace it is given to get somewhere under its own power. */
+export function layoutRunSpeed(assetId: string): number {
+  return GAITS.run.maxSpeed * assetSpec(assetId).speedScale;
 }
 
 interface CheckedEntity {
@@ -327,6 +360,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
     );
     const idMatch = typeof mark.id === 'string' ? LAYOUT_ACTOR_MARK_ID_PATTERN.exec(mark.id) : null;
     if (!idMatch || idMatch[1] !== entity.id) {
+      // An entity reaches here only with an id and an asset that passed their own checks, so they are safe to repeat.
       issues.add(`${markPath}.id`, `must be "${entity.id}.m<number>"`);
     } else if (seenIds.has(mark.id as string)) {
       issues.add(`${markPath}.id`, 'is used by another mark of this track');
@@ -459,7 +493,8 @@ function checkShot(
       ]);
       const idMatch = typeof mark.id === 'string' ? LAYOUT_CAMERA_MARK_ID_PATTERN.exec(mark.id) : null;
       if (!idMatch || idMatch[1] !== shot.id) {
-        issues.add(`${markPath}.id`, `must be "${String(shot.id)}.c<number>"`);
+        // The shot's id is repeated only when it is an id: anything else there is the sender's own text.
+        issues.add(`${markPath}.id`, okId ? `must be "${shot.id}.c<number>"` : "must be its shot's id, then .c and a number");
       } else if (seenIds.has(mark.id as string)) {
         issues.add(`${markPath}.id`, 'is used by another camera mark of this shot');
       } else {
@@ -474,8 +509,16 @@ function checkShot(
         markPath,
         okDuration ? (shot.duration as number) + TIME_STEP : LIMITS.shotDurationMaxS,
       );
-      // A mounted camera's marks are offsets from its vehicle, so they may sit below zero.
-      point(issues, mark.position, markPath, '.position', mounted ? -LIMITS.storedCoordM : LIMITS.cameraYMinM);
+      // A camera is never higher than an operation may put it, whichever operation worked its key
+      // out. A mounted camera's marks are offsets from its vehicle, so they may sit below zero.
+      point(
+        issues,
+        mark.position,
+        markPath,
+        '.position',
+        mounted ? -LIMITS.cameraYMaxM : LIMITS.cameraYMinM,
+        LIMITS.cameraYMaxM,
+      );
       angle(issues, mark.pan, markPath, '.pan');
       issues.number(mark.tilt, markPath, '.tilt', -Math.PI / 2 - TIME_STEP, Math.PI / 2 + TIME_STEP);
       angle(issues, mark.roll, markPath, '.roll');

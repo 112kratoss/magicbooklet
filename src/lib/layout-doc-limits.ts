@@ -62,6 +62,21 @@ export interface LayoutDoc extends Omit<ProjectDoc, 'scenes'> {
 
 export const LAYOUT_LIMITS = {
   opsPerBatch: 80,
+  /**
+   * How much of a scene's movement one batch may work out, in marks. Aiming a key at a subject,
+   * following one with a camera move and framing one all need to know where that subject is,
+   * which costs in proportion to the marks the engine prepares for it: one unit a mark of the
+   * subject's track and of what it rides, a unit per entity of the scene, and a little for each
+   * moment looked up. An ordinary batch uses a few hundredths of this. The cap is what the worst
+   * batch the other caps allow may use before it is refused, whole, at the operation that went
+   * over: measured at about a fifth of a second of work on the dev Mac, where the same batch took
+   * minutes without it.
+   */
+  batchWork: 50_000,
+  /** The most characters of its caller's own text a refusal repeats in one place, a path, and a message. */
+  echoLength: 40,
+  issuePathLength: 200,
+  issueMessageLength: 300,
   scenes: 8,
   shotsPerScene: 12,
   /** Not counting the environment kit. */
