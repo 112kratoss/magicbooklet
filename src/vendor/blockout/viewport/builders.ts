@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * Procedural grey-box builders for the Blockout viewport.
  *
@@ -9,8 +10,8 @@
  */
 
 import * as THREE from 'three'
-import type { GaitId } from '@engine/types'
-import { assetSpec } from '@engine/assets'
+import type { GaitId } from '../engine/types'
+import { assetSpec } from '../engine/assets'
 
 export interface AnimInput {
   gait: GaitId

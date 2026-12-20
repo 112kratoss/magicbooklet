@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * SceneManager — the imperative three.js world behind the Viewport.
  *
@@ -6,53 +7,61 @@
  * selection/placement/mark-drop interactions, and the render hooks the
  * exporter reuses (renderFrameAt with clean/depth/normal passes).
  *
- * React (Viewport.tsx) is a thin shell around this class.
+ * Magic Booklet: the view is handed a host (src/lib/layout-view-host.ts). It
+ * reads the host's state and reports gestures to it; it never writes the
+ * document. No React and no module-level store.
  */
 
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { Sky } from 'three/examples/jsm/objects/Sky.js'
-import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
-import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
-import { ShotEvaluator } from '@engine/evaluate'
-import { newId } from '@engine/ids'
-import { GAITS } from '@engine/gaits'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { ViewHelper } from 'three/addons/helpers/ViewHelper.js'
+import { ShotEvaluator } from '../engine/evaluate'
+import { GAITS } from '../engine/gaits'
+import { ASPECT_RATIOS } from '../engine/camera'
+import { entityHeight } from '../engine/assets'
+import { headingOf } from '../engine/path'
+import type { Entity, LightingPresetId, Scene as DocScene, Shot } from '../engine/types'
 import {
-  frameSubject as frameSubjectMath,
-  ASPECT_RATIOS,
-  horizontalFov,
-  verticalFov
-} from '@engine/camera'
-import { entityHeight } from '@engine/assets'
-import { headingOf } from '@engine/path'
-import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
-import type { Entity, LightingPresetId, Scene as DocScene, Shot } from '@engine/types'
-import { useStore, selectedEntityIds } from '../store'
-import { on } from '../bus'
+  sceneOf,
+  selectedEntityIds,
+  shotOf,
+  type ViewEntityMove,
+  type ViewportHost,
+  type ViewportHostState
+} from '@/lib/layout-view-host'
+import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import {
+  configureRenderer,
+  SCENE_AIDS_NAME,
+  SCENE_GROUND_NAME,
+  SCENE_SKY_NAME,
+  SCENE_SUN_TARGET_NAME,
+  type FlatLookSubject
+} from '@/lib/layout-view-looks'
+import { isClick, makeUnpickable } from '@/lib/layout-view-picking'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
 
 const RAD2DEG = 180 / Math.PI
-
-/**
- * Recording feel per Control setting. `rate` is the exponential-approach
- * response of the puppeteer chase (lower = smoother/laggier), `maxSpeed` a
- * hard cap in m/s, `orbit` scales the viewport fly speed while recording the
- * camera, `wheel` scales the altitude wheel, `damping` the orbit damping.
- */
-const RECORD_TUNING = {
-  precise: { rate: 4, maxSpeed: 4, orbit: 0.35, wheel: 0.004, damping: 0.06 },
-  normal: { rate: 8, maxSpeed: 12, orbit: 0.65, wheel: 0.01, damping: 0.12 },
-  fast: { rate: 16, maxSpeed: 40, orbit: 1.0, wheel: 0.02, damping: 0.3 }
-} as const
 
 interface EntityVisual {
   entity: Entity
   built: BuiltAsset
   root: THREE.Group
   label?: THREE.Sprite
-  customLoaded?: boolean
+  /** What the built geometry and the label sprite were made from (layout-view-diff.ts). */
+  visualKey: string
+  labelKey: string
+}
+
+/** How much the view has built, counted so a test can hold "an edit rebuilds nothing it need not". */
+export interface ViewBuildCounts {
+  entities: number
+  labels: number
+  overlays: number
+  environments: number
+  frames: number
 }
 
 export type RenderPass = 'clean' | 'depth' | 'normal'
@@ -61,6 +70,16 @@ export class SceneManager {
   readonly scene = new THREE.Scene()
   readonly renderer: THREE.WebGLRenderer
   private canvas: HTMLCanvasElement
+  private host: ViewportHost
+  /** Running totals of what was built and drawn (see ViewBuildCounts). */
+  readonly counts: ViewBuildCounts = { entities: 0, labels: 0, overlays: 0, environments: 0, frames: 0 }
+  /** Called once, after the first frame is on the canvas. */
+  onFirstFrame?: () => void
+  private overlayBuiltFor: string | null = null
+  private environmentAppliedFor: string | null = null
+  private resizeObserver: ResizeObserver | null = null
+  /** The canvas's size in CSS pixels, kept by the observer so the loop never measures layout. */
+  private viewSize = { w: 1, h: 1 }
 
   /** Free navigation camera. */
   private freeCam: THREE.PerspectiveCamera
@@ -73,7 +92,10 @@ export class SceneManager {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
 
   private visuals = new Map<string, EntityVisual>()
-  private overlay = new THREE.Group() // marks, paths, camera body — hidden in exports
+  // Every editor aid hangs under this one group: grid, marks, paths, camera
+  // body, the selection boxes and the gizmo. Hiding it hides them all, so no
+  // aid can be forgotten by a render that must not show one.
+  private overlay = new THREE.Group()
   /** Spike-tape mark visuals (toggled by the HUD "Marks" eye). */
   private marksGroup = new THREE.Group()
   /** Path ribbons + chevrons + time labels (toggled by the HUD "Paths" eye). */
@@ -87,9 +109,6 @@ export class SceneManager {
   /** Doc transforms snapshotted when a gizmo drag starts (group moves). */
   private dragStart: Map<string, { pos: THREE.Vector3; rotY: number }> | null = null
   private dragAnchorId: string | null = null
-  /** Last pointer position in NDC — drives entity performance recording. */
-  private lastPointerNdc = new THREE.Vector2(0, 0)
-
   private sun: THREE.DirectionalLight
   private ambient: THREE.HemisphereLight
   private clubLights: THREE.PointLight[] = []
@@ -143,46 +162,19 @@ export class SceneManager {
   /** True while an export owns the scene — the live loop stands down. */
   suspendLive = false
 
-  /** Imported 3D scans (Gaussian splats). Editor staging only: hidden from
-   *  every export pass — worker-based splat sorting cannot guarantee the
-   *  byte-deterministic renders the export contract requires, and splats
-   *  have no meaning in the depth/normal passes. */
-  private scansGroup = new THREE.Group()
-  private scanVisuals = new Map<
-    string,
-    { file: string; holder: THREE.Group; viewer: DropInViewer | null; loading: boolean }
-  >()
-
   /** Set by Viewport for overlay layout (letterbox rect in CSS px). */
   onViewRect?: (rect: { x: number; y: number; w: number; h: number } | null) => void
   /** Set by Viewport: the PiP shot-preview rect in CSS px (null = hidden). */
   onPipRect?: (rect: { x: number; y: number; w: number; h: number } | null) => void
 
-  /** Live performance-recording state (camera flight or entity puppeteering). */
-  private recSamples: { t: number; pos: THREE.Vector3; pan: number; tilt: number; roll: number }[] = []
-  private entitySamples: { t: number; x: number; y: number; z: number }[] = []
-  private recStartedAt = 0
-  private recLens = 35
-  /** 'camera' or the entity id being puppeteered. */
-  private recTarget: string = 'camera'
-  /** True when recording against the playback clock (other motion replays). */
-  private recPlaybackSynced = false
-  /** Flight altitude of the puppeteered entity (scroll wheel adjusts it). */
-  private recHeight = 0
-  /** Smoothed puppeteer position — the entity approaches the cursor instead
-   *  of snapping to it, so recordings are controllable, not jittery. */
-  private recCursor = new THREE.Vector3()
-  private recPrevFrame = 0
-  private savedOrbitSpeeds: { rotate: number; pan: number; zoom: number } | null = null
-
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, host: ViewportHost) {
     this.canvas = canvas
+    this.host = host
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.45
+    // Shadow type, tone mapping and colour space come from one table shared
+    // with every other renderer the studio makes (layout-view-looks.ts).
+    configureRenderer(this.renderer, 'editor')
 
     this.scene.background = new THREE.Color(0x1a1c20)
 
@@ -209,7 +201,7 @@ export class SceneManager {
     )
     ground.rotation.x = -Math.PI / 2
     ground.receiveShadow = true
-    ground.name = '__ground'
+    ground.name = SCENE_GROUND_NAME
     this.scene.add(ground)
 
     // Lights
@@ -225,6 +217,7 @@ export class SceneManager {
     this.sun.shadow.camera.far = 100
     this.sun.shadow.bias = -0.0004
     this.scene.add(this.sun)
+    this.sun.target.name = SCENE_SUN_TARGET_NAME
     this.scene.add(this.sun.target)
     for (let i = 0; i < 4; i++) {
       const colors = [0xe5484d, 0x3b82f6, 0x46a758, 0xd6409f]
@@ -239,7 +232,7 @@ export class SceneManager {
     this.sky = new Sky()
     this.sky.scale.setScalar(45000)
     this.sky.visible = false
-    this.sky.name = '__sky'
+    this.sky.name = SCENE_SKY_NAME
     this.scene.add(this.sky)
 
     // Camera body visual (selectable, draggable in shoot mode)
@@ -248,10 +241,11 @@ export class SceneManager {
     this.overlay.add(this.marksGroup)
     this.overlay.add(this.pathsGroup)
     this.overlay.add(this.cameraBody)
+    this.overlay.name = SCENE_AIDS_NAME
     this.scene.add(this.overlay)
 
     this.selectionBox.visible = false
-    this.scene.add(this.selectionBox)
+    this.overlay.add(this.selectionBox)
 
     // Gizmo
     this.transform = new TransformControls(this.freeCam, canvas)
@@ -263,7 +257,7 @@ export class SceneManager {
       if (dragging) this.beginGizmoDrag()
       else this.commitGizmo()
     })
-    this.scene.add(this.transform.getHelper ? this.transform.getHelper() : (this.transform as unknown as THREE.Object3D))
+    this.overlay.add(this.transform.getHelper())
 
     // Orientation gizmo (bottom-right). Rendered in its own corner viewport in
     // the live loop only — it is never part of this.scene, so exports are clean.
@@ -271,13 +265,17 @@ export class SceneManager {
     this.viewHelper.setLabels('X', 'Y', 'Z')
 
     canvas.addEventListener('pointerdown', this.onPointerDown)
-    canvas.addEventListener('pointermove', this.onPointerMove)
-    canvas.addEventListener('wheel', this.onWheel, { passive: false })
-    window.addEventListener('keydown', this.onKeyDown)
+    canvas.addEventListener('pointerup', this.onPointerUp)
+    // Keys are not the view's: the studio's own key map hears them on its root
+    // element, so a shortcut never fires from another part of the app.
+
+    this.measureCanvas()
+    this.resizeObserver = new ResizeObserver(() => this.measureCanvas())
+    this.resizeObserver.observe(canvas)
 
     // Store subscriptions: rebuild world on doc/scene/shot change.
     this.unsubscribers.push(
-      useStore.subscribe((state, prev) => {
+      this.host.subscribe((state, prev) => {
         if (
           state.doc !== prev.doc ||
           state.sceneId !== prev.sceneId ||
@@ -285,31 +283,16 @@ export class SceneManager {
         ) {
           this.syncFromStore()
         }
-        if (state.selection !== prev.selection || state.mode !== prev.mode) {
+        if (
+          state.selection !== prev.selection ||
+          state.mode !== prev.mode ||
+          state.readOnly !== prev.readOnly ||
+          state.lookThrough !== prev.lookThrough
+        ) {
           this.syncSelection()
         }
         if (state.showMarks !== prev.showMarks || state.showPaths !== prev.showPaths) {
           this.applyOverlayToggles()
-        }
-        if (state.recording !== prev.recording) {
-          if (state.recording) this.beginRecording()
-          else this.finishRecording()
-        }
-      })
-    )
-
-    // Bus commands
-    this.unsubscribers.push(on('frameSubject', ({ size }) => this.autoFrame(size)))
-    this.unsubscribers.push(on('applyFraming', ({ kind }) => this.applyFraming(kind)))
-    this.unsubscribers.push(on('setLens', ({ focalLength }) => this.setLens(focalLength)))
-    this.unsubscribers.push(on('dropCameraMarkAtView', () => this.dropCameraMarkAtView()))
-    this.unsubscribers.push(
-      on('focusSelection', () => {
-        const target = this.selectedObject()
-        if (target) {
-          const p = new THREE.Vector3()
-          target.getWorldPosition(p)
-          this.controls.target.copy(p)
         }
       })
     )
@@ -317,25 +300,68 @@ export class SceneManager {
     this.syncFromStore()
     this.lastFrameAt = performance.now()
     this.loop()
-    // Automation/debug surface (see AGENTS.md).
-    ;(window as unknown as Record<string, unknown>).__blockout_scene = this
+  }
+
+  /** Points the free view at what is selected. */
+  focusSelection(): void {
+    const target = this.selectedObject()
+    if (target) {
+      const p = new THREE.Vector3()
+      target.getWorldPosition(p)
+      this.controls.target.copy(p)
+    }
+  }
+
+  /** Every entity's root with what the flat look needs to know about it. */
+  subjects(): FlatLookSubject[] {
+    return [...this.visuals.values()].map((visual) => ({
+      root: visual.root,
+      assetId: visual.entity.assetId,
+      labelColor: visual.entity.label?.color ?? null
+    }))
+  }
+
+  private measureCanvas(): void {
+    const rect = this.canvas.getBoundingClientRect()
+    this.viewSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) }
   }
 
   /* ------------------------------ lifecycle ----------------------------- */
 
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
-    for (const id of [...this.scanVisuals.keys()]) this.removeScanVisual(id)
     cancelAnimationFrame(this.raf)
     this.unsubscribers.forEach((u) => u())
+    this.resizeObserver?.disconnect()
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
-    this.canvas.removeEventListener('pointermove', this.onPointerMove)
-    this.canvas.removeEventListener('wheel', this.onWheel)
-    window.removeEventListener('keydown', this.onKeyDown)
+    this.canvas.removeEventListener('pointerup', this.onPointerUp)
+    this.transform.detach()
     this.controls.dispose()
     this.transform.dispose()
     this.viewHelper?.dispose()
+    // Free what the scene holds on the GPU: upstream disposed the renderer
+    // alone and left every geometry, material and texture to the collector.
+    this.clearSelectionTint()
+    this.scene.traverse((o) => {
+      const drawn = o as THREE.Mesh
+      if (drawn.geometry) drawn.geometry.dispose()
+      const mats = drawn.material ? (Array.isArray(drawn.material) ? drawn.material : [drawn.material]) : []
+      for (const m of mats) {
+        ;(m as THREE.SpriteMaterial).map?.dispose()
+        m.dispose()
+      }
+    })
+    this.depthMaterial.dispose()
+    this.normalMaterial.dispose()
+    this.visuals.clear()
+    this.markObjects = []
+    this.selectionPathObjects = []
+    this.extraSelectionBoxes = []
     this.renderer.dispose()
+    // A browser keeps only so many WebGL contexts alive. Give this one back
+    // now instead of when the canvas is collected.
+    this.renderer.forceContextLoss()
   }
 
   /* ------------------------------- helpers ------------------------------ */
@@ -363,14 +389,14 @@ export class SceneManager {
     return g
   }
 
-  private currentState() {
-    return useStore.getState()
+  private currentState(): ViewportHostState {
+    return this.host.getState()
   }
 
   private syncFromStore(): void {
     const s = this.currentState()
-    const docScene = s.scene()
-    const shot = s.shot()
+    const docScene = sceneOf(s)
+    const shot = shotOf(s)
     this.docScene = docScene
     this.shot = shot
     this.evaluator = docScene && shot ? new ShotEvaluator(docScene, shot) : null
@@ -385,7 +411,10 @@ export class SceneManager {
     }
     for (const entity of wanted.values()) {
       const existing = this.visuals.get(entity.id)
-      if (!existing || existing.entity.assetId !== entity.assetId || existing.entity.params !== entity.params) {
+      // By value, not by identity: every edit hands the view new objects for
+      // every entity, and upstream's `existing.entity.params !== entity.params`
+      // rebuilt each person that had parameters on every edit anywhere.
+      if (!existing || existing.visualKey !== entityVisualKey(entity)) {
         if (existing) this.removeEntityVisual(existing)
         this.addEntityVisual(entity)
       } else {
@@ -395,134 +424,20 @@ export class SceneManager {
       }
     }
 
-    this.rebuildOverlay()
-    this.applyEnvironment()
-    this.syncScans()
+    // The marks and paths are rebuilt only when what they are drawn from
+    // changed, and the lights only when the environment did.
+    const overlayFor = overlayKey(docScene, shot)
+    if (overlayFor !== this.overlayBuiltFor) {
+      this.overlayBuiltFor = overlayFor
+      this.rebuildOverlay()
+    }
+    const environmentFor = environmentKey(docScene?.environment)
+    if (environmentFor !== this.environmentAppliedFor) {
+      this.environmentAppliedFor = environmentFor
+      this.applyEnvironment()
+    }
     this.applyTime(s.time)
     this.syncSelection()
-  }
-
-  /* ------------------------- 3D scans (splats) -------------------------- */
-
-  /** Diff the scene's ScanRefs against loaded splat viewers. */
-  private syncScans(): void {
-    if (!this.scansGroup.parent) this.scene.add(this.scansGroup)
-    const s = this.currentState()
-    const wanted = new Map((this.docScene?.scans ?? []).map((r) => [r.id, r]))
-
-    for (const [id, visual] of this.scanVisuals) {
-      const ref = wanted.get(id)
-      if (!ref || ref.file !== visual.file) {
-        this.removeScanVisual(id)
-      }
-    }
-    for (const ref of wanted.values()) {
-      const existing = this.scanVisuals.get(ref.id)
-      if (!existing) {
-        const holder = new THREE.Group()
-        holder.name = '__scan'
-        this.scansGroup.add(holder)
-        const visual = { file: ref.file, holder, viewer: null, loading: true }
-        this.scanVisuals.set(ref.id, visual)
-        void this.loadScan(ref.id, ref.file, s.projectFolder)
-      }
-      this.applyScanTransform(ref.id)
-    }
-  }
-
-  private applyScanTransform(scanId: string): void {
-    const ref = this.docScene?.scans?.find((r) => r.id === scanId)
-    const visual = this.scanVisuals.get(scanId)
-    if (!ref || !visual) return
-    visual.holder.position.set(ref.position.x, ref.position.y, ref.position.z)
-    // Pitch-π rights upside-down (Y-down) scans; yaw still applies on top.
-    visual.holder.rotation.set(ref.flipped ? Math.PI : 0, ref.rotationY, 0)
-    visual.holder.scale.setScalar(ref.scale)
-    visual.holder.visible = ref.visible
-  }
-
-  private removeScanVisual(scanId: string): void {
-    const visual = this.scanVisuals.get(scanId)
-    if (!visual) return
-    this.scanVisuals.delete(scanId)
-    this.scansGroup.remove(visual.holder)
-    if (visual.viewer) {
-      visual.holder.remove(visual.viewer)
-      // dispose() tears down workers + GPU buffers; failures are non-fatal.
-      Promise.resolve(visual.viewer.dispose()).catch(() => undefined)
-    }
-  }
-
-  /** Async splat load with stale-guard: the scene may change mid-flight. */
-  private async loadScan(scanId: string, file: string, projectFolder: string | null): Promise<void> {
-    const toast = this.currentState().toast
-    const fail = (message: string): void => {
-      const visual = this.scanVisuals.get(scanId)
-      if (visual) visual.loading = false
-      toast(message, 'error')
-    }
-    if (!projectFolder) return fail('Scan load failed: no open project folder.')
-
-    const ext = file.toLowerCase().split('.').pop() ?? ''
-    const format = { ply: SceneFormat.Ply, splat: SceneFormat.Splat, ksplat: SceneFormat.KSplat, spz: SceneFormat.Spz }[
-      ext
-    ]
-    if (format === undefined) return fail(`Scan format ".${ext}" is not supported (.ply/.splat/.ksplat/.spz).`)
-
-    let url: string
-    try {
-      const buffer = await window.blockout.readProjectFile(projectFolder, file)
-      url = URL.createObjectURL(new Blob([buffer]))
-    } catch (e) {
-      return fail(`Scan load failed: ${(e as Error).message}`)
-    }
-
-    const stale = (): boolean => {
-      const visual = this.scanVisuals.get(scanId)
-      return this.disposed || !visual || visual.file !== file
-    }
-    if (stale()) return URL.revokeObjectURL(url)
-
-    const viewer = new DropInViewer({
-      // No SharedArrayBuffer requirements, no GPU sort: maximum portability
-      // inside Electron's renderer at grey-box-previs scene sizes.
-      sharedMemoryForWorkers: false,
-      gpuAcceleratedSort: false,
-      freeIntermediateSplatData: true
-    })
-    // The lib's loader can reject outside its returned promise (internal
-    // fetch in a detached chain) — belt-and-braces: try/catch the call AND
-    // run a timeout failsafe so `loading` can never wedge on silently.
-    let settled = false
-    const succeed = (): void => {
-      if (settled) return
-      settled = true
-      URL.revokeObjectURL(url)
-      if (stale()) {
-        Promise.resolve(viewer.dispose()).catch(() => undefined)
-        return
-      }
-      const visual = this.scanVisuals.get(scanId)!
-      visual.viewer = viewer
-      visual.loading = false
-      visual.holder.add(viewer)
-      this.applyScanTransform(scanId)
-    }
-    const reject = (e: unknown): void => {
-      if (settled) return
-      settled = true
-      URL.revokeObjectURL(url)
-      Promise.resolve(viewer.dispose()).catch(() => undefined)
-      fail(`Scan load failed: ${e instanceof Error ? e.message : 'unreadable splat file'}`)
-    }
-    try {
-      viewer.addSplatScene(url, { format, showLoadingUI: false, splatAlphaRemovalThreshold: 5 }).then(succeed, reject)
-    } catch (e) {
-      return reject(e)
-    }
-    window.setTimeout(() => {
-      if (!settled) reject(new Error('timed out after 90s'))
-    }, 90_000)
   }
 
   /** Remove a visual and free its GPU resources (long sessions must not leak). */
@@ -547,37 +462,11 @@ export class SceneManager {
     root.add(built.group)
     root.userData.entityId = entity.id
     this.scene.add(root)
-    const visual: EntityVisual = { entity, built, root }
+    const visual: EntityVisual = { entity, built, root, visualKey: entityVisualKey(entity), labelKey: '' }
     this.visuals.set(entity.id, visual)
+    this.counts.entities++
     this.applyEntityBase(visual)
     this.syncLabel(visual)
-    if (entity.assetId.startsWith('custom.') && entity.sourceFile) {
-      void this.loadCustomModel(visual)
-    }
-  }
-
-  private async loadCustomModel(visual: EntityVisual): Promise<void> {
-    const folder = this.currentState().projectFolder
-    const rel = visual.entity.sourceFile
-    if (!folder || !rel) return
-    try {
-      const buf = await window.blockout.readProjectFile(folder, rel)
-      const loader = new GLTFLoader()
-      loader.parse(buf, '', (gltf) => {
-        if (this.disposed || !this.visuals.has(visual.entity.id)) return
-        visual.root.remove(visual.built.group)
-        gltf.scene.traverse((o) => {
-          if (o instanceof THREE.Mesh) {
-            o.castShadow = true
-            o.receiveShadow = true
-          }
-        })
-        visual.root.add(gltf.scene)
-        visual.customLoaded = true
-      })
-    } catch (e) {
-      useStore.getState().toast(`Could not load model: ${String(e)}`, 'error')
-    }
   }
 
   private applyEntityBase(visual: EntityVisual): void {
@@ -589,6 +478,10 @@ export class SceneManager {
   }
 
   private syncLabel(visual: EntityVisual): void {
+    // A label's canvas is drawn again only when its words or colour changed.
+    const labelKey = entityLabelKey(visual.entity)
+    if (labelKey === visual.labelKey) return
+    visual.labelKey = labelKey
     if (visual.label) {
       visual.root.remove(visual.label)
       visual.label.material.map?.dispose()
@@ -597,7 +490,10 @@ export class SceneManager {
     }
     const label = visual.entity.label
     if (label && label.text) {
-      const sprite = labelSprite(label.text, label.color)
+      // Out of every ray test: a label is not a surface and not a pick target,
+      // and a ray without a camera throws on a sprite (upstream issue 8).
+      const sprite = makeUnpickable(labelSprite(label.text, label.color))
+      this.counts.labels++
       const h = entityHeight(visual.entity.assetId, 1, visual.entity.params)
       sprite.position.y = h + 0.35
       visual.root.add(sprite)
@@ -626,6 +522,7 @@ export class SceneManager {
       })
     }
     this.markObjects = []
+    this.counts.overlays++
     const scene = this.docScene
     const shot = this.shot
     if (!scene || !shot || !this.evaluator) return
@@ -637,7 +534,7 @@ export class SceneManager {
         const color = entity?.label?.color ?? '#f5a524'
         const sorted = [...track.marks].sort((a, b) => a.time - b.time)
         sorted.forEach((mark, i) => {
-          const m = markMesh(color, i + 1)
+          const m = makeUnpickable(markMesh(color, i + 1))
           m.position.set(mark.position.x, mark.position.y + 0.01, mark.position.z)
           m.userData.markId = mark.id
           m.userData.entityId = track.entityId
@@ -648,7 +545,7 @@ export class SceneManager {
     }
     const sortedCam = [...shot.camera.marks].sort((a, b) => a.time - b.time)
     sortedCam.forEach((mark, i) => {
-      const m = markMesh('#7dd3fc', i + 1)
+      const m = makeUnpickable(markMesh('#7dd3fc', i + 1))
       m.position.set(mark.position.x, mark.position.y + 0.01, mark.position.z)
       m.userData.markId = mark.id
       m.userData.entityId = 'camera'
@@ -751,7 +648,9 @@ export class SceneManager {
           .find((b) => b.id === this.shot!.blockingTakeId)
           ?.tracks.find((t) => t.entityId === laneId)?.marks ?? [])
     for (const mark of [...marks].sort((a, b) => a.time - b.time)) {
-      const sprite = labelSprite(`t=${mark.time.toFixed(1)}s`, isCam ? '#7dd3fc' : (path?.color ?? '#f5a524'))
+      const sprite = makeUnpickable(
+        labelSprite(`t=${mark.time.toFixed(1)}s`, isCam ? '#7dd3fc' : (path?.color ?? '#f5a524'))
+      )
       sprite.position.set(mark.position.x, mark.position.y + 0.55, mark.position.z)
       sprite.scale.multiplyScalar(0.8)
       this.pathsGroup.add(sprite)
@@ -764,6 +663,7 @@ export class SceneManager {
   private applyEnvironment(): void {
     const env = this.docScene?.environment
     if (!env) return
+    this.counts.environments++
     const presets: Record<
       LightingPresetId,
       { sky: number; sun: number; sunColor: number; ambient: number; bg: number; club: number }
@@ -833,34 +733,31 @@ export class SceneManager {
     )
   }
 
-  /** While puppeteering, the scroll wheel is the ALTITUDE control — fly a
-   *  plate, a plane, or a chunk of collapsing building through the air. */
-  private onWheel = (e: WheelEvent): void => {
-    const s = this.currentState()
-    if (!s.recording || this.recTarget === 'camera') return // orbit zoom otherwise
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    const tune = RECORD_TUNING[s.recordControl]
-    this.recHeight = Math.min(60, Math.max(0, this.recHeight - e.deltaY * tune.wheel))
-  }
-
-  private onPointerMove = (e: PointerEvent): void => {
-    const rect = this.canvas.getBoundingClientRect()
-    this.lastPointerNdc.set(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1
-    )
-  }
+  /** Where a press went down, until it comes up: a press is a click only if it stayed put. */
+  private pressed: { x: number; y: number; pointerId: number } | null = null
 
   private onPointerDown = (e: PointerEvent): void => {
+    this.pressed = null
     if (e.button !== 0) return
     // Pointer is on the transform gizmo (axis set on hover) — the gizmo owns
     // this interaction; running selection logic would detach it mid-grab.
     if (this.transform.dragging || this.transform.axis) return
+    if (this.currentState().mode === 'deliver') return
+    this.pressed = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+  }
+
+  private onPointerUp = (e: PointerEvent): void => {
+    const pressed = this.pressed
+    this.pressed = null
+    if (!pressed || pressed.pointerId !== e.pointerId) return
+    // A press that travelled was an orbit of the view, and picks nothing.
+    if (!isClick(pressed, { x: e.clientX, y: e.clientY })) return
+    this.onClick(e)
+  }
+
+  private onClick(e: PointerEvent): void {
     const s = this.currentState()
     if (s.mode === 'deliver') return
-    // While recording a performance, clicks must not change the selection.
-    if (s.recording) return
     // Orientation gizmo (bottom-right) gets first refusal: a hit snaps the free
     // camera to that axis (orbiting the current target) and consumes the click.
     if (!s.lookThrough && this.viewHelper) {
@@ -871,58 +768,33 @@ export class SceneManager {
     this.raycaster.setFromCamera(ndc, s.lookThrough ? this.shotCam : this.freeCam)
 
     // 1) Placement
-    if (s.placingAssetId) {
+    if (!s.readOnly && s.tool?.kind === 'place') {
       const point = this.groundHit()
       if (point) {
         const y = this.surfaceHeightAt(point)
-        s.addEntity(s.placingAssetId, { x: point.x, y, z: point.z })
-        if (!e.altKey) s.setPlacingAsset(null)
-      }
-      return
-    }
-
-    // 1b) Sequence placement: the crowd stages exactly where you click,
-    // facing the camera.
-    if (s.placingSequence) {
-      const point = this.groundHit()
-      if (point) {
-        const toCam = this.freeCam.position.clone().sub(point)
-        const heading = headingOf({ x: toCam.x, y: 0, z: toCam.z })
-        const seq = s.placingSequence
-        s.setPlacingSequence(null)
-        s.spawnSequence({ ...seq, origin: { x: point.x, z: point.z, heading } })
-      }
-      return
-    }
-
-    // 1c) Choreography placement: the routine stages where you click, facing
-    // the camera.
-    if (s.placingChoreography) {
-      const point = this.groundHit()
-      if (point) {
-        const toCam = this.freeCam.position.clone().sub(point)
-        const heading = headingOf({ x: toCam.x, y: 0, z: toCam.z })
-        const spec = s.placingChoreography
-        s.setPlacingChoreography(null)
-        s.spawnChoreography(spec, { x: point.x, z: point.z, heading })
+        this.host.report({ kind: 'placed', assetId: s.tool.assetId, x: point.x, y, z: point.z, keepTool: e.altKey })
       }
       return
     }
 
     // 2) Mark dropping
-    if (s.droppingMarks && s.selection) {
+    if (!s.readOnly && s.tool?.kind === 'mark' && s.selection) {
       const point = this.groundHit()
       if (point) {
         if (s.selection.kind === 'entity') {
-          s.dropActorMark(s.selection.entityId, { x: point.x, y: 0, z: point.z })
+          this.host.report({ kind: 'markDropped', entityId: s.selection.entityId, time: s.time, x: point.x, z: point.z })
         } else if (s.selection.kind === 'camera') {
           // Keep the shot cam's current height/orientation/lens; move to click.
-          s.dropCameraMark(
-            { x: point.x, y: this.shotCam.position.y, z: point.z },
-            this.shotCam.rotation.y,
-            this.shotCam.rotation.x,
-            this.currentLens()
-          )
+          this.host.report({
+            kind: 'cameraMarkDropped',
+            time: s.time,
+            x: point.x,
+            y: this.shotCam.position.y,
+            z: point.z,
+            pan: this.shotCam.rotation.y,
+            tilt: this.shotCam.rotation.x,
+            focalLength: this.currentLens()
+          })
         }
       }
       return
@@ -942,55 +814,18 @@ export class SceneManager {
         if (o.userData.entityId) {
           const id = o.userData.entityId as string
           // Shift-click: build/extend a multi-selection.
-          if (e.shiftKey) s.toggleEntitySelected(id)
-          else s.setSelection({ kind: 'entity', entityId: id })
+          this.host.report({ kind: 'picked', target: { kind: 'entity', entityId: id }, additive: e.shiftKey })
           return
         }
         if (o === this.cameraBody) {
-          s.setSelection({ kind: 'camera' })
+          this.host.report({ kind: 'picked', target: { kind: 'camera' }, additive: false })
           return
         }
         o = o.parent
       }
     }
     // Clicked empty space (shift-click on empty keeps the multi-selection)
-    if (!this.transform.dragging && !e.shiftKey) s.setSelection(null)
-  }
-
-  private onKeyDown = (e: KeyboardEvent): void => {
-    const inField =
-      document.activeElement instanceof HTMLInputElement ||
-      document.activeElement instanceof HTMLTextAreaElement
-    if (inField) return
-    if (e.key === 'g' || e.key === 'G') this.setGizmoMode('translate')
-    if (e.key === 'r' || e.key === 'R') this.setGizmoMode('rotate')
-    if ((e.metaKey || e.ctrlKey) && (e.key === 'd' || e.key === 'D')) {
-      e.preventDefault()
-      this.duplicateSelection()
-    }
-    if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) {
-      // ⌘A selects every mark in the shot (⇧⌘A: just the current lane).
-      const s = this.currentState()
-      if (s.mode === 'shoot') {
-        e.preventDefault()
-        const sel = s.selection
-        if (e.shiftKey && (sel?.kind === 'mark' || sel?.kind === 'marks')) {
-          s.selectAllMarksInLane(sel.entityId)
-        } else if (e.shiftKey && sel?.kind === 'entity') {
-          s.selectAllMarksInLane(sel.entityId)
-        } else if (e.shiftKey && sel?.kind === 'camera') {
-          s.selectAllMarksInLane('camera')
-        } else {
-          s.selectAllMarks()
-        }
-      }
-    }
-    if (e.key === 'Backspace' || e.key === 'Delete') {
-      const s = this.currentState()
-      const sel = s.selection
-      if (sel?.kind === 'mark' || sel?.kind === 'marks') s.deleteSelectedMarks()
-      else this.deleteSelection()
-    }
+    if (!e.shiftKey) this.host.report({ kind: 'picked', target: null, additive: false })
   }
 
   private groundHit(): THREE.Vector3 | null {
@@ -1004,6 +839,9 @@ export class SceneManager {
       new THREE.Vector3(point.x, 50, point.z),
       new THREE.Vector3(0, -1, 0)
     )
+    // Labels are out of ray tests where they are made (makeUnpickable); a ray
+    // with a camera is the second guard against upstream issue 8.
+    down.camera = this.freeCam
     const meshes: THREE.Object3D[] = []
     for (const v of this.visuals.values()) meshes.push(v.root)
     const hits = down.intersectObjects(meshes, true).filter((h) => !(h.object instanceof THREE.Sprite))
@@ -1048,13 +886,13 @@ export class SceneManager {
     this.transform.detach()
     this.selectionBox.visible = false
     for (const box of this.extraSelectionBoxes) {
-      this.scene.remove(box)
+      this.overlay.remove(box)
       box.dispose()
     }
     this.extraSelectionBoxes = []
 
     const isEntitySel = s.selection?.kind === 'entity' || s.selection?.kind === 'entities'
-    if (obj && !s.lookThrough && s.mode !== 'deliver') {
+    if (obj && !s.lookThrough && s.mode !== 'deliver' && !s.readOnly) {
       // Entities are transformable in BOTH Stage and Shoot (move/rotate);
       // the camera body likewise (drags commit to the active camera mark).
       if (isEntitySel) this.transform.attach(obj)
@@ -1071,7 +909,9 @@ export class SceneManager {
         const visual = this.visuals.get(id)
         if (!visual) continue
         const box = new THREE.BoxHelper(visual.root, 0x7dd3fc)
-        this.scene.add(box)
+        // Under the aids group with the rest: at the scene's root, as upstream
+        // had them, they were drawn into exported frames.
+        this.overlay.add(box)
         this.extraSelectionBoxes.push(box)
       }
     }
@@ -1174,28 +1014,12 @@ export class SceneManager {
     if (!sel) return
 
     if (sel.kind === 'camera') {
-      // Dragging the camera body writes the active camera mark (or creates
-      // the first one). Rotation commits pan/tilt/roll too (R to rotate).
+      // Dragging the camera body is reported with the pose it was left in;
+      // whoever owns the document writes the camera key. Rotation reports
+      // pan/tilt/roll too (R to rotate).
       const pos = this.cameraBody.position
       const e = new THREE.Euler().setFromQuaternion(this.cameraBody.quaternion, 'YXZ')
-      const mark = this.activeCameraMark()
-      if (!mark) {
-        s.dropCameraMark({ x: pos.x, y: pos.y, z: pos.z }, e.y, e.x, 35)
-        return
-      }
-      const shotId = this.shot?.id
-      s.mutate('move camera', (doc) => {
-        for (const scene of doc.scenes) {
-          const shot = scene.shots.find((x) => x.id === shotId)
-          const m = shot?.camera.marks.find((x) => x.id === mark.id)
-          if (m) {
-            m.position = { x: pos.x, y: pos.y, z: pos.z }
-            m.pan = e.y
-            m.tilt = e.x
-            m.roll = e.z
-          }
-        }
-      })
+      this.host.report({ kind: 'cameraMoved', time: s.time, x: pos.x, y: pos.y, z: pos.z, pan: e.y, tilt: e.x, roll: e.z })
       return
     }
 
@@ -1209,116 +1033,30 @@ export class SceneManager {
       pos: anchorVisual.root.position.clone(),
       rotY: anchorVisual.root.rotation.y
     }
-    const scale = anchorVisual.root.scale.x
     const dragStart = this.dragStart
     this.dragStart = null
     this.dragAnchorId = null
 
-    s.mutate(ids.length > 1 ? 'move group' : 'move entity', (doc) => {
-      for (const scene of doc.scenes) {
-        for (const id of ids) {
-          const entity = scene.entities.find((e) => e.id === id)
-          if (!entity) continue
-          let next: { pos: THREE.Vector3; rotY: number }
-          if (id === anchorId || !anchorStart || !dragStart?.get(id)) {
-            next = id === anchorId ? anchorNow : null!
-            if (!next) continue
-          } else {
-            next = this.groupTransformed(dragStart.get(id)!, anchorStart, anchorNow)
-          }
-          if (entity.attachedTo && entity.attachedLocal) {
-            // Married: a drag adjusts the local offset on the parent instead
-            // of the world transform (the evaluator would snap it back).
-            const parentVisual = this.visuals.get(entity.attachedTo)
-            if (parentVisual) {
-              const ph = parentVisual.root.rotation.y
-              const dx = next.pos.x - parentVisual.root.position.x
-              const dz = next.pos.z - parentVisual.root.position.z
-              const cos = Math.cos(ph)
-              const sin = Math.sin(ph)
-              entity.attachedLocal = {
-                x: dx * cos - dz * sin,
-                y: next.pos.y - parentVisual.root.position.y,
-                z: dx * sin + dz * cos,
-                rotY: next.rotY - ph
-              }
-            }
-          } else {
-            entity.transform.position = { x: next.pos.x, y: Math.max(0, next.pos.y), z: next.pos.z }
-            entity.transform.rotationY = next.rotY
-            if (id === anchorId) entity.transform.scale = scale
-          }
-          // Choreography rides along: a performer's MARKS define where it
-          // is, so moving the body without its path would just snap back.
-          // Apply the same rigid motion (translate + rotate about the drag
-          // anchor) to every mark the entity owns.
-          const startPose = dragStart?.get(id)
-          if (startPose && anchorStart) {
-            for (const take of scene.blocking) {
-              const track = take.tracks.find((t) => t.entityId === id)
-              if (!track) continue
-              for (const m of track.marks) {
-                const mapped = this.groupTransformed(
-                  { pos: new THREE.Vector3(m.position.x, m.position.y, m.position.z), rotY: 0 },
-                  anchorStart,
-                  anchorNow
-                )
-                m.position = {
-                  x: mapped.pos.x,
-                  y: Math.max(0, mapped.pos.y),
-                  z: mapped.pos.z
-                }
-              }
-            }
-          }
-        }
-      }
-    })
-  }
-
-  private duplicateSelection(): void {
-    const s = this.currentState()
-    const ids = selectedEntityIds(s.selection)
+    const moves: ViewEntityMove[] = []
     for (const id of ids) {
-      const visual = this.visuals.get(id)
-      if (!visual) continue
-      const e = visual.entity
-      s.addEntity(e.assetId, {
-        x: e.transform.position.x + 0.8,
-        y: e.transform.position.y,
-        z: e.transform.position.z + 0.8
-      })
+      const start = dragStart?.get(id)
+      const next =
+        id === anchorId ? anchorNow : anchorStart && start ? this.groupTransformed(start, anchorStart, anchorNow) : null
+      if (!next) continue
+      moves.push({ entityId: id, x: next.pos.x, y: Math.max(0, next.pos.y), z: next.pos.z, rotationY: next.rotY })
     }
+    if (moves.length > 0) this.host.report({ kind: 'moved', moves })
   }
 
-  private deleteSelection(): void {
-    const s = this.currentState()
-    const ids = selectedEntityIds(s.selection)
-    if (ids.length === 0) return
-    const idSet = new Set(ids)
-    s.mutate(ids.length > 1 ? 'delete entities' : 'delete entity', (doc) => {
-      for (const scene of doc.scenes) {
-        scene.entities = scene.entities.filter((e) => !idSet.has(e.id))
-        for (const entity of scene.entities) {
-          // Widow any marriages pointing at a deleted parent.
-          if (entity.attachedTo && idSet.has(entity.attachedTo)) {
-            delete entity.attachedTo
-            delete entity.attachedLocal
-          }
-        }
-        for (const take of scene.blocking) {
-          take.tracks = take.tracks.filter((t) => !idSet.has(t.entityId))
-        }
-        // A camera mounted to a deleted entity would silently re-base its
-        // local-frame marks to world space — unmount instead.
-        for (const shot of [...scene.shots, ...(scene.drafts ?? [])]) {
-          if (shot.camera.mountEntityId && idSet.has(shot.camera.mountEntityId)) {
-            delete shot.camera.mountEntityId
-          }
-        }
-      }
-    })
-    s.setSelection(null)
+  /**
+   * Puts every subject back where the document says it is. For the owner of
+   * the document to call when a reported move was refused: the drag left the
+   * visuals where the hand let go, and nothing else would move them back.
+   */
+  revertToDocument(): void {
+    for (const visual of this.visuals.values()) this.applyEntityBase(visual)
+    this.applyTime(this.currentState().time)
+    this.syncSelection()
   }
 
   /**
@@ -1328,14 +1066,11 @@ export class SceneManager {
   snapSelectionToGround(): void {
     const s = this.currentState()
     const ids = selectedEntityIds(s.selection)
-    if (ids.length === 0) {
-      s.toast('Select something to snap to the ground first.', 'info')
-      return
-    }
-    const updates = new Map<string, number>()
+    if (ids.length === 0 || s.readOnly) return
+    const moves: ViewEntityMove[] = []
     for (const id of ids) {
       const visual = this.visuals.get(id)
-      if (!visual) continue
+      if (!visual || visual.entity.attachedTo) continue
       const box = new THREE.Box3().setFromObject(visual.root)
       if (box.isEmpty()) continue
       // Surface under the entity's center, ignoring itself.
@@ -1344,6 +1079,9 @@ export class SceneManager {
         new THREE.Vector3(center.x, box.min.y - 0.01, center.z),
         new THREE.Vector3(0, -1, 0)
       )
+      // Labels are out of ray tests where they are made (makeUnpickable); a ray
+      // with a camera is the second guard against upstream issue 8.
+      down.camera = this.freeCam
       const others: THREE.Object3D[] = []
       for (const [otherId, v] of this.visuals) if (otherId !== id) others.push(v.root)
       const hits = down
@@ -1351,18 +1089,12 @@ export class SceneManager {
         .filter((h) => !(h.object instanceof THREE.Sprite))
       const surfaceY = hits.length > 0 ? Math.max(0, hits[0]!.point.y) : 0
       const newY = visual.root.position.y + (surfaceY - box.min.y)
-      updates.set(id, newY)
+      const t = visual.entity.transform
+      moves.push({ entityId: id, x: t.position.x, y: newY, z: t.position.z, rotationY: t.rotationY })
     }
-    if (updates.size === 0) return
-    s.mutate('snap to ground', (doc) => {
-      for (const scene of doc.scenes) {
-        for (const [id, y] of updates) {
-          const entity = scene.entities.find((e) => e.id === id)
-          if (entity && !entity.attachedTo) entity.transform.position.y = y
-        }
-      }
-    })
+    if (moves.length > 0) this.host.report({ kind: 'moved', moves })
   }
+
 
   /* --------------------------- camera commands -------------------------- */
 
@@ -1370,400 +1102,16 @@ export class SceneManager {
     if (!this.evaluator || !this.shot) return 35
     return this.evaluator.evaluate(this.currentState().time).camera.focalLength
   }
-
-  /** Closest camera mark at/before the playhead — the one live edits write to. */
-  private activeCameraMark() {
-    const shot = this.shot
-    if (!shot || shot.camera.marks.length === 0) return null
-    const t = this.currentState().time
-    const sorted = [...shot.camera.marks].sort((a, b) => a.time - b.time)
-    let active = sorted[0]!
-    for (const m of sorted) if (m.time <= t + 1e-6) active = m
-    return active
-  }
-
-  private setLens(focalLength: number): void {
-    const s = this.currentState()
-    const mark = this.activeCameraMark()
-    if (!mark) {
-      // No marks yet: drop one at the current view with this lens.
-      this.dropCameraMarkAtView(focalLength)
-      return
-    }
-    s.mutate('set lens', (doc) => {
-      for (const scene of doc.scenes) {
-        for (const shot of scene.shots) {
-          const m = shot.camera.marks.find((x) => x.id === mark.id)
-          if (m) m.focalLength = focalLength
-        }
-      }
-    })
-  }
-
-  private dropCameraMarkAtView(focalLength?: number): void {
-    const s = this.currentState()
-    const cam = s.lookThrough ? this.shotCam : this.freeCam
+  /** Where the view's own camera is and how it is aimed: the pose a "set camera here" keys. */
+  viewPose(): { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number } {
+    const cam = this.currentState().lookThrough ? this.shotCam : this.freeCam
     const pos = cam.position
     // Extract pan/tilt from the camera's world direction.
     const dir = new THREE.Vector3()
     cam.getWorldDirection(dir)
     const pan = headingOf({ x: dir.x, y: 0, z: dir.z })
     const tilt = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1))
-    s.dropCameraMark({ x: pos.x, y: pos.y, z: pos.z }, pan, tilt, focalLength ?? this.currentLens())
-    s.setSelection({ kind: 'camera' })
-  }
-
-  private autoFrame(size: Parameters<typeof frameSubjectMath>[0]): void {
-    const s = this.currentState()
-    // Frame the selected entity, or the first person in the scene.
-    let subjectId: string | null = s.selection?.kind === 'entity' ? s.selection.entityId : null
-    if (!subjectId) {
-      const person = this.docScene?.entities.find((e) => e.assetId.startsWith('person.'))
-      subjectId = person?.id ?? this.docScene?.entities[0]?.id ?? null
-    }
-    if (!subjectId || !this.shot || !this.evaluator) {
-      s.toast('Place a subject first, then auto-frame.', 'info')
-      return
-    }
-    const state = this.evaluator.evaluate(s.time)
-    const es = state.entities.find((e) => e.entityId === subjectId)
-    const entity = this.docScene!.entities.find((e) => e.id === subjectId)
-    if (!es || !entity) return
-
-    const subjectHeight = entityHeight(entity.assetId, entity.transform.scale, entity.params)
-    const lens = this.currentLens()
-    const { distance, targetHeight } = frameSubjectMath(
-      size,
-      subjectHeight,
-      this.shot.camera.sensorId,
-      lens,
-      this.shot.aspect
-    )
-    // Keep the current camera→subject azimuth; step back to `distance`.
-    const camState = state.camera
-    let az = Math.atan2(camState.position.x - es.position.x, camState.position.z - es.position.z)
-    if (!isFinite(az)) az = 0
-    const px = es.position.x + Math.sin(az) * distance
-    const pz = es.position.z + Math.cos(az) * distance
-    const py = es.position.y + targetHeight
-    const pan = headingOf({ x: es.position.x - px, y: 0, z: es.position.z - pz })
-    const dy = es.position.y + targetHeight - py
-    const tilt = Math.atan2(dy, distance)
-
-    const mark = this.activeCameraMark()
-    if (!mark) {
-      s.dropCameraMark({ x: px, y: py, z: pz }, pan, tilt, lens)
-    } else {
-      s.mutate('auto-frame', (doc) => {
-        for (const scene of doc.scenes) {
-          for (const shot of scene.shots) {
-            const m = shot.camera.marks.find((x) => x.id === mark.id)
-            if (m) {
-              m.position = { x: px, y: py, z: pz }
-              m.pan = pan
-              m.tilt = tilt
-            }
-          }
-        }
-      })
-    }
-    s.setSelection({ kind: 'camera' })
-  }
-
-  /* --------------------------- framing presets --------------------------- */
-
-  /**
-   * Subjects for framing presets: the selected entities if any are people
-   * (or anything explicitly selected), otherwise every person in the scene.
-   * Evaluated at the playhead so mid-move blocking frames correctly.
-   */
-  private framingSubjects(): { id: string; pos: THREE.Vector3; height: number }[] {
-    if (!this.evaluator || !this.docScene) return []
-    const s = this.currentState()
-    const state = this.evaluator.evaluate(s.time)
-    const selected = selectedEntityIds(s.selection)
-    let entities = this.docScene.entities.filter((e) => selected.includes(e.id))
-    if (entities.length < 2) {
-      entities = this.docScene.entities.filter((e) => e.assetId.startsWith('person.'))
-    }
-    if (entities.length === 0) entities = this.docScene.entities.slice(0, 2)
-    const out: { id: string; pos: THREE.Vector3; height: number }[] = []
-    for (const e of entities) {
-      const es = state.entities.find((x) => x.entityId === e.id)
-      if (!es) continue
-      out.push({
-        id: e.id,
-        pos: new THREE.Vector3(es.position.x, es.position.y, es.position.z),
-        height: entityHeight(e.assetId, e.transform.scale, e.params)
-      })
-    }
-    return out
-  }
-
-  /** Write a full pose to the active camera mark (or drop one if none). */
-  private writeCameraPose(
-    label: string,
-    pos: THREE.Vector3,
-    pan: number,
-    tilt: number,
-    roll?: number
-  ): void {
-    const s = this.currentState()
-    const lens = this.currentLens()
-    const mark = this.activeCameraMark()
-    if (!mark) {
-      s.dropCameraMark({ x: pos.x, y: pos.y, z: pos.z }, pan, tilt, lens)
-      if (roll !== undefined) {
-        const fresh = this.activeCameraMark()
-        if (fresh) {
-          s.mutate(label, (doc) => {
-            for (const scene of doc.scenes)
-              for (const shot of scene.shots) {
-                const m = shot.camera.marks.find((x) => x.id === fresh.id)
-                if (m) m.roll = roll
-              }
-          })
-        }
-      }
-    } else {
-      s.mutate(label, (doc) => {
-        for (const scene of doc.scenes)
-          for (const shot of scene.shots) {
-            const m = shot.camera.marks.find((x) => x.id === mark.id)
-            if (m) {
-              m.position = { x: pos.x, y: pos.y, z: pos.z }
-              m.pan = pan
-              m.tilt = tilt
-              if (roll !== undefined) m.roll = roll
-            }
-          }
-      })
-    }
-    s.setSelection({ kind: 'camera' })
-  }
-
-  private panTiltToward(from: THREE.Vector3, to: THREE.Vector3): { pan: number; tilt: number } {
-    const pan = headingOf({ x: to.x - from.x, y: 0, z: to.z - from.z })
-    const flat = Math.hypot(to.x - from.x, to.z - from.z)
-    const tilt = Math.atan2(to.y - from.y, Math.max(flat, 1e-4))
-    return { pan, tilt }
-  }
-
-  /** One-click cinematography: 2-shot, OTS, reverse, overhead, low, dutch. */
-  applyFraming(kind: import('../bus').FramingKind): void {
-    const s = this.currentState()
-    if (!this.shot || !this.evaluator) return
-    const subjects = this.framingSubjects()
-    const camState = this.evaluator.evaluate(s.time).camera
-    const camPos = new THREE.Vector3(
-      camState.position.x,
-      camState.position.y,
-      camState.position.z
-    )
-    if (subjects.length === 0) {
-      s.toast('Place at least one character first.', 'info')
-      return
-    }
-    const primary = subjects[0]!
-    const lens = this.currentLens()
-    const aspect = this.shot.aspect
-    const sensor = this.shot.camera.sensorId
-
-    if (kind === 'DUTCH') {
-      // Cycle the tilt of the horizon: level → right → left → level.
-      const mark = this.activeCameraMark()
-      const current = mark?.roll ?? 0
-      const next = Math.abs(current) < 0.05 ? 0.35 : current > 0 ? -0.35 : 0
-      const { pan, tilt } = this.panTiltToward(
-        camPos,
-        primary.pos.clone().add(new THREE.Vector3(0, primary.height * 0.85, 0))
-      )
-      this.writeCameraPose(
-        'dutch angle',
-        camPos,
-        mark ? mark.pan : pan,
-        mark ? mark.tilt : tilt,
-        next
-      )
-      s.toast(next === 0 ? 'Horizon level' : `Dutch ${next > 0 ? 'right' : 'left'}`, 'info')
-      return
-    }
-
-    if (kind === 'REV') {
-      // Reverse angle: swing 180° about the subjects' midpoint, same distance.
-      const mid =
-        subjects.length >= 2
-          ? subjects[0]!.pos.clone().add(subjects[1]!.pos).multiplyScalar(0.5)
-          : primary.pos.clone()
-      const pos = new THREE.Vector3(2 * mid.x - camPos.x, camPos.y, 2 * mid.z - camPos.z)
-      const look = mid.clone().setY(primary.pos.y + primary.height * 0.75)
-      const { pan, tilt } = this.panTiltToward(pos, look)
-      this.writeCameraPose('reverse angle', pos, pan, tilt)
-      return
-    }
-
-    if (kind === 'OTS') {
-      if (subjects.length < 2) {
-        s.toast('Over-the-shoulder needs two characters — select both.', 'info')
-        return
-      }
-      // Foreground shoulder = the subject closer to the current camera.
-      const [a, b] = subjects
-      const near = camPos.distanceTo(a!.pos) <= camPos.distanceTo(b!.pos) ? a! : b!
-      const far = near === a ? b! : a!
-      const back = near.pos.clone().sub(far.pos).setY(0).normalize()
-      if (back.lengthSq() < 1e-6) back.set(0, 0, 1)
-      const side = new THREE.Vector3(back.z, 0, -back.x)
-      // Keep the camera's current side of the axis so cutting stays on-line.
-      const camSide = camPos.clone().sub(near.pos)
-      if (camSide.dot(side) < 0) side.negate()
-      const pos = near.pos
-        .clone()
-        .add(back.multiplyScalar(0.75))
-        .add(side.multiplyScalar(0.45))
-        .setY(near.pos.y + near.height * 0.92)
-      const look = far.pos.clone().setY(far.pos.y + far.height * 0.88)
-      const { pan, tilt } = this.panTiltToward(pos, look)
-      this.writeCameraPose('over-the-shoulder', pos, pan, tilt)
-      return
-    }
-
-    if (kind === 'TOP') {
-      // Overhead: fit everyone with the vertical FOV, looking straight down.
-      const mid = new THREE.Vector3()
-      for (const sub of subjects) mid.add(sub.pos)
-      mid.multiplyScalar(1 / subjects.length)
-      let span = 3
-      for (const sub of subjects) span = Math.max(span, mid.distanceTo(sub.pos) * 2 + 2)
-      const vfov = verticalFov(sensor, lens, aspect)
-      const h = Math.max(4, span / 2 / Math.tan(vfov / 2) + 1)
-      const pos = new THREE.Vector3(mid.x, mid.y + h, mid.z + 0.01)
-      this.writeCameraPose('overhead', pos, camState.pan, -Math.PI / 2 + 0.001)
-      return
-    }
-
-    if (kind === 'LOW') {
-      // Low angle: knee height, looking up at the primary subject's head.
-      const toCam = camPos.clone().sub(primary.pos).setY(0)
-      if (toCam.lengthSq() < 1e-4) toCam.set(0, 0, 1)
-      const dist = THREE.MathUtils.clamp(toCam.length(), 1.6, 4)
-      toCam.normalize()
-      const pos = primary.pos
-        .clone()
-        .add(toCam.multiplyScalar(dist))
-        .setY(primary.pos.y + 0.35)
-      const look = primary.pos.clone().setY(primary.pos.y + primary.height * 0.95)
-      const { pan, tilt } = this.panTiltToward(pos, look)
-      this.writeCameraPose('low angle', pos, pan, tilt)
-      return
-    }
-
-    // 2S — group framing perpendicular to the pair (works for 3/4-shots too:
-    // it fits however many subjects are selected).
-    if (subjects.length < 2) {
-      s.toast('A two-shot needs two characters — select them first.', 'info')
-      return
-    }
-    const a = subjects[0]!
-    const b = subjects[subjects.length - 1]!
-    const mid = new THREE.Vector3()
-    for (const sub of subjects) mid.add(sub.pos)
-    mid.multiplyScalar(1 / subjects.length)
-    const axis = b.pos.clone().sub(a.pos).setY(0)
-    if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0)
-    axis.normalize()
-    const perp = new THREE.Vector3(axis.z, 0, -axis.x)
-    // Stay on the camera's current side of the line (the 180° rule).
-    if (camPos.clone().sub(mid).dot(perp) < 0) perp.negate()
-    let span = 0
-    for (const sub of subjects) {
-      span = Math.max(span, Math.abs(sub.pos.clone().sub(mid).dot(axis)) * 2)
-    }
-    span += 1.6 // shoulder margin on both ends
-    const tallest = Math.max(...subjects.map((sub) => sub.height))
-    const hfov = horizontalFov(sensor, lens)
-    const vfov = verticalFov(sensor, lens, aspect)
-    const dist = Math.max(
-      span / 2 / Math.tan(hfov / 2),
-      (tallest + 0.4) / 2 / Math.tan(vfov / 2),
-      1.5
-    )
-    const pos = mid.clone().add(perp.multiplyScalar(dist)).setY(mid.y + tallest * 0.62)
-    const look = mid.clone().setY(mid.y + tallest * 0.55)
-    const { pan, tilt } = this.panTiltToward(pos, look)
-    this.writeCameraPose(subjects.length > 2 ? 'group shot' : 'two-shot', pos, pan, tilt)
-  }
-
-  /**
-   * Apply a classic camera-move preset (orbit, crane, drone follow, vertigo…)
-   * to the active camera: generates marks over the whole shot relative to the
-   * subject — sampling the subject's own motion so moves ride along with a
-   * flying plane or a walking actor. Enables aim-lock tracking when the move
-   * calls for it. One undo step; adjust any mark afterwards.
-   */
-  applyCameraMove(presetId: string): void {
-    const s = this.currentState()
-    const preset = CAMERA_MOVE_PRESETS.find((p) => p.id === presetId)
-    if (!preset || !this.shot || !this.evaluator || !this.docScene) return
-    const subjects = this.framingSubjects()
-    const subject = subjects[0]
-    if (!subject) {
-      s.toast('Place a subject first — camera moves are built around one.', 'info')
-      return
-    }
-    const entity = this.docScene.entities.find((e) => e.id === subject.id)!
-    const evaluator = this.evaluator
-    const cam0 = evaluator.evaluate(0).camera
-    const duration = this.shot.duration
-    const specs = preset.generate({
-      subjectAt: (t) => {
-        const st = evaluator.evaluate(Math.min(Math.max(t, 0), duration))
-        const es = st.entities.find((e) => e.entityId === subject.id)
-        return es
-          ? { x: es.position.x, y: es.position.y, z: es.position.z, heading: es.heading }
-          : { x: subject.pos.x, y: subject.pos.y, z: subject.pos.z, heading: 0 }
-      },
-      subjectHeight: entityHeight(entity.assetId, entity.transform.scale, entity.params),
-      camera: {
-        x: cam0.position.x,
-        y: cam0.position.y,
-        z: cam0.position.z,
-        pan: cam0.pan,
-        tilt: cam0.tilt,
-        focalLength: cam0.focalLength
-      },
-      duration
-    })
-    const shotId = this.shot.id
-    const marks = specs.map((spec) => ({
-      id: newId('cmark'),
-      time: spec.time,
-      hold: spec.hold,
-      easeIn: spec.easeIn,
-      easeOut: spec.easeOut,
-      position: { ...spec.position },
-      pan: spec.pan,
-      tilt: spec.tilt,
-      roll: spec.roll,
-      focalLength: spec.focalLength
-    }))
-    s.mutate(`camera move: ${preset.name}`, (doc) => {
-      for (const scene of doc.scenes) {
-        const shot =
-          scene.shots.find((x) => x.id === shotId) ?? scene.drafts?.find((x) => x.id === shotId)
-        if (!shot) continue
-        shot.camera.marks = marks
-        // Aim-lock moves stay glued to the subject even if marks are re-timed
-        // or dragged; framed moves (whip pan, static pan) aim by their marks.
-        if (preset.track) shot.camera.trackEntityId = subject.id
-        else delete shot.camera.trackEntityId
-      }
-    })
-    s.setSelection({ kind: 'camera' })
-    s.toast(
-      `${preset.name} on ${entity.label?.text || entity.name} — ▶ to watch, then drag any mark to adjust.`,
-      'success'
-    )
+    return { x: pos.x, y: pos.y, z: pos.z, pan, tilt, focalLength: this.currentLens() }
   }
 
   /**
@@ -1784,228 +1132,20 @@ export class SceneManager {
     return { x: ahead.x, z: ahead.z, heading }
   }
 
-  /* ------------------------------ recording ----------------------------- */
-
-  private beginRecording(): void {
-    this.recSamples = []
-    this.entitySamples = []
-    this.recStartedAt = performance.now()
-    this.recPrevFrame = performance.now()
-    this.recLens = this.currentLens()
-    const s = this.currentState()
-    const tune = RECORD_TUNING[s.recordControl]
-
-    // Tame the viewport controls while recording — Precise mode flies the
-    // camera at a fraction of editing speed and adds damping so moves land
-    // where you intend them.
-    this.savedOrbitSpeeds = {
-      rotate: this.controls.rotateSpeed,
-      pan: this.controls.panSpeed,
-      zoom: this.controls.zoomSpeed
-    }
-    this.controls.rotateSpeed = tune.orbit
-    this.controls.panSpeed = tune.orbit
-    this.controls.zoomSpeed = tune.orbit
-    this.controls.enableDamping = true
-    this.controls.dampingFactor = tune.damping
-
-    // Target: a single selected entity means "record ITS move" (puppeteer
-    // with the cursor); anything else records the camera.
-    const ids = selectedEntityIds(s.selection)
-    this.recTarget = ids.length === 1 ? ids[0]! : 'camera'
-
-    // Playback-synced when there is other motion to perform against — the
-    // existing choreography replays while you record, so a camera flight
-    // (or a second character) lands in sync with it.
-    const take = this.docScene?.blocking.find((b) => b.id === this.shot?.blockingTakeId)
-    const hasOtherMotion =
-      this.recTarget === 'camera'
-        ? !!take?.tracks.some((t) => t.marks.length > 0)
-        : !!take?.tracks.some((t) => t.entityId !== this.recTarget && t.marks.length > 0) ||
-          (this.shot?.camera.marks.length ?? 0) > 0
-    this.recPlaybackSynced = hasOtherMotion
-
-    if (this.recPlaybackSynced) {
-      s.setTime(0)
-      s.setPlaying(true)
-    } else {
-      s.setPlaying(false)
-    }
-
-    if (this.recTarget === 'camera') {
-      s.toast(
-        this.recPlaybackSynced
-          ? 'Recording camera — the blocking replays while you fly the viewport. Stops at the end of the shot.'
-          : 'Recording — fly the viewport; the shot camera follows. Click ■ to stop.',
-        'info'
-      )
-    } else {
-      // Start the flight plane at the entity's current altitude so props
-      // already in the air (or on tables) record from where they sit.
-      const startPos = this.visuals.get(this.recTarget)?.root.position
-      this.recHeight = startPos?.y ?? 0
-      this.recCursor.copy(startPos ?? new THREE.Vector3())
-      this.controls.enableZoom = false // wheel = altitude while puppeteering
-      s.toast(
-        this.recPlaybackSynced
-          ? 'Recording performance — steer with the cursor while the rest replays. Scroll = altitude.'
-          : 'Recording performance — steer with the cursor; scroll wheel raises/lowers it (fly a plate, a plane, debris). Click ■ to stop.',
-        'info'
-      )
-    }
-  }
-
-  private finishRecording(): void {
-    const s = this.currentState()
-    s.setPlaying(false)
-    this.controls.enableZoom = true
-    this.controls.enableDamping = false
-    if (this.savedOrbitSpeeds) {
-      this.controls.rotateSpeed = this.savedOrbitSpeeds.rotate
-      this.controls.panSpeed = this.savedOrbitSpeeds.pan
-      this.controls.zoomSpeed = this.savedOrbitSpeeds.zoom
-      this.savedOrbitSpeeds = null
-    }
-    if (this.recTarget !== 'camera') {
-      this.finishEntityRecording()
-      return
-    }
-    const shotId = this.shot?.id
-    const samples = this.recSamples
-    this.recSamples = []
-    if (!shotId || samples.length < 5) {
-      if (samples.length > 0) s.toast('Recording too short — nothing saved.', 'info')
-      return
-    }
-    const length = this.recPlaybackSynced
-      ? (this.shot?.duration ?? 5)
-      : Math.min(60, Math.max(0.5, samples[samples.length - 1]!.t))
-    // Downsample to a mark every 250ms (plus the final pose). Marks with
-    // zero easing replay the move exactly; the rig still layers on top.
-    const step = 0.25
-    const lens = this.recLens
-    const marks: import('@engine/types').CameraMark[] = []
-    let cursor = 0
-    for (let t = 0; t <= length + 1e-6; t += step) {
-      while (cursor < samples.length - 1 && samples[cursor]!.t < t) cursor++
-      const sm = samples[cursor]!
-      marks.push({
-        id: newId('cmark'),
-        time: Math.min(t, length),
-        hold: 0,
-        easeIn: 0,
-        easeOut: 0,
-        position: { x: sm.pos.x, y: sm.pos.y, z: sm.pos.z },
-        pan: sm.pan,
-        tilt: sm.tilt,
-        roll: sm.roll,
-        focalLength: lens
-      })
-    }
-    s.mutate('record camera move', (doc) => {
-      for (const scene of doc.scenes) {
-        const shot =
-          scene.shots.find((x) => x.id === shotId) ?? scene.drafts?.find((x) => x.id === shotId)
-        if (shot) {
-          shot.camera.marks = marks
-          if (!this.recPlaybackSynced) shot.duration = Math.round(length * 10) / 10
-        }
-      }
-    })
-    s.setSelection({ kind: 'camera' })
-    // Instant dailies: show the filmmaker THE SHOT, not the editor view.
-    s.setLookThrough(true)
-    s.setTime(0)
-    s.setPlaying(true)
-    s.toast(
-      `Recorded ${length.toFixed(1)}s — playing back your shot. Press C to exit the camera view.`,
-      'success'
-    )
-  }
-
-  /** Convert a puppeteered entity performance into actor marks. */
-  private finishEntityRecording(): void {
-    const s = this.currentState()
-    const entityId = this.recTarget
-    const shotId = this.shot?.id
-    const samples = this.entitySamples
-    this.entitySamples = []
-    if (!shotId || samples.length < 5) {
-      if (samples.length > 0) s.toast('Recording too short — nothing saved.', 'info')
-      return
-    }
-    const length = this.recPlaybackSynced
-      ? (this.shot?.duration ?? 5)
-      : Math.min(60, Math.max(0.5, samples[samples.length - 1]!.t))
-
-    const step = 0.25
-    const marks: import('@engine/types').ActorMark[] = []
-    let cursor = 0
-    let prev: { x: number; z: number } | null = null
-    for (let t = 0; t <= length + 1e-6; t += step) {
-      while (cursor < samples.length - 1 && samples[cursor]!.t < t) cursor++
-      const sm = samples[cursor]!
-      // Gait for the leg ENDING at this mark, from its implied speed.
-      let gait: import('@engine/types').GaitId = 'walk'
-      if (prev) {
-        const speed = Math.hypot(sm.x - prev.x, sm.z - prev.z) / step
-        gait = speed > 3.4 ? 'run' : speed > 2.0 ? 'jog' : 'walk'
-      }
-      marks.push({
-        id: newId('mark'),
-        time: Math.min(t, length),
-        hold: 0,
-        easeIn: 0,
-        easeOut: 0,
-        position: { x: sm.x, y: sm.y, z: sm.z }, // altitude preserved — flights replay
-        gait
-      })
-      prev = { x: sm.x, z: sm.z }
-    }
-
-    s.mutate('record performance', (doc) => {
-      for (const scene of doc.scenes) {
-        const shot =
-          scene.shots.find((x) => x.id === shotId) ?? scene.drafts?.find((x) => x.id === shotId)
-        if (!shot) continue
-        const take = scene.blocking.find((b) => b.id === shot.blockingTakeId)
-        if (!take) continue
-        let track = take.tracks.find((tr) => tr.entityId === entityId)
-        if (!track) {
-          track = { entityId, marks: [] }
-          take.tracks.push(track)
-        }
-        track.marks = marks
-        if (!this.recPlaybackSynced) shot.duration = Math.round(length * 10) / 10
-      }
-    })
-    s.setSelection({ kind: 'entity', entityId })
-    // Replay the performance immediately so the take can be judged.
-    s.setTime(0)
-    s.setPlaying(true)
-    s.toast(
-      `Performance recorded — ${marks.length} marks over ${length.toFixed(1)}s. Now select the camera and ● Record to fly it while this replays.`,
-      'success'
-    )
-  }
-
   /* ------------------------------- playback ----------------------------- */
 
   private applyTime(t: number): void {
     if (!this.evaluator || !this.shot) return
     const state = this.evaluator.evaluate(t)
-    const live = this.currentState()
-    const puppeteering = live.recording && this.recTarget !== 'camera' ? this.recTarget : null
 
     for (const es of state.entities) {
       const visual = this.visuals.get(es.entityId)
       if (!visual) continue
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose every frame would freeze the drag in place. Same for
-      // every member of a live group drag and a puppeteered recording target.
+      // every member of a live group drag.
       if (this.transform.dragging && this.dragStart?.has(es.entityId)) continue
       if (this.transform.dragging && this.transform.object === visual.root) continue
-      if (puppeteering === es.entityId) continue
       visual.root.position.set(es.position.x, es.position.y, es.position.z)
       // Static entities keep their authored Y (a lamp stays on its table);
       // tracked and MARRIED entities take the evaluator's Y (a rider keeps
@@ -2080,7 +1220,6 @@ export class SceneManager {
         if (!e.attachedTo || !e.attachedLocal) continue
         if (this.entityHasTrack(e.id)) continue
         if (this.transform.dragging && this.dragStart?.has(e.id)) continue // being adjusted
-        if (puppeteering === e.id) continue
         const parent = this.visuals.get(e.attachedTo)
         if (!parent) continue
         const h = parent.root.rotation.y
@@ -2127,84 +1266,21 @@ export class SceneManager {
     // view concurrently would perturb it mid-frame.
     if (this.suspendLive) return
 
-    const s = this.currentState()
+    let s = this.currentState()
     if (s.playing && this.shot) {
-      let t = s.time + dt
-      if (t >= this.shot.duration) t = 0 // loop
-      s.setTime(t)
+      const t = s.time + dt
+      if (t < this.shot.duration) this.host.setClock({ time: t })
+      else if (s.loop) this.host.setClock({ time: 0 })
+      // A shot that does not loop stops on its last moment.
+      else this.host.setClock({ time: this.shot.duration, playing: false })
+      s = this.currentState()
     }
     this.applyTime(s.time)
     this.controls.update()
     if (this.viewHelper?.animating) this.viewHelper.update(dt)
 
-    // Live recording. Playback-synced recordings sample against the shot
-    // clock (the choreography replays underneath); free recordings run on
-    // wall time and define the shot duration when stopped.
-    if (s.recording) {
-      const t = this.recPlaybackSynced ? s.time : (now - this.recStartedAt) / 1000
-      // Playback wrapped past the end before the auto-stop fired — end now
-      // rather than recording a second lap over the first.
-      const lastT =
-        this.recTarget === 'camera'
-          ? this.recSamples[this.recSamples.length - 1]?.t
-          : this.entitySamples[this.entitySamples.length - 1]?.t
-      if (this.recPlaybackSynced && lastT !== undefined && t < lastT) {
-        s.setRecording(false)
-        return
-      }
-      if (this.recTarget === 'camera') {
-        // The shot camera mirrors the free camera — what you see is the shot.
-        this.shotCam.position.copy(this.freeCam.position)
-        const e = new THREE.Euler().setFromQuaternion(this.freeCam.quaternion, 'YXZ')
-        this.shotCam.rotation.set(e.x, e.y, e.z, 'YXZ')
-        this.recSamples.push({
-          t,
-          pos: this.freeCam.position.clone(),
-          pan: e.y,
-          tilt: e.x,
-          roll: e.z
-        })
-      } else {
-        // Puppeteer: the selected entity chases the point under the cursor
-        // on its FLIGHT PLANE (scroll wheel raises/lowers it — a plate can
-        // arc through the air, a plane can climb), facing travel direction.
-        // The chase is SMOOTHED and speed-capped per the Control setting so
-        // a twitchy mouse doesn't become a twitchy performance.
-        this.raycaster.setFromCamera(this.lastPointerNdc, this.freeCam)
-        const flightPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.recHeight)
-        const point = new THREE.Vector3()
-        const hit = this.raycaster.ray.intersectPlane(flightPlane, point)
-        const visual = this.visuals.get(this.recTarget)
-        if (hit && visual) {
-          const tune = RECORD_TUNING[s.recordControl]
-          const dt = Math.min(0.1, Math.max(1 / 240, (now - this.recPrevFrame) / 1000))
-          this.recPrevFrame = now
-          point.y = this.recHeight
-          // Exponential approach toward the cursor…
-          const k = 1 - Math.exp(-tune.rate * dt)
-          const step = point.clone().sub(this.recCursor).multiplyScalar(k)
-          // …clamped to a max speed so precision mode can't overshoot.
-          const maxStep = tune.maxSpeed * dt
-          if (step.length() > maxStep) step.setLength(maxStep)
-          this.recCursor.add(step)
-          const dx = this.recCursor.x - visual.root.position.x
-          const dz = this.recCursor.z - visual.root.position.z
-          if (dx * dx + dz * dz > 1e-6) {
-            visual.root.rotation.y = headingOf({ x: dx, y: 0, z: dz })
-          }
-          visual.root.position.copy(this.recCursor)
-          this.entitySamples.push({ t, x: this.recCursor.x, y: this.recCursor.y, z: this.recCursor.z })
-        }
-      }
-      // Auto-stop: at the end of the shot when synced, at 60s otherwise.
-      const cap = this.recPlaybackSynced ? (this.shot?.duration ?? 60) - 1 / 60 : 60
-      if (t >= cap) s.setRecording(false)
-    }
-
     // Resize
-    const rect = this.canvas.getBoundingClientRect()
-    const w = Math.max(1, Math.floor(rect.width))
-    const h = Math.max(1, Math.floor(rect.height))
+    const { w, h } = this.viewSize
     const size = this.renderer.getSize(new THREE.Vector2())
     if (size.x !== w || size.y !== h) {
       this.renderer.setSize(w, h, false)
@@ -2213,9 +1289,7 @@ export class SceneManager {
     }
 
     this.overlay.visible = s.mode !== 'deliver'
-    // While recording, the free camera IS the shot camera — a body visual
-    // at your own eye position would fill the frame.
-    this.cameraBody.visible = !s.lookThrough && s.mode !== 'deliver' && !s.recording
+    this.cameraBody.visible = !s.lookThrough && s.mode !== 'deliver'
 
     if (s.lookThrough || s.mode === 'deliver') {
       // Letterboxed shot-camera view.
@@ -2246,7 +1320,7 @@ export class SceneManager {
       // Picture-in-picture live shot preview (bottom-right): always shows
       // what the SHOT camera sees — chrome-free, like the export will be.
       // (mode is never 'deliver' in this branch — that renders look-through)
-      if (s.pipSize !== 'off' && this.shot && !s.recording) {
+      if (s.pipSize !== 'off' && this.shot) {
         const frac = s.pipSize === 'small' ? 0.18 : s.pipSize === 'large' ? 0.42 : 0.28
         const aspect = ASPECT_RATIOS[this.shot.aspect]
         const pw = Math.max(120, Math.round(w * frac))
@@ -2255,17 +1329,10 @@ export class SceneManager {
         const px = w - pw - margin
         const py = margin // GL viewport origin is bottom-left
 
+        // The aids group holds the camera body, the selection boxes and the
+        // gizmo too, so hiding it is hiding them all.
         const overlayWas = this.overlay.visible
-        const bodyWas = this.cameraBody.visible
-        const selWas = this.selectionBox.visible
-        const gizmo = this.transform.getHelper
-          ? this.transform.getHelper()
-          : (this.transform as unknown as THREE.Object3D)
-        const gizmoWas = gizmo.visible
         this.overlay.visible = false
-        this.cameraBody.visible = false
-        this.selectionBox.visible = false
-        gizmo.visible = false
 
         // The PiP mirrors the shot as it will export — selection tint is
         // editor chrome and must not color it.
@@ -2287,9 +1354,6 @@ export class SceneManager {
           t.mat.emissiveIntensity = 0.12
         }
         this.overlay.visible = overlayWas
-        this.cameraBody.visible = bodyWas
-        this.selectionBox.visible = selWas
-        gizmo.visible = gizmoWas
         this.onPipRect?.({ x: px, y: h - py - ph, w: pw, h: ph })
       } else {
         this.onPipRect?.(null)
@@ -2301,7 +1365,7 @@ export class SceneManager {
       // Skip it while the PiP is open: three's ViewHelper hardcodes the same
       // bottom-right corner the PiP overlay occupies.
       const pipOpen = s.pipSize !== 'off' && this.shot !== null
-      if (!s.recording && !pipOpen) {
+      if (!pipOpen) {
         this.renderer.setViewport(0, 0, w, h)
         // autoClear must be off here: the helper's internal render() would
         // otherwise clear the whole canvas (clears ignore viewports), wiping
@@ -2325,6 +1389,9 @@ export class SceneManager {
         this.selectionBox.visible = true
       }
     }
+
+    this.counts.frames++
+    if (this.counts.frames === 1) this.onFirstFrame?.()
   }
 
   /* -------------------------- export render hook ------------------------ */
@@ -2379,11 +1446,10 @@ export class SceneManager {
     }
   ): void {
     this.applyTime(t)
+    // Editor aids must never reach an export. All of them hang under this one
+    // group: grid, marks, paths, camera body, every selection box, the gizmo.
     const overlayWas = this.overlay.visible
     this.overlay.visible = false
-    // Scans are editor staging only — never in exports (determinism contract).
-    const scansWas = this.scansGroup.visible
-    this.scansGroup.visible = false
     // Entities the filmmaker excluded from exports stay editor-only.
     const excludedStates: [THREE.Object3D, boolean][] = []
     for (const v of this.visuals.values()) {
@@ -2392,12 +1458,6 @@ export class SceneManager {
         v.root.visible = false
       }
     }
-    // Editor chrome must never reach an export: selection box + gizmo.
-    const selectionWas = this.selectionBox.visible
-    this.selectionBox.visible = false
-    const gizmo = this.transform.getHelper ? this.transform.getHelper() : (this.transform as unknown as THREE.Object3D)
-    const gizmoWas = gizmo.visible
-    gizmo.visible = false
     const labelStates: [THREE.Sprite, boolean][] = []
     for (const v of this.visuals.values()) {
       if (v.label) {
@@ -2458,48 +1518,9 @@ export class SceneManager {
         t.mat.emissiveIntensity = w.intensity
       }
     })
-    this.scansGroup.visible = scansWas
     this.overlay.visible = overlayWas
-    this.selectionBox.visible = selectionWas
-    gizmo.visible = gizmoWas
     for (const [sprite, was] of labelStates) sprite.visible = was
     for (const [root, was] of excludedStates) root.visible = was
   }
 
-  /** Top-down blocking diagram camera + overlay paths forced visible. */
-  renderTopDown(exportRenderer: THREE.WebGLRenderer, width: number, height: number): void {
-    // Fit an ortho camera around everything interesting.
-    const box = new THREE.Box3()
-    for (const v of this.visuals.values()) box.expandByObject(v.root)
-    for (const m of this.markObjects) box.expandByObject(m)
-    if (box.isEmpty()) box.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 2, 5))
-    const center = box.getCenter(new THREE.Vector3())
-    const size = box.getSize(new THREE.Vector3())
-    const span = Math.max(size.x, size.z) * 0.65 + 2
-    const cam = new THREE.OrthographicCamera(-span, span, span * (height / width), -span * (height / width), 0.1, 200)
-    cam.position.set(center.x, 60, center.z)
-    cam.up.set(0, 0, -1)
-    cam.lookAt(center.x, 0, center.z)
-
-    this.applyTime(0)
-    const overlayWas = this.overlay.visible
-    const camBodyWas = this.cameraBody.visible
-    const scansWas = this.scansGroup.visible
-    const marksWas = this.marksGroup.visible
-    const pathsWas = this.pathsGroup.visible
-    this.overlay.visible = true
-    this.cameraBody.visible = true
-    this.scansGroup.visible = false
-    // The blocking diagram is ABOUT the marks and paths — force them on even if
-    // the editor HUD toggles have hidden them.
-    this.marksGroup.visible = true
-    this.pathsGroup.visible = true
-    exportRenderer.setSize(width, height, false)
-    exportRenderer.render(this.scene, cam)
-    this.overlay.visible = overlayWas
-    this.cameraBody.visible = camBodyWas
-    this.scansGroup.visible = scansWas
-    this.marksGroup.visible = marksWas
-    this.pathsGroup.visible = pathsWas
-  }
 }

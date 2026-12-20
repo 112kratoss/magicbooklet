@@ -73,8 +73,8 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Twenty of the twenty-two files are byte-identical to the pinned commit. Two are
-changed, and each says so in its first line:
+Eighteen of the twenty-two files are byte-identical to the pinned commit. Four
+are changed, and each says so in its first line:
 
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
@@ -85,6 +85,87 @@ changed, and each says so in its first line:
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
+- `viewport/SceneManager.ts`: the viewport class, rewritten where it met
+  upstream's editor. "The viewport" below says what changed and why.
+- `viewport/builders.ts`: its two engine imports name the engine's files by
+  relative path (`../engine/types`, `../engine/assets`) where upstream used a
+  build alias (`@engine/*`). Nothing else in the file differs.
+
+## The viewport
+
+`viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
+belonged to upstream's desktop editor taken out and four defects fixed. It went
+from 2,505 lines to about 1,530.
+
+How it is driven:
+
+- **A host is handed in.** The constructor is `new SceneManager(canvas, host)`.
+  Upstream imported a module-level store (`../store`) and an event bus
+  (`../bus`); the class now reads `host.getState()`, subscribes with
+  `host.subscribe()` and has no module-level state. The host's types are
+  `src/lib/layout-view-host.ts`. The bus's commands became methods
+  (`focusSelection`, `viewPose`).
+- **It never writes the document.** Upstream edited the whole document from
+  inside the renderer in eleven places. Each is gone or became one
+  `host.report(gesture)`: a press that picks (`picked`), the place tool
+  (`placed`), the mark tool (`markDropped`, `cameraMarkDropped`), the end of a
+  gizmo drag and the drop to the ground (`moved`), a drag of the camera body
+  (`cameraMoved`). `revertToDocument()` puts the visuals back when the owner of
+  the document refuses a move.
+- **It shows no words.** Upstream's toasts are gone: the view reports, and the
+  studio's own module holds every sentence a creator reads.
+
+Removed, because the studio does not have the feature or does it elsewhere:
+
+- 3D scans (Gaussian splats) and the package they need, and loading a custom
+  glTF model from a project folder.
+- Recording a camera flight or a performance by hand, with its wheel and
+  pointer-move listeners.
+- Setting the lens, auto-framing, the framing presets and applying a
+  camera-move preset: each wrote the document, and the studio's operations do
+  that now. Duplicate, delete and select-all went with the key handler.
+- The `window` keydown listener: the studio hears keys on its own root.
+- The top-down diagram render, and the `window.__blockout_scene` global.
+
+Defects fixed:
+
+1. **Nothing could be placed once any entity had a label** (upstream issue 8).
+   Two rays with no camera ran through entity roots that hold label sprites,
+   and three.js throws on a sprite when the ray has no camera. Label sprites,
+   time labels and mark numbers are taken out of ray tests where they are made
+   (`makeUnpickable`), and both rays are given a camera as a second guard.
+2. **Selection boxes reached exported frames.** The boxes around the other
+   members of a multi-selection were added to the scene's root, which
+   `renderFrameAt` did not hide. Every editor aid (grid, marks, paths, camera
+   body, every selection box, the gizmo) now hangs under one group, hidden as
+   one.
+3. **The export renderer's tone mapping differed from the viewport's.** The
+   viewport set ACES at 1.45 and upstream's export renderer set none. Every
+   renderer is now set up by `configureRenderer` in
+   `src/lib/layout-view-looks.ts`, from one table.
+4. **Every edit rebuilt far too much.** An edit hands the view new objects for
+   every entity, and upstream compared them by identity, so every person with
+   parameters was rebuilt, every label's canvas drawn again and every mark and
+   path rebuilt, on every edit anywhere. They are compared by value now
+   (`src/lib/layout-view-diff.ts`): an entity is rebuilt when its asset or
+   parameters change, a label when its words or colour change, the marks and
+   paths when what they are drawn from changes, the lights when the
+   environment changes.
+
+Also changed:
+
+- The shadow type is `PCFShadowMap`, named outright. three 0.187 no longer
+  draws the `PCFSoftShadowMap` upstream asked for and warns on every renderer.
+- three's add-ons are imported from `three/addons/*`.
+- A press picks on the way up and only if it stayed put, so starting an orbit
+  over a subject no longer selects it.
+- A shot that does not loop stops on its last moment.
+- The canvas's size is kept by a `ResizeObserver`; upstream measured layout on
+  every frame.
+- `dispose()` frees the scene's geometries, materials and textures and gives
+  the WebGL context back. Upstream disposed the renderer alone.
+- `counts` totals what was built and drawn, and `onFirstFrame` fires once, for
+  the page and its tests.
 
 ## Removed motion presets
 
