@@ -152,6 +152,18 @@ export const MCP_ROUTE_MAX_DURATION_SECONDS = 300;
 export const MCP_GENERATION_WAIT_MAX_SECONDS = 45;
 export const MCP_GENERATION_WAIT_SUGGESTED_SECONDS = 30;
 export const MCP_GENERATION_POLL_INTERVAL_MS = 3_000;
+/**
+ * The wait enhance_prompt states for its caller, of which the enhancer gives Kie all but its own
+ * margin (`promptEnhancerDeadlineMsForWait`): 50 s. An agent's client states no wait in a header,
+ * and a caller that states none is held to 25 s, which a long video brief never met: the first
+ * writer takes 24 to 42 s on one, and with 13 s left at the hedge the second writer was never
+ * asked, so the call failed and was refunded (2026-12-20). The client gives up after about 60
+ * seconds, as above (ChatGPT and Codex; Claude.ai documents 300 s and Claude Code waits far
+ * longer), and the call spends some of that before the enhancer's clock starts (a cold start, the
+ * token lookup, the daily spend check), so 55. An answer later than the client's wait is charged
+ * and never shown.
+ */
+export const MCP_ENHANCE_CALLER_WAIT_MS = 55_000;
 export const MCP_LIST_PAGE_MAX = 50;
 
 /** How upload_input's answer names the file it staged, each kind with its own article. */
@@ -1206,6 +1218,7 @@ const enhancePromptTool = defineTool({
       userId: context.userId,
       request: context.request,
       client: context.createAdminSupabase,
+      callerWaitMs: MCP_ENHANCE_CALLER_WAIT_MS,
     });
     const cost = services.promptEnhancementCost();
     if (!result.ok) {

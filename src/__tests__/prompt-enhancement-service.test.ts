@@ -295,10 +295,13 @@ describe('enhancePromptForUser', () => {
 
   // An answer that lands after the caller has given up is charged and never shown,
   // so Kie gets what the caller waits, less what the route itself spent first.
-  it.each<{ caller: string; headers: Record<string, string>; deadlineMs: number }>([
+  it.each<{ caller: string; headers: Record<string, string>; callerWaitMs?: number; deadlineMs: number }>([
     { caller: 'an app that has not said how long it waits', headers: { 'x-magicbooklet-client': 'mobile' }, deadlineMs: 25_000 },
     { caller: 'a caller that states 70 s', headers: { 'x-magicbooklet-wait-ms': '70000' }, deadlineMs: 53_000 },
-  ])('gives Kie only the time $caller can wait for, counted from the request’s arrival', async ({ headers, deadlineMs }) => {
+    // The MCP server's request comes from an agent's client, which states no wait in a header,
+    // so the server states the client's wait itself.
+    { caller: 'an agent, as the MCP server states it', headers: {}, callerWaitMs: 55_000, deadlineMs: 50_000 },
+  ])('gives Kie only the time $caller can wait for, counted from the request’s arrival', async ({ headers, callerWaitMs, deadlineMs }) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const client = createClient({ remainingCredits: 41 });
@@ -319,6 +322,7 @@ describe('enhancePromptForUser', () => {
         userId: 'user-1',
         request: new Request('http://localhost/api/enhance-prompt', { method: 'POST', headers }),
         client: client.client,
+        ...(callerWaitMs === undefined ? {} : { callerWaitMs }),
       });
 
       expect(callPromptEnhancerMock.mock.lastCall?.[2]).toMatchObject({ deadlineMs: deadlineMs - 3_000 });
