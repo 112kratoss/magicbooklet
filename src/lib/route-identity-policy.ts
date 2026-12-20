@@ -221,6 +221,13 @@ const REGISTERED_ROUTES = [
   '/api/workflow-canvases/[id]/assistant/messages',
   '/api/workflow-canvases/[id]/assistant/proposals/[proposalId]/apply',
   '/api/workflow-canvases/[id]/assistant/proposals/[proposalId]/discard',
+  // Layout Studio: a creator's 3D layouts, their history and the clips exported from them.
+  // Signed-in accounts only at first (plan decision 8), and nothing here spends a credit.
+  '/api/layouts',
+  '/api/layouts/[id]',
+  '/api/layouts/[id]/history',
+  '/api/layouts/[id]/history/[entryId]/restore',
+  '/api/layouts/[id]/exports',
   '/api/workflow-shares/[shareId]',
   '/api/workflow-shares/[shareId]/import',
   '/api/workflow-blueprint',
