@@ -38,7 +38,7 @@ describe('a reference video’s layout chip', () => {
     const onToggle = vi.fn();
     renderTile(role(false, onToggle));
 
-    const chip = screen.getByRole('button', { name: 'Use Video reference 2 as the layout' });
+    const chip = screen.getByRole('button', { name: 'Use as layout: Video reference 2' });
     expect(chip).toHaveTextContent('Use as layout');
     // An unmarked tile is drawn as every other clip's: no role on its frame, no accent.
     expect(screen.queryByText('Layout', { exact: true })).not.toBeInTheDocument();
@@ -58,9 +58,9 @@ describe('a reference video’s layout chip', () => {
     expect(tile).not.toHaveClass('border-[var(--ui-border-subtle)]');
     expect(within(tile).getByText('Layout', { exact: true })).toBeInTheDocument();
     // The chip says what a press does now, not what the tile is.
-    const chip = screen.getByRole('button', { name: 'Stop using Video reference 2 as the layout' });
+    const chip = screen.getByRole('button', { name: 'Unmark layout: Video reference 2' });
     expect(chip).toHaveTextContent('Unmark layout');
-    expect(screen.queryByRole('button', { name: 'Use Video reference 2 as the layout' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use as layout: Video reference 2' })).not.toBeInTheDocument();
 
     fireEvent.click(chip);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -81,7 +81,7 @@ describe('a reference video’s layout chip', () => {
         />
       </ul>,
     );
-    expect(screen.getByRole('button', { name: 'Use Video reference 2 as the layout' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use as layout: Video reference 2' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Replace ${NAME} with your own clip` })).toBeInTheDocument();
   });
 

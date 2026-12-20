@@ -239,8 +239,11 @@ describe('the words', () => {
     expect(LAYOUT_REFERENCE_WORDS.mark).toBe('Use as layout');
     expect(LAYOUT_REFERENCE_WORDS.unmark).toBe('Unmark layout');
     expect(LAYOUT_REFERENCE_WORDS.badge).toBe('Layout');
-    expect(LAYOUT_REFERENCE_WORDS.markLabel('Video reference 2')).toBe('Use Video reference 2 as the layout');
-    expect(LAYOUT_REFERENCE_WORDS.unmarkLabel('Video reference 2')).toBe('Stop using Video reference 2 as the layout');
+    // A chip's name for a reader opens with the words on it (WCAG 2.5.3, label in name).
+    expect(LAYOUT_REFERENCE_WORDS.markLabel('Video reference 2')).toBe('Use as layout: Video reference 2');
+    expect(LAYOUT_REFERENCE_WORDS.unmarkLabel('Video reference 2')).toBe('Unmark layout: Video reference 2');
+    expect(LAYOUT_REFERENCE_WORDS.markLabel('a clip').startsWith(LAYOUT_REFERENCE_WORDS.mark)).toBe(true);
+    expect(LAYOUT_REFERENCE_WORDS.unmarkLabel('a clip').startsWith(LAYOUT_REFERENCE_WORDS.unmark)).toBe(true);
     expect(LAYOUT_REFERENCE_WORDS.helpButton).toBe('What is a layout clip?');
     expect(LAYOUT_REFERENCE_WORDS.helpPoints).toHaveLength(5);
   });

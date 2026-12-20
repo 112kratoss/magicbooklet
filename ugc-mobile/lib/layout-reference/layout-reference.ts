@@ -208,9 +208,12 @@ export const LAYOUT_REFERENCE_WORDS = {
   unmark: 'Unmark layout',
   /** The pill on the marked tile's frame. */
   badge: 'Layout',
-  /** The chips' names for a screen reader, which hears no tile around them. */
-  markLabel: (clipName: string) => `Use ${clipName} as the layout`,
-  unmarkLabel: (clipName: string) => `Stop using ${clipName} as the layout`,
+  /**
+   * The chips' names for a screen reader, which hears no tile around them. Each opens with the
+   * chip's own words, so a name spoken to a voice control is the one on screen.
+   */
+  markLabel: (clipName: string) => `Use as layout: ${clipName}`,
+  unmarkLabel: (clipName: string) => `Unmark layout: ${clipName}`,
   /** Under the Enhance button while an untouched block is in the prompt. */
   enhanceHint: 'The layout lines stay as written. Enhance rewrites the rest.',
   /** The duration was left alone because the clip's length is unknown. */

@@ -191,13 +191,13 @@ test('marking a clip as the layout puts it first, writes the model’s lines and
   await expect(page.getByText('What is a layout clip?', { exact: true })).toBeVisible();
   await expect(page.getByText(/follows a layout clip/)).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Use Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 2', exact: true }).click();
 
   // The 2 s clip is first, where the model reads "Video 1", and the only one marked.
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 2*', 'Video reference 1']);
   await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Stop using Video reference 2 as the layout', exact: true })).toHaveText('Unmark layout');
-  await expect(page.getByRole('button', { name: 'Use Video reference 1 as the layout', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Unmark layout: Video reference 2', exact: true })).toHaveText('Unmark layout');
+  await expect(page.getByRole('button', { name: 'Use as layout: Video reference 1', exact: true })).toBeVisible();
   // The lines stand over the creator's words, which are as typed.
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
   // The run takes the clip's length: 2 s is under Seedance 2.5's shortest run.
@@ -209,14 +209,14 @@ test('marking a clip as the layout puts it first, writes the model’s lines and
   expect(quoted.at(-1)?.settings?.duration).toBe(4);
 
   // The other clip takes the mark: one layout a run.
-  await page.getByRole('button', { name: 'Use Video reference 1 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 1', exact: true }).click();
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 1*', 'Video reference 2']);
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
   await expect(settingsChip(page)).toHaveAccessibleName(/ · 5s/);
   await expect(page.getByText('Duration set to 5s, the clip’s length.', { exact: true })).toBeVisible();
 
   // Unmarked: the clip stays where it is, and the app's lines go.
-  await page.getByRole('button', { name: 'Stop using Video reference 1 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Unmark layout: Video reference 1', exact: true }).click();
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 1', 'Video reference 2']);
   await expect(promptBox(page)).toHaveValue(WORDS);
   await expect(page.getByText(/follows a layout clip/)).toHaveCount(0);
@@ -227,7 +227,7 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await signIn(context);
   const { quoted } = await answerApi(page);
   await openWithTwoClips(page, quoted);
-  await page.getByRole('button', { name: 'Use Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 2', exact: true }).click();
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
 
   // Wan 3.0 reads its attachments as Video1, and is not documented to follow a layout.
@@ -254,11 +254,11 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await pickModel(page, /^Wan 3\.0(?! Prime)/);
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Wan 3.0');
   await expect(promptBox(page)).toHaveValue(edited);
-  await page.getByRole('button', { name: 'Stop using Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Unmark layout: Video reference 2', exact: true }).click();
   await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(0);
   await expect(promptBox(page)).toHaveValue(edited);
   // Marked again, nothing is written over or above them.
-  await page.getByRole('button', { name: 'Use Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 2', exact: true }).click();
   await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1);
   await expect(promptBox(page)).toHaveValue(edited);
 });
@@ -267,7 +267,7 @@ test('removing the layout clip takes its lines out, and a reload brings the mark
   await signIn(context);
   const { quoted } = await answerApi(page);
   await openWithTwoClips(page, quoted);
-  await page.getByRole('button', { name: 'Use Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 2', exact: true }).click();
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 2*', 'Video reference 1']);
 
@@ -293,7 +293,7 @@ test('the run goes out with the layout clip first and the lines in its prompt', 
   await signIn(context);
   const { quoted, started } = await answerApi(page);
   await openWithTwoClips(page, quoted);
-  await page.getByRole('button', { name: 'Use Video reference 2 as the layout', exact: true }).click();
+  await page.getByRole('button', { name: 'Use as layout: Video reference 2', exact: true }).click();
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
 
   const generate = page.getByRole('button', { name: /^Generate · \d+ credits?$/ });

@@ -1610,7 +1610,7 @@ export type CreatorTileLayoutRole = {
   marked: boolean;
   /** The chip: "Use as layout", or "Unmark layout" on the marked tile. */
   words: string;
-  /** The chip for a reader, who hears no tile around it: "Use Video reference 2 as the layout". */
+  /** The chip for a reader, who hears no tile around it: its words, then the clip ("Use as layout: Video reference 2"). */
   label: string;
   /** The role's name on the marked tile's frame: "Layout". */
   badge: string;
