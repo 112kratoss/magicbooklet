@@ -27,6 +27,7 @@ import {
   animeStudioStartKey,
   createAnimeStudioRun,
   driveAnimeStudioRun,
+  processAnimeStudioRuns,
   toAnimeStudioRunDto,
   type AnimeStudioQuote,
   type AnimeStudioRunRow,
@@ -400,6 +401,52 @@ describe('driveAnimeStudioRun', () => {
     ledger.startAiUsageLedger.mockRejectedValueOnce(new ledger.AiUsageLedgerError('used', 409, 'AI_USAGE_KEY_ALREADY_USED'));
     row = await drive(db, run.id, passDeps(db));
     expect(row).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+  });
+
+  it('follows a reused key\'s live generation instead of starting a second one (PR 1135 re-check)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db);
+    deps.start.mockRejectedValueOnce(Object.assign(new Error('Idempotency key reused'), { status: 409, code: 'IDEMPOTENCY_KEY_REUSED' }));
+    db.tables.generations.push({ id: 'gen-first-send', status: 'processing', output_url: null, error_message: null, cost: 10 });
+    const original = db.client.from.bind(db.client);
+    (db.client as unknown as { from: (table: string) => unknown }).from = (table: string) => {
+      const query = original(table) as unknown as { eq: (column: string, value: unknown) => unknown };
+      if (table !== 'generations') return query;
+      const eq = query.eq.bind(query);
+      query.eq = (column: string, value: unknown) => (column === 'client_request_key_hash' ? eq('id', 'gen-first-send') : column === 'user_id' ? query : eq(column, value));
+      return query;
+    };
+    const row = await drive(db, run.id, deps);
+    expect(row).toMatchObject({ frame_generation_id: 'gen-first-send', frame_try: 1 });
+    expect(deps.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a write to the cron when the webhook drain drives a run (PR 1135 re-check)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db);
+    await drive(db, run.id, deps);
+    settle(db, 'gen-image', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10 });
+    await drive(db, run.id, deps);
+    settle(db, 'gen-video', { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+    db.tables.anime_studio_runs[0].next_attempt_at = new Date(Date.now() - 1000).toISOString();
+    await processAnimeStudioRuns({ client: db.client, lockedBy: 'drain', passEndsAt: Date.now() + 270_000, statuses: ['drawing', 'filming'], noWrites: true }, deps as never);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'writing', locked_by: null });
+  });
+
+  it('rewrites a film over the run\'s own frame, whatever the new casting says (PR 1135 re-check)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db);
+    await drive(db, run.id, deps);
+    settle(db, 'gen-image', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10 });
+    await drive(db, run.id, deps);
+    settle(db, 'gen-video', { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+    await drive(db, run.id, deps);
+    const rewriteInput = deps.write.mock.calls[1] as unknown as [{ runHasFrame?: boolean }];
+    expect(rewriteInput[0].runHasFrame).toBe(true);
   });
 
   it('never takes a run another live pass holds', async () => {

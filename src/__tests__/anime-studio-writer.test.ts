@@ -77,6 +77,9 @@ describe('name stripping', () => {
     expect(stripBannedNames('Light smiles. LIGHT turns. The light fades.', heroes))
       .toBe('THE NOTEBOOK GENIUS smiles. THE NOTEBOOK GENIUS turns. The light fades.');
     expect(findBannedNames('a punch of light', heroes)).toEqual([]);
+    // A name listed in lower case, as typed, still catches its capitalised form.
+    const typed = bannedNameReplacements({ cast: [{ sourceNames: ['luffy'], screenName: 'THE RUBBER PIRATE' }], sourceWorks: [] });
+    expect(stripBannedNames('Luffy grins at luffy.', typed)).toBe('THE RUBBER PIRATE grins at THE RUBBER PIRATE.');
   });
 
   it('never matches inside an ordinary word', () => {

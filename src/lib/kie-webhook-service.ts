@@ -290,6 +290,7 @@ export async function handleKieWebhookForRoute(input: KieWebhookRouteInput): Pro
             limit: Math.max(1, completion.completed + outputImports.completed),
             passEndsAt: invocationStartedAtMs + 270_000,
             statuses: ['drawing', 'filming'],
+            noWrites: true,
           });
         } catch (error) {
           logBackendError('kie_webhook_anime_studio_drain_failed', { predictionId, error });

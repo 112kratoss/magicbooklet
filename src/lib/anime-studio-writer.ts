@@ -70,6 +70,8 @@ export type AnimeStudioWriteInput = Readonly<{
   ideaRefused: boolean;
   /** Set for a rewrite after a refused try, with the scene that was refused. */
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
+  runHasFrame?: boolean;
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
 }>;
@@ -256,8 +258,9 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  *
  * Names are banned whole, never word by word: "One Punch Man" split into its words would ban
  * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
- * ("Saitama", "Luffy"). A one-word name is matched in the case written, or in capitals, so a
- * character called "Light" never takes the word "light" out of a brief.
+ * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
+ * character called "Light" never takes the word "light" out of a brief. A name of several words
+ * is matched in any case, so a franchise's name never slips through in lower case.
  */
 export function bannedNameReplacements(
   answer: Readonly<{ cast: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[]; sourceWorks: readonly string[] }>,
@@ -278,9 +281,10 @@ export function bannedNameReplacements(
 }
 
 function bannedNamePattern({ name, caseSensitive }: Pick<BannedName, 'name' | 'caseSensitive'>, flags: string): RegExp {
-  const body = caseSensitive
-    ? `(?:${escapeRegExp(name)}${name === name.toUpperCase() ? '' : `|${escapeRegExp(name.toUpperCase())}`})`
-    : escapeRegExp(name);
+  // A one-word name is matched as written, capitalised ("luffy" listed, "Luffy" written) or in
+  // capitals, never in lower case unless it was listed so.
+  const variants = [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
+  const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
   // Letters around the name end the match, so "Ace" never matches inside "space".
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:'s|’s)?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
 }
@@ -357,14 +361,22 @@ export async function writeAnimeStudioScene(
     sourceWorks: [...casting.sourceWorks, ...previousWorks],
   });
   const scene = stripBannedNames(casting.scene, replacements);
-  const framePrompt = casting.drawsFrame ? stripBannedNames(casting.framePrompt, replacements) : '';
+  const framePrompt = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
+    ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
+    : '';
   const title = stripBannedNames(casting.title, replacements);
   const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
 
   // A frame is attached whenever the film starts from one: the person's, or the one drawn first;
   // never once a rewrite has dropped it.
   const withoutFrame = input.rewrite?.filmWithoutFrame === true || previous?.filmWithoutFrame === true;
-  const hasFrame = !withoutFrame && (Boolean(input.givenFrameUrl) || casting.drawsFrame);
+  // A rewrite draws a frame only when the frame itself was refused, and otherwise films from the
+  // run's own frame, or the person's, whatever the new casting says (PR 1135's re-check).
+  const drawsOwnFrame = !withoutFrame && !input.givenFrameUrl
+    && (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame);
+  const hasFrame = !withoutFrame && (input.rewrite
+    ? input.runHasFrame ?? (Boolean(input.givenFrameUrl) || casting.drawsFrame)
+    : Boolean(input.givenFrameUrl) || casting.drawsFrame);
   const context = animeStudioEnhancerContext(input, hasFrame);
   const sceneForBrief = [
     scene,
@@ -393,7 +405,7 @@ export async function writeAnimeStudioScene(
     cast,
     sourceWorks: [...new Set([...casting.sourceWorks, ...previousWorks])],
     scene,
-    drawsFrame: !withoutFrame && casting.drawsFrame && !input.givenFrameUrl,
+    drawsFrame: drawsOwnFrame,
     framePrompt,
     brief,
     ...(formerCast.length ? { formerCast } : {}),

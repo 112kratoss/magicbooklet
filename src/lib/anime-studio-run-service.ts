@@ -499,6 +499,8 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       givenFrameUrl,
       ideaRefused: current.idea_refused,
       rewrite,
+      // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
+      ...(rewrite ? { runHasFrame: Boolean(current.given_frame) || current.draws_frame === true } : {}),
       answerBy: now + WRITE_BUDGET_MS - 5_000,
     });
   } catch (error) {
@@ -658,19 +660,25 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
     return { patch: { [idField]: payload.generationId, busy_since: null }, continue: true };
   } catch (error) {
     const code = errorCodeOf(error);
+    // The start's own "still starting" refusal carries its generation but no code (re-check).
     const own = code === 'cost_changed' ? 'price'
       : code === 'IDEMPOTENCY_KEY_REUSED' ? 'reused'
         : code === 'CATALOG_CHANGED' ? 'catalog'
-          : code === 'GENERATION_START_IN_PROGRESS' ? 'pending'
+          : code === 'GENERATION_START_IN_PROGRESS' || getInProgressStartGenerationId(error) !== null ? 'pending'
             : null;
     const failure = own ? null : getPublicGenerationStartFailure(error);
     const sort = own ?? sortStartFailure(failure!.code, failure!.message);
     logBackendWarning('anime_studio_start_failed', { runId: current.id, step, tryNumber, sort, code: failure?.code ?? code });
     const now = context.deps.now();
     switch (sort) {
-      case 'reused':
-        // The catalog moved between two sends of one try: the next try starts afresh.
+      case 'reused': {
+        // The catalog moved between two sends of one try. If the first send made a generation
+        // (a pass cut off before it stored it), the run follows that one: a new try beside it
+        // would charge twice (PR 1135's re-check). Only a key with nothing live behind it moves on.
+        const held = await heldStartGenerationId(context, current, key, error);
+        if (held) return { patch: { [idField]: held, busy_since: null }, continue: false, waitMs: WAIT_MS };
         return { patch: { [tryField]: tryNumber + 1 }, continue: false, waitMs: 0 };
+      }
       case 'catalog':
         // A release was published between the price read and the start: read it again.
         return { patch: {}, continue: false, waitMs: 0 };
@@ -743,13 +751,20 @@ async function perform(context: PassContext, row: AnimeStudioRunRow, action: Ani
 }
 
 /** Takes a run's lease if it is due and free (or its lease is stale), answering the claimed row. */
-async function claimRun(client: SupabaseClient, runId: string, lockedBy: string, now: number, force: boolean): Promise<AnimeStudioRunRow | null> {
+async function claimRun(
+  client: SupabaseClient,
+  runId: string,
+  lockedBy: string,
+  now: number,
+  force: boolean,
+  statuses: readonly AnimeStudioStatus[] = ACTIVE_STATUSES,
+): Promise<AnimeStudioRunRow | null> {
   const nowIso = new Date(now).toISOString();
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   let query = client.from(TABLE)
     .update({ locked_at: nowIso, locked_by: lockedBy, updated_at: nowIso })
     .eq('id', runId)
-    .in('status', [...ACTIVE_STATUSES])
+    .in('status', [...statuses])
     .or(`locked_at.is.null,locked_at.lt.${staleBefore}`);
   if (!force) query = query.lte('next_attempt_at', nowIso);
   const { data, error } = await query.select('*').maybeSingle();
@@ -769,10 +784,14 @@ export async function driveAnimeStudioRun(input: {
   /** Absolute time (ms) the pass must be done by: the function's own limit, less a margin. */
   passEndsAt: number;
   force?: boolean;
+  /** Take the run only in these states (the webhook drain: runs waiting on a generation). */
+  statuses?: readonly AnimeStudioStatus[];
+  /** Stop before a write, leaving it to the cron or the person's next read (the webhook drain). */
+  noWrites?: boolean;
 }, dependencies: Partial<AnimeStudioPassDependencies> = {}): Promise<AnimeStudioRunRow | null> {
   const deps = { ...DEFAULT_PASS_DEPENDENCIES, ...dependencies };
   const context: PassContext = { client: input.client, lockedBy: input.lockedBy, deps, passEndsAt: input.passEndsAt };
-  let row = await claimRun(input.client, input.runId, input.lockedBy, deps.now(), input.force === true);
+  let row = await claimRun(input.client, input.runId, input.lockedBy, deps.now(), input.force === true, input.statuses);
   if (!row) return null;
 
   let waitMs = WAIT_MS;
@@ -785,6 +804,10 @@ export async function driveAnimeStudioRun(input: {
       // answer): one begun too near the deadline could be cut off part-way. It is handed to
       // the next pass instead (PR 1135's review).
       if (action.type === 'start' && input.passEndsAt - deps.now() < START_BUDGET_MS) {
+        waitMs = 0;
+        break;
+      }
+      if (action.type === 'write' && input.noWrites) {
         waitMs = 0;
         break;
       }
@@ -824,8 +847,10 @@ export async function processAnimeStudioRuns(input: {
   lockedBy: string;
   limit?: number;
   passEndsAt: number;
-  /** Only runs in these states: the webhook drain takes runs waiting on a generation, never a write. */
+  /** Only runs in these states: the webhook drain takes runs waiting on a generation. */
   statuses?: readonly AnimeStudioStatus[];
+  /** Never write in this pass: a write takes up to two minutes (the webhook drain). */
+  noWrites?: boolean;
 }, dependencies: Partial<AnimeStudioPassDependencies> = {}): Promise<{ driven: number }> {
   const now = (dependencies.now ?? Date.now)();
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
@@ -840,7 +865,14 @@ export async function processAnimeStudioRuns(input: {
   let driven = 0;
   for (const { id } of (data ?? []) as Array<{ id: string }>) {
     if ((dependencies.now ?? Date.now)() > input.passEndsAt - WRITE_BUDGET_MS) break;
-    const result = await driveAnimeStudioRun({ client: input.client, lockedBy: input.lockedBy, passEndsAt: input.passEndsAt, runId: id }, dependencies);
+    const result = await driveAnimeStudioRun({
+      client: input.client,
+      lockedBy: input.lockedBy,
+      passEndsAt: input.passEndsAt,
+      runId: id,
+      ...(input.statuses ? { statuses: input.statuses } : {}),
+      ...(input.noWrites ? { noWrites: true } : {}),
+    }, dependencies);
     if (result) driven += 1;
   }
   return { driven };
