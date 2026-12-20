@@ -207,9 +207,12 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
   return deliver;
 }
 
-/** The video creator, opened on an export with the model and the shape the clip was made for. */
-export function layoutHandOffAddress(input: { exportId: string; modelId: string | null; aspect: string | null }): string {
-  const params = new URLSearchParams({ layout: input.exportId });
+/**
+ * The video creator, opened on an export with the model and the shape the clip was made for.
+ * `layoutOf` names the layout the export is of: the route that reads an export is the layout's own.
+ */
+export function layoutHandOffAddress(input: { exportId: string; layoutId: string; modelId: string | null; aspect: string | null }): string {
+  const params = new URLSearchParams({ layout: input.exportId, layoutOf: input.layoutId });
   if (input.modelId) params.set('model', input.modelId);
   if (input.aspect) params.set('aspectRatio', input.aspect);
   return `/create-video?${params.toString()}`;

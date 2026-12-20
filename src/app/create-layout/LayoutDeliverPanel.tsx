@@ -99,6 +99,7 @@ export default function LayoutDeliverPanel() {
   const fps = useLayoutStudio((state) => shotOf(state)?.fps ?? 24);
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const doc = useLayoutStudio((state) => state.doc);
+  const layoutId = useLayoutStudio((state) => state.layoutId);
   const state = useLayoutStudio((studio) => studio.deliver);
   const model = chosenLayoutClipModel(models, chosenId);
   const documented = models.find((candidate) => candidate.documented) ?? null;
@@ -286,10 +287,10 @@ export default function LayoutDeliverPanel() {
                     {words.storeAgain}
                   </Button>
                 </>
-              ) : state.storing === 'stored' && state.exportId && !stale ? (
+              ) : state.storing === 'stored' && state.exportId && layoutId && !stale ? (
                 <Button
                   variant="primary"
-                  href={layoutHandOffAddress({ exportId: state.exportId, modelId: model?.id ?? null, aspect: clip.aspect })}
+                  href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: model?.id ?? null, aspect: clip.aspect })}
                   prefetch={false}
                 >
                   {words.useInCreator}

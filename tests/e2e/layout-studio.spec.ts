@@ -705,7 +705,7 @@ test.describe('Layout Studio', () => {
     // up the upload path, then the record, against the version the layout was stored at.
     const handOff = page.getByRole('link', { name: 'Use in the video creator' });
     await expect(handOff).toBeVisible({ timeout: 20_000 });
-    await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&model=seedance-2-5&aspectRatio=16%3A9');
+    await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&layoutOf=e2e-layout-1&model=seedance-2-5&aspectRatio=16%3A9');
     const uploaded = await page.evaluate(() => (window as unknown as { __uploaded: { name: string; type: string; size: number }[] }).__uploaded);
     expect(uploaded.map((file) => `${file.name} ${file.type}`)).toEqual([
       'street-crossing-layout.mp4 video/mp4',

@@ -4,7 +4,7 @@ import { readJsonResponse } from '@/lib/read-json-response';
 import RecoverableMediaAudio from '@/components/RecoverableMediaAudio';
 import InlineMediaVideo from '@/components/InlineMediaVideo';
 
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import GenerationResultVideo from '@/components/GenerationResultVideo';
 import { Sparkles, Loader2, X, ImagePlus, Video, Plus, Trash2, Volume2, Play } from 'lucide-react';
@@ -118,6 +118,7 @@ import {
     withoutLayoutClip,
     withRestoredLayoutClip,
 } from '@/lib/creator-layout-reference';
+import { addressWithoutLayoutHandOff, LAYOUT_HAND_OFF_WORDS, readLayoutHandOff } from '@/lib/layout-handoff-client';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
 import EnhancePromptButton from '@/components/EnhancePromptButton';
@@ -1244,6 +1245,9 @@ export interface CreateVideoPrefill {
     model?: string | null;
     aspectRatio?: string | null;
     duration?: string | null;
+    /** Layout Studio's hand-off (`layout-handoff-client.ts`): an export of a layout, and that layout. */
+    layoutExportId?: string | null;
+    layoutId?: string | null;
 }
 
 const CATALOG_HANDLED_KEYS = ['mode', 'aspectRatio', 'sound', 'duration', 'resolution', 'fixedLens', 'isMultiShot', 'referenceMode'] as const;
@@ -3579,6 +3583,56 @@ function VideoCreator({
     };
     /** The mark taken off: the clip stays where it is, and the lines the app wrote go (`commitReferenceVideos`). */
     const unmarkLayoutClip = () => saveMediaReferences('video', withoutLayoutClip(referenceVideosRef.current));
+
+    // Layout Studio's hand-off (`layout-handoff-client.ts`): the clip an export of the studio's
+    // names, taken as a reference video as one picked from the creator's own files is, first
+    // among them, once the saved draft and its files are back so it lands beside them. It is read
+    // once: the address then loses the hand-off, so a reload does not read it again.
+    const layoutHandOffExportId = prefill.layoutExportId ?? null;
+    const layoutHandOffLayoutId = prefill.layoutId ?? null;
+    const layoutHandOffStartedRef = useRef(false);
+    const [layoutHandOffClipId, setLayoutHandOffClipId] = useState<string | null>(null);
+    const savedFilesAreBack = mediaRestoredFor !== null && mediaRestoredFor.owner === draftOwner;
+    const takeLayoutHandOff = async (exportId: string, layoutId: string) => {
+        setPickNotice(LAYOUT_HAND_OFF_WORDS.loading);
+        const answer = await readLayoutHandOff({ exportId, layoutId });
+        if (!answer.ok) {
+            setPickNotice(LAYOUT_HAND_OFF_WORDS[answer.reason]);
+            return;
+        }
+        const [clip] = hydrateSeedanceMediaReferences('Video', [
+            uploadedMediaSeed('video', answer.file, LAYOUT_HAND_OFF_WORDS.clipName, answer.export.durationS),
+        ]);
+        // An earlier layout clip gives way to this one. The creator's other clips stay, as many as
+        // the model takes beside it.
+        const others = referenceVideosRef.current.filter((reference) => reference.role !== 'layout');
+        const limit = referenceVideoLimitRef.current;
+        await saveMediaReferences('video', limit > 0 ? [clip, ...others].slice(0, limit) : [clip, ...others]);
+        setPickNotice(null);
+        setLayoutHandOffClipId(clip.id);
+        window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
+    };
+    const takeLayoutHandOffEvent = useEffectEvent(takeLayoutHandOff);
+    useEffect(() => {
+        if (!layoutHandOffExportId || !layoutHandOffLayoutId || layoutHandOffStartedRef.current) return;
+        if (!draftReady || !savedFilesAreBack) return;
+        layoutHandOffStartedRef.current = true;
+        void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);
+    }, [layoutHandOffExportId, layoutHandOffLayoutId, draftReady, savedFilesAreBack]);
+    // The mark goes on once the page has drawn the clip on a model that takes one: the model's
+    // lines are written for the model the page is on then. On a model with no clip slot the clip
+    // waits, and the page says what it is waiting for.
+    const layoutHandOffClipHeld = layoutHandOffClipId !== null && referenceVideos.some((reference) => reference.id === layoutHandOffClipId);
+    const markHandedOffClipEvent = useEffectEvent((clipId: string) => {
+        setLayoutHandOffClipId(null);
+        void markLayoutClip(clipId);
+    });
+    const sayLayoutNeedsSlotEvent = useEffectEvent(() => setPickNotice(LAYOUT_HAND_OFF_WORDS.noSlot(videoModel.displayName)));
+    useEffect(() => {
+        if (!layoutHandOffClipId || !layoutHandOffClipHeld || !modelCatalog.detailsReady) return;
+        if (layoutGrammar) markHandedOffClipEvent(layoutHandOffClipId);
+        else if (referenceVideoLimit === 0) sayLayoutNeedsSlotEvent();
+    }, [layoutHandOffClipId, layoutHandOffClipHeld, layoutGrammar, referenceVideoLimit, modelCatalog.detailsReady]);
 
     /**
      * The clip a remix opens on, as one of its reference clips (owner, 2026-11-02, as the image

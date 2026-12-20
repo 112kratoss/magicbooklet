@@ -221,10 +221,12 @@ describe('names and addresses of a layout clip', () => {
   });
 
   it('opens the video creator on the export, with the model and the shape the clip was made for', () => {
-    expect(layoutHandOffAddress({ exportId: 'export-1', modelId: 'seedance-2-5', aspect: '16:9' })).toBe(
-      '/create-video?layout=export-1&model=seedance-2-5&aspectRatio=16%3A9',
+    expect(layoutHandOffAddress({ exportId: 'export-1', layoutId: 'layout-1', modelId: 'seedance-2-5', aspect: '16:9' })).toBe(
+      '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
-    expect(layoutHandOffAddress({ exportId: 'export-1', modelId: null, aspect: null })).toBe('/create-video?layout=export-1');
+    expect(layoutHandOffAddress({ exportId: 'export-1', layoutId: 'layout-1', modelId: null, aspect: null })).toBe(
+      '/create-video?layout=export-1&layoutOf=layout-1',
+    );
   });
 
   it('entering Deliver lets the selection and the tool go and stops the shot; the other steps only put the tool down', () => {

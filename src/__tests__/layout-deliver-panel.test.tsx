@@ -150,7 +150,7 @@ describe("Deliver's panel", () => {
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
     expect(within(shown).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
-      '/create-video?layout=export-1&model=seedance-2-5&aspectRatio=16%3A9',
+      '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', exportId: null } }));
