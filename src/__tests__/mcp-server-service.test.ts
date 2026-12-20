@@ -26,6 +26,7 @@ import {
 } from '@/lib/backend-rate-limit';
 import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
 import {
+  MCP_ENHANCE_CALLER_WAIT_MS,
   MCP_GENERATION_POLL_INTERVAL_MS,
   MCP_POSTS_SERVER_INSTRUCTIONS,
   MCP_POSTS_TOOL_NAMES,
@@ -55,6 +56,7 @@ import {
 } from '@/lib/mcp-tool-results';
 import { preparePostCreationSubmission } from '@/lib/post-creation-submission-service';
 import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
+import { promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
 
 const SITE = 'https://magicbooklet.test';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -1165,6 +1167,16 @@ describe('enhance_prompt', () => {
     expect(input.request).toBe(context.request);
     expect(input.body).toMatchObject({ prompt: 'red bike', medium: 'image', selectedModel: 'img-1', context: { aspectRatio: '1:1' } });
     expect(typeof input.body.idempotencyKey).toBe('string');
+  });
+
+  // An agent's client states no wait of its own, and a caller that states none is held to 25 s,
+  // which a long video brief never met: it failed and was refunded every time.
+  it('tells the enhancer how long an agent\'s client waits, so Kie gets 45 s rather than 25', async () => {
+    const { context, services } = harness();
+    await tool('enhance_prompt').handle({ prompt: 'red bike', medium: 'image', model_id: 'img-1' }, context);
+    const [input] = vi.mocked(services.enhancePromptForUser).mock.calls[0] as unknown as [{ callerWaitMs?: number }];
+    expect(input.callerWaitMs).toBe(MCP_ENHANCE_CALLER_WAIT_MS);
+    expect(promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS)).toBe(45_000);
   });
 
   it('answers a short balance with the shortfall and an unsupported model as an invalid request', async () => {

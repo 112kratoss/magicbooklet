@@ -20,6 +20,7 @@ import {
   callPromptEnhancer,
   getPlannerResponseSchema,
   getPromptEnhancementCost,
+  promptEnhancerDeadlineMsForWait,
   resolvePromptEnhancerDeadlineMs,
   type EnhancerContext,
   type Medium,
@@ -55,6 +56,12 @@ type EnhancePromptForUserInput = {
   userId: string;
   request: Request;
   client: PromptEnhancementClient | (() => PromptEnhancementClient);
+  /**
+   * How long the caller waits for the answer, from a caller whose request cannot
+   * state it in `PROMPT_ENHANCER_WAIT_HEADER`: the MCP server, whose request comes
+   * from an agent's client (`MCP_ENHANCE_CALLER_WAIT_MS`). It outranks the header.
+   */
+  callerWaitMs?: number;
 };
 
 type PromptEnhancementRequest = {
@@ -213,10 +220,13 @@ export async function enhancePromptForUser({
   userId,
   request,
   client,
+  callerWaitMs,
 }: EnhancePromptForUserInput): Promise<PromptEnhancementResult> {
   // The caller's clock has been running since it sent the request, so Kie's
   // deadline counts from here, before the rate limit and the ledger hold.
-  const answerBy = Date.now() + resolvePromptEnhancerDeadlineMs(request.headers);
+  const answerBy = Date.now() + (callerWaitMs === undefined
+    ? resolvePromptEnhancerDeadlineMs(request.headers)
+    : promptEnhancerDeadlineMsForWait(callerWaitMs));
   const validated = validatePromptEnhancementBody(body);
   if ('error' in validated) {
     return {

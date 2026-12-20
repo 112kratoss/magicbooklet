@@ -293,15 +293,23 @@ const PROMPT_ENHANCER_FALLBACK_MIN_SEND_MS = 14_000;
 const PROMPT_ENHANCER_SECOND_ASK_ROOM_MS = 13_000;
 
 /**
- * How long Kie may take for one request: what its caller states it waits, less
- * the time kept back, and never more than the budget. A caller that states no
- * wait, or one that is not a whole number of ms, is taken to wait 30 s.
+ * How long Kie may take for a caller that waits `callerWaitMs`: that wait less
+ * the time kept back, and never more than the budget.
+ */
+export function promptEnhancerDeadlineMsForWait(callerWaitMs: number): number {
+  return Math.max(0, Math.min(PROMPT_ENHANCER_MAX_DEADLINE_MS, callerWaitMs - PROMPT_ENHANCER_CALLER_MARGIN_MS));
+}
+
+/**
+ * How long Kie may take for one request, from the wait its caller states in
+ * `PROMPT_ENHANCER_WAIT_HEADER` (`promptEnhancerDeadlineMsForWait`). A caller
+ * that states no wait, or one that is not a whole number of ms, is taken to wait 30 s.
  */
 export function resolvePromptEnhancerDeadlineMs(headers: Headers): number {
   const statedWaitMs = Number(headers.get(PROMPT_ENHANCER_WAIT_HEADER));
-  const callerWaitMs = Number.isSafeInteger(statedWaitMs) && statedWaitMs > 0 ? statedWaitMs : UNSTATED_WAIT_MS;
-
-  return Math.max(0, Math.min(PROMPT_ENHANCER_MAX_DEADLINE_MS, callerWaitMs - PROMPT_ENHANCER_CALLER_MARGIN_MS));
+  return promptEnhancerDeadlineMsForWait(
+    Number.isSafeInteger(statedWaitMs) && statedWaitMs > 0 ? statedWaitMs : UNSTATED_WAIT_MS,
+  );
 }
 
 export function getPromptEnhancementCost(): number {
