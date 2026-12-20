@@ -1,5 +1,6 @@
 import {
   BackendRateLimitError,
+  PROMPT_ENHANCEMENT_FOLLOW_RATE_LIMIT,
   PROMPT_ENHANCEMENT_RATE_LIMIT,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
@@ -9,6 +10,7 @@ import {
   getAiUsageLedgerIdempotencyKey,
   markAiUsageSucceeded,
   readAiUsageEventStatusByKey,
+  readCreditBalance,
   refundAiUsageLedger,
   startAiUsageLedger,
   type AiUsageLedger,
@@ -107,6 +109,12 @@ type PromptEnhancementRequest = {
 
 /** The ledger's name for an Enhance. */
 const PROMPT_ENHANCEMENT_FEATURE = 'prompt_enhancement';
+/**
+ * The ledger's name for an Advanced Enhance's price above Fast's: a row of its own, so the credit
+ * history names it ("Advanced prompt enhancement", and "Refund: Advanced writer not used" when Fast
+ * wrote the press, `list_credit_history`) and the cost report counts it apart from Fast's price.
+ */
+const ADVANCED_SURCHARGE_FEATURE = 'prompt_enhancement_advanced';
 
 /**
  * The key an Advanced Enhance holds its price above Fast's under: the press's own key with this
@@ -374,6 +382,22 @@ export async function enhancePromptForUser({
 
       throw error;
     }
+    if (earlier !== null) {
+      // An ask after a press spends no press, and is counted against a follow's own looser limit,
+      // so a client cannot ask under an old key without end.
+      try {
+        await enforceBackendRateLimit(resolvedClient, {
+          ...PROMPT_ENHANCEMENT_FOLLOW_RATE_LIMIT,
+          key: userId,
+        });
+      } catch (error) {
+        if (error instanceof BackendRateLimitError) {
+          return mapRateLimitError(error);
+        }
+
+        throw error;
+      }
+    }
     if (earlier === 'pending') {
       return stillWriting({ idempotentReplay: true });
     }
@@ -396,6 +420,15 @@ export async function enhancePromptForUser({
 
       throw error;
     }
+
+    // An Advanced press starts only where its whole price is there: one the balance cannot pay for
+    // holds nothing, and leaves its key unused for the press the creator makes next.
+    if (advanced) {
+      const balance = await readCreditBalance(resolvedClient, userId);
+      if (balance < cost) {
+        return { ok: false, status: 402, error: 'Insufficient credits', required: cost, remainingCredits: balance };
+      }
+    }
   }
 
   let ledger: AiUsageLedger;
@@ -404,7 +437,8 @@ export async function enhancePromptForUser({
       userId,
       feature: PROMPT_ENHANCEMENT_FEATURE,
       provider: 'kie',
-      model: advanced ? validated.writer : PROMPT_ENHANCER_PROVIDER_MODEL,
+      // Fast's price, whoever writes the press; an Advanced model's row is the price above it.
+      model: PROMPT_ENHANCER_PROVIDER_MODEL,
       medium: validated.medium,
       cost: fastCost,
       inputPrompt: validated.prompt,
@@ -496,7 +530,7 @@ async function holdAdvancedSurcharge(
   try {
     surcharge = await startAiUsageLedger(client, {
       userId,
-      feature: PROMPT_ENHANCEMENT_FEATURE,
+      feature: ADVANCED_SURCHARGE_FEATURE,
       provider: 'kie',
       model: validated.writer,
       medium: validated.medium,
@@ -538,10 +572,10 @@ async function holdAdvancedSurcharge(
 }
 
 /**
- * One Enhance's writing, after its hold: Kie writes until `writeBy`, and the charge is settled,
- * kept with the answer or refunded on any failure. An Advanced press keeps its whole price when its
- * model writes it; when Fast does, the price above Fast's is refunded first, so the answer, and its
- * replay, carry the balance after it, and say who wrote it and what came back.
+ * One Enhance's writing, after its hold: Kie writes until `writeBy`, and the charge is settled, kept
+ * with the answer or refunded on any failure. An Advanced press keeps its whole price when its model
+ * writes it; when Fast does, the price above Fast's is refunded before the press is settled, so the
+ * answer, and its replay, carry the balance after it, and say who wrote it and what came back.
  */
 async function writeEnhancement(
   client: PromptEnhancementClient,
@@ -551,6 +585,7 @@ async function writeEnhancement(
   background: boolean,
 ): Promise<PromptEnhancementResult> {
   const { ledger, surcharge, cost, fastCost } = charge;
+  let written: { enhancedPrompt: string; writer: string; fields: Record<string, unknown> };
   try {
     const systemPrompt = buildEnhancerSystemPrompt(
       validated.medium,
@@ -589,86 +624,124 @@ async function writeEnhancement(
       prompt: enhancedPrompt,
       context: validated.context,
     });
-
-    // An Advanced press Fast wrote gives back the price above Fast's. The answer, stored for its
-    // replay before that refund is made, carries the balance after it.
-    const fellBack = surcharge !== null && result.writer !== validated.writer;
-    const remainingCredits = surcharge
-      ? surcharge.remainingCredits + (fellBack ? cost - fastCost : 0)
-      : ledger.remainingCredits;
-    const writerFields: Record<string, unknown> = !surcharge
-      ? {}
-      : fellBack
-        ? {
-          writer: result.writer,
-          requestedWriter: validated.writer,
-          fellBack: true,
-          chargedCredits: fastCost,
-          refundedCredits: cost - fastCost,
-        }
-        : { writer: result.writer, chargedCredits: cost };
-
-    const responsePayload = {
+    written = {
       enhancedPrompt,
-      remainingCredits,
-      ...writerFields,
-      agentId: artifacts.agentId,
-      qualityScore: finalInspection.qualityScore,
-      warnings: finalInspection.warnings,
-      appliedSafeguards: [
-        ...artifacts.appliedSafeguards,
-        ...safeguardResult.appliedSafeguards,
-      ],
-    };
-
-    await markAiUsageSucceeded(client, ledger, enhancedPrompt, responsePayload);
-    // The press is settled, and is not refunded from here: the price above Fast's is settled after
-    // it, by who wrote it.
-    if (surcharge) await settleAdvancedSurcharge(client, surcharge, fellBack, validated.writer);
-
-    return {
-      ok: true,
-      response: responsePayload,
+      writer: result.writer,
+      fields: {
+        agentId: artifacts.agentId,
+        qualityScore: finalInspection.qualityScore,
+        warnings: finalInspection.warnings,
+        appliedSafeguards: [
+          ...artifacts.appliedSafeguards,
+          ...safeguardResult.appliedSafeguards,
+        ],
+      },
     };
   } catch (error) {
     logBackendError('enhanceprompt_enhancement_failed', { error: error, ...(background ? { background } : {}) });
-
-    if (surcharge) {
-      // Refunded with the press's own hold; one that fails here is refunded by the stale-charge
-      // run ten minutes on (`stale-ai-usage-refunds.ts`).
-      await refundAiUsageLedger(client, surcharge, error).catch((refundError: unknown) => {
-        logBackendError('enhanceprompt_advanced_refund_failed', { error: refundError });
-      });
-    }
-    await refundAiUsageLedger(client, ledger, error);
-
-    return {
-      ok: false,
-      status: 502,
-      error: 'Prompt enhancement failed. Your credits have been refunded.',
-      remainingCredits: (surcharge ?? ledger).remainingCredits + cost,
-    };
+    return refundPress(client, charge, error);
   }
+
+  // The prompt is written; what is left is the charge, and nothing from here takes the answer away.
+  const fellBack = surcharge !== null && written.writer !== validated.writer;
+  let remainingCredits = (surcharge ?? ledger).remainingCredits;
+  if (surcharge && fellBack) {
+    // Given back before the press is settled, so its stored answer, and each replay of it, carry the
+    // balance after the refund. One that fails stays held, and the stale-charge run gives it back ten
+    // minutes on (`stale-ai-usage-refunds.ts`).
+    const refund = await refundAiUsageLedger(client, surcharge, new Error(`${validated.writer} could not answer; Fast wrote it`))
+      .catch((error: unknown) => {
+        logBackendError('enhanceprompt_advanced_settle_failed', { error, writer: validated.writer, fellBack });
+        return null;
+      });
+    if (refund) remainingCredits = refund.remainingCredits ?? remainingCredits + surcharge.cost;
+  }
+  const writerFields: Record<string, unknown> = !surcharge
+    ? {}
+    : fellBack
+      ? {
+        writer: written.writer,
+        requestedWriter: validated.writer,
+        fellBack: true,
+        chargedCredits: fastCost,
+        refundedCredits: cost - fastCost,
+      }
+      : { writer: written.writer, chargedCredits: cost };
+
+  const responsePayload = {
+    enhancedPrompt: written.enhancedPrompt,
+    remainingCredits,
+    ...writerFields,
+    ...written.fields,
+  };
+
+  const settled = await settleWrittenPress(client, ledger, written.enhancedPrompt, responsePayload);
+  if (surcharge && !fellBack) {
+    if (settled) {
+      // Kept, as the Advanced model wrote it. A settle that fails leaves the hold pending, and the
+      // stale-charge run refunds it: the creator keeps the answer and is charged Fast's price, never more.
+      await markAiUsageSucceeded(client, surcharge, `${validated.writer} wrote it`, { writer: validated.writer })
+        .catch((error: unknown) => logBackendError('enhanceprompt_advanced_settle_failed', { error, writer: validated.writer, fellBack }));
+    } else {
+      // A press left unsettled has no replay, so a creator following it may never see this answer:
+      // the price above Fast's is given back now, and Fast's by the stale-charge run.
+      await refundAiUsageLedger(client, surcharge, new Error('the press could not be settled'))
+        .catch((error: unknown) => logBackendError('enhanceprompt_advanced_refund_failed', { error }));
+    }
+  }
+
+  return {
+    ok: true,
+    response: responsePayload,
+  };
 }
 
 /**
- * The price above Fast's, settled after the press: kept where the Advanced model wrote it, refunded
- * where Fast did. A settle that fails leaves the hold pending, and the stale-charge run refunds it
- * ten minutes on: the creator keeps the answer and is charged Fast's price, never more.
+ * Settles a written press with its answer, asking twice: a settle whose own answer was lost has been
+ * applied already, and the second ask reads it as such. False where neither took; the press then stays
+ * held, and the stale-charge run refunds it.
  */
-async function settleAdvancedSurcharge(
+async function settleWrittenPress(
   client: PromptEnhancementClient,
-  surcharge: AiUsageLedger,
-  fellBack: boolean,
-  writer: EnhanceWriterId,
-): Promise<void> {
-  try {
-    if (fellBack) {
-      await refundAiUsageLedger(client, surcharge, new Error(`${writer} could not answer; Fast wrote it`));
-    } else {
-      await markAiUsageSucceeded(client, surcharge, `${writer} wrote it`, { writer });
+  ledger: AiUsageLedger,
+  enhancedPrompt: string,
+  responsePayload: Record<string, unknown>,
+): Promise<boolean> {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      await markAiUsageSucceeded(client, ledger, enhancedPrompt, responsePayload);
+      return true;
+    } catch (error) {
+      logBackendError('enhanceprompt_settle_failed', { error, attempt });
     }
-  } catch (error) {
-    logBackendError('enhanceprompt_advanced_settle_failed', { error, writer, fellBack });
   }
+  return false;
+}
+
+/**
+ * A press nothing was written for: each hold is refunded, the price above Fast's first. A refund that
+ * fails stays held and the stale-charge run gives it back ten minutes on, so the answer says the
+ * credits are refunded either way, with the balance after the refunds that were made.
+ */
+async function refundPress(
+  client: PromptEnhancementClient,
+  charge: PressCharge,
+  error: unknown,
+): Promise<PromptEnhancementResult> {
+  const { ledger, surcharge } = charge;
+  let remainingCredits = (surcharge ?? ledger).remainingCredits;
+  for (const hold of surcharge ? [surcharge, ledger] : [ledger]) {
+    const refund = await refundAiUsageLedger(client, hold, error).catch((refundError: unknown) => {
+      logBackendError(hold === surcharge ? 'enhanceprompt_advanced_refund_failed' : 'enhanceprompt_refund_failed', { error: refundError });
+      return null;
+    });
+    if (refund) remainingCredits = refund.remainingCredits ?? remainingCredits + hold.cost;
+  }
+
+  return {
+    ok: false,
+    status: 502,
+    error: 'Prompt enhancement failed. Your credits have been refunded.',
+    remainingCredits,
+  };
 }

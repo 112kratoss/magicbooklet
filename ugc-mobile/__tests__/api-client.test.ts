@@ -14,6 +14,8 @@ import {
   PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE,
   PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT,
   PROMPT_ENHANCE_FOLLOW_MS,
+  PROMPT_ENHANCE_LOST_ANSWER_MESSAGE,
+  PROMPT_ENHANCE_OTHER_ACCOUNT_MESSAGE,
   PROMPT_ENHANCE_POLL_DELAY_MS,
   PROMPT_ENHANCE_TIMEOUT_MS,
   PROMPT_ENHANCE_TOOK_TOO_LONG_MESSAGE,
@@ -889,7 +891,7 @@ describe('mobile api client caching', () => {
     type Step = Response | Error | 'hang';
 
     // Each ask takes the next step: an answer, a dropped connection, or no answer at all.
-    function stubAsks(steps: Step[]) {
+    function stubAsks(steps: Step[], { getSessionUserId }: { getSessionUserId?: () => string | null } = {}) {
       const asks: Array<{ key: string | null }> = [];
       const fetcher = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
         asks.push({ key: new Headers(init?.headers).get(askAgain.keyHeader) });
@@ -904,6 +906,7 @@ describe('mobile api client caching', () => {
       const api = createApiClient({
         baseUrl: 'https://magicbooklet.test',
         getAccessToken: async () => 'token-1',
+        getSessionUserId,
         fetcher: fetcher as unknown as typeof fetch,
       });
       return { api, asks };
@@ -1009,6 +1012,103 @@ describe('mobile api client caching', () => {
 
       expect(await outcome).toMatchObject({ name: 'ApiError', message: background.tookTooLong });
       expect(asks).toHaveLength(background.followMs / background.pollDelayMs + 1);
+    });
+
+    // Max review of PR 1133: after a 202, any 5xx ended the press as failed while the server went on
+    // writing it and kept its price, for a prompt the creator never saw.
+    it('keeps asking after a failed ask about a press it knows is being written, then takes the prompt', async () => {
+      vi.useFakeTimers();
+      const { api, asks } = stubAsks([
+        running(),
+        refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }),
+        new Response('<html>Bad gateway</html>', { status: 502 }),
+        jsonResponse({ enhancedPrompt: 'The written brief', idempotentReplay: true }),
+      ]);
+
+      const pressed = api.enhancePrompt(poster);
+      await vi.advanceTimersByTimeAsync(background.pollDelayMs + askAgain.delayMs * 2);
+
+      await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+      expect(asks).toHaveLength(4);
+      expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
+    });
+
+    it('says it lost the answer when asks about a press being written keep failing to the end of the follow', async () => {
+      vi.useFakeTimers();
+      const { api } = stubAsks([running(), ...Array.from({ length: 100 }, () => refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }))]);
+
+      const outcome = api.enhancePrompt(poster).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(background.followMs + askAgain.delayMs * 2);
+
+      expect(await outcome).toMatchObject({ name: 'ApiError', message: PROMPT_ENHANCE_LOST_ANSWER_MESSAGE });
+    });
+
+    // An ask that got no answer may have started the press: a server's failure after it is an answer
+    // lost, asked again as after a dropped connection, not the press's end.
+    it('asks again after a failed ask that followed an ask with no answer, then takes the prompt', async () => {
+      vi.useFakeTimers();
+      const failed = () => refusal({ status: 500, response: { error: 'Failed to read AI usage.' } });
+      const kept = stubAsks([dropped(), failed(), jsonResponse({ enhancedPrompt: 'The written brief', idempotentReplay: true })]);
+
+      const pressed = kept.api.enhancePrompt(poster);
+      await vi.advanceTimersByTimeAsync(askAgain.delayMs * 2);
+
+      await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+      expect(kept.asks).toHaveLength(3);
+      expect(new Set(kept.asks.map((ask) => ask.key)).size).toBe(1);
+
+      const lost = stubAsks([dropped(), ...Array.from({ length: 5 }, failed)]);
+      const outcome = lost.api.enhancePrompt(poster).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(askAgain.delayMs * (askAgain.afterConnectionFailure + 1));
+
+      expect(await outcome).toMatchObject({ name: 'ApiError', message: PROMPT_ENHANCE_LOST_ANSWER_MESSAGE });
+      expect(lost.asks).toHaveLength(1 + askAgain.afterConnectionFailure);
+    });
+
+    // Max review of PR 1133: the follow ran from the first ask, so a press whose first ask was lost
+    // and whose second made it was given up on while the server still wrote it, and then charged.
+    it('follows a press for the follow from the first answer saying it is being written', async () => {
+      vi.useFakeTimers();
+      const { api, asks } = stubAsks(['hang', ...Array.from({ length: 200 }, () => running())]);
+
+      const outcome = api.enhancePrompt(poster).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(PROMPT_ENHANCE_TIMEOUT_MS + askAgain.delayMs + background.followMs + background.pollDelayMs * 2);
+
+      expect(await outcome).toMatchObject({ name: 'ApiError', message: background.tookTooLong });
+      expect(asks).toHaveLength(1 + background.followMs / background.pollDelayMs + 1);
+    });
+
+    // Max review of PR 1133: the balance after the hold, in the press's first 202, was dropped.
+    it('gives the balance the press\'s first "being written" answer carries, which a later one does not', async () => {
+      vi.useFakeTimers();
+      const { api } = stubAsks([
+        running({ ...background.response, remainingCredits: 85 }),
+        running({ status: 'running', retryAfterMs: background.pollDelayMs, idempotentReplay: true }),
+        jsonResponse({ enhancedPrompt: 'The written brief', idempotentReplay: true }),
+      ]);
+      const onBalance = vi.fn();
+
+      const pressed = api.enhancePrompt(poster, { onBalance });
+      await vi.advanceTimersByTimeAsync(background.pollDelayMs * 2);
+
+      await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+      expect(onBalance.mock.calls).toEqual([[85]]);
+    });
+
+    // Max review of PR 1133: each ask took the session of the moment, so a guest signing into an
+    // account it had sent the press's next ask under that account, a new paid press there.
+    it('asks no more once another account has signed in', async () => {
+      vi.useFakeTimers();
+      let account = 'account-a';
+      const { api, asks } = stubAsks([running(), jsonResponse({ enhancedPrompt: 'Never asked for' })], { getSessionUserId: () => account });
+
+      const outcome = api.enhancePrompt(poster).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      account = 'account-b';
+      await vi.advanceTimersByTimeAsync(background.pollDelayMs);
+
+      expect(await outcome).toMatchObject({ name: 'ApiError', message: PROMPT_ENHANCE_OTHER_ACCOUNT_MESSAGE });
+      expect(asks).toHaveLength(1);
     });
 
     it('reads a refunded press as the refund, with the balance it brings, and asks no more', async () => {

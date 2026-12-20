@@ -220,6 +220,33 @@ describe('EnhancePromptButton', () => {
       window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
     });
 
+    // Max review of PR 1133: the balance after the hold, in the press's first 202, was dropped.
+    it('shows the balance after the hold while the prompt is written', async () => {
+      window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, 'claude-opus-5.5');
+      let finish: (value: { enhancedPrompt: string; remainingCredits: number }) => void = () => undefined;
+      vi.mocked(requestPromptEnhancement).mockImplementationOnce(async (_request, press) => {
+        press?.onBalance?.(85);
+        return new Promise((resolve) => { finish = resolve; });
+      });
+      const onCreditsUpdate = vi.fn();
+      render(
+        <EnhancePromptButton
+          prompt="Two rivals duel on a rooftop"
+          onEnhanced={vi.fn()}
+          onCreditsUpdate={onCreditsUpdate}
+          medium="video"
+          selectedModel="kling-4.5-preview"
+        />,
+      );
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enhance · Claude Opus 5.5, 15 credits' })); });
+      expect(onCreditsUpdate.mock.calls).toEqual([[85]]);
+
+      await act(async () => { finish({ enhancedPrompt: 'The written brief', remainingCredits: 85 }); });
+      expect(onCreditsUpdate.mock.calls).toEqual([[85], [85]]);
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+    });
+
     it('reads a stored writer it does not know as Fast', () => {
       window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, 'gpt-7-omega');
       renderButton();

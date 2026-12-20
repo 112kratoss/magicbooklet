@@ -135,6 +135,18 @@ export function hashAiUsageLedgerIdempotencyKey(userId: string, feature: string,
     .digest('hex');
 }
 
+/** The account's spendable balance (`profiles.credits`), or 0 where it has no profile. */
+export async function readCreditBalance(client: SupabaseClient, userId: string): Promise<number> {
+  const { data, error } = await client
+    .from('profiles')
+    .select('credits')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  const credits = (data as { credits?: unknown } | null)?.credits;
+  return typeof credits === 'number' ? credits : 0;
+}
+
 export function buildAiUsageReplayResponse(ledger: AiUsageLedger): Record<string, unknown> {
   return {
     ...(ledger.responsePayload ?? {}),

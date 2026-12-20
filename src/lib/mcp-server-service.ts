@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { McpServer, type CallToolResult, type ToolAnnotations } from '@modelcontextprotocol/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -28,6 +28,7 @@ import {
   type AgentPostVisibility,
 } from '@/lib/agent-post-read';
 import { agentPublishSendsRecipe, buildAgentPublishRequest } from '@/lib/agent-publish-request';
+import { readCreditBalance } from '@/lib/ai-usage-ledger';
 import {
   AGENT_RESOURCE_CARDS_MAX,
   AGENT_RESOURCE_CARD_TEXT_MAX_LENGTH,
@@ -166,10 +167,24 @@ export const MCP_GENERATION_POLL_INTERVAL_MS = 3_000;
  */
 export const MCP_ENHANCE_CALLER_WAIT_MS = 50_000;
 /**
- * enhance_prompt's press key is this and its request_id (prompt-enhancement-service.ts): one key
- * for a press and every call collecting it, apart from any key the website or the app uses.
+ * enhance_prompt's press key is this, its request_id and a digest of the brief the press was made
+ * for (prompt-enhancement-service.ts): one key for a press and every call collecting it, apart from
+ * any key the website or the app uses.
  */
 const MCP_ENHANCE_KEY_PREFIX = 'agent-enhance:';
+
+/**
+ * The key of the press a request_id names for this prompt, medium and model_id. A call collecting
+ * a press with another brief finds none, rather than another brief's prompt given back as this one's
+ * (max review of PR 1133).
+ */
+function mcpEnhanceKey(requestId: string, brief: { prompt: string; medium: string; modelId: string }): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([brief.prompt, brief.medium, brief.modelId]))
+    .digest('hex')
+    .slice(0, 16);
+  return `${MCP_ENHANCE_KEY_PREFIX}${requestId}:${digest}`;
+}
 /** How long a "running" enhance_prompt answer asks the agent to wait before collecting it. */
 export const MCP_ENHANCE_RETRY_AFTER_SECONDS = 15;
 export const MCP_LIST_PAGE_MAX = 50;
@@ -340,17 +355,6 @@ export type McpToolContext = {
   /** Where work that need not hold the answer goes (Next's `after`), when the route has one. */
   runAfterResponse?: RunAfterResponse;
 };
-
-export async function readCreditBalance(admin: SupabaseClient, userId: string): Promise<number> {
-  const { data, error } = await admin
-    .from('profiles')
-    .select('credits')
-    .eq('id', userId)
-    .maybeSingle();
-  if (error) throw error;
-  const credits = (data as { credits?: unknown } | null)?.credits;
-  return typeof credits === 'number' ? credits : 0;
-}
 
 export function defaultMcpToolServices(): McpToolServices {
   return {
@@ -1202,7 +1206,7 @@ const enhancePromptTool = defineTool({
     // The cost is a constant of the service, so the agent reads it here before the call: there is
     // no quote step for an enhancement.
     `Returns enhanced_prompt with quality warnings. Each call spends a fixed ${credits(getPromptEnhancementCost())} of the creator's, with no quote step, so tell the person before calling it repeatedly.`,
-    `A long video brief can take one to three minutes to write: then the answer is status "running" with a request_id, and calling enhance_prompt again with that request_id and the same prompt waits for it, without charging again.`,
+    `A long video brief can take one to three minutes to write: then the answer is status "running" with a request_id, and calling enhance_prompt again with that request_id and the same prompt, medium and model_id waits for it, without charging again.`,
     'Call it when the person\'s prompt is short or vague, show them the result, and create with it only once they agree.',
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1213,7 +1217,7 @@ const enhancePromptTool = defineTool({
     context: z.record(z.string(), z.unknown()).optional().describe('Optional hints the creators send: aspectRatio, duration, resolution, googleSearch, frameImageUrls.'),
     request_id: z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/)
       .optional()
-      .describe('Only to collect an Enhance still running: the request_id its "running" answer gave. Never charged again.'),
+      .describe('Only to collect an Enhance still running: the request_id its "running" answer gave, sent with the same prompt, medium and model_id. Never charged again: a request_id that names no Enhance for them is refused.'),
   }),
   async handle({ prompt, medium, model_id: modelId, context: hints, request_id: givenRequestId }, context) {
     const { services } = context;
@@ -1221,14 +1225,16 @@ const enhancePromptTool = defineTool({
     // One press, one key: a later call with the request_id is an ask after it, which the ledger
     // answers without charging (prompt-enhancement-service.ts).
     const requestId = givenRequestId ?? randomUUID();
+    const collecting = givenRequestId !== undefined;
     let spendRefusal: CallToolResult | null = null;
+    let nothingToCollect = false;
     const ask = () => services.enhancePromptForUser({
       body: {
         prompt,
         medium,
         selectedModel: modelId,
         ...(hints ? { context: hints } : {}),
-        idempotencyKey: `${MCP_ENHANCE_KEY_PREFIX}${requestId}`,
+        idempotencyKey: mcpEnhanceKey(requestId, { prompt, medium, modelId }),
         background: true,
       },
       userId: context.userId,
@@ -1239,6 +1245,12 @@ const enhancePromptTool = defineTool({
       // Held to the agents' daily spend only where a press would be charged, never for an ask
       // after one already paid for.
       beforeNewPress: async () => {
+        // A call collecting a press never starts one: a request_id that names no press for this
+        // brief is refused, and nothing is spent.
+        if (collecting) {
+          nothingToCollect = true;
+          return { ok: false, status: 404, code: MCP_ERROR_CODES.NOT_FOUND, error: 'No Enhance under this request_id for this brief.' };
+        }
         spendRefusal = await refuseSpendOverDailyLimit(context, cost, 'enhancing a prompt');
         return spendRefusal
           ? { ok: false, status: 429, code: MCP_ERROR_CODES.RATE_LIMITED, error: 'Daily agent spend reached.' }
@@ -1265,8 +1277,22 @@ const enhancePromptTool = defineTool({
       if (result.ok) balance = numberOrNull(result.response.remainingCredits) ?? balance;
     }
     if (spendRefusal) return spendRefusal;
-    if (!result.ok) {
+    if (nothingToCollect) {
+      return toolFailure(
+        MCP_ERROR_CODES.NOT_FOUND,
+        `No Enhance is running or written under request_id "${requestId}" for this prompt, medium and model_id. Send the request_id with the prompt, medium and model_id it was given for, or call enhance_prompt without request_id to start a new one.`,
+      );
+    }
+    // A press found while it is still being started is one being written.
+    const startingStill = !result.ok && result.code === 'AI_USAGE_IN_PROGRESS';
+    if (!result.ok && !startingStill) {
       if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
+      if (result.code === 'AI_USAGE_KEY_ALREADY_USED') {
+        return toolFailure(
+          MCP_ERROR_CODES.UNAVAILABLE,
+          `That Enhance could not be written, and the ${credits(cost)} it cost ${cost === 1 ? 'was' : 'were'} refunded. Call enhance_prompt again without request_id to start a new one.`,
+        );
+      }
       if (result.status === 402) {
         const balance = result.remainingCredits
           ?? await services.readCreditBalance(context.createAdminSupabase(), context.userId);
@@ -1278,9 +1304,9 @@ const enhancePromptTool = defineTool({
       if (result.status >= 500) return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, result.error);
       return toolFailure(result.code ?? MCP_ERROR_CODES.UNAVAILABLE, result.error);
     }
-    const response = result.response;
+    const response = result.ok ? result.response : {};
     const replay = !startedHere;
-    if (result.status === PROMPT_ENHANCEMENT_RUNNING_STATUS) {
+    if (startingStill || (result.ok && result.status === PROMPT_ENHANCEMENT_RUNNING_STATUS)) {
       return toolSuccess(
         [
           `Still writing the prompt for ${modelId}${replay ? '' : ` (${credits(cost)} spent${balance !== null ? `, ${credits(balance)} left` : ''})`}.`,

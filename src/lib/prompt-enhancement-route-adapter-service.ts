@@ -2,10 +2,10 @@ import 'server-only';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { logBackendError } from '@/lib/backend-logger';
 
-import { after, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 
 import { createPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
-import type { RunAfterResponse } from '@/lib/deferrable-notification';
+import { runAfterResponseOrNow, type RunAfterResponse } from '@/lib/deferrable-notification';
 import {
   enhancePromptForUser,
   type PromptEnhancementResult,
@@ -25,7 +25,8 @@ function resolveDependencies(dependencies: PromptEnhancementRouteAdapterDependen
     createUserClient: dependencies?.createUserClient ?? createUserClient,
     createServiceClient: dependencies?.createServiceClient ?? createServiceClient,
     enhancePromptForUser: dependencies?.enhancePromptForUser ?? enhancePromptForUser,
-    runAfterResponse: dependencies?.runAfterResponse ?? ((task: () => Promise<unknown>) => after(task)),
+    // Where `after` will not take the writing, it runs at once rather than leaving both holds taken.
+    runAfterResponse: dependencies?.runAfterResponse ?? runAfterResponseOrNow,
   };
 }
 

@@ -12,6 +12,7 @@ import Image from 'next/image';
 import { AlertCircle, Image as ImageIcon, Loader2, Sparkles, Trash2, Upload, Video, Volume2, X } from 'lucide-react';
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useUnmountSignal } from '@/lib/use-unmount-signal';
 import {
   PromptEnhancementError,
   requestPromptEnhancement,
@@ -1550,12 +1551,29 @@ function PromptNodeEnhancer({
   useLayoutEffect(() => {
     latestPrompt.current = prompt;
   });
+  // The panel is drawn for one node (keyed by its id where it is used): once another node is
+  // selected its press asks no more, and a late answer goes on no node, as for a shot's or a
+  // form's Enhance (max review of PR 1133).
+  const unmountSignal = useUnmountSignal();
   const targetOptions = getPromptEnhancementTargets(graph, node.id)
     .map((target) => getPromptEnhancementTargetOption(graph, target))
     .filter((target): target is PromptEnhancementTargetOption => Boolean(target));
   const canEnhance = prompt.trim().length > 0 && targetOptions.length > 0 && !isEnhancing;
   // The offer stands while the words it found stand.
   const canUseOffer = offer !== null && offer.kept === prompt && !isEnhancing;
+
+  // A press that ends after its panel has gone may still have been paid for, or refunded: the balance
+  // is read again (a plain event, as `EnhancePromptButton` sends), which asks nothing of the enhancer.
+  const readBalanceAgain = () => {
+    window.dispatchEvent(new Event('credits_updated'));
+  };
+  // A press given up on while the server may still be writing it is charged or refunded later, by
+  // the time the error says: the balance is read once more then.
+  const readBalanceWhenSettled = (enhanceError: unknown) => {
+    if (enhanceError instanceof PromptEnhancementError && enhanceError.settlesBy !== undefined) {
+      window.setTimeout(readBalanceAgain, Math.max(0, enhanceError.settlesBy - Date.now()));
+    }
+  };
 
   const handleEnhance = async (target: PromptEnhancementTargetOption) => {
     if (isEnhancing) {
@@ -1569,6 +1587,7 @@ function PromptNodeEnhancer({
     }
 
     const sentPrompt = prompt;
+    const gone = unmountSignal.current;
     setIsEnhancing(true);
     setError(null);
     setOffer(null);
@@ -1580,8 +1599,19 @@ function PromptNodeEnhancer({
         selectedModel: request.selectedModel,
         prompt: sentPrompt,
         context: request.context,
-      }, { account: session?.user?.id ?? null });
+      }, {
+        account: session?.user?.id ?? null,
+        signal: gone,
+        // The balance after the hold, shown while the prompt is written.
+        onBalance: (remainingCredits) => {
+          if (!gone.aborted) onCreditsUpdate?.(remainingCredits);
+        },
+      });
 
+      if (gone.aborted) {
+        readBalanceAgain();
+        return;
+      }
       // Only the text goes in: the rest of the node may have changed during the wait,
       // and the update is merged into the node as it is then.
       const current = latestPrompt.current;
@@ -1595,11 +1625,17 @@ function PromptNodeEnhancer({
         onCreditsUpdate?.(result.remainingCredits);
       }
     } catch (enhanceError) {
+      if (gone.aborted) {
+        readBalanceAgain();
+        readBalanceWhenSettled(enhanceError);
+        return;
+      }
       console.error('Workflow prompt enhancement error:', enhanceError);
       if (enhanceError instanceof PromptEnhancementError) {
         if (enhanceError.remainingCredits !== undefined) {
           onCreditsUpdate?.(enhanceError.remainingCredits);
         }
+        readBalanceWhenSettled(enhanceError);
         setError(enhanceError.message);
       } else {
         setError('Something went wrong. Please try again.');
@@ -2111,6 +2147,7 @@ function NodeEditorContent({
       {selectedKind === 'text-input' && (
         <>
           <PromptNodeEnhancer
+            key={node.id}
             graph={graph}
             node={node}
             onCreditsUpdate={onCreditsUpdate}

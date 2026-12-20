@@ -391,6 +391,11 @@ function notifySessionRejected(error: SessionRejectedError) {
 export interface ApiClientOptions {
   baseUrl: string;
   getAccessToken: () => Promise<string | null>;
+  /**
+   * The account the session is for now, read before each ask of an Enhance followed in the
+   * background: one signed in meanwhile would make a new paid press of the press's next ask.
+   */
+  getSessionUserId?: () => string | null;
   getInstallationId?: () => Promise<string | null>;
   clientInfo?: MobileClientInfo;
   fetcher?: typeof fetch;
@@ -640,7 +645,8 @@ const POST_CREATE_REQUEST_OPTIONS: RequestOptions = { timeoutMs: POST_CREATE_TIM
  * 202, `status: "running"`, and keeps being written for up to three minutes
  * (src/lib/prompt-enhancer.ts, PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS). The press is asked after under
  * its key every `retryAfterMs` (`PROMPT_ENHANCE_POLL_DELAY_MS` when the answer gives none) until it is
- * written or refunded, for up to `PROMPT_ENHANCE_FOLLOW_MS` from its first ask. Each ask waits
+ * written or refunded, for up to `PROMPT_ENHANCE_FOLLOW_MS` from the first answer that says it is being
+ * written, the press's own account signed in all the while. Each ask waits
  * `PROMPT_ENHANCE_TIMEOUT_MS`, which outlasts the server's answer by its margin, well inside the 60 s
  * an iPhone may give a request.
  */
@@ -666,6 +672,10 @@ export const PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT = 1;
 const PROMPT_ENHANCE_STILL_RUNNING_CODE = 'AI_USAGE_IN_PROGRESS';
 /** A press still running once followed for `PROMPT_ENHANCE_FOLLOW_MS`: its work stopped, and the refund comes on its own. */
 export const PROMPT_ENHANCE_TOOK_TOO_LONG_MESSAGE = 'Enhance took too long and stopped. Your credits will be refunded.';
+/** A press whose account signed out for another while it was followed: no ask goes out under the other one. */
+export const PROMPT_ENHANCE_OTHER_ACCOUNT_MESSAGE = 'Another account signed in, so Enhance stopped.';
+/** A press being written whose asks kept failing to the end of the follow: whether it was written is not known here. */
+export const PROMPT_ENHANCE_LOST_ANSWER_MESSAGE = 'Could not get the enhanced prompt. Check your connection and try again.';
 /** The answer to an ask about a press not yet written (202). */
 type PromptEnhancementRunning = { status: 'running'; retryAfterMs?: number; remainingCredits?: number };
 
@@ -1044,6 +1054,7 @@ function throwHttpApiError(
 export function createApiClient({
   baseUrl,
   getAccessToken,
+  getSessionUserId,
   getInstallationId,
   clientInfo,
   fetcher = fetch,
@@ -1256,8 +1267,12 @@ export function createApiClient({
   }
 
   // One press, one key, followed by the rule at PROMPT_ENHANCE_POLL_DELAY_MS and asked again after a
-  // lost answer by the rule at PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS.
-  async function enhancePrompt(body: PromptEnhancementRequest): Promise<PromptEnhancementResponse> {
+  // lost answer by the rule at PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS. `onBalance` is told the balance the
+  // press's first "being written" answer carries, after its hold, for the balance shown meanwhile.
+  async function enhancePrompt(
+    body: PromptEnhancementRequest,
+    { onBalance }: { onBalance?: (remainingCredits: number) => void } = {},
+  ): Promise<PromptEnhancementResponse> {
     const init: RequestInit = {
       method: 'POST',
       body: JSON.stringify({ ...body, background: true }),
@@ -1266,14 +1281,25 @@ export function createApiClient({
         'Idempotency-Key': createGenerationIdempotencyKey('enhance'),
       },
     };
-    const firstAskAt = Date.now();
+    // Every ask goes out under the session the client finds then. A guest signing into an account it
+    // had would send the press's next ask under that account, which the ledger takes for a new paid
+    // press (the key's hash holds the account): so the press is followed under its own account only,
+    // as the web's is (max review of PR 1133).
+    const pressedFor = getSessionUserId?.() ?? null;
+    // When an answer first said the press is being written: its writing began no later, so the follow
+    // runs from here, not from a first ask that may have been lost (max review of PR 1133).
+    let followFrom: number | null = null;
+    // An ask ended without the press's outcome (a running answer, a timeout, a dropped connection): it
+    // may have started the press, so a server's failure after it is an answer lost, not the press's end.
+    let unanswered = false;
     let connectionFailuresInARow = 0;
     let timeoutsInARow = 0;
     // A press still being written is asked after again, until the follow ends.
     const stillWriting = (retryAfterMs: number): number => {
+      followFrom ??= Date.now();
       connectionFailuresInARow = 0;
       timeoutsInARow = 0;
-      if (Date.now() - firstAskAt >= PROMPT_ENHANCE_FOLLOW_MS) {
+      if (Date.now() - followFrom >= PROMPT_ENHANCE_FOLLOW_MS) {
         throw new ApiError(PROMPT_ENHANCE_TOOK_TOO_LONG_MESSAGE, 409, undefined, undefined, PROMPT_ENHANCE_STILL_RUNNING_CODE);
       }
       return retryAfterMs;
@@ -1283,6 +1309,18 @@ export function createApiClient({
       if (!(error instanceof ApiError)) return null;
       // Two asks crossing: the second is told the first is still being written, as a 202 would.
       if (error.status === 409 && error.code === PROMPT_ENHANCE_STILL_RUNNING_CODE) return stillWriting(PROMPT_ENHANCE_POLL_DELAY_MS);
+      // A server's failure (a read that failed, the platform's 502 or 504) after an ask that may have
+      // started the press lost an answer: the server goes on writing and charging, so the press is asked
+      // after again rather than ended on a prompt charged and never shown (max review of PR 1133). Until
+      // the follow ends once an answer said it is being written, and as after a dropped connection
+      // before that. With nothing asked before it, the failure is the press's own.
+      if (error.status >= 500 && unanswered) {
+        const givesUp = followFrom === null
+          ? ++connectionFailuresInARow > PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE
+          : Date.now() - followFrom >= PROMPT_ENHANCE_FOLLOW_MS;
+        if (givesUp) throw new ApiError(PROMPT_ENHANCE_LOST_ANSWER_MESSAGE, error.status, error.details);
+        return PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS;
+      }
       if (isRequestTimeoutError(error)) {
         return ++timeoutsInARow <= PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT ? PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS : null;
       }
@@ -1294,14 +1332,21 @@ export function createApiClient({
         : null;
     };
     for (;;) {
+      if (pressedFor !== null && getSessionUserId?.() !== pressedFor) {
+        throw new ApiError(PROMPT_ENHANCE_OTHER_ACCOUNT_MESSAGE, 409);
+      }
       let delayMs: number;
       try {
         const answer = await request<PromptEnhancementResponse | PromptEnhancementRunning>('/api/enhance-prompt', init, PROMPT_ENHANCE_REQUEST_OPTIONS);
         if (!isPromptEnhancementRunning(answer)) return answer;
+        // Only the press's own first answer carries the balance after its hold.
+        if (typeof answer.remainingCredits === 'number') onBalance?.(answer.remainingCredits);
+        unanswered = true;
         delayMs = stillWriting(readPromptEnhanceRetryAfterMs(answer));
       } catch (error) {
         const next = askAgainAfter(error);
         if (next === null) throw error;
+        unanswered = true;
         delayMs = next;
       }
       await new Promise<void>((resolve) => setTimeout(resolve, delayMs));

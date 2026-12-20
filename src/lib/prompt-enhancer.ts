@@ -5719,9 +5719,12 @@ async function askAdvancedWriter(
     logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });
     throw new PromptEnhancerProviderError(`Invalid response from Kie API: no answer from ${writer}`, readEnvelopeStatus(data), 'declined');
   }
-  if (options.responseSchema && !parseStructuredOutput(answer.text)) {
-    logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500) });
-    throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
+  if (options.responseSchema) {
+    const plan = parseStructuredOutput(answer.text);
+    if (!plan || !meetsPlanSchema(plan, options.responseSchema)) {
+      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500) });
+      throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
+    }
   }
 
   // What the ask cost at Kie, where the answer says: the price of an Advanced Enhance was set from
@@ -5729,6 +5732,41 @@ async function askAdvancedWriter(
   const creditsConsumed = isRecord(data) && typeof data.credits_consumed === 'number' ? data.credits_consumed : null;
   logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed });
   return { enhancedPrompt: answer.text };
+}
+
+/**
+ * Whether a plan has what its schema asks for: each required field present, a list where it asks
+ * for a list and an object where it asks for one, and each item of a list held to the same. Fast's
+ * writers are held to the schema by the provider (`response_format`); an Advanced model may be
+ * given it in words only (Claude's Messages endpoint), so its answer is checked here before it is
+ * kept at the Advanced price, and Fast writes the Enhance where it falls short (max review of PR
+ * 1133: any object was kept, and one without the plan's fields compiled to the creator's own words).
+ * A field of any other kind is the model's words, and being there is enough.
+ */
+function meetsPlanSchema(value: unknown, schema: Record<string, unknown>): boolean {
+  if (Array.isArray(schema.anyOf)) {
+    return schema.anyOf.some((option) => isRecord(option) && meetsPlanSchema(value, option));
+  }
+  const types = (Array.isArray(schema.type) ? schema.type : [schema.type])
+    .filter((type): type is string => typeof type === 'string');
+  if (value === null || value === undefined) return types.length === 0 || types.includes('null');
+  if (isRecord(value) && types.includes('object')) {
+    const properties = isRecord(schema.properties) ? schema.properties : {};
+    const required = Array.isArray(schema.required)
+      ? schema.required.filter((key): key is string => typeof key === 'string')
+      : [];
+    // A field left out reads as null, which only a field that may be null takes.
+    return required.every((key) => {
+      const property = properties[key];
+      return isRecord(property) ? meetsPlanSchema(value[key], property) : value[key] !== undefined;
+    });
+  }
+  if (Array.isArray(value) && types.includes('array')) {
+    const items = isRecord(schema.items) ? schema.items : null;
+    return items === null || value.every((item) => meetsPlanSchema(item, items));
+  }
+  // Asked for an object or a list and nothing else, any other value is not one.
+  return !(types.length > 0 && types.every((type) => type === 'object' || type === 'array'));
 }
 
 /** An Enhance's text and the writer that wrote it: the one chosen, or Fast after it failed. */

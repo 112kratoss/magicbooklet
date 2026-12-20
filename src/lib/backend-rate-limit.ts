@@ -54,6 +54,18 @@ export const PROMPT_ENHANCEMENT_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/**
+ * Asks after a background Enhance, under the key of a press already made: counted apart from presses,
+ * so following one never spends a press, against a limit a client stays well inside. A follow asks
+ * every 2 s for at most 210 s, about 105 asks, and an agent collecting one asks every 3 s for 45 s,
+ * so 300 in ten minutes covers two presses followed at once with room to spare.
+ */
+export const PROMPT_ENHANCEMENT_FOLLOW_RATE_LIMIT = {
+  scope: 'prompt-enhancement-follow',
+  limit: 300,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const CONTACT_SUBMISSION_RATE_LIMIT = {
   scope: 'contact:submit',
   limit: 10,

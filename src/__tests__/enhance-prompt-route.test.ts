@@ -116,7 +116,8 @@ function createAdminClient(options?: {
             status: args.p_outcome,
             settled: true,
             event_id: args.p_event_id,
-            remaining_credits: remainingCredits,
+            // A refund gives Fast's price back: the balance after it, as the ledger reports it.
+            remaining_credits: args.p_outcome === 'refunded' ? remainingCredits + 2 : remainingCredits,
           },
           error: null,
         };
@@ -463,11 +464,12 @@ describe('/api/enhance-prompt route', () => {
         retryAfterMs: background.pollDelayMs,
         idempotentReplay: true,
       });
-      expect(currentAdminClient.rpcCalls).toEqual([]);
+      // Counted as a follow, apart from presses (max review of PR 1133).
+      expect(currentAdminClient.rpcCalls.map((call) => [call.fn, call.args.p_scope])).toEqual([['check_backend_rate_limit', 'prompt-enhancement-follow']]);
       expect(callPromptEnhancerMock).not.toHaveBeenCalled();
     });
 
-    it('answers a written press with its replay, spending no rate limit', async () => {
+    it('answers a written press with its replay, spending only the follow limit', async () => {
       currentAdminClient = createAdminClient({
         existingUsageEvent: earlierPress('succeeded', { enhancedPrompt: 'The written brief', remainingCredits: 96 }),
       });
@@ -476,7 +478,10 @@ describe('/api/enhance-prompt route', () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toMatchObject({ enhancedPrompt: 'The written brief', remainingCredits: 98, idempotentReplay: true });
-      expect(currentAdminClient.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+      expect(currentAdminClient.rpcCalls.map((call) => [call.fn, call.args.p_scope])).toEqual([
+        ['check_backend_rate_limit', 'prompt-enhancement-follow'],
+        ['start_ai_usage_event', undefined],
+      ]);
       expect(callPromptEnhancerMock).not.toHaveBeenCalled();
     });
   });

@@ -6884,7 +6884,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
     expect(authState.api.enhancePrompt).toHaveBeenCalledWith(expect.objectContaining({
       context: expect.objectContaining({ enhancementLevel: 'faithful' }),
-    }));
+    }), expect.objectContaining({ onBalance: expect.any(Function) }));
     expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value)
       .toBe('Enhanced product prompt.');
 
@@ -10504,7 +10504,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             googleSearch: false,
             elementEnhancementMode: 'append-only',
           },
-        });
+        }, expect.objectContaining({ onBalance: expect.any(Function) }));
         expect(collectText(tree.root.findByProps({ testID: 'prompt-quality-notes' }))).toEqual([
           'Prompt quality notes',
           'The prompt exceeds the 990-character limit.',
@@ -11385,7 +11385,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             elementReferences: [{ handle: '@product', displayName: 'product' }],
             elementEnhancementMode: 'append-only',
           }),
-        }));
+        }), expect.objectContaining({ onBalance: expect.any(Function) }));
         expect(JSON.stringify(authState.api.enhancePrompt.mock.calls[0][0])).not.toMatch(/slot-\d|Reference image 2|inputSlots/);
         expect(tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('Place @product on a marble counter, glossy reflections.');
         expect(slotBoxes(tree, 'slot-1')).toHaveLength(1);

@@ -33,6 +33,11 @@ export interface PromptEnhancementRequest {
 export interface PromptEnhancementPress {
   account?: string | null;
   signal?: AbortSignal;
+  /**
+   * Told the balance the press's first "being written" answer carries, after its hold, so the
+   * balance shown is the one the creator has while the prompt is written, up to three minutes.
+   */
+  onBalance?: (remainingCredits: number) => void;
 }
 
 export interface PromptEnhancementResult {
@@ -56,9 +61,10 @@ export interface PromptEnhancementResult {
  * and keeps being written for up to three minutes (src/lib/prompt-enhancer.ts,
  * PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS), so the press is asked after under its key every
  * `retryAfterMs` (`PROMPT_ENHANCE_POLL_DELAY_MS` when the answer gives none) until it is written or
- * refunded, for up to `PROMPT_ENHANCE_FOLLOW_MS` from its first ask: the server's three minutes,
- * and room for the first ask's wait and the settle. An ask about a running press is not counted
- * against the enhancer's rate limit. Literals: the server module cannot be imported here.
+ * refunded, for up to `PROMPT_ENHANCE_FOLLOW_MS` from the first answer that says it is being written:
+ * the server's three minutes, and room for the first ask's wait and the settle. An ask about a running
+ * press is counted against a follow's own limit, not the enhancer's. Literals: the server module
+ * cannot be imported here.
  */
 export const PROMPT_ENHANCE_WAIT_HEADER = 'x-magicbooklet-wait-ms';
 export const PROMPT_ENHANCE_WAIT_MS = 25_000;
@@ -109,7 +115,8 @@ export class PromptEnhancementError extends Error {
 type Ask =
   | { outcome: 'answered'; result: PromptEnhancementResult }
   | { outcome: 'timed-out' | 'connection-failed' }
-  | { outcome: 'still-running'; retryAfterMs: number };
+  | { outcome: 'still-running'; retryAfterMs: number; remainingCredits?: number }
+  | { outcome: 'server-failed'; error: PromptEnhancementError };
 
 function createPressKey(): string {
   // randomUUID exists only in a secure context, which a phone on the dev server's LAN address is not.
@@ -149,10 +156,15 @@ function parseJsonObject(text: string): Record<string, unknown> {
 
 export async function requestPromptEnhancement(
   request: PromptEnhancementRequest,
-  { account = null, signal }: PromptEnhancementPress = {},
+  { account = null, signal, onBalance }: PromptEnhancementPress = {},
 ): Promise<PromptEnhancementResult> {
   const key = createPressKey();
   let firstAskAt: number | null = null;
+  let lastAskAt: number | null = null;
+  // When an answer first said the press is being written: its writing began no later, so the follow
+  // runs from here. From the first ask it could end while the server was still writing a press whose
+  // first ask was lost and whose second made it (max review of PR 1133).
+  let followFrom: number | null = null;
   let pressedFor = account;
   let connectionFailuresInARow = 0;
   let timeoutsInARow = 0;
@@ -160,8 +172,9 @@ export async function requestPromptEnhancement(
   // still being written): it may still be running on the server, so a press that then ends says
   // when the server is done with it, for the balance to be read again after, button there or not.
   let unanswered = false;
-  // The server is done with the key, charged or refunded, by the end of the follow.
-  const settlesBy = () => (firstAskAt ?? Date.now()) + PROMPT_ENHANCE_FOLLOW_MS;
+  // The server is done with the key, charged or refunded, by the end of the follow: from the answer
+  // that said it is being written, or, before one, from the last ask, which may be the one that made it.
+  const settlesBy = () => (followFrom ?? lastAskAt ?? Date.now()) + PROMPT_ENHANCE_FOLLOW_MS;
   const stopIfAborted = () => {
     if (signal?.aborted && firstAskAt !== null) {
       throw new PromptEnhancementError(STOPPED_MESSAGE, { settlesBy: settlesBy() });
@@ -184,17 +197,33 @@ export async function requestPromptEnhancement(
       }
 
       firstAskAt ??= Date.now();
+      lastAskAt = Date.now();
       const ask = await askOnce(request, key, session.access_token);
       if (ask.outcome === 'answered') return ask.result;
+      // A server's failure is the press's own answer while nothing says the press may be running on
+      // the server: no ask before it went unanswered, and none was answered as being written.
+      if (ask.outcome === 'server-failed' && !unanswered) throw ask.error;
       unanswered = true;
       let delayMs = PROMPT_ENHANCE_ASK_AGAIN_DELAY_MS;
       if (ask.outcome === 'still-running') {
+        followFrom ??= Date.now();
         connectionFailuresInARow = 0;
         timeoutsInARow = 0;
-        if (Date.now() - firstAskAt >= PROMPT_ENHANCE_FOLLOW_MS) {
+        // Only the press's own first answer carries the balance after its hold.
+        if (ask.remainingCredits !== undefined) onBalance?.(ask.remainingCredits);
+        if (Date.now() - followFrom >= PROMPT_ENHANCE_FOLLOW_MS) {
           throw new PromptEnhancementError(STILL_RUNNING_AT_END_MESSAGE);
         }
         delayMs = ask.retryAfterMs;
+      } else if (ask.outcome === 'server-failed') {
+        // Otherwise an ask that failed (a read that failed, the platform's 502 or 504) lost an answer:
+        // the server may go on writing and charging, so the press is asked after again rather than
+        // ended on a prompt that is charged and never shown (max review of PR 1133). Until the follow
+        // ends once an answer said it is being written, and as after a dropped connection before that.
+        const givesUp = followFrom === null
+          ? ++connectionFailuresInARow > PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE
+          : Date.now() - followFrom >= PROMPT_ENHANCE_FOLLOW_MS;
+        if (givesUp) throw new PromptEnhancementError(LOST_ANSWER_MESSAGE);
       } else if (ask.outcome === 'timed-out') {
         if (++timeoutsInARow > PROMPT_ENHANCE_ASKS_AFTER_TIMEOUT) throw new PromptEnhancementError(LOST_ANSWER_MESSAGE);
       } else if (++connectionFailuresInARow > PROMPT_ENHANCE_ASKS_AFTER_CONNECTION_FAILURE) {
@@ -262,7 +291,11 @@ async function askOnce(
 
   // A press not yet written: asked after again, under the same key.
   if (response.status === 202 && data.status === 'running') {
-    return { outcome: 'still-running', retryAfterMs: readRetryAfterMs(data) };
+    return {
+      outcome: 'still-running',
+      retryAfterMs: readRetryAfterMs(data),
+      ...(typeof data.remainingCredits === 'number' ? { remainingCredits: data.remainingCredits } : {}),
+    };
   }
 
   if (!response.ok) {
@@ -278,9 +311,13 @@ async function askOnce(
         ? data.error
         : 'Enhancement failed';
 
-    throw new PromptEnhancementError(message, {
+    const error = new PromptEnhancementError(message, {
       remainingCredits: typeof data.remainingCredits === 'number' ? data.remainingCredits : undefined,
     });
+    // A server's failure is the caller's to weigh: after the press was answered as being written, it
+    // is an answer lost, not the press's end.
+    if (response.status >= 500) return { outcome: 'server-failed', error };
+    throw error;
   }
 
   if (typeof data.enhancedPrompt !== 'string' || data.enhancedPrompt.length === 0) {

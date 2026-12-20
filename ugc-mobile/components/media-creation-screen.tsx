@@ -2862,7 +2862,8 @@ function IdentityCreationScreen({
     setIsEnhancing(true);
     try {
       const { tool, prompt: previousPrompt } = currentDraft;
-      const result = await api.enhancePrompt(promptEnhancementRequest(currentDraft));
+      // The balance after the hold is shown while the prompt is written, up to three minutes.
+      const result = await api.enhancePrompt(promptEnhancementRequest(currentDraft), { onBalance: updateCredits });
       // The box stays open while the enhancer works, for up to three minutes: the answer replaces
       // only the words it was asked about, and is offered beside any typed since.
       const promptNow = latestDrafts.current[tool].prompt;
@@ -2904,7 +2905,7 @@ function IdentityCreationScreen({
     dropEnhanceOffer('video', shotId);
     setIsEnhancing(true);
     try {
-      const result = await api.enhancePrompt(request);
+      const result = await api.enhancePrompt(request, { onBalance: updateCredits });
       if (typeof result.remainingCredits === 'number') updateCredits(result.remainingCredits);
       // As for the prompt: the shot's words are replaced only if they are the ones sent. A shot
       // removed during the wait leaves the answer nowhere to go, and nothing says it went.

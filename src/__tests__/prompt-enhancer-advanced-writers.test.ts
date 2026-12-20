@@ -150,6 +150,9 @@ describe('an Advanced Enhance', () => {
     ['an answer cut at its token limit', () => messagesAnswer(PLAN, { stop_reason: 'max_tokens' })],
     ['a refusal', () => messagesAnswer('', { stop_reason: 'refusal' })],
     ['words where a plan was asked for', () => messagesAnswer('Here is your plan: two rivals on a rooftop.')],
+    // Max review of PR 1133: any object was kept at the Advanced price, and one without the plan's
+    // fields compiled to little more than the creator's own words.
+    ['an object without the fields the plan asks for', () => messagesAnswer('{"title":"a duel"}')],
   ])('lets Fast write it when Claude Opus 5.5 gives %s', async (_what, failure) => {
     const sent = stubFetch((_request, index) => (index === 0 ? failure() : responsesAnswer('{"sceneGoal":"from Terra"}')));
 
@@ -160,6 +163,59 @@ describe('an Advanced Enhance', () => {
     expect(vi.mocked(recordProviderFetchAttempt).mock.calls.map((call) => call[0]))
       .toEqual([PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE, PROMPT_ENHANCER_PROVIDER_SERVICE]);
     expect(vi.mocked(console.warn).mock.calls.some((call) => String(call[0]).includes('promptenhancer_advanced_fell_back'))).toBe(true);
+  });
+
+  describe('a plan with shots', () => {
+    const SHOT_SCHEMA = {
+      type: 'object',
+      required: ['sceneGoal', 'shots'],
+      properties: {
+        sceneGoal: { type: 'string' },
+        shots: {
+          type: 'array',
+          items: { type: 'object', required: ['index', 'actionBeat'], properties: { index: { type: 'number' }, actionBeat: { type: 'string' } } },
+        },
+      },
+    };
+    const withShots = { ...options, responseSchema: SHOT_SCHEMA };
+
+    it('keeps a plan that has each field and each shot\'s fields', async () => {
+      const plan = '{"sceneGoal":"a duel","shots":[{"index":1,"actionBeat":"they bow"}]}';
+      stubFetch(() => messagesAnswer(plan));
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', withShots))
+        .resolves.toEqual({ enhancedPrompt: plan, writer: 'claude-opus-5.5' });
+    });
+
+    it.each([
+      ['null', '{"sceneGoal":"a duel","shots":[],"readableText":null}'],
+      ['left out', '{"sceneGoal":"a duel","shots":[]}'],
+      ['given whole', '{"sceneGoal":"a duel","shots":[],"readableText":{"exactText":"FIGHT"}}'],
+    ])('keeps a plan whose field that may be null is %s', async (_what, plan) => {
+      stubFetch(() => messagesAnswer(plan));
+      const readable = {
+        ...SHOT_SCHEMA,
+        required: [...SHOT_SCHEMA.required, 'readableText'],
+        properties: {
+          ...SHOT_SCHEMA.properties,
+          readableText: { anyOf: [{ type: 'null' }, { type: 'object', required: ['exactText'], properties: { exactText: { type: 'string' } } }] },
+        },
+      };
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', { ...options, responseSchema: readable }))
+        .resolves.toEqual({ enhancedPrompt: plan, writer: 'claude-opus-5.5' });
+    });
+
+    it.each([
+      ['a shot without its fields', '{"sceneGoal":"a duel","shots":[{"index":1}]}'],
+      ['shots that are not a list', '{"sceneGoal":"a duel","shots":"one long take"}'],
+    ])('lets Fast write it for %s', async (_what, plan) => {
+      const sent = stubFetch((_request, index) => (index === 0 ? messagesAnswer(plan) : responsesAnswer('{"sceneGoal":"from Terra","shots":[]}')));
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', withShots))
+        .resolves.toMatchObject({ writer: 'fast' });
+      expect(sent.map((request) => request.url)).toEqual([OPUS, TERRA_AND_ASTRA]);
+    });
   });
 
   it('lets Fast write it when the Advanced model runs out its time, in what is left of the deadline', async () => {

@@ -229,6 +229,75 @@ describe('one press, one key', () => {
     expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
   });
 
+  // Max review of PR 1133: after a 202, any 5xx ended the press as failed while the server went on
+  // writing it and kept its price, for a prompt the creator never saw.
+  it('keeps asking after a failed ask about a press it knows is being written, then takes the prompt', async () => {
+    vi.useFakeTimers();
+    const asks = stubAsks([
+      running(),
+      refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }),
+      new Response('<html>Bad gateway</html>', { status: 502 }),
+      answer('The written brief'),
+    ]);
+
+    const pressed = requestPromptEnhancement(poster);
+    await vi.advanceTimersByTimeAsync(background.pollDelayMs + askAgain.delayMs * 2);
+
+    await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+    expect(asks).toHaveLength(4);
+    expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
+  });
+
+  it('says it lost the answer, and when the server is done, when asks keep failing to the end of the follow', async () => {
+    vi.useFakeTimers();
+    const pressedAt = Date.now();
+    stubAsks([running(), ...Array.from({ length: 100 }, () => refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }))]);
+
+    const ended = requestPromptEnhancement(poster).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(background.followMs + askAgain.delayMs * 2);
+
+    const error = await ended as PromptEnhancementError;
+    expect(error).toBeInstanceOf(PromptEnhancementError);
+    expect(error.message).toMatch(/connection/i);
+    expect(error.settlesBy).toBe(pressedAt + background.followMs);
+  });
+
+  // Max review of PR 1133: the follow ran from the first ask, so a press whose first ask was lost
+  // and whose second made it was given up on while the server still wrote it, and then charged.
+  it('follows a press for the follow from the first answer saying it is being written', async () => {
+    vi.useFakeTimers();
+    const asks = stubAsks(['hang', ...Array.from({ length: 200 }, () => running())]);
+
+    const pressed = requestPromptEnhancement(poster).catch((error: unknown) => error);
+    // The first ask hears nothing in its wait; the second, after the delay, is the press.
+    await vi.advanceTimersByTimeAsync(background.clientWaitMs + askAgain.delayMs);
+    const followFrom = Date.now();
+    await vi.advanceTimersByTimeAsync(background.followMs + background.pollDelayMs * 2);
+
+    const error = await pressed as PromptEnhancementError;
+    expect(error.message).toBe(background.tookTooLong);
+    expect(asks).toHaveLength(1 + background.followMs / background.pollDelayMs + 1);
+    expect(error.settlesBy).toBe(followFrom + background.followMs);
+  });
+
+  // Max review of PR 1133: the balance after the hold came in the press's first 202 and was dropped,
+  // so the balance shown stayed the price too high while the prompt was written.
+  it('gives the balance the press\'s first "being written" answer carries, which a later one does not', async () => {
+    vi.useFakeTimers();
+    stubAsks([
+      running({ ...background.response, remainingCredits: 85 }),
+      running({ status: 'running', retryAfterMs: background.pollDelayMs, idempotentReplay: true }),
+      answer('The written brief'),
+    ]);
+    const onBalance = vi.fn();
+
+    const pressed = requestPromptEnhancement(poster, { onBalance });
+    await vi.advanceTimersByTimeAsync(background.pollDelayMs * 2);
+
+    await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+    expect(onBalance.mock.calls).toEqual([[85]]);
+  });
+
   // The server writes for three minutes at most; a press still running at the end of the follow
   // stopped on the server, and the stale-charge refund pays it back.
   it('stops following a press still running once the follow has passed since its first ask', async () => {
@@ -303,13 +372,39 @@ describe('one press, one key', () => {
     expect(error.settlesBy).toBeGreaterThan(Date.now());
   });
 
-  it('says nothing of the kind for a refusal the server gave its first ask', async () => {
-    stubAsks([refusal({ status: 402, response: { error: 'Insufficient credits', required: 2 } })]);
+  it.each([
+    { status: 402, response: { error: 'Insufficient credits', required: 2 } },
+    { status: 502, response: { error: 'Prompt enhancement failed. Your credits have been refunded.', remainingCredits: 40 } },
+  ])('says nothing of the kind for a $status the server gave its first ask', async (answered) => {
+    stubAsks([refusal(answered)]);
 
     const error = await requestPromptEnhancement(poster).catch((caught: unknown) => caught) as PromptEnhancementError;
 
     expect(error).toBeInstanceOf(PromptEnhancementError);
     expect(error.settlesBy).toBeUndefined();
+  });
+
+  // An ask that got no answer may have started the press: a server's failure after it is an answer
+  // lost, asked again as after a dropped connection, not the press's end.
+  it('asks again after a failed ask that followed an ask with no answer, then takes the prompt', async () => {
+    vi.useFakeTimers();
+    const asks = stubAsks([dropped(), refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }), answer('The written brief')]);
+
+    const pressed = requestPromptEnhancement(poster);
+    await vi.advanceTimersByTimeAsync(askAgain.delayMs * 2);
+
+    await expect(pressed).resolves.toMatchObject({ enhancedPrompt: 'The written brief' });
+    expect(asks).toHaveLength(3);
+    expect(new Set(asks.map((ask) => ask.key)).size).toBe(1);
+
+    const lostAsks = stubAsks([dropped(), ...Array.from({ length: 5 }, () => refusal({ status: 500, response: { error: 'Failed to read AI usage.' } }))]);
+    const lost = requestPromptEnhancement(poster).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(askAgain.delayMs * (askAgain.afterConnectionFailure + 1));
+
+    const error = await lost as PromptEnhancementError;
+    expect(error.message).toMatch(/connection/i);
+    expect(error.settlesBy).toBeGreaterThan(Date.now());
+    expect(lostAsks).toHaveLength(1 + askAgain.afterConnectionFailure);
   });
 
   it('asks once more after an ask that got no answer in the wait it states', async () => {
@@ -493,17 +588,20 @@ describe('one press, one key', () => {
 
       const error = await pressed;
       expect(error).toBeInstanceOf(PromptEnhancementError);
-      expect((error as PromptEnhancementError).settlesBy).toBe(firstAskAt + background.followMs);
+      // From the second ask, which may be the one that made the press: the first heard nothing back.
+      expect((error as PromptEnhancementError).settlesBy).toBe(firstAskAt + askAgain.delayMs + background.followMs);
       expect(asks).toHaveLength(2);
     });
 
     // Stopped while an ask is out: that ask's outcome may end the press, while an earlier ask still
     // runs on the server. It ends at once, without the delay, and still says by when.
+    // By when: from the answer that said the press is being written (it came 1 ms after its ask),
+    // or, where none did, from the last ask, which may be the one that made it.
     it.each([
-      { left: 'still running', before: [] as Step[], last: () => running() as Response | Error },
-      { left: 'on its last dropped connection', before: [dropped(), dropped()], last: () => dropped() },
-      { left: 'on a rate limit', before: [dropped()], last: () => refusal({ status: 429, response: { error: 'Too many prompt enhancements. Try again shortly.' } }) },
-    ])('says by when a press stopped while an ask was out is settled ($left)', async ({ before, last }) => {
+      { left: 'still running', before: [] as Step[], last: () => running() as Response | Error, answeredAfterMs: 1 },
+      { left: 'on its last dropped connection', before: [dropped(), dropped()], last: () => dropped(), answeredAfterMs: 0 },
+      { left: 'on a rate limit', before: [dropped()], last: () => refusal({ status: 429, response: { error: 'Too many prompt enhancements. Try again shortly.' } }), answeredAfterMs: 0 },
+    ])('says by when a press stopped while an ask was out is settled ($left)', async ({ before, last, answeredAfterMs }) => {
       vi.useFakeTimers();
       const asks = stubAsks([...before, 'hang']);
       const fetchMock = vi.mocked(fetch);
@@ -531,7 +629,8 @@ describe('one press, one key', () => {
       expect(ended).toBe(true);
       const error = await pressed;
       expect(error).toBeInstanceOf(PromptEnhancementError);
-      expect((error as PromptEnhancementError).settlesBy).toBe(firstAskAt + background.followMs);
+      expect((error as PromptEnhancementError).settlesBy)
+        .toBe(firstAskAt + askAgain.delayMs * before.length + answeredAfterMs + background.followMs);
       await vi.advanceTimersByTimeAsync(askAgain.delayMs * 3);
       expect(asks).toHaveLength(before.length + 1);
     });

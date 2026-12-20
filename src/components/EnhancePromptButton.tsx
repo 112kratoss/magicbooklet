@@ -316,7 +316,14 @@ export default function EnhancePromptButton({
                 prompt: sentPrompt,
                 context: { ...requestContext, enhancementLevel: level },
                 writer,
-            }, { account: pressAccount, signal: gone });
+            }, {
+                account: pressAccount,
+                signal: gone,
+                // The balance after the hold, shown while the prompt is written (max review of PR 1133).
+                onBalance: (remainingCredits) => {
+                    if (!gone.aborted) latest.current.onCreditsUpdate(remainingCredits);
+                },
+            });
 
             if (gone.aborted) {
                 readBalanceAgain();

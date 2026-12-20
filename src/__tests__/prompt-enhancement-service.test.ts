@@ -10,6 +10,7 @@ import {
 import {
   PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
   PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
+  PROMPT_ENHANCER_PROVIDER_MODEL,
 } from '@/lib/prompt-enhancer';
 
 const buildEnhancerSystemPromptMock = vi.fn();
@@ -325,7 +326,9 @@ describe('enhancePromptForUser', () => {
       ok: false,
       status: 502,
       error: 'Prompt enhancement failed. Your credits have been refunded.',
-      remainingCredits: 43,
+      // The balance the ledger's refund reports, rather than one worked out here: a refund that
+      // failed is not counted as made (max review of PR 1133).
+      remainingCredits: 41,
     });
 
     expect(client.rpcCalls.map((call) => call.fn)).toEqual([
@@ -460,7 +463,12 @@ describe('a background Enhance', () => {
     }
   });
 
-  it('answers an ask about a press still being written from one read, spending no rate limit and charging nothing', async () => {
+  const followLimitCheck = {
+    fn: 'check_backend_rate_limit',
+    args: { p_scope: 'prompt-enhancement-follow', p_subject_key: 'user-1', p_limit: 300, p_window_seconds: 600 },
+  };
+
+  it('answers an ask about a press still being written from one read, counted as a follow and charging nothing', async () => {
     const client = createClient({ earlierPress: { status: 'pending' } });
     const beforeNewPress = vi.fn(async () => null);
 
@@ -471,12 +479,22 @@ describe('a background Enhance', () => {
       status: PROMPT_ENHANCEMENT_RUNNING_STATUS,
       response: { status: 'running', retryAfterMs: PROMPT_ENHANCEMENT_POLL_DELAY_MS, idempotentReplay: true },
     });
-    expect(client.rpcCalls).toEqual([]);
+    // Max review of PR 1133: asks under an old key were not counted at all.
+    expect(client.rpcCalls).toEqual([followLimitCheck]);
     expect(beforeNewPress).not.toHaveBeenCalled();
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
   });
 
-  it('answers an ask about a written press with its replay, without spending the rate limit', async () => {
+  it('refuses an ask after a press past the follow limit, reading and charging nothing more', async () => {
+    const client = createClient({ earlierPress: { status: 'succeeded' }, rateLimitAllowed: false });
+
+    await expect(enhancePromptForUser({
+      body: brief, userId: 'user-1', request: followRequest(), client: client.client, runAfterResponse: vi.fn(),
+    })).resolves.toMatchObject({ ok: false, status: 429, code: 'RATE_LIMITED', retryAfterSeconds: 42 });
+    expect(client.rpcCalls).toEqual([followLimitCheck]);
+  });
+
+  it('answers an ask about a written press with its replay, spending only the follow limit', async () => {
     const client = createClient({ remainingCredits: 96, earlierPress: { status: 'succeeded', responsePayload: { enhancedPrompt: 'the written brief', remainingCredits: 96 } } });
     const beforeNewPress = vi.fn(async () => null);
 
@@ -486,7 +504,8 @@ describe('a background Enhance', () => {
       ok: true,
       response: { enhancedPrompt: 'the written brief', remainingCredits: 96, idempotentReplay: true },
     });
-    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['check_backend_rate_limit', 'start_ai_usage_event']);
+    expect(client.rpcCalls[0]).toEqual(followLimitCheck);
     expect(beforeNewPress).not.toHaveBeenCalled();
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
   });
@@ -503,7 +522,7 @@ describe('a background Enhance', () => {
       error: 'Prompt enhancement failed. Your credits have been refunded.',
       remainingCredits: 98,
     });
-    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['start_ai_usage_event']);
+    expect(client.rpcCalls.map((call) => call.fn)).toEqual(['check_backend_rate_limit', 'start_ai_usage_event']);
   });
 
   it('puts a new press to the caller\'s check before the rate limit and the hold', async () => {
@@ -537,13 +556,31 @@ describe('a background Enhance', () => {
 
 /**
  * A ledger with a balance: a hold takes its cost, a refund gives it back, and a hold the balance
- * cannot cover is refused, as `start_ai_usage_event` does.
+ * cannot cover is refused, as `start_ai_usage_event` does. A settle can be made to fail, applied or
+ * not (an answer lost after the settle took), as many times as asked; one asked of a row settled the
+ * other way is refused, as `settle_ai_usage_event` refuses it.
  */
-function createBalanceClient(balance: number) {
+function createBalanceClient(
+  balance: number,
+  options: {
+    /** What a read of the balance finds, where it differs from what the ledger holds (a balance that changed between the two). */
+    reportedBalance?: number;
+    settleFailures?: Array<{ event: string; outcome: 'succeeded' | 'refunded'; times: number; applied?: boolean }>;
+  } = {},
+) {
   let credits = balance;
   let nextEvent = 1;
-  const events = new Map<string, { cost: number; status: string; keyHash: unknown; model: unknown }>();
+  const events = new Map<string, { cost: number; status: string; keyHash: unknown; model: unknown; feature: unknown }>();
   const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const failures = (options.settleFailures ?? []).map((failure) => ({ ...failure }));
+  const applySettle = (eventId: string, outcome: string) => {
+    const event = events.get(eventId)!;
+    if (event.status === outcome) return `already_${outcome}`;
+    if (event.status !== 'pending') return 'transition_conflict';
+    if (outcome === 'refunded') credits += event.cost;
+    event.status = outcome;
+    return outcome;
+  };
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => {
     rpcCalls.push({ fn, args });
     if (fn === 'check_backend_rate_limit') {
@@ -556,22 +593,36 @@ function createBalanceClient(balance: number) {
       }
       credits -= cost;
       const id = `event-${nextEvent++}`;
-      events.set(id, { cost, status: 'pending', keyHash: args.p_client_request_key_hash, model: args.p_model });
+      events.set(id, { cost, status: 'pending', keyHash: args.p_client_request_key_hash, model: args.p_model, feature: args.p_feature });
       return { data: { status: 'started', event_id: id, remaining_credits: credits, cost }, error: null };
     }
     if (fn === 'settle_ai_usage_event') {
-      const event = events.get(args.p_event_id as string)!;
-      if (args.p_outcome === 'refunded') credits += event.cost;
-      event.status = args.p_outcome as string;
-      return { data: { status: args.p_outcome, settled: true, event_id: args.p_event_id, remaining_credits: credits }, error: null };
+      const eventId = args.p_event_id as string;
+      const outcome = args.p_outcome as string;
+      const failure = failures.find((candidate) => candidate.event === eventId && candidate.outcome === outcome && candidate.times > 0);
+      if (failure) {
+        failure.times -= 1;
+        if (failure.applied) applySettle(eventId, outcome);
+        return { data: null, error: { message: 'connection reset' } };
+      }
+      const status = applySettle(eventId, outcome);
+      return {
+        data: status === 'transition_conflict'
+          ? { status, event_id: eventId, current_status: events.get(eventId)!.status }
+          : { status, settled: true, event_id: eventId, remaining_credits: credits },
+        error: null,
+      };
     }
     return { data: null, error: null };
   });
-  const from = vi.fn(() => ({
+  const from = vi.fn((table: string) => ({
     select() {
       const query = {
         eq: () => query,
-        maybeSingle: async () => ({ data: null, error: null }),
+        maybeSingle: async () => ({
+          data: table === 'profiles' ? { credits: options.reportedBalance ?? credits } : null,
+          error: null,
+        }),
       };
       return query;
     },
@@ -580,6 +631,7 @@ function createBalanceClient(balance: number) {
     client: { rpc, from } as unknown as PromptEnhancementClient,
     rpcCalls,
     events,
+    statuses: () => [...events.values()].map((event) => event.status),
     balance: () => credits,
   };
 }
@@ -605,7 +657,10 @@ describe('an Advanced Enhance', () => {
 
   const starts = (rpcCalls: Array<{ fn: string; args: Record<string, unknown> }>) => rpcCalls
     .filter((call) => call.fn === 'start_ai_usage_event')
-    .map((call) => ({ cost: call.args.p_cost, keyHash: call.args.p_client_request_key_hash, model: call.args.p_model }));
+    .map((call) => ({ cost: call.args.p_cost, keyHash: call.args.p_client_request_key_hash, model: call.args.p_model, feature: call.args.p_feature }));
+  const settles = (rpcCalls: Array<{ fn: string; args: Record<string, unknown> }>) => rpcCalls
+    .filter((call) => call.fn === 'settle_ai_usage_event')
+    .map((call) => [call.args.p_event_id, call.args.p_outcome]);
 
   it('holds Fast\'s price under the press\'s key and the rest apart, and keeps both when the model writes it', async () => {
     const ledger = createBalanceClient(100);
@@ -620,17 +675,19 @@ describe('an Advanced Enhance', () => {
       response: { enhancedPrompt: 'the written brief', remainingCredits: 85, writer: 'claude-opus-5.5', chargedCredits: 15 },
     });
     expect((result as { response: Record<string, unknown> }).response).not.toHaveProperty('fellBack');
+    // Fast's price is Fast's whoever writes it; the price above it is a row of its own, which the
+    // credit history names (max review of PR 1133).
     expect(starts(ledger.rpcCalls)).toEqual([
-      { cost: 2, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', KEY), model: 'claude-opus-5.5' },
-      { cost: 13, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', `${KEY}:advanced`), model: 'claude-opus-5.5' },
+      { cost: 2, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', KEY), model: PROMPT_ENHANCER_PROVIDER_MODEL, feature: 'prompt_enhancement' },
+      { cost: 13, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement_advanced', `${KEY}:advanced`), model: 'claude-opus-5.5', feature: 'prompt_enhancement_advanced' },
     ]);
-    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['succeeded', 'succeeded']);
+    expect(settles(ledger.rpcCalls)).toEqual([['event-1', 'succeeded'], ['event-2', 'succeeded']]);
     expect(ledger.balance()).toBe(85);
     expect(callPromptEnhancerWithWriterMock.mock.lastCall?.[0]).toBe('claude-opus-5.5');
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
   });
 
-  it('gives back the price above Fast\'s when Fast wrote it, and says who wrote it and what came back', async () => {
+  it('gives back the price above Fast\'s before settling the press when Fast wrote it, and says who wrote it and what came back', async () => {
     const ledger = createBalanceClient(100);
     callPromptEnhancerWithWriterMock.mockResolvedValue({ enhancedPrompt: 'provider brief', writer: 'fast' });
 
@@ -650,10 +707,10 @@ describe('an Advanced Enhance', () => {
         refundedCredits: 13,
       },
     });
-    // The press is settled first, with the balance after the refund in its stored answer.
-    const settles = ledger.rpcCalls.filter((call) => call.fn === 'settle_ai_usage_event').map((call) => [call.args.p_event_id, call.args.p_outcome]);
-    expect(settles).toEqual([['event-1', 'succeeded'], ['event-2', 'refunded']]);
-    expect(ledger.rpcCalls.find((call) => call.fn === 'settle_ai_usage_event')?.args.p_response_payload)
+    // Refunded first, so the press's stored answer, and a replay asked between the two settles,
+    // carry the balance the creator has (max review of PR 1133).
+    expect(settles(ledger.rpcCalls)).toEqual([['event-2', 'refunded'], ['event-1', 'succeeded']]);
+    expect(ledger.rpcCalls.find((call) => call.fn === 'settle_ai_usage_event' && call.args.p_outcome === 'succeeded')?.args.p_response_payload)
       .toMatchObject({ remainingCredits: 98, fellBack: true, refundedCredits: 13 });
     expect(ledger.balance()).toBe(98);
   });
@@ -672,12 +729,30 @@ describe('an Advanced Enhance', () => {
       error: 'Prompt enhancement failed. Your credits have been refunded.',
       remainingCredits: 100,
     });
-    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['refunded', 'refunded']);
+    expect(ledger.statuses()).toEqual(['refunded', 'refunded']);
     expect(ledger.balance()).toBe(100);
   });
 
-  it('writes nothing, and gives the press\'s hold back, when the whole price cannot be held', async () => {
-    const ledger = createBalanceClient(10);
+  it.each([
+    { balance: 10, what: 'only part of it' },
+    { balance: 1, what: 'not even Fast\'s' },
+  ])('holds nothing, and leaves the key unused, when the balance covers $what of the whole price', async ({ balance }) => {
+    const ledger = createBalanceClient(balance);
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    // Max review of PR 1133: Fast's price was held and given back first, which used the press's key,
+    // so a second ask after a lost answer read "refunded" where it should have read the price.
+    expect(result).toEqual({ ok: false, status: 402, error: 'Insufficient credits', required: 15, remainingCredits: balance });
+    expect(starts(ledger.rpcCalls)).toEqual([]);
+    expect(ledger.balance()).toBe(balance);
+    expect(callPromptEnhancerWithWriterMock).not.toHaveBeenCalled();
+  });
+
+  it('gives the press\'s hold back, and writes nothing, when the balance falls between its check and the rest\'s hold', async () => {
+    const ledger = createBalanceClient(10, { reportedBalance: 100 });
 
     const result = await enhancePromptForUser({
       body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
@@ -685,20 +760,9 @@ describe('an Advanced Enhance', () => {
 
     expect(result).toEqual({ ok: false, status: 402, error: 'Insufficient credits', required: 15, remainingCredits: 10 });
     expect(starts(ledger.rpcCalls).map((start) => start.cost)).toEqual([2, 13]);
-    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['refunded']);
+    expect(ledger.statuses()).toEqual(['refunded']);
     expect(ledger.balance()).toBe(10);
     expect(callPromptEnhancerWithWriterMock).not.toHaveBeenCalled();
-  });
-
-  it('says the whole price where even Fast\'s cannot be held', async () => {
-    const ledger = createBalanceClient(1);
-
-    const result = await enhancePromptForUser({
-      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
-    });
-
-    expect(result).toMatchObject({ ok: false, status: 402, required: 15 });
-    expect(starts(ledger.rpcCalls).map((start) => start.cost)).toEqual([2]);
   });
 
   it.each([
@@ -744,4 +808,103 @@ describe('an Advanced Enhance', () => {
     expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief', fellBack: true, refundedCredits: 13, idempotentReplay: true } });
     expect(client.rpcCalls.filter((call) => call.fn === 'start_ai_usage_event')).toHaveLength(1);
   });
+});
+
+// Max review of PR 1133: the press's own settle and refund were not guarded, so a settle whose answer
+// was lost refunded a written prompt and answered 500, and a refund that failed threw past the answer.
+describe('a written Enhance and its charge', () => {
+  const KEY = 'enhance:settle-1';
+  const press = (writer: string) => ({
+    medium: 'video', selectedModel: 'veo-3.1', prompt: 'Two rivals duel on a rooftop at dusk', background: true, writer,
+  });
+  const request = () => new Request('http://localhost/api/enhance-prompt', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': KEY, 'x-magicbooklet-wait-ms': '25000' },
+  });
+
+  beforeEach(() => {
+    callPromptEnhancerMock.mockReset();
+    callPromptEnhancerWithWriterMock.mockReset();
+    buildEnhancerSystemPromptMock.mockReset().mockReturnValue('system prompt');
+    buildPromptEnhancementArtifactsMock.mockReset().mockReturnValue({ compiledPrompt: 'compiled brief', agentId: 'video-enhancer', appliedSafeguards: [] });
+    applyPromptEnhancementSafeguardsWithMetadataMock.mockReset().mockReturnValue({ enhancedPrompt: 'the written brief', appliedSafeguards: [] });
+    inspectPromptQualityMock.mockReset().mockReturnValue({ qualityScore: 90, warnings: [] });
+  });
+
+  it('keeps a written prompt, charged once, when the settle took but its answer was lost', async () => {
+    const ledger = createBalanceClient(100, { settleFailures: [{ event: 'event-1', outcome: 'succeeded', times: 1, applied: true }] });
+    callPromptEnhancerMock.mockResolvedValue({ enhancedPrompt: 'provider brief' });
+
+    const result = await enhancePromptForUser({
+      body: press('fast'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief', remainingCredits: 98 } });
+    expect(ledger.statuses()).toEqual(['succeeded']);
+    expect(ledger.balance()).toBe(98);
+  });
+
+  it('answers with a written prompt the ledger would not settle, leaving its hold to the stale-charge refund', async () => {
+    const ledger = createBalanceClient(100, { settleFailures: [{ event: 'event-1', outcome: 'succeeded', times: 2 }] });
+    callPromptEnhancerMock.mockResolvedValue({ enhancedPrompt: 'provider brief' });
+
+    const result = await enhancePromptForUser({
+      body: press('fast'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief' } });
+    expect(settles(ledger.rpcCalls)).toEqual([['event-1', 'succeeded'], ['event-1', 'succeeded']]);
+    expect(ledger.statuses()).toEqual(['pending']);
+  });
+
+  it('gives back an Advanced press\'s price above Fast\'s at once when the press itself could not be settled', async () => {
+    const ledger = createBalanceClient(100, { settleFailures: [{ event: 'event-1', outcome: 'succeeded', times: 2 }] });
+    callPromptEnhancerWithWriterMock.mockResolvedValue({ enhancedPrompt: 'provider brief', writer: 'claude-opus-5.5' });
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief', writer: 'claude-opus-5.5' } });
+    expect(ledger.statuses()).toEqual(['pending', 'refunded']);
+    expect(ledger.balance()).toBe(98);
+  });
+
+  it('says a press nothing was written for is refunded, with the balance after the refunds that were made, when one of them fails', async () => {
+    const ledger = createBalanceClient(100, { settleFailures: [{ event: 'event-2', outcome: 'refunded', times: 1 }] });
+    callPromptEnhancerWithWriterMock.mockRejectedValue(new Error('every writer failed'));
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    // The price above Fast's could not be given back now (the stale-charge run gives it back), so
+    // the balance said is the one after Fast's refund alone, not 15 more.
+    expect(result).toEqual({
+      ok: false,
+      status: 502,
+      error: 'Prompt enhancement failed. Your credits have been refunded.',
+      remainingCredits: 87,
+    });
+    expect(ledger.statuses()).toEqual(['refunded', 'pending']);
+  });
+
+  it('answers a press nothing was written for, rather than failing past it, when its refund fails', async () => {
+    const ledger = createBalanceClient(100, { settleFailures: [{ event: 'event-1', outcome: 'refunded', times: 1 }] });
+    callPromptEnhancerMock.mockRejectedValue(new Error('provider failure'));
+
+    await expect(enhancePromptForUser({
+      body: press('fast'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    })).resolves.toEqual({
+      ok: false,
+      status: 502,
+      error: 'Prompt enhancement failed. Your credits have been refunded.',
+      remainingCredits: 98,
+    });
+    expect(ledger.statuses()).toEqual(['pending']);
+  });
+
+  const settles = (rpcCalls: Array<{ fn: string; args: Record<string, unknown> }>) => rpcCalls
+    .filter((call) => call.fn === 'settle_ai_usage_event')
+    .map((call) => [call.args.p_event_id, call.args.p_outcome]);
 });

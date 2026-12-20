@@ -43,10 +43,12 @@ export function hydrateEnhanceWriterChoice(): Promise<void> {
 
 export function setEnhanceWriterChoice(next: EnhanceWriterId) {
   chosenSinceLaunch = true;
+  // Kept even where it is the writer shown already: until the stored choice is read Fast is shown,
+  // and Fast chosen then replaces an Advanced choice kept from an earlier day (max review of PR 1133).
+  void AsyncStorage.setItem(STORAGE_KEY, next).catch(() => undefined);
   if (next === writer) return;
   writer = next;
   emit();
-  void AsyncStorage.setItem(STORAGE_KEY, next).catch(() => undefined);
 }
 
 export function useEnhanceWriterChoice(): [EnhanceWriterId, (next: EnhanceWriterId) => void] {
