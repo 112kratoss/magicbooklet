@@ -17,9 +17,11 @@ export default function LayoutStudioBar({
   const title = useLayoutStudio((state) => state.title);
   return (
     <div className="col-span-2 flex h-14 items-center justify-between gap-3 rounded-2xl bg-[var(--ui-surface-1)] pl-5 pr-1">
-      <Text as="p" variant="cardTitle" className="min-w-0 truncate" data-layout-studio-title>
-        {title}
-      </Text>
+      <div className="min-w-0" data-layout-studio-title>
+        <Text as="p" variant="cardTitle" className="truncate">
+          {title}
+        </Text>
+      </div>
       {/* The design system's icon button, by its class: the help dialog gives the focus back to this one. */}
       <button
         ref={helpButtonRef}

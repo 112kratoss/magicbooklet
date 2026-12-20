@@ -14,6 +14,8 @@ import { LAYOUT_STUDIO_VIEW_CLASS } from './layout-studio-frame';
 
 type WhichView = 'free' | 'camera';
 
+const CANVAS_FOCUS_RING = { outline: '2px solid var(--ui-focus)', outlineOffset: '-2px' } as const;
+
 const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
   { value: 'free', label: LAYOUT_STUDIO_WORDS.view.freeView },
   { value: 'camera', label: LAYOUT_STUDIO_WORDS.view.cameraView },
@@ -33,6 +35,7 @@ export default function LayoutViewport() {
   const descriptionId = useId();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [canvasFocused, setCanvasFocused] = useState(false);
   const lookThrough = useLayoutStudio((state) => state.lookThrough);
 
   useEffect(() => {
@@ -46,6 +49,11 @@ export default function LayoutViewport() {
     canvas.setAttribute('aria-label', LAYOUT_STUDIO_WORDS.view.label);
     canvas.setAttribute('aria-describedby', descriptionId);
     canvas.dataset.layoutStudioCanvas = '';
+    // Only a focus that came from the keyboard draws a ring, as everywhere else in the app.
+    const onFocus = () => setCanvasFocused(canvas.matches(':focus-visible'));
+    const onBlur = () => setCanvasFocused(false);
+    canvas.addEventListener('focus', onFocus);
+    canvas.addEventListener('blur', onBlur);
     well.prepend(canvas);
 
     // What the view reported, kept only for the E2E spec's handle (below).
@@ -100,6 +108,9 @@ export default function LayoutViewport() {
       unmounted = true;
       // Before the manager gives its context back, or that would read as a lost context.
       canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('focus', onFocus);
+      canvas.removeEventListener('blur', onBlur);
+      setCanvasFocused(false);
       removeTestHandle?.();
       view.dispose();
       canvas.remove();
@@ -109,7 +120,10 @@ export default function LayoutViewport() {
   return (
     <div
       ref={wellRef}
-      className={`${LAYOUT_STUDIO_VIEW_CLASS} bg-[var(--ui-surface-inset)] has-[canvas:focus-visible]:outline-2 has-[canvas:focus-visible]:-outline-offset-2 has-[canvas:focus-visible]:outline-[var(--ui-focus)]`}
+      className={`${LAYOUT_STUDIO_VIEW_CLASS} bg-[var(--ui-surface-inset)]`}
+      // The canvas's focus ring, drawn on the well inside its rounded corners: the canvas fills
+      // the well, so a ring of its own would be cut off by it.
+      style={canvasFocused ? CANVAS_FOCUS_RING : undefined}
       data-layout-studio-view
     >
       <p id={descriptionId} className="sr-only">

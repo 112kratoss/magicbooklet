@@ -22,7 +22,7 @@ const LayoutStudioClient = dynamic(() => import('./LayoutStudioClient'), {
 
 function LoadFailed() {
   return (
-    <div className="flex h-screen min-h-80 items-center justify-center bg-ui-bg-page p-6">
+    <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6">
       <StatusCallout
         tone="danger"
         icon={TriangleAlert}

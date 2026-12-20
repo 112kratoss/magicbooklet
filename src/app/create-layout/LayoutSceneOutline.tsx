@@ -1,6 +1,5 @@
 'use client';
 
-import clsx from 'clsx';
 import { Box, PersonStanding, Video } from 'lucide-react';
 
 import { Surface, Text } from '@/components/DesignSystem';
@@ -10,8 +9,10 @@ import { sceneOf, selectedEntityIds, type ViewSelection } from '@/lib/layout-vie
 
 import { LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
 
+const SELECTED_ROW_STYLE = { backgroundColor: 'var(--ui-primary-selected)' } as const;
+
 const ROW_CLASS =
-  'ui-focus-ring flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left transition-colors duration-150 hover:bg-[var(--ui-surface-2)]';
+  'ui-focus-ring flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left hover:bg-[var(--ui-surface-2)]';
 
 function OutlineRow({
   selected,
@@ -32,9 +33,10 @@ function OutlineRow({
         type="button"
         aria-pressed={selected}
         onClick={onPress}
-        className={clsx(ROW_CLASS, selected && 'bg-[var(--ui-primary-selected)]')}
+        className={ROW_CLASS}
+        style={selected ? SELECTED_ROW_STYLE : undefined}
       >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center text-ui-text-muted" aria-hidden>
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--ui-text-muted)]" aria-hidden>
           {icon}
         </span>
         <Text as="span" variant="label" className="min-w-0 flex-1 truncate">

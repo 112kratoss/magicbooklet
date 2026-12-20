@@ -16,7 +16,7 @@ Live runbooks are at the root of this folder; everything dated or reference-only
 - [post-resource-bundle-v1.md](post-resource-bundle-v1.md) — paid resource bundles.
 - [launch-funnel.md](launch-funnel.md) — the launch funnel (`npm run ops:launch-funnel`): new installations per platform, sign-in, first creation, first public post, and day-1, day-7 and week-1 return visits from the clients' daily `app_opened`.
 - [mcp-server-operations.md](mcp-server-operations.md) — the agents' MCP server (`/api/mcp`): the app's own OAuth authorization server, registering each agent client and its redirect URIs, the kill switch, reading the logs and the `agent_tool_calls` audit table, the publishing rules (the daily cap, the moderation filter), Connected apps, revoking a client.
-- [third-party-notices.md](third-party-notices.md) — other people's code kept in the source tree, with its licence and credit: the layout engine in `src/vendor/blockout/`, based on Blockout by Sam Wasserman (Apache-2.0).
+- [third-party-notices.md](third-party-notices.md) — other people's code kept in the source tree, with its licence and credit: the layout engine and 3D viewport in `src/vendor/blockout/`, based on Blockout by Sam Wasserman (Apache-2.0).
 - [scaling-audit.md](scaling-audit.md) — scaling entry point; [scaling-certification-runbook.md](scaling-certification-runbook.md) and [supabase-performance-inspection.md](supabase-performance-inspection.md) sit beside it.
 
 ## Folders

@@ -7,6 +7,8 @@ import { Surface, Text } from '@/components/DesignSystem';
 import { keepTabInside } from '@/lib/focusable-elements';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
+const SHORTCUT_COLUMNS = { gridTemplateColumns: 'auto minmax(0, 1fr)' } as const;
+
 /** Help: what the studio is, its keys, and the credit the vendored engine's licence asks for. */
 export default function LayoutHelpPanel({ onClose }: { onClose: () => void }) {
   const titleId = useId();
@@ -36,8 +38,8 @@ export default function LayoutHelpPanel({ onClose }: { onClose: () => void }) {
       }}
       data-layout-studio-help
     >
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="w-full max-w-xl">
-        <Surface variant="panel" padding="lg" className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex max-h-full w-full max-w-xl flex-col">
+        <Surface variant="panel" padding="lg" className="max-h-full overflow-y-auto">
           <div className="flex items-start justify-between gap-4">
             <Text as="h2" variant="sectionTitle" id={titleId}>
               {words.title}
@@ -59,7 +61,7 @@ export default function LayoutHelpPanel({ onClose }: { onClose: () => void }) {
           <Text as="h3" variant="cardTitle" className="mt-6">
             {words.shortcutsTitle}
           </Text>
-          <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2">
+          <dl className="mt-3 grid gap-x-6 gap-y-2" style={SHORTCUT_COLUMNS}>
             {words.shortcuts.map((shortcut) => (
               <div key={shortcut.keys} className="contents">
                 <dt>
@@ -78,9 +80,9 @@ export default function LayoutHelpPanel({ onClose }: { onClose: () => void }) {
           <Text as="h3" variant="cardTitle" className="mt-6">
             {words.creditTitle}
           </Text>
-          <Text variant="bodySm" className="mt-2" data-layout-studio-credit>
-            {words.credit}
-          </Text>
+          <div className="mt-2" data-layout-studio-credit>
+            <Text variant="bodySm">{words.credit}</Text>
+          </div>
         </Surface>
       </div>
     </div>

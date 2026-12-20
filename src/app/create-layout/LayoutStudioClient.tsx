@@ -22,7 +22,7 @@ import { snapToFrame, stepFrames } from '@/lib/layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioProvider } from '@/lib/use-layout-studio';
 
-import { LAYOUT_STUDIO_FRAME_CLASS } from './layout-studio-frame';
+import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE } from './layout-studio-frame';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSceneOutline from './LayoutSceneOutline';
 import LayoutStudioBar from './LayoutStudioBar';
@@ -133,7 +133,7 @@ export default function LayoutStudioClient() {
 
   if (!roomy) {
     return (
-      <div className="flex h-screen min-h-80 items-center justify-center bg-ui-bg-page p-6" data-layout-studio="small-screen">
+      <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6" data-layout-studio="small-screen">
         <StatusCallout
           icon={MonitorUp}
           title={LAYOUT_STUDIO_WORDS.smallScreen.title}
@@ -146,7 +146,7 @@ export default function LayoutStudioClient() {
 
   return (
     <LayoutStudioProvider value={store}>
-      <div ref={rootRef} className={LAYOUT_STUDIO_FRAME_CLASS} data-layout-studio="ready">
+      <div ref={rootRef} className={LAYOUT_STUDIO_FRAME_CLASS} style={LAYOUT_STUDIO_FRAME_STYLE} data-layout-studio="ready">
         <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
         <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
         <LayoutSceneOutline />

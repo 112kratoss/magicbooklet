@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
-import clsx from 'clsx';
 
 import { IconButton, Surface } from '@/components/DesignSystem';
 import { shotDuration, shotFps } from '@/lib/layout-studio-store';
@@ -10,6 +9,9 @@ import { LAYOUT_STUDIO_WORDS, scrubberValueText, timecodeReadout } from '@/lib/l
 import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
 
 import { runLayoutStudioCommand } from './LayoutStudioClient';
+
+const SCRUBBER_STYLE = { accentColor: 'var(--ui-primary)' } as const;
+const LOOP_ON_STYLE = { color: 'var(--ui-primary)' } as const;
 
 /**
  * The transport and the scrubber.
@@ -48,7 +50,7 @@ export default function LayoutTimeline() {
   const words = LAYOUT_STUDIO_WORDS.transport;
   return (
     <div role="group" aria-label={words.region} className="col-span-2" data-layout-studio-timeline>
-      <Surface variant="panel" padding="none" className="flex h-18 items-center gap-2 px-3">
+      <Surface variant="panel" padding="none" className="flex h-16 items-center gap-2 px-3">
       <IconButton label={words.toStart} icon={SkipBack} onClick={() => runLayoutStudioCommand(store, { kind: 'toStart' })} />
       <IconButton
         label={words.previousFrame}
@@ -68,7 +70,8 @@ export default function LayoutTimeline() {
       <IconButton label={words.toEnd} icon={SkipForward} onClick={() => runLayoutStudioCommand(store, { kind: 'toEnd' })} />
       <button
         type="button"
-        className={clsx('ui-icon-button ui-focus-ring', loop && 'text-[var(--ui-primary)]')}
+        className="ui-icon-button ui-focus-ring"
+        style={loop ? LOOP_ON_STYLE : undefined}
         aria-label={words.loop}
         title={words.loop}
         aria-pressed={loop}
@@ -76,7 +79,7 @@ export default function LayoutTimeline() {
       >
         <Repeat className="h-4 w-4" aria-hidden />
       </button>
-      <span ref={readoutRef} className="w-36 shrink-0 text-center font-mono text-sm text-ui-text-secondary tabular-nums" data-layout-studio-timecode />
+      <span ref={readoutRef} className="w-40 shrink-0 text-center font-mono text-sm text-[var(--ui-text-secondary)] tabular-nums" data-layout-studio-timecode />
       <input
         ref={scrubberRef}
         type="range"
@@ -85,7 +88,8 @@ export default function LayoutTimeline() {
         step={1}
         defaultValue={0}
         aria-label={words.scrubber}
-        className="ui-focus-ring h-12 min-w-0 flex-1 cursor-pointer rounded-full accent-[var(--ui-primary)]"
+        className="ui-focus-ring h-12 min-w-0 flex-1 cursor-pointer rounded-full"
+        style={SCRUBBER_STYLE}
         onInput={(event) => {
           // Scrubbing moves the playhead only: it is not an edit, so nothing but the clock changes.
           store.setState({ playing: false, time: Math.min(Number(event.currentTarget.value) / fps, duration) });

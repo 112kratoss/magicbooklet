@@ -36,7 +36,8 @@ describe('what the layout view rebuilds', () => {
     const entity = scene().entities[1];
     const moved = { ...entity, transform: { ...entity.transform, position: { x: 9, y: 0, z: 9 }, rotationY: 1 } };
     expect(entityVisualKey(moved)).toBe(entityVisualKey(entity));
-    expect(entityVisualKey({ ...entity, label: { text: 'OTHER', color: '#000000' } })).toBe(entityVisualKey(entity));
+    const relabelled = { ...entity, label: { text: 'OTHER', color: '#000000' } };
+    expect(entityVisualKey(relabelled)).toBe(entityVisualKey(entity));
   });
 
   it("keys a label by its words and colour, and treats an empty label as none", () => {
