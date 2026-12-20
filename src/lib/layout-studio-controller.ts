@@ -69,6 +69,8 @@ export interface LayoutStudioController {
   endLive(): void;
   undo(): void;
   redo(): void;
+  /** Says something in the studio's one live region that is not an edit: an export finished. */
+  announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
   attachView(view: LayoutStudioViewPort | null): void;
   /** Starts over on another document: a layout that was loaded. Its history is empty. */
@@ -216,6 +218,9 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       history = step.history;
       store.setState(changed(step.entry.after));
       say(EDITS.redid(step.entry.label), 'done');
+    },
+    announce(text, tone = 'done') {
+      say(text, tone);
     },
     attachView(next) {
       view = next;

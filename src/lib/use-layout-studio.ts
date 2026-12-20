@@ -3,6 +3,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import type { LayoutStudioController } from './layout-studio-controller';
+import type { LayoutDeliver } from './layout-studio-deliver';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
 
@@ -35,6 +36,7 @@ export function useLayoutStudio<Slice>(selector: (state: LayoutStudioState) => S
 export interface LayoutStudioActions {
   controller: LayoutStudioController;
   saves: LayoutSaveCoordinator;
+  deliver: LayoutDeliver;
 }
 
 const LayoutStudioActionsContext = createContext<LayoutStudioActions | null>(null);

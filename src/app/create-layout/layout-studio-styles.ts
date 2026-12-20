@@ -49,6 +49,15 @@ export const STUDIO_CONFLICT_STYLE: CSSProperties = {
   boxShadow: 'var(--ui-shadow-panel)',
 };
 
+export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  borderRadius: 'var(--ui-radius-md)',
+  backgroundColor: 'var(--ui-surface-inset)',
+};
+export const STUDIO_PROGRESS_STYLE: CSSProperties = { width: '100%', height: '0.5rem', accentColor: 'var(--ui-primary)' };
+export const STUDIO_ROW_TEXT_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minWidth: 0, flex: '1 1 0%', padding: '0.5rem 0' };
+
 export function markChipStyle(fraction: number, selected: boolean): CSSProperties {
   return {
     position: 'absolute',

@@ -91,6 +91,8 @@ function staticClosure(roots: string[]): { files: Set<string>; packages: Set<str
 const isThree = (specifier: string): boolean => specifier === 'three' || specifier.startsWith('three/');
 const HEAVY_PACKAGE = (specifier: string): boolean => isThree(specifier) || specifier === 'mediabunny';
 const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor/blockout/');
+/** The one file that imports the encoder and muxer. */
+const EXPORTER = 'lib/layout-export.ts';
 
 // The files that may import three.js or the viewport at run time. Each is reachable only through
 // the studio's dynamic import, which the tests below hold.
@@ -139,10 +141,42 @@ describe("the layout studio's lazy boundary", () => {
 
   it('lets only the studio import three.js', () => {
     const importers = sourcesUnder(SRC)
-      .filter((file) => importsOf(file).runtime.some(HEAVY_PACKAGE))
+      .filter((file) => importsOf(file).runtime.some(isThree))
       .map(relative)
       .sort();
     expect(importers).toEqual([...MAY_IMPORT_THREE].filter((file) => file !== 'app/create-layout/LayoutViewport.tsx').sort());
+  });
+
+  it('keeps the encoder in a chunk of its own, fetched when a clip is made', () => {
+    // One file imports Mediabunny, and nothing imports that file but through `import()`.
+    const importers = sourcesUnder(SRC)
+      .filter((file) => importsOf(file).runtime.includes('mediabunny'))
+      .map(relative);
+    expect(importers).toEqual([EXPORTER]);
+    const staticImporters = sourcesUnder(SRC)
+      .filter((file) => importsOf(file).runtime.some((specifier) => resolveLocal(specifier, file) !== null && relative(resolveLocal(specifier, file)!) === EXPORTER))
+      .map(relative);
+    expect(staticImporters).toEqual([]);
+    expect(importsOf(path.join(SRC, 'lib/layout-studio-deliver.ts')).dynamic).toContain('./layout-export');
+
+    const studio = staticClosure([path.join(STUDIO, 'LayoutStudioClient.tsx')]);
+    expect(studio.packages).not.toContain('mediabunny');
+    expect([...studio.files].map(relative)).not.toContain(EXPORTER);
+    // The exporter itself draws nothing: its frames come from the view, so three.js is not in its chunk.
+    expect([...staticClosure([path.join(SRC, EXPORTER)]).packages].some(isThree)).toBe(false);
+  });
+
+  it('fetches Deliver\'s panel, which reads the model catalog, when Deliver is opened', () => {
+    const entry = path.join(STUDIO, 'LayoutDeliverEntry.tsx');
+    expect(importsOf(entry).dynamic).toEqual(['./LayoutDeliverPanel']);
+    expect(readFileSync(entry, 'utf8')).toMatch(/dynamic\(\(\) => import\('\.\/LayoutDeliverPanel'\), \{ ssr: false,/);
+    const studio = [...staticClosure([path.join(STUDIO, 'LayoutStudioClient.tsx')]).files].map(relative);
+    expect(studio).not.toContain('app/create-layout/LayoutDeliverPanel.tsx');
+    expect(studio).not.toContain('lib/client-generation-models.ts');
+    expect(studio).not.toContain('lib/generation-model-client.ts');
+    // And the panel does bring them, so the lines above could fail.
+    const panel = [...staticClosure([path.join(STUDIO, 'LayoutDeliverPanel.tsx')]).files].map(relative);
+    expect(panel).toContain('lib/generation-model-client.ts');
   });
 
   it('lets nothing outside the studio pull the viewport or the studio into its bundle', () => {
@@ -153,7 +187,13 @@ describe("the layout studio's lazy boundary", () => {
         .map((specifier) => resolveLocal(specifier, file))
         .filter((target): target is string => target !== null)
         .map(relative)
-        .filter((target) => target.startsWith('vendor/blockout/viewport/') || MAY_IMPORT_THREE.has(target) || target === 'lib/layout-studio-test-handle.ts');
+        .filter(
+          (target) =>
+            target.startsWith('vendor/blockout/viewport/') ||
+            MAY_IMPORT_THREE.has(target) ||
+            target === EXPORTER ||
+            target === 'lib/layout-studio-test-handle.ts',
+        );
     const offenders: string[] = [];
     for (const file of sourcesUnder(SRC)) {
       if (studioFiles(file)) continue;

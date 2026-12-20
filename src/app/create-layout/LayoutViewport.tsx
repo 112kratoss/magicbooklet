@@ -7,7 +7,9 @@ import { Button, SegmentedControl, StatusCallout, type SegmentedControlOption } 
 import { createViewportHost } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
-import type { ViewportGesture } from '@/lib/layout-view-host';
+import { layoutClipSize } from '@/lib/layout-export-plan';
+import { shotOf, type LayoutCleanFrameSource, type ViewportGesture } from '@/lib/layout-view-host';
+import { createCleanFrameTarget, renderCleanFrame, type CleanFrameTarget } from '@/lib/layout-view-stills';
 import { SceneManager } from '@/vendor/blockout/viewport/SceneManager';
 
 import { LAYOUT_STUDIO_VIEW_CLASS } from './layout-studio-frame';
@@ -31,13 +33,14 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
  */
 export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode }) {
   const store = useLayoutStudioStore();
-  const { controller } = useLayoutStudioActions();
+  const { controller, deliver } = useLayoutStudioActions();
   const wellRef = useRef<HTMLDivElement | null>(null);
   const descriptionId = useId();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [canvasFocused, setCanvasFocused] = useState(false);
   const lookThrough = useLayoutStudio((state) => state.lookThrough);
+  const delivering = useLayoutStudio((state) => state.mode === 'deliver');
 
   useEffect(() => {
     const well = wellRef.current;
@@ -83,6 +86,60 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       if (state.gizmo !== previous.gizmo) view.setGizmoMode(state.gizmo);
     });
 
+    // The clip's own picture. One target for as long as the view lives, made when first asked for:
+    // Deliver shows its canvas, the export encodes it, and the spec's handle reads it.
+    let cleanTarget: CleanFrameTarget | null = null;
+    const targets = { get: (): CleanFrameTarget => (cleanTarget ??= createCleanFrameTarget()), made: () => cleanTarget !== null };
+    const frames: LayoutCleanFrameSource = {
+      get canvas() {
+        return targets.get().canvas;
+      },
+      draw(time, width, height) {
+        renderCleanFrame(view, targets.get(), { time, width, height, look: 'flat' });
+      },
+    };
+    deliver.attachFrames(frames);
+
+    // Deliver: the live view stands down and the clip's canvas takes its place, drawn again
+    // whenever the playhead or the layout changes. What is on screen is what is exported.
+    const showClip = (on: boolean) => {
+      view.suspendLive = on;
+      canvas.style.display = on ? 'none' : '';
+      if (on) {
+        const clip = frames.canvas;
+        clip.className = 'absolute inset-0 block h-full w-full';
+        clip.style.objectFit = 'contain';
+        clip.setAttribute('role', 'img');
+        clip.setAttribute('aria-label', LAYOUT_STUDIO_WORDS.deliver.viewLabel);
+        clip.dataset.layoutStudioClipCanvas = '';
+        well.prepend(clip);
+      } else {
+        cleanTarget?.canvas.remove();
+        view.requestRender();
+      }
+    };
+    const drawClip = () => {
+      const state = store.getState();
+      const shot = shotOf(state);
+      if (!shot) return;
+      const { width, height } = layoutClipSize(shot.aspect);
+      frames.draw(state.time, width, height);
+    };
+    if (store.getState().mode === 'deliver') {
+      showClip(true);
+      drawClip();
+    }
+    const unsubscribeDeliver = store.subscribe((state, previous) => {
+      const on = state.mode === 'deliver';
+      const was = previous.mode === 'deliver';
+      if (on !== was) showClip(on);
+      // While an export draws, the canvas is the export's.
+      if (!on || state.deliver.phase === 'drawing') return;
+      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || previous.deliver.phase === 'drawing') {
+        drawClip();
+      }
+    });
+
     // The sign that the page's script has run and the scene is on screen; the E2E spec waits for it.
     const markReady = () => {
       canvas.dataset.ready = 'true';
@@ -103,11 +160,10 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
     if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1') {
       void import('@/lib/layout-studio-test-handle').then(({ createLayoutStudioTestHandle, LAYOUT_STUDIO_TEST_GLOBAL }) => {
         if (unmounted) return;
-        const handle = createLayoutStudioTestHandle(view, store, reported, controller);
+        const handle = { ...createLayoutStudioTestHandle(view, store, reported, controller, targets), deliver };
         const globals = window as unknown as Record<string, unknown>;
         globals[LAYOUT_STUDIO_TEST_GLOBAL] = handle;
         removeTestHandle = () => {
-          handle.dispose();
           if (globals[LAYOUT_STUDIO_TEST_GLOBAL] === handle) delete globals[LAYOUT_STUDIO_TEST_GLOBAL];
         };
       });
@@ -122,11 +178,15 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       setCanvasFocused(false);
       removeTestHandle?.();
       unsubscribeGizmo();
+      unsubscribeDeliver();
+      deliver.attachFrames(null);
       controller.attachView(null);
+      cleanTarget?.canvas.remove();
+      cleanTarget?.dispose();
       view.dispose();
       canvas.remove();
     };
-  }, [store, controller, descriptionId, attempt]);
+  }, [store, controller, deliver, descriptionId, attempt]);
 
   return (
     <div
@@ -161,7 +221,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
             className="max-w-xl"
           />
         </div>
-      ) : (
+      ) : delivering ? null : (
         <div className="absolute left-3 top-3">
           <SegmentedControl<WhichView>
             options={VIEW_OPTIONS}

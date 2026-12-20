@@ -20,10 +20,34 @@ export interface LayoutSendOptions {
   leaving?: boolean;
 }
 
+/** What the server is told of a clip made from a layout: `POST /api/layouts/[id]/exports`. */
+export interface LayoutExportReport {
+  docVersion: number;
+  sceneId: string;
+  shotId: string;
+  durationS: number;
+  fps: number;
+  aspect: string;
+  width: number;
+  height: number;
+  frameCount: number;
+  clipPath: string;
+  clipContentType: 'video/mp4';
+  clipBytes: number;
+  firstFramePath: string | null;
+  lastFramePath: string | null;
+}
+
+export type LayoutExportAnswer =
+  | { ok: true; exportId: string }
+  /** `unsaved`: the clip is of a version of the layout the server never stored. */
+  | { ok: false; reason: 'unsaved' | 'refused' | 'failed'; message: string };
+
 export interface LayoutStudioApi {
   create(input: { title: string; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
   save(id: string, input: { docVersion: number; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
   load(id: string): Promise<LayoutLoadAnswer>;
+  recordExport(id: string, report: LayoutExportReport): Promise<LayoutExportAnswer>;
 }
 
 // A request that outlives its page may carry 64 KiB at most, all such requests of the page together.
@@ -71,6 +95,24 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
   return {
     create: (input, options) => send('/api/layouts', 'POST', input, options),
     save: (id, input, options) => send(`/api/layouts/${encodeURIComponent(id)}`, 'PATCH', input, options),
+    async recordExport(id, report) {
+      let response: Response;
+      try {
+        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}/exports`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(report),
+        });
+      } catch {
+        return { ok: false, reason: 'failed', message: '' };
+      }
+      const answer = await readJsonResponse<{ export?: { id?: unknown }; error?: unknown; code?: unknown }>(response);
+      if (response.ok && typeof answer.export?.id === 'string') return { ok: true, exportId: answer.export.id };
+      const message = typeof answer.error === 'string' ? answer.error : '';
+      if (answer.code === 'LAYOUT_EXPORT_VERSION_UNKNOWN') return { ok: false, reason: 'unsaved', message };
+      if (response.status >= 400 && response.status < 500) return { ok: false, reason: 'refused', message };
+      return { ok: false, reason: 'failed', message };
+    },
     async load(id) {
       let response: Response;
       try {

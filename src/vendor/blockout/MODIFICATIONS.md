@@ -172,6 +172,10 @@ Also changed:
   subject with marks is drawn where the shot has it at the playhead, which is
   not where its transform says, so only the distance is true of both, and the
   document's owner moves the transform and the marks by it.
+- **The clock runs while the live view stands down.** `suspendLive` stopped
+  the whole loop, the clock with it. Deliver shows the clip's own clean frames
+  in place of the live view and plays the shot from the same clock, so the
+  loop now advances the clock first and stands down after.
 - **A set is picked, never dragged.** The gizmo does not attach to an
   environment kit, and a kit in a group selection is left where it is.
 - Through the shot camera, the camera's own key marks and the boxes around the

@@ -130,3 +130,14 @@ export const CAMERA_LANE_ID = 'camera';
 export function selectionIsCamera(selection: ViewSelection): boolean {
   return selection?.kind === 'camera' || (selection?.kind === 'mark' && selection.entityId === CAMERA_LANE_ID);
 }
+
+/**
+ * What draws a clean frame of the layout, the clip's own picture: handed out by the 3D view while
+ * it is mounted. The frame is drawn into `canvas`, which Deliver shows and the export encodes, so
+ * what is on screen there is what the clip holds.
+ */
+export interface LayoutCleanFrameSource {
+  canvas: HTMLCanvasElement;
+  /** Draws the shot at `time` seconds, through its camera, flat and with no editor aid, at this size. */
+  draw(time: number, width: number, height: number): void;
+}

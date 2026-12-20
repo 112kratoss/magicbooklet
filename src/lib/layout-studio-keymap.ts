@@ -18,7 +18,7 @@ export type LayoutStudioCommand =
   | { kind: 'remove' }
   | { kind: 'gizmo'; gizmo: 'translate' | 'rotate' }
   | { kind: 'toggleMarkTool' }
-  | { kind: 'mode'; mode: 'stage' | 'shoot' }
+  | { kind: 'mode'; mode: 'stage' | 'shoot' | 'deliver' }
   /** Puts down what is held: the tool first, then the selection. */
   | { kind: 'letGo' };
 
@@ -94,6 +94,8 @@ export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudi
       return { kind: 'mode', mode: 'stage' };
     case '2':
       return { kind: 'mode', mode: 'shoot' };
+    case '3':
+      return { kind: 'mode', mode: 'deliver' };
     case 'Delete':
     case 'Backspace':
       return { kind: 'remove' };

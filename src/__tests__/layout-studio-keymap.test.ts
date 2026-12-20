@@ -38,6 +38,7 @@ describe("Layout Studio's keys", () => {
     expect(command('m')).toEqual({ kind: 'toggleMarkTool' });
     expect(command('1')).toEqual({ kind: 'mode', mode: 'stage' });
     expect(command('2')).toEqual({ kind: 'mode', mode: 'shoot' });
+    expect(command('3')).toEqual({ kind: 'mode', mode: 'deliver' });
     expect(command('Delete')).toEqual({ kind: 'remove' });
     expect(command('Backspace')).toEqual({ kind: 'remove' });
     expect(command('Escape')).toEqual({ kind: 'letGo' });
@@ -63,7 +64,7 @@ describe("Layout Studio's keys", () => {
   });
 
   it('does nothing for a key it has no use for', () => {
-    for (const key of ['a', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'x', '3']) {
+    for (const key of ['a', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'x', '4']) {
       expect(layoutStudioCommandFor(press(key), onView)).toBeNull();
     }
   });

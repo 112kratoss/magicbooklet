@@ -30,6 +30,11 @@ export interface LayoutSaveCoordinator {
   flush(options?: LayoutSendOptions): Promise<void>;
   /** Tries again after a save that failed. */
   retry(): Promise<void>;
+  /**
+   * Stores the layout now, the sample included, and answers whether the server holds exactly what
+   * is open. An export is recorded against a stored version, so it asks this first.
+   */
+  ensureSaved(): Promise<boolean>;
   /** After a conflict: takes the server's newer version, dropping what was not stored. */
   loadNewer(): Promise<void>;
   /** After a conflict: stores what is open as a new layout and leaves the other as it is. */
@@ -108,6 +113,14 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     async flush(sendOptions) {
       // `run` waits for a save in flight and then sends what it left unsaved.
       if (store.getState().saveState === 'unsaved' || inFlight) await run(sendOptions);
+    },
+    async ensureSaved() {
+      const before = store.getState();
+      // A layout nobody has changed was never sent: the sample, as it opened.
+      if (before.saveState === 'local' || before.saveState === 'failed') store.setState({ saveState: 'unsaved' });
+      await run();
+      const after = store.getState();
+      return after.saveState === 'saved' && after.layoutId !== null;
     },
     async retry() {
       if (store.getState().saveState !== 'failed') return;

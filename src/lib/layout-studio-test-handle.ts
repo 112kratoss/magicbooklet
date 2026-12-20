@@ -11,7 +11,7 @@ import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
 import type { ViewportGesture } from './layout-view-host';
 import type { LayoutLook } from './layout-view-looks';
-import { createCleanFrameTarget, readCleanFrame, renderCleanFrame, type CleanFrameTarget } from './layout-view-stills';
+import { readCleanFrame, renderCleanFrame, type CleanFrameTarget } from './layout-view-stills';
 
 export const LAYOUT_STUDIO_TEST_GLOBAL = '__layoutStudioTest';
 
@@ -75,9 +75,10 @@ export function createLayoutStudioTestHandle(
   store: LayoutStudioStore,
   reported: readonly ViewportGesture[],
   controller: Pick<LayoutStudioController, 'gesture'>,
-): LayoutStudioTestHandle & { dispose(): void } {
-  let target: CleanFrameTarget | null = null;
-  const cleanTarget = (): CleanFrameTarget => (target ??= createCleanFrameTarget());
+  /** The view's one clean-frame target, made when first asked for: Deliver and the export draw into the same one. */
+  targets: { get(): CleanFrameTarget; made(): boolean },
+): LayoutStudioTestHandle {
+  const cleanTarget = targets.get;
   const draw = (request: { time: number; width: number; height: number; look: LayoutLook }): Uint8Array => {
     renderCleanFrame(view, cleanTarget(), request);
     return readCleanFrame(cleanTarget(), request.width, request.height);
@@ -86,8 +87,8 @@ export function createLayoutStudioTestHandle(
     state: () => store.getState(),
     setState: (patch) => store.setState(patch),
     counts: () => ({ ...view.counts }),
-    contexts: () => 1 + (target ? 1 : 0),
-    rendererSettings: () => ({ view: factsOf(view.renderer), cleanFrame: target ? factsOf(target.renderer) : null }),
+    contexts: () => 1 + (targets.made() ? 1 : 0),
+    rendererSettings: () => ({ view: factsOf(view.renderer), cleanFrame: targets.made() ? factsOf(cleanTarget().renderer) : null }),
     async cleanFrame(request) {
       const pixels = draw(request);
       const seen = new Set<number>();
@@ -113,9 +114,5 @@ export function createLayoutStudioTestHandle(
     snapSelectionToGround: () => view.snapSelectionToGround(),
     gestures: () => reported.map((gesture) => ({ ...gesture })),
     gesture: (gesture) => controller.gesture(gesture),
-    dispose() {
-      target?.dispose();
-      target = null;
-    },
   };
 }

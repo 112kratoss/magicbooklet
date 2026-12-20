@@ -6,6 +6,7 @@
 // committed. The session (mode, selection, tool, which view) changes on a press. The clock (time,
 // playing) changes every frame while a shot plays, which is why nothing drawn by React selects
 // `time`: the playhead and the timecode are written straight to the page by a subscriber.
+import type { LayoutDoc } from './layout-doc-limits';
 import {
   sceneOf,
   selectedEntityIds,
@@ -29,8 +30,50 @@ export interface LayoutStudioNotice {
 /** Whether the layout the page was opened on is here yet. The sample is `ready` at once. */
 export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed';
 
+/** Where the making of a layout clip stands. */
+export type LayoutDeliverPhase = 'idle' | 'checking' | 'unsupported' | 'drawing' | 'ready' | 'cancelled' | 'failed';
+
+/** A clip that was made, kept on this page until the next one is. */
+export interface LayoutDeliveredClip {
+  /** Object URLs of the clip and its first and last frames, for the player, the stills and Download. */
+  url: string;
+  firstFrameUrl: string | null;
+  lastFrameUrl: string | null;
+  fileName: string;
+  bytes: number;
+  frames: number;
+  width: number;
+  height: number;
+  fps: number;
+  durationS: number;
+  aspect: string;
+  /** How long the export took, in milliseconds. */
+  ms: number;
+  /** The document it was made from: a layout edited since holds another, and the clip is then old. */
+  doc: LayoutDoc;
+  sceneId: string;
+  shotId: string;
+}
+
+export interface LayoutDeliverState {
+  phase: LayoutDeliverPhase;
+  /** Frames drawn of the frames to draw, while `drawing`. */
+  done: number;
+  total: number;
+  clip: LayoutDeliveredClip | null;
+  /** Where sending the clip to the creator's account stands; `stored` has an `exportId`. */
+  storing: 'idle' | 'storing' | 'stored' | 'failed';
+  /** The export's record on the server: what the video creator opens on. */
+  exportId: string | null;
+}
+
+export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', exportId: null };
+
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
+  deliver: LayoutDeliverState;
+  /** The model the clip is being made for, once one is chosen in Deliver. */
+  deliverModelId: string | null;
   loadState: LayoutLoadState;
   /** What a drag of the gizmo does: move the selection, or turn it. */
   gizmo: 'translate' | 'rotate';
@@ -53,10 +96,21 @@ export interface LayoutStudioStore {
   subscribe(listener: LayoutStudioListener): () => void;
 }
 
+/**
+ * What changing step does besides changing step. Any change puts the tool down: a tool belongs to
+ * the panel that offered it. Deliver also lets the selection go and stops the shot, since its view
+ * is the clip's own picture, which holds no selection.
+ */
+export function enterLayoutMode(mode: LayoutStudioState['mode']): Partial<LayoutStudioState> {
+  return mode === 'deliver' ? { mode, tool: null, selection: null, playing: false } : { mode, tool: null };
+}
+
 /** A studio's state with nothing open, for a caller to fill in what it has. */
 export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> = {}): LayoutStudioState {
   return {
     title: '',
+    deliver: IDLE_LAYOUT_DELIVER,
+    deliverModelId: null,
     loadState: 'ready',
     gizmo: 'translate',
     layoutId: null,

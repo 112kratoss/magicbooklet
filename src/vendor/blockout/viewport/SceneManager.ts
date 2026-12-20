@@ -1302,10 +1302,6 @@ export class SceneManager {
     const now = performance.now()
     const dt = Math.min(0.1, (now - this.lastFrameAt) / 1000)
     this.lastFrameAt = now
-    // While exporting, the export loop owns scene state; rendering the live
-    // view concurrently would perturb it mid-frame.
-    if (this.suspendLive) return
-
     let s = this.currentState()
     if (s.playing && this.shot) {
       const t = s.time + dt
@@ -1315,6 +1311,10 @@ export class SceneManager {
       else this.host.setClock({ time: this.shot.duration, playing: false })
       s = this.currentState()
     }
+    // While something else draws the scene (an export, Deliver's clean view),
+    // it owns scene state; rendering the live view concurrently would perturb
+    // it mid-frame. The clock above still runs: Deliver plays the shot from it.
+    if (this.suspendLive) return
     // true while the view's camera is still moving: a drag, or the glide after one.
     const cameraMoved = this.controls.update()
     const helperMoving = !!this.viewHelper?.animating

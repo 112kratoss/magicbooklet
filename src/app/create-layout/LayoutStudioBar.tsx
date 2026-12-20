@@ -4,17 +4,18 @@ import type { Ref } from 'react';
 import { CircleHelp, Redo2, Undo2 } from 'lucide-react';
 
 import { Button, SegmentedControl, Text, type SegmentedControlOption } from '@/components/DesignSystem';
+import { enterLayoutMode } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
+import type { LayoutStudioMode } from '@/lib/layout-view-host';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 
 import { STUDIO_REFUSED_STYLE } from './layout-studio-styles';
 import { StudioIconButton } from './LayoutStudioFields';
 
-type EditMode = 'stage' | 'shoot';
-
-const MODE_OPTIONS: readonly SegmentedControlOption<EditMode>[] = [
+const MODE_OPTIONS: readonly SegmentedControlOption<LayoutStudioMode>[] = [
   { value: 'stage', label: LAYOUT_STUDIO_WORDS.modes.stage },
   { value: 'shoot', label: LAYOUT_STUDIO_WORDS.modes.shoot },
+  { value: 'deliver', label: LAYOUT_STUDIO_WORDS.modes.deliver },
 ];
 
 export default function LayoutStudioBar({
@@ -41,11 +42,10 @@ export default function LayoutStudioBar({
           {title}
         </Text>
       </div>
-      <SegmentedControl<EditMode>
+      <SegmentedControl<LayoutStudioMode>
         options={MODE_OPTIONS}
-        value={mode === 'shoot' ? 'shoot' : 'stage'}
-        // Changing step puts the tool down: a tool belongs to the panel that offered it.
-        onChange={(value) => store.setState({ mode: value, tool: null })}
+        value={mode}
+        onChange={(value) => store.setState(enterLayoutMode(value))}
         ariaLabel={LAYOUT_STUDIO_WORDS.modes.label}
         size="compact"
         fill={false}

@@ -13,10 +13,12 @@ import {
 } from '@/lib/layout-studio-sample-scene';
 import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
+import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
 import { createLayoutSaveCoordinator, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import {
   clampToShot,
   createLayoutStudioStore,
+  enterLayoutMode,
   initialLayoutStudioState,
   shotDuration,
   shotFps,
@@ -29,6 +31,7 @@ import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-lay
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSceneOutline from './LayoutSceneOutline';
+import LayoutDeliverPanel from './LayoutDeliverEntry';
 import LayoutShootPanel from './LayoutShootPanel';
 import LayoutStagePanel from './LayoutStagePanel';
 import { STUDIO_CONFLICT_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
@@ -52,6 +55,7 @@ export interface LayoutStudio {
   store: LayoutStudioStore;
   controller: LayoutStudioController;
   saves: LayoutSaveCoordinator;
+  deliver: LayoutDeliver;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
 }
@@ -74,15 +78,17 @@ function createStudio(): LayoutStudio {
     ),
   );
   const controller = createLayoutStudioController(store);
+  const api = createLayoutStudioApi();
   const saves = createLayoutSaveCoordinator({
     store,
-    api: createLayoutStudioApi(),
+    api,
     replaceDocument: controller.replaceDocument,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not the sample.
     onStored: (id) => window.history.replaceState(window.history.state, '', layoutAddress(id)),
   });
-  return { store, controller, saves, openId };
+  const deliver = createLayoutDeliver({ store, api, saves });
+  return { store, controller, saves, deliver, openId };
 }
 
 type LayoutStudioTransportCommand = Extract<
@@ -94,6 +100,9 @@ type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioTranspor
 /** Runs a key's editing command: the same calls the panels' buttons make. */
 export function runLayoutStudioEdit({ store, controller }: Pick<LayoutStudio, 'store' | 'controller'>, command: LayoutStudioEditCommand): void {
   const state = store.getState();
+  // Deliver's view is the clip: nothing in it is picked up, dragged or removed. Undo, redo and
+  // the way to another step stay.
+  if (state.mode === 'deliver' && !['undo', 'redo', 'mode'].includes(command.kind)) return;
   switch (command.kind) {
     case 'undo':
       controller.undo();
@@ -115,7 +124,7 @@ export function runLayoutStudioEdit({ store, controller }: Pick<LayoutStudio, 's
       store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
       return;
     case 'mode':
-      store.setState({ mode: command.mode, tool: null });
+      store.setState(enterLayoutMode(command.mode));
       return;
     case 'letGo':
       store.setState(state.tool ? { tool: null } : { selection: null });
@@ -273,8 +282,15 @@ export default function LayoutStudioClient() {
           <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
           <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
           <div className={LAYOUT_STUDIO_SIDE_CLASS} style={STUDIO_STACK_STYLE} data-layout-studio-side={mode}>
-            <LayoutSceneOutline />
-            {mode === 'shoot' ? <LayoutShootPanel /> : <LayoutStagePanel />}
+            {/* Deliver has no outline: its view is the clip, and nothing in it is selected or edited. */}
+            {mode === 'deliver' ? (
+              <LayoutDeliverPanel />
+            ) : (
+              <>
+                <LayoutSceneOutline />
+                {mode === 'shoot' ? <LayoutShootPanel /> : <LayoutStagePanel />}
+              </>
+            )}
           </div>
           <LayoutViewport
             overlay={
