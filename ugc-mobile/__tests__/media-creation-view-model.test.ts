@@ -1591,3 +1591,20 @@ describe('a remix’s empty input slots', () => {
     expect(remixDraftSlotsNotice(createDefaultCreationDraft('image'), null)).toBeNull();
   });
 });
+
+describe('an Enhance request\'s writer', () => {
+  it('names an Advanced model, and leaves Fast to the server\'s default', async () => {
+    const { buildPromptEnhancementRequest, buildShotPromptEnhancementRequest, createDefaultCreationDraft } = await import('../lib/media-creation-view-model');
+    const image = { ...createDefaultCreationDraft('image'), prompt: 'A red fox at dawn' };
+
+    expect(buildPromptEnhancementRequest(image, { writer: 'claude-opus-5.5' })).toMatchObject({ writer: 'claude-opus-5.5' });
+    expect(buildPromptEnhancementRequest(image, { writer: 'fast' })).not.toHaveProperty('writer');
+    expect(buildPromptEnhancementRequest(image)).not.toHaveProperty('writer');
+
+    const video = {
+      ...createDefaultCreationDraft('video'),
+      multiPrompts: [{ id: 'shot-1', prompt: 'A rooftop duel', duration: 5 }],
+    };
+    expect(buildShotPromptEnhancementRequest(video as never, 'shot-1', { writer: 'gpt-6.3-astra' })).toMatchObject({ writer: 'gpt-6.3-astra' });
+  });
+});

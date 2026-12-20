@@ -349,6 +349,7 @@ import { activeGenerationRecordStorageKey } from '../lib/active-generation-recor
 import type { ModelCatalogKind, ModelCatalogSummary } from '../lib/model-catalog/protocol';
 import { PrimaryButton, SecondaryButton } from '../components/ui';
 import { registerActionSheetPresenter, type ActionSheetRequest } from '../lib/action-sheet';
+import { resetEnhanceWriterChoiceForTests } from '../lib/enhance-writer-choice';
 import { ApiError } from '../lib/api-client';
 import { normalizeAuthReturnTo } from '../lib/auth-navigation';
 import { appTheme } from '../lib/theme';
@@ -10433,6 +10434,41 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const stillWriting = labelled(tree.root, 'Still writing · 2 credits');
         expect(collectText(stillWriting)).toContain('Still writing');
         expect(stillWriting.props.disabled).toBe(true);
+      });
+
+      // Who writes a press (owner, 2026-12-20): a chip beside Full and Light opens the writers with
+      // their prices; the button prices the one chosen; an Advanced press Fast wrote says so.
+      it('lets the creator choose who writes it, prices and sends the press by that writer, and says when Fast wrote it', async () => {
+        resetEnhanceWriterChoiceForTests();
+        onTestFinished(() => resetEnhanceWriterChoiceForTests());
+        const sheets = captureActionSheets();
+        authState.api.enhancePrompt.mockResolvedValue({
+          enhancedPrompt: 'The written brief',
+          remainingCredits: 98,
+          writer: 'fast',
+          requestedWriter: 'claude-opus-5.5',
+          fellBack: true,
+          chargedCredits: 2,
+          refundedCredits: 13,
+        });
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+
+        await pressAndLook(labelled(tree.root, 'Enhance writer, Fast, 2 credits'));
+        const sheet = sheets.at(-1)!;
+        expect(sheet.title).toBe('Who writes your Enhance');
+        expect(sheet.actions.map((action) => action.label)).toEqual([
+          'Fast · 2 credits ✓',
+          'GPT-6.3 Astra · 15 credits',
+          'Gemini 4 Argon · 15 credits',
+          'Claude Opus 5.5 · 15 credits',
+        ]);
+        await renderer.act(async () => { sheet.actions[3].onPress?.(); });
+        expect(labelled(tree.root, 'Enhance writer, Claude Opus 5.5, 15 credits')).toBeTruthy();
+
+        await typePrompt(tree, 'Two rivals duel on a rooftop');
+        await pressAndLook(labelled(tree.root, 'Enhance · 15 credits'));
+        expect(authState.api.enhancePrompt.mock.lastCall?.[0]).toMatchObject({ writer: 'claude-opus-5.5' });
+        expect(collectText(tree.root)).toContain('Claude Opus 5.5 couldn’t answer, so Fast wrote it. 13 credits refunded.');
       });
 
       it('polishes a prompt that names a reference, with the run’s settings and only what the run sends, and shows up to three notes', async () => {

@@ -861,6 +861,31 @@
         "followMs": 210000,
         "tookTooLong": "Enhance took too long and stopped. Your credits will be refunded."
       },
+      "writer": {
+        "bodyField": "writer",
+        "fast": "fast",
+        "advanced": ["gpt-6.3-astra", "gemini-4-argon", "claude-opus-5.5"],
+        "fastCostCredits": 2,
+        "advancedCostCredits": 15,
+        "requiresBackground": true,
+        "insufficientCredits": {
+          "status": 402,
+          "response": {
+            "error": "Insufficient credits",
+            "required": 15
+          }
+        },
+        "fellBackResponse": {
+          "enhancedPrompt": "A premium, high-detail product launch frame with clean lighting.",
+          "remainingCredits": 111,
+          "writer": "fast",
+          "requestedWriter": "claude-opus-5.5",
+          "fellBack": true,
+          "chargedCredits": 2,
+          "refundedCredits": 13
+        },
+        "fellBackNote": "Claude Opus 5.5 couldn’t answer, so Fast wrote it. 13 credits refunded."
+      },
       "askAgain": {
         "keyHeader": "Idempotency-Key",
         "delayMs": 5000,

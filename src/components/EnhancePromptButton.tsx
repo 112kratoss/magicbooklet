@@ -1,8 +1,14 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Sparkles, Loader2, AlertCircle, Undo2 } from 'lucide-react';
-import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { Sparkles, Loader2, AlertCircle, Undo2, ChevronDown } from 'lucide-react';
+import {
+    ENHANCE_WRITER_OPTIONS,
+    FAST_ENHANCE_WRITER,
+    enhanceWriterPriceLabel,
+    readEnhanceWriterChoice,
+    type EnhanceWriterId,
+} from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 import type { EnhancerContext, Medium, PromptEnhancementLevel } from '@/lib/prompt-enhancer';
 import {
     PROMPT_ENHANCE_FAILED_MESSAGE,
@@ -13,9 +19,13 @@ import {
 import { useAuth } from '@/components/AuthProvider';
 import { SegmentedControl } from '@/components/DesignSystem';
 import { useUnmountSignal } from '@/lib/use-unmount-signal';
+import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
-// The service debits this same constant, so the price on the button is the charge.
-const ENHANCEMENT_PRICE_LABEL = `${PROMPT_ENHANCEMENT_COST_CREDITS} ${PROMPT_ENHANCEMENT_COST_CREDITS === 1 ? 'credit' : 'credits'}`;
+/**
+ * Where this browser keeps the writer last chosen beside Enhance. Each press still shows its price
+ * on the button, so an Advanced choice kept from an earlier visit is never a hidden charge.
+ */
+export const ENHANCE_WRITER_STORAGE_KEY = 'magicbooklet.enhanceWriter';
 
 // Enhance's faces, shared by both variants so the creators never show two Enhances:
 // ready, and waiting for a prompt; then its price beside the word.
@@ -100,6 +110,32 @@ export default function EnhancePromptButton({
     const [warnings, setWarnings] = useState<PromptEnhancementResult['warnings']>(undefined);
     const [level, setLevel] = useState<PromptEnhancementLevel>('cinematic');
     const [undoState, setUndoState] = useState<{ previous: string; enhanced: string } | null>(null);
+    // Who writes the next press (ugc-mobile/lib/enhance-writers/). Read from storage after the first
+    // draw, so the server's HTML and the first draw agree.
+    const [writer, setWriter] = useState<EnhanceWriterId>(FAST_ENHANCE_WRITER);
+    useEffect(() => {
+        try {
+            setWriter(readEnhanceWriterChoice(window.localStorage.getItem(ENHANCE_WRITER_STORAGE_KEY)));
+        } catch {
+            // Storage refused (a private window): Fast, chosen again on each visit.
+        }
+    }, []);
+    const chooseWriter = (next: EnhanceWriterId) => {
+        setWriter(next);
+        try {
+            window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, next);
+        } catch {
+            // Kept for this page only.
+        }
+    };
+    // A writer picked before the page's script ran is the page's choice, not lost to the next draw.
+    const writerFieldRef = useRef<HTMLSelectElement>(null);
+    useFieldValueBeforeHydration(writerFieldRef, {
+        drawn: FAST_ENHANCE_WRITER,
+        onValue: (value) => chooseWriter(readEnhanceWriterChoice(value)),
+    });
+    // An Advanced press Fast finished: which model could not answer, and the credits given back.
+    const [fellBackNote, setFellBackNote] = useState<string | null>(null);
     // An answer that came back after the prompt was typed over, kept beside the words it found there.
     const [offer, setOffer] = useState<{ result: PromptEnhancementResult; kept: string } | null>(null);
     const loadingLabel = label === 'Polish' ? 'Polishing...' : 'Enhancing...';
@@ -139,6 +175,7 @@ export default function EnhancePromptButton({
         latest.current.onEnhanced(result.enhancedPrompt, result);
         latest.current.onResult?.(result);
         setWarnings(result.warnings?.filter((warning) => warning.severity !== 'blocking'));
+        setFellBackNote(result.fellBackNote ?? null);
     };
 
     // A press that ends after its button has gone may still have been paid for, or refunded. The
@@ -162,6 +199,7 @@ export default function EnhancePromptButton({
         setError(null);
         setWarnings(undefined);
         setOffer(null);
+        setFellBackNote(null);
 
         try {
             let requestContext = context;
@@ -180,6 +218,7 @@ export default function EnhancePromptButton({
                 selectedModel,
                 prompt: sentPrompt,
                 context: { ...requestContext, enhancementLevel: level },
+                writer,
             }, { account: pressAccount, signal: gone });
 
             if (gone.aborted) {
@@ -245,8 +284,33 @@ export default function EnhancePromptButton({
     }, [error]);
 
     const isToolbar = variant === 'toolbar';
+    // The service debits by the same list, so the price on the button is the charge.
+    const priceLabel = enhanceWriterPriceLabel(writer);
     // The price as a phrase of its own: the two spans can run together ("Enhance2 credits").
-    const enhanceLabel = `${isEnhancing ? loadingLabel : label}, ${ENHANCEMENT_PRICE_LABEL}`;
+    const enhanceLabel = `${isEnhancing ? loadingLabel : label}, ${priceLabel}`;
+
+    // Who writes it, beside Full and Light, which say how much it rewrites. A native select: the
+    // browser's own list, keyboard and screen-reader reading, with each writer's price in it.
+    const writerPicker = (
+        <label className="relative flex min-h-9 items-center">
+            <span className="sr-only">Enhance writer</span>
+            <select
+                ref={writerFieldRef}
+                value={writer}
+                onChange={(event) => chooseWriter(readEnhanceWriterChoice(event.target.value))}
+                disabled={isEnhancing}
+                title="Who writes your Enhance"
+                className="ui-focus-ring min-h-9 cursor-pointer appearance-none rounded-full border border-white/10 bg-zinc-900/40 py-1.5 pl-3 pr-7 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+                {ENHANCE_WRITER_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                        {`${option.label} · ${enhanceWriterPriceLabel(option.id)}`}
+                    </option>
+                ))}
+            </select>
+            <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 h-3 w-3 text-zinc-500" />
+        </label>
+    );
 
     const levelToggle = showLevelToggle ? (
         <SegmentedControl
@@ -285,6 +349,10 @@ export default function EnhancePromptButton({
         <>
             {isEnhancing && longWait && (
                 <p className="px-1 text-xs text-zinc-500" role="status">{ENHANCE_LONG_WAIT_NOTE}</p>
+            )}
+
+            {!isEnhancing && fellBackNote && (
+                <p className="px-1 text-xs text-zinc-500" role="status">{fellBackNote}</p>
             )}
 
             {canUseOffer && (
@@ -336,18 +404,17 @@ export default function EnhancePromptButton({
                         {/* The price keeps to one line: where the tile is too narrow for both it takes the next. */}
                         {isEnhancing ? null : (
                             <span className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] ${canEnhance ? PRICE_READY_CLASS : PRICE_IDLE_CLASS}`}>
-                                {ENHANCEMENT_PRICE_LABEL}
+                                {priceLabel}
                             </span>
                         )}
                     </button>
                 </div>
-                {levelToggle || undoButton || offerButton ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {levelToggle}
-                        {undoButton}
-                        {offerButton}
-                    </div>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                    {levelToggle}
+                    {writerPicker}
+                    {undoButton}
+                    {offerButton}
+                </div>
                 {notes}
             </div>
         );
@@ -372,11 +439,13 @@ export default function EnhancePromptButton({
                     )}
                     <span>{isEnhancing ? loadingLabel : label}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${canEnhance ? PRICE_READY_CLASS : PRICE_IDLE_CLASS}`}>
-                        {ENHANCEMENT_PRICE_LABEL}
+                        {priceLabel}
                     </span>
                 </button>
 
                 {levelToggle}
+
+                {writerPicker}
 
                 {undoButton}
 

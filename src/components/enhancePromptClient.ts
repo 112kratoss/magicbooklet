@@ -5,12 +5,20 @@ import type {
   PromptEnhancementWarning,
 } from '@/lib/prompt-quality';
 import { supabase } from '@/lib/supabase';
+import {
+  FAST_ENHANCE_WRITER,
+  enhanceFellBackNoteFor,
+  enhanceWriterCostCredits,
+  type EnhanceWriterId,
+} from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 
 export interface PromptEnhancementRequest {
   medium: Medium;
   selectedModel: string;
   prompt: string;
   context?: EnhancerContext;
+  /** Who writes it: Fast, the default, or an Advanced model (`ugc-mobile/lib/enhance-writers/`). */
+  writer?: EnhanceWriterId;
 }
 
 /**
@@ -37,6 +45,8 @@ export interface PromptEnhancementResult {
     code: string;
     message: string;
   }>;
+  /** An Advanced press Fast wrote: which model could not answer, and the credits given back. */
+  fellBackNote?: string;
 }
 
 /**
@@ -216,7 +226,7 @@ function readRetryAfterMs(data: Record<string, unknown>): number {
 }
 
 async function askOnce(
-  { medium, selectedModel, prompt, context }: PromptEnhancementRequest,
+  { medium, selectedModel, prompt, context, writer = FAST_ENHANCE_WRITER }: PromptEnhancementRequest,
   key: string,
   accessToken: string,
 ): Promise<Ask> {
@@ -237,7 +247,8 @@ async function askOnce(
         [PROMPT_ENHANCE_WAIT_HEADER]: String(PROMPT_ENHANCE_WAIT_MS),
         [PROMPT_ENHANCE_KEY_HEADER]: key,
       },
-      body: JSON.stringify({ medium, selectedModel, prompt, context, background: true }),
+      // Fast is the server's default, so a Fast press is sent as every press was before writers.
+      body: JSON.stringify({ medium, selectedModel, prompt, context, background: true, ...(writer === FAST_ENHANCE_WRITER ? {} : { writer }) }),
       signal: controller.signal,
     });
     // Read whole before parsing: an answer cut off on its way is lost, not malformed.
@@ -260,8 +271,9 @@ async function askOnce(
       return { outcome: 'still-running', retryAfterMs: PROMPT_ENHANCE_POLL_DELAY_MS };
     }
 
+    const required = typeof data.required === 'number' ? data.required : enhanceWriterCostCredits(writer);
     const message = response.status === 402
-      ? 'Not enough credits (2 required)'
+      ? `Not enough credits (${required} required)`
       : typeof data.error === 'string'
         ? data.error
         : 'Enhancement failed';
@@ -299,6 +311,7 @@ async function askOnce(
           && typeof (safeguard as { message?: unknown }).message === 'string'
         ))
         : undefined,
+      fellBackNote: enhanceFellBackNoteFor(data) ?? undefined,
     },
   };
 }

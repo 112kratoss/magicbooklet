@@ -15,6 +15,13 @@ import {
 } from '@/lib/ai-usage-ledger';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import {
+  FAST_ENHANCE_WRITER,
+  enhanceWriterCostCredits,
+  isAdvancedEnhanceWriter,
+  isEnhanceWriterId,
+  type EnhanceWriterId,
+} from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
+import {
   PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
   PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
   PROMPT_ENHANCER_PROVIDER_MODEL,
@@ -23,6 +30,7 @@ import {
   buildEnhancerSystemPrompt,
   buildPromptEnhancementArtifacts,
   callPromptEnhancer,
+  callPromptEnhancerWithWriter,
   getPlannerResponseSchema,
   getPromptEnhancementCost,
   promptEnhancerDeadlineMsForWait,
@@ -93,10 +101,20 @@ type PromptEnhancementRequest = {
    * answered within its wait, written or not, and asks again under the press's key until it is.
    */
   background: boolean;
+  /** Who writes it (`writer` in the body): Fast, or an Advanced model (`ugc-mobile/lib/enhance-writers/`). */
+  writer: EnhanceWriterId;
 };
 
 /** The ledger's name for an Enhance. */
 const PROMPT_ENHANCEMENT_FEATURE = 'prompt_enhancement';
+
+/**
+ * The key an Advanced Enhance holds its price above Fast's under: the press's own key with this
+ * after it. The press's hold is Fast's price under the press's key, so its replay and its later
+ * asks read as any Enhance's; this second hold is kept when the Advanced model writes it and
+ * refunded when Fast does (owner, 2026-12-20: "if there is anything to refund then refund those").
+ */
+const ADVANCED_SURCHARGE_KEY_SUFFIX = ':advanced';
 /**
  * How long a caller following a background Enhance is asked to wait before asking again
  * (contracts/mobile-api-v1.json, enhancePrompt.background.pollDelayMs). Each ask about a running
@@ -182,6 +200,11 @@ function validatePromptEnhancementBody(body: unknown): PromptEnhancementRequest 
     };
   }
 
+  const writer = body.writer ?? FAST_ENHANCE_WRITER;
+  if (!isEnhanceWriterId(writer)) {
+    return { error: `Unknown Enhance writer: ${String(writer)}`, status: 400 };
+  }
+
   return {
     medium: medium as Medium,
     selectedModel,
@@ -192,6 +215,7 @@ function validatePromptEnhancementBody(body: unknown): PromptEnhancementRequest 
     ),
     bodyRecord: body,
     background: body.background === true,
+    writer,
   };
 }
 
@@ -304,7 +328,10 @@ export async function enhancePromptForUser({
     };
   }
 
-  const cost = getPromptEnhancementCost();
+  // What the press costs, and what of it is Fast's: an Advanced press holds the rest apart.
+  const cost = enhanceWriterCostCredits(validated.writer);
+  const fastCost = getPromptEnhancementCost();
+  const advanced = isAdvancedEnhanceWriter(validated.writer);
   const resolvedClient = resolveClient(client);
 
   let idempotencyKey: string | null;
@@ -321,6 +348,14 @@ export async function enhancePromptForUser({
   // A press can be followed in the background only under a key, the one its later asks carry,
   // and only where its writing can go on behind the answer.
   const background = validated.background && idempotencyKey !== null && runAfterResponse !== undefined;
+  // An Advanced model takes a minute or two, which only a press followed in the background waits for.
+  if (advanced && !background) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Advanced Enhance needs the latest version of Magic Booklet. Update the app, or choose Fast.',
+    };
+  }
   // An ask after a background press is answered from the ledger: one read while the press runs,
   // and its replay once settled. Neither is a new press, so neither spends the rate limit.
   let askAfterPress = false;
@@ -369,9 +404,9 @@ export async function enhancePromptForUser({
       userId,
       feature: PROMPT_ENHANCEMENT_FEATURE,
       provider: 'kie',
-      model: PROMPT_ENHANCER_PROVIDER_MODEL,
+      model: advanced ? validated.writer : PROMPT_ENHANCER_PROVIDER_MODEL,
       medium: validated.medium,
-      cost,
+      cost: fastCost,
       inputPrompt: validated.prompt,
       idempotencyKey,
     });
@@ -390,16 +425,30 @@ export async function enhancePromptForUser({
     };
   }
 
+  let surcharge: AiUsageLedger | null = null;
+  if (advanced && idempotencyKey !== null) {
+    const held = await holdAdvancedSurcharge(resolvedClient, {
+      userId,
+      validated,
+      ledger,
+      cost,
+      fastCost,
+      idempotencyKey,
+    });
+    if (!held.ok) return held.result;
+    surcharge = held.surcharge;
+  }
+  const charge: PressCharge = { ledger, surcharge, cost, fastCost };
+
   if (!background || !runAfterResponse) {
-    return writeEnhancement(resolvedClient, validated, ledger, cost, answerBy, false);
+    return writeEnhancement(resolvedClient, validated, charge, answerBy, false);
   }
 
   // Answered within the caller's wait, written or not; the writer has the background's deadline.
   const writing = writeEnhancement(
     resolvedClient,
     validated,
-    ledger,
-    cost,
+    charge,
     takenAt + PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
     true,
   );
@@ -412,21 +461,96 @@ export async function enhancePromptForUser({
     // failed reaches here, and the stale-charge refund catches that one after ten minutes.
     (error: unknown) => logBackendError('enhanceprompt_background_failed', { error }),
   ));
-  return stillWriting({ remainingCredits: ledger.remainingCredits });
+  return stillWriting({ remainingCredits: (surcharge ?? ledger).remainingCredits });
+}
+
+/**
+ * What a press has held: Fast's price under its key (`ledger`), and for an Advanced press the rest
+ * of its price apart (`surcharge`), kept only if the Advanced model writes it.
+ */
+interface PressCharge {
+  ledger: AiUsageLedger;
+  surcharge: AiUsageLedger | null;
+  cost: number;
+  fastCost: number;
+}
+
+/**
+ * Holds an Advanced press's price above Fast's, after the press's own hold. Where it cannot be held
+ * (too few credits for the whole price, or any failure), nothing is written: the press's hold is
+ * given back, and the answer says the whole price.
+ */
+async function holdAdvancedSurcharge(
+  client: PromptEnhancementClient,
+  input: {
+    userId: string;
+    validated: PromptEnhancementRequest;
+    ledger: AiUsageLedger;
+    cost: number;
+    fastCost: number;
+    idempotencyKey: string;
+  },
+): Promise<{ ok: true; surcharge: AiUsageLedger } | { ok: false; result: PromptEnhancementResult }> {
+  const { userId, validated, ledger, cost, fastCost, idempotencyKey } = input;
+  let surcharge: AiUsageLedger;
+  try {
+    surcharge = await startAiUsageLedger(client, {
+      userId,
+      feature: PROMPT_ENHANCEMENT_FEATURE,
+      provider: 'kie',
+      model: validated.writer,
+      medium: validated.medium,
+      cost: cost - fastCost,
+      inputPrompt: validated.prompt,
+      idempotencyKey: `${idempotencyKey}${ADVANCED_SURCHARGE_KEY_SUFFIX}`,
+    });
+  } catch (error) {
+    const refund = await refundAiUsageLedger(client, ledger, error).catch((refundError: unknown) => {
+      logBackendError('enhanceprompt_advanced_hold_refund_failed', { error: refundError });
+      return null;
+    });
+    if (!(error instanceof AiUsageLedgerError)) throw error;
+    const mapped = mapLedgerError(error, cost);
+    return {
+      ok: false,
+      result: !mapped.ok && typeof refund?.remainingCredits === 'number'
+        ? { ...mapped, remainingCredits: refund.remainingCredits }
+        : mapped,
+    };
+  }
+
+  // A fresh press's key has never held this price: one that has belongs to another press, so this
+  // one is not written, rather than written at Fast's price or charged twice.
+  if (surcharge.idempotentReplay) {
+    const refund = await refundAiUsageLedger(client, ledger, new Error('advanced hold key already used')).catch(() => null);
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        status: 409,
+        code: 'AI_USAGE_KEY_ALREADY_USED',
+        error: 'This Enhance was already used. Press Enhance again.',
+        ...(typeof refund?.remainingCredits === 'number' ? { remainingCredits: refund.remainingCredits } : {}),
+      },
+    };
+  }
+  return { ok: true, surcharge };
 }
 
 /**
  * One Enhance's writing, after its hold: Kie writes until `writeBy`, and the charge is settled,
- * kept with the answer or refunded on any failure.
+ * kept with the answer or refunded on any failure. An Advanced press keeps its whole price when its
+ * model writes it; when Fast does, the price above Fast's is refunded first, so the answer, and its
+ * replay, carry the balance after it, and say who wrote it and what came back.
  */
 async function writeEnhancement(
   client: PromptEnhancementClient,
   validated: PromptEnhancementRequest,
-  ledger: AiUsageLedger,
-  cost: number,
+  charge: PressCharge,
   writeBy: number,
   background: boolean,
 ): Promise<PromptEnhancementResult> {
+  const { ledger, surcharge, cost, fastCost } = charge;
   try {
     const systemPrompt = buildEnhancerSystemPrompt(
       validated.medium,
@@ -436,12 +560,15 @@ async function writeEnhancement(
     );
 
     const responseSchema = getPlannerResponseSchema(validated.selectedModel);
-    const result = await callPromptEnhancer(systemPrompt, validated.prompt, {
+    const writerOptions = {
       ...(validated.context?.frameImageUrls?.length ? { imageUrls: validated.context.frameImageUrls } : {}),
       ...(responseSchema ? { responseSchema } : {}),
       deadlineMs: Math.max(0, writeBy - Date.now()),
       ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
-    });
+    };
+    const result = isAdvancedEnhanceWriter(validated.writer)
+      ? await callPromptEnhancerWithWriter(validated.writer, systemPrompt, validated.prompt, writerOptions)
+      : { ...(await callPromptEnhancer(systemPrompt, validated.prompt, writerOptions)), writer: FAST_ENHANCE_WRITER };
     const artifacts = buildPromptEnhancementArtifacts(
       validated.medium,
       validated.selectedModel,
@@ -463,9 +590,28 @@ async function writeEnhancement(
       context: validated.context,
     });
 
+    // An Advanced press Fast wrote gives back the price above Fast's. The answer, stored for its
+    // replay before that refund is made, carries the balance after it.
+    const fellBack = surcharge !== null && result.writer !== validated.writer;
+    const remainingCredits = surcharge
+      ? surcharge.remainingCredits + (fellBack ? cost - fastCost : 0)
+      : ledger.remainingCredits;
+    const writerFields: Record<string, unknown> = !surcharge
+      ? {}
+      : fellBack
+        ? {
+          writer: result.writer,
+          requestedWriter: validated.writer,
+          fellBack: true,
+          chargedCredits: fastCost,
+          refundedCredits: cost - fastCost,
+        }
+        : { writer: result.writer, chargedCredits: cost };
+
     const responsePayload = {
       enhancedPrompt,
-      remainingCredits: ledger.remainingCredits,
+      remainingCredits,
+      ...writerFields,
       agentId: artifacts.agentId,
       qualityScore: finalInspection.qualityScore,
       warnings: finalInspection.warnings,
@@ -476,6 +622,9 @@ async function writeEnhancement(
     };
 
     await markAiUsageSucceeded(client, ledger, enhancedPrompt, responsePayload);
+    // The press is settled, and is not refunded from here: the price above Fast's is settled after
+    // it, by who wrote it.
+    if (surcharge) await settleAdvancedSurcharge(client, surcharge, fellBack, validated.writer);
 
     return {
       ok: true,
@@ -484,13 +633,42 @@ async function writeEnhancement(
   } catch (error) {
     logBackendError('enhanceprompt_enhancement_failed', { error: error, ...(background ? { background } : {}) });
 
+    if (surcharge) {
+      // Refunded with the press's own hold; one that fails here is refunded by the stale-charge
+      // run ten minutes on (`stale-ai-usage-refunds.ts`).
+      await refundAiUsageLedger(client, surcharge, error).catch((refundError: unknown) => {
+        logBackendError('enhanceprompt_advanced_refund_failed', { error: refundError });
+      });
+    }
     await refundAiUsageLedger(client, ledger, error);
 
     return {
       ok: false,
       status: 502,
       error: 'Prompt enhancement failed. Your credits have been refunded.',
-      remainingCredits: ledger.remainingCredits + cost,
+      remainingCredits: (surcharge ?? ledger).remainingCredits + cost,
     };
+  }
+}
+
+/**
+ * The price above Fast's, settled after the press: kept where the Advanced model wrote it, refunded
+ * where Fast did. A settle that fails leaves the hold pending, and the stale-charge run refunds it
+ * ten minutes on: the creator keeps the answer and is charged Fast's price, never more.
+ */
+async function settleAdvancedSurcharge(
+  client: PromptEnhancementClient,
+  surcharge: AiUsageLedger,
+  fellBack: boolean,
+  writer: EnhanceWriterId,
+): Promise<void> {
+  try {
+    if (fellBack) {
+      await refundAiUsageLedger(client, surcharge, new Error(`${writer} could not answer; Fast wrote it`));
+    } else {
+      await markAiUsageSucceeded(client, surcharge, `${writer} wrote it`, { writer });
+    }
+  } catch (error) {
+    logBackendError('enhanceprompt_advanced_settle_failed', { error, writer, fellBack });
   }
 }

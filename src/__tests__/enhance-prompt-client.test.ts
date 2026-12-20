@@ -73,6 +73,52 @@ describe('the web page’s enhancement request', () => {
   });
 });
 
+// Who writes a press (owner, 2026-12-20): Fast, or an Advanced model picked beside Enhance, which
+// Fast replaces when it cannot answer, at Fast's price.
+describe('the writer of a press', () => {
+  const { writer } = mobileApiContract.endpoints.enhancePrompt;
+  const poster = { medium: 'image' as const, selectedModel: 'nano-banana-pro', prompt: 'A poster' };
+
+  function answerWith(status: number, body: Record<string, unknown>) {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    }));
+    return bodies;
+  }
+
+  it('sends an Advanced writer by the contract, and sends nothing for Fast', async () => {
+    const bodies = answerWith(200, { enhancedPrompt: 'An enhanced poster prompt' });
+
+    await requestPromptEnhancement({ ...poster, writer: 'claude-opus-5.5' });
+    await requestPromptEnhancement({ ...poster, writer: 'fast' });
+    await requestPromptEnhancement(poster);
+
+    expect(bodies[0][writer.bodyField]).toBe('claude-opus-5.5');
+    expect(writer.advanced).toContain('claude-opus-5.5');
+    expect(bodies[1]).not.toHaveProperty(writer.bodyField);
+    expect(bodies[2]).not.toHaveProperty(writer.bodyField);
+  });
+
+  it('reads an Advanced press Fast wrote as the contract\'s note, with the balance after the refund', async () => {
+    answerWith(200, writer.fellBackResponse);
+
+    await expect(requestPromptEnhancement({ ...poster, writer: 'claude-opus-5.5' })).resolves.toMatchObject({
+      enhancedPrompt: writer.fellBackResponse.enhancedPrompt,
+      remainingCredits: writer.fellBackResponse.remainingCredits,
+      fellBackNote: writer.fellBackNote,
+    });
+  });
+
+  it('says the whole price an Advanced press needs when the balance is short', async () => {
+    answerWith(writer.insufficientCredits.status, writer.insufficientCredits.response);
+
+    await expect(requestPromptEnhancement({ ...poster, writer: 'gpt-6.3-astra' }))
+      .rejects.toThrow(`Not enough credits (${writer.advancedCostCredits} required)`);
+  });
+});
+
 // The ledger keeps a settled answer under the press's key and hands it to a second
 // ask, so an answer lost on the way back is fetched again instead of paid for twice.
 describe('one press, one key', () => {

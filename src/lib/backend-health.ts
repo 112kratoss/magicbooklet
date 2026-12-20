@@ -31,7 +31,7 @@ import {
   type GenerationOutputImportWindowFields,
 } from '@/lib/generation-output-import-window';
 import { PAYMENT_WEBHOOK_PROCESSING_SERVICE_NAMES } from '@/lib/provider-dependency-telemetry';
-import { PROVIDER_SLOW_CALL_AFTER_MS, providerSlowAfterMs, wasLetGoBeforeSlow } from '@/lib/provider-dependency-rules';
+import { PROVIDER_SLOW_CALL_AFTER_MS, providerSlowAfterMs, isAbsorbedByFallback, wasLetGoBeforeSlow } from '@/lib/provider-dependency-rules';
 
 export type BackendHealthStatus = 'ok' | 'warning' | 'degraded';
 
@@ -1157,6 +1157,12 @@ function buildProviderDependencyHealth(
     // provider (provider-dependency-rules.ts).
     if (wasLetGoBeforeSlow(row, durationMs, PROVIDER_DEPENDENCY_SLOW_AFTER_MS)) {
       incrementCount(countsByOutcome, 'let_go_by_caller');
+      continue;
+    }
+    // An Advanced Enhance's model: a failure Fast absorbed, or an answer slow by design. Counted
+    // under a name of its own, and no failure, timeout or slow call of a provider the app needs.
+    if (isAbsorbedByFallback(row)) {
+      incrementCount(countsByOutcome, outcome === 'success' ? 'advanced_enhance_answered' : 'advanced_enhance_fell_back');
       continue;
     }
     incrementCount(countsByOutcome, outcome);

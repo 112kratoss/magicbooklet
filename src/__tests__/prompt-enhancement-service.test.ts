@@ -14,6 +14,7 @@ import {
 
 const buildEnhancerSystemPromptMock = vi.fn();
 const callPromptEnhancerMock = vi.fn();
+const callPromptEnhancerWithWriterMock = vi.fn();
 const buildPromptEnhancementArtifactsMock = vi.fn();
 const applyPromptEnhancementSafeguardsWithMetadataMock = vi.fn();
 const inspectPromptQualityMock = vi.fn();
@@ -25,6 +26,7 @@ vi.mock('@/lib/prompt-enhancer', async (importOriginal) => {
     ...actual,
     buildEnhancerSystemPrompt: vi.fn((...args: unknown[]) => buildEnhancerSystemPromptMock(...args)),
     callPromptEnhancer: vi.fn((...args: unknown[]) => callPromptEnhancerMock(...args)),
+    callPromptEnhancerWithWriter: vi.fn((...args: unknown[]) => callPromptEnhancerWithWriterMock(...args)),
     buildPromptEnhancementArtifacts: vi.fn((...args: unknown[]) => buildPromptEnhancementArtifactsMock(...args)),
     applyPromptEnhancementSafeguardsWithMetadata: vi.fn((...args: unknown[]) => applyPromptEnhancementSafeguardsWithMetadataMock(...args)),
   };
@@ -530,5 +532,216 @@ describe('a background Enhance', () => {
     const options = callPromptEnhancerMock.mock.lastCall?.[2] as { deadlineMs: number; slowSecondAskAfterMs?: number };
     expect(options.deadlineMs).toBeLessThanOrEqual(20_000);
     expect(options.slowSecondAskAfterMs).toBeUndefined();
+  });
+});
+
+/**
+ * A ledger with a balance: a hold takes its cost, a refund gives it back, and a hold the balance
+ * cannot cover is refused, as `start_ai_usage_event` does.
+ */
+function createBalanceClient(balance: number) {
+  let credits = balance;
+  let nextEvent = 1;
+  const events = new Map<string, { cost: number; status: string; keyHash: unknown; model: unknown }>();
+  const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => {
+    rpcCalls.push({ fn, args });
+    if (fn === 'check_backend_rate_limit') {
+      return { data: { allowed: true, limit: 60, remaining: 59, retryAfterSeconds: 0, resetAt: '2026-12-20T06:30:00.000Z' }, error: null };
+    }
+    if (fn === 'start_ai_usage_event') {
+      const cost = args.p_cost as number;
+      if (credits < cost) {
+        return { data: { status: 'insufficient_credits', required_credits: cost, remaining_credits: credits }, error: null };
+      }
+      credits -= cost;
+      const id = `event-${nextEvent++}`;
+      events.set(id, { cost, status: 'pending', keyHash: args.p_client_request_key_hash, model: args.p_model });
+      return { data: { status: 'started', event_id: id, remaining_credits: credits, cost }, error: null };
+    }
+    if (fn === 'settle_ai_usage_event') {
+      const event = events.get(args.p_event_id as string)!;
+      if (args.p_outcome === 'refunded') credits += event.cost;
+      event.status = args.p_outcome as string;
+      return { data: { status: args.p_outcome, settled: true, event_id: args.p_event_id, remaining_credits: credits }, error: null };
+    }
+    return { data: null, error: null };
+  });
+  const from = vi.fn(() => ({
+    select() {
+      const query = {
+        eq: () => query,
+        maybeSingle: async () => ({ data: null, error: null }),
+      };
+      return query;
+    },
+  }));
+  return {
+    client: { rpc, from } as unknown as PromptEnhancementClient,
+    rpcCalls,
+    events,
+    balance: () => credits,
+  };
+}
+
+describe('an Advanced Enhance', () => {
+  const KEY = 'enhance:advanced-1';
+  const press = (writer: unknown, extra: Record<string, unknown> = {}) => ({
+    medium: 'video', selectedModel: 'veo-3.1', prompt: 'Two rivals duel on a rooftop at dusk', background: true, writer, ...extra,
+  });
+  const request = (key: string | null = KEY) => new Request('http://localhost/api/enhance-prompt', {
+    method: 'POST',
+    headers: { ...(key ? { 'Idempotency-Key': key } : {}), 'x-magicbooklet-wait-ms': '25000' },
+  });
+
+  beforeEach(() => {
+    callPromptEnhancerMock.mockReset();
+    callPromptEnhancerWithWriterMock.mockReset();
+    buildEnhancerSystemPromptMock.mockReset().mockReturnValue('system prompt');
+    buildPromptEnhancementArtifactsMock.mockReset().mockReturnValue({ compiledPrompt: 'compiled brief', agentId: 'video-enhancer', appliedSafeguards: [] });
+    applyPromptEnhancementSafeguardsWithMetadataMock.mockReset().mockReturnValue({ enhancedPrompt: 'the written brief', appliedSafeguards: [] });
+    inspectPromptQualityMock.mockReset().mockReturnValue({ qualityScore: 90, warnings: [] });
+  });
+
+  const starts = (rpcCalls: Array<{ fn: string; args: Record<string, unknown> }>) => rpcCalls
+    .filter((call) => call.fn === 'start_ai_usage_event')
+    .map((call) => ({ cost: call.args.p_cost, keyHash: call.args.p_client_request_key_hash, model: call.args.p_model }));
+
+  it('holds Fast\'s price under the press\'s key and the rest apart, and keeps both when the model writes it', async () => {
+    const ledger = createBalanceClient(100);
+    callPromptEnhancerWithWriterMock.mockResolvedValue({ enhancedPrompt: 'provider brief', writer: 'claude-opus-5.5' });
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      response: { enhancedPrompt: 'the written brief', remainingCredits: 85, writer: 'claude-opus-5.5', chargedCredits: 15 },
+    });
+    expect((result as { response: Record<string, unknown> }).response).not.toHaveProperty('fellBack');
+    expect(starts(ledger.rpcCalls)).toEqual([
+      { cost: 2, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', KEY), model: 'claude-opus-5.5' },
+      { cost: 13, keyHash: hashAiUsageLedgerIdempotencyKey('user-1', 'prompt_enhancement', `${KEY}:advanced`), model: 'claude-opus-5.5' },
+    ]);
+    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['succeeded', 'succeeded']);
+    expect(ledger.balance()).toBe(85);
+    expect(callPromptEnhancerWithWriterMock.mock.lastCall?.[0]).toBe('claude-opus-5.5');
+    expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+  });
+
+  it('gives back the price above Fast\'s when Fast wrote it, and says who wrote it and what came back', async () => {
+    const ledger = createBalanceClient(100);
+    callPromptEnhancerWithWriterMock.mockResolvedValue({ enhancedPrompt: 'provider brief', writer: 'fast' });
+
+    const result = await enhancePromptForUser({
+      body: press('gpt-6.3-astra'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      response: {
+        enhancedPrompt: 'the written brief',
+        remainingCredits: 98,
+        writer: 'fast',
+        requestedWriter: 'gpt-6.3-astra',
+        fellBack: true,
+        chargedCredits: 2,
+        refundedCredits: 13,
+      },
+    });
+    // The press is settled first, with the balance after the refund in its stored answer.
+    const settles = ledger.rpcCalls.filter((call) => call.fn === 'settle_ai_usage_event').map((call) => [call.args.p_event_id, call.args.p_outcome]);
+    expect(settles).toEqual([['event-1', 'succeeded'], ['event-2', 'refunded']]);
+    expect(ledger.rpcCalls.find((call) => call.fn === 'settle_ai_usage_event')?.args.p_response_payload)
+      .toMatchObject({ remainingCredits: 98, fellBack: true, refundedCredits: 13 });
+    expect(ledger.balance()).toBe(98);
+  });
+
+  it('refunds both holds when no writer could write it', async () => {
+    const ledger = createBalanceClient(100);
+    callPromptEnhancerWithWriterMock.mockRejectedValue(new Error('every writer failed'));
+
+    const result = await enhancePromptForUser({
+      body: press('gemini-4-argon'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 502,
+      error: 'Prompt enhancement failed. Your credits have been refunded.',
+      remainingCredits: 100,
+    });
+    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['refunded', 'refunded']);
+    expect(ledger.balance()).toBe(100);
+  });
+
+  it('writes nothing, and gives the press\'s hold back, when the whole price cannot be held', async () => {
+    const ledger = createBalanceClient(10);
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toEqual({ ok: false, status: 402, error: 'Insufficient credits', required: 15, remainingCredits: 10 });
+    expect(starts(ledger.rpcCalls).map((start) => start.cost)).toEqual([2, 13]);
+    expect([...ledger.events.values()].map((event) => event.status)).toEqual(['refunded']);
+    expect(ledger.balance()).toBe(10);
+    expect(callPromptEnhancerWithWriterMock).not.toHaveBeenCalled();
+  });
+
+  it('says the whole price where even Fast\'s cannot be held', async () => {
+    const ledger = createBalanceClient(1);
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: false, status: 402, required: 15 });
+    expect(starts(ledger.rpcCalls).map((start) => start.cost)).toEqual([2]);
+  });
+
+  it.each([
+    ['an unknown writer', press('gpt-7-omega'), request(), /Unknown Enhance writer/],
+    ['an Advanced press with no key to follow it by', press('claude-opus-5.5'), request(null), /latest version of Magic Booklet/],
+    ['an Advanced press not followed in the background', press('claude-opus-5.5', { background: false }), request(), /latest version of Magic Booklet/],
+  ])('refuses %s before anything is held', async (_what, body, sentRequest, error) => {
+    const ledger = createBalanceClient(100);
+
+    const result = await enhancePromptForUser({ body, userId: 'user-1', request: sentRequest, client: ledger.client, runAfterResponse: vi.fn() });
+
+    expect(result).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(error) });
+    expect(ledger.rpcCalls.filter((call) => call.fn === 'start_ai_usage_event')).toHaveLength(0);
+  });
+
+  it('holds a Fast press once, at Fast\'s price, as before', async () => {
+    const ledger = createBalanceClient(100);
+    callPromptEnhancerMock.mockResolvedValue({ enhancedPrompt: 'provider brief' });
+
+    const result = await enhancePromptForUser({
+      body: press('fast'), userId: 'user-1', request: request(), client: ledger.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { remainingCredits: 98 } });
+    expect((result as { response: Record<string, unknown> }).response).not.toHaveProperty('writer');
+    expect(starts(ledger.rpcCalls).map((start) => start.cost)).toEqual([2]);
+    expect(callPromptEnhancerWithWriterMock).not.toHaveBeenCalled();
+  });
+
+  it('answers an ask after a settled Advanced press with its replay, holding nothing more', async () => {
+    const client = createClient({
+      remainingCredits: 98,
+      earlierPress: {
+        status: 'succeeded',
+        responsePayload: { enhancedPrompt: 'the written brief', writer: 'fast', requestedWriter: 'claude-opus-5.5', fellBack: true, refundedCredits: 13 },
+      },
+    });
+
+    const result = await enhancePromptForUser({
+      body: press('claude-opus-5.5'), userId: 'user-1', request: request(), client: client.client, runAfterResponse: vi.fn(),
+    });
+
+    expect(result).toMatchObject({ ok: true, response: { enhancedPrompt: 'the written brief', fellBack: true, refundedCredits: 13, idempotentReplay: true } });
+    expect(client.rpcCalls.filter((call) => call.fn === 'start_ai_usage_event')).toHaveLength(1);
   });
 });

@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import EnhancePromptButton, { ENHANCE_LONG_WAIT_NOTE, ENHANCE_LONG_WAIT_NOTE_AFTER_MS } from '@/components/EnhancePromptButton';
+import EnhancePromptButton, {
+  ENHANCE_LONG_WAIT_NOTE,
+  ENHANCE_LONG_WAIT_NOTE_AFTER_MS,
+  ENHANCE_WRITER_STORAGE_KEY,
+} from '@/components/EnhancePromptButton';
 import {
   PromptEnhancementError,
   requestPromptEnhancement,
@@ -66,6 +70,74 @@ describe('EnhancePromptButton', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Who writes a press (owner, 2026-12-20): a picker beside Full and Light, each writer with its
+  // price, the chosen one's price on the button, kept for the next visit.
+  describe('the writer picker', () => {
+    const renderButton = () => render(
+      <EnhancePromptButton
+        prompt="Two rivals duel on a rooftop"
+        onEnhanced={vi.fn()}
+        onCreditsUpdate={vi.fn()}
+        medium="video"
+        selectedModel="kling-4.5-preview"
+      />,
+    );
+
+    it('offers Fast and the three Advanced models with their prices, Fast first', () => {
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+      renderButton();
+
+      const picker = screen.getByRole('combobox', { name: 'Enhance writer' });
+      expect(picker).toHaveValue('fast');
+      expect([...(picker as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
+        `Fast · ${PROMPT_ENHANCEMENT_COST_CREDITS} credits`,
+        'GPT-6.3 Astra · 15 credits',
+        'Gemini 4 Argon · 15 credits',
+        'Claude Opus 5.5 · 15 credits',
+      ]);
+      // Full and Light stay: they say how much a press rewrites, not who writes it.
+      expect(screen.getByRole('radiogroup', { name: 'Enhancement level' })).toBeInTheDocument();
+    });
+
+    it('prices the button and sends the press by the writer chosen, and keeps the choice for the next visit', async () => {
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+      vi.mocked(requestPromptEnhancement).mockResolvedValueOnce({ enhancedPrompt: 'The written brief' });
+      const first = renderButton();
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Enhance writer' }), { target: { value: 'claude-opus-5.5' } });
+      const enhance = screen.getByRole('button', { name: 'Enhance, 15 credits' });
+      await act(async () => { fireEvent.click(enhance); });
+
+      expect(vi.mocked(requestPromptEnhancement).mock.lastCall?.[0]).toMatchObject({ writer: 'claude-opus-5.5' });
+      expect(window.localStorage.getItem(ENHANCE_WRITER_STORAGE_KEY)).toBe('claude-opus-5.5');
+
+      first.unmount();
+      renderButton();
+      expect(screen.getByRole('combobox', { name: 'Enhance writer' })).toHaveValue('claude-opus-5.5');
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+    });
+
+    it('says when Fast wrote an Advanced press, and what came back', async () => {
+      window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, 'gpt-6.3-astra');
+      const note = 'GPT-6.3 Astra couldn’t answer, so Fast wrote it. 13 credits refunded.';
+      vi.mocked(requestPromptEnhancement).mockResolvedValueOnce({ enhancedPrompt: 'The written brief', remainingCredits: 98, fellBackNote: note });
+      renderButton();
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enhance, 15 credits' })); });
+
+      expect(screen.getByRole('status')).toHaveTextContent(note);
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+    });
+
+    it('reads a stored writer it does not know as Fast', () => {
+      window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, 'gpt-7-omega');
+      renderButton();
+
+      expect(screen.getByRole('combobox', { name: 'Enhance writer' })).toHaveValue('fast');
+      window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
+    });
   });
 
   // The image creator's column draws Enhance as a tile beside Templates, as the app does.
