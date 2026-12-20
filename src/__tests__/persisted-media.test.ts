@@ -218,6 +218,31 @@ describe('persisted media storage namespaces', () => {
       .toMatchObject({ displayName: 'Red jacket', handle: null, durationSeconds: null });
   });
 
+  it('keeps a reference clip’s layout role, and reads a clip saved before it as having none', async () => {
+    const { getPersistedMediaRecords, setPersistedMediaRecords } = await import('@/lib/persisted-media');
+    const clip = (name: string) => new File(['clip'], name, { type: 'video/mp4', lastModified: 1 });
+
+    await setPersistedMediaRecords('create-video:reference-videos', [
+      { id: 'clip-1', displayName: 'Video reference 2', durationSeconds: 8, role: 'layout', file: clip('layout.mp4') },
+      { id: 'clip-2', displayName: 'Video reference 1', durationSeconds: 5, file: clip('other.mp4') },
+    ]);
+
+    const restored = await getPersistedMediaRecords('create-video:reference-videos');
+    expect(restored.map((record) => record.role)).toEqual(['layout', undefined]);
+    // The mark's clip is first, as it was saved.
+    expect(restored.map((record) => record.id)).toEqual(['clip-1', 'clip-2']);
+
+    // A record from before the role, and one holding anything else there.
+    const stored = (role?: unknown) => ({
+      id: 'clip-3',
+      displayName: 'Video reference 1',
+      ...(role === undefined ? {} : { role }),
+      file: { file: new Blob(['clip'], { type: 'video/mp4' }), name: 'clip.mp4', type: 'video/mp4', lastModified: 1 },
+    });
+    getStore('magicbooklet-persisted-media').set('create-video:reference-videos', [stored(), stored('camera'), stored(true)]);
+    expect((await getPersistedMediaRecords('create-video:reference-videos')).map((record) => 'role' in record)).toEqual([false, false, false]);
+  });
+
   it('round-trips grouped named subjects with every image intact', async () => {
     const { getPersistedSubjectRecords, setPersistedSubjectRecords } = await import('@/lib/persisted-media');
 
