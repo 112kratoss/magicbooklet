@@ -22,7 +22,7 @@ import { ActivityIndicator, AppState, FlatList, Linking, Platform, Pressable, Sh
 
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { MediaPreview } from '@/components/media-preview';
-import { PresetCatalogCard } from '@/components/preset-screen';
+import { AnimeStudioCatalogCard, PresetCatalogCard } from '@/components/preset-screen';
 import { BookPullArea, RefreshBookChip, useBookPull } from '@/components/refresh-book';
 import {
   AppText,
@@ -306,6 +306,7 @@ export function MediaTemplateCatalogScreen() {
             body="Pick a template, add your photo or clip, see the price, and get the result."
           />
           <View style={{ gap: 16 }}>
+            <AnimeStudioCatalogCard />
             {presets.map((preset) => <PresetCatalogCard key={preset.slug} preset={preset} />)}
           </View>
           {templates.length > 0 ? <SectionHeader eyebrow="Community formats" title="Workflow templates" /> : null}

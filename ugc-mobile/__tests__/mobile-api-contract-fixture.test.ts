@@ -730,6 +730,17 @@ const extendedOperationCases: Array<{
     key: 'startPresetRun',
     call: (api) => api.startPresetRun('cosplay-transition', { version: 3, inputs: [{ box: 'photo', url: 'uploads/user/photo.jpg' }] }, 'preset-key-1'),
   },
+  { key: 'quoteAnimeStudio', call: (api) => api.quoteAnimeStudio({ settings: { durationSeconds: 10, quality: '480p' }, hasStartFrame: false }) },
+  { key: 'listAnimeStudioRuns', call: (api) => api.listAnimeStudioRuns() },
+  {
+    key: 'startAnimeStudioRun',
+    call: (api) => api.startAnimeStudioRun(
+      { idempotencyKey: '11111111-1111-4111-8111-111111111111', idea: 'luffy vs zoro', settings: { durationSeconds: 10, quality: '480p' }, expectedCostCredits: 100 },
+      '11111111-1111-4111-8111-111111111111',
+    ),
+  },
+  { key: 'getAnimeStudioRun', call: (api) => api.getAnimeStudioRun('run-1') },
+  { key: 'resumeAnimeStudioRun', call: (api) => api.resumeAnimeStudioRun('run-1') },
   { key: 'validateProfile', call: (api) => api.validateProfile({ displayName: 'Creator One' }) },
   { key: 'prepareGuestAccountMerge', call: (api) => api.prepareGuestAccountMerge() },
   {

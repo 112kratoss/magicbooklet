@@ -808,6 +808,31 @@
       "method": "POST",
       "path": "/api/presets/:slug/runs",
       "auth": "required"
+    },
+    "quoteAnimeStudio": {
+      "method": "POST",
+      "path": "/api/anime-studio/quote",
+      "auth": "required"
+    },
+    "listAnimeStudioRuns": {
+      "method": "GET",
+      "path": "/api/anime-studio/runs",
+      "auth": "required"
+    },
+    "startAnimeStudioRun": {
+      "method": "POST",
+      "path": "/api/anime-studio/runs",
+      "auth": "required"
+    },
+    "getAnimeStudioRun": {
+      "method": "GET",
+      "path": "/api/anime-studio/runs/:runId",
+      "auth": "required"
+    },
+    "resumeAnimeStudioRun": {
+      "method": "POST",
+      "path": "/api/anime-studio/runs/:runId/resume",
+      "auth": "required"
     }
   },
   "fallbackRoutes": [
