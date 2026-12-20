@@ -302,6 +302,165 @@ test.describe('Layout Studio', () => {
     await expect(help).toBeFocused();
   });
 
+  test('measures how the view feels, for a build record', async ({ page }) => {
+    // Numbers for the record, not assertions: frame times depend on the machine and on whether it
+    // has a GPU, so nothing here can fail a run on CI. It runs only when a record is being made.
+    test.skip(!EVIDENCE_DIR, 'runs only with LAYOUT_STUDIO_EVIDENCE_DIR set');
+    test.setTimeout(180_000);
+    await openStudio(page);
+
+    const sampleFrames = async (seconds: number, drive: () => Promise<void>) => {
+      await page.evaluate(() => {
+        const store = window as unknown as { __frameTimes: number[]; __longTasks: number[]; __sampling: boolean };
+        store.__frameTimes = [];
+        store.__longTasks = [];
+        store.__sampling = true;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) if (store.__sampling) store.__longTasks.push(entry.duration);
+        }).observe({ type: 'longtask' });
+        let last = performance.now();
+        const tick = (now: number) => {
+          store.__frameTimes.push(now - last);
+          last = now;
+          if (store.__sampling) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const started = Date.now();
+      await drive();
+      const waited = Date.now() - started;
+      if (waited < seconds * 1000) await page.waitForTimeout(seconds * 1000 - waited);
+      return page.evaluate(() => {
+        const store = window as unknown as { __frameTimes: number[]; __longTasks: number[]; __sampling: boolean };
+        store.__sampling = false;
+        const times = store.__frameTimes.slice(1).sort((a, b) => a - b);
+        const at = (fraction: number) => Math.round(times[Math.min(times.length - 1, Math.floor(times.length * fraction))] * 10) / 10;
+        return {
+          frames: times.length,
+          medianMs: at(0.5),
+          p95Ms: at(0.95),
+          p99Ms: at(0.99),
+          maxMs: at(1),
+          over25Ms: times.filter((time) => time > 25).length,
+          longTasks: store.__longTasks.length,
+          longestTaskMs: Math.round(Math.max(0, ...store.__longTasks)),
+        };
+      });
+    };
+
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const orbit = async () => {
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      for (let step = 0; step < 240; step++) {
+        await page.mouse.move(centre.x + Math.sin(step / 20) * 260, centre.y + Math.cos(step / 30) * 60);
+        await page.waitForTimeout(12);
+      }
+      await page.mouse.up();
+    };
+    // A scrub at the display's rate: one clock write a frame, back and forth across the shot.
+    const scrub = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            const handle = window.__layoutStudioTest!;
+            const began = performance.now();
+            const tick = (now: number) => {
+              const elapsed = (now - began) / 1000;
+              if (elapsed >= 4) return done();
+              handle.setState({ playing: false, time: 3.5 + 3.5 * Math.sin(elapsed * 2) });
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }),
+      );
+    const play = async () => {
+      await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 0, loop: false, playing: true }));
+      await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing), { timeout: 20_000 }).toBe(false);
+    };
+    const playWallClock = async () => {
+      const started = await page.evaluate(() => performance.now());
+      await play();
+      return Math.round((await page.evaluate(() => performance.now())) - started);
+    };
+    const cleanFrameMs = (look: Look) =>
+      page.evaluate(async ([chosen, size]) => {
+        const handle = window.__layoutStudioTest!;
+        await handle.cleanFrame({ time: 0, look: chosen, ...size });
+        const began = performance.now();
+        for (let frame = 0; frame < 48; frame++) handle.cleanFrameDifference({ time: frame / 24, look: chosen }, { time: frame / 24, look: chosen }, size);
+        // Each call draws the frame twice and reads both back.
+        return Math.round(((performance.now() - began) / 96) * 100) / 100;
+      }, [look, { width: 1280, height: 720 }] as const);
+
+    const measure = async () => ({
+      orbit: await sampleFrames(4, orbit),
+      scrub: await sampleFrames(4, scrub),
+      play: await sampleFrames(7, play),
+      playSevenSecondShotMs: await playWallClock(),
+      cleanFrame720pMs: { flat: await cleanFrameMs('flat'), editor: await cleanFrameMs('editor') },
+      counts: await page.evaluate(() => window.__layoutStudioTest!.counts()),
+    });
+
+    const renderer = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl2')!;
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      return String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    });
+    const sample = await measure();
+
+    // Thirty subjects: the sample's four and twenty-six more, half of them walking.
+    await page.evaluate(() => {
+      const handle = window.__layoutStudioTest!;
+      type Mark = { id: string; time: number; position: { x: number; y: number; z: number } };
+      type Doc = {
+        scenes: {
+          entities: Record<string, unknown>[];
+          blocking: { tracks: { entityId: string; marks: Mark[] }[] }[];
+        }[];
+      };
+      const doc = structuredClone(handle.state().doc) as Doc;
+      const scene = doc.scenes[0];
+      const walk = scene.blocking[0].tracks[0].marks;
+      const assets = ['person.man', 'person.woman', 'person.child', 'person.elderly', 'vehicle.sedan', 'vehicle.bicycle'];
+      const colours = ['#2fa35a', '#d9a21b', '#8b4fd1', '#1aa6a6', '#e0772b', '#d6409f'];
+      for (let index = 0; index < 26; index++) {
+        const id = `extra-${index + 1}`;
+        const x = -9 + (index % 9) * 2.2;
+        const z = -10 + Math.floor(index / 9) * 7;
+        const assetId = assets[index % assets.length];
+        scene.entities.push({
+          id,
+          assetId,
+          name: id,
+          transform: { position: { x, y: 0, z }, rotationY: (index * Math.PI) / 7, scale: 1 },
+          ...(index < 6 ? { label: { text: `EXTRA ${index + 1}`, color: colours[index] } } : {}),
+        });
+        if (index % 2 === 0 && assetId.startsWith('person.')) {
+          scene.blocking[0].tracks.push({
+            entityId: id,
+            marks: walk.map((mark, step) => ({
+              ...mark,
+              id: `${id}.m${step + 1}`,
+              position: { x, y: 0, z: z + (mark.position.z - walk[0].position.z) * 0.5 },
+            })),
+          });
+        }
+      }
+      handle.setState({ doc, time: 0, playing: false, loop: true, selection: null });
+    });
+    await twoFrames(page);
+    await saveEvidence(page, '09-thirty-subjects');
+    const thirty = await measure();
+
+    fs.mkdirSync(EVIDENCE_DIR!, { recursive: true });
+    fs.writeFileSync(
+      path.join(EVIDENCE_DIR!, 'feel.json'),
+      `${JSON.stringify({ measuredAt: new Date().toISOString(), server: 'next dev (the E2E server)', renderer, viewport: page.viewportSize(), sample, thirty }, null, 2)}\n`,
+    );
+  });
+
   test('no other page fetches the studio or three.js', async ({ page }) => {
     const scripts: string[] = [];
     page.on('request', (request) => {
