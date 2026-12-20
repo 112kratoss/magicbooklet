@@ -76,13 +76,16 @@ function problemLine(why: 'empty' | 'tooLong' | 'notPlain'): string {
   return why === 'tooLong' ? words.nameProblems.tooLong(LAYOUT_TITLE_MAX_LENGTH) : words.nameProblems[why];
 }
 
+/** How a rename ended: the name the server took, a layout that is gone, or nothing changed. */
+type RenameOutcome = { title: string; docVersion: number; updatedAt: string } | 'gone' | null;
+
 function RenameForm({
   layout,
   onDone,
   rename,
 }: {
   layout: LayoutListItem;
-  onDone: (renamed: { title: string; docVersion: number; updatedAt: string } | 'gone' | null) => void;
+  onDone: (outcome: RenameOutcome) => void;
   rename: LayoutListApi['rename'];
 }) {
   const [typed, setTyped] = useState(layout.title);
@@ -203,7 +206,7 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
   const change = (next: (page: LayoutListPage) => LayoutListPage) =>
     setLoad((current) => (current.status === 'ready' ? { ...current, page: next(current.page), readAt: Date.now() } : current));
 
-  const finishRename = (layout: LayoutListItem, renamed: Parameters<Parameters<typeof RenameForm>[0]['onDone']>[0]) => {
+  const finishRename = (layout: LayoutListItem, renamed: RenameOutcome) => {
     setRenamingId(null);
     if (renamed === 'gone') {
       change((page) => withoutLayout(page, layout.id));
@@ -242,6 +245,8 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
   };
 
   const page = load.status === 'ready' ? load.page : null;
+  // Ages are said as of the moment the list was read or last changed, not of each render.
+  const readAt = load.status === 'ready' ? load.readAt : 0;
   const full = page ? layoutListIsFull(page) : false;
   const empty = page !== null && page.layouts.length === 0;
 
@@ -341,7 +346,7 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
                             {layout.title}
                           </Text>
                           <Text as="span" variant="bodySm" className="truncate">
-                            {[words.facts(layout), editedLine(layout.updatedAt, load.status === 'ready' ? load.readAt : 0)].filter(Boolean).join(' · ')}
+                            {[words.facts(layout), editedLine(layout.updatedAt, readAt)].filter(Boolean).join(' · ')}
                           </Text>
                         </Link>
                         <button
