@@ -69,6 +69,5 @@ export const STUDIO_MARK_GLYPH_STYLE: CSSProperties = {
   height: '0.75rem',
   width: '0.75rem',
   transform: 'rotate(45deg)',
-  borderRadius: '2px',
   backgroundColor: 'currentColor',
 };

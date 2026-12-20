@@ -37,6 +37,10 @@ const NO_HAND_OVER: Record<string, string> = {
     'Its reason box opens on a click of Remove or Restore.',
   'src/app/auth/reset-password/page.tsx':
     'The new-password fields draw once the client has read the recovery session; the server draws the check’s spinner.',
+  'src/app/create-layout/LayoutStagePanel.tsx':
+    'Layout Studio loads with `ssr: false` (LayoutStudioEntry): the server draws its placeholder, which has no field.',
+  'src/app/create-layout/LayoutStudioFields.tsx':
+    'Layout Studio loads with `ssr: false` (LayoutStudioEntry): the server draws its placeholder, which has no field.',
   // Its prompt and Gemini Omni's two ID fields (one <input> in a map, two calls) are handed over.
   'src/app/create-video/CreateVideoClient.tsx':
     'A Kling subject’s name draws once the visitor adds a subject, and shot prompts once multi-shot is on, which no model opens on.',
