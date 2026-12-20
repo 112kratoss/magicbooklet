@@ -156,6 +156,47 @@ const deliverColumn = (page: Page) =>
     }).length;
     return { cards: cards.length, overlaps, innerScrollers, scrolls: column.scrollHeight > column.clientHeight + 1 };
   });
+type Mp4Box = { type: string; start: number; end: number };
+
+/** The boxes that lie side by side in a stretch of an MP4: each a size, a four-letter type, then its body. */
+function mp4Boxes(file: Buffer, start: number, end: number): Mp4Box[] {
+  const found: Mp4Box[] = [];
+  let at = start;
+  while (at + 8 <= end) {
+    let size = file.readUInt32BE(at);
+    let header = 8;
+    if (size === 1) {
+      size = Number(file.readBigUInt64BE(at + 8));
+      header = 16;
+    } else if (size === 0) size = end - at;
+    if (size < header || at + size > end) break;
+    found.push({ type: file.toString('latin1', at + 4, at + 8), start: at + header, end: at + size });
+    at += size;
+  }
+  return found;
+}
+
+/**
+ * How many frames an MP4's video track holds, read from the file: `moov` > `trak` (the one whose
+ * handler is `vide`) > `mdia` > `minf` > `stbl` > `stsz`, whose sample count is every frame of a
+ * file that is not fragmented. NaN when the file has no such table.
+ */
+function mp4VideoSampleCount(file: Buffer): number {
+  const child = (parent: Mp4Box | undefined, type: string): Mp4Box | undefined =>
+    parent ? mp4Boxes(file, parent.start, parent.end).find((box) => box.type === type) : undefined;
+  const moov = mp4Boxes(file, 0, file.length).find((box) => box.type === 'moov');
+  if (!moov) return Number.NaN;
+  for (const trak of mp4Boxes(file, moov.start, moov.end).filter((box) => box.type === 'trak')) {
+    const mdia = child(trak, 'mdia');
+    const hdlr = child(mdia, 'hdlr');
+    // A full box: version and flags, four bytes reserved, then the handler's type.
+    if (!hdlr || file.toString('latin1', hdlr.start + 8, hdlr.start + 12) !== 'vide') continue;
+    const stsz = child(child(child(mdia, 'minf'), 'stbl'), 'stsz');
+    // Version and flags, the size all samples share (0 when each has its own), then the count.
+    if (stsz && stsz.end - stsz.start >= 12) return file.readUInt32BE(stsz.start + 8);
+  }
+  return Number.NaN;
+}
 
 const twoFrames = (page: Page) =>
   page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -717,18 +758,16 @@ test.describe('Layout Studio', () => {
     const clipFile = path.join(EVIDENCE_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'layout-clip-')), 'street-crossing-layout.mp4');
     fs.mkdirSync(path.dirname(clipFile), { recursive: true });
     fs.writeFileSync(clipFile, bytes);
-    // `-progress pipe:1` writes the count as `frame=168` lines on stdout, with or without a terminal.
-    // The progress line on stderr is not there to read: ffmpeg 6.1 prints none when it has no terminal.
-    const probe = spawnSync(
-      ffmpegPath as unknown as string,
-      ['-hide_banner', '-nostats', '-progress', 'pipe:1', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'],
-      { encoding: 'utf8' },
-    );
-    expect(probe.stderr).toMatch(/Video: h264/);
-    expect(probe.stderr).toMatch(/1280x720/);
-    expect(probe.stdout).toMatch(/^progress=end$/m);
-    const framesInFile = Number([...probe.stdout.matchAll(/^frame=\s*(\d+)$/gm)].pop()?.[1]);
-    expect(framesInFile).toBe(168);
+    // The frames are counted from the file's own index, the video track's sample table, which reads
+    // the same on every machine. ffmpeg's progress output does not: 6.1 on Linux prints no `frame=`
+    // for a stream copy, on stderr without a terminal or through `-progress`. ffmpeg is still asked
+    // what the stream is, and what it printed is in each failure's message.
+    const probe = spawnSync(ffmpegPath as unknown as string, ['-hide_banner', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8' });
+    const printed = `ffmpeg exit ${probe.status}\n--- stdout ---\n${probe.stdout}\n--- stderr ---\n${probe.stderr}`;
+    expect(probe.stderr, printed).toMatch(/Video: h264/);
+    expect(probe.stderr, printed).toMatch(/1280x720/);
+    const framesInFile = mp4VideoSampleCount(bytes);
+    expect(framesInFile, `The MP4's video track holds ${framesInFile} samples.\n${printed}`).toBe(168);
     if (EVIDENCE_DIR) {
       fs.writeFileSync(
         path.join(EVIDENCE_DIR, 'export.json'),
