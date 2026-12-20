@@ -27,4 +27,4 @@ The layout engine in `src/vendor/blockout/` is based on **Blockout by Sam Wasser
 - **Changes:** [`src/vendor/blockout/MODIFICATIONS.md`](../src/vendor/blockout/MODIFICATIONS.md) keeps upstream's own change record and lists every file Magic Booklet changed. Each changed file says so in its first lines.
 - **How the copy is held to upstream:** `src/vendor/blockout/PINS.json` records each file's SHA-256 and git blob id at the pinned commit and its SHA-256 now. `src/__tests__/layout-engine-vendor-pins.test.ts` fails on an edit that does not update the pin, the file's notice and `MODIFICATIONS.md` together, and `src/__tests__/layout-engine-purity.test.ts` fails if the engine starts to import anything but its own files or to name a browser, Node or three.js global.
 
-"Blockout" is its author's name for his work. Magic Booklet's interface and marketing do not use it; this credit is where it appears.
+"Blockout" is the author's name for the work. Magic Booklet's interface and marketing do not use it; this credit is where it appears.
