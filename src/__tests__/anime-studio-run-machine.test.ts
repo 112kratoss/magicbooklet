@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  ANIME_STUDIO_MAX_RESENDS,
+  nextAnimeStudioAction,
+  rewriteAfterRefusal,
+  sortGenerationFailure,
+  sortStartFailure,
+  statusAfterWrite,
+  type AnimeStudioRunState,
+} from '@/lib/anime-studio-run-machine';
+import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { describeProviderFailure, providerRefusalKind } from '@/lib/provider-failure-messages';
+
+// The provider's own words, as Kie's task records gave them on 2026-12-21 (Phase 0).
+const KLING_REFUSAL = 'The input or output was flagged as sensitive. Please try again with different inputs.';
+const GPT_IMAGE_REFUSAL = 'Sorry, but the image we created may violate OpenAI\'s content policies.';
+// What a generation row stores for either: the safety-filter rule's own words.
+const STORED_REFUSAL = describeProviderFailure(KLING_REFUSAL);
+const STORED_REAL_PERSON = describeProviderFailure('The request failed because the input image \'content[0]\' may contain real person.');
+
+function state(overrides: Partial<AnimeStudioRunState> = {}): AnimeStudioRunState {
+  return {
+    status: 'filming',
+    givenFrame: false,
+    drawsFrame: true,
+    frame: { generationId: 'frame-1', status: 'succeeded', errorMessage: null },
+    video: null,
+    rewritesUsed: 0,
+    resendsUsed: 0,
+    pendingRewrite: null,
+    ...overrides,
+  };
+}
+
+describe('providerRefusalKind', () => {
+  it('reads Kling\'s and GPT Image 2\'s refusals, raw and as stored, as the content filter', () => {
+    expect(providerRefusalKind(KLING_REFUSAL)).toBe('content_filter');
+    expect(providerRefusalKind(GPT_IMAGE_REFUSAL)).toBe('content_filter');
+    expect(providerRefusalKind(STORED_REFUSAL)).toBe('content_filter');
+  });
+
+  it('reads a likeness refusal as a real person, and anything else as no refusal', () => {
+    expect(providerRefusalKind(STORED_REAL_PERSON)).toBe('real_person');
+    expect(providerRefusalKind('InputImageSensitiveContentDetected.PolicyViolation')).toBe('real_person');
+    expect(providerRefusalKind('Internal server error')).toBeNull();
+    expect(providerRefusalKind('')).toBeNull();
+  });
+});
+
+describe('sortGenerationFailure', () => {
+  it('sorts refusals, the prompt gate, glitches and the rest', () => {
+    expect(sortGenerationFailure(STORED_REFUSAL)).toBe('content_filter');
+    expect(sortGenerationFailure(STORED_REAL_PERSON)).toBe('real_person');
+    expect(sortGenerationFailure(GENERATION_PROMPT_BLOCKED_MESSAGE)).toBe('prompt_gate');
+    expect(sortGenerationFailure('Request timed out')).toBe('glitch');
+    expect(sortGenerationFailure('The provider did not finish this creation in 24 hours.')).toBe('glitch');
+    expect(sortGenerationFailure('Image dimensions are too small')).toBe('final');
+    expect(sortGenerationFailure(null)).toBe('final');
+  });
+});
+
+describe('sortStartFailure', () => {
+  it('maps each public start failure to what the run does about it', () => {
+    expect(sortStartFailure('prompt_blocked', GENERATION_PROMPT_BLOCKED_MESSAGE)).toBe('prompt_gate');
+    expect(sortStartFailure('provider_rejected', STORED_REFUSAL)).toBe('content_filter');
+    expect(sortStartFailure('provider_rejected', 'Unsupported aspect ratio')).toBe('final');
+    expect(sortStartFailure('provider_busy', null)).toBe('busy');
+    expect(sortStartFailure('provider_unavailable', null)).toBe('busy');
+    expect(sortStartFailure('submission_pending', null)).toBe('pending');
+    expect(sortStartFailure('insufficient_credits', null)).toBe('credits');
+    expect(sortStartFailure('cost_changed', null)).toBe('price');
+    expect(sortStartFailure('invalid_input_media', null)).toBe('final');
+  });
+});
+
+describe('nextAnimeStudioAction', () => {
+  it('writes, starts, waits and advances along the happy path', () => {
+    expect(nextAnimeStudioAction(state({ status: 'writing', frame: null }))).toEqual({ type: 'write' });
+    expect(nextAnimeStudioAction(state({ status: 'drawing', frame: null }))).toEqual({ type: 'start', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'drawing', frame: { generationId: 'f', status: 'processing', errorMessage: null } })))
+      .toEqual({ type: 'wait', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'drawing' }))).toEqual({ type: 'advance', to: 'filming' });
+    expect(nextAnimeStudioAction(state())).toEqual({ type: 'start', step: 'video' });
+    expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'processing', errorMessage: null } })))
+      .toEqual({ type: 'wait', step: 'video' });
+    expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'succeeded', errorMessage: null } })))
+      .toEqual({ type: 'succeed', generationId: 'v' });
+  });
+
+  it('does nothing for a run that has ended or waits on credits', () => {
+    for (const status of ['succeeded', 'failed', 'needs_credits'] as const) {
+      expect(nextAnimeStudioAction(state({ status }))).toEqual({ type: 'none' });
+    }
+  });
+
+  it('rewrites after a refused film, keeping the run\'s frame on the first rewrite', () => {
+    expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } })))
+      .toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } });
+  });
+
+  it('draws the run\'s own frame again on the second rewrite of a film', () => {
+    expect(nextAnimeStudioAction(state({
+      rewritesUsed: 1,
+      video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL },
+    }))).toEqual({ type: 'rewrite', rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: true } });
+  });
+
+  it('never redraws a frame the person gave, and never draws one for a run filmed without', () => {
+    const given = state({ givenFrame: true, drawsFrame: false, rewritesUsed: 1, video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } });
+    expect(nextAnimeStudioAction(given)).toMatchObject({ type: 'rewrite', rewrite: { level: 2, redrawFrame: false } });
+    const frameless = state({ drawsFrame: false, frame: null, rewritesUsed: 1, video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } });
+    expect(nextAnimeStudioAction(frameless)).toMatchObject({ type: 'rewrite', rewrite: { redrawFrame: false } });
+  });
+
+  it('rewrites and redraws after a refused frame', () => {
+    expect(nextAnimeStudioAction(state({
+      status: 'drawing',
+      frame: { generationId: 'f', status: 'failed', errorMessage: describeProviderFailure(GPT_IMAGE_REFUSAL) },
+    }))).toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'frame', refusal: 'content_filter', redrawFrame: true } });
+  });
+
+  it('rewrites a real-person refusal too: the rewrite gives original faces, it never disguises a likeness', () => {
+    expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'failed', errorMessage: STORED_REAL_PERSON } })))
+      .toMatchObject({ type: 'rewrite', rewrite: { refusal: 'real_person' } });
+  });
+
+  it('stops after two rewrites', () => {
+    expect(nextAnimeStudioAction(state({ rewritesUsed: 2, video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } })))
+      .toEqual({ type: 'fail', reason: 'refused' });
+  });
+
+  it('sends a glitched try again up to the cap, then stops', () => {
+    const glitched = { generationId: 'v', status: 'failed' as const, errorMessage: 'Gateway timeout' };
+    expect(nextAnimeStudioAction(state({ video: glitched }))).toEqual({ type: 'resend', step: 'video' });
+    expect(nextAnimeStudioAction(state({ video: glitched, resendsUsed: ANIME_STUDIO_MAX_RESENDS })))
+      .toEqual({ type: 'fail', reason: 'provider' });
+  });
+
+  it('stops on a failure it does not know', () => {
+    expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'failed', errorMessage: 'Unsupported input' } })))
+      .toEqual({ type: 'fail', reason: 'provider' });
+  });
+});
+
+describe('rewriteAfterRefusal', () => {
+  it('returns null once the run has used its rewrites', () => {
+    expect(rewriteAfterRefusal({ rewritesUsed: 2, givenFrame: false, drawsFrame: true }, 'video', 'content_filter')).toBeNull();
+  });
+});
+
+describe('statusAfterWrite', () => {
+  it('draws after a first write only when the writer asked for a frame and the person gave none', () => {
+    expect(statusAfterWrite({ givenFrame: false, pendingRewrite: null, frame: null }, true)).toBe('drawing');
+    expect(statusAfterWrite({ givenFrame: false, pendingRewrite: null, frame: null }, false)).toBe('filming');
+    expect(statusAfterWrite({ givenFrame: true, pendingRewrite: null, frame: null }, true)).toBe('filming');
+  });
+
+  it('follows the rewrite on whether the frame is drawn again', () => {
+    const rewrite = { level: 1 as const, refusedStep: 'video' as const, refusal: 'content_filter' as const, redrawFrame: false };
+    expect(statusAfterWrite({ givenFrame: false, pendingRewrite: rewrite, frame: null }, true)).toBe('filming');
+    expect(statusAfterWrite({ givenFrame: false, pendingRewrite: { ...rewrite, redrawFrame: true }, frame: null }, false)).toBe('drawing');
+  });
+});

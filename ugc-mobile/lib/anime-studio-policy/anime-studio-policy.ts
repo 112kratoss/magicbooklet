@@ -1,0 +1,153 @@
+/**
+ * Anime Studio: one idea in, a finished anime clip out (owner, 2026-12-21). The person types a
+ * line ("one punch man vs luffy, rooftop at sunset") and may add a start frame; the server writes
+ * the scene, draws a first frame when one is needed, films it on Kling 4.5 Preview and, when the
+ * provider refuses a try, rewrites the scene and films it again. There is no chat (owner,
+ * 2026-12-21: "we dont need the chat right now the agent should be doing those automatically").
+ * Plan: docs/plans/anime-studio-plan-2026-12-21.md.
+ *
+ * What the server and both clients share: the run's choices and their defaults, its stages and
+ * their words, and the note that says what the agent changed. Shared with the web by relative
+ * import: keep it free of React Native, Expo and Node imports. The folder keeps its own
+ * self-contained tsconfig.json.
+ */
+
+export const ANIME_STUDIO_NAME = 'Anime Studio';
+export const ANIME_STUDIO_TAGLINE = 'Type a matchup or a moment. We write it, draw it and film it.';
+export const ANIME_STUDIO_IDEA_PLACEHOLDER = 'one punch man vs luffy, rooftop at sunset';
+/** Room for a matchup, a place and a beat or two; the writer does the rest. */
+export const ANIME_STUDIO_IDEA_MAX_CHARS = 400;
+
+/** The film's model and the frame's (owner's decisions, 2026-12-21). */
+export const ANIME_STUDIO_VIDEO_MODEL_ID = 'kling-4.5-preview';
+export const ANIME_STUDIO_FRAME_MODEL_ID = 'gpt-image-2';
+/** 2K: a frame Kling starts a 1080p film from without upscaling it. */
+export const ANIME_STUDIO_FRAME_RESOLUTION = '2K';
+export const ANIME_STUDIO_ASPECT_RATIO = '16:9';
+
+/** Length chips; 10 s is the default (owner, 2026-12-21, "Accept all"). The model takes 3 to 45 s. */
+export const ANIME_STUDIO_DURATIONS = [5, 10, 15] as const;
+export type AnimeStudioDuration = (typeof ANIME_STUDIO_DURATIONS)[number];
+export const ANIME_STUDIO_DEFAULT_DURATION: AnimeStudioDuration = 10;
+
+/** Quality chips; 480p is the default, so a first try stays cheap (owner, 2026-12-21). */
+export const ANIME_STUDIO_QUALITIES = ['480p', '1080p'] as const;
+export type AnimeStudioQuality = (typeof ANIME_STUDIO_QUALITIES)[number];
+export const ANIME_STUDIO_DEFAULT_QUALITY: AnimeStudioQuality = '480p';
+
+/**
+ * Rewrites after a refused try, for the whole run. The first removes names, titles, logos and
+ * signature move names; the second also softens each character's most iconic costume detail
+ * and, when the run drew its own frame, draws it again. Then the run stops.
+ */
+export const ANIME_STUDIO_MAX_REWRITES = 2;
+
+export type AnimeStudioSettings = Readonly<{
+  durationSeconds: AnimeStudioDuration;
+  quality: AnimeStudioQuality;
+}>;
+
+export const ANIME_STUDIO_DEFAULT_SETTINGS: AnimeStudioSettings = {
+  durationSeconds: ANIME_STUDIO_DEFAULT_DURATION,
+  quality: ANIME_STUDIO_DEFAULT_QUALITY,
+};
+
+/** Reads a client's settings, keeping only known values and falling back to the defaults. */
+export function readAnimeStudioSettings(value: unknown): AnimeStudioSettings {
+  const record = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  const duration = ANIME_STUDIO_DURATIONS.find((option) => option === record.durationSeconds);
+  const quality = ANIME_STUDIO_QUALITIES.find((option) => option === record.quality);
+  return {
+    durationSeconds: duration ?? ANIME_STUDIO_DEFAULT_DURATION,
+    quality: quality ?? ANIME_STUDIO_DEFAULT_QUALITY,
+  };
+}
+
+/** The idea as the server takes it: trimmed, inner whitespace folded, at most the cap. */
+export function normalizeAnimeStudioIdea(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, ANIME_STUDIO_IDEA_MAX_CHARS);
+}
+
+export type AnimeStudioStatus =
+  | 'writing'
+  | 'drawing'
+  | 'filming'
+  | 'succeeded'
+  | 'failed'
+  | 'needs_credits';
+
+export const ANIME_STUDIO_ACTIVE_STATUSES: readonly AnimeStudioStatus[] = ['writing', 'drawing', 'filming'];
+
+export function isAnimeStudioRunActive(status: AnimeStudioStatus): boolean {
+  return ANIME_STUDIO_ACTIVE_STATUSES.includes(status);
+}
+
+/** The progress line's words. A refilm after a rewrite says so; the first film does not. */
+export function animeStudioStageLabel(status: AnimeStudioStatus, rewritesUsed: number): string {
+  switch (status) {
+    case 'writing':
+      return rewritesUsed > 0 ? 'Adjusting the scene' : 'Writing the scene';
+    case 'drawing':
+      return rewritesUsed > 0 ? 'Drawing the first frame again' : 'Drawing the first frame';
+    case 'filming':
+      return rewritesUsed > 0 ? 'Adjusting the scene and filming again' : 'Filming';
+    case 'succeeded':
+      return 'Ready';
+    case 'needs_credits':
+      return 'Top up to continue';
+    case 'failed':
+    default:
+      return 'This one could not be made';
+  }
+}
+
+/** The stages a run walks through, for a client's step list; a run without a frame skips one. */
+export function animeStudioStages(drawsFrame: boolean): readonly AnimeStudioStatus[] {
+  return drawsFrame ? ['writing', 'drawing', 'filming'] : ['writing', 'filming'];
+}
+
+export type AnimeStudioChanges = Readonly<{
+  /** Screen names the cast was filmed under, when they differ from what the person typed. */
+  renamed: readonly string[];
+  /** A real person in the idea was filmed as an original character. */
+  realPeopleReplaced: boolean;
+  /** A rewrite after a refused try softened the scene (costume details, graphic gore). */
+  softened: boolean;
+  /** The idea was refused by the prompt check, and a version without its sexual content was made. */
+  madeNonSexual: boolean;
+}>;
+
+/**
+ * The result's one-line note on what the agent changed, or null when nothing worth saying did.
+ * Renames alone are said only after a refused try: the first try's descriptive names are how the
+ * writer always works (owner, 2026-12-21), not a change.
+ */
+export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed: number): string | null {
+  const parts: string[] = [];
+  if (changes.madeNonSexual) parts.push('made a version of your idea without sexual content');
+  if (changes.realPeopleReplaced) parts.push('turned real people into original characters');
+  if (rewritesUsed > 0 && changes.renamed.length > 0) {
+    parts.push(`filmed the cast as ${joinNames(changes.renamed)} after the model refused the names`);
+  }
+  if (changes.softened) parts.push('softened a few details the model would not film');
+  if (parts.length === 0) return null;
+  const sentence = parts.join('; ');
+  return `We ${sentence}.`;
+}
+
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** What the person reads when a run ends without a clip, by why it ended. */
+export const ANIME_STUDIO_FAILURE_WORDS = {
+  refused: 'The model refused every version of this scene we wrote. Try a different idea. You were charged only for what was made.',
+  writer: 'We could not write this scene just now. Try again in a minute. No credits were used.',
+  provider: 'The video service could not make this one. Try again in a few minutes. You were charged only for what was made.',
+  priceChanged: 'The price changed while this was being made. Start it again to see the new price. You were charged only for what was made.',
+} as const;
+export type AnimeStudioFailureReason = keyof typeof ANIME_STUDIO_FAILURE_WORDS;
