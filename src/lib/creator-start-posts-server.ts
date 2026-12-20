@@ -6,7 +6,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { catalogVideoEntryFields } from '@/lib/catalog-video-entry';
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
-import type { CreatorStartPost, StartPostRemixForecast } from '@/lib/creator-start-posts';
+import { pickStartPosts, type CreatorStartPost, type StartPostRemixForecast } from '@/lib/creator-start-posts';
 import {
   fitVideoFormToModel,
   makesVideoLength,
@@ -25,6 +25,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { loadPublishedGenerationModelCatalog, quotePublishedGenerationModels } from '@/lib/generation-model-catalog-store';
+import { HOME_SHELF_MAX_CREATIONS } from '@/lib/home-shelf';
 import {
   HOME_SHELF_REVALIDATE_SECONDS,
   loadHomeShelfCreationsWithPosts,
@@ -34,6 +35,7 @@ import {
   type HomeShelfIdentity,
   type ShelfGenerationRow,
 } from '@/lib/home-shelf-server';
+import type { RemixTool } from '@/lib/remix-tools';
 import { createServiceClient } from '@/lib/server-helpers';
 
 /**
@@ -139,25 +141,33 @@ type Run = VideoRunOnModel<VideoRunMedia>;
 type PlannedPost = { postId: string; run: Run };
 
 /**
- * Each run's price, by run. A run the catalog refuses (the model cannot take it) has none;
- * any other failure (the catalog unreadable or changed under the build, a price it cannot
- * work out) fails the build, so nothing half-priced is kept and the cards fall back to the
+ * Each run's price, by run. A run the catalog refuses (the model cannot take it) has none, and
+ * so does one whose price could not be worked out while others' could: the shelf holds any
+ * trending video, so one post's stored settings must not cost every other card its forecast.
+ * A catalog that changed under the build, or a failure every run met, fails the build instead,
+ * so nothing priced on a stale or unreadable catalog is kept and the cards fall back to the
  * shelf's own prices, where the page would wait and ask again.
  */
 async function pricesOf(runs: readonly Run[], quote: StartPostRemixDependencies['quote']): Promise<Map<Run, number | null>> {
   const prices = new Map<Run, number | null>();
   if (runs.length === 0) return prices;
   const answers = await quote(runs.map((run) => run.quoteInput));
+  const failures: unknown[] = [];
   answers.forEach((answer, index) => {
     if (answer.status === 'fulfilled') {
       prices.set(runs[index], answer.value.costCredits);
       return;
     }
-    const refused = answer.reason instanceof CatalogError
-      && (answer.reason.code === 'INVALID_MODEL_SETTINGS' || answer.reason.code === 'MODEL_UNAVAILABLE');
-    if (!refused) throw answer.reason;
+    const { reason } = answer;
+    if (reason instanceof CatalogError && reason.code === 'CATALOG_CHANGED') throw reason;
+    const refused = reason instanceof CatalogError
+      && (reason.code === 'INVALID_MODEL_SETTINGS' || reason.code === 'MODEL_UNAVAILABLE');
+    if (!refused) failures.push(reason);
     prices.set(runs[index], null);
   });
+  if (failures.length === 0) return prices;
+  if (failures.length === runs.length) throw failures[0];
+  logBackendError('creator_start_post_remix_unpriced', { error: failures[0], unpriced: failures.length });
   return prices;
 }
 
@@ -218,8 +228,9 @@ export async function buildStartPostRemixForecasts(
 /**
  * Shared by every viewer: the forecasts depend only on the posts and the catalog release,
  * and both are the key (the release's revision, read from the store's short-lived copy), so
- * a release is priced on its own and a post taken off the shelf drops out of the key. A
- * build that throws is not kept.
+ * a release is priced on its own and a post taken off the shelf drops out of the key. The
+ * posts are keyed in id order, so trending posts trading places price nothing again. A build
+ * that throws is not kept.
  */
 const loadCachedStartPostRemixForecasts = unstable_cache(
   async (postsKey: string, catalogRevision: string) => {
@@ -238,7 +249,7 @@ async function loadStartPostRemixForecasts(): Promise<Record<string, StartPostRe
       creation.tool === 'video' && creation.price?.kind === 'credits' && creation.post.generationId
         ? [{ postId: creation.id, generationId: creation.post.generationId }]
         : []
-    ));
+    )).sort((a, b) => (a.postId < b.postId ? -1 : a.postId > b.postId ? 1 : 0));
     return videoPosts.length > 0 ? await loadCachedStartPostRemixForecasts(JSON.stringify(videoPosts), catalog.revision) : {};
   } catch (error) {
     logBackendError('creator_start_post_remix_forecasts_failed', { error });
@@ -247,17 +258,19 @@ async function loadStartPostRemixForecasts(): Promise<Record<string, StartPostRe
 }
 
 /**
- * The creators' "Start from a post" for one viewer: the shelf's creations (none where the
- * Home shelf would draw none), each video post with its remix forecast, read alongside. A
- * viewer's own post keeps the shelf's price: its remix brings their media back, which the
- * forecast does not hold. A forecast that cannot be built leaves the shelf's prices.
+ * The creators' "Start from a post" for one viewer on one creator: the shelf's creations
+ * (none where the Home shelf would draw none), the creator's own tool first and as many as
+ * Home's row holds (`pickStartPosts`), each video post with its remix forecast, read
+ * alongside. A viewer's own post keeps the shelf's price: its remix brings their media
+ * back, which the forecast does not hold. A forecast that cannot be built leaves the
+ * shelf's prices.
  */
-export async function loadCreatorStartPosts(identity: HomeShelfIdentity): Promise<CreatorStartPost[]> {
+export async function loadCreatorStartPosts(identity: HomeShelfIdentity, tool: RemixTool): Promise<CreatorStartPost[]> {
   const [creations, forecasts] = await Promise.all([
     loadHomeShelfCreationsWithPosts(identity),
     loadStartPostRemixForecasts(),
   ]);
-  return creations.map((creation) => ({
+  return pickStartPosts(creations, tool, HOME_SHELF_MAX_CREATIONS).map((creation) => ({
     ...withoutPost(creation),
     remix: creation.creator.id !== null && creation.creator.id === identity.viewerUserId ? null : forecasts[creation.id] ?? null,
   }));

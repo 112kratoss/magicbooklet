@@ -10,8 +10,10 @@ const quotePublishedGenerationModelMock = vi.fn();
 const loadViewerRelationsMock = vi.fn();
 const loadBlockedCreatorIdsMock = vi.fn();
 const unstableCacheOptions = vi.hoisted(() => [] as Array<{ tags?: string[] }>);
+const logBackendErrorMock = vi.fn();
 const tableResults = new Map<string, unknown>();
 const tableReads: string[] = [];
+const tableCalls: Array<{ table: string; method: string; args: unknown[] }> = [];
 const pinsMock = vi.hoisted(() => ({ pins: [] as Array<{ postId: string }>, earn: false }));
 
 vi.mock('next/cache', () => ({
@@ -19,6 +21,11 @@ vi.mock('next/cache', () => ({
     unstableCacheOptions.push(options);
     return fn;
   },
+}));
+
+vi.mock('@/lib/backend-logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/backend-logger')>()),
+  logBackendError: (...args: unknown[]) => logBackendErrorMock(...args),
 }));
 
 vi.mock('@/lib/showcase-feed', () => ({
@@ -49,7 +56,8 @@ vi.mock('@/lib/home-shelf-lineup', () => ({
 
 /**
  * A stand-in for the service client: each table answers what the test put in
- * `tableResults`, whatever filters the loader chains onto it.
+ * `tableResults`, whatever filters the loader chains onto it, which it keeps in
+ * `tableCalls`.
  */
 vi.mock('@/lib/server-helpers', () => ({
   createServiceClient: () => ({
@@ -57,16 +65,17 @@ vi.mock('@/lib/server-helpers', () => ({
       tableReads.push(table);
       const result = () => tableResults.get(table) ?? { data: null, error: null };
       const builder: Record<string, unknown> = {
-        select: () => builder,
-        in: () => builder,
-        eq: () => builder,
-        is: () => builder,
-        limit: () => builder,
         maybeSingle: () => Promise.resolve(result()),
         then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => (
           Promise.resolve(result()).then(resolve, reject)
         ),
       };
+      for (const method of ['select', 'in', 'eq', 'is', 'or', 'order', 'limit']) {
+        builder[method] = (...args: unknown[]) => {
+          tableCalls.push({ table, method, args });
+          return builder;
+        };
+      }
       return builder;
     },
   }),
@@ -349,6 +358,227 @@ describe('buildHomeShelfCreations', () => {
     expect(creations[0].price).toEqual({ kind: 'credits', credits: 7 });
     expect(creations[0].fitsWelcomeCredits).toBe(false);
   });
+
+  // Owner, 2026-12-21: "same tool should be first , then trending items". The posts trending
+  // this week lead, one per creator, and the pins fill what they leave.
+  describe('with posts trending this week', () => {
+    const byCreator = (id: string, creatorId: string, overrides: Partial<ShowcaseFeedItem> = {}) => post(id, {
+      creator: { id: creatorId, username: creatorId, name: creatorId, avatar: null },
+      ...overrides,
+    } as Partial<ShowcaseFeedItem>);
+
+    it('leads with them, best first and one per creator, then fills with the pins, reading each post once', async () => {
+      const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+      quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+      const getPosts = vi.fn(async () => [
+        byCreator('pin-1', 'cy'),
+        byCreator('hot-2', 'ana'),
+        byCreator('hot-1', 'ana'),
+        byCreator('warm', 'ben'),
+      ]);
+
+      const creations = await buildHomeShelfCreations([{ postId: 'pin-1' }, { postId: 'warm' }], {
+        loadTrendingPostIds: async () => ['hot-1', 'warm', 'hot-2'],
+        getPosts,
+        loadGenerations: async () => ['pin-1', 'hot-1', 'hot-2', 'warm'].map((id) => generation(id)),
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      expect(getPosts).toHaveBeenCalledTimes(1);
+      expect(getPosts).toHaveBeenCalledWith(['hot-1', 'warm', 'hot-2', 'pin-1']);
+      expect(creations.map((creation) => creation.id)).toEqual(['hot-1', 'warm', 'pin-1']);
+    });
+
+    it('gives a trending post no badge, and a pin its own even where it is trending', async () => {
+      const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+      quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+
+      const creations = await buildHomeShelfCreations([{ postId: 'launch', badge: 'new-model' }], {
+        loadTrendingPostIds: async () => ['hot', 'launch'],
+        getPosts: async () => [post('hot'), post('launch')],
+        loadGenerations: async () => [generation('hot'), generation('launch')],
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      expect(creations.map((creation) => [creation.id, creation.badge])).toEqual([['hot', null], ['launch', 'new-model']]);
+    });
+
+    it('holds a trending post to every check a pin is held to', async () => {
+      const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+      quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+
+      const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+        loadTrendingPostIds: async () => ['locked', 'nsfw', 'untitled', 'no-recipe', 'gone', 'fine'],
+        getPosts: async () => [
+          post('locked', { remixCapability: 'unlock_required' }),
+          post('nsfw', { isNsfw: true } as Partial<ShowcaseFeedItem>),
+          post('untitled', { title: '   ' }),
+          post('no-recipe'),
+          post('fine'),
+          post('pin'),
+        ],
+        loadGenerations: async () => [
+          generation('locked'),
+          generation('nsfw'),
+          generation('untitled'),
+          generation('no-recipe', { workflow_settings: {} }),
+          generation('fine'),
+          generation('pin'),
+        ],
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      expect(creations.map((creation) => creation.id)).toEqual(['fine', 'pin']);
+    });
+
+    it('falls back to the pins when the trending read fails, and logs it', async () => {
+      const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+      quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+      logBackendErrorMock.mockClear();
+
+      const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+        loadTrendingPostIds: async () => { throw new Error('post_feed_stats is unavailable'); },
+        getPosts: async () => [post('pin')],
+        loadGenerations: async () => [generation('pin')],
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      expect(creations.map((creation) => creation.id)).toEqual(['pin']);
+      expect(logBackendErrorMock).toHaveBeenCalledWith('home_shelf_trending_load_failed', expect.anything());
+    });
+
+    // The review of PR 1134: the feed's own count holds only the reports made from a feed card, so
+    // the build asks the moderation queue about every report, wherever it was made.
+    describe('a trending post with a report waiting in the moderation queue', () => {
+      it('is left out, the pins are not asked about, and the post is never read', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadOpenReportPostIds = vi.fn(async () => new Set(['reported']));
+        const getPosts = vi.fn(async () => [post('fine'), post('pin')]);
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => ['reported', 'fine'],
+          loadOpenReportPostIds,
+          getPosts,
+          loadGenerations: async () => [generation('fine'), generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(loadOpenReportPostIds).toHaveBeenCalledWith(['reported', 'fine']);
+        expect(getPosts).toHaveBeenCalledWith(['fine', 'pin']);
+        expect(creations.map((creation) => creation.id)).toEqual(['fine', 'pin']);
+      });
+
+      it('leaves the pins alone when the reports cannot be read, and logs it', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        logBackendErrorMock.mockClear();
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => ['fine'],
+          loadOpenReportPostIds: async () => { throw new Error('post_reports is unavailable'); },
+          getPosts: async () => [post('fine'), post('pin')],
+          loadGenerations: async () => [generation('fine'), generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(creations.map((creation) => creation.id)).toEqual(['pin']);
+        expect(logBackendErrorMock).toHaveBeenCalledWith('home_shelf_trending_load_failed', expect.anything());
+      });
+
+      it('is not asked about where nothing is trending', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadOpenReportPostIds = vi.fn(async () => new Set<string>());
+
+        await buildHomeShelfCreations([{ postId: 'pin' }], {
+          loadTrendingPostIds: async () => [],
+          loadOpenReportPostIds,
+          getPosts: async () => [post('pin')],
+          loadGenerations: async () => [generation('pin')],
+          loadCatalogs: BOTH_CATALOGS,
+          loadWelcomeCredits: async () => null,
+        });
+
+        expect(loadOpenReportPostIds).not.toHaveBeenCalled();
+      });
+    });
+
+    // A free recipe on a version of someone's paid recipe is never given away (owner, 2026-11-05),
+    // so its card would open a creator with nothing restored. Pins were kept clear of it by hand;
+    // trending posts are chosen by no one, so the build asks.
+    describe('a post whose remix comes with a free recipe', () => {
+      const freeRecipe = { accessMode: 'free', allowRemix: true, priceUsdCents: 0 } as NonNullable<ShowcaseFeedItem['asset']>;
+      const withFreeRecipe = (id: string) => post(id, { canRemix: false, remixCapability: 'unlock_required', asset: freeRecipe });
+      const shelf = (loadPaidVersionPostIds: (ids: string[]) => Promise<Set<string>>) => ({
+        loadTrendingPostIds: async () => ['paid-version', 'free-original', 'open'],
+        getPosts: async () => [withFreeRecipe('paid-version'), withFreeRecipe('free-original'), post('open'), post('pin')],
+        loadPaidVersionPostIds,
+        loadGenerations: async () => ['paid-version', 'free-original', 'open', 'pin'].map((id) => generation(id)),
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      it("is left out when it is a version of someone's paid recipe, and only those posts are asked about", async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadPaidVersionPostIds = vi.fn(async () => new Set(['paid-version']));
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], shelf(loadPaidVersionPostIds));
+
+        expect(loadPaidVersionPostIds).toHaveBeenCalledWith(['paid-version', 'free-original']);
+        expect(creations.map((creation) => creation.id)).toEqual(['free-original', 'open', 'pin']);
+      });
+
+      it('is left out when the terms cannot be read, and the read failing is logged', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        logBackendErrorMock.mockClear();
+
+        const creations = await buildHomeShelfCreations([{ postId: 'pin' }], shelf(async () => {
+          throw new Error('posts is unavailable');
+        }));
+
+        expect(creations.map((creation) => creation.id)).toEqual(['open', 'pin']);
+        expect(logBackendErrorMock).toHaveBeenCalledWith('home_shelf_recipe_terms_load_failed', expect.anything());
+      });
+
+      it('asks nothing where no post takes a free recipe', async () => {
+        const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+        quotePublishedGenerationModelMock.mockResolvedValue({ costCredits: 10 });
+        const loadPaidVersionPostIds = vi.fn(async () => new Set<string>());
+
+        await buildHomeShelfCreations([{ postId: 'pin' }], {
+          ...shelf(loadPaidVersionPostIds),
+          loadTrendingPostIds: async () => ['open'],
+          getPosts: async () => [post('open'), post('pin')],
+        });
+
+        expect(loadPaidVersionPostIds).not.toHaveBeenCalled();
+      });
+    });
+
+    it('reads nothing more when there is nothing trending and nothing pinned', async () => {
+      const { buildHomeShelfCreations } = await import('@/lib/home-shelf-server');
+      const getPosts = vi.fn(async () => []);
+
+      const creations = await buildHomeShelfCreations([], {
+        loadTrendingPostIds: async () => [],
+        getPosts,
+        loadCatalogs: BOTH_CATALOGS,
+        loadWelcomeCredits: async () => null,
+      });
+
+      expect(creations).toEqual([]);
+      expect(getPosts).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('loadHomeShelf', () => {
@@ -368,6 +598,7 @@ describe('loadHomeShelf', () => {
     loadBlockedCreatorIdsMock.mockResolvedValue(new Set());
     tableResults.clear();
     tableReads.length = 0;
+    tableCalls.length = 0;
     tableResults.set('generations', { data: [generation('a'), generation('b'), generation('c')], error: null });
     tableResults.set('credit_grant_programs', { data: { amount: 25, enabled: true }, error: null });
     pinsMock.pins = [{ postId: 'a' }, { postId: 'b' }, { postId: 'c' }];
@@ -417,6 +648,88 @@ describe('loadHomeShelf', () => {
     expect(creations.every((creation) => creation.kind === 'creation' && creation.post.id === creation.id)).toBe(true);
     expect(loadReferralProgramTermsMock).not.toHaveBeenCalled();
     expect(tableReads).not.toContain('posts');
+  });
+
+  // Each creator picks its own tool's first from every creation the shelf may show its viewer
+  // (`loadCreatorStartPosts`), so it is handed more than the six Home shows.
+  it('gives the creators every creation the shelf may show, past the six Home shows', async () => {
+    const { loadHomeShelf, loadHomeShelfCreationsWithPosts } = await import('@/lib/home-shelf-server');
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    pinsMock.pins = ids.map((postId) => ({ postId }));
+    getShowcaseFeedItemsByPostIdsMock.mockResolvedValue(ids.map((id) => post(id)));
+    tableResults.set('generations', { data: ids.map((id) => generation(id)), error: null });
+
+    const creations = await loadHomeShelfCreationsWithPosts({ viewerUserId: null, isAnonymous: false });
+    const home = await loadHomeShelf();
+
+    expect(creations.map((creation) => creation.id)).toEqual(ids);
+    expect(home.map((item) => item.id)).toEqual(ids.slice(0, 6));
+  });
+
+  describe('the posts trending this week', () => {
+    const statsRows = [
+      { post_id: 'shared', window_key: '7d', save_count: 9, share_count: 9 },
+      { post_id: 'bought', window_key: '7d', purchase_count: 1, save_count: 3 },
+      { post_id: 'hot', window_key: '7d', remix_complete_count: 2 },
+      { post_id: 'hot', window_key: '24h', remix_complete_count: 1 },
+    ];
+
+    beforeEach(() => {
+      tableResults.set('post_feed_stats', { data: statsRows, error: null });
+      getShowcaseFeedItemsByPostIdsMock.mockResolvedValue(['hot', 'bought', 'a', 'b', 'c'].map((id) => post(id)));
+      tableResults.set('generations', { data: ['hot', 'bought', 'a', 'b', 'c'].map((id) => generation(id)), error: null });
+    });
+
+    it("lead the pins, read from the feed's counts, and only one someone remixed or bought from trends", async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+
+      const items = await loadHomeShelf();
+
+      expect(getShowcaseFeedItemsByPostIdsMock).toHaveBeenCalledWith({ postIds: ['hot', 'bought', 'a', 'b', 'c'], viewerUserId: null, countryCode: null });
+      expect(items.map((item) => item.id)).toEqual(['hot', 'bought', 'a', 'b', 'c']);
+      const statsRead = tableCalls.filter((call) => call.table === 'post_feed_stats');
+      expect(statsRead).toEqual(expect.arrayContaining([
+        { table: 'post_feed_stats', method: 'in', args: ['window_key', ['24h', '7d']] },
+      ]));
+      expect(statsRead.filter((call) => call.method === 'order')).toEqual([
+        { table: 'post_feed_stats', method: 'order', args: ['remix_complete_count', { ascending: false }] },
+        { table: 'post_feed_stats', method: 'order', args: ['purchase_count', { ascending: false }] },
+        { table: 'post_feed_stats', method: 'order', args: ['post_id', { ascending: true }] },
+        { table: 'post_feed_stats', method: 'order', args: ['window_key', { ascending: false }] },
+      ]);
+    });
+
+    it('asks the moderation queue about every report on them, and leaves out one still waiting there', async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+      tableResults.set('post_reports', { data: [{ post_id: 'hot' }], error: null });
+
+      const items = await loadHomeShelf();
+
+      expect(items.map((item) => item.id)).toEqual(['bought', 'a', 'b', 'c']);
+      expect(tableCalls.filter((call) => call.table === 'post_reports')).toEqual([
+        { table: 'post_reports', method: 'select', args: ['post_id'] },
+        { table: 'post_reports', method: 'in', args: ['post_id', ['hot', 'bought']] },
+        { table: 'post_reports', method: 'eq', args: ['status', 'open'] },
+      ]);
+    });
+
+    it('are left out, the pins kept, when the reports cannot be read', async () => {
+      const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+      tableResults.set('post_reports', { data: null, error: new Error('post_reports is unavailable') });
+
+      const items = await loadHomeShelf();
+
+      expect(items.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    });
+  });
+
+  it('is its pins when the feed counts cannot be read', async () => {
+    const { loadHomeShelf } = await import('@/lib/home-shelf-server');
+    tableResults.set('post_feed_stats', { data: null, error: new Error('post_feed_stats is unavailable') });
+
+    const items = await loadHomeShelf();
+
+    expect(items.map((item) => item.id)).toEqual(['a', 'b', 'c']);
   });
 
   // The shelf's posts are one build for everyone, so their remix credits name

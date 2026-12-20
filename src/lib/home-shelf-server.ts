@@ -16,6 +16,7 @@ import type { FeedViewerRelations } from '@/lib/feed-visibility';
 import {
   HOME_SHELF_MIN_CREATIONS,
   arrangeHomeShelf,
+  poolHomeShelfCreations,
   selectHomeShelfActions,
   homeShelfPostTakesFreeRecipe,
   toHomeShelfCreation,
@@ -26,6 +27,14 @@ import {
   type HomeShelfPrice,
 } from '@/lib/home-shelf';
 import { HOME_SHELF_EARN_CARD_ENABLED, HOME_SHELF_PINS } from '@/lib/home-shelf-lineup';
+import {
+  HOME_SHELF_TREND_ACTIVITY_FILTER,
+  HOME_SHELF_TREND_READ_ORDER,
+  HOME_SHELF_TREND_STATS_COLUMNS,
+  HOME_SHELF_TREND_WINDOWS,
+  rankHomeShelfTrendingPosts,
+  type HomeShelfTrendStatsRow,
+} from '@/lib/home-shelf-trending';
 import { loadBlockedCreatorIds } from '@/lib/moderation-service';
 import { POST_RESOURCE_CREATOR_SHARE_PERCENT } from '@/lib/post-resource-commerce';
 import { loadReferralProgramTerms } from '@/lib/referral-route-service';
@@ -38,9 +47,10 @@ import { loadWelcomeCreditAmount } from '@/lib/welcome-credit-program-server';
 import { itemWithoutBlockedRemixCredit, remixCreditUserIds } from '../../ugc-mobile/lib/remix-credit/remix-credit';
 
 /**
- * Server side of the "Make this" shelf (`home-shelf.ts`): reads the pinned
- * posts, prices each one the way its creator page will, and works out which
- * action cards a viewer is offered. The web pages' loader degrades to an empty
+ * Server side of the "Make this" shelf (`home-shelf.ts`): reads the posts
+ * trending this week (`home-shelf-trending.ts`) and the pinned ones, prices
+ * each the way its creator page will, and works out which action cards a
+ * viewer is offered. The web pages' loader degrades to an empty
  * shelf instead of throwing, as the other home loaders do: Home renders
  * without it. The app's loader throws instead, so the route answers an error
  * that neither the edge nor the app keeps, rather than an empty shelf both do.
@@ -53,7 +63,21 @@ export const HOME_SHELF_REVALIDATE_SECONDS = 300;
  * Part of the build's cache key. The Data Cache outlives a deploy, so bump this
  * whenever what a build holds or which posts it lets in changes.
  */
-const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v4';
+const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v6';
+
+/**
+ * How many trending posts a build checks: more than a row holds, since the
+ * shelf's checks and each viewer's filter leave some out, and each creator page
+ * fills its row with its own tool's first.
+ */
+export const HOME_SHELF_TRENDING_CANDIDATES = 30;
+
+/**
+ * The most rows the trending read takes (a post has two: its day and its week).
+ * Far more than the posts acted on in a week today; past it, the read keeps
+ * the rows with a qualifying act first (`HOME_SHELF_TREND_READ_ORDER`).
+ */
+const HOME_SHELF_TREND_ROWS_READ = 1000;
 
 /** The shelf could not be read, or not filtered for its viewer; the app's route answers an error. */
 export class HomeShelfUnavailableError extends Error {
@@ -96,7 +120,13 @@ interface ShelfCatalogs {
 }
 
 export interface HomeShelfCreationDependencies {
+  /** The trending posts' ids, best first (`rankHomeShelfTrendingPosts`). */
+  loadTrendingPostIds: () => Promise<string[]>;
+  /** Which of these posts have a report still waiting in the moderation queue (`post_reports`). */
+  loadOpenReportPostIds: (postIds: string[]) => Promise<Set<string>>;
   getPosts: (postIds: string[]) => Promise<ShowcaseFeedItem[]>;
+  /** Which of these posts are versions of someone's paid recipe (`posts.remix_recipe_mode`). */
+  loadPaidVersionPostIds: (postIds: string[]) => Promise<Set<string>>;
   loadGenerations: (generationIds: string[]) => Promise<ShelfGenerationRow[]>;
   loadCatalogs: () => Promise<ShelfCatalogs>;
   quote: typeof quotePublishedGenerationModel;
@@ -112,7 +142,39 @@ async function loadCatalogModels(platform: 'web' | 'mobile') {
 }
 
 const defaultCreationDependencies: HomeShelfCreationDependencies = {
+  async loadTrendingPostIds() {
+    let read = createServiceClient()
+      .from('post_feed_stats')
+      .select(HOME_SHELF_TREND_STATS_COLUMNS)
+      .in('window_key', [...HOME_SHELF_TREND_WINDOWS])
+      .or(HOME_SHELF_TREND_ACTIVITY_FILTER);
+    for (const { column, ascending } of HOME_SHELF_TREND_READ_ORDER) read = read.order(column, { ascending });
+    const { data, error } = await read.limit(HOME_SHELF_TREND_ROWS_READ);
+    if (error) throw error;
+    return rankHomeShelfTrendingPosts((data ?? []) as unknown as HomeShelfTrendStatsRow[], HOME_SHELF_TRENDING_CANDIDATES);
+  },
+  async loadOpenReportPostIds(postIds) {
+    // Every report, wherever it was made: the feed's own count holds only those made from a
+    // feed card. A report a moderator dismissed no longer holds a post back, and one they upheld
+    // took the post down, so the posts read no longer finds it.
+    const { data, error } = await createServiceClient()
+      .from('post_reports')
+      .select('post_id')
+      .in('post_id', postIds)
+      .eq('status', 'open');
+    if (error) throw error;
+    return new Set(((data ?? []) as Array<{ post_id: string }>).map((row) => row.post_id));
+  },
   getPosts: (postIds) => getShowcaseFeedItemsByPostIds({ postIds, viewerUserId: null, countryCode: null }),
+  async loadPaidVersionPostIds(postIds) {
+    const { data, error } = await createServiceClient()
+      .from('posts')
+      .select('id')
+      .in('id', postIds)
+      .eq('remix_recipe_mode', 'paid');
+    if (error) throw error;
+    return new Set(((data ?? []) as Array<{ id: string }>).map((row) => row.id));
+  },
   async loadGenerations(generationIds) {
     if (generationIds.length === 0) return [];
     const { data, error } = await createServiceClient()
@@ -201,63 +263,109 @@ async function describeShelfPost(
 }
 
 /**
- * Every qualifying pin as a shelf card with its post, in pin order. Not capped:
- * a viewer's own filter runs after this shared build, and `arrangeHomeShelf`
- * caps what is left, so a pin dropped for one viewer lets the next one in.
- * Uncached: `loadHomeShelfCreations` is the cached entry point.
+ * The trending posts a build reads: the ranked ones less any with a report
+ * still waiting in the moderation queue, which the shelf is no place to show
+ * meanwhile. Throws if either read fails, so no unchecked post gets through.
+ */
+async function loadTrendingCandidates(resolved: HomeShelfCreationDependencies): Promise<string[]> {
+  const ranked = await resolved.loadTrendingPostIds();
+  if (ranked.length === 0) return ranked;
+  const reported = await resolved.loadOpenReportPostIds(ranked);
+  return ranked.filter((postId) => !reported.has(postId));
+}
+
+/**
+ * Every qualifying post as a shelf card with its post, in the shelf's order
+ * (`poolHomeShelfCreations`): the trending ones, best first and one per
+ * creator, then the pins. A trending read that fails leaves the pins. Not
+ * capped: a viewer's own filter runs after this shared build, then the Home
+ * shelf caps what is left (`arrangeHomeShelf`) and each creator page picks its
+ * own tool's first (`loadCreatorStartPosts`), so a post dropped for one viewer
+ * lets the next one in. Uncached: `loadHomeShelfCreations` is the cached entry
+ * point.
  */
 export async function buildHomeShelfCreations(
   pins: readonly HomeShelfPin[],
   dependencies: Partial<HomeShelfCreationDependencies> = {},
 ): Promise<HomeShelfCreationWithPost[]> {
   const resolved = { ...defaultCreationDependencies, ...dependencies };
-  const uniquePins = pins.filter((pin, index) => (
-    pin.postId && pins.findIndex((other) => other.postId === pin.postId) === index
-  ));
-  if (uniquePins.length === 0) return [];
+  const pinByPostId = new Map<string, HomeShelfPin>();
+  for (const pin of pins) {
+    if (pin.postId && !pinByPostId.has(pin.postId)) pinByPostId.set(pin.postId, pin);
+  }
 
-  // Started with the posts read: neither needs it. The catalogs read is joined
+  // The posts read waits for the trending ids. The catalogs read is joined
   // only once the posts are in, so it is given a handler now: a posts read that
   // fails would otherwise leave its rejection unhandled.
+  const trendingRead = loadTrendingCandidates(resolved).catch((error) => {
+    logBackendError('home_shelf_trending_load_failed', { error });
+    return [] as string[];
+  });
   const catalogsRead = resolved.loadCatalogs();
   catalogsRead.catch(() => undefined);
   const welcomeRead = resolved.loadWelcomeCredits().catch((error) => {
     logBackendError('home_shelf_welcome_credits_load_failed', { error });
     return null;
   });
-  const posts = await resolved.getPosts(uniquePins.map((pin) => pin.postId));
+  const trendingIds = await trendingRead;
+  const pinnedIds = [...pinByPostId.keys()];
+  const postIds = [...new Set([...trendingIds, ...pinnedIds])];
+  if (postIds.length === 0) return [];
+
+  const posts = await resolved.getPosts(postIds);
   const postById = new Map(posts.map((post) => [post.id, post]));
   const generationIds = posts.flatMap((post) => (post.generationId ? [post.generationId] : []));
-  const [generations, catalogs, welcomeCredits] = await Promise.all([
+  // A free recipe on a version of someone's paid recipe is never given away (owner, 2026-11-05:
+  // paid stays paid; `post-resource-bundle-free-unlock-service.ts`), so a card that takes one
+  // would open a creator with nothing restored. Asked only of the posts whose remix comes with a
+  // free recipe; if the read fails, they are left out.
+  const freeRecipePostIds = posts.filter((post) => homeShelfPostTakesFreeRecipe(post)).map((post) => post.id);
+  const paidVersionsRead = freeRecipePostIds.length === 0
+    ? Promise.resolve(new Set<string>())
+    : resolved.loadPaidVersionPostIds(freeRecipePostIds).catch((error) => {
+      logBackendError('home_shelf_recipe_terms_load_failed', { error });
+      return new Set(freeRecipePostIds);
+    });
+  const [generations, catalogs, welcomeCredits, paidVersionIds] = await Promise.all([
     resolved.loadGenerations(generationIds),
     catalogsRead,
     welcomeRead,
+    paidVersionsRead,
   ]);
   const generationById = new Map(generations.map((generation) => [generation.id, generation]));
 
-  const creations = await Promise.all(uniquePins.map(async (pin) => {
-    const post = postById.get(pin.postId);
-    if (!post) return null;
+  // Each post once: a pinned one with its pin's badge, a trending one with none.
+  const cardByPostId = new Map<string, HomeShelfCreationWithPost | null>(await Promise.all(postIds.map(async (
+    postId,
+  ): Promise<[string, HomeShelfCreationWithPost | null]> => {
+    const post = postById.get(postId);
+    if (!post || paidVersionIds.has(postId)) return [postId, null];
     const facts = await describeShelfPost(
       post,
       post.generationId ? generationById.get(post.generationId) : undefined,
       catalogs,
       resolved.quote,
     );
-    if (!facts) return null;
-    const creation = toHomeShelfCreation(post, pin, { ...facts, welcomeCredits });
-    return creation ? { ...creation, post } : null;
-  }));
+    const creation = facts
+      ? toHomeShelfCreation(post, pinByPostId.get(postId) ?? { postId }, { ...facts, welcomeCredits })
+      : null;
+    return [postId, creation ? { ...creation, post } : null];
+  })));
+  const cards = (ids: readonly string[]) => ids.flatMap((id) => {
+    const card = cardByPostId.get(id);
+    return card ? [card] : [];
+  });
 
-  return creations.filter((creation): creation is HomeShelfCreationWithPost => creation !== null);
+  return poolHomeShelfCreations(cards(trendingIds), cards(pinnedIds));
 }
 
 /**
- * Shared by every viewer and both clients: the cards depend only on the pins,
- * so one build serves all of them between rebuilds. The pins are part of the
- * key, so a deploy that changes them never reads an old build, and so is the
- * build version, for a deploy that changes the rules. It carries the feed's
- * tag: a moderation take-down, an archive or a delete invalidates it
+ * Shared by every viewer and both clients: the cards depend only on the pins
+ * and what is trending, so one build serves all of them between rebuilds, and
+ * each rebuild picks up what has risen since. The pins are part of the key, so
+ * a deploy that changes them never reads an old build, and so is the build
+ * version, for a deploy that changes the rules. It carries the feed's tag: a
+ * moderation take-down, an archive or a delete invalidates it
  * (`invalidateShowcaseFeedCache`), and drops the post from the shelf at once.
  * A build that throws is not kept.
  */
@@ -269,7 +377,9 @@ const loadCachedHomeShelfCreations = unstable_cache(
 
 /**
  * Whether enough posts are pinned for a shelf at all: the one place this is
- * decided, read by the signed-in page before it holds the row's place.
+ * decided, read by the signed-in page before it holds the row's place. The
+ * pins are what fills the row in a week when nothing is trending, so fewer than
+ * three turns the shelf off, trending posts and all.
  */
 export function homeShelfHasEnoughPins(): boolean {
   return HOME_SHELF_PINS.length >= HOME_SHELF_MIN_CREATIONS;
@@ -324,24 +434,30 @@ async function loadMemberActions(viewerUserId: string): Promise<HomeShelfAction[
   });
 }
 
+interface ViewerShelf {
+  creations: HomeShelfCreationWithPost[];
+  actions: HomeShelfAction[];
+}
+
 /**
- * The shelf for one viewer, each creation with its post. The shared build is
- * filtered through the feed's own read of the viewer's relations
+ * Every creation the shelf may show one viewer, each with its post, in the
+ * shelf's order and uncapped, with the offers a member is made. The shared
+ * build is filtered through the feed's own read of the viewer's relations
  * (`loadViewerRelations`), and like the feed, a read that fails shows nothing
  * rather than an unverified creator. A member's offers are read only when
  * there is a shelf to put them in.
  */
-async function loadHomeShelfForViewer(
+async function loadViewerShelf(
   identity: HomeShelfIdentity,
   failure: FailureMode,
   { withOffers = true, withFreeRecipePosts = true }: { withOffers?: boolean; withFreeRecipePosts?: boolean } = {},
-): Promise<Array<HomeShelfCreationWithPost | HomeShelfAction>> {
+): Promise<ViewerShelf> {
   const built = await loadHomeShelfCreations(failure);
   // Left out before the count and the cap, so the shelf is judged, and the
-  // next pin let in, on what this reader is shown.
+  // next post let in, on what this reader is shown.
   const creations = withFreeRecipePosts ? built : built.filter((creation) => !homeShelfPostTakesFreeRecipe(creation.post));
   if (creations.length < HOME_SHELF_MIN_CREATIONS || !identity.viewerUserId) {
-    return arrangeHomeShelf(creations, []);
+    return { creations, actions: [] };
   }
 
   const viewerUserId = identity.viewerUserId;
@@ -363,11 +479,21 @@ async function loadHomeShelfForViewer(
   ]);
   if (!relations) {
     if (failure === 'throw') throw new HomeShelfUnavailableError('The shelf could not be filtered for its viewer.');
-    return [];
+    return { creations: [], actions: [] };
   }
 
   const visible = creations.filter((creation) => !isExcludedForViewer(creation.post, relations));
-  return arrangeHomeShelf(await withoutBlockedCredits(visible, relations, viewerUserId), actions);
+  return { creations: await withoutBlockedCredits(visible, relations, viewerUserId), actions };
+}
+
+/** The Home shelf for one viewer, each creation with its post: the first six of theirs, and their offers. */
+async function loadHomeShelfForViewer(
+  identity: HomeShelfIdentity,
+  failure: FailureMode,
+  options: { withFreeRecipePosts?: boolean } = {},
+): Promise<Array<HomeShelfCreationWithPost | HomeShelfAction>> {
+  const { creations, actions } = await loadViewerShelf(identity, failure, options);
+  return arrangeHomeShelf(creations, actions);
 }
 
 /**
@@ -430,13 +556,14 @@ export async function loadSharedHomeShelfCreations(): Promise<HomeShelfCreationW
 }
 
 /**
- * The shelf's creations for one viewer, each with its post and without the
- * offers: the creators' "Start from a post" (`creator-start-posts-server.ts`).
+ * Every creation the shelf may show one viewer, each with its post, in the
+ * shelf's order and uncapped, without the offers: the creators' "Start from a
+ * post" (`creator-start-posts-server.ts`), which picks its own tool's first.
  * Empty where the web pages' shelf would draw nothing.
  */
 export async function loadHomeShelfCreationsWithPosts(identity: HomeShelfIdentity): Promise<HomeShelfCreationWithPost[]> {
-  const items = await loadHomeShelfForViewer(identity, 'empty', { withOffers: false });
-  return items.filter((item): item is HomeShelfCreationWithPost => item.kind === 'creation');
+  const { creations } = await loadViewerShelf(identity, 'empty', { withOffers: false });
+  return creations.length >= HOME_SHELF_MIN_CREATIONS ? creations : [];
 }
 
 /**

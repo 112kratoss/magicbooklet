@@ -159,7 +159,7 @@ describe('the start posts\' remix forecasts', () => {
     expect(asked[0]).toMatchObject({ modelId: 'gemini-omni-video', inputCounts: { preparedAudios: 1, characters: 1 } });
   });
 
-  it('has no forecast where the catalog refuses the run, and fails the build on any other answer', async () => {
+  it('has no forecast where the catalog refuses the run, and fails the build where the catalog changed or no run could be priced', async () => {
     const refusing = deps([row('gen-1', KLING_RUN)], async (inputs) => inputs.map(() => (
       { status: 'rejected', reason: new CatalogError('Unsupported settings', 'INVALID_MODEL_SETTINGS', 422) }
     )));
@@ -176,8 +176,8 @@ describe('the start posts\' remix forecasts', () => {
     await expect(buildStartPostRemixForecasts([{ postId: 'post-1', generationId: 'gen-1' }], unreadable)).rejects.toThrow('price table unreadable');
   });
 
-  // One request prices every post: a refused run costs only its own card, any other failure the whole build.
-  it('keeps the other posts\' forecasts beside a refused run, and keeps no half-priced build', async () => {
+  // One request prices every post: a refused run costs only its own card, a changed catalog the whole build.
+  it('keeps the other posts\' forecasts beside a refused run, and keeps no build priced on a changed catalog', async () => {
     const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
     const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
     const failingMini = (reason: Error) => deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
@@ -188,6 +188,20 @@ describe('the start posts\' remix forecasts', () => {
       .toEqual({ 'post-1': { cost: 76 } });
     await expect(buildStartPostRemixForecasts(posts, failingMini(new CatalogError('The catalog changed', 'CATALOG_CHANGED', 409))))
       .rejects.toMatchObject({ code: 'CATALOG_CHANGED' });
+  });
+
+  // The review of PR 1134: the shelf holds any trending video, so one post's stored settings must
+  // not cost every other card its forecast.
+  it('keeps the other posts\' forecasts beside a run whose price could not be worked out, and logs it', async () => {
+    logBackendErrorMock.mockClear();
+    const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
+    const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
+    const failingMini = deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
+      inputs[index].modelId === 'seedance-2-mini' ? { status: 'rejected', reason: new Error('price table unreadable') } : answer
+    )));
+
+    expect(await buildStartPostRemixForecasts(posts, failingMini)).toEqual({ 'post-1': { cost: 76 } });
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_unpriced', expect.objectContaining({ unpriced: 1 }));
   });
 
   it('has nothing to forecast where the page would not read the run alone', async () => {
@@ -253,7 +267,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue(shelf);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(creationsMock).toHaveBeenCalledWith(viewer);
     expect(posts.map((item) => item.id)).toEqual(['video-1', 'image-1']);
@@ -268,7 +282,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([creation('video-1'), creation('video-2')]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(cacheCalls).toEqual([[
       JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]),
@@ -283,7 +297,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([own]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
@@ -294,11 +308,32 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([creation('video-1')]);
     generationRows.error = new Error('generations read failed');
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts).toHaveLength(1);
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
     expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_forecasts_failed', expect.anything());
+  });
+
+  // Owner, 2026-12-21: "same tool should be first , then trending items". The shelf hands every
+  // creation its viewer may see, trending first; each creator fills its row with its own tool's.
+  it('fills the row with the creator\'s own tool first, from past the six Home shows, and keeps to six', async () => {
+    const image = (id: string) => creation(id, { tool: 'image', price: { kind: 'credits', credits: 8 } });
+    const shelf = [
+      ...['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'].map(image),
+      creation('video-1'),
+      creation('video-2'),
+    ];
+    creationsMock.mockResolvedValue(shelf);
+    sharedCreationsMock.mockResolvedValue(shelf);
+    generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
+
+    const video = await loadCreatorStartPosts(viewer, 'video');
+    const images = await loadCreatorStartPosts(viewer, 'image');
+
+    expect(video.map((item) => item.id)).toEqual(['video-1', 'video-2', 'image-1', 'image-2', 'image-3', 'image-4']);
+    expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 76]);
+    expect(images.map((item) => item.id)).toEqual(['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6']);
   });
 });
