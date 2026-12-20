@@ -95,6 +95,10 @@ import {
   maintainPostMediaPublicCopies,
 } from '@/lib/post-media-public-copies';
 import {
+  hasDueAnimeStudioRuns,
+  processAnimeStudioRuns,
+} from '@/lib/anime-studio-run-service';
+import {
   findStrandedTemplateRuns,
   hasDueTemplateRunJobs,
   pruneTemplateRunJobs,
@@ -112,6 +116,9 @@ import {
   WORKFLOW_RUN_STEP_BATCH_LIMIT,
   processWorkflowRunStepJobs,
 } from '@/lib/workflow-run-jobs-processor';
+
+/** How long the cron's Anime Studio pass may take runs for: a write needs about two minutes. */
+const ANIME_STUDIO_CRON_PASS_MS = 200_000;
 
 const GENERATION_COMPLETION_BATCH_LIMIT = 25;
 
@@ -1032,6 +1039,9 @@ export function runWorkflowRunStepsBackendJob(options: {
       || await hasDueTemplateRunJobs(client)
       || (await findStalledWorkflowRuns(client, { nowMs: context.startedAtMs, limit: 1 })).length > 0
       || (await findStrandedTemplateRuns(client, { nowMs: context.startedAtMs })).length > 0
+      // Anime Studio runs (anime-studio-run-service.ts) wait on a generation, a writer or a
+      // busy provider; the webhook's drain wakes most, and this pass takes the rest.
+      || await hasDueAnimeStudioRuns(client, context.startedAtMs)
     ),
     onNoWork: async (client, context) => ({
       pruned: await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs }),
@@ -1050,9 +1060,15 @@ export function runWorkflowRunStepsBackendJob(options: {
         lockedBy: `${context.lockOwner}:template`,
         limit: TEMPLATE_RUN_JOB_BATCH_LIMIT,
       });
+      const animeStudio = await processAnimeStudioRuns({
+        client,
+        lockedBy: `${context.lockOwner}:anime-studio`,
+        // A write can take most of two minutes: the pass stops taking runs well inside the limit.
+        passEndsAt: Date.now() + ANIME_STUDIO_CRON_PASS_MS,
+      });
       const pruned = await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs });
       const templatePruned = await pruneTemplateRunJobs(client);
-      return { ...summary, templates, pruned, templatePruned };
+      return { ...summary, templates, animeStudio, pruned, templatePruned };
     },
   });
 }
