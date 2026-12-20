@@ -49,7 +49,7 @@ describe("the layout studio's calls to the layout routes", () => {
   });
 
   it('asks the browser to finish a save sent as the page is left, when it is small enough to be', async () => {
-    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
+    const fetchImpl = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
     const api = createLayoutStudioApi(fetchImpl);
     await api.save('layout-1', { docVersion: 1, doc }, { leaving: true });
     expect(fetchImpl.mock.calls[0][1]).toMatchObject({ keepalive: true });

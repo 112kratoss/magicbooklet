@@ -4,7 +4,8 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 // Layout Studio (/create-layout): the page behind sign-in, its 3D view playing the sample layout,
-// and the four defects of the vendored viewport that only a real WebGL canvas can show fixed.
+// the four defects of the vendored viewport that only a real WebGL canvas can show fixed, and
+// editing: Stage and Shoot through the panels, undo, and autosave against the layout routes.
 //
 // This spec runs in the `chromium-webgl` project (playwright.config.ts): Playwright's default
 // headless shell has no WebGL. A 3D canvas says nothing through the DOM, so the page attaches a
@@ -20,7 +21,18 @@ test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 
 
 type Look = 'editor' | 'flat';
 type Handle = {
-  state(): { time: number; playing: boolean; lookThrough: boolean; doc: unknown; selection: unknown };
+  state(): {
+    time: number;
+    playing: boolean;
+    lookThrough: boolean;
+    doc: unknown;
+    selection: unknown;
+    mode: string;
+    saveState: string;
+    layoutId: string | null;
+    docVersion: number;
+    title: string;
+  };
   setState(patch: Record<string, unknown>): void;
   counts(): { entities: number; labels: number; overlays: number; environments: number; frames: number };
   contexts(): number;
@@ -34,6 +46,7 @@ type Handle = {
   cleanFrameDifference(a: { time: number; look: Look }, b: { time: number; look: Look }, size: { width: number; height: number }): number;
   snapSelectionToGround(): void;
   gestures(): { kind: string }[];
+  gesture(gesture: Record<string, unknown>): void;
 };
 declare global {
   interface Window {
@@ -44,9 +57,62 @@ declare global {
 
 const FRAME = { width: 640, height: 360 };
 
-async function openStudio(page: Page): Promise<void> {
+/** One request the page made to the layout routes, as the stand-in server saw it. */
+type LayoutCall = { method: string; path: string; body: { title?: string; docVersion?: number; doc?: unknown } | null };
+
+interface LayoutServer {
+  calls: LayoutCall[];
+  /** What the next PATCH is answered with, once: a newer version on the server. */
+  conflictNext: boolean;
+  /** Stored layouts by id: what a GET answers. */
+  stored: Map<string, { title: string; docVersion: number; doc: unknown }>;
+}
+
+/**
+ * Stands in for `/api/layouts`: the E2E server has no database behind it, and what is checked here
+ * is what the page sends and what it does with an answer. It keeps a layout's version as the real
+ * route does: a create is version 1, a save made from the stored version is the next, and a save
+ * made from any other is refused with the stored one.
+ */
+async function standInLayoutServer(page: Page): Promise<LayoutServer> {
+  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map() };
+  let created = 0;
+  await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
+    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
+    const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
+
+    if (request.method() === 'POST' && !id) {
+      const newId = `e2e-layout-${++created}`;
+      server.stored.set(newId, { title: body?.title ?? '', docVersion: 1, doc: body?.doc });
+      return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1, doc: body?.doc } });
+    }
+    const layout = id ? server.stored.get(id) : undefined;
+    if (!id || !layout) return json(404, { error: 'This layout was not found.', code: 'LAYOUT_NOT_FOUND' });
+    if (request.method() === 'GET') return json(200, { layout: { id, ...layout } });
+    if (request.method() === 'PATCH') {
+      if (server.conflictNext) {
+        server.conflictNext = false;
+        layout.docVersion += 3;
+        layout.title = 'Changed elsewhere';
+      }
+      if (body?.docVersion !== layout.docVersion) {
+        return json(409, { error: 'The layout has newer changes. Reload it and try again.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: layout.docVersion });
+      }
+      layout.docVersion += 1;
+      layout.doc = body.doc;
+      return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion } });
+    }
+    return json(400, { error: 'Not handled by the stand-in.', code: 'LAYOUT_REQUEST_INVALID' });
+  });
+  return server;
+}
+
+async function openStudio(page: Page, address = '/create-layout'): Promise<void> {
   await page.context().addCookies([AUTH_COOKIE]);
-  await page.goto('/create-layout', { timeout: 0 });
+  await page.goto(address, { timeout: 0 });
   // Set by the view after its first frame: only the page's script can, so it is also the sign that
   // the page has hydrated and the studio's chunk has run.
   await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
@@ -258,9 +324,12 @@ test.describe('Layout Studio', () => {
 
     // Upstream issue 8: both rays below run through entity roots that hold label sprites, and
     // three.js throws on a sprite when the ray has no camera. The sample has two labelled people.
+    await standInLayoutServer(page);
     await page.evaluate(() => {
       const handle = window.__layoutStudioTest!;
-      handle.setState({ readOnly: false, selection: { kind: 'entity', entityId: 'amara' } });
+      // Lifted a metre first, so that there is a way down for the ray to find.
+      handle.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 0, dy: 1, dz: 0, dRotationY: 0 }] });
+      handle.setState({ selection: { kind: 'entity', entityId: 'amara' } });
       handle.snapSelectionToGround();
       handle.setState({ selection: null, tool: { kind: 'place', assetId: 'person.child' } });
     });
@@ -271,6 +340,14 @@ test.describe('Layout Studio', () => {
     const gestures = await page.evaluate(() => window.__layoutStudioTest!.gestures());
     expect(gestures.map((gesture) => gesture.kind)).toEqual(['moved', 'placed']);
     expect(pageErrors).toEqual([]);
+    // Both became edits: she is back on the ground she was lifted from, and the child is in the scene.
+    const scene = await page.evaluate(() => {
+      type Subject = { id: string; transform: { position: { y: number } } };
+      const doc = window.__layoutStudioTest!.state().doc as { scenes: { entities: Subject[] }[] };
+      return doc.scenes[0].entities.map((entity) => ({ id: entity.id, y: entity.transform.position.y }));
+    });
+    expect(scene.find((entity) => entity.id === 'amara')!.y).toBeCloseTo(0.2, 2);
+    expect(scene.map((entity) => entity.id)).toContain('child-1');
   });
 
   test('a press that drags the view picks nothing, and a click picks what it lands on', async ({ page }) => {
@@ -289,6 +366,212 @@ test.describe('Layout Studio', () => {
     await page.mouse.move(from.x + 120, from.y + 30, { steps: 6 });
     await page.mouse.up();
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+  });
+
+  test('draws nothing while nothing changes', async ({ page }) => {
+    await openStudio(page);
+    const frames = () => page.evaluate(() => window.__layoutStudioTest!.counts().frames);
+    // The view's own camera glides to rest after the page settles.
+    await page.waitForTimeout(800);
+    const atRest = await frames();
+    await page.waitForTimeout(1500);
+    // Upstream drew some ninety frames in this second and a half.
+    expect(await frames()).toBe(atRest);
+
+    // A change is drawn: one step of the clock is one frame, and then it is still again.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ArrowRight');
+    await twoFrames(page);
+    const afterStep = await frames();
+    expect(afterStep).toBeGreaterThan(atRest);
+    expect(afterStep - atRest).toBeLessThanOrEqual(3);
+    await page.waitForTimeout(600);
+    expect(await frames()).toBe(afterStep);
+
+    // And so is looking around: a drag of the view draws while it moves.
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2 + 20, { steps: 12 });
+    await page.mouse.up();
+    await twoFrames(page);
+    expect(await frames()).toBeGreaterThan(afterStep + 5);
+  });
+
+  test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const outline = page.locator('[data-layout-studio-outline]');
+    const saved = page.locator('[data-layout-studio-save]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const before = await counts();
+    await expect(saved).toHaveText('Sample layout');
+    expect(server.calls).toEqual([]);
+
+    // Stage: name a subject from the inspector. One label is drawn again and nothing is rebuilt.
+    await outline.getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await expect(name).toHaveValue('KENJI');
+    await name.fill('DRIVER');
+    await name.press('Enter');
+    await expect(outline.getByRole('button', { name: 'DRIVER' })).toBeVisible();
+    await expect(notice).toHaveText('Named DRIVER');
+    expect(await counts()).toMatchObject({ entities: before.entities, labels: before.labels + 1 });
+    await saveEvidence(page, '10-stage-inspector');
+
+    // The sample becomes a layout of the creator's own at its first change, and the address names it.
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(['POST /api/layouts']);
+    expect(server.calls[0].body).toMatchObject({ title: 'Street crossing' });
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+    expect(await state()).toMatchObject({ layoutId: 'e2e-layout-1', docVersion: 1, saveState: 'saved' });
+
+    // Pick something up from the library and put it down with a click on the ground.
+    await page.locator('[data-layout-studio-library]').getByRole('button', { name: 'Child' }).click();
+    await expect(page.locator('[data-layout-studio-armed]')).toContainText('Click the ground to add Child.');
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.7);
+    await expect(outline.getByRole('button', { name: 'Child' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-armed]')).toHaveCount(0);
+    expect((await counts()).entities).toBe(before.entities + 1);
+    expect((await state()).selection).toEqual({ kind: 'entity', entityId: 'child-1' });
+
+    // A drag in the view arrives as a distance and moves her whole walk.
+    await page.evaluate(() =>
+      window.__layoutStudioTest!.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 1, dy: 0, dz: 0, dRotationY: 0 }] }),
+    );
+    await expect(notice).toHaveText('Moved AMARA');
+
+    // Those two edits are one save, made from the version the create gave.
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.calls.map((call) => call.method)).toEqual(['POST', 'PATCH']);
+    expect(server.calls[1]).toMatchObject({ path: '/api/layouts/e2e-layout-1', body: { docVersion: 1 } });
+    expect((await state()).docVersion).toBe(2);
+
+    // Undo, by the button and by the key, steps back one edit at a time; redo steps forward.
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(notice).toHaveText('Undid: Moved AMARA');
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(outline.getByRole('button', { name: 'Child' })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(outline.getByRole('button', { name: 'KENJI' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    await page.getByRole('button', { name: 'Redo' }).click();
+    await expect(outline.getByRole('button', { name: 'DRIVER' })).toBeVisible();
+
+    // Shoot: the marks of the selected subject are on the timeline's lane at their times.
+    await page.keyboard.press('2');
+    expect((await state()).mode).toBe('shoot');
+    await outline.getByRole('button', { name: 'AMARA' }).click();
+    const lane = page.getByRole('group', { name: 'Marks of AMARA' });
+    await expect(lane.getByRole('button')).toHaveCount(3);
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    expect((await state()).time).toBe(5);
+    const markTime = page.getByLabel('Time (s)');
+    await expect(markTime).toHaveValue('5');
+    await markTime.fill('4.5');
+    await markTime.press('Enter');
+    await expect(lane.getByRole('button', { name: 'Mark at 4.5 s' })).toBeVisible();
+    await saveEvidence(page, '11-shoot-marks');
+
+    // A camera move is chosen, then applied.
+    const camera = page.locator('[data-layout-studio-camera]');
+    await camera.getByLabel('Camera move').selectOption('orbit-180');
+    await camera.getByRole('button', { name: 'Apply' }).nth(1).click();
+    await expect(notice).toContainText('Camera move: ');
+    // What the layout's rules turn down is said, in their words, and nothing changes.
+    const length = page.getByLabel('Length (s)');
+    await length.fill('2');
+    await length.press('Enter');
+    await expect(notice).toContainText("That change can't be made: ");
+    await expect(length).toHaveValue('7');
+
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    // Every save named the version the one before it produced.
+    const patches = server.calls.filter((call) => call.method === 'PATCH');
+    expect(patches.map((call) => call.body?.docVersion)).toEqual(patches.map((_, index) => index + 1));
+    expect((await state()).docVersion).toBe(patches.length + 1);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a save made from an older version waits for a choice: the newer copy, or mine as a copy', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const saved = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      await outline.getByRole('button', { name: from }).click();
+      const name = page.getByLabel('Name', { exact: true });
+      await name.fill(to);
+      await name.press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+
+    // Someone else saves the layout: this page's next save is made from a version that is gone.
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toContainText('This layout was changed somewhere else.', { timeout: 10_000 });
+    await expect(saved).toHaveText('Not saved');
+    await saveEvidence(page, '12-changed-elsewhere');
+    // Nothing more is sent over the newer copy while the choice is open.
+    const sent = server.calls.length;
+    await rename('MINE', 'MINE TOO');
+    await page.waitForTimeout(2500);
+    expect(server.calls.length).toBe(sent);
+
+    // Mine as a copy: a new layout, the other left as it is.
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
+    expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
+    await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+
+    // The newer copy: what was not stored is dropped for the server's version.
+    server.conflictNext = true;
+    await rename('MINE TOO', 'DROPPED');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Load the newer version' }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed elsewhere');
+    await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    await expect(saved).toHaveText('Saved');
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('opens a stored layout by the id in the address, and says when there is none', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // A layout to store: the sample, with one subject renamed so it is not mistaken for the sample.
+    const doc = await page.evaluate(() => {
+      const copy = structuredClone(window.__layoutStudioTest!.state().doc) as { scenes: { entities: { id: string; label?: { text: string } }[] }[] };
+      copy.scenes[0].entities.find((entity) => entity.id === 'kenji')!.label!.text = 'STORED';
+      return copy;
+    });
+    server.stored.set('stored-1', { title: 'A stored layout', docVersion: 4, doc });
+
+    await openStudio(page, '/create-layout?id=stored-1');
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('A stored layout');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'STORED' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
+    expect(await page.evaluate(() => window.__layoutStudioTest!.state())).toMatchObject({ layoutId: 'stored-1', docVersion: 4, saveState: 'saved' });
+    // Opening is not an edit: nothing was sent back.
+    await page.waitForTimeout(2500);
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+
+    await page.goto('/create-layout?id=nobody-has-this', { timeout: 0 });
+    const missing = page.locator('[data-layout-studio="missing"]');
+    await expect(missing).toContainText('This layout is not here', COLD_PAGE);
+    await expect(missing.getByRole('link', { name: 'Start a new layout' })).toHaveAttribute('href', '/create-layout');
   });
 
   test('help names the keys and carries the credit', async ({ page }) => {
