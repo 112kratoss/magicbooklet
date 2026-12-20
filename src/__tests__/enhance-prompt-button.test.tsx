@@ -5,6 +5,8 @@ import EnhancePromptButton, {
   ENHANCE_LONG_WAIT_NOTE,
   ENHANCE_LONG_WAIT_NOTE_AFTER_MS,
   ENHANCE_WRITER_STORAGE_KEY,
+  ENHANCEMENT_LEVEL_HINTS,
+  LEVEL_HINT_DELAY_MS,
 } from '@/components/EnhancePromptButton';
 import {
   PromptEnhancementError,
@@ -70,6 +72,93 @@ describe('EnhancePromptButton', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // What Full and Light do (owner, 2026-12-20: "show the difference when the mouse hover over
+  // them", then "give only full's details when its over full not light"): a card under the toggle
+  // with the line of the one choice a mouse rests on or the keyboard is on.
+  describe('the card that says what Full and Light do', () => {
+    const renderLevels = () => render(
+      <EnhancePromptButton
+        prompt="Two rivals duel on a rooftop"
+        onEnhanced={vi.fn()}
+        onCreditsUpdate={vi.fn()}
+        medium="video"
+        selectedModel="kling-4.5-preview"
+      />,
+    );
+    const lineOf = (choice: HTMLElement) => document.getElementById(choice.getAttribute('aria-describedby') ?? '')?.closest('p') ?? null;
+    const cardOf = (choice: HTMLElement) => lineOf(choice)?.parentElement ?? null;
+
+    it('reads each choice with its own line, and leaves out the browser’s own tooltip', () => {
+      renderLevels();
+      const full = screen.getByRole('radio', { name: 'Full' });
+      const light = screen.getByRole('radio', { name: 'Light' });
+
+      expect(full).toHaveAccessibleDescription(ENHANCEMENT_LEVEL_HINTS.cinematic);
+      expect(light).toHaveAccessibleDescription(ENHANCEMENT_LEVEL_HINTS.faithful);
+      expect(cardOf(full)).toHaveClass('invisible');
+      // The card is the only tooltip: the browser's own would open a second one a beat later.
+      expect(full).not.toHaveAttribute('title');
+      expect(light).not.toHaveAttribute('title');
+    });
+
+    it('shows a mouse only the line of the choice it rests on, after a beat, and changes it at once once open', () => {
+      vi.useFakeTimers();
+      try {
+        renderLevels();
+        const full = screen.getByRole('radio', { name: 'Full' });
+        const light = screen.getByRole('radio', { name: 'Light' });
+        const card = cardOf(full);
+
+        fireEvent.pointerOver(full, { pointerType: 'mouse' });
+        expect(card).toHaveClass('invisible');
+        act(() => { vi.advanceTimersByTime(LEVEL_HINT_DELAY_MS); });
+        expect(card).toHaveClass('visible');
+        expect(lineOf(full)).toBeVisible();
+        expect(lineOf(light)).not.toBeVisible();
+
+        fireEvent.pointerOver(light, { pointerType: 'mouse' });
+        expect(lineOf(light)).toBeVisible();
+        expect(lineOf(full)).not.toBeVisible();
+
+        fireEvent.pointerLeave(screen.getByRole('radiogroup', { name: 'Enhancement level' }).parentElement!);
+        expect(card).toHaveClass('invisible');
+        // It keeps its words while it fades.
+        expect(lineOf(light)).toBeVisible();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('never opens for a touch, which has no hover', () => {
+      vi.useFakeTimers();
+      try {
+        renderLevels();
+        const full = screen.getByRole('radio', { name: 'Full' });
+
+        fireEvent.pointerOver(full, { pointerType: 'touch' });
+        act(() => { vi.advanceTimersByTime(LEVEL_HINT_DELAY_MS * 2); });
+        expect(cardOf(full)).toHaveClass('invisible');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('shows the keyboard the line of the choice it is on at once, and Escape puts it away', () => {
+      renderLevels();
+      const light = screen.getByRole('radio', { name: 'Light' });
+
+      // Reached by Tab: the page tells a keyboard's focus from a click's by the last key or press.
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      act(() => { light.focus(); });
+      expect(cardOf(light)).toHaveClass('visible');
+      expect(lineOf(light)).toBeVisible();
+      expect(lineOf(screen.getByRole('radio', { name: 'Full' }))).not.toBeVisible();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(cardOf(light)).toHaveClass('invisible');
+    });
   });
 
   // Who writes a press (owner, 2026-12-20): a picker beside Full and Light, each writer with its

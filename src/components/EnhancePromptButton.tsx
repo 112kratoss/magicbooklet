@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Sparkles, Loader2, AlertCircle, Undo2, ChevronDown } from 'lucide-react';
 import {
     ENHANCE_WRITER_OPTIONS,
@@ -42,9 +42,18 @@ export const ENHANCE_LONG_WAIT_NOTE_AFTER_MS = 15_000;
 export const ENHANCE_LONG_WAIT_NOTE = 'Still writing. A long brief can take a minute or two.';
 // The level, in the app's words: Full rewrites with the model's craft, Light keeps the creator's.
 const ENHANCEMENT_LEVEL_OPTIONS = [
-    { value: 'cinematic', label: 'Full', title: 'Full rewrite with model-specific craft' },
-    { value: 'faithful', label: 'Light', title: 'Light touch — keeps your wording, fills only missing essentials' },
+    { value: 'cinematic', label: 'Full' },
+    { value: 'faithful', label: 'Light' },
 ] as const;
+
+// What each level does, drawn under the toggle for the choice a mouse rests on or the keyboard is on
+// (owner, 2026-12-20: "show the difference when the mouse hover over them"). Light is an
+// instruction to the writer, so it stays close to the creator's words rather than keeping every one.
+export const LEVEL_HINT_DELAY_MS = 300;
+export const ENHANCEMENT_LEVEL_HINTS: Record<PromptEnhancementLevel, string> = {
+    cinematic: 'Rewrites your whole prompt the way this model works best, adding the detail it needs.',
+    faithful: 'Stays close to your words: fixes what’s unclear and fills in what’s missing, like camera, light or sound.',
+};
 
 interface EnhancePromptButtonProps {
     prompt: string;
@@ -84,6 +93,93 @@ interface EnhancePromptButtonProps {
      * the one its first ask finds.
      */
     account?: string | null;
+}
+
+// Full and Light, and under their row the line of the one a mouse rests on or the keyboard is on,
+// that one alone (owner, 2026-12-20: "give only full's details when its over full not light"). A
+// mouse opens it after a beat, so one passing over doesn't flash it; once it is open, moving to the
+// other choice changes it at once. It goes the moment the mouse or the focus leaves, or on Escape,
+// and lets the pointer through to the Inputs under it. A touch has no hover, so on a phone it stays
+// shut; each choice is read with its line by a screen reader. Its own component, so a toggle the
+// creator page hides (a prompt naming an @reference) takes an open card with it.
+function EnhancementLevelToggle({
+    level,
+    onChange,
+}: {
+    level: PromptEnhancementLevel;
+    onChange: (level: PromptEnhancementLevel) => void;
+}) {
+    const hintId = useId();
+    // The choice the card describes, and whether it shows: it keeps its choice while it fades out,
+    // so the words don't go before the card does.
+    const [hint, setHint] = useState<{ level: PromptEnhancementLevel; open: boolean }>({ level: 'cinematic', open: false });
+    const openTimerRef = useRef<number | undefined>(undefined);
+
+    useEffect(() => {
+        if (!hint.open) return;
+        // Escape puts it away without moving the mouse or the focus.
+        const putAwayOnEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setHint((shown) => ({ ...shown, open: false }));
+        };
+        document.addEventListener('keydown', putAwayOnEscape);
+        return () => document.removeEventListener('keydown', putAwayOnEscape);
+    }, [hint.open]);
+
+    // The level a pointer or the focus is on: the choice under it, named by the line that describes it.
+    const levelAt = (target: EventTarget): PromptEnhancementLevel | undefined => {
+        const describedBy = target instanceof Element ? target.closest('[role="radio"]')?.getAttribute('aria-describedby') : null;
+        return ENHANCEMENT_LEVEL_OPTIONS.find((option) => describedBy === `${hintId}-${option.value}`)?.value;
+    };
+    const show = (shownLevel: PromptEnhancementLevel) => {
+        window.clearTimeout(openTimerRef.current);
+        setHint({ level: shownLevel, open: true });
+    };
+    const putAway = () => {
+        window.clearTimeout(openTimerRef.current);
+        setHint((shown) => (shown.open ? { ...shown, open: false } : shown));
+    };
+
+    return (
+        <div
+            onPointerOver={(event) => {
+                const hovered = levelAt(event.target);
+                if (!hovered || event.pointerType === 'touch') return;
+                if (hint.open) {
+                    show(hovered);
+                    return;
+                }
+                window.clearTimeout(openTimerRef.current);
+                openTimerRef.current = window.setTimeout(() => show(hovered), LEVEL_HINT_DELAY_MS);
+            }}
+            onPointerLeave={putAway}
+            onFocus={(event) => {
+                const focused = levelAt(event.target);
+                if (focused && event.target instanceof Element && event.target.matches(':focus-visible')) show(focused);
+            }}
+            onBlur={(event) => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) putAway();
+            }}
+        >
+            <SegmentedControl
+                fill={false}
+                size="compact"
+                ariaLabel="Enhancement level"
+                options={ENHANCEMENT_LEVEL_OPTIONS.map((option) => ({ ...option, describedBy: `${hintId}-${option.value}` }))}
+                value={level}
+                onChange={onChange}
+            />
+            <div
+                className={`pointer-events-none absolute left-0 top-full z-[90] mt-2 w-max max-w-full rounded-3xl border border-white/10 bg-[var(--ui-surface-1)] px-4 py-3 shadow-[var(--ui-shadow-panel)] transition duration-150 ease-out ${hint.open ? 'visible opacity-100' : 'invisible opacity-0'}`}
+            >
+                {ENHANCEMENT_LEVEL_OPTIONS.map((option) => (
+                    <p key={option.value} hidden={option.value !== hint.level} className="text-xs leading-5 text-zinc-400">
+                        <span className="font-semibold text-zinc-100">{option.label}</span>{' '}
+                        <span id={`${hintId}-${option.value}`}>{ENHANCEMENT_LEVEL_HINTS[option.value]}</span>
+                    </p>
+                ))}
+            </div>
+        </div>
+    );
 }
 
 export default function EnhancePromptButton({
@@ -312,16 +408,7 @@ export default function EnhancePromptButton({
         </label>
     );
 
-    const levelToggle = showLevelToggle ? (
-        <SegmentedControl
-            fill={false}
-            size="compact"
-            ariaLabel="Enhancement level"
-            options={ENHANCEMENT_LEVEL_OPTIONS}
-            value={level}
-            onChange={setLevel}
-        />
-    ) : null;
+    const levelToggle = showLevelToggle ? <EnhancementLevelToggle level={level} onChange={setLevel} /> : null;
 
     const undoButton = canUndo ? (
         <button
@@ -409,7 +496,7 @@ export default function EnhancePromptButton({
                         )}
                     </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex flex-wrap items-center gap-2">
                     {levelToggle}
                     {writerPicker}
                     {undoButton}
@@ -423,7 +510,7 @@ export default function EnhancePromptButton({
     return (
         <div className="flex flex-col gap-1.5 mb-2">
             {/* One height for the row, the level control's 36px, and it wraps where a shot card is narrow. */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex flex-wrap items-center gap-2">
                 <button
                     onClick={handleEnhance}
                     disabled={!canEnhance}
