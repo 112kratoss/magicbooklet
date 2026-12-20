@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   layoutClipOf,
+  layoutLengthOnSwitch,
   layoutLengthOutcome,
   layoutPromptOnModel,
+  remixLayoutOutcome,
+  remixOriginalClips,
   withLayoutClip,
   withoutLayoutClip,
-  withRestoredLayoutClip,
   type LayoutRoleClip,
 } from '@/lib/creator-layout-reference';
 import { layoutRoleLines, withLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
@@ -100,19 +102,95 @@ describe('the prompt, as the form changes', () => {
 });
 
 describe('a remix of a layout run', () => {
-  it('marks the first clip when the prompt still opens with the app’s own lines', () => {
-    expect(ids(withRestoredLayoutClip([clip('a'), clip('b')], onSeedance))).toBe('a* b');
-    expect(ids(withRestoredLayoutClip([clip('a')], withLayoutBlock(BODY, 'role')))).toBe('a*');
+  /**
+   * The page's restore, in its order: the run's clips in the places it sent them (null where one
+   * cannot come back), none of them while a frame the creator added holds the Frames side, then
+   * as many as the creator's own clips leave room for, the creator's own after them.
+   */
+  const remix = (input: {
+    places: Array<LayoutRoleClip | null>;
+    prompt: string;
+    own?: LayoutRoleClip[];
+    room?: number;
+    framesHold?: boolean;
+    formTakesPrompt?: boolean;
+    modelId?: string;
+    carriesClips?: boolean;
+  }) => {
+    const own = input.own ?? [];
+    const originals = remixOriginalClips(input.places, input.prompt);
+    const besideFrames = input.framesHold ? [] : originals;
+    const restoredClips = own.length === 0 ? besideFrames : besideFrames.slice(0, Math.max(0, (input.room ?? 9) - own.length));
+    return remixLayoutOutcome({
+      prompt: input.prompt,
+      restoredClips,
+      ownClips: own,
+      formTakesPrompt: input.formTakesPrompt ?? true,
+      modelId: input.modelId ?? 'seedance-2-5',
+      carriesClips: input.carriesClips ?? true,
+    });
+  };
+  const L = clip('L');
+  const R = clip('R');
+
+  it('marks the run’s first clip when it comes back and the prompt still opens with the app’s own lines', () => {
+    const restored = remix({ places: [L, R], prompt: onSeedance });
+    expect(ids(restored.clips)).toBe('L* R');
+    expect(restored.prompt).toBe(onSeedance);
+    expect(ids(remix({ places: [L], prompt: withLayoutBlock(BODY, 'role'), modelId: 'gemini-omni-video' }).clips)).toBe('L*');
   });
 
-  it('marks nothing for a prompt the creator edited, a plain prompt, or a run with no clip', () => {
-    expect(ids(withRestoredLayoutClip([clip('a'), clip('b')], edited))).toBe('a b');
-    expect(ids(withRestoredLayoutClip([clip('a'), clip('b')], BODY))).toBe('a b');
-    expect(withRestoredLayoutClip([], onSeedance)).toEqual([]);
+  it('marks no other clip when the run’s first clip cannot come back, and takes the lines off', () => {
+    // The stored first clip has no usable link: the second moves up, and it is not the blocking.
+    const restored = remix({ places: [null, R], prompt: onSeedance });
+    expect(ids(restored.clips)).toBe('R');
+    expect(restored.prompt).toBe(BODY);
   });
 
-  it('keeps a mark the clips already carry', () => {
-    expect(ids(withRestoredLayoutClip([clip('a', { role: 'layout' }), clip('b')], onSeedance))).toBe('a* b');
+  it('takes the lines off when the creator’s own clips leave the run’s no room', () => {
+    const own = [clip('o1'), clip('o2'), clip('o3')];
+    const restored = remix({ places: [L, R], prompt: onSeedance, own, room: 3 });
+    expect(ids(restored.clips)).toBe('o1 o2 o3');
+    expect(restored.prompt).toBe(BODY);
+    // Room for one: the first is the one kept, and it is the layout.
+    const beside = remix({ places: [L, R], prompt: onSeedance, own: own.slice(0, 2), room: 3 });
+    expect(ids(beside.clips)).toBe('L* o1 o2');
+    expect(beside.prompt).toBe(onSeedance);
+  });
+
+  it('takes the lines off when a frame the creator added holds the side and no clip comes back', () => {
+    const restored = remix({ places: [L, R], prompt: onSeedance, framesHold: true });
+    expect(restored.clips).toEqual([]);
+    expect(restored.prompt).toBe(BODY);
+  });
+
+  it('marks nothing for lines the creator edited or a plain prompt, and leaves such a prompt as it is', () => {
+    expect(ids(remix({ places: [L, R], prompt: edited }).clips)).toBe('L R');
+    expect(remix({ places: [L, R], prompt: edited }).prompt).toBe(edited);
+    expect(remix({ places: [null, R], prompt: edited }).prompt).toBe(edited);
+    expect(ids(remix({ places: [L, R], prompt: BODY }).clips)).toBe('L R');
+    expect(remix({ places: [L, R], prompt: BODY }).prompt).toBe(BODY);
+    expect(remix({ places: [], prompt: BODY })).toEqual({ clips: [], prompt: BODY });
+  });
+
+  it('marks nothing on a form that keeps the creator’s own words', () => {
+    expect(ids(remix({ places: [L, R], prompt: onSeedance, formTakesPrompt: false }).clips)).toBe('L R');
+  });
+
+  it('keeps a clip the creator marked while the remix loaded as the layout, first, with the lines for it', () => {
+    const own = [clip('o1', { role: 'layout' })];
+    const restored = remix({ places: [L, R], prompt: onSeedance, own });
+    expect(ids(restored.clips)).toBe('o1* L R');
+    expect(restored.prompt).toBe(onSeedance);
+    // The run it remixes had no layout: the creator's mark still gets its lines.
+    expect(remix({ places: [L], prompt: BODY, own }).prompt).toBe(onSeedance);
+  });
+
+  it('writes the lines for the form’s model, and takes them off where its run carries no clip', () => {
+    expect(remix({ places: [L, R], prompt: onSeedance, modelId: 'wan-3.0' }).prompt).toBe(`${WAN}\n\n${BODY}`);
+    const noSlot = remix({ places: [L, R], prompt: onSeedance, carriesClips: false });
+    expect(ids(noSlot.clips)).toBe('L* R');
+    expect(noSlot.prompt).toBe(BODY);
   });
 });
 
@@ -131,5 +209,33 @@ describe('the run’s length', () => {
   it('is left alone for a clip whose length was not read', () => {
     expect(layoutLengthOutcome({ clipSeconds: null, lengths, modelName: 'Seedance 2.5' }))
       .toEqual({ duration: null, note: 'The clip’s length could not be read, so the duration is unchanged.' });
+  });
+
+  describe('after a model switch', () => {
+    const marked = { followed: true, carried: true, clipSeconds: 12.4, lengths, modelName: 'Seedance 2.5', formDuration: 12, note: 'Duration set to 12s, the nearest to the clip’s 12.4s.' };
+
+    it('is fitted to the clip again on a model that carries it, with that model’s line', () => {
+      // The form's own fit would keep 10s here; the clip's nearest of 6 and 10 is said and set.
+      expect(layoutLengthOnSwitch({ ...marked, lengths: [6, 10], modelName: 'Hailuo', formDuration: 10 }))
+        .toEqual({ duration: 10, note: 'Duration set to 10s: the clip is 12.4s and Hailuo’s longest run is 10s.' });
+      expect(layoutLengthOnSwitch({ ...marked, clipSeconds: 7.6, lengths: [6, 10], modelName: 'Hailuo', formDuration: 10 }))
+        .toEqual({ duration: 6, note: 'Duration set to 6s, the nearest to the clip’s 7.6s.' });
+    });
+
+    it('stays the form’s on a model that leaves the clip out, and still follows the clip on the way back', () => {
+      const away = layoutLengthOnSwitch({ ...marked, carried: false, lengths: [5, 8], modelName: 'Veo 3.1', formDuration: 8 });
+      expect(away).toEqual({ duration: 8, note: marked.note });
+      expect(layoutLengthOnSwitch({ ...marked, formDuration: 8, note: away?.note ?? '' }))
+        .toEqual({ duration: 12, note: 'Duration set to 12s, the nearest to the clip’s 12.4s.' });
+    });
+
+    it('is the form’s once the creator set another length, and says nothing', () => {
+      expect(layoutLengthOnSwitch({ ...marked, followed: false, lengths: [6, 10], formDuration: 6 })).toBeNull();
+    });
+
+    it('is the form’s for a clip whose length was not read, and says so', () => {
+      expect(layoutLengthOnSwitch({ ...marked, clipSeconds: null, lengths: [6, 10], formDuration: 10 }))
+        .toEqual({ duration: 10, note: 'The clip’s length could not be read, so the duration is unchanged.' });
+    });
   });
 });
