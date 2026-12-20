@@ -1171,12 +1171,12 @@ describe('enhance_prompt', () => {
 
   // An agent's client states no wait of its own, and a caller that states none is held to 25 s,
   // which a long video brief never met: it failed and was refunded every time.
-  it('tells the enhancer how long an agent\'s client waits, so Kie gets 50 s rather than 25', async () => {
+  it('tells the enhancer how long an agent\'s client waits, so Kie gets 45 s rather than 25', async () => {
     const { context, services } = harness();
     await tool('enhance_prompt').handle({ prompt: 'red bike', medium: 'image', model_id: 'img-1' }, context);
     const [input] = vi.mocked(services.enhancePromptForUser).mock.calls[0] as unknown as [{ callerWaitMs?: number }];
     expect(input.callerWaitMs).toBe(MCP_ENHANCE_CALLER_WAIT_MS);
-    expect(promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS)).toBe(50_000);
+    expect(promptEnhancerDeadlineMsForWait(MCP_ENHANCE_CALLER_WAIT_MS)).toBe(45_000);
   });
 
   it('answers a short balance with the shortfall and an unsupported model as an invalid request', async () => {

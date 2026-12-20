@@ -300,7 +300,7 @@ describe('enhancePromptForUser', () => {
     { caller: 'a caller that states 70 s', headers: { 'x-magicbooklet-wait-ms': '70000' }, deadlineMs: 53_000 },
     // The MCP server's request comes from an agent's client, which states no wait in a header,
     // so the server states the client's wait itself.
-    { caller: 'an agent, as the MCP server states it', headers: {}, callerWaitMs: 55_000, deadlineMs: 50_000 },
+    { caller: 'an agent, as the MCP server states it', headers: {}, callerWaitMs: 50_000, deadlineMs: 45_000 },
   ])('gives Kie only the time $caller can wait for, counted from the request’s arrival', async ({ headers, callerWaitMs, deadlineMs }) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
