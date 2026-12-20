@@ -1,6 +1,6 @@
 # Third-party notices
 
-Code written by other people that is kept inside this repository's source tree, with its licence and the credit it asks for. Packages installed from npm are not listed here: they carry their own licence files in `node_modules`.
+Code written by other people that is kept inside this repository's source tree, with its licence and the credit it asks for. Packages installed from npm are not listed here, since they carry their own licence files in `node_modules`, with one exception at the end: Mediabunny, whose licence is not one of the permissive ones the rest carry.
 
 ## Blockout by Sam Wasserman
 
