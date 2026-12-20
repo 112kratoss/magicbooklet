@@ -21,7 +21,7 @@ vi.mock('@/components/templates/api', () => ({
 
 vi.mock('@/components/templates/TemplatePrimitives', () => ({
   TemplatePageShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
-  AnimeStudioCard: () => <a href="/templates/anime-studio">Anime Studio</a>,
+  AnimeStudioCard: () => <article>Anime Studio</article>,
   TemplateCard: ({
     template,
     mode,
