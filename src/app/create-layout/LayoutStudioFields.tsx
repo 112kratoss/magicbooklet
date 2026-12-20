@@ -64,13 +64,13 @@ export function StudioNumberField({
             if (event.key === 'Enter') event.currentTarget.blur();
           }}
           onBlur={(event) => {
-            const typed = event.currentTarget.value.trim();
+            const field = event.currentTarget;
+            const typed = field.value.trim();
             const next = Number(typed);
-            if (typed === '' || !Number.isFinite(next) || typed === shown) {
-              event.currentTarget.value = shown;
-              return;
-            }
-            onCommit(next);
+            if (typed !== '' && Number.isFinite(next) && typed !== shown) onCommit(next);
+            // An edit that was made draws a new field with the new number. This one goes back to
+            // what the layout holds, which is all there is to show when the edit was turned down.
+            field.value = shown;
           }}
         />
       )}

@@ -505,7 +505,9 @@ test.describe('Layout Studio', () => {
     const outline = page.locator('[data-layout-studio-outline]');
     const saved = page.locator('[data-layout-studio-save]');
     const rename = async (from: string, to: string) => {
-      await outline.getByRole('button', { name: from }).click();
+      const row = outline.getByRole('button', { name: from });
+      // A press on the selected row lets it go, so it is pressed only to select it.
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
       const name = page.getByLabel('Name', { exact: true });
       await name.fill(to);
       await name.press('Enter');

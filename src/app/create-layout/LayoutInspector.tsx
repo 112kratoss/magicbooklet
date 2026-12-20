@@ -69,8 +69,11 @@ export default function LayoutInspector() {
                 if (event.key === 'Enter') event.currentTarget.blur();
               }}
               onBlur={(event) => {
-                const typed = event.currentTarget.value.trim();
+                const field = event.currentTarget;
+                const typed = field.value.trim();
                 if (typed !== labelText) controller.setLabel(id, typed || null);
+                // As a number field does: back to what the layout holds, in case it was turned down.
+                field.value = labelText;
               }}
             />
           )}
@@ -96,7 +99,8 @@ export default function LayoutInspector() {
             );
           })}
         </div>
-        <div style={STUDIO_PAIR_STYLE}>
+        {/* One under the other: side by side their labels wrap in a column this narrow. */}
+        <>
           <StudioNumberField
             label={words.x}
             value={entity.transform.position.x}
@@ -111,7 +115,7 @@ export default function LayoutInspector() {
             onCommit={(z) => controller.moveEntity(id, { z })}
             dataName="z"
           />
-        </div>
+        </>
         <StudioField label={words.facing}>
           {(fieldId) => (
             <input

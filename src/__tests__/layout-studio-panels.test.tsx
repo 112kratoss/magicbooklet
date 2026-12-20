@@ -410,6 +410,13 @@ describe("the layout studio's Shoot panel", () => {
     fireEvent.change(length, { target: { value: '9' } });
     fireEvent.blur(length);
     expect(shotOf(studio.getState())!.duration).toBe(9);
+    // A length the layout's rules turn down leaves the layout alone, and the field shows what it holds.
+    const longer = screen.getByLabelText('Length (s)') as HTMLInputElement;
+    fireEvent.change(longer, { target: { value: '2' } });
+    fireEvent.blur(longer);
+    expect(shotOf(studio.getState())!.duration).toBe(9);
+    expect(studio.getState().notice?.tone).toBe('refused');
+    expect((screen.getByLabelText('Length (s)') as HTMLInputElement).value).toBe('9');
     fireEvent.change(screen.getByLabelText('Shape'), { target: { value: '9:16' } });
     expect(shotOf(studio.getState())!.aspect).toBe('9:16');
   });

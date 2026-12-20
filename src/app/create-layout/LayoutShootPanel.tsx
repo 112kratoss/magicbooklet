@@ -113,6 +113,35 @@ export default function LayoutShootPanel() {
 
   return (
     <>
+      {/* First, under the outline: it is what the press on the lane was for. */}
+      {mark ? (
+        <Surface variant="panel" padding="sm" className="rounded-3xl">
+          <StudioSectionTitle>{mark.entityId === CAMERA_LANE_ID ? words.keyTitle : words.markTitle}</StudioSectionTitle>
+          <div style={STUDIO_SECTION_STYLE} data-layout-studio-mark>
+            <StudioNumberField
+              label={words.markTime}
+              value={markTime ?? 0}
+              min={0}
+              max={duration}
+              step={0.1}
+              onCommit={(time) => controller.updateMark(mark.entityId, mark.markId, { time })}
+              dataName="mark-time"
+            />
+            {markGait ? (
+              <StudioSelect
+                label={words.markGait}
+                value={markGait}
+                options={GAIT_OPTIONS}
+                onChange={(value) => controller.updateMark(mark.entityId, mark.markId, { gait: value as GaitId })}
+                dataName="mark-gait"
+              />
+            ) : null}
+            <Button variant="ghost" onClick={() => controller.removeMark(mark.entityId, mark.markId)}>
+              {mark.entityId === CAMERA_LANE_ID ? words.removeKey : words.removeMark}
+            </Button>
+          </div>
+        </Surface>
+      ) : null}
       <Surface variant="panel" padding="sm" className="rounded-3xl">
         <StudioSectionTitle>{words.shotTitle}</StudioSectionTitle>
         <div style={STUDIO_SECTION_STYLE} data-layout-studio-shot>
@@ -198,34 +227,6 @@ export default function LayoutShootPanel() {
         </div>
       </Surface>
 
-      {mark ? (
-        <Surface variant="panel" padding="sm" className="rounded-3xl">
-          <StudioSectionTitle>{mark.entityId === CAMERA_LANE_ID ? words.keyTitle : words.markTitle}</StudioSectionTitle>
-          <div style={STUDIO_SECTION_STYLE} data-layout-studio-mark>
-            <StudioNumberField
-              label={words.markTime}
-              value={markTime ?? 0}
-              min={0}
-              max={duration}
-              step={0.1}
-              onCommit={(time) => controller.updateMark(mark.entityId, mark.markId, { time })}
-              dataName="mark-time"
-            />
-            {markGait ? (
-              <StudioSelect
-                label={words.markGait}
-                value={markGait}
-                options={GAIT_OPTIONS}
-                onChange={(value) => controller.updateMark(mark.entityId, mark.markId, { gait: value as GaitId })}
-                dataName="mark-gait"
-              />
-            ) : null}
-            <Button variant="ghost" onClick={() => controller.removeMark(mark.entityId, mark.markId)}>
-              {mark.entityId === CAMERA_LANE_ID ? words.removeKey : words.removeMark}
-            </Button>
-          </div>
-        </Surface>
-      ) : null}
     </>
   );
 }
