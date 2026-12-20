@@ -1,5 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+
+import ffmpegPath from 'ffmpeg-static';
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -32,6 +36,7 @@ type Handle = {
     layoutId: string | null;
     docVersion: number;
     title: string;
+    deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
   };
   setState(patch: Record<string, unknown>): void;
   counts(): { entities: number; labels: number; overlays: number; environments: number; frames: number };
@@ -47,6 +52,7 @@ type Handle = {
   snapSelectionToGround(): void;
   gestures(): { kind: string }[];
   gesture(gesture: Record<string, unknown>): void;
+  deliver: { useUploader(upload: (file: File) => Promise<string>): void };
 };
 declare global {
   interface Window {
@@ -58,7 +64,7 @@ declare global {
 const FRAME = { width: 640, height: 360 };
 
 /** One request the page made to the layout routes, as the stand-in server saw it. */
-type LayoutCall = { method: string; path: string; body: { title?: string; docVersion?: number; doc?: unknown } | null };
+type LayoutCall = { method: string; path: string; body: ({ title?: string; docVersion?: number; doc?: unknown } & Record<string, unknown>) | null };
 
 interface LayoutServer {
   calls: LayoutCall[];
@@ -77,9 +83,11 @@ interface LayoutServer {
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
   const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map() };
   let created = 0;
-  await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
+  let exported = 0;
+  await page.route(/\/api\/layouts(\/[^/?]+(\/exports)?)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const exportsRoute = new URL(request.url()).pathname.endsWith('/exports');
     const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
@@ -91,6 +99,13 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
     }
     const layout = id ? server.stored.get(id) : undefined;
     if (!id || !layout) return json(404, { error: 'This layout was not found.', code: 'LAYOUT_NOT_FOUND' });
+    if (exportsRoute && request.method() === 'POST') {
+      // As the real route: an export is of a version the layout has reached.
+      if (body?.docVersion !== layout.docVersion) {
+        return json(409, { error: 'Save the layout, then export.', code: 'LAYOUT_EXPORT_VERSION_UNKNOWN', docVersion: layout.docVersion });
+      }
+      return json(201, { export: { id: `e2e-export-${++exported}`, projectId: id, ...body, clipAvailable: true } });
+    }
     if (request.method() === 'GET') return json(200, { layout: { id, ...layout } });
     if (request.method() === 'PATCH') {
       if (server.conflictNext) {
@@ -574,6 +589,169 @@ test.describe('Layout Studio', () => {
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
     await expect(missing.getByRole('link', { name: 'Start a new layout' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
+    test.setTimeout(120_000);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // The spec's browser holds no session to upload under: the upload path is stood in for, and
+    // what was handed to it is kept.
+    await page.evaluate(() => {
+      const kept: { name: string; type: string; size: number }[] = [];
+      (window as unknown as { __uploaded: typeof kept }).__uploaded = kept;
+      window.__layoutStudioTest!.deliver.useUploader(async (file) => {
+        kept.push({ name: file.name, type: file.type, size: file.size });
+        return `uploads/e2e-user/${file.name}`;
+      });
+    });
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+
+    // A shape no clip model offers, set in Shoot.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('2');
+    await page.getByLabel('Shape').selectOption('2.39:1');
+
+    await page.getByRole('radio', { name: 'Deliver' }).click();
+    const clipCanvas = page.locator('canvas[data-layout-studio-clip-canvas]');
+    await expect(clipCanvas).toBeVisible();
+    await expect(page.locator('canvas[data-layout-studio-canvas]')).toBeHidden();
+    // Nothing is selected and nothing can be: the outline is gone and the view is the clip.
+    await expect(page.locator('[data-layout-studio-outline]')).toHaveCount(0);
+
+    // The models a layout clip is for, from the catalog, the documented one first and chosen.
+    const models = page.locator('[data-layout-studio-models]').getByRole('radio');
+    await expect(models.first()).toHaveAttribute('data-model', 'seedance-2-5', { timeout: 30_000 });
+    await expect(models.first()).toBeChecked();
+    expect(await models.count()).toBeGreaterThan(3);
+
+    const planLine = page.locator('[data-layout-studio-clip-plan]');
+    await expect(planLine).toContainText('7 s · 1280 × 536 · 2.39:1 · 168 frames');
+    const problem = page.locator('[data-layout-studio-problem="shape"]');
+    await expect(problem).toContainText('has no 2.39:1 shape.');
+    await saveEvidence(page, '13-deliver-does-not-fit');
+    await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
+    await expect(problem).toHaveCount(0);
+    await expect(planLine).toContainText('7 s · 1280 × 720 · 16:9 · 168 frames');
+    await expect(planLine).toContainText('It fits ');
+
+    // What is on screen is what is exported: the view's canvas holds the very frame the export draws.
+    await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 3.5 }));
+    await twoFrames(page);
+    const shown = await clipCanvas.evaluate((canvas: HTMLCanvasElement) => ({ width: canvas.width, height: canvas.height, png: canvas.toDataURL('image/png') }));
+    expect(shown).toMatchObject({ width: 1280, height: 720 });
+    const exportFrame = await page.evaluate(() => window.__layoutStudioTest!.cleanFrame({ time: 3.5, look: 'flat', width: 1280, height: 720 }));
+    expect(shown.png).toBe(exportFrame.png);
+    expect(exportFrame.colours).toBeGreaterThan(4);
+    // One context for the live view and one for the clip, whatever draws into it.
+    expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
+    await saveEvidence(page, '14-deliver-fits');
+
+    // Export.
+    const card = page.locator('[data-layout-studio-export]');
+    await card.getByRole('button', { name: 'Export layout clip' }).click();
+    await expect(card).toHaveAttribute('data-layout-studio-export', /ready|unsupported|failed/, { timeout: 90_000 });
+    const phase = await card.getAttribute('data-layout-studio-export');
+    if (phase === 'unsupported') {
+      // A browser with no H.264 encoder says so in the approved words, and nothing else is offered.
+      await expect(card).toContainText("This browser can't make the clip");
+      test.info().annotations.push({ type: 'note', description: 'This browser has no H.264 encoder: the encode was not exercised.' });
+      return;
+    }
+    expect(phase).toBe('ready');
+    const delivered = (await state()).deliver;
+    expect(delivered.clip).toMatchObject({ frames: 168 });
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Export finished, 168 frames.');
+
+    // The clip plays in the page at the size and length that were planned.
+    const player = page.locator('[data-layout-studio-clip] video');
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
+    const played = await player.evaluate((video: HTMLVideoElement) => ({ width: video.videoWidth, height: video.videoHeight, duration: video.duration }));
+    expect(played).toMatchObject({ width: 1280, height: 720 });
+    expect(played.duration).toBeGreaterThan(6.9);
+    expect(played.duration).toBeLessThan(7.1);
+    await expect(page.locator('[data-layout-studio-clip] img')).toHaveCount(2);
+    await expect(page.locator('[data-layout-studio-download]')).toHaveAttribute('download', 'street-crossing-layout.mp4');
+
+    // The file itself: H.264 in an MP4, every frame of the shot and no more.
+    const bytes = Buffer.from(
+      await page.evaluate(async (url) => {
+        const buffer = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        let binary = '';
+        for (let index = 0; index < buffer.length; index += 0x8000) binary += String.fromCharCode(...buffer.subarray(index, index + 0x8000));
+        return btoa(binary);
+      }, delivered.clip!.url),
+      'base64',
+    );
+    expect(bytes.length).toBe(delivered.clip!.bytes);
+    const clipFile = path.join(EVIDENCE_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'layout-clip-')), 'street-crossing-layout.mp4');
+    fs.mkdirSync(path.dirname(clipFile), { recursive: true });
+    fs.writeFileSync(clipFile, bytes);
+    const probe = spawnSync(ffmpegPath as unknown as string, ['-hide_banner', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8' });
+    expect(probe.stderr).toMatch(/Video: h264/);
+    expect(probe.stderr).toMatch(/1280x720/);
+    expect(Number(/frame=\s*(\d+)/.exec(probe.stderr.split('\n').reverse().find((line) => line.includes('frame=')) ?? '')?.[1])).toBe(168);
+    if (EVIDENCE_DIR) {
+      fs.writeFileSync(
+        path.join(EVIDENCE_DIR, 'export.json'),
+        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, ffmpeg: probe.stderr.split('\n').filter((line) => /Stream|Duration|frame=/.test(line)) }, null, 2)}\n`,
+      );
+    }
+
+    // Stored: the layout first (the sample had never been sent), then the clip and its two stills
+    // up the upload path, then the record, against the version the layout was stored at.
+    const handOff = page.getByRole('link', { name: 'Use in the video creator' });
+    await expect(handOff).toBeVisible({ timeout: 20_000 });
+    await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&model=seedance-2-5&aspectRatio=16%3A9');
+    const uploaded = await page.evaluate(() => (window as unknown as { __uploaded: { name: string; type: string; size: number }[] }).__uploaded);
+    expect(uploaded.map((file) => `${file.name} ${file.type}`)).toEqual([
+      'street-crossing-layout.mp4 video/mp4',
+      'street-crossing-layout-first.png image/png',
+      'street-crossing-layout-last.png image/png',
+    ]);
+    expect(uploaded[0].size).toBe(bytes.length);
+    const record = server.calls.find((call) => call.path.endsWith('/exports'))!;
+    expect(record.body).toMatchObject({
+      docVersion: (await state()).docVersion,
+      sceneId: 'scene-1',
+      shotId: 'shot-1',
+      durationS: 7,
+      fps: 24,
+      aspect: '16:9',
+      width: 1280,
+      height: 720,
+      frameCount: 168,
+      clipPath: 'uploads/e2e-user/street-crossing-layout.mp4',
+      clipContentType: 'video/mp4',
+      clipBytes: bytes.length,
+      firstFramePath: 'uploads/e2e-user/street-crossing-layout-first.png',
+      lastFramePath: 'uploads/e2e-user/street-crossing-layout-last.png',
+    });
+    await saveEvidence(page, '15-deliver-exported');
+
+    // An edit makes the clip an old one: the creator is told, and the way on is to export again.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('[data-layout-studio-clip]')).toContainText('The layout has changed since this clip was made.');
+    await expect(handOff).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('an export can be cancelled, and leaves nothing behind', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    await page.getByRole('radio', { name: 'Deliver' }).click();
+    const card = page.locator('[data-layout-studio-export]');
+    await expect(page.locator('[data-layout-studio-models]').getByRole('radio').first()).toBeVisible({ timeout: 30_000 });
+    await card.getByRole('button', { name: 'Export layout clip' }).click();
+    await card.getByRole('button', { name: 'Cancel' }).click();
+    await expect(card).toHaveAttribute('data-layout-studio-export', /cancelled|unsupported/, { timeout: 30_000 });
+    await expect(page.locator('[data-layout-studio-clip]')).toHaveCount(0);
+    // Nothing was stored for a clip that was never finished.
+    expect(server.calls.filter((call) => call.path.endsWith('/exports'))).toEqual([]);
+    // The view is the clip again, at the playhead.
+    await expect(page.locator('canvas[data-layout-studio-clip-canvas]')).toBeVisible();
   });
 
   test('help names the keys and carries the credit', async ({ page }) => {

@@ -103,6 +103,9 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       files = null;
       // A shot that is playing would move the clock under the frames being drawn.
       store.setState({ playing: false, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'checking', total: plan.frameCount } });
+      // From the first moment, so a Cancel pressed while the encoder is still arriving is heard.
+      const stop = new AbortController();
+      abort = stop;
 
       let exporter: LayoutExporter;
       try {
@@ -111,17 +114,21 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         set({ phase: 'failed' });
         return;
       }
-      if (!(await exporter.canExportLayoutClip(plan))) {
+      const supported = await exporter.canExportLayoutClip(plan);
+      if (stop.signal.aborted) {
+        set({ phase: 'cancelled' });
+        return;
+      }
+      if (!supported) {
         set({ phase: 'unsupported' });
         return;
       }
-      abort = new AbortController();
       set({ phase: 'drawing', done: 0, total: plan.frameCount });
       const outcome = await exporter.exportLayoutClip(source, plan, {
-        signal: abort.signal,
+        signal: stop.signal,
         onProgress: (done, total) => set({ done, total }),
       });
-      abort = null;
+      if (abort === stop) abort = null;
       if (!outcome.ok) {
         set({ phase: outcome.reason, done: 0 });
         return;
