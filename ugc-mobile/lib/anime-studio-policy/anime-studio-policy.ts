@@ -151,3 +151,88 @@ export const ANIME_STUDIO_FAILURE_WORDS = {
   priceChanged: 'The price changed while this was being made. Start it again to see the new price. You were charged only for what was made.',
 } as const;
 export type AnimeStudioFailureReason = keyof typeof ANIME_STUDIO_FAILURE_WORDS;
+
+/** How often a client asks after a run that is still going. */
+export const ANIME_STUDIO_POLL_MS = 4000;
+
+/** A run as its owner's clients see it (GET /api/anime-studio/runs/:id): never the brief. */
+export type AnimeStudioRunView = Readonly<{
+  id: string;
+  status: AnimeStudioStatus;
+  stageLabel: string;
+  idea: string;
+  settings: AnimeStudioSettings;
+  drawsFrame: boolean | null;
+  givenFrame: boolean;
+  rewritesUsed: number;
+  title: string | null;
+  cast: ReadonlyArray<{ screenName: string }>;
+  changeNote: string | null;
+  failureMessage: string | null;
+  quotedCredits: number;
+  frame: { generationId: string; url: string | null } | null;
+  video: { generationId: string; url: string | null } | null;
+  createdAt: string;
+  finishedAt: string | null;
+}>;
+
+const STATUSES: readonly AnimeStudioStatus[] = ['writing', 'drawing', 'filming', 'succeeded', 'failed', 'needs_credits'];
+
+function readStep(value: unknown): { generationId: string; url: string | null } | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.generationId !== 'string') return null;
+  return { generationId: record.generationId, url: typeof record.url === 'string' ? record.url : null };
+}
+
+/** Reads one run from an answer, or null for anything that is not one. */
+export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const status = record.status as AnimeStudioStatus;
+  if (typeof record.id !== 'string' || !STATUSES.includes(status)) return null;
+  const rewritesUsed = typeof record.rewritesUsed === 'number' ? record.rewritesUsed : 0;
+  return {
+    id: record.id,
+    status,
+    stageLabel: typeof record.stageLabel === 'string' ? record.stageLabel : animeStudioStageLabel(status, rewritesUsed),
+    idea: typeof record.idea === 'string' ? record.idea : '',
+    settings: readAnimeStudioSettings(record.settings),
+    drawsFrame: typeof record.drawsFrame === 'boolean' ? record.drawsFrame : null,
+    givenFrame: record.givenFrame === true,
+    rewritesUsed,
+    title: typeof record.title === 'string' ? record.title : null,
+    cast: Array.isArray(record.cast)
+      ? record.cast.flatMap((member) => (member && typeof (member as { screenName?: unknown }).screenName === 'string'
+        ? [{ screenName: (member as { screenName: string }).screenName }]
+        : []))
+      : [],
+    changeNote: typeof record.changeNote === 'string' ? record.changeNote : null,
+    failureMessage: typeof record.failureMessage === 'string' ? record.failureMessage : null,
+    quotedCredits: typeof record.quotedCredits === 'number' ? record.quotedCredits : 0,
+    frame: readStep(record.frame),
+    video: readStep(record.video),
+    createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
+    finishedAt: typeof record.finishedAt === 'string' ? record.finishedAt : null,
+  };
+}
+
+/** The start frame a person gave, as both clients send it once it is uploaded. */
+export type AnimeStudioStartFrame = Readonly<{ url: string; storagePath: string | null }>;
+
+/** The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. */
+export function animeStudioStartBody(input: {
+  idempotencyKey: string;
+  idea: string;
+  settings: AnimeStudioSettings;
+  startFrame: AnimeStudioStartFrame | null;
+  expectedCostCredits: number | null;
+}): Record<string, unknown> {
+  return {
+    idempotencyKey: input.idempotencyKey,
+    idea: normalizeAnimeStudioIdea(input.idea),
+    settings: { durationSeconds: input.settings.durationSeconds, quality: input.settings.quality },
+    ...(input.startFrame ? { startFrame: { url: input.startFrame.url, ...(input.startFrame.storagePath ? { storagePath: input.startFrame.storagePath } : {}) } } : {}),
+    ...(input.expectedCostCredits !== null ? { expectedCostCredits: input.expectedCostCredits } : {}),
+  };
+}

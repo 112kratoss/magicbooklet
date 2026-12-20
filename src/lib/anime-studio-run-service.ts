@@ -68,6 +68,7 @@ import {
   type AnimeStudioChanges,
   type AnimeStudioFailureReason,
   type AnimeStudioSettings,
+  type AnimeStudioRunView,
   type AnimeStudioStatus,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
@@ -768,25 +769,7 @@ export async function resumeAnimeStudioRun(client: SupabaseClient, userId: strin
   return (data as AnimeStudioRunRow | null) ?? run;
 }
 
-export type AnimeStudioRunDto = Readonly<{
-  id: string;
-  status: AnimeStudioStatus;
-  stageLabel: string;
-  idea: string;
-  settings: AnimeStudioSettings;
-  drawsFrame: boolean | null;
-  givenFrame: boolean;
-  rewritesUsed: number;
-  title: string | null;
-  cast: ReadonlyArray<{ screenName: string }>;
-  changeNote: string | null;
-  failureMessage: string | null;
-  quotedCredits: number;
-  frame: { generationId: string; url: string | null } | null;
-  video: { generationId: string; url: string | null } | null;
-  createdAt: string;
-  finishedAt: string | null;
-}>;
+export type AnimeStudioRunDto = AnimeStudioRunView;
 
 /** The run as its owner sees it: never the names it was written from, nor the brief. */
 export async function toAnimeStudioRunDto(

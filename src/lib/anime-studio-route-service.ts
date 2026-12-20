@@ -1,7 +1,7 @@
 import 'server-only';
 
 /**
- * HTTP for Anime Studio (docs/plans/anime-studio-plan-2026-12-21.md): quote, start, read, resume
+ * The operations of Anime Studio's routes (docs/plans/anime-studio-plan-2026-12-21.md): quote, start, read, resume
  * and list a person's runs. Every answer is the person's own run, read by the service role after
  * the person is verified; a run is driven after the answer (`after()`), and again by the webhook
  * drain and the cron.
@@ -13,12 +13,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
-import {
-  getGenerationRouteResponse,
-  postGenerationRouteResponse,
-  type GenerationRouteOperationInput,
-  type GenerationRouteResult,
-} from '@/lib/generation-route-adapter-service';
+import type {
+  UnifiedGenerationRouteInput as GenerationRouteOperationInput,
+  UnifiedGenerationRouteResult as GenerationRouteResult,
+} from '@/lib/unified-generation-route-service';
 import { generationSafetySurfaceForRequest } from '@/lib/generation-safety-surface';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import {
@@ -178,30 +176,4 @@ export async function listAnimeStudioRunsForRoute(input: GenerationRouteOperatio
   } catch (error) {
     return failure(error, 'anime_studio_list_failed');
   }
-}
-
-type RunRouteContext = { params: Promise<{ id: string }> };
-
-export function createAnimeStudioRouteHandlers() {
-  return {
-    quote: {
-      POST: (request: Request) => postGenerationRouteResponse({ request, postGenerationForRoute: quoteAnimeStudioForRoute }),
-    },
-    runs: {
-      GET: (request: Request) => getGenerationRouteResponse({ request, getGenerationForRoute: listAnimeStudioRunsForRoute }),
-      POST: (request: Request) => postGenerationRouteResponse({ request, postGenerationForRoute: createAnimeStudioRunForRoute }),
-    },
-    run: {
-      GET: async (request: Request, { params }: RunRouteContext) => {
-        const { id } = await params;
-        return getGenerationRouteResponse({ request, getGenerationForRoute: (input) => getAnimeStudioRunForRoute(input, id) });
-      },
-    },
-    resume: {
-      POST: async (request: Request, { params }: RunRouteContext) => {
-        const { id } = await params;
-        return postGenerationRouteResponse({ request, postGenerationForRoute: (input) => resumeAnimeStudioRunForRoute(input, id) });
-      },
-    },
-  };
 }
