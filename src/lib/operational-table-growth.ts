@@ -92,6 +92,10 @@ export const OPERATIONAL_TABLE_ROW_BUDGETS: Record<string, { warning: number; de
   // good until a pruning migration (the runbook's retention follow-up). A backstop against a
   // runaway agent, sized far above any steady state today.
   agent_tool_calls: { warning: 200_000, degraded: 1_000_000 },
+  // Layout Studio's history: at most 50 rows a layout (save_layout_project prunes on every save,
+  // by count and by bytes) and 50 layouts an account, each row a whole document. A backstop
+  // against the pruning failing, far above today's steady state.
+  layout_project_revisions: { warning: 250_000, degraded: 1_000_000 },
   // The app's own authorization server: one access and one refresh hash per refresh of a grant.
   // A grant's expired rows go at its next refresh and the rest a day after they expire
   // (agent_oauth_purge_expired), but a used refresh hash is kept its 90 days so a copy presented

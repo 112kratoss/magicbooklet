@@ -25,6 +25,7 @@ The layout engine and the 3D viewport in `src/vendor/blockout/` are based on **B
   > your documentation and any about/credits surface, per Section 4(d) of
   > the Apache License 2.0.
 
+- **Code that follows upstream's without being its files:** `src/lib/layout-ops.ts` and `src/lib/layout-camera-framing.ts` re-implement what upstream's editor does with the engine's generators and its framing rules (its `store.ts` and `SceneManager.ts`), as code of our own with the editor's selection, three.js and randomness taken out. Each says so in its header, and `MODIFICATIONS.md` lists the functions.
 - **Changes:** [`src/vendor/blockout/MODIFICATIONS.md`](../src/vendor/blockout/MODIFICATIONS.md) keeps upstream's own change record and lists every file Magic Booklet changed. Each changed file says so in its first lines.
 - **How the copy is held to upstream:** `src/vendor/blockout/PINS.json` records each file's SHA-256 and git blob id at the pinned commit and its SHA-256 now. `src/__tests__/layout-engine-vendor-pins.test.ts` fails on an edit that does not update the pin, the file's notice and `MODIFICATIONS.md` together, and `src/__tests__/layout-engine-purity.test.ts` fails if the engine starts to import anything but its own files or to name a browser, Node or three.js global.
 

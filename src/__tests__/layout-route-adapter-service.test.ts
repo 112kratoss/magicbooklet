@@ -1,0 +1,302 @@
+// @vitest-environment node
+import { existsSync, readFileSync } from 'node:fs';
+
+import { NextResponse } from 'next/server';
+import { describe, expect, it, vi, type Mock } from 'vitest';
+
+import { BackendRateLimitError } from '@/lib/backend-rate-limit';
+import { LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
+import {
+  createLayoutCollectionRouteHandlers,
+  createLayoutExportsRouteHandlers,
+  createLayoutHistoryRestoreRouteHandlers,
+  createLayoutHistoryRouteHandlers,
+  createLayoutProjectRouteHandlers,
+  type LayoutRouteAdapterDependencies,
+} from '@/lib/layout-route-adapter-service';
+import { routeIdentityPolicy } from '@/lib/route-identity-policy';
+
+import { LAYOUT_TEST_PROJECT as PROJECT, LAYOUT_TEST_REVISION as REVISION, LAYOUT_TEST_USER as USER } from './fixtures/layout-fake-supabase';
+
+vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
+
+// HTTP for /api/layouts. The adapter decides who is asking and how often, reads the body, and
+// sends every answer private and uncached. It passes the services exactly what a browser may say:
+// never who made the change.
+
+const userClient = { name: 'the caller’s client' } as never;
+const serviceClient = { name: 'the service role’s client' } as never;
+const okResult = (body: Record<string, unknown> = { done: true }, status: 200 | 201 = 200) =>
+  ({ ok: true, status, body }) as never;
+
+type Dependency<K extends keyof LayoutRouteAdapterDependencies> = NonNullable<LayoutRouteAdapterDependencies[K]>;
+/** A mock that keeps the real function's arguments, so a test can read what it was called with. */
+const mock = <K extends keyof LayoutRouteAdapterDependencies>(_name: K, answer: () => unknown) =>
+  vi.fn(answer as never) as unknown as Mock<Dependency<K>>;
+
+function setup(overrides: LayoutRouteAdapterDependencies = {}) {
+  const mocks = {
+    authenticateRequest: mock('authenticateRequest', async () => ({ userId: USER, supabase: userClient })),
+    createServiceClient: mock('createServiceClient', () => serviceClient),
+    enforceBackendRateLimit: mock('enforceBackendRateLimit', async () => ({ allowed: true }) as never),
+    createLayoutProject: mock('createLayoutProject', async () => okResult({ layout: { id: PROJECT } }, 201)),
+    deleteLayoutProject: mock('deleteLayoutProject', async () => okResult({ deleted: true })),
+    listLayoutExports: mock('listLayoutExports', async () => okResult({ exports: [] })),
+    listLayoutProjectHistory: mock('listLayoutProjectHistory', async () => okResult({ history: [] })),
+    listLayoutProjects: mock('listLayoutProjects', async () => okResult({ layouts: [] })),
+    readLayoutExport: mock('readLayoutExport', async () => okResult({ export: {} })),
+    readLayoutProject: mock('readLayoutProject', async () => okResult({ layout: { id: PROJECT, doc: {} } })),
+    readLayoutProjectVersion: mock('readLayoutProjectVersion', async () => okResult({ layout: { id: PROJECT } })),
+    recordLayoutExport: mock('recordLayoutExport', async () => okResult({ export: {} }, 201)),
+    restoreLayoutProjectRevision: mock('restoreLayoutProjectRevision', async () => okResult({ layout: { id: PROJECT } })),
+    saveLayoutProject: mock('saveLayoutProject', async () => okResult({ layout: { id: PROJECT } })),
+  } satisfies LayoutRouteAdapterDependencies;
+  // An override is a mock too, so the calls of whichever was used can be read off `dependencies`.
+  const dependencies = Object.assign(mocks, overrides) as typeof mocks;
+  return {
+    dependencies,
+    collection: createLayoutCollectionRouteHandlers({ dependencies }),
+    project: createLayoutProjectRouteHandlers({ dependencies }),
+    history: createLayoutHistoryRouteHandlers({ dependencies }),
+    restore: createLayoutHistoryRestoreRouteHandlers({ dependencies }),
+    exports: createLayoutExportsRouteHandlers({ dependencies }),
+  };
+}
+
+const url = (path = '') => `https://magicbooklet.test/api/layouts${path}`;
+const request = (path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) =>
+  new Request(url(path), {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+  });
+const ofProject = { params: Promise.resolve({ id: PROJECT }) };
+const ofRevision = { params: Promise.resolve({ id: PROJECT, entryId: REVISION }) };
+const isPrivate = (response: Response) => expect(response.headers.get('cache-control')).toMatch(/private, no-store/u);
+
+describe('who is asking', () => {
+  it('answers what admission answered, and runs nothing, when the caller is not admitted', async () => {
+    const refused = NextResponse.json({ error: 'Sign in.', code: 'UNAUTHENTICATED' }, { status: 401 });
+    const { dependencies, collection, project, exports, restore } = setup({ authenticateRequest: vi.fn(async () => refused) });
+
+    for (const response of [
+      await collection.GET(request('')),
+      await collection.POST(request('', 'POST', {})),
+      await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: 'x' }), ofProject),
+      await project.DELETE(request(`/${PROJECT}`, 'DELETE'), ofProject),
+      await restore.POST(request(`/${PROJECT}/history/${REVISION}/restore`, 'POST', { docVersion: 1 }), ofRevision),
+      await exports.POST(request(`/${PROJECT}/exports`, 'POST', {}), ofProject),
+    ]) {
+      expect(response.status).toBe(401);
+      isPrivate(response);
+    }
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+    for (const service of ['createLayoutProject', 'saveLayoutProject', 'deleteLayoutProject', 'restoreLayoutProjectRevision', 'recordLayoutExport', 'listLayoutProjects'] as const) {
+      expect(dependencies[service]).not.toHaveBeenCalled();
+    }
+  });
+
+  it('lists every route as one for registered accounts, and each route file is a thin shell over this adapter', () => {
+    const routes = {
+      '/api/layouts': 'createLayoutCollectionRouteHandlers',
+      '/api/layouts/[id]': 'createLayoutProjectRouteHandlers',
+      '/api/layouts/[id]/history': 'createLayoutHistoryRouteHandlers',
+      '/api/layouts/[id]/history/[entryId]/restore': 'createLayoutHistoryRestoreRouteHandlers',
+      '/api/layouts/[id]/exports': 'createLayoutExportsRouteHandlers',
+    };
+    for (const [route, factory] of Object.entries(routes)) {
+      expect(routeIdentityPolicy(route), route).toBe('registered');
+      const file = `src/app${route}/route.ts`;
+      expect(existsSync(file), file).toBe(true);
+      const source = readFileSync(file, 'utf8');
+      expect(source).toContain(`import { ${factory} } from '@/lib/layout-route-adapter-service';`);
+      expect(source.trim().split('\n')).toHaveLength(3);
+    }
+  });
+});
+
+describe('how often', () => {
+  it('counts each change against its own limit for the account, and no read against any', async () => {
+    const { dependencies, collection, project, history, restore, exports } = setup();
+    await collection.GET(request(''));
+    await project.GET(request(`/${PROJECT}`), ofProject);
+    await history.GET(request(`/${PROJECT}/history`), ofProject);
+    await exports.GET(request(`/${PROJECT}/exports`), ofProject);
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+
+    await collection.POST(request('', 'POST', {}));
+    await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: 'x' }), ofProject);
+    await project.DELETE(request(`/${PROJECT}`, 'DELETE'), ofProject);
+    await restore.POST(request(`/${PROJECT}/history/${REVISION}/restore`, 'POST', { docVersion: 1 }), ofRevision);
+    await exports.POST(request(`/${PROJECT}/exports`, 'POST', {}), ofProject);
+
+    expect(dependencies.enforceBackendRateLimit.mock.calls.map(([client, options]) => [client, options.scope, options.key])).toEqual([
+      [serviceClient, 'layout:mutate', USER],
+      [serviceClient, 'layout:save', USER],
+      [serviceClient, 'layout:mutate', USER],
+      [serviceClient, 'layout:mutate', USER],
+      [serviceClient, 'layout:export', USER],
+    ]);
+  });
+
+  it('answers 429 with when to come back, and does not save, once the limit is spent', async () => {
+    const spent = new BackendRateLimitError({
+      allowed: false,
+      limit: 600,
+      remaining: 0,
+      resetAt: '2026-12-20T10:00:00.000Z',
+      retryAfterSeconds: 42,
+    } as never);
+    const { dependencies, project } = setup({ enforceBackendRateLimit: vi.fn(async () => { throw spent; }) });
+    const response = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: 'x' }), ofProject);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED', limit: 600 });
+    isPrivate(response);
+    expect(dependencies.saveLayoutProject).not.toHaveBeenCalled();
+  });
+
+  it('answers 500 and does not save when the limit itself cannot be read', async () => {
+    const { dependencies, project } = setup({ enforceBackendRateLimit: vi.fn(async () => { throw new Error('db down'); }) });
+    const response = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: 'x' }), ofProject);
+    expect(response.status).toBe(500);
+    expect(JSON.stringify(await response.json())).not.toContain('db down');
+    expect(dependencies.saveLayoutProject).not.toHaveBeenCalled();
+  });
+});
+
+describe('what is passed on', () => {
+  it('saves with the caller’s two clients and only the three things a browser may say', async () => {
+    const { dependencies, project } = setup();
+    const doc = { name: 'Jetty at dusk' };
+    const response = await project.PATCH(
+      request(`/${PROJECT}`, 'PATCH', { docVersion: 4, doc, title: 'Jetty at dusk', actor: 'assistant', kind: 'restore', userId: 'someone-else' }),
+      ofProject,
+    );
+    expect(response.status).toBe(200);
+    isPrivate(response);
+    expect(dependencies.saveLayoutProject.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT, input: { docVersion: 4, doc, title: 'Jetty at dusk' } }],
+    ]);
+  });
+
+  it('creates with the title and the document, and answers 201', async () => {
+    const { dependencies, collection } = setup();
+    const response = await collection.POST(request('', 'POST', { title: 'A', doc: { name: 'A' }, actor: 'agent' }));
+    expect(response.status).toBe(201);
+    expect(dependencies.createLayoutProject.mock.calls).toEqual([
+      [{ serviceClient, userId: USER, input: { title: 'A', doc: { name: 'A' } } }],
+    ]);
+  });
+
+  it('creates an empty layout from an empty body', async () => {
+    const { dependencies, collection } = setup();
+    expect((await collection.POST(request('', 'POST'))).status).toBe(201);
+    expect(dependencies.createLayoutProject.mock.calls[0]![0].input).toEqual({ title: undefined, doc: undefined });
+  });
+
+  it('reads a layout whole, or only where it is with ?view=version', async () => {
+    const { dependencies, project } = setup();
+    await project.GET(request(`/${PROJECT}`), ofProject);
+    expect(dependencies.readLayoutProject.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
+    expect(dependencies.readLayoutProjectVersion).not.toHaveBeenCalled();
+
+    await project.GET(request(`/${PROJECT}?view=version`), ofProject);
+    expect(dependencies.readLayoutProjectVersion.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
+    expect(dependencies.readLayoutProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores a revision of a layout from the version the caller names', async () => {
+    const { dependencies, restore } = setup();
+    await restore.POST(request(`/${PROJECT}/history/${REVISION}/restore`, 'POST', { docVersion: 7, actor: 'agent' }), ofRevision);
+    expect(dependencies.restoreLayoutProjectRevision.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT, entryId: REVISION, input: { docVersion: 7 } }],
+    ]);
+  });
+
+  it('deletes, lists the history and the exports, and records an export, each for the caller', async () => {
+    const { dependencies, project, history, exports } = setup();
+    await project.DELETE(request(`/${PROJECT}`, 'DELETE'), ofProject);
+    await history.GET(request(`/${PROJECT}/history`), ofProject);
+    await exports.GET(request(`/${PROJECT}/exports`), ofProject);
+    const recorded = await exports.POST(request(`/${PROJECT}/exports`, 'POST', { shotId: 'sh1' }), ofProject);
+
+    expect(dependencies.deleteLayoutProject.mock.calls).toEqual([[{ serviceClient, userId: USER, projectId: PROJECT }]]);
+    expect(dependencies.listLayoutProjectHistory.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
+    expect(dependencies.listLayoutExports.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT }],
+    ]);
+    expect(dependencies.readLayoutExport).not.toHaveBeenCalled();
+    expect(dependencies.recordLayoutExport.mock.calls).toEqual([
+      [{ serviceClient, userId: USER, projectId: PROJECT, input: { shotId: 'sh1' } }],
+    ]);
+    expect(recorded.status).toBe(201);
+  });
+
+  it('reads one export with ?export=, and sends on the answer that its clip is gone', async () => {
+    const gone = {
+      ok: false,
+      status: 410,
+      body: { error: 'Gone.', code: 'LAYOUT_EXPORT_CLIP_GONE', export: { id: REVISION, shotId: 'sh1', clipAvailable: false } },
+    } as never;
+    const { dependencies, exports } = setup({ readLayoutExport: mock('readLayoutExport', async () => gone) });
+    const response = await exports.GET(request(`/${PROJECT}/exports?export=${REVISION}`), ofProject);
+
+    expect(response.status).toBe(410);
+    expect(await response.json()).toEqual({
+      error: 'Gone.',
+      code: 'LAYOUT_EXPORT_CLIP_GONE',
+      export: { id: REVISION, shotId: 'sh1', clipAvailable: false },
+    });
+    isPrivate(response);
+    expect(dependencies.readLayoutExport.mock.calls).toEqual([
+      [{ supabase: userClient, serviceClient, userId: USER, projectId: PROJECT, exportId: REVISION }],
+    ]);
+    expect(dependencies.listLayoutExports).not.toHaveBeenCalled();
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+  });
+
+  it('sends a refusal with its status, its code and whatever the service said with it', async () => {
+    const conflict = { ok: false, status: 409, body: { error: 'Newer changes.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 } } as never;
+    const { project } = setup({ saveLayoutProject: vi.fn(async () => conflict) });
+    const response = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 4, title: 'x' }), ofProject);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'Newer changes.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 });
+    isPrivate(response);
+  });
+});
+
+describe('the body', () => {
+  it('refuses a body that says it is over the cap without reading it', async () => {
+    const { dependencies, project } = setup();
+    const response = await project.PATCH(
+      request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: 'x' }, { 'content-length': String(LAYOUT_STORAGE_LIMITS.requestBytes + 1) }),
+      ofProject,
+    );
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ code: 'LAYOUT_TOO_LARGE', limit: LAYOUT_STORAGE_LIMITS.requestBytes });
+    expect(dependencies.saveLayoutProject).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body that is over the cap whatever it says of itself', async () => {
+    const { dependencies, project } = setup();
+    // Three bytes a character: under the cap by count, over it by size.
+    const padding = '日'.repeat(Math.ceil(LAYOUT_STORAGE_LIMITS.requestBytes / 3) + 10);
+    const response = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, title: padding }), ofProject);
+    expect(response.status).toBe(413);
+    expect(dependencies.saveLayoutProject).not.toHaveBeenCalled();
+  });
+
+  it.each([['not JSON', '{"docVersion": 1,'], ['a list', '[{"docVersion":1}]'], ['a bare value', '7'], ['null', 'null']])(
+    'refuses %s',
+    async (_what, body) => {
+      const { dependencies, project, collection } = setup();
+      const response = await project.PATCH(request(`/${PROJECT}`, 'PATCH', body), ofProject);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 'LAYOUT_REQUEST_INVALID' });
+      isPrivate(response);
+      expect((await collection.POST(request('', 'POST', body))).status).toBe(400);
+      expect(dependencies.saveLayoutProject).not.toHaveBeenCalled();
+      expect(dependencies.createLayoutProject).not.toHaveBeenCalled();
+    },
+  );
+});

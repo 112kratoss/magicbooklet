@@ -237,6 +237,23 @@ became `@/vendor/blockout/engine/*`).
 Not ported: `platform-portability.test.ts` (desktop paths and FFmpeg) and
 `sbom-utils.test.ts` (a build script), which test code that was not taken.
 
+## Code adapted from upstream outside this folder
+
+Two of Magic Booklet's own modules re-implement logic of upstream's editor,
+which was not taken as files. They are Magic Booklet's code, written against
+this folder's engine, and each says in its header what it follows:
+
+- `src/lib/layout-ops.ts`: applying a camera move, a motion or an action preset
+  and staging a routine follow what `applyCameraMove`
+  (`src/renderer/viewport/SceneManager.ts`) and `spawnChoreography`,
+  `choreographEntities`, `applyMotionToEntities` and `applyActionToEntities`
+  (`src/renderer/store.ts`) do with the engine's generators. Changed: the
+  subject is named by id where the editor took the selection, and ids and
+  seeds are given or derived where the editor drew them at random.
+- `src/lib/layout-camera-framing.ts`: the two-shot, over-the-shoulder and
+  top-down framing rules follow `applyFraming`
+  (`src/renderer/viewport/SceneManager.ts`), as plain maths with no three.js.
+
 ## How a change to this folder is made
 
 `PINS.json` records, for every file here, its SHA-256 and git blob id at the
