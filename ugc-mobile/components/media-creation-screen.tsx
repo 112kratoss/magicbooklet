@@ -207,7 +207,7 @@ import {
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
-import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
+import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH } from '@/lib/model-catalog/protocol';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
 import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limits';
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
@@ -224,10 +224,13 @@ import { showActionSheet } from '@/lib/action-sheet';
 import { useEnhanceWriterChoice } from '@/lib/enhance-writer-choice';
 import {
   ENHANCE_WRITER_OPTIONS,
+  FAST_ENHANCE_WRITER,
+  enhanceButtonWords,
   enhanceFellBackNoteFor,
   enhanceWriterCostCredits,
   enhanceWriterLabel,
   enhanceWriterPriceLabel,
+  type EnhanceWriterId,
 } from '@/lib/enhance-writers/enhance-writers';
 
 // The space each reference rail keeps after its last item: its scroller's end padding, and where
@@ -822,20 +825,25 @@ function enhanceBusyWord(verb: EnhanceVerb, longWait: boolean) {
 }
 
 /**
- * An Enhance button's words. Every press debits the enhancer's price, so the button states it, and
- * so does what is announced while the press runs, as on the web button.
+ * An Enhance button's words: who writes the press and its price, "Enhance · Fast · 2 credits", so
+ * the writer chip beside it reads as the writer (owner, 2026-12-20). Every press debits that price,
+ * so the button states it, and so does what is announced while the press runs, as on the web button.
  */
-function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean, longWait = false, cost = PROMPT_ENHANCEMENT_COST_CREDITS) {
-  const word = busy ? enhanceBusyWord(verb, longWait) : verb;
+function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean, longWait = false, writer: EnhanceWriterId = FAST_ENHANCE_WRITER) {
+  const word = busy ? enhanceBusyWord(verb, longWait) : enhanceButtonWords(verb, writer);
+  const cost = enhanceWriterCostCredits(writer);
   return {
     label: busy ? word : withCreditCost(word, cost),
     accessibilityLabel: withCreditCost(word, cost),
   };
 }
 
-/** A shot's Enhance names its shot, so it is not taken for the prompt's, priced as every Enhance is. */
-function shotEnhanceButtonLabels(shotNumber: number, busy: boolean, longWait = false, cost = PROMPT_ENHANCEMENT_COST_CREDITS) {
-  const word = `${busy ? enhanceBusyWord('Enhance', longWait) : 'Enhance'} shot ${shotNumber}`;
+/** A shot's Enhance names its shot, so it is not taken for the prompt's, with its writer and price. */
+function shotEnhanceButtonLabels(shotNumber: number, busy: boolean, longWait = false, writer: EnhanceWriterId = FAST_ENHANCE_WRITER) {
+  const word = busy
+    ? `${enhanceBusyWord('Enhance', longWait)} shot ${shotNumber}`
+    : enhanceButtonWords(`Enhance shot ${shotNumber}`, writer);
+  const cost = enhanceWriterCostCredits(writer);
   return {
     label: busy ? word : withCreditCost(word, cost),
     accessibilityLabel: withCreditCost(word, cost),
@@ -4514,7 +4522,6 @@ function ImagePromptComposer({
 }) {
   const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const [enhanceWriter] = useEnhanceWriterChoice();
-  const enhanceCost = enhanceWriterCostCredits(enhanceWriter);
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -4616,7 +4623,7 @@ function ImagePromptComposer({
       </View>
 
         <View testID="composer-action-grid" style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing, enhanceLongWait, enhanceCost)} onPress={onEnhance} disabled={isEnhancing} accent />
+          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing} accent />
         </View>
 
         <EnhanceControlsRow
@@ -4868,7 +4875,7 @@ function CompactShotEditor({
   const shotMeters = catalogPromptMeters(draft, model).shots;
   const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const [enhanceWriter] = useEnhanceWriterChoice();
-  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing, enhanceLongWait, enhanceWriterCostCredits(enhanceWriter));
+  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing, enhanceLongWait, enhanceWriter);
   // A shot with no words has nothing to enhance, as the web's per-shot button says by being off.
   const shotEnhanceDisabled = isEnhancing || !selectedShot?.prompt.trim();
 
@@ -5095,7 +5102,6 @@ function VideoCreatorComposer({
 }) {
   const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const [enhanceWriter] = useEnhanceWriterChoice();
-  const enhanceCost = enhanceWriterCostCredits(enhanceWriter);
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -5396,7 +5402,7 @@ function VideoCreatorComposer({
       )}
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceCost)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
       </View>
 
         <EnhanceControlsRow
@@ -5858,7 +5864,6 @@ function MotionCreatorComposer({
 }) {
   const enhanceLongWait = useEnhanceLongWait(isEnhancing);
   const [enhanceWriter] = useEnhanceWriterChoice();
-  const enhanceCost = enhanceWriterCostCredits(enhanceWriter);
   const theme = useAppTheme();
   const promptInputRef = useRef<TextInput>(null);
   useFocusRequest(promptFocusRequest, promptInputRef);
@@ -5967,7 +5972,7 @@ function MotionCreatorComposer({
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceCost)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
       </View>
 
         <EnhanceControlsRow

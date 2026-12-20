@@ -70,6 +70,15 @@ export function enhanceWriterLabel(writer: EnhanceWriterId): string {
   return ENHANCE_WRITER_OPTIONS.find((option) => option.id === writer)?.label ?? 'Fast';
 }
 
+/**
+ * The Enhance button's words with who writes the press, "Enhance · Fast", so the writer chip beside
+ * it reads as the writer (owner, 2026-12-20: "in the text here say, enhance, fast 2 credits"). Each
+ * client adds the price its own way.
+ */
+export function enhanceButtonWords(verb: string, writer: EnhanceWriterId): string {
+  return `${verb} · ${enhanceWriterLabel(writer)}`;
+}
+
 /** "2 credits", "15 credits": a writer's price as the picker and the Enhance button show it. */
 export function enhanceWriterPriceLabel(writer: EnhanceWriterId): string {
   const cost = enhanceWriterCostCredits(writer);

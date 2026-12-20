@@ -1726,7 +1726,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         node.props.style?.borderRadius === 24 &&
         node.props.style?.flexDirection === 'row',
     );
-    expect(actionColumns.map((node) => node.props.accessibilityLabel)).toEqual(['Enhance · 2 credits']);
+    expect(actionColumns.map((node) => node.props.accessibilityLabel)).toEqual(['Enhance · Fast · 2 credits']);
     const referenceRail = tree!.root.findByProps({ testID: 'image-reference-rail' });
     expect(referenceRail.props.style).not.toEqual(expect.objectContaining({ borderTopWidth: expect.any(Number) }));
   });
@@ -1742,7 +1742,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     });
 
     const labels = tree!.root.findAll((node) => String(node.type) === 'pressable').map((node) => node.props.accessibilityLabel);
-    expect(labels).toContain('Enhance · 2 credits');
+    expect(labels).toContain('Enhance · Fast · 2 credits');
     expect(labels).not.toContain('Templates');
     expect(labels).not.toContain('Reference');
     expect(labels).not.toContain('Inputs');
@@ -3425,7 +3425,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     });
 
     renderer.act(() => {
-      findPressableByText(tree!.root, 'Enhance · 2 credits').props.onPress();
+      findPressableByText(tree!.root, 'Enhance · Fast · 2 credits').props.onPress();
     });
 
     const text = collectText(tree!.root);
@@ -5064,7 +5064,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       tree!.root.findAll((node) => String(node.type) === 'textinput')[0].props.onChangeText('serum on a stone');
     });
     await renderer.act(async () => {
-      await findPressableByText(tree!.root, 'Enhance · 2 credits').props.onPress();
+      await findPressableByText(tree!.root, 'Enhance · Fast · 2 credits').props.onPress();
     });
 
     expect(aiDataConsentState.ensure).toHaveBeenCalledTimes(1);
@@ -6879,7 +6879,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(tree!.root.findAllByProps({ accessibilityLabel: 'Undo enhancement' })).toHaveLength(0);
 
     await renderer.act(async () => {
-      await findPressableByText(tree!.root, 'Enhance · 2 credits').props.onPress();
+      await findPressableByText(tree!.root, 'Enhance · Fast · 2 credits').props.onPress();
     });
 
     expect(authState.api.enhancePrompt).toHaveBeenCalledWith(expect.objectContaining({
@@ -9043,7 +9043,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         authState.api.enhancePrompt.mockReset().mockResolvedValue({ enhancedPrompt: 'Open on the door, then @turn, slowly.' });
         const tree = await open(<MediaCreationScreen initialTool="video" />);
 
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
         expect(authState.api.enhancePrompt.mock.calls[0][0].context).toMatchObject({
           hasStartImage: true,
           hasEndImage: false,
@@ -10421,10 +10421,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       ] as const)('states its price on the %s creator, and keeps it in what is announced while it runs', async (tool, promptLabel) => {
         authState.api.enhancePrompt.mockReturnValue(new Promise(() => undefined));
         const tree = await open(<MediaCreationScreen initialTool={tool} />);
-        expect(collectText(labelled(tree.root, 'Enhance · 2 credits'))).toContain('Enhance · 2 credits');
+        expect(collectText(labelled(tree.root, 'Enhance · Fast · 2 credits'))).toContain('Enhance · Fast · 2 credits');
 
         await typePrompt(tree, 'A dancer turns', promptLabel);
-        await pressAndLook(labelled(tree.root, 'Enhance · 2 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Fast · 2 credits'));
         const running = labelled(tree.root, 'Enhancing · 2 credits');
         expect(collectText(running)).toContain('Enhancing');
         expect(running.props.disabled).toBe(true);
@@ -10466,7 +10466,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         expect(labelled(tree.root, 'Enhance writer, Claude Opus 5.5, 15 credits')).toBeTruthy();
 
         await typePrompt(tree, 'Two rivals duel on a rooftop');
-        await pressAndLook(labelled(tree.root, 'Enhance · 15 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Claude Opus 5.5 · 15 credits'));
         expect(authState.api.enhancePrompt.mock.lastCall?.[0]).toMatchObject({ writer: 'claude-opus-5.5' });
         expect(collectText(tree.root)).toContain('Claude Opus 5.5 couldn’t answer, so Fast wrote it. 13 credits refunded.');
       });
@@ -10489,7 +10489,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         // Polish has no level, as on the web: the named sentence is kept as written.
         expect(tree.root.findAllByProps({ accessibilityLabel: 'Full enhancement' })).toHaveLength(0);
         expect(text(tree)).toContain('Your @references stay as written. Polish only adds light visual detail around them.');
-        await renderer.act(async () => { await labelled(tree.root, 'Polish · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Polish · Fast · 2 credits').props.onPress(); });
 
         expect(authState.api.enhancePrompt).toHaveBeenCalledWith({
           medium: 'image',
@@ -10516,7 +10516,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         // The notes speak of the prompt the enhancer wrote, so an edit takes them away.
         await typePrompt(tree, 'A bottle on linen');
         expect(tree.root.findAllByProps({ testID: 'prompt-quality-notes' })).toHaveLength(0);
-        expect(labelled(tree.root, 'Enhance · 2 credits')).toBeTruthy();
+        expect(labelled(tree.root, 'Enhance · Fast · 2 credits')).toBeTruthy();
         expect(tree.root.findAllByProps({ accessibilityLabel: 'Full enhancement' })).not.toHaveLength(0);
       });
 
@@ -10528,7 +10528,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         authState.api.enhancePrompt.mockResolvedValue({ enhancedPrompt: 'A bottle on linen, morning light.' });
         const tree = await open(<MediaCreationScreen initialTool="image" />);
 
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
         const context = authState.api.enhancePrompt.mock.calls[0][0].context;
         expect(context).toMatchObject({ referenceImageCount: 1, elementReferences: [{ handle: '@alpha', displayName: 'Alpha' }] });
         expect(context).not.toHaveProperty('elementEnhancementMode');
@@ -10554,8 +10554,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         it('enhances the shot on screen at its stated price, and writes back that shot alone', async () => {
           authState.api.enhancePrompt.mockResolvedValue({ enhancedPrompt: 'She walks in slowly, lit from the hall.', remainingCredits: 900 });
           const tree = await openStory();
-          const enhanceShot = labelled(tree.root, 'Enhance shot 2 · 2 credits');
-          expect(collectText(enhanceShot)).toContain('Enhance shot 2 · 2 credits');
+          const enhanceShot = labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits');
+          expect(collectText(enhanceShot)).toContain('Enhance shot 2 · Fast · 2 credits');
 
           await renderer.act(async () => { await enhanceShot.props.onPress(); });
           await settle();
@@ -10585,7 +10585,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         it('sends nothing without permission, and keeps the shot as written when the enhancer refuses', async () => {
           aiDataConsentState.ensure.mockResolvedValue(false);
           const tree = await openStory();
-          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 2 · 2 credits').props.onPress(); });
+          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits').props.onPress(); });
           expect(authState.api.enhancePrompt).not.toHaveBeenCalled();
 
           aiDataConsentState.ensure.mockResolvedValue(true);
@@ -10593,7 +10593,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             status: 402,
             details: { error: 'Insufficient credits. Enhancing a prompt costs 2 credits.', remainingCredits: 1 },
           }));
-          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 2 · 2 credits').props.onPress(); });
+          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits').props.onPress(); });
 
           expect(shotPrompt(tree)).toBe('She walks in');
           expect(collectText(tree.root.findByProps({ testID: 'video-shot-editor' })))
@@ -10605,7 +10605,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           const answer = answerLater();
           const tree = await openStory();
 
-          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · 2 credits'));
+          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits'));
           renderer.act(() => { tree.root.findByProps({ testID: 'selected-shot-prompt' }).props.onChangeText('She runs in'); });
           await settle();
           await answer({ enhancedPrompt: 'She walks in slowly, lit from the hall.', remainingCredits: 900 });
@@ -10627,7 +10627,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           const answer = answerLater();
           const tree = await openStory();
 
-          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · 2 credits'));
+          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits'));
           renderer.act(() => { tree.root.findByProps({ testID: 'selected-shot-prompt' }).props.onChangeText('She runs in'); });
           await settle();
           await answer({ enhancedPrompt: 'She walks in slowly, lit from the hall.' });
@@ -10645,14 +10645,14 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           const answer = answerLater();
           const tree = await openStory();
 
-          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · 2 credits'));
+          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits'));
           renderer.act(() => { tree.root.findByProps({ testID: 'selected-shot-prompt' }).props.onChangeText('She runs in'); });
           await settle();
           renderer.act(() => { labelled(tree.root, 'Edit shot 1').props.onPress(); });
           await answer({ enhancedPrompt: 'She walks in slowly, lit from the hall.' });
 
           authState.api.enhancePrompt.mockResolvedValueOnce({ enhancedPrompt: 'A door opens onto a dark hall.' });
-          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 1 · 2 credits').props.onPress(); });
+          await renderer.act(async () => { await labelled(tree.root, 'Enhance shot 1 · Fast · 2 credits').props.onPress(); });
           expect(shotPrompt(tree)).toBe('A door opens onto a dark hall.');
 
           renderer.act(() => { labelled(tree.root, 'Edit shot 2').props.onPress(); });
@@ -10664,7 +10664,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           const answer = answerLater();
           const tree = await openStory();
 
-          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · 2 credits'));
+          await pressAndLook(labelled(tree.root, 'Enhance shot 2 · Fast · 2 credits'));
           renderer.act(() => { labelled(tree.root, 'Remove shot 2').props.onPress(); });
           await settle();
           vi.mocked(Haptics.notificationAsync).mockClear();
@@ -10688,7 +10688,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const answer = answerLater();
         const tree = await open(<MediaCreationScreen initialTool="video" />);
 
-        await pressAndLook(labelled(tree.root, 'Enhance · 2 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Fast · 2 credits'));
         await typePrompt(tree, 'A door opens slowly');
         renderer.act(() => { labelled(tree.root, 'Multi-shot').props.onPress(); });
         await answer({ enhancedPrompt: 'A door opens onto a dark hall.' });
@@ -10703,7 +10703,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const tree = await open(<MediaCreationScreen initialTool="image" />);
         await typePrompt(tree, 'A bottle on linen');
 
-        await pressAndLook(labelled(tree.root, 'Enhance · 2 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Fast · 2 credits'));
         await typePrompt(tree, 'A bottle on oak');
         await answer({ enhancedPrompt: 'A bottle on linen, morning light.' });
         expect(hasLabel(tree.root, 'Use enhanced prompt')).toBe(true);
@@ -10722,7 +10722,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const prompt = () => tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value as string;
         await typePrompt(tree, 'A bottle on linen');
 
-        await pressAndLook(labelled(tree.root, 'Enhance · 2 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Fast · 2 credits'));
         await typePrompt(tree, 'A bottle on oak');
         await answer({ enhancedPrompt: 'A bottle on linen, morning light.', remainingCredits: 900 });
 
@@ -10746,7 +10746,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const tree = await open(<MediaCreationScreen initialTool="image" />);
         await typePrompt(tree, 'A bottle on linen');
 
-        await pressAndLook(labelled(tree.root, 'Enhance · 2 credits'));
+        await pressAndLook(labelled(tree.root, 'Enhance · Fast · 2 credits'));
         await answer({ enhancedPrompt: 'A bottle on linen, morning light.' });
 
         expect(tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('A bottle on linen, morning light.');
@@ -10761,7 +10761,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         }));
         const tree = await open(<MediaCreationScreen initialTool="image" />);
         await typePrompt(tree, 'A bottle on linen');
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
 
         expect(authState.updateCredits).toHaveBeenCalledWith(950);
         expect(text(tree)).toContain('Prompt enhancement failed. Your credits have been refunded.');
@@ -11375,7 +11375,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         authState.api.enhancePrompt.mockResolvedValue({ enhancedPrompt: 'Place @product on a marble counter, glossy reflections.', remainingCredits: 900 });
         const tree = await openImageRemix();
 
-        await renderer.act(async () => { await labelled(tree.root, 'Polish · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Polish · Fast · 2 credits').props.onPress(); });
 
         expect(authState.api.enhancePrompt).toHaveBeenCalledWith(expect.objectContaining({
           prompt: 'Place @product on a marble counter',
@@ -11487,7 +11487,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             remixSource={{ generationId: 'gen-9', postId: 'post-9', title: 'Night run & co', creatorLabel: '@ana', thumbnailUrl: 'https://cdn.example.com/t.jpg?x=1&y=2' }}
           />,
         );
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
 
         const returnTo = pushedReturnTo();
         expect(returnTo.split('?')[0]).toBe('/create/video');
@@ -11510,7 +11510,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           <MediaCreationScreen initialTool="video" remixSource={{ generationId: 'gen-9', title: 'Night run', creatorLabel: '@ana' }} />,
         );
         await typePrompt(tree, 'A night run');
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
 
         expect(paramsAfterReturn(pushedReturnTo())).toEqual({ remix: 'gen-9', sourceTitle: 'Night run', sourceCreator: '@ana' });
       });
@@ -11519,7 +11519,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const tree = await open(<MediaCreationScreen initialTool="image" insideTab />);
         renderer.act(() => { labelled(tree.root, 'Video').props.onPress(); });
         await typePrompt(tree, 'A dancer turns');
-        await renderer.act(async () => { await labelled(tree.root, 'Enhance · 2 credits').props.onPress(); });
+        await renderer.act(async () => { await labelled(tree.root, 'Enhance · Fast · 2 credits').props.onPress(); });
 
         expect(routerState.push).toHaveBeenCalledWith({ pathname: '/join', params: { returnTo: '/(tabs)/creator?tool=image' } });
       });

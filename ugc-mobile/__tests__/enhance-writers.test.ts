@@ -6,6 +6,7 @@ import {
   ADVANCED_ENHANCE_WRITER_IDS,
   ENHANCE_WRITER_OPTIONS,
   FAST_ENHANCE_WRITER,
+  enhanceButtonWords,
   enhanceFellBackNote,
   enhanceFellBackNoteFor,
   enhanceWriterCostCredits,
@@ -42,6 +43,13 @@ describe('Enhance writers', () => {
     ]);
     expect(enhanceWriterCostCredits('fast')).toBe(2);
     expect(enhanceWriterCostCredits('claude-opus-5.5')).toBe(15);
+  });
+
+  // Owner, 2026-12-20: "in the text here say, enhance, fast 2 credits".
+  it('name the writer on the Enhance button, so the chip beside it reads as who writes', () => {
+    expect(enhanceButtonWords('Enhance', 'fast')).toBe('Enhance · Fast');
+    expect(enhanceButtonWords('Polish', 'gemini-4-argon')).toBe('Polish · Gemini 4 Argon');
+    expect(enhanceButtonWords('Enhance shot 2', 'claude-opus-5.5')).toBe('Enhance shot 2 · Claude Opus 5.5');
   });
 
   it('read a stored or sent choice they do not hold as Fast', () => {

@@ -5,6 +5,7 @@ import { Sparkles, Loader2, AlertCircle, Undo2, ChevronDown } from 'lucide-react
 import {
     ENHANCE_WRITER_OPTIONS,
     FAST_ENHANCE_WRITER,
+    enhanceButtonWords,
     enhanceWriterPriceLabel,
     readEnhanceWriterChoice,
     type EnhanceWriterId,
@@ -382,8 +383,11 @@ export default function EnhancePromptButton({
     const isToolbar = variant === 'toolbar';
     // The service debits by the same list, so the price on the button is the charge.
     const priceLabel = enhanceWriterPriceLabel(writer);
+    // The button names who writes the press, "Enhance · Fast", as the app's does, so the picker
+    // beside it reads as the writer (owner, 2026-12-20: "in the text here say, enhance, fast 2 credits").
+    const buttonWords = isEnhancing ? loadingLabel : enhanceButtonWords(label, writer);
     // The price as a phrase of its own: the two spans can run together ("Enhance2 credits").
-    const enhanceLabel = `${isEnhancing ? loadingLabel : label}, ${priceLabel}`;
+    const enhanceLabel = `${buttonWords}, ${priceLabel}`;
 
     // Who writes it, beside Full and Light, which say how much it rewrites. A native select: the
     // browser's own list, keyboard and screen-reader reading, with each writer's price in it.
@@ -486,7 +490,7 @@ export default function EnhancePromptButton({
                     >
                         <span className="flex items-center gap-2">
                             {isEnhancing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                            {isEnhancing ? loadingLabel : label}
+                            {buttonWords}
                         </span>
                         {/* The price keeps to one line: where the tile is too narrow for both it takes the next. */}
                         {isEnhancing ? null : (
@@ -524,7 +528,7 @@ export default function EnhancePromptButton({
                     ) : (
                         <Sparkles className={`w-3.5 h-3.5 transition-all ${canEnhance ? 'group-hover:scale-110' : ''}`} />
                     )}
-                    <span>{isEnhancing ? loadingLabel : label}</span>
+                    <span>{buttonWords}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${canEnhance ? PRICE_READY_CLASS : PRICE_IDLE_CLASS}`}>
                         {priceLabel}
                     </span>

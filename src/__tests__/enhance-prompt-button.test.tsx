@@ -40,7 +40,7 @@ describe('EnhancePromptButton', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: `Enhance, ${PROMPT_ENHANCEMENT_COST_CREDITS} credits` })).toBeEnabled();
+    expect(screen.getByRole('button', { name: `Enhance · Fast, ${PROMPT_ENHANCEMENT_COST_CREDITS} credits` })).toBeEnabled();
     expect(screen.getByText(`${PROMPT_ENHANCEMENT_COST_CREDITS} credits`)).toBeInTheDocument();
   });
 
@@ -61,7 +61,7 @@ describe('EnhancePromptButton', () => {
         />,
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       await act(async () => { await vi.advanceTimersByTimeAsync(ENHANCE_LONG_WAIT_NOTE_AFTER_MS - 1); });
       expect(screen.queryByText(ENHANCE_LONG_WAIT_NOTE)).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
@@ -196,7 +196,7 @@ describe('EnhancePromptButton', () => {
       const first = renderButton();
 
       fireEvent.change(screen.getByRole('combobox', { name: 'Enhance writer' }), { target: { value: 'claude-opus-5.5' } });
-      const enhance = screen.getByRole('button', { name: 'Enhance, 15 credits' });
+      const enhance = screen.getByRole('button', { name: 'Enhance · Claude Opus 5.5, 15 credits' });
       await act(async () => { fireEvent.click(enhance); });
 
       expect(vi.mocked(requestPromptEnhancement).mock.lastCall?.[0]).toMatchObject({ writer: 'claude-opus-5.5' });
@@ -214,7 +214,7 @@ describe('EnhancePromptButton', () => {
       vi.mocked(requestPromptEnhancement).mockResolvedValueOnce({ enhancedPrompt: 'The written brief', remainingCredits: 98, fellBackNote: note });
       renderButton();
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enhance, 15 credits' })); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enhance · GPT-6.3 Astra, 15 credits' })); });
 
       expect(screen.getByRole('status')).toHaveTextContent(note);
       window.localStorage.removeItem(ENHANCE_WRITER_STORAGE_KEY);
@@ -249,7 +249,7 @@ describe('EnhancePromptButton', () => {
     it('draws the leading tile first, then Enhance with its price, then the level under them', () => {
       renderToolbar();
       const templates = screen.getByRole('button', { name: 'Templates' });
-      const enhance = screen.getByRole('button', { name: `Enhance, ${PROMPT_ENHANCEMENT_COST_CREDITS} credits` });
+      const enhance = screen.getByRole('button', { name: `Enhance · Fast, ${PROMPT_ENHANCEMENT_COST_CREDITS} credits` });
       const level = screen.getByRole('radiogroup', { name: 'Enhancement level' });
 
       expect(enhance).toBeEnabled();
@@ -260,7 +260,7 @@ describe('EnhancePromptButton', () => {
 
     it('waits for a prompt, and for a run to end', () => {
       const view = renderToolbar({ prompt: '' });
-      expect(screen.getByRole('button', { name: /^Enhance, / })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Enhance · / })).toBeDisabled();
 
       view.rerender(
         <EnhancePromptButton
@@ -273,7 +273,7 @@ describe('EnhancePromptButton', () => {
           disabled
         />,
       );
-      expect(screen.getByRole('button', { name: /^Enhance, / })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Enhance · / })).toBeDisabled();
     });
   });
 
@@ -293,7 +293,7 @@ describe('EnhancePromptButton', () => {
       const onEnhanced = vi.fn();
       render(<EnhancePromptButton prompt="A red fox" onEnhanced={onEnhanced} {...shared} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       await answer({ enhancedPrompt: 'A red fox at dawn, rim light.' });
 
       expect(onEnhanced).toHaveBeenCalledWith('A red fox at dawn, rim light.', expect.objectContaining({ enhancedPrompt: 'A red fox at dawn, rim light.' }));
@@ -306,7 +306,7 @@ describe('EnhancePromptButton', () => {
       const onCreditsUpdate = vi.fn();
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={onEnhanced} {...shared} onCreditsUpdate={onCreditsUpdate} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.rerender(<EnhancePromptButton prompt="A red fox in snow" onEnhanced={onEnhanced} {...shared} onCreditsUpdate={onCreditsUpdate} />);
       await answer({ enhancedPrompt: 'A red fox at dawn, rim light.', remainingCredits: 40 });
 
@@ -333,7 +333,7 @@ describe('EnhancePromptButton', () => {
       const drawnLatest = vi.fn();
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={drawnAtPress} {...shared} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.rerender(<EnhancePromptButton prompt="A red fox" onEnhanced={drawnLatest} {...shared} />);
       await answer({ enhancedPrompt: 'A red fox at dawn, rim light.' });
 
@@ -353,7 +353,7 @@ describe('EnhancePromptButton', () => {
       window.addEventListener('credits_updated', listen);
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={onEnhanced} {...shared} onCreditsUpdate={onCreditsUpdate} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.unmount();
       await answer({ enhancedPrompt: 'A red fox at dawn, rim light.', remainingCredits: 40 });
       window.removeEventListener('credits_updated', listen);
@@ -374,7 +374,7 @@ describe('EnhancePromptButton', () => {
       window.addEventListener('credits_updated', listen);
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} onCreditsUpdate={onCreditsUpdate} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.unmount();
       await act(async () => { refuse(Object.assign(new PromptEnhancementError('Refunded'), { remainingCredits: 42 })); });
       window.removeEventListener('credits_updated', listen);
@@ -396,7 +396,7 @@ describe('EnhancePromptButton', () => {
         window.addEventListener('credits_updated', listen);
         const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} />);
 
-        fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+        fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
         view.unmount();
         const settlesBy = Date.now() + 60_000;
         await act(async () => { stop(Object.assign(new PromptEnhancementError('Stopped'), { settlesBy })); });
@@ -430,7 +430,7 @@ describe('EnhancePromptButton', () => {
         window.addEventListener('credits_updated', listen);
         render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} />);
 
-        fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+        fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
         const settlesBy = Date.now() + 60_000;
         await act(async () => { stop(Object.assign(new PromptEnhancementError('Took too long to answer'), { settlesBy })); });
         expect(screen.getByText('Took too long to answer')).toBeInTheDocument();
@@ -457,7 +457,7 @@ describe('EnhancePromptButton', () => {
       vi.mocked(requestPromptEnhancement).mockClear();
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} account="user-1" />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       await act(async () => undefined);
       const [, press] = vi.mocked(requestPromptEnhancement).mock.calls[0];
       expect(press).toMatchObject({ account: 'user-1' });
@@ -475,7 +475,7 @@ describe('EnhancePromptButton', () => {
       page.session = { user: { id: 'user-7' } };
       try {
         render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} />);
-        fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+        fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
         await act(async () => undefined);
       } finally {
         page.session = null;
@@ -491,7 +491,7 @@ describe('EnhancePromptButton', () => {
       vi.mocked(requestPromptEnhancement).mockClear();
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={vi.fn()} {...shared} prepareContext={prepareContext} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.unmount();
       await act(async () => { framesUp(); });
 
@@ -504,7 +504,7 @@ describe('EnhancePromptButton', () => {
       const onEnhanced = vi.fn();
       const view = render(<EnhancePromptButton prompt="A red fox" onEnhanced={onEnhanced} {...shared} />);
 
-      fireEvent.click(screen.getByRole('button', { name: /^Enhance, / }));
+      fireEvent.click(screen.getByRole('button', { name: /^Enhance · / }));
       view.rerender(<EnhancePromptButton prompt="A red fox in snow" onEnhanced={onEnhanced} {...shared} />);
       await answer({ enhancedPrompt: 'A red fox at dawn, rim light.' });
       expect(screen.getByRole('button', { name: 'Use enhanced' })).toBeInTheDocument();
