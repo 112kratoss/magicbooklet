@@ -6,7 +6,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { catalogVideoEntryFields } from '@/lib/catalog-video-entry';
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
-import type { CreatorStartPost, StartPostRemixForecast } from '@/lib/creator-start-posts';
+import { pickStartPosts, type CreatorStartPost, type StartPostRemixForecast } from '@/lib/creator-start-posts';
 import {
   fitVideoFormToModel,
   makesVideoLength,
@@ -25,6 +25,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { loadPublishedGenerationModelCatalog, quotePublishedGenerationModels } from '@/lib/generation-model-catalog-store';
+import { HOME_SHELF_MAX_CREATIONS } from '@/lib/home-shelf';
 import {
   HOME_SHELF_REVALIDATE_SECONDS,
   loadHomeShelfCreationsWithPosts,
@@ -34,6 +35,7 @@ import {
   type HomeShelfIdentity,
   type ShelfGenerationRow,
 } from '@/lib/home-shelf-server';
+import type { RemixTool } from '@/lib/remix-tools';
 import { createServiceClient } from '@/lib/server-helpers';
 
 /**
@@ -247,17 +249,19 @@ async function loadStartPostRemixForecasts(): Promise<Record<string, StartPostRe
 }
 
 /**
- * The creators' "Start from a post" for one viewer: the shelf's creations (none where the
- * Home shelf would draw none), each video post with its remix forecast, read alongside. A
- * viewer's own post keeps the shelf's price: its remix brings their media back, which the
- * forecast does not hold. A forecast that cannot be built leaves the shelf's prices.
+ * The creators' "Start from a post" for one viewer on one creator: the shelf's creations
+ * (none where the Home shelf would draw none), the creator's own tool first and as many as
+ * Home's row holds (`pickStartPosts`), each video post with its remix forecast, read
+ * alongside. A viewer's own post keeps the shelf's price: its remix brings their media
+ * back, which the forecast does not hold. A forecast that cannot be built leaves the
+ * shelf's prices.
  */
-export async function loadCreatorStartPosts(identity: HomeShelfIdentity): Promise<CreatorStartPost[]> {
+export async function loadCreatorStartPosts(identity: HomeShelfIdentity, tool: RemixTool): Promise<CreatorStartPost[]> {
   const [creations, forecasts] = await Promise.all([
     loadHomeShelfCreationsWithPosts(identity),
     loadStartPostRemixForecasts(),
   ]);
-  return creations.map((creation) => ({
+  return pickStartPosts(creations, tool, HOME_SHELF_MAX_CREATIONS).map((creation) => ({
     ...withoutPost(creation),
     remix: creation.creator.id !== null && creation.creator.id === identity.viewerUserId ? null : forecasts[creation.id] ?? null,
   }));

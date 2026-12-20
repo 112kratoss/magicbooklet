@@ -253,7 +253,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue(shelf);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(creationsMock).toHaveBeenCalledWith(viewer);
     expect(posts.map((item) => item.id)).toEqual(['video-1', 'image-1']);
@@ -268,7 +268,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([creation('video-1'), creation('video-2')]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(cacheCalls).toEqual([[
       JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]),
@@ -283,7 +283,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([own]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
@@ -294,11 +294,32 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([creation('video-1')]);
     generationRows.error = new Error('generations read failed');
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts).toHaveLength(1);
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
     expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_forecasts_failed', expect.anything());
+  });
+
+  // Owner, 2026-12-21: "same tool should be first , then trending items". The shelf hands every
+  // creation its viewer may see, trending first; each creator fills its row with its own tool's.
+  it('fills the row with the creator\'s own tool first, from past the six Home shows, and keeps to six', async () => {
+    const image = (id: string) => creation(id, { tool: 'image', price: { kind: 'credits', credits: 8 } });
+    const shelf = [
+      ...['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'].map(image),
+      creation('video-1'),
+      creation('video-2'),
+    ];
+    creationsMock.mockResolvedValue(shelf);
+    sharedCreationsMock.mockResolvedValue(shelf);
+    generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
+
+    const video = await loadCreatorStartPosts(viewer, 'video');
+    const images = await loadCreatorStartPosts(viewer, 'image');
+
+    expect(video.map((item) => item.id)).toEqual(['video-1', 'video-2', 'image-1', 'image-2', 'image-3', 'image-4']);
+    expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 76]);
+    expect(images.map((item) => item.id)).toEqual(['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6']);
   });
 });
