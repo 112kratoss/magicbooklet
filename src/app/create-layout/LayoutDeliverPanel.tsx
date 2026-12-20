@@ -28,12 +28,14 @@ import { shotOf } from '@/lib/layout-view-host';
 import { layoutModelLine } from '../../../ugc-mobile/lib/layout-reference/layout-reference';
 
 import {
+  STUDIO_ACTIONS_STACK_STYLE,
   STUDIO_CLIP_PLAYER_STYLE,
-  STUDIO_CLIP_STYLE,
   STUDIO_PAIR_STYLE,
   STUDIO_PROGRESS_STYLE,
   STUDIO_REFUSED_STYLE,
   STUDIO_SECTION_STYLE,
+  STUDIO_SPLIT_ACTIONS_STYLE,
+  STUDIO_SPLIT_CARDS_STYLE,
 } from './layout-studio-styles';
 import { StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
@@ -122,8 +124,8 @@ export default function LayoutDeliverPanel() {
   /** A clip of the layout as it stands. */
   const current = clip !== null && !stale;
 
-  // The column scrolls as one, and a finished clip is longer than what is in sight: it is brought
-  // to the top of the column as it arrives, so the player and the next step are what is seen.
+  // The cards scroll as one column, over the actions. A finished clip's card is brought into sight
+  // as it arrives.
   const clipRef = useRef<HTMLDivElement | null>(null);
   const clipUrl = clip?.url ?? null;
   useEffect(() => {
@@ -132,7 +134,7 @@ export default function LayoutDeliverPanel() {
 
   // The button that was pressed goes away as the export starts, and again as the clip arrives.
   // The focus would fall to the page's body, outside the studio, where its keys are not heard and
-  // a screen reader is nowhere: it is kept in this card.
+  // a screen reader is nowhere: it is kept with the actions.
   const cardRef = useRef<HTMLDivElement | null>(null);
   const phaseBefore = useRef(phase);
   useEffect(() => {
@@ -143,7 +145,7 @@ export default function LayoutDeliverPanel() {
   }, [phase]);
 
   // The player and the stills hold their shape before their pictures load, so the card is its
-  // full height when it is scrolled to and nothing under it moves after.
+  // full height when it is scrolled to and nothing moves after.
   const clipBoxStyle = useMemo(
     () => (clip ? { ...STUDIO_CLIP_PLAYER_STYLE, aspectRatio: `${clip.width} / ${clip.height}` } : STUDIO_CLIP_PLAYER_STYLE),
     [clip],
@@ -151,164 +153,87 @@ export default function LayoutDeliverPanel() {
 
   return (
     <>
-      <Surface variant="panel" padding="sm" className="rounded-3xl">
-        {loading || models.length === 0 ? <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle> : null}
-        {loading ? (
-          <div style={STUDIO_SECTION_STYLE} role="status">
-            <Text variant="bodySm">{words.modelsLoading}</Text>
-          </div>
-        ) : models.length === 0 ? (
-          <div style={STUDIO_SECTION_STYLE}>
-            <Text variant="bodySm">{words.noModels}</Text>
-          </div>
-        ) : (
-          // A select, not a row for each model: the column is short, and the clip and its Export
-          // stay in sight under it. The label is the card's title.
-          <div style={STUDIO_SECTION_STYLE} data-layout-studio-models>
-            <StudioSelect
-              label={words.modelTitle}
-              value={model?.id ?? ''}
-              options={models.map((candidate) => ({ value: candidate.id, label: candidate.name }))}
-              onChange={(id) => store.setState({ deliverModelId: id })}
-              dataName="deliver-model"
-            />
-            {model ? (
-              <>
-                <Text variant="bodySm" className="tabular-nums">
-                  {[
-                    words.modelRuns(runLengthsInWords(model.runLengths)),
-                    model.maxClipSeconds !== null ? words.modelClipUpTo(model.maxClipSeconds) : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                </Text>
-                {/* The video creator's own sentence for what this model does with a layout. */}
-                <Text variant="bodySm">{layoutModelLine(model, documented?.name ?? model.name)}</Text>
-              </>
-            ) : null}
-          </div>
-        )}
-      </Surface>
-
-      <Surface variant="panel" padding="sm" className="rounded-3xl">
-        <StudioSectionTitle>{words.clipTitle}</StudioSectionTitle>
-        <div style={STUDIO_SECTION_STYLE} data-layout-studio-clip-plan>
-          <Text variant="label" as="p" className="tabular-nums">
-            {words.clipLine({ seconds: plan.durationS, width: plan.width, height: plan.height, aspect: plan.aspect, frames: plan.frameCount })}
-          </Text>
-          <Text variant="bodySm">{words.clipLook}</Text>
-          {model && problems.length === 0 ? <Text variant="bodySm">{words.fits(model.name)}</Text> : null}
-          {model
-            ? problems.map((problem) => (
-                <div key={problem.kind} style={STUDIO_SECTION_STYLE} data-layout-studio-problem={problem.kind}>
-                  <Text variant="bodySm">
-                    <span style={STUDIO_REFUSED_STYLE}>{problemWords(problem, model)}</span>
-                  </Text>
-                  {problem.kind === 'length' ? (
-                    <Button variant="secondary" disabled={busy} onClick={() => controller.setShot({ durationS: problem.setTo })}>
-                      {words.setLength(problem.setTo)}
-                    </Button>
-                  ) : problem.setTo ? (
-                    <Button
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => {
-                        if (problem.setTo) controller.setShot({ aspect: problem.setTo });
-                      }}
-                    >
-                      {words.setShape(problem.setTo)}
-                    </Button>
-                  ) : null}
-                </div>
-              ))
-            : null}
-        </div>
-      </Surface>
-
-      <Surface variant="panel" padding="sm" className="rounded-3xl">
-        <StudioSectionTitle>{words.exportTitle}</StudioSectionTitle>
-        <div
-          ref={cardRef}
-          tabIndex={-1}
-          role="group"
-          aria-label={words.exportTitle}
-          className="outline-none"
-          style={STUDIO_SECTION_STYLE}
-          data-layout-studio-export={phase}
-        >
-          {phase === 'unsupported' ? (
-            <div role="alert">
-              <Text variant="label" as="p">
-                {LAYOUT_STUDIO_WORDS.noEncoder.title}
-              </Text>
-              <Text variant="bodySm">{LAYOUT_STUDIO_WORDS.noEncoder.body}</Text>
+      <div style={STUDIO_SPLIT_CARDS_STYLE} data-layout-studio-deliver-cards>
+        <Surface variant="panel" padding="sm" className="rounded-3xl">
+          {loading || models.length === 0 ? <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle> : null}
+          {loading ? (
+            <div style={STUDIO_SECTION_STYLE} role="status">
+              <Text variant="bodySm">{words.modelsLoading}</Text>
             </div>
-          ) : busy ? (
-            <>
-              <progress
-                value={state.done}
-                max={Math.max(1, state.total)}
-                aria-label={words.exportTitle}
-                style={STUDIO_PROGRESS_STYLE}
-              />
-              <Text variant="bodySm" className="tabular-nums">
-                {phase === 'checking' ? words.checking : words.progress(state.done, state.total)}
-              </Text>
-              <Button variant="secondary" onClick={() => deliver.cancel()}>
-                {words.cancel}
-              </Button>
-            </>
+          ) : models.length === 0 ? (
+            <div style={STUDIO_SECTION_STYLE}>
+              <Text variant="bodySm">{words.noModels}</Text>
+            </div>
           ) : (
-            <>
-              {phase === 'cancelled' ? <Text variant="bodySm">{words.cancelled}</Text> : null}
-              {phase === 'failed' ? (
-                <Text variant="bodySm">
-                  <span style={STUDIO_REFUSED_STYLE}>{words.failed}</span>
-                </Text>
+            // A select, not a row for each model: the column is short, and the clip and its Export
+            // stay in sight under it. The label is the card's title.
+            <div style={STUDIO_SECTION_STYLE} data-layout-studio-models>
+              <StudioSelect
+                label={words.modelTitle}
+                value={model?.id ?? ''}
+                options={models.map((candidate) => ({ value: candidate.id, label: candidate.name }))}
+                onChange={(id) => store.setState({ deliverModelId: id })}
+                dataName="deliver-model"
+              />
+              {model ? (
+                <>
+                  <Text variant="bodySm" className="tabular-nums">
+                    {[
+                      words.modelRuns(runLengthsInWords(model.runLengths)),
+                      model.maxClipSeconds !== null ? words.modelClipUpTo(model.maxClipSeconds) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  </Text>
+                  {/* The video creator's own sentence for what this model does with a layout. */}
+                  <Text variant="bodySm">{layoutModelLine(model, documented?.name ?? model.name)}</Text>
+                </>
               ) : null}
-              {stale ? (
-                <Text variant="bodySm">
-                  <span style={STUDIO_REFUSED_STYLE}>{words.stale}</span>
-                </Text>
-              ) : null}
-              {/* With a clip that is still the layout's, the clip and what to do with it come first. */}
-              {current ? null : (
-                <Button variant="primary" onClick={() => void deliver.start(plan)}>
-                  {clip ? words.exportAgain : words.export}
-                </Button>
-              )}
-            </>
+            </div>
           )}
+        </Surface>
 
-          {clip && !busy ? (
-            <div ref={clipRef} style={STUDIO_CLIP_STYLE} data-layout-studio-clip>
+        <Surface variant="panel" padding="sm" className="rounded-3xl">
+          <StudioSectionTitle>{words.clipTitle}</StudioSectionTitle>
+          <div style={STUDIO_SECTION_STYLE} data-layout-studio-clip-plan>
+            <Text variant="label" as="p" className="tabular-nums">
+              {words.clipLine({ seconds: plan.durationS, width: plan.width, height: plan.height, aspect: plan.aspect, frames: plan.frameCount })}
+            </Text>
+            <Text variant="bodySm">{words.clipLook}</Text>
+            {model && problems.length === 0 ? <Text variant="bodySm">{words.fits(model.name)}</Text> : null}
+            {model
+              ? problems.map((problem) => (
+                  <div key={problem.kind} style={STUDIO_SECTION_STYLE} data-layout-studio-problem={problem.kind}>
+                    <Text variant="bodySm">
+                      <span style={STUDIO_REFUSED_STYLE}>{problemWords(problem, model)}</span>
+                    </Text>
+                    {problem.kind === 'length' ? (
+                      <Button variant="secondary" disabled={busy} onClick={() => controller.setShot({ durationS: problem.setTo })}>
+                        {words.setLength(problem.setTo)}
+                      </Button>
+                    ) : problem.setTo ? (
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          if (problem.setTo) controller.setShot({ aspect: problem.setTo });
+                        }}
+                      >
+                        {words.setShape(problem.setTo)}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))
+              : null}
+          </div>
+        </Surface>
+
+        {clip && !busy ? (
+          <Surface variant="panel" padding="sm" className="rounded-3xl">
+            <StudioSectionTitle>{words.exportTitle}</StudioSectionTitle>
+            <div ref={clipRef} style={STUDIO_SECTION_STYLE} data-layout-studio-clip>
               {/* A layout clip has no sound, so there is nothing to mute or caption. */}
               <video src={clip.url} controls loop playsInline muted aria-label={words.player} style={clipBoxStyle} />
-              {state.storing === 'failed' ? (
-                <>
-                  <Text variant="bodySm">
-                    <span style={STUDIO_REFUSED_STYLE}>{words.storeFailed}</span>
-                  </Text>
-                  <Button variant="secondary" onClick={() => void deliver.store()}>
-                    {words.storeAgain}
-                  </Button>
-                </>
-              ) : state.storing === 'stored' && state.exportId && layoutId && !stale ? (
-                <Button
-                  variant="primary"
-                  href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: model?.id ?? null, aspect: clip.aspect })}
-                  prefetch={false}
-                >
-                  {words.useInCreator}
-                </Button>
-              ) : stale ? null : (
-                <div role="status">
-                  <Text variant="bodySm">{words.storing}</Text>
-                </div>
-              )}
-              <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
-                {words.download}
-              </a>
               <div style={STUDIO_PAIR_STYLE}>
                 {clip.firstFrameUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- an object URL of a frame just drawn: nothing for the image optimizer to fetch
@@ -324,15 +249,106 @@ export default function LayoutDeliverPanel() {
                 {'. '}
                 {words.madeIn({ megabytes: (clip.bytes / 1_000_000).toFixed(2), seconds: (clip.ms / 1000).toFixed(1) })}
               </Text>
-              {current ? (
-                <Button variant="secondary" onClick={() => void deliver.start(plan)}>
-                  {words.exportAgain}
-                </Button>
-              ) : null}
             </div>
-          ) : null}
-        </div>
-      </Surface>
+          </Surface>
+        ) : null}
+
+      </div>
+
+      {/*
+        What can be done, under the cards and outside what scrolls: in sight whatever is above it
+        and however tall the text is, so no action is ever below the fold or cut by it.
+      */}
+      <div style={STUDIO_SPLIT_ACTIONS_STYLE} data-layout-studio-actions>
+        <Surface variant="panel" padding="sm" className="rounded-3xl">
+          <div
+            ref={cardRef}
+            tabIndex={-1}
+            role="group"
+            aria-label={words.exportTitle}
+            className="outline-none"
+            style={STUDIO_ACTIONS_STACK_STYLE}
+            data-layout-studio-export={phase}
+          >
+            {phase === 'unsupported' ? (
+              <div role="alert">
+                <Text variant="label" as="p">
+                  {LAYOUT_STUDIO_WORDS.noEncoder.title}
+                </Text>
+                <Text variant="bodySm">{LAYOUT_STUDIO_WORDS.noEncoder.body}</Text>
+              </div>
+            ) : busy ? (
+              <>
+                <progress
+                  value={state.done}
+                  max={Math.max(1, state.total)}
+                  aria-label={words.exportTitle}
+                  style={STUDIO_PROGRESS_STYLE}
+                />
+                <Text variant="bodySm" className="tabular-nums">
+                  {phase === 'checking' ? words.checking : words.progress(state.done, state.total)}
+                </Text>
+                <Button variant="secondary" onClick={() => deliver.cancel()}>
+                  {words.cancel}
+                </Button>
+              </>
+            ) : current && clip ? (
+              // A clip of the layout as it stands: what to do with it. Making it again would make
+              // the same file, so Export comes back when the layout has changed.
+              <>
+                {state.storing === 'failed' ? (
+                  <>
+                    <Text variant="bodySm">
+                      <span style={STUDIO_REFUSED_STYLE}>{words.storeFailed}</span>
+                    </Text>
+                    <Button variant="primary" onClick={() => void deliver.store()}>
+                      {words.storeAgain}
+                    </Button>
+                  </>
+                ) : state.storing === 'stored' && state.exportId && layoutId ? (
+                  <Button
+                    variant="primary"
+                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: model?.id ?? null, aspect: clip.aspect })}
+                    prefetch={false}
+                  >
+                    {words.useInCreator}
+                  </Button>
+                ) : (
+                  <div role="status">
+                    <Text variant="bodySm">{words.storing}</Text>
+                  </div>
+                )}
+                <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
+                  {words.download}
+                </a>
+              </>
+            ) : (
+              <>
+                {phase === 'cancelled' ? <Text variant="bodySm">{words.cancelled}</Text> : null}
+                {phase === 'failed' ? (
+                  <Text variant="bodySm">
+                    <span style={STUDIO_REFUSED_STYLE}>{words.failed}</span>
+                  </Text>
+                ) : null}
+                {stale ? (
+                  <Text variant="bodySm">
+                    <span style={STUDIO_REFUSED_STYLE}>{words.stale}</span>
+                  </Text>
+                ) : null}
+                <Button variant="primary" onClick={() => void deliver.start(plan)}>
+                  {clip ? words.exportAgain : words.export}
+                </Button>
+                {/* The clip made before the change can still be played above, and kept. */}
+                {clip ? (
+                  <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
+                    {words.download}
+                  </a>
+                ) : null}
+              </>
+            )}
+          </div>
+        </Surface>
+      </div>
     </>
   );
 }

@@ -71,7 +71,7 @@ describe("Deliver's panel", () => {
     expect(screen.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.')).toBeTruthy();
     // The encoder is fetched as the panel opens.
     expect(deliver.warm).toHaveBeenCalledTimes(1);
-    // Nothing in the column scrolls by itself: the column is the one scroll region.
+    // Nothing in a card scrolls by itself: the cards are the one scroll region.
     expect(card.querySelector('[style*="overflow"]')).toBeNull();
 
     fireEvent.change(select, { target: { value: 'wan-2.7' } });
@@ -147,44 +147,64 @@ describe("Deliver's panel", () => {
     expect(within(shown).getByAltText('First frame').getAttribute('src')).toBe('blob:first');
     expect(within(shown).getByAltText('Last frame').getAttribute('src')).toBe('blob:last');
     expect(shown.textContent).toContain('1.05 MB, made in 1.9 s');
-    const download = within(shown).getByRole('link', { name: 'Download' });
+    // What can be done with it is with the actions, at the column's foot.
+    const actions = document.querySelector('[data-layout-studio-export]') as HTMLElement;
+    const download = within(actions).getByRole('link', { name: 'Download' });
     expect(download.getAttribute('download')).toBe('street-crossing-layout.mp4');
     expect(download.getAttribute('href')).toBe('blob:clip');
     // Not yet stored: the creator cannot open it, and the panel says what it is waiting for.
-    expect(within(shown).queryByRole('link', { name: 'Use in the video creator' })).toBeNull();
-    expect(within(shown).getByText('Saving the clip to your account')).toBeTruthy();
+    expect(within(actions).queryByRole('link', { name: 'Use in the video creator' })).toBeNull();
+    expect(within(actions).getByText('Saving the clip to your account')).toBeTruthy();
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
-    expect(within(shown).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
+    expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', exportId: null } }));
-    expect(within(shown).getByText('The clip was not saved to your account, so the video creator cannot open it yet.')).toBeTruthy();
-    fireEvent.click(within(shown).getByRole('button', { name: 'Try again' }));
+    expect(within(actions).getByText('The clip was not saved to your account, so the video creator cannot open it yet.')).toBeTruthy();
+    fireEvent.click(within(actions).getByRole('button', { name: 'Try again' }));
     expect(deliver.store).toHaveBeenCalledTimes(1);
-    // The way on is to make it again, not the main action once a clip is there.
-    expect(screen.getByRole('button', { name: 'Export again' })).toBeTruthy();
+    // The layout has not changed, so making the clip again would make the same file: no Export.
+    expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
   });
 
-  it('puts the clip and its next step first, and brings them into sight as the clip arrives', () => {
+  it('keeps every action in one place at the foot of the column, and brings the clip into sight as it arrives', () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
-    const { store, show, clip } = studio();
+    const { store, controller, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));
+    const foot = document.querySelector('[data-layout-studio-actions]') as HTMLElement;
+    const actions = () => [...foot.querySelectorAll('a, button')].map((element) => element.textContent);
+    // The cards scroll; the actions are outside what scrolls, so they stay in sight under it.
+    const cards = document.querySelector('[data-layout-studio-deliver-cards]') as HTMLElement;
+    expect(cards.style.overflowY).toBe('auto');
+    expect(cards.contains(foot)).toBe(false);
+    expect(cards.nextElementSibling).toBe(foot);
+    expect(actions()).toEqual(['Export layout clip']);
+    const outside = () => [...document.querySelectorAll('button, a')].filter((element) => !foot.contains(element));
+    expect(outside()).toEqual([]);
     expect(scrolled).not.toHaveBeenCalled();
+
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 3, total: 168 } }));
+    expect(actions()).toEqual(['Cancel']);
+
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
-    // The column is one scroll region, and the clip is longer than what is in sight.
+    // The clip's card joins the column and is scrolled to.
     expect(scrolled).toHaveBeenCalledTimes(1);
     expect(scrolled).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
-
     const shown = document.querySelector('[data-layout-studio-clip]') as HTMLElement;
-    const order = [...shown.querySelectorAll('video, a, button, img')].map((element) =>
-      element.tagName === 'VIDEO' ? 'player' : element.tagName === 'IMG' ? (element as HTMLImageElement).alt : element.textContent,
-    );
-    expect(order).toEqual(['player', 'Use in the video creator', 'Download', 'First frame', 'Last frame', 'Export again']);
-    // One Export in the card, and not above the clip it made.
-    expect(screen.getAllByRole('button', { name: /Export/ })).toHaveLength(1);
+    expect([...shown.querySelectorAll('video, img')].map((element) => (element.tagName === 'VIDEO' ? 'player' : (element as HTMLImageElement).alt))).toEqual([
+      'player',
+      'First frame',
+      'Last frame',
+    ]);
+    expect(actions()).toEqual(['Use in the video creator', 'Download']);
+    expect(outside()).toEqual([]);
+
+    // The layout changes: the way on is to export again, and the old clip can still be kept.
+    act(() => controller.setLabel('kenji', 'LATER'));
+    expect(actions()).toEqual(['Export again', 'Download']);
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 

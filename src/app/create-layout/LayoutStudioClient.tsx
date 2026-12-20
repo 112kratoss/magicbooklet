@@ -36,7 +36,7 @@ import LayoutSceneOutline from './LayoutSceneOutline';
 import LayoutDeliverPanel from './LayoutDeliverEntry';
 import LayoutShootPanel from './LayoutShootPanel';
 import LayoutStagePanel from './LayoutStagePanel';
-import { STUDIO_CONFLICT_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
+import { STUDIO_CONFLICT_STYLE, STUDIO_SPLIT_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
 import LayoutStudioBar from './LayoutStudioBar';
 import LayoutTimeline from './LayoutTimeline';
 import LayoutViewport from './LayoutViewport';
@@ -300,7 +300,12 @@ export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen })
         >
           <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
           <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
-          <div className={LAYOUT_STUDIO_SIDE_CLASS} style={STUDIO_STACK_STYLE} data-layout-studio-side={mode}>
+          {/* Deliver's column does not scroll as one: its cards do, over its actions (LayoutDeliverPanel). */}
+          <div
+            className={LAYOUT_STUDIO_SIDE_CLASS}
+            style={mode === 'deliver' ? STUDIO_SPLIT_STYLE : STUDIO_STACK_STYLE}
+            data-layout-studio-side={mode}
+          >
             {/* Deliver has no outline: its view is the clip, and nothing in it is selected or edited. */}
             {mode === 'deliver' ? (
               <LayoutDeliverPanel />

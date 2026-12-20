@@ -55,8 +55,23 @@ export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   borderRadius: 'var(--ui-radius-md)',
   backgroundColor: 'var(--ui-surface-inset)',
 };
-/** The finished clip and what to do with it. The margin is where the column stops when the clip is scrolled to. */
-export const STUDIO_CLIP_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', scrollMarginTop: '2.75rem' };
+/**
+ * Deliver's side column is two parts: its cards, which scroll, over its actions, which do not. So
+ * the actions are in sight however tall the cards and the text are, nothing scrolls under them,
+ * and what is scrolled to (a card, a field the focus moves to) is never behind them.
+ */
+export const STUDIO_SPLIT_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem', overflow: 'hidden' };
+export const STUDIO_SPLIT_CARDS_STYLE: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.75rem',
+  flex: '1 1 0%',
+  minHeight: 0,
+  overflowY: 'auto',
+  borderRadius: 'var(--ui-radius-2xl)',
+};
+export const STUDIO_SPLIT_ACTIONS_STYLE: CSSProperties = { flex: 'none' };
+export const STUDIO_ACTIONS_STACK_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0 0.75rem' };
 export const STUDIO_PROGRESS_STYLE: CSSProperties = { width: '100%', height: '0.5rem', accentColor: 'var(--ui-primary)' };
 
 export function markChipStyle(fraction: number, selected: boolean): CSSProperties {

@@ -137,25 +137,88 @@ async function openStudio(page: Page, address = '/create-layout?new=sample'): Pr
 }
 
 /**
- * How Deliver's column stands: which of its cards lie over another, and how many things inside it
- * scroll by themselves (the column is the one scroll region).
+ * How Deliver's column stands, measured and not assumed from one machine's fonts: its cards scroll
+ * as one region over its actions. Every action is whole inside the column and nothing lies over
+ * it; no card lies over another and nothing inside a card scrolls by itself; the first card and the
+ * last can be scrolled to; and every control in a card can be brought whole into the region.
  */
-const deliverColumn = (page: Page) =>
+const deliverStanding = (page: Page) =>
   page.evaluate(() => {
     const column = document.querySelector<HTMLElement>('[data-layout-studio-side="deliver"]')!;
-    const cards = [...column.children].map((card) => card.getBoundingClientRect());
+    const cards = column.querySelector<HTMLElement>('[data-layout-studio-deliver-cards]')!;
+    const foot = column.querySelector<HTMLElement>('[data-layout-studio-actions]')!;
+    const inside = (element: Element, box: DOMRect): boolean => {
+      const rect = element.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top >= box.top - 0.5 &&
+        rect.bottom <= Math.min(box.bottom, window.innerHeight) + 0.5 &&
+        rect.left >= box.left - 0.5 &&
+        rect.right <= box.right + 0.5
+      );
+    };
+    const onTop = (element: Element): boolean => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit !== null && (hit === element || element.contains(hit));
+    };
+    const actions = [...foot.querySelectorAll('button, a')].map((element) => ({
+      name: element.textContent ?? '',
+      whole: inside(element, column.getBoundingClientRect()),
+      onTop: onTop(element),
+    }));
+
+    const cardBoxes = [...cards.children].map((card) => card.getBoundingClientRect());
     const overlaps: number[][] = [];
-    cards.forEach((a, i) =>
-      cards.forEach((b, j) => {
+    cardBoxes.forEach((a, i) =>
+      cardBoxes.forEach((b, j) => {
         if (j > i && a.bottom > b.top + 0.5 && b.bottom > a.top + 0.5) overlaps.push([i, j]);
       }),
     );
-    const innerScrollers = [...column.querySelectorAll<HTMLElement>('*')].filter((element) => {
+    const innerScrollers = [...cards.querySelectorAll<HTMLElement>('*')].filter((element) => {
       const overflow = getComputedStyle(element).overflowY;
       return (overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight + 1;
     }).length;
-    return { cards: cards.length, overlaps, innerScrollers, scrolls: column.scrollHeight > column.clientHeight + 1 };
+
+    const before = cards.scrollTop;
+    const region = () => cards.getBoundingClientRect();
+    cards.scrollTop = 0;
+    const firstCardReached = cards.firstElementChild!.getBoundingClientRect().top >= region().top - 0.5;
+    cards.scrollTop = cards.scrollHeight;
+    const lastCardReached = cards.lastElementChild!.getBoundingClientRect().bottom <= region().bottom + 0.5;
+    const unreachable = [...cards.querySelectorAll('button, a, select, input, video')]
+      .filter((control) => {
+        control.scrollIntoView({ block: 'nearest' });
+        return !(inside(control, region()) && onTop(control));
+      })
+      .map((control) => control.getAttribute('aria-label') ?? control.textContent ?? control.tagName);
+    cards.scrollTop = before;
+
+    return {
+      actions,
+      overlaps,
+      innerScrollers,
+      firstCardReached,
+      lastCardReached,
+      unreachable,
+      // The actions are under the cards, not over them, and leave the cards room to be read.
+      footUnderCards: foot.getBoundingClientRect().top >= region().bottom - 0.5,
+      cardsHeight: Math.round(region().height),
+    };
   });
+
+/** A larger text size, as a reader sets one in their browser: every rem of the page grows with it. */
+async function setTextScale(page: Page, percent: number): Promise<void> {
+  await page.evaluate((size) => {
+    document.documentElement.style.fontSize = size === 100 ? '' : `${size}%`;
+  }, percent);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+
+const TEXT_SCALES = [100, 110, 125];
+const STANDS = { overlaps: [], innerScrollers: 0, firstCardReached: true, lastCardReached: true, unreachable: [], footUnderCards: true };
+
 type Mp4Box = { type: string; start: number; end: number };
 
 /** The boxes that lie side by side in a stretch of an MP4: each a size, a four-letter type, then its body. */
@@ -713,10 +776,17 @@ test.describe('Layout Studio', () => {
     // One context for the live view and one for the clip, whatever draws into it.
     expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
     await saveEvidence(page, '14-deliver-fits');
-    // The column reads as one piece at this height: its cards stand one under the other, none over
-    // another, nothing inside it scrolls by itself, and Export is in sight without scrolling.
-    expect(await deliverColumn(page)).toMatchObject({ overlaps: [], innerScrollers: 0 });
-    await expect(page.locator('[data-layout-studio-export]').getByRole('button', { name: 'Export layout clip' })).toBeInViewport({ ratio: 1 });
+    // The column holds whatever the text's height (CI's fonts are taller than a Mac's, and a reader
+    // may have set theirs larger): Export is whole and in sight under the cards, which scroll.
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      const standing = await deliverStanding(page);
+      expect(standing, `Deliver's column at ${scale}% text`).toMatchObject(STANDS);
+      expect(standing.actions, `Deliver's actions at ${scale}% text`).toEqual([{ name: 'Export layout clip', whole: true, onTop: true }]);
+      expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
+      if (scale === 125) await saveEvidence(page, '14b-deliver-fits-125-percent-text');
+    }
+    await setTextScale(page, 100);
 
     // Export.
     const card = page.locator('[data-layout-studio-export]');
@@ -804,23 +874,33 @@ test.describe('Layout Studio', () => {
       firstFramePath: 'uploads/e2e-user/street-crossing-layout-first.png',
       lastFramePath: 'uploads/e2e-user/street-crossing-layout-last.png',
     });
-    // The finished clip was brought into sight, whole: the player, both next steps, the stills and
-    // Export again, with nothing cut at the column's edge at this height. The player and the stills
-    // held their shape before they loaded, so nothing moved after the column was scrolled.
+    // The finished clip's card was brought into sight, and what to do with it is under the cards:
+    // both next steps whole, at every text size, with the cards still scrolling above them.
     await expect(player).toBeInViewport({ ratio: 1 });
-    await expect(handOff).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('[data-layout-studio-download]')).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('[data-layout-studio-clip] img').last()).toBeInViewport({ ratio: 1 });
-    await expect(card.getByRole('button', { name: 'Export again' })).toBeInViewport({ ratio: 1 });
-    expect(await deliverColumn(page)).toMatchObject({ overlaps: [], innerScrollers: 0 });
-    // The pressed button is gone; the focus is still in the studio, in the clip's card.
+    // The pressed button is gone; the focus is still in the studio, with the actions.
     expect(await card.evaluate((element) => element === document.activeElement)).toBe(true);
     await saveEvidence(page, '15-deliver-exported');
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      const standing = await deliverStanding(page);
+      expect(standing, `Deliver's column with a clip at ${scale}% text`).toMatchObject(STANDS);
+      expect(standing.actions, `Deliver's actions with a clip at ${scale}% text`).toEqual([
+        { name: 'Use in the video creator', whole: true, onTop: true },
+        { name: 'Download', whole: true, onTop: true },
+      ]);
+      expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
+      if (scale === 125) await saveEvidence(page, '15b-deliver-exported-125-percent-text');
+    }
+    await setTextScale(page, 100);
 
     // An edit makes the clip an old one: the creator is told, and the way on is to export again.
     await page.keyboard.press('ControlOrMeta+z');
     await expect(card).toContainText('The layout has changed since this clip was made.');
     await expect(handOff).toHaveCount(0);
+    expect((await deliverStanding(page)).actions).toEqual([
+      { name: 'Export again', whole: true, onTop: true },
+      { name: 'Download', whole: true, onTop: true },
+    ]);
     expect(pageErrors).toEqual([]);
   });
 
