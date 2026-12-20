@@ -48,8 +48,14 @@ export type AnimeStudioRewrite = Readonly<{
   refusedStep: AnimeStudioStep;
   /** The rule that matched, never the provider's reason: Kling says only "flagged as sensitive". */
   refusal: 'real_person' | 'content_filter' | 'prompt_gate';
-  /** Draw the frame again after the rewrite (the frame was refused, or a level-2 rewrite of a drawn frame's film). */
+  /** Draw the frame again after the rewrite: only ever when the frame itself was refused. */
   redrawFrame: boolean;
+  /**
+   * Film from the brief alone, without the start frame: a film refused again at the second
+   * rewrite, since the frame may be what was flagged. Drawing a new frame instead would charge a
+   * second one above the price shown (PR 1135's review).
+   */
+  filmWithoutFrame?: boolean;
 }>;
 
 export type AnimeStudioAction =
@@ -127,9 +133,10 @@ export function sortStartFailure(
 
 /**
  * The rewrite due after a refusal, or null when the run has used its rewrites. A frame that was
- * refused is always drawn again; a film refused at the second rewrite draws the run's own frame
- * again too, since two of the three refusals of 2026-12-17 started from a frame and the frame may
- * be what was flagged. A frame the person gave is never redrawn.
+ * refused is drawn again (it was refunded, so the run still pays for one frame). A film refused at
+ * the second rewrite is filmed without its start frame, the person's or the run's own, since two
+ * of the three refusals of 2026-12-17 started from a frame and the frame may be what was flagged;
+ * a frame that was made is never drawn again, which would charge a second one.
  */
 export function rewriteAfterRefusal(
   state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame'>,
@@ -139,8 +146,9 @@ export function rewriteAfterRefusal(
   if (state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
   const level = (state.rewritesUsed + 1) as 1 | 2;
   const ownFrame = !state.givenFrame && state.drawsFrame === true;
-  const redrawFrame = ownFrame && (refusedStep === 'frame' || level === 2);
-  return { level, refusedStep, refusal, redrawFrame };
+  const redrawFrame = ownFrame && refusedStep === 'frame';
+  const filmWithoutFrame = level === 2 && refusedStep === 'video' && (ownFrame || state.givenFrame);
+  return { level, refusedStep, refusal, redrawFrame, ...(filmWithoutFrame ? { filmWithoutFrame: true } : {}) };
 }
 
 function afterFailedTry(

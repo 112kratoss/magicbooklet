@@ -384,7 +384,7 @@ function RunView({ run, onResume }: { run: AnimeStudioRunView; onResume: () => v
         </div>
       ) : null}
       {run.status === 'failed' ? (
-        <StatusCallout tone="danger" title={run.failureMessage ?? 'This one could not be made.'} body="Your credits for it were returned." />
+        <StatusCallout tone="danger" title={run.failureMessage ?? 'This one could not be made.'} />
       ) : null}
       {run.status === 'needs_credits' ? (
         <StatusCallout

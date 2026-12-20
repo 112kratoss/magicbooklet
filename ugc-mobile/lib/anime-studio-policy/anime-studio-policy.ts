@@ -118,6 +118,8 @@ export type AnimeStudioChanges = Readonly<{
   softened: boolean;
   /** The idea was refused by the prompt check, and a version without its sexual content was made. */
   madeNonSexual: boolean;
+  /** A refused film was made again without its start frame. */
+  frameDropped?: boolean;
 }>;
 
 /**
@@ -133,6 +135,7 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed:
     parts.push(`filmed the cast as ${joinNames(changes.renamed)} after the model refused the names`);
   }
   if (changes.softened) parts.push('softened a few details the model would not film');
+  if (changes.frameDropped) parts.push('filmed it without the start frame, which the model would not film from');
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;
@@ -146,7 +149,7 @@ function joinNames(names: readonly string[]): string {
 /** What the person reads when a run ends without a clip, by why it ended. */
 export const ANIME_STUDIO_FAILURE_WORDS = {
   refused: 'The model refused every version of this scene we wrote. Try a different idea. You were charged only for what was made.',
-  writer: 'We could not write this scene just now. Try again in a minute. No credits were used.',
+  writer: 'We could not write this scene just now. Try again in a minute. You were charged only for what was made.',
   provider: 'The video service could not make this one. Try again in a few minutes. You were charged only for what was made.',
   priceChanged: 'The price changed while this was being made. Start it again to see the new price. You were charged only for what was made.',
 } as const;

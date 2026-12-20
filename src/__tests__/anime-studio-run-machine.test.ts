@@ -99,18 +99,22 @@ describe('nextAnimeStudioAction', () => {
       .toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } });
   });
 
-  it('draws the run\'s own frame again on the second rewrite of a film', () => {
+  it('films without the frame on the second rewrite of a film, and never draws a second one (PR 1135 review)', () => {
+    // A frame that was made stays charged: drawing another would charge above the price shown.
     expect(nextAnimeStudioAction(state({
       rewritesUsed: 1,
       video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL },
-    }))).toEqual({ type: 'rewrite', rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: true } });
+    }))).toEqual({ type: 'rewrite', rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmWithoutFrame: true } });
+    expect(nextAnimeStudioAction(state({
+      video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL },
+    }))).toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } });
   });
 
   it('never redraws a frame the person gave, and never draws one for a run filmed without', () => {
     const given = state({ givenFrame: true, drawsFrame: false, rewritesUsed: 1, video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } });
-    expect(nextAnimeStudioAction(given)).toMatchObject({ type: 'rewrite', rewrite: { level: 2, redrawFrame: false } });
+    expect(nextAnimeStudioAction(given)).toMatchObject({ type: 'rewrite', rewrite: { level: 2, redrawFrame: false, filmWithoutFrame: true } });
     const frameless = state({ drawsFrame: false, frame: null, rewritesUsed: 1, video: { generationId: 'v', status: 'failed', errorMessage: STORED_REFUSAL } });
-    expect(nextAnimeStudioAction(frameless)).toMatchObject({ type: 'rewrite', rewrite: { redrawFrame: false } });
+    expect(nextAnimeStudioAction(frameless)).toEqual({ type: 'rewrite', rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } });
   });
 
   it('rewrites and redraws after a refused frame', () => {

@@ -19,7 +19,7 @@ const CASTING = {
   sourceWorks: ['One-Punch Man', 'One Piece'],
   cast: [
     { sourceNames: ['One Punch Man', 'Saitama'], screenName: 'the bald hero', look: 'Bald, yellow suit, white cape, red gloves.', realPerson: false },
-    { sourceNames: ['Monkey D. Luffy'], screenName: 'THE RUBBER PIRATE', look: 'Straw hat, red open vest, blue shorts, a scar under one eye.', realPerson: false },
+    { sourceNames: ['Monkey D. Luffy', 'Luffy'], screenName: 'THE RUBBER PIRATE', look: 'Straw hat, red open vest, blue shorts, a scar under one eye.', realPerson: false },
   ],
   scene: 'On a rooftop at sunset THE BALD HERO stands calm as THE RUBBER PIRATE stretches his arm back like a slingshot. Saitama yawns. Luffy lunges from One Piece.',
   drawsFrame: true,
@@ -63,8 +63,24 @@ describe('name stripping', () => {
       .toBe('THE RUBBER PIRATE grins; THE RUBBER PIRATE\'s fist flies.');
   });
 
+  it('bans names whole, so the words of a hero name stay ordinary words (PR 1135 review)', () => {
+    const heroes = bannedNameReplacements({
+      cast: [
+        { sourceNames: ['One Punch Man', 'Saitama'], screenName: 'THE BALD HERO' },
+        { sourceNames: ['Light Yagami', 'Light'], screenName: 'THE NOTEBOOK GENIUS' },
+      ],
+      sourceWorks: [],
+    });
+    expect(stripBannedNames('One Punch Man throws a single punch as light floods the rooftop.', heroes))
+      .toBe('THE BALD HERO throws a single punch as light floods the rooftop.');
+    // A one-word name is matched as written or in capitals, never in lower case.
+    expect(stripBannedNames('Light smiles. LIGHT turns. The light fades.', heroes))
+      .toBe('THE NOTEBOOK GENIUS smiles. THE NOTEBOOK GENIUS turns. The light fades.');
+    expect(findBannedNames('a punch of light', heroes)).toEqual([]);
+  });
+
   it('never matches inside an ordinary word', () => {
-    const short = bannedNameReplacements({ cast: [{ sourceNames: ['Ace'], screenName: 'THE FIRE FIST', look: '', realPerson: false }], sourceWorks: [] });
+    const short = bannedNameReplacements({ cast: [{ sourceNames: ['Ace'], screenName: 'THE FIRE FIST' }], sourceWorks: [] });
     expect(stripBannedNames('Ace drifts through space.', short)).toBe('THE FIRE FIST drifts through space.');
   });
 });
@@ -118,6 +134,31 @@ describe('writeAnimeStudioScene', () => {
       expect(findBannedNames(text, replacements)).toEqual([]);
     }
     expect(scene.drawsFrame).toBe(true);
+  });
+
+  it('keeps every earlier write\'s names banned through two rewrites (PR 1135 review)', async () => {
+    // Each rewrite's casting lists fewer names than the first: the dropped ones must stay out.
+    const thinner = { ...CASTING, cast: CASTING.cast.map((member) => ({ ...member, sourceNames: member.sourceNames.slice(0, 1) })) };
+    const rewriteCall = (brief: string) => vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
+      .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(thinner) })
+      .mockResolvedValueOnce({ enhancedPrompt: brief });
+    const base = { idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p' as const, givenFrameUrl: null, ideaRefused: false, answerBy: Date.now() + 90_000 };
+    const first = await writeAnimeStudioScene({ ...base, rewrite: null }, {
+      call: vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
+        .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(CASTING) })
+        .mockResolvedValueOnce({ enhancedPrompt: 'The heroes clash.' }) as never,
+    });
+    const second = await writeAnimeStudioScene({
+      ...base,
+      rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous: first },
+    }, { call: rewriteCall('Luffy swings at Saitama.') as never });
+    const third = await writeAnimeStudioScene({
+      ...base,
+      rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous: second },
+    }, { call: rewriteCall('Luffy swings at Saitama.') as never });
+    expect(second.brief).not.toMatch(/Luffy|Saitama/);
+    expect(third.brief).not.toMatch(/Luffy|Saitama/);
+    expect(third.brief).toContain('THE RUBBER PIRATE');
   });
 
   it('never draws a frame when the person gave one', async () => {

@@ -146,6 +146,7 @@ function passDeps(db: ReturnType<typeof fakeDatabase>, overrides: Record<string,
     write: vi.fn(async () => SCENE),
     start: vi.fn(async ({ body }: { body: Record<string, unknown> }) => started(db, `gen-${body.kind}`)),
     signMedia: vi.fn(async (_client: unknown, url: string) => `${url}?signed`),
+    quote: vi.fn(async () => QUOTE),
     ...overrides,
   };
 }
@@ -299,6 +300,106 @@ describe('driveAnimeStudioRun', () => {
     expect(row).toMatchObject({ status: 'failed', failure_reason: 'writer' });
     expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
     expect(ledger.markAiUsageSucceeded).not.toHaveBeenCalled();
+  });
+
+  it('follows a start that is held instead of failing the run (PR 1135 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const held = Object.assign(new Error('A generation with this idempotency key is already starting. Retry shortly.'), {
+      status: 409, code: 'GENERATION_START_IN_PROGRESS',
+    });
+    const deps = passDeps(db);
+    deps.start.mockRejectedValueOnce(held);
+    // The earlier send of this key left its generation: the run finds it by the key's hash.
+    db.tables.generations.push({ id: 'gen-held', status: 'pending', output_url: null, error_message: null, cost: 10, user_id: USER, client_request_key_hash: 'any' });
+    const original = db.client.from.bind(db.client);
+    (db.client as unknown as { from: (table: string) => unknown }).from = (table: string) => {
+      const query = original(table) as unknown as { eq: (column: string, value: unknown) => unknown };
+      if (table !== 'generations') return query;
+      const eq = query.eq.bind(query);
+      query.eq = (column: string, value: unknown) => (column === 'client_request_key_hash' ? eq('id', 'gen-held') : eq(column, value));
+      return query;
+    };
+    const row = await drive(db, run.id, deps);
+    expect(row).toMatchObject({ status: 'drawing', frame_generation_id: 'gen-held', failure_reason: null });
+  });
+
+  it('starts at the catalog\'s current release, and ends as a price change only when a part costs more (PR 1135 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db, { quote: vi.fn(async () => ({ ...QUOTE, catalogRevision: 'rev-2' })) });
+    await drive(db, run.id, deps);
+    expect((deps.start.mock.calls[0][0] as { body: Record<string, unknown> }).body).toMatchObject({ catalogRevision: 'rev-2', expectedCostCredits: 10 });
+
+    const db2 = fakeDatabase();
+    const run2 = await newRun(db2);
+    const dearer = passDeps(db2, { quote: vi.fn(async () => ({ ...QUOTE, frame: 12, total: 102, catalogRevision: 'rev-2' })) });
+    const row = await drive(db2, run2.id, dearer);
+    expect(dearer.start).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: 'failed', failure_reason: 'priceChanged' });
+  });
+
+  it('films the second rewrite without its frame and never draws a second one (PR 1135 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        input.rewrite?.filmWithoutFrame ? { ...SCENE, drawsFrame: false, filmWithoutFrame: true } : SCENE
+      )),
+    });
+    await drive(db, run.id, deps);
+    settle(db, 'gen-image', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10 });
+    await drive(db, run.id, deps);
+    const refusal = describeProviderFailure('The input or output was flagged as sensitive.');
+    settle(db, 'gen-video', { status: 'failed', error_message: refusal });
+    deps.start.mockImplementationOnce(async () => started(db, 'gen-video-2'));
+    await drive(db, run.id, deps);
+    settle(db, 'gen-video-2', { status: 'failed', error_message: refusal });
+    deps.start.mockImplementationOnce(async () => started(db, 'gen-video-3'));
+    const row = await drive(db, run.id, deps);
+
+    const kinds = deps.start.mock.calls.map((call) => (call[0] as { body: { kind: string } }).body.kind);
+    expect(kinds).toEqual(['image', 'video', 'video', 'video']);
+    expect((deps.start.mock.calls[3][0] as { body: { inputs: unknown[] } }).body.inputs).toEqual([]);
+    expect(row).toMatchObject({ status: 'filming', rewrites_used: 2, frame_generation_id: 'gen-image', changes: { frameDropped: true } });
+  });
+
+  it('stops for credits with its busy wait cleared, and leaves a start too near the deadline to the next pass', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    db.tables.anime_studio_runs[0].busy_since = new Date(Date.now() - 20 * 60_000).toISOString();
+    const deps = passDeps(db);
+    deps.start.mockRejectedValueOnce(new GenerationServiceError('Insufficient credits', 402, 'insufficient_credits'));
+    const row = await drive(db, run.id, deps);
+    expect(row).toMatchObject({ status: 'needs_credits', busy_since: null });
+
+    const db2 = fakeDatabase();
+    const run2 = await newRun(db2);
+    let clock = Date.now();
+    const late = passDeps(db2, {
+      now: () => clock,
+      // A write that takes seventy seconds leaves too little of the pass for a start.
+      write: vi.fn(async () => {
+        clock += 70_000;
+        return SCENE;
+      }),
+    });
+    await driveAnimeStudioRun({ client: db2.client, runId: run2.id, lockedBy: 'late-pass', passEndsAt: clock + 120_000, force: true }, late as never);
+    // The write fits; the start after it does not, and waits for the next pass with no delay.
+    expect(late.write).toHaveBeenCalledTimes(1);
+    expect(late.start).not.toHaveBeenCalled();
+    expect(db2.tables.anime_studio_runs[0]).toMatchObject({ status: 'drawing', locked_by: null });
+  });
+
+  it('ends a run whose writer charge was lost with nothing charged, after waiting out a held one', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    ledger.startAiUsageLedger.mockRejectedValueOnce(new ledger.AiUsageLedgerError('in progress', 409, 'AI_USAGE_IN_PROGRESS'));
+    let row = await drive(db, run.id, passDeps(db));
+    expect(row).toMatchObject({ status: 'writing', failure_reason: null });
+    ledger.startAiUsageLedger.mockRejectedValueOnce(new ledger.AiUsageLedgerError('used', 409, 'AI_USAGE_KEY_ALREADY_USED'));
+    row = await drive(db, run.id, passDeps(db));
+    expect(row).toMatchObject({ status: 'failed', failure_reason: 'writer' });
   });
 
   it('never takes a run another live pass holds', async () => {

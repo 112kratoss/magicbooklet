@@ -1063,8 +1063,9 @@ export function runWorkflowRunStepsBackendJob(options: {
       const animeStudio = await processAnimeStudioRuns({
         client,
         lockedBy: `${context.lockOwner}:anime-studio`,
-        // A write can take most of two minutes: the pass stops taking runs well inside the limit.
-        passEndsAt: Date.now() + ANIME_STUDIO_CRON_PASS_MS,
+        // A write can take most of two minutes: the pass stops taking runs well inside the
+        // function's 300 s, counted from the invocation's start, after the work above.
+        passEndsAt: Math.min(Date.now() + ANIME_STUDIO_CRON_PASS_MS, context.startedAtMs + 270_000),
       });
       const pruned = await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs });
       const templatePruned = await pruneTemplateRunJobs(client);

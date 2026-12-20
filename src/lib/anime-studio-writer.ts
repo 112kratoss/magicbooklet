@@ -51,6 +51,13 @@ export type AnimeStudioScene = Readonly<{
   drawsFrame: boolean;
   framePrompt: string;
   brief: string;
+  /**
+   * Every character of an earlier write, kept so a rewrite whose cast drops one of their names
+   * still keeps it out of the text (PR 1135's review): names stay banned for the whole run.
+   */
+  formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
+  /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
+  filmWithoutFrame?: boolean;
 }>;
 
 export type AnimeStudioWriteInput = Readonly<{
@@ -122,7 +129,7 @@ export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'dur
     'Answer with JSON in the given schema.',
     '',
     'cast: one entry per character in the scene.',
-    '- sourceNames: every name the character goes by in the idea or in their source work: the name as typed, their real name, aliases and titles ("One Punch Man", "Saitama"). Empty for a character you invent.',
+    '- sourceNames: every name the character goes by in the idea or in their source work, each on its own: the name as typed, their real name, their first name and family name each alone when either is used by itself, aliases and titles ("One Punch Man", "Saitama"; "Monkey D. Luffy", "Luffy"). Empty for a character you invent.',
     '- screenName: the name they are filmed under, in capitals, two to four words that describe them ("THE BALD HERO", "THE RUBBER PIRATE"). It must not contain any part of a sourceName, a franchise, team or brand name.',
     '- look: one sentence on hair, build, outfit and colours, enough to draw them the same way every time. For a fictional character keep their recognisable silhouette, outfit and colours.',
     '- realPerson: true for a real human (an athlete, actor, musician, politician, streamer). Such a character is never shown as themselves: invent an original character in their role, with an original face, hair and outfit, and describe that new look.',
@@ -239,44 +246,52 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** A name that must never reach a model, and what takes its place. */
+export type BannedName = Readonly<{ name: string; replacement: string; caseSensitive: boolean }>;
+
 /**
  * Every name that must never reach a model, with what replaces it: a character's names become
  * their screen name, a work's name is dropped. Longest first, so "Monkey D. Luffy" goes before
  * "Luffy". Names under three letters are left alone: they would match inside ordinary words.
+ *
+ * Names are banned whole, never word by word: "One Punch Man" split into its words would ban
+ * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
+ * ("Saitama", "Luffy"). A one-word name is matched in the case written, or in capitals, so a
+ * character called "Light" never takes the word "light" out of a brief.
  */
 export function bannedNameReplacements(
-  answer: Pick<CastingAnswer, 'cast' | 'sourceWorks'>,
-): Array<{ name: string; replacement: string }> {
-  const replacements = new Map<string, { name: string; replacement: string }>();
+  answer: Readonly<{ cast: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[]; sourceWorks: readonly string[] }>,
+): BannedName[] {
+  const replacements = new Map<string, BannedName>();
   const add = (name: string, replacement: string) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
-    const key = trimmed.toLowerCase();
-    if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement });
+    const caseSensitive = !/\s/.test(trimmed);
+    const key = caseSensitive ? trimmed : trimmed.toLowerCase();
+    if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive });
   };
   for (const member of answer.cast) {
-    for (const name of member.sourceNames) {
-      add(name, member.screenName);
-      // A full name's own words ("Monkey D. Luffy" → "Luffy") are names too, when long enough
-      // not to be ordinary words.
-      for (const part of name.split(/[\s.]+/)) {
-        if (part.length >= 4 && part.toLowerCase() !== member.screenName.toLowerCase()) add(part, member.screenName);
-      }
-    }
+    for (const name of member.sourceNames) add(name, member.screenName);
   }
   for (const work of answer.sourceWorks) add(work, '');
   return [...replacements.values()].sort((a, b) => b.name.length - a.name.length);
 }
 
+function bannedNamePattern({ name, caseSensitive }: Pick<BannedName, 'name' | 'caseSensitive'>, flags: string): RegExp {
+  const body = caseSensitive
+    ? `(?:${escapeRegExp(name)}${name === name.toUpperCase() ? '' : `|${escapeRegExp(name.toUpperCase())}`})`
+    : escapeRegExp(name);
+  // Letters around the name end the match, so "Ace" never matches inside "space".
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:'s|’s)?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
+}
+
 /** Replaces every banned name in a text, then tidies the spaces and punctuation a removal leaves. */
-export function stripBannedNames(text: string, replacements: ReadonlyArray<{ name: string; replacement: string }>): string {
+export function stripBannedNames(text: string, replacements: ReadonlyArray<BannedName>): string {
   let result = text;
-  for (const { name, replacement } of replacements) {
-    // Letters around the name end the match, so "Ace" never matches inside "space".
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?:'s|’s)?(?![\\p{L}\\p{N}])`, 'giu');
-    result = result.replace(pattern, (match) => {
-      if (!replacement) return '';
-      return /['’]s$/i.test(match) ? `${replacement}'s` : replacement;
+  for (const banned of replacements) {
+    result = result.replace(bannedNamePattern(banned, 'gu'), (match) => {
+      if (!banned.replacement) return '';
+      return /['’]s$/i.test(match) ? `${banned.replacement}'s` : banned.replacement;
     });
   }
   return result
@@ -289,10 +304,8 @@ export function stripBannedNames(text: string, replacements: ReadonlyArray<{ nam
 }
 
 /** Whether any banned name is left in a text, for the tests and a last check before a send. */
-export function findBannedNames(text: string, replacements: ReadonlyArray<{ name: string }>): string[] {
-  return replacements
-    .filter(({ name }) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'iu').test(text))
-    .map(({ name }) => name);
+export function findBannedNames(text: string, replacements: ReadonlyArray<BannedName>): string[] {
+  return replacements.filter((banned) => bannedNamePattern(banned, 'u').test(text)).map(({ name }) => name);
 }
 
 export function animeStudioEnhancerContext(input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'quality' | 'givenFrameUrl'>, hasFrame: boolean): EnhancerContext {
@@ -332,12 +345,15 @@ export async function writeAnimeStudioScene(
     throw error instanceof AnimeStudioWriterError ? error : new AnimeStudioWriterError('The casting ask failed.', error);
   }
 
-  // A rewrite keeps the first write's names banned as well: a writer that drops a sourceName on
-  // the second ask must not let it back in.
-  const previousCast = input.rewrite?.previous.cast ?? [];
-  const previousWorks = input.rewrite?.previous.sourceWorks ?? [];
+  // Every earlier write's names stay banned: a rewrite whose cast drops a sourceName, or a second
+  // rewrite after the first, must not let one back in.
+  const previous = input.rewrite?.previous;
+  const formerCast = previous
+    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName }) => ({ sourceNames, screenName }))]
+    : [];
+  const previousWorks = previous?.sourceWorks ?? [];
   const replacements = bannedNameReplacements({
-    cast: [...casting.cast, ...previousCast.filter((member) => !casting.cast.some((kept) => kept.screenName === member.screenName))],
+    cast: [...casting.cast, ...formerCast],
     sourceWorks: [...casting.sourceWorks, ...previousWorks],
   });
   const scene = stripBannedNames(casting.scene, replacements);
@@ -345,8 +361,10 @@ export async function writeAnimeStudioScene(
   const title = stripBannedNames(casting.title, replacements);
   const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
 
-  // A frame is attached whenever the film starts from one: the person's, or the one drawn first.
-  const hasFrame = Boolean(input.givenFrameUrl) || casting.drawsFrame;
+  // A frame is attached whenever the film starts from one: the person's, or the one drawn first;
+  // never once a rewrite has dropped it.
+  const withoutFrame = input.rewrite?.filmWithoutFrame === true || previous?.filmWithoutFrame === true;
+  const hasFrame = !withoutFrame && (Boolean(input.givenFrameUrl) || casting.drawsFrame);
   const context = animeStudioEnhancerContext(input, hasFrame);
   const sceneForBrief = [
     scene,
@@ -375,8 +393,10 @@ export async function writeAnimeStudioScene(
     cast,
     sourceWorks: [...new Set([...casting.sourceWorks, ...previousWorks])],
     scene,
-    drawsFrame: casting.drawsFrame && !input.givenFrameUrl,
+    drawsFrame: !withoutFrame && casting.drawsFrame && !input.givenFrameUrl,
     framePrompt,
     brief,
+    ...(formerCast.length ? { formerCast } : {}),
+    ...(withoutFrame ? { filmWithoutFrame: true } : {}),
   };
 }
