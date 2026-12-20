@@ -1,0 +1,291 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { expect, test, type Page } from '@playwright/test';
+
+// The list of a creator's layouts: what /create-layout shows when its address names no layout.
+// Open, rename, delete with a confirmation, and a new layout, blank or from the sample. The layout
+// routes are stood in for (the E2E server has no database behind it): what is checked is what the
+// page draws, what it sends, and that the list and the studio hand the page to each other.
+//
+// In the `chromium-webgl` project with layout-studio.spec.ts (playwright.config.ts): opening a
+// layout from the list draws the studio's 3D view.
+
+const AUTH_COOKIE = { name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' };
+const COLD_PAGE = { timeout: 90_000 };
+const EVIDENCE_DIR = process.env.LAYOUT_STUDIO_EVIDENCE_DIR;
+
+test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off' });
+
+// The handle the studio attaches for its specs (layout-studio.spec.ts declares all of it).
+type StudioWindow = Window & { __layoutStudioTest?: { state(): { doc: unknown; layoutId: string | null; docVersion: number } } };
+
+type Stored = { title: string; docVersion: number; doc: unknown; updatedAt: string; summary: { scenes: number; shots: number; subjects: number } };
+type Call = { method: string; path: string; body: Record<string, unknown> | null };
+
+interface LayoutServer {
+  calls: Call[];
+  stored: Map<string, Stored>;
+  limit: number;
+}
+
+const MINUTE = 60_000;
+
+/** `/api/layouts` as the real routes answer it: the list newest first, a rename, a delete, a create and a save. */
+async function standInLayoutServer(page: Page): Promise<LayoutServer> {
+  const server: LayoutServer = { calls: [], stored: new Map(), limit: 50 };
+  let created = 0;
+  await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const body = ['GET', 'DELETE'].includes(request.method()) ? null : (request.postDataJSON() as Record<string, unknown>);
+    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
+    const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
+    const now = () => new Date().toISOString();
+
+    if (!id && request.method() === 'GET') {
+      const layouts = [...server.stored.entries()]
+        .map(([layoutId, layout]) => ({ id: layoutId, title: layout.title, docVersion: layout.docVersion, summary: layout.summary, createdAt: layout.updatedAt, updatedAt: layout.updatedAt }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return json(200, { layouts, limit: server.limit });
+    }
+    if (!id && request.method() === 'POST') {
+      const newId = `e2e-layout-${++created}`;
+      server.stored.set(newId, { title: String(body?.title ?? ''), docVersion: 1, doc: body?.doc, updatedAt: now(), summary: { scenes: 1, shots: 1, subjects: 0 } });
+      return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1 } });
+    }
+    const layout = id ? server.stored.get(id) : undefined;
+    if (!id || !layout) return json(404, { error: 'This layout was not found.', code: 'LAYOUT_NOT_FOUND' });
+    if (request.method() === 'GET') return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion, doc: layout.doc } });
+    if (request.method() === 'DELETE') {
+      server.stored.delete(id);
+      return json(200, { deleted: true });
+    }
+    if (request.method() === 'PATCH') {
+      if (body?.docVersion !== layout.docVersion) {
+        return json(409, { error: 'The layout has newer changes. Reload it and try again.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: layout.docVersion });
+      }
+      layout.docVersion += 1;
+      layout.updatedAt = now();
+      if (typeof body.title === 'string') layout.title = body.title;
+      if (body.doc !== undefined) layout.doc = body.doc;
+      return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion, summary: layout.summary, updatedAt: layout.updatedAt } });
+    }
+    return json(400, { error: 'Not handled by the stand-in.', code: 'LAYOUT_REQUEST_INVALID' });
+  });
+  return server;
+}
+
+async function saveEvidence(page: Page, name: string): Promise<void> {
+  if (!EVIDENCE_DIR) return;
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`) });
+}
+
+const entityCount = (page: Page) =>
+  page.evaluate(() => ((window as StudioWindow).__layoutStudioTest!.state().doc as { scenes: { entities: unknown[] }[] }).scenes[0].entities.length);
+const rows = (page: Page) => page.locator('[data-layout-row]');
+const studioReady = (page: Page) => page.locator('canvas[data-layout-studio-canvas][data-ready="true"]');
+
+/** The sample's document, taken from a studio opened on it: what a stored layout holds. */
+async function sampleDoc(page: Page): Promise<unknown> {
+  await page.goto('/create-layout?new=sample', { timeout: 0 });
+  await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+  await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+  return page.evaluate(() => structuredClone((window as StudioWindow).__layoutStudioTest!.state().doc));
+}
+
+async function seed(page: Page, server: LayoutServer): Promise<void> {
+  const doc = await sampleDoc(page);
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  server.stored.set('layout-rooftop', { title: 'Rooftop chase', docVersion: 6, doc, updatedAt: ago(12 * MINUTE), summary: { scenes: 1, shots: 1, subjects: 3 } });
+  server.stored.set('layout-kitchen', { title: 'Kitchen two-shot', docVersion: 2, doc, updatedAt: ago(3 * 60 * MINUTE), summary: { scenes: 1, shots: 1, subjects: 2 } });
+  server.stored.set('layout-pier', { title: 'Pier at dusk', docVersion: 9, doc, updatedAt: ago(20 * 24 * 60 * MINUTE), summary: { scenes: 1, shots: 1, subjects: 1 } });
+  server.calls.length = 0;
+}
+
+test.describe("Layout Studio's list of layouts", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.context().addCookies([AUTH_COOKIE]);
+  });
+
+  test('lists the creator’s layouts newest first, and fetches none of the studio to do it', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await seed(page, server);
+
+    // The same page (two open pages reload each other after a dev compile), on a new document: the
+    // scripts this document asks for are counted from here.
+    const list = page;
+    const listServer = server;
+    const scripts: string[] = [];
+    list.on('request', (request) => {
+      if (request.resourceType() === 'script') scripts.push(request.url());
+    });
+    await list.goto('/create-layout', { timeout: 0 });
+    await expect(list.getByRole('heading', { level: 1, name: 'Your layouts' })).toBeVisible(COLD_PAGE);
+    await expect(rows(list)).toHaveCount(3, COLD_PAGE);
+    await expect(rows(list).nth(0)).toContainText('Rooftop chase');
+    await expect(rows(list).nth(0)).toContainText('3 subjects · 1 shot · Edited 12 minutes ago');
+    await expect(rows(list).nth(1)).toContainText('Kitchen two-shot');
+    await expect(rows(list).nth(1)).toContainText('Edited 3 hours ago');
+    await expect(rows(list).nth(2)).toContainText('Pier at dusk');
+    await expect(rows(list).nth(2)).toContainText('1 subject · 1 shot · Edited ');
+    await expect(list.locator('[data-layout-count]')).toHaveText('3 of 50');
+    await expect(rows(list).nth(0).getByRole('link')).toHaveAttribute('href', '/create-layout?id=layout-rooftop');
+    const fresh = list.getByRole('group', { name: 'New layout' });
+    await expect(fresh.getByRole('link', { name: 'Blank layout' })).toHaveAttribute('href', '/create-layout?new=blank');
+    await expect(fresh.getByRole('link', { name: 'Start from the sample' })).toHaveAttribute('href', '/create-layout?new=sample');
+    // No canvas, and none of the studio's code: the list needs neither.
+    await expect(list.locator('canvas')).toHaveCount(0);
+    expect(scripts.filter((url) => /LayoutStudioClient|blockout|three/i.test(url))).toEqual([]);
+    expect(listServer.calls).toEqual([{ method: 'GET', path: '/api/layouts', body: null }]);
+    await saveEvidence(list, '17-layouts-list');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('renames a layout in its row, and asks before deleting one', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await seed(page, server);
+    await page.goto('/create-layout', { timeout: 0 });
+    await expect(rows(page)).toHaveCount(3, COLD_PAGE);
+
+    // Rename: the row becomes a field holding the name.
+    await page.getByRole('button', { name: 'Rename Pier at dusk' }).click();
+    const field = page.getByRole('textbox', { name: 'Name' });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('Pier at dusk');
+    await field.fill('   ');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Give the layout a name.' })).toBeVisible();
+    expect(server.calls.filter((call) => call.method === 'PATCH')).toEqual([]);
+    await field.fill('Pier, first light');
+    await saveEvidence(page, '18-layouts-rename');
+    await field.press('Enter');
+    await expect(field).toHaveCount(0);
+    // The renamed layout is the one changed last, so it is listed first.
+    await expect(rows(page).nth(0)).toContainText('Pier, first light');
+    await expect(rows(page).nth(0)).toContainText('Edited just now');
+    await expect(page.getByRole('button', { name: 'Rename Pier, first light' })).toBeFocused();
+    expect(server.calls.filter((call) => call.method === 'PATCH')).toEqual([
+      { method: 'PATCH', path: '/api/layouts/layout-pier', body: { docVersion: 9, title: 'Pier, first light' } },
+    ]);
+    expect(server.stored.get('layout-pier')).toMatchObject({ title: 'Pier, first light', docVersion: 10 });
+
+    // Escape puts a rename down without a request.
+    await page.getByRole('button', { name: 'Rename Kitchen two-shot' }).click();
+    await page.getByRole('textbox', { name: 'Name' }).fill('Something else');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('textbox', { name: 'Name' })).toHaveCount(0);
+    await expect(rows(page).filter({ hasText: 'Kitchen two-shot' })).toHaveCount(1);
+
+    // Delete: asked first, in the app's own dialog, in words that say what is lost.
+    await page.getByRole('button', { name: 'Delete Kitchen two-shot' }).click();
+    const question = page.getByRole('alertdialog');
+    await expect(question).toContainText('Delete “Kitchen two-shot”?');
+    await expect(question).toContainText('The layout and its saved versions are deleted. This can’t be undone.');
+    await saveEvidence(page, '19-layouts-delete-confirm');
+    await question.getByRole('button', { name: 'Keep it' }).click();
+    await expect(question).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(3);
+    expect(server.calls.filter((call) => call.method === 'DELETE')).toEqual([]);
+
+    await page.getByRole('button', { name: 'Delete Kitchen two-shot' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete layout' }).click();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(rows(page).filter({ hasText: 'Kitchen two-shot' })).toHaveCount(0);
+    await expect(page.locator('[data-layout-count]')).toHaveText('2 of 50');
+    expect(server.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', path: '/api/layouts/layout-kitchen', body: null }]);
+    expect(server.stored.has('layout-kitchen')).toBe(false);
+    await saveEvidence(page, '20-layouts-after-delete');
+  });
+
+  test('opens a layout from the list, and the studio leads back with what was changed already stored', async ({ page }) => {
+    test.setTimeout(120_000);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await seed(page, server);
+    await page.goto('/create-layout', { timeout: 0 });
+    await expect(rows(page)).toHaveCount(3, COLD_PAGE);
+
+    // A press on a row is a navigation inside the app: the studio opens the layout the row named.
+    await rows(page).filter({ hasText: 'Kitchen two-shot' }).getByRole('link').click();
+    await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Kitchen two-shot');
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
+    expect(await page.evaluate(() => (window as StudioWindow).__layoutStudioTest!.state())).toMatchObject({ layoutId: 'layout-kitchen', docVersion: 2 });
+
+    // An edit, and straight back before the save's pause is over.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('CHEF');
+    await page.getByLabel('Name', { exact: true }).press('Enter');
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Unsaved changes');
+    await page.getByRole('link', { name: 'Your layouts' }).click();
+    await expect(page).toHaveURL(/\/create-layout$/);
+    await expect(rows(page)).toHaveCount(3);
+    // The save went first, so the list that was then read shows the layout as just changed, first.
+    const afterOpen = server.calls.slice(server.calls.findIndex((call) => call.method === 'PATCH'));
+    expect(afterOpen.map((call) => `${call.method} ${call.path}`)).toEqual(['PATCH /api/layouts/layout-kitchen', 'GET /api/layouts']);
+    await expect(rows(page).nth(0)).toContainText('Kitchen two-shot');
+    await expect(rows(page).nth(0)).toContainText('Edited just now');
+    expect(server.stored.get('layout-kitchen')!.docVersion).toBe(3);
+    // The studio is gone with its canvas.
+    await expect(page.locator('canvas')).toHaveCount(0);
+
+    // Back in the browser opens the layout again, as it was stored.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'CHEF' })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('starts a blank layout, which is kept from its first change without the studio starting over', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await page.goto('/create-layout', { timeout: 0 });
+    // Nothing kept yet: the page says so, and offers the sample first.
+    await expect(page.getByRole('heading', { name: 'No layouts yet' })).toBeVisible(COLD_PAGE);
+    const fresh = page.getByRole('group', { name: 'New layout' });
+    await expect(fresh.getByRole('link')).toHaveText(['Start from the sample', 'Blank layout']);
+    await saveEvidence(page, '21-layouts-empty');
+
+    await fresh.getByRole('link', { name: 'Blank layout' }).click();
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Untitled layout');
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('New layout');
+    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+    expect(await entityCount(page)).toBe(0);
+    // Looking stores nothing.
+    expect(server.calls.filter((call) => call.method === 'POST')).toEqual([]);
+    await saveEvidence(page, '22-layout-blank');
+
+    // The canvas is marked, to tell whether the studio is the same one after its address changes.
+    await page.evaluate(() => {
+      (document.querySelector('canvas[data-layout-studio-canvas]') as HTMLCanvasElement & { kept?: boolean }).kept = true;
+    });
+    // The first change: someone is added, in the middle of the view.
+    await page.locator('[data-layout-studio-library] [data-asset]').first().click();
+    await page.locator('[data-layout-studio-armed]').getByRole('button', { name: 'Add it in the middle of the view' }).click();
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+    expect(server.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+    expect(server.calls.find((call) => call.method === 'POST')!.body).toMatchObject({ title: 'Untitled layout' });
+    // The address changed under the studio; the studio did not start over.
+    expect(
+      await page.evaluate(() => (document.querySelector('canvas[data-layout-studio-canvas]') as HTMLCanvasElement & { kept?: boolean }).kept === true),
+    ).toBe(true);
+    expect(await entityCount(page)).toBe(1);
+    await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
+
+    // And it is in the list.
+    await page.getByRole('link', { name: 'Your layouts' }).click();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText('Untitled layout');
+  });
+});

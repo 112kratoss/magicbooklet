@@ -21,8 +21,6 @@ export const STUDIO_SECTION_STYLE: CSSProperties = { display: 'flex', flexDirect
 export const STUDIO_PAIR_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' };
 export const STUDIO_FIELD_WITH_BUTTON_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end' };
 export const STUDIO_LIST_STYLE: CSSProperties = { maxHeight: '17rem', overflowY: 'auto' };
-/** Deliver's models: a little over two rows, so the clip and its Export stay on a laptop's screen and the list reads as one that scrolls. */
-export const STUDIO_SHORT_LIST_STYLE: CSSProperties = { maxHeight: '11.5rem', overflowY: 'auto' };
 export const STUDIO_SWATCH_GRID_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(4, 2.75rem)', gap: '0.25rem' };
 export const STUDIO_SWATCH_STYLE: CSSProperties = { height: '2.75rem', width: '2.75rem', borderRadius: 'var(--ui-radius-md)' };
 export const STUDIO_SWATCH_ON_STYLE: CSSProperties = { ...STUDIO_SWATCH_STYLE, backgroundColor: 'var(--ui-primary-selected)' };
@@ -57,8 +55,9 @@ export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   borderRadius: 'var(--ui-radius-md)',
   backgroundColor: 'var(--ui-surface-inset)',
 };
+/** The finished clip and what to do with it. The margin is where the column stops when the clip is scrolled to. */
+export const STUDIO_CLIP_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', scrollMarginTop: '2.75rem' };
 export const STUDIO_PROGRESS_STYLE: CSSProperties = { width: '100%', height: '0.5rem', accentColor: 'var(--ui-primary)' };
-export const STUDIO_ROW_TEXT_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minWidth: 0, flex: '1 1 0%', padding: '0.5rem 0' };
 
 export function markChipStyle(fraction: number, selected: boolean): CSSProperties {
   return {

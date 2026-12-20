@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +23,10 @@ import { sampleStudioStore } from './layout-studio-test-support';
 // The studio's panels, drawn without its 3D view: jsdom has no WebGL, and the panels reach the
 // view only through the store. LayoutStudioClient imports the view, so it is kept out of here.
 vi.mock('@/app/create-layout/LayoutViewport', () => ({ default: () => null }));
+
+// The bar's way back to the list asks the router to go there.
+const routerPush = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush }) }));
 
 // As the view-only studio was: nothing edits, and the Shoot step is up.
 const store = (more: Partial<LayoutStudioState> = {}): LayoutStudioStore => sampleStudioStore({ mode: 'shoot', readOnly: true, ...more });
@@ -259,6 +263,58 @@ describe("the layout studio's bar", () => {
     expect(undo.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(redo);
     expect(entity('kenji')!.label?.text).toBe('K');
+  });
+
+  it('goes back to the list of layouts once what is unsaved has been sent', async () => {
+    routerPush.mockClear();
+    const { studio, controller } = editing({ layoutId: 'layout-1', docVersion: 3, saveState: 'saved' });
+    const flush = vi.fn(async () => {
+      // The coordinator's flush: what was unsaved is stored by the time it answers.
+      if (studio.getState().saveState === 'unsaved') studio.setState({ saveState: 'saved' });
+    });
+    const saves = { flush } as unknown as LayoutSaveCoordinator;
+    render(
+      <LayoutStudioProvider value={studio}>
+        <LayoutStudioActionsProvider value={{ controller, saves, deliver: {} as LayoutDeliver }}>
+          <LayoutStudioBar onOpenHelp={() => {}} helpButtonRef={null} />
+        </LayoutStudioActionsProvider>
+      </LayoutStudioProvider>,
+    );
+    const back = screen.getByRole('link', { name: 'Your layouts' });
+    expect(back.getAttribute('href')).toBe('/create-layout');
+
+    act(() => controller.setLabel('kenji', 'K'));
+    fireEvent.click(back);
+    await waitFor(() => expect(routerPush).toHaveBeenCalledWith('/create-layout'));
+    expect(flush).toHaveBeenCalledTimes(1);
+
+    // A layout that could not be stored keeps its creator in the studio, where the bar says so.
+    routerPush.mockClear();
+    flush.mockImplementation(async () => {
+      studio.setState({ saveState: 'failed' });
+    });
+    act(() => controller.setLabel('kenji', 'KK'));
+    fireEvent.click(back);
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-layout-studio-save]')!.textContent).toContain('Not saved');
+
+    // A press that asks for a new tab is the browser's to answer.
+    fireEvent.click(back, { metaKey: true });
+    expect(flush).toHaveBeenCalledTimes(2);
+  });
+
+  it('calls a blank layout nothing has been added to a new layout, not the sample', () => {
+    const { controller, studio } = editing();
+    render(
+      <LayoutStudioProvider value={studio}>
+        <LayoutStudioActionsProvider value={{ controller, saves: {} as LayoutSaveCoordinator, deliver: {} as LayoutDeliver, start: 'blank' }}>
+          <LayoutStudioBar onOpenHelp={() => {}} helpButtonRef={null} />
+        </LayoutStudioActionsProvider>
+      </LayoutStudioProvider>,
+    );
+    expect(document.querySelector('[data-layout-studio-save]')!.textContent).toBe('New layout');
   });
 
   it('says where the layout stands with the server, and what the last edit was', () => {

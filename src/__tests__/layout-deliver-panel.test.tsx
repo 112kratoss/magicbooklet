@@ -20,6 +20,8 @@ vi.mock('@/lib/generation-model-client', () => ({
   useWebGenerationModelCatalog: () => ({ catalog: null, error: new Error('offline') }),
 }));
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 function studio(more: Partial<LayoutStudioState> = {}) {
   const store = sampleStudioStore({ mode: 'deliver', layoutId: 'layout-1', docVersion: 2, saveState: 'saved', ...more });
   const controller = createLayoutStudioController(store);
@@ -54,23 +56,27 @@ function studio(more: Partial<LayoutStudioState> = {}) {
 afterEach(cleanup);
 
 describe("Deliver's panel", () => {
-  it('lists the models a layout clip is for with what each asks, the documented one first and chosen', () => {
+  it('offers the models a layout clip is for, the documented one first and chosen, with what it asks', () => {
     const { store, deliver, show } = studio();
     render(show(<LayoutDeliverPanel />));
-    const models = within(screen.getByRole('radiogroup', { name: 'Make the clip for' })).getAllByRole('radio');
-    expect(models[0].dataset.model).toBe('seedance-2-5');
-    expect(models[0].getAttribute('aria-checked')).toBe('true');
-    expect(models[0].textContent).toMatch(/^Seedance 2\.5Runs \d+ to \d+ s\./);
-    expect(models.length).toBeGreaterThan(5);
-    // The video creator's own sentence for the chosen model.
+    // One select, its label the card's title, the documented model first and chosen.
+    const select = screen.getByRole('combobox', { name: 'Make the clip for' }) as HTMLSelectElement;
+    const options = within(select).getAllByRole('option') as HTMLOptionElement[];
+    expect(options[0].value).toBe('seedance-2-5');
+    expect(select.value).toBe('seedance-2-5');
+    expect(options.length).toBeGreaterThan(5);
+    // What the chosen model asks of a clip, and the video creator's own sentence for it.
+    const card = document.querySelector('[data-layout-studio-models]')!;
+    expect(card.textContent).toMatch(/Runs \d+ to \d+ s\./);
     expect(screen.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.')).toBeTruthy();
     // The encoder is fetched as the panel opens.
     expect(deliver.warm).toHaveBeenCalledTimes(1);
+    // Nothing in the column scrolls by itself: the column is the one scroll region.
+    expect(card.querySelector('[style*="overflow"]')).toBeNull();
 
-    const other = models.find((model) => model.dataset.model === 'wan-2.7')!;
-    fireEvent.click(other);
+    fireEvent.change(select, { target: { value: 'wan-2.7' } });
     expect(store.getState().deliverModelId).toBe('wan-2.7');
-    expect(other.getAttribute('aria-checked')).toBe('true');
+    expect(select.value).toBe('wan-2.7');
     expect(screen.getByText(/may follow a layout only loosely\. Seedance 2\.5 is the model documented to follow one\./)).toBeTruthy();
   });
 
@@ -159,6 +165,27 @@ describe("Deliver's panel", () => {
     expect(deliver.store).toHaveBeenCalledTimes(1);
     // The way on is to make it again, not the main action once a clip is there.
     expect(screen.getByRole('button', { name: 'Export again' })).toBeTruthy();
+  });
+
+  it('puts the clip and its next step first, and brings them into sight as the clip arrives', () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const { store, show, clip } = studio();
+    render(show(<LayoutDeliverPanel />));
+    expect(scrolled).not.toHaveBeenCalled();
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    // The column is one scroll region, and the clip is longer than what is in sight.
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+
+    const shown = document.querySelector('[data-layout-studio-clip]') as HTMLElement;
+    const order = [...shown.querySelectorAll('video, a, button, img')].map((element) =>
+      element.tagName === 'VIDEO' ? 'player' : element.tagName === 'IMG' ? (element as HTMLImageElement).alt : element.textContent,
+    );
+    expect(order).toEqual(['player', 'Use in the video creator', 'Download', 'First frame', 'Last frame', 'Export again']);
+    // One Export in the card, and not above the clip it made.
+    expect(screen.getAllByRole('button', { name: /Export/ })).toHaveLength(1);
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   it('says when the layout has changed since the clip was made, and takes the way to the creator away', () => {

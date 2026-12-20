@@ -125,7 +125,9 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
   return server;
 }
 
-async function openStudio(page: Page, address = '/create-layout'): Promise<void> {
+// The page with no layout named is the list of the creator's layouts (layout-studio-library.spec.ts);
+// the studio opens on a new layout begun from the sample.
+async function openStudio(page: Page, address = '/create-layout?new=sample'): Promise<void> {
   await page.context().addCookies([AUTH_COOKIE]);
   await page.goto(address, { timeout: 0 });
   // Set by the view after its first frame: only the page's script can, so it is also the sign that
@@ -133,6 +135,27 @@ async function openStudio(page: Page, address = '/create-layout'): Promise<void>
   await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
   await page.waitForFunction(() => window.__layoutStudioTest !== undefined, null, { timeout: 30_000 });
 }
+
+/**
+ * How Deliver's column stands: which of its cards lie over another, and how many things inside it
+ * scroll by themselves (the column is the one scroll region).
+ */
+const deliverColumn = (page: Page) =>
+  page.evaluate(() => {
+    const column = document.querySelector<HTMLElement>('[data-layout-studio-side="deliver"]')!;
+    const cards = [...column.children].map((card) => card.getBoundingClientRect());
+    const overlaps: number[][] = [];
+    cards.forEach((a, i) =>
+      cards.forEach((b, j) => {
+        if (j > i && a.bottom > b.top + 0.5 && b.bottom > a.top + 0.5) overlaps.push([i, j]);
+      }),
+    );
+    const innerScrollers = [...column.querySelectorAll<HTMLElement>('*')].filter((element) => {
+      const overflow = getComputedStyle(element).overflowY;
+      return (overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight + 1;
+    }).length;
+    return { cards: cards.length, overlaps, innerScrollers, scrolls: column.scrollHeight > column.clientHeight + 1 };
+  });
 
 const twoFrames = (page: Page) =>
   page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -588,7 +611,7 @@ test.describe('Layout Studio', () => {
     await page.goto('/create-layout?id=nobody-has-this', { timeout: 0 });
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
-    await expect(missing.getByRole('link', { name: 'Start a new layout' })).toHaveAttribute('href', '/create-layout');
+    await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
   });
 
   test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
@@ -622,10 +645,11 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-outline]')).toHaveCount(0);
 
     // The models a layout clip is for, from the catalog, the documented one first and chosen.
-    const models = page.locator('[data-layout-studio-models]').getByRole('radio');
-    await expect(models.first()).toHaveAttribute('data-model', 'seedance-2-5', { timeout: 30_000 });
-    await expect(models.first()).toBeChecked();
-    expect(await models.count()).toBeGreaterThan(3);
+    const models = page.getByLabel('Make the clip for');
+    await expect(models).toHaveValue('seedance-2-5', { timeout: 30_000 });
+    expect(await models.locator('option').evaluateAll((options) => (options as HTMLOptionElement[]).map((option) => option.value))).toContain('wan-2.7');
+    expect(await models.locator('option').first().getAttribute('value')).toBe('seedance-2-5');
+    expect(await models.locator('option').count()).toBeGreaterThan(3);
 
     const planLine = page.locator('[data-layout-studio-clip-plan]');
     await expect(planLine).toContainText('7 s · 1280 × 536 · 2.39:1 · 168 frames');
@@ -648,6 +672,10 @@ test.describe('Layout Studio', () => {
     // One context for the live view and one for the clip, whatever draws into it.
     expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
     await saveEvidence(page, '14-deliver-fits');
+    // The column reads as one piece at this height: its cards stand one under the other, none over
+    // another, nothing inside it scrolls by itself, and Export is in sight without scrolling.
+    expect(await deliverColumn(page)).toMatchObject({ overlaps: [], innerScrollers: 0 });
+    await expect(page.locator('[data-layout-studio-export]').getByRole('button', { name: 'Export layout clip' })).toBeInViewport({ ratio: 1 });
 
     // Export.
     const card = page.locator('[data-layout-studio-export]');
@@ -730,11 +758,21 @@ test.describe('Layout Studio', () => {
       firstFramePath: 'uploads/e2e-user/street-crossing-layout-first.png',
       lastFramePath: 'uploads/e2e-user/street-crossing-layout-last.png',
     });
+    // The finished clip was brought to the top of the column: the player and both next steps are in
+    // sight together, and making it again is one scroll of the same column away.
+    await expect(player).toBeInViewport({ ratio: 1 });
+    await expect(handOff).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('[data-layout-studio-download]')).toBeInViewport({ ratio: 1 });
+    expect(await deliverColumn(page)).toMatchObject({ overlaps: [], innerScrollers: 0 });
     await saveEvidence(page, '15-deliver-exported');
+    const again = card.getByRole('button', { name: 'Export again' });
+    await again.scrollIntoViewIfNeeded();
+    await expect(again).toBeInViewport({ ratio: 1 });
+    await saveEvidence(page, '15b-deliver-export-again');
 
     // An edit makes the clip an old one: the creator is told, and the way on is to export again.
     await page.keyboard.press('ControlOrMeta+z');
-    await expect(page.locator('[data-layout-studio-clip]')).toContainText('The layout has changed since this clip was made.');
+    await expect(card).toContainText('The layout has changed since this clip was made.');
     await expect(handOff).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
@@ -744,7 +782,7 @@ test.describe('Layout Studio', () => {
     await openStudio(page);
     await page.getByRole('radio', { name: 'Deliver' }).click();
     const card = page.locator('[data-layout-studio-export]');
-    await expect(page.locator('[data-layout-studio-models]').getByRole('radio').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByLabel('Make the clip for')).toBeVisible({ timeout: 30_000 });
     await card.getByRole('button', { name: 'Export layout clip' }).click();
     await card.getByRole('button', { name: 'Cancel' }).click();
     await expect(card).toHaveAttribute('data-layout-studio-export', /cancelled|unsupported/, { timeout: 30_000 });

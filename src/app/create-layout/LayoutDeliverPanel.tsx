@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import {
@@ -29,16 +29,13 @@ import { layoutModelLine } from '../../../ugc-mobile/lib/layout-reference/layout
 
 import {
   STUDIO_CLIP_PLAYER_STYLE,
+  STUDIO_CLIP_STYLE,
   STUDIO_PAIR_STYLE,
   STUDIO_PROGRESS_STYLE,
   STUDIO_REFUSED_STYLE,
-  STUDIO_ROW_TEXT_STYLE,
   STUDIO_SECTION_STYLE,
-  STUDIO_SELECTED_ROW_STYLE,
-  STUDIO_SHORT_LIST_STYLE,
 } from './layout-studio-styles';
-import { STUDIO_ROW_CLASS } from './LayoutSceneOutline';
-import { StudioSectionTitle } from './LayoutStudioFields';
+import { StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const MODEL_IDS = [...LAYOUT_CLIP_MODEL_IDS];
 const words = LAYOUT_STUDIO_WORDS.deliver;
@@ -122,11 +119,21 @@ export default function LayoutDeliverPanel() {
   const busy = phase === 'checking' || phase === 'drawing';
   const clip = state.clip;
   const stale = clip !== null && clip.doc !== doc;
+  /** A clip of the layout as it stands. */
+  const current = clip !== null && !stale;
+
+  // The column scrolls as one, and a finished clip is longer than what is in sight: it is brought
+  // to the top of the column as it arrives, so the player and the next step are what is seen.
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  const clipUrl = clip?.url ?? null;
+  useEffect(() => {
+    if (clipUrl) clipRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
+  }, [clipUrl]);
 
   return (
     <>
       <Surface variant="panel" padding="sm" className="rounded-3xl">
-        <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle>
+        {loading || models.length === 0 ? <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle> : null}
         {loading ? (
           <div style={STUDIO_SECTION_STYLE} role="status">
             <Text variant="bodySm">{words.modelsLoading}</Text>
@@ -136,45 +143,32 @@ export default function LayoutDeliverPanel() {
             <Text variant="bodySm">{words.noModels}</Text>
           </div>
         ) : (
-          <ul role="radiogroup" aria-label={words.modelTitle} className="flex flex-col gap-1" style={STUDIO_SHORT_LIST_STYLE} data-layout-studio-models>
-            {models.map((candidate) => {
-              const on = candidate.id === model?.id;
-              return (
-                <li key={candidate.id}>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    className={STUDIO_ROW_CLASS}
-                    style={on ? STUDIO_SELECTED_ROW_STYLE : undefined}
-                    data-model={candidate.id}
-                    onClick={() => store.setState({ deliverModelId: candidate.id })}
-                  >
-                    <span style={STUDIO_ROW_TEXT_STYLE}>
-                      <Text as="span" variant="label" className="truncate">
-                        {candidate.name}
-                      </Text>
-                      <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
-                        {[
-                          words.modelRuns(runLengthsInWords(candidate.runLengths)),
-                          candidate.maxClipSeconds !== null ? words.modelClipUpTo(candidate.maxClipSeconds) : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                      </Text>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {model ? (
-          <div style={STUDIO_SECTION_STYLE}>
-            {/* The video creator's own sentence for what this model does with a layout. */}
-            <Text variant="bodySm">{layoutModelLine(model, documented?.name ?? model.name)}</Text>
+          // A select, not a row for each model: the column is short, and the clip and its Export
+          // stay in sight under it. The label is the card's title.
+          <div style={STUDIO_SECTION_STYLE} data-layout-studio-models>
+            <StudioSelect
+              label={words.modelTitle}
+              value={model?.id ?? ''}
+              options={models.map((candidate) => ({ value: candidate.id, label: candidate.name }))}
+              onChange={(id) => store.setState({ deliverModelId: id })}
+              dataName="deliver-model"
+            />
+            {model ? (
+              <>
+                <Text variant="bodySm" className="tabular-nums">
+                  {[
+                    words.modelRuns(runLengthsInWords(model.runLengths)),
+                    model.maxClipSeconds !== null ? words.modelClipUpTo(model.maxClipSeconds) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                </Text>
+                {/* The video creator's own sentence for what this model does with a layout. */}
+                <Text variant="bodySm">{layoutModelLine(model, documented?.name ?? model.name)}</Text>
+              </>
+            ) : null}
           </div>
-        ) : null}
+        )}
       </Surface>
 
       <Surface variant="panel" padding="sm" className="rounded-3xl">
@@ -245,39 +239,24 @@ export default function LayoutDeliverPanel() {
                   <span style={STUDIO_REFUSED_STYLE}>{words.failed}</span>
                 </Text>
               ) : null}
-              <Button variant={clip && !stale ? 'secondary' : 'primary'} onClick={() => void deliver.start(plan)}>
-                {clip ? words.exportAgain : words.export}
-              </Button>
-            </>
-          )}
-
-          {clip && !busy ? (
-            <div style={STUDIO_SECTION_STYLE} data-layout-studio-clip>
               {stale ? (
                 <Text variant="bodySm">
                   <span style={STUDIO_REFUSED_STYLE}>{words.stale}</span>
                 </Text>
               ) : null}
+              {/* With a clip that is still the layout's, the clip and what to do with it come first. */}
+              {current ? null : (
+                <Button variant="primary" onClick={() => void deliver.start(plan)}>
+                  {clip ? words.exportAgain : words.export}
+                </Button>
+              )}
+            </>
+          )}
+
+          {clip && !busy ? (
+            <div ref={clipRef} style={STUDIO_CLIP_STYLE} data-layout-studio-clip>
               {/* A layout clip has no sound, so there is nothing to mute or caption. */}
               <video src={clip.url} controls loop playsInline muted aria-label={words.player} style={STUDIO_CLIP_PLAYER_STYLE} />
-              <div style={STUDIO_PAIR_STYLE}>
-                {clip.firstFrameUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- an object URL of a frame just drawn: nothing for the image optimizer to fetch
-                  <img src={clip.firstFrameUrl} alt={words.firstFrame} title={words.firstFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
-                ) : null}
-                {clip.lastFrameUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- as above
-                  <img src={clip.lastFrameUrl} alt={words.lastFrame} title={words.lastFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
-                ) : null}
-              </div>
-              <Text variant="bodySm" className="tabular-nums text-[var(--ui-text-muted)]">
-                {words.clipLine({ seconds: clip.durationS, width: clip.width, height: clip.height, aspect: clip.aspect, frames: clip.frames })}
-                {'. '}
-                {words.madeIn({ megabytes: (clip.bytes / 1_000_000).toFixed(2), seconds: (clip.ms / 1000).toFixed(1) })}
-              </Text>
-              <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
-                {words.download}
-              </a>
               {state.storing === 'failed' ? (
                 <>
                   <Text variant="bodySm">
@@ -300,6 +279,29 @@ export default function LayoutDeliverPanel() {
                   <Text variant="bodySm">{words.storing}</Text>
                 </div>
               )}
+              <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
+                {words.download}
+              </a>
+              <div style={STUDIO_PAIR_STYLE}>
+                {clip.firstFrameUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- an object URL of a frame just drawn: nothing for the image optimizer to fetch
+                  <img src={clip.firstFrameUrl} alt={words.firstFrame} title={words.firstFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
+                ) : null}
+                {clip.lastFrameUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- as above
+                  <img src={clip.lastFrameUrl} alt={words.lastFrame} title={words.lastFrame} style={STUDIO_CLIP_PLAYER_STYLE} />
+                ) : null}
+              </div>
+              <Text variant="bodySm" className="tabular-nums text-[var(--ui-text-muted)]">
+                {words.clipLine({ seconds: clip.durationS, width: clip.width, height: clip.height, aspect: clip.aspect, frames: clip.frames })}
+                {'. '}
+                {words.madeIn({ megabytes: (clip.bytes / 1_000_000).toFixed(2), seconds: (clip.ms / 1000).toFixed(1) })}
+              </Text>
+              {current ? (
+                <Button variant="secondary" onClick={() => void deliver.start(plan)}>
+                  {words.exportAgain}
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </div>

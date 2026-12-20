@@ -18,6 +18,9 @@ vi.mock('next/dynamic', async () => {
   };
 });
 
+// The address asks for a new layout, which is the studio's face of the page.
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('new=sample') }));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

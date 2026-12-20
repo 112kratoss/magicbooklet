@@ -132,6 +132,21 @@ describe("the layout studio's lazy boundary", () => {
     expect(beforeTheBoundary.packages).toContain('next/dynamic');
   });
 
+  it('draws the list of layouts without the studio: the list is in the page, the engine is not', () => {
+    // The list is what the page shows first, so it is imported outright, and with it comes only
+    // what a list needs. The engine's documents, operations and limits stay behind the boundary:
+    // the one rule the list shares with them (a name) it restates (layout-list.test.ts).
+    const names = [...beforeTheBoundary.files].map(relative);
+    expect(names).toContain('app/create-layout/LayoutList.tsx');
+    expect(names).toContain('lib/layout-list.ts');
+    expect(names).toContain('lib/layout-list-client.ts');
+    expect(names.filter((name) => /^lib\/layout-(doc|ops|op-schemas|projects|export|deliver)/.test(name))).toEqual([]);
+    expect(names.filter((name) => /^lib\/layout-studio-(api|controller|save-coordinator|deliver|history)/.test(name))).toEqual([]);
+    const list = staticClosure([path.join(STUDIO, 'LayoutList.tsx')]);
+    expect([...list.files].filter(isHeavyFile).map(relative)).toEqual([]);
+    expect([...list.packages].filter(HEAVY_PACKAGE)).toEqual([]);
+  });
+
   it('does reach three.js and the viewport through the studio, so the check above could fail', () => {
     const studio = staticClosure([path.join(STUDIO, 'LayoutStudioClient.tsx')]);
     expect([...studio.packages].some(isThree)).toBe(true);
