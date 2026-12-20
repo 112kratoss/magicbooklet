@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  callPromptEnhancerWithWriter,
+  judgeMessagesAnswer,
+  PROMPT_ENHANCER_ADVANCED_BUDGET_MS,
+  PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS,
+  PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+} from '@/lib/prompt-enhancer';
+import {
+  PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE,
+  PROMPT_ENHANCER_PROVIDER_SERVICE,
+} from '@/lib/provider-dependency-rules';
+import { recordProviderFetchAttempt } from '@/lib/provider-fetch-attempts';
+
+vi.mock('@/lib/provider-fetch-attempts', () => ({ recordProviderFetchAttempt: vi.fn() }));
+
+/**
+ * An Advanced Enhance (owner, 2026-12-20): the model the creator picked beside Enhance writes it,
+ * and when that model fails, declines, gives no plan or runs out its time, Fast writes it instead.
+ * Each model is reached at Kie in its own endpoint's shape (docs.kie.ai, read 2026-12-20).
+ */
+
+const TERRA_AND_ASTRA = 'https://api.kie.ai/codex/v1/responses';
+const ARGON = 'https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions';
+const OPUS = 'https://api.kie.ai/claude/v1/messages';
+
+const PLAN = '{"sceneGoal":"two rivals on a rooftop"}';
+const SCHEMA = { type: 'object', properties: { sceneGoal: { type: 'string' } }, required: ['sceneGoal'] };
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const responsesAnswer = (text: string) => json({
+  object: 'response',
+  status: 'completed',
+  output: [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] }],
+  credits_consumed: 4.2,
+});
+const chatAnswer = (content: string) => json({ choices: [{ message: { content } }] });
+const messagesAnswer = (text: string, extra: Record<string, unknown> = {}) => json({
+  type: 'message',
+  role: 'assistant',
+  stop_reason: 'end_turn',
+  content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }],
+  credits_consumed: 9.5,
+  ...extra,
+});
+
+interface Sent {
+  url: string;
+  body: Record<string, unknown>;
+}
+
+function stubFetch(respond: (sent: Sent, index: number) => Response | Promise<Response>): Sent[] {
+  const sent: Sent[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = { url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> };
+    sent.push(request);
+    return respond(request, sent.length - 1);
+  }));
+  return sent;
+}
+
+describe('an Advanced Enhance', () => {
+  let timeouts: Array<{ ms: number; deadline: AbortController }>;
+
+  beforeEach(() => {
+    vi.stubEnv('KIE_AI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.mocked(recordProviderFetchAttempt).mockClear();
+    // Each send's timeout is a signal the test can end by hand, and its length is read.
+    timeouts = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      const deadline = new AbortController();
+      timeouts.push({ ms, deadline });
+      return deadline.signal;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const options = { responseSchema: SCHEMA, deadlineMs: PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS, imageUrls: ['https://cdn.example/frame.png'] };
+
+  it('asks GPT-6.3 Astra on the Responses endpoint, thinking at medium, and records it apart from Fast', async () => {
+    const sent = stubFetch(() => responsesAnswer(PLAN));
+
+    await expect(callPromptEnhancerWithWriter('gpt-6.3-astra', 'system prompt', 'user prompt', options))
+      .resolves.toEqual({ enhancedPrompt: PLAN, writer: 'gpt-6.3-astra' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe(TERRA_AND_ASTRA);
+    expect(sent[0].body).toMatchObject({
+      model: 'gpt-6-3-astra',
+      stream: false,
+      reasoning: { effort: 'medium' },
+      text: { format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema: SCHEMA } },
+      input: [
+        { role: 'system', content: [{ type: 'input_text', text: 'system prompt' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'user prompt' }, { type: 'input_image', image_url: 'https://cdn.example/frame.png' }] },
+      ],
+    });
+    expect(timeouts.map((timeout) => timeout.ms)).toEqual([PROMPT_ENHANCER_ADVANCED_BUDGET_MS]);
+    expect(vi.mocked(recordProviderFetchAttempt).mock.calls.map((call) => call[0])).toEqual([PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE]);
+  });
+
+  it('asks Gemini 4 Argon on its chat endpoint, reasoning high, with the schema as response_format', async () => {
+    const sent = stubFetch(() => chatAnswer(PLAN));
+
+    await expect(callPromptEnhancerWithWriter('gemini-4-argon', 'system prompt', 'user prompt', options))
+      .resolves.toEqual({ enhancedPrompt: PLAN, writer: 'gemini-4-argon' });
+    expect(sent.map((request) => request.url)).toEqual([ARGON]);
+    expect(sent[0].body).toMatchObject({
+      stream: false,
+      reasoning_effort: 'high',
+      response_format: { type: 'json_schema', json_schema: { name: 'prompt_plan', schema: SCHEMA } },
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'system prompt' }] },
+        { role: 'user', content: [{ type: 'text', text: 'user prompt' }, { type: 'image_url', image_url: { url: 'https://cdn.example/frame.png' } }] },
+      ],
+    });
+  });
+
+  it('asks Claude Opus 5.5 on Kie\'s Messages endpoint, the instructions and the schema in its one user turn', async () => {
+    const sent = stubFetch(() => messagesAnswer(PLAN));
+
+    await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', options))
+      .resolves.toEqual({ enhancedPrompt: PLAN, writer: 'claude-opus-5.5' });
+    expect(sent.map((request) => request.url)).toEqual([OPUS]);
+    const body = sent[0].body as { model: string; max_tokens: number; thinkingFlag: boolean; stream: boolean; messages: Array<{ role: string; content: Array<Record<string, unknown>> }> };
+    expect(body).toMatchObject({ model: 'claude-opus-5-5', max_tokens: 16_000, thinkingFlag: true, stream: false });
+    expect(body).not.toHaveProperty('system');
+    expect(body.messages).toHaveLength(1);
+    const [image, text] = body.messages[0].content;
+    // The picture comes first, as Anthropic advises.
+    expect(image).toEqual({ type: 'image', source: { type: 'url', url: 'https://cdn.example/frame.png' } });
+    expect(text.type).toBe('text');
+    expect(String(text.text)).toMatch(/^system prompt\n\nAnswer with one JSON object that matches this JSON Schema/);
+    expect(String(text.text)).toContain(JSON.stringify(SCHEMA));
+    expect(String(text.text).endsWith('---\n\nuser prompt')).toBe(true);
+  });
+
+  it.each([
+    ['a 500', () => new Response('internal error', { status: 500 })],
+    ['an error wrapped in a 200', () => json({ code: 500, msg: 'internal error' })],
+    ['an answer cut at its token limit', () => messagesAnswer(PLAN, { stop_reason: 'max_tokens' })],
+    ['a refusal', () => messagesAnswer('', { stop_reason: 'refusal' })],
+    ['words where a plan was asked for', () => messagesAnswer('Here is your plan: two rivals on a rooftop.')],
+    // Max review of PR 1133: any object was kept at the Advanced price, and one without the plan's
+    // fields compiled to little more than the creator's own words.
+    ['an object without the fields the plan asks for', () => messagesAnswer('{"title":"a duel"}')],
+  ])('lets Fast write it when Claude Opus 5.5 gives %s', async (_what, failure) => {
+    const sent = stubFetch((_request, index) => (index === 0 ? failure() : responsesAnswer('{"sceneGoal":"from Terra"}')));
+
+    await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', options))
+      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Terra"}', writer: 'fast' });
+    expect(sent.map((request) => request.url)).toEqual([OPUS, TERRA_AND_ASTRA]);
+    expect(sent[1].body).toMatchObject({ model: 'gpt-6-1-terra' });
+    expect(vi.mocked(recordProviderFetchAttempt).mock.calls.map((call) => call[0]))
+      .toEqual([PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE, PROMPT_ENHANCER_PROVIDER_SERVICE]);
+    expect(vi.mocked(console.warn).mock.calls.some((call) => String(call[0]).includes('promptenhancer_advanced_fell_back'))).toBe(true);
+  });
+
+  describe('a plan with shots', () => {
+    const SHOT_SCHEMA = {
+      type: 'object',
+      required: ['sceneGoal', 'shots'],
+      properties: {
+        sceneGoal: { type: 'string' },
+        shots: {
+          type: 'array',
+          items: { type: 'object', required: ['index', 'actionBeat'], properties: { index: { type: 'number' }, actionBeat: { type: 'string' } } },
+        },
+      },
+    };
+    const withShots = { ...options, responseSchema: SHOT_SCHEMA };
+
+    it('keeps a plan that has each field and each shot\'s fields', async () => {
+      const plan = '{"sceneGoal":"a duel","shots":[{"index":1,"actionBeat":"they bow"}]}';
+      stubFetch(() => messagesAnswer(plan));
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', withShots))
+        .resolves.toEqual({ enhancedPrompt: plan, writer: 'claude-opus-5.5' });
+    });
+
+    it.each([
+      ['null', '{"sceneGoal":"a duel","shots":[],"readableText":null}'],
+      ['left out', '{"sceneGoal":"a duel","shots":[]}'],
+      ['given whole', '{"sceneGoal":"a duel","shots":[],"readableText":{"exactText":"FIGHT"}}'],
+    ])('keeps a plan whose field that may be null is %s', async (_what, plan) => {
+      stubFetch(() => messagesAnswer(plan));
+      const readable = {
+        ...SHOT_SCHEMA,
+        required: [...SHOT_SCHEMA.required, 'readableText'],
+        properties: {
+          ...SHOT_SCHEMA.properties,
+          readableText: { anyOf: [{ type: 'null' }, { type: 'object', required: ['exactText'], properties: { exactText: { type: 'string' } } }] },
+        },
+      };
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', { ...options, responseSchema: readable }))
+        .resolves.toEqual({ enhancedPrompt: plan, writer: 'claude-opus-5.5' });
+    });
+
+    it.each([
+      ['a shot without its fields', '{"sceneGoal":"a duel","shots":[{"index":1}]}'],
+      ['shots that are not a list', '{"sceneGoal":"a duel","shots":"one long take"}'],
+    ])('lets Fast write it for %s', async (_what, plan) => {
+      const sent = stubFetch((_request, index) => (index === 0 ? messagesAnswer(plan) : responsesAnswer('{"sceneGoal":"from Terra","shots":[]}')));
+
+      await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', withShots))
+        .resolves.toMatchObject({ writer: 'fast' });
+      expect(sent.map((request) => request.url)).toEqual([OPUS, TERRA_AND_ASTRA]);
+    });
+  });
+
+  it('lets Fast write it when the Advanced model runs out its time, in what is left of the deadline', async () => {
+    const sent = stubFetch((request) => {
+      if (request.url === OPUS) {
+        // The model is still thinking when its time ends.
+        queueMicrotask(() => timeouts[0].deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')));
+        return new Promise<Response>((_resolve, reject) => {
+          timeouts[0].deadline.signal.addEventListener('abort', () => reject(timeouts[0].deadline.signal.reason), { once: true });
+        });
+      }
+      return responsesAnswer('{"sceneGoal":"from Terra"}');
+    });
+
+    await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', options))
+      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Terra"}', writer: 'fast' });
+    expect(sent.map((request) => request.url)).toEqual([OPUS, TERRA_AND_ASTRA]);
+    expect(timeouts[0].ms).toBe(PROMPT_ENHANCER_ADVANCED_BUDGET_MS);
+    // Fast is given the rest of the three minutes, which is at least its reserve.
+    expect(timeouts[1].ms).toBeGreaterThanOrEqual(PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS);
+    expect(timeouts[1].ms).toBeLessThanOrEqual(PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS);
+  });
+
+  it('never lets the Advanced model into Fast\'s reserve, and leaves it out where the deadline has no room for it', async () => {
+    const short = stubFetch(() => messagesAnswer(PLAN));
+    await callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', { ...options, deadlineMs: 100_000 });
+    expect(short.map((request) => request.url)).toEqual([OPUS]);
+    expect(timeouts[0].ms).toBe(100_000 - PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS);
+
+    timeouts = [];
+    const none = stubFetch(() => responsesAnswer('{"sceneGoal":"from Terra"}'));
+    await expect(callPromptEnhancerWithWriter('claude-opus-5.5', 'system prompt', 'user prompt', { ...options, deadlineMs: 45_000 }))
+      .resolves.toEqual({ enhancedPrompt: '{"sceneGoal":"from Terra"}', writer: 'fast' });
+    expect(none.map((request) => request.url)).toEqual([TERRA_AND_ASTRA]);
+  });
+
+  it('reports Fast\'s failure when Fast fails after the Advanced model', async () => {
+    stubFetch(() => new Response('bad request', { status: 400 }));
+
+    await expect(callPromptEnhancerWithWriter('gpt-6.3-astra', 'system prompt', 'user prompt', { deadlineMs: PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS }))
+      .rejects.toThrow(/Kie API returned 400/);
+  });
+
+  it('writes a Fast Enhance as Fast always has', async () => {
+    const sent = stubFetch(() => responsesAnswer(PLAN));
+
+    await expect(callPromptEnhancerWithWriter('fast', 'system prompt', 'user prompt', { deadlineMs: 45_000 }))
+      .resolves.toEqual({ enhancedPrompt: PLAN, writer: 'fast' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatchObject({ model: 'gpt-6-1-terra', reasoning: { effort: 'none' } });
+  });
+});
+
+describe('a Messages answer', () => {
+  it('is the text of its text blocks, and no answer when it failed, stopped short or is empty', () => {
+    expect(judgeMessagesAnswer({ content: [{ type: 'text', text: '{"a"' }, { type: 'text', text: ':1}' }], stop_reason: 'end_turn' }))
+      .toEqual({ text: '{"a":1}', failure: null });
+    expect(judgeMessagesAnswer({ error: { type: 'overloaded_error' } }).failure).toBe('error');
+    expect(judgeMessagesAnswer({ code: 455, msg: 'maintenance' }).failure).toBe('error');
+    expect(judgeMessagesAnswer({ content: [{ type: 'text', text: '{' }], stop_reason: 'max_tokens' }).failure).toBe('incomplete');
+    expect(judgeMessagesAnswer({ content: [], stop_reason: 'end_turn' }).failure).toBe('empty');
+  });
+});

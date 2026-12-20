@@ -122,7 +122,7 @@ test('the image creator keeps an empty box through Enhance and a switch of model
   await expect(productBox).toBeVisible(COLD_PAGE);
 
   // A prompt naming the box is polished around, as one naming a reference is: Enhance keeps @product.
-  await expect(page.getByRole('button', { name: /^Polish, / })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Polish · / })).toBeVisible();
   await expect(page.getByText('Named elements stay locked. This only adds light visual polish around your original @element sentence.')).toBeVisible();
 
   // A model that takes no picture has no place for the box: it says so, and holds the run.

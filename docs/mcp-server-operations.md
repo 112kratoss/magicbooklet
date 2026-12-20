@@ -928,10 +928,20 @@ Four guards came from the security review of 2026-12-06 (record:
   sentence; the tool's description and both servers' instructions say the same. A change to
   what `get_post` returns of a stranger's post keeps to that
   (`POST_FIELDS_WRITTEN_BY_ITS_CREATOR` in `mcp-server-service.ts`).
+- **`enhance_prompt` writes long briefs in the background** (2026-12-20). Its press asks the
+  service for the background (`background: true`, `prompt-enhancement-service.ts`): the call is
+  answered within 45 s, written or not, and a brief still being written goes on behind the answer
+  (Next's `after`, inside the route's 300 s) for up to three minutes. The answer is then
+  `status: "running"` with a `request_id`; a call with that `request_id` and the same prompt waits
+  up to 45 s more for it, three seconds apart, and gets the prompt as a replay. The press's key is
+  `agent-enhance:<request_id>`, so a collecting call never charges again. The audit counts the
+  charge on the call that started the press (`idempotent_replay: false`), collected in that call or
+  not; a press refunded after a "running" answer leaves that call's charge in the day's sum.
 - **A daily spend cap.** Agents may spend `AGENT_DAILY_SPEND_LIMIT_CREDITS` (10,000, the largest
   pack, the owner's number of 2026-12-08; `backend-rate-limit.ts`) of an account's credits per UTC day, all its connected apps
   together. `create_media` and `enhance_prompt` sum the day's charges in `agent_tool_calls`
-  (`sumAgentSpendSince`) before they charge and answer `RATE_LIMITED` with `limit_credits`,
+  (`sumAgentSpendSince`) before they charge (for `enhance_prompt`, before a new press only: a call
+  collecting a press by its `request_id` charges nothing and is never refused by the cap) and answer `RATE_LIMITED` with `limit_credits`,
   `spent_today_credits` and `reset_at` past it. The sum is read in ordered pages of 1,000 rows,
   the most one Data API response carries (`max_rows`), until every row of the day is in or the
   sum has passed the cap; a day too long to read (50 pages) answers `INTERNAL_ERROR` and charges

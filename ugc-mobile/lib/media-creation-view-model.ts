@@ -1,3 +1,4 @@
+import { isAdvancedEnhanceWriter, type EnhanceWriterId } from './enhance-writers/enhance-writers';
 import type {
   CreatorToolId,
   GenerationElementDescriptor,
@@ -2331,6 +2332,8 @@ export interface VideoRunEnhancementInputs {
 
 export interface PromptEnhancementRequestOptions {
   level?: 'faithful' | 'cinematic';
+  /** Who writes it (`lib/enhance-writers/`): an Advanced model goes in the request, Fast is the server's default. */
+  writer?: EnhanceWriterId;
   /** A video run's inputs, as its model sends them. Without them, the attachments are read alone. */
   videoRun?: VideoRunEnhancementInputs;
   /**
@@ -2375,6 +2378,14 @@ function enhancerReferences(
 export function buildPromptEnhancementRequest(
   draft: CreationDraft,
   options: PromptEnhancementRequestOptions = {},
+): PromptEnhancementRequest {
+  const request = toolPromptEnhancementRequest(draft, options);
+  return isAdvancedEnhanceWriter(options.writer) ? { ...request, writer: options.writer } : request;
+}
+
+function toolPromptEnhancementRequest(
+  draft: CreationDraft,
+  options: PromptEnhancementRequestOptions,
 ): PromptEnhancementRequest {
   const level = options.level && options.level !== 'cinematic' ? options.level : undefined;
   if (draft.tool === 'image') {

@@ -1,14 +1,23 @@
 import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { countedPromptLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
+import {
+  FAST_ENHANCE_WRITER,
+  isAdvancedEnhanceWriter,
+  type AdvancedEnhanceWriterId,
+  type EnhanceWriterId,
+} from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 
-import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { logBackendError, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 import { extractPromptHandles } from '@/lib/image-elements';
 
 import {
   inspectPromptQuality,
   type PromptEnhancementWarning,
 } from '@/lib/prompt-quality';
-import { PROMPT_ENHANCER_PROVIDER_SERVICE } from '@/lib/provider-dependency-rules';
+import {
+  PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE,
+  PROMPT_ENHANCER_PROVIDER_SERVICE,
+} from '@/lib/provider-dependency-rules';
 import {
   fetchWithProviderTimeout,
   isExternalServiceTimeoutError,
@@ -251,6 +260,25 @@ function isFallbackWriterEnabled(): boolean {
  * Gemini answered code 500, and the press was refunded at 45 s.
  */
 export const PROMPT_ENHANCER_MAX_DEADLINE_MS = 53_000;
+/**
+ * The longest Kie may take for an Enhance its caller follows in the background (`background` in
+ * the body: contracts/mobile-api-v1.json, enhancePrompt.background), counted, like the deadline
+ * above, from when `enhancePromptForUser` takes the request. Such a caller is answered within its
+ * own wait whether or not the writer is done, and asks again under the press's key until it is, so
+ * the writer's time is no longer what a phone waits. The work goes on behind the answer (Next's
+ * `after`), inside the route's 300 s (`maxDuration` in src/app/api/enhance-prompt/route.ts), with
+ * two minutes left over for the ledger's settle; the stale-charge refund
+ * (`stale-ai-usage-refunds.ts`) only acts after ten.
+ */
+export const PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS = 180_000;
+/**
+ * In a background Enhance, the most the first writer's second ask waits once a slow first ask has
+ * brought the second writer: 48 s after the hedge, 60 s after the first ask. Without it that ask
+ * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` is left, which under a three-minute deadline
+ * is two and a half minutes on, too late for a brief the writer takes 24 to 46 s to write. A first
+ * ask still open at 60 s has outlasted every long brief on record (2026-12-19/20).
+ */
+export const PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS = 48_000;
 /** The header in which a caller states, in whole ms, how long it waits for the route's answer. */
 export const PROMPT_ENHANCER_WAIT_HEADER = 'x-magicbooklet-wait-ms';
 /**
@@ -5051,18 +5079,25 @@ export interface PromptEnhancerCallOptions {
   responseSchema?: Record<string, unknown>;
   /** How long Kie may take from now, every ask included (`resolvePromptEnhancerDeadlineMs`), in whole ms. */
   deadlineMs: number;
+  /**
+   * The most the first writer's second ask waits after a slow first ask brought the second writer
+   * (`PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS` for a background Enhance). Without it, it
+   * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` of the deadline is left.
+   */
+  slowSecondAskAfterMs?: number;
 }
 
 type EnhancerContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string } };
 
-/** Gemini's request, in the chat/completions shape. */
+/** Gemini's request, in the chat/completions shape: Fast's second writer asks `low`, Gemini 4 Argon `high`. */
 function buildGeminiRequestBody(
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions | undefined,
-  includeResponseFormat: boolean
+  includeResponseFormat: boolean,
+  reasoningEffort: 'low' | 'high' = 'low',
 ): string {
   const userContent: EnhancerContentBlock[] = [{ type: 'text', text: userPrompt }];
   for (const url of options?.imageUrls ?? []) {
@@ -5082,7 +5117,7 @@ function buildGeminiRequestBody(
     ],
     stream: false,
     include_thoughts: false,
-    reasoning_effort: 'low',
+    reasoning_effort: reasoningEffort,
   };
 
   if (includeResponseFormat && options?.responseSchema) {
@@ -5168,21 +5203,33 @@ function buildTerraRequestBody(
   options: PromptEnhancerCallOptions | undefined,
   includeSchema: boolean
 ): string {
+  // A plan against a schema needs no reasoning pass: without one it answered in 5 to 7 s
+  // (2026-12-14), and the 12-15 scorecard that made it the first writer asked it so.
+  return buildResponsesRequestBody(PROMPT_ENHANCER_PROVIDER_MODEL, 'none', systemPrompt, userPrompt, options, includeSchema);
+}
+
+/** A request in the Responses shape, for Terra and for GPT-6.3 Astra (an Advanced Enhance). */
+function buildResponsesRequestBody(
+  model: string,
+  reasoningEffort: 'none' | 'low' | 'medium' | 'high',
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions | undefined,
+  includeSchema: boolean
+): string {
   const userContent: Array<Record<string, string>> = [{ type: 'input_text', text: userPrompt }];
   for (const url of options?.imageUrls ?? []) {
     userContent.push({ type: 'input_image', image_url: url });
   }
 
   const body: Record<string, unknown> = {
-    model: PROMPT_ENHANCER_PROVIDER_MODEL,
+    model,
     stream: false,
     input: [
       { role: 'system', content: [{ type: 'input_text', text: systemPrompt }] },
       { role: 'user', content: userContent },
     ],
-    // A plan against a schema needs no reasoning pass: without one it answered in 5 to 7 s
-    // (2026-12-14), and the 12-15 scorecard that made it the first writer asked it so.
-    reasoning: { effort: 'none' },
+    reasoning: { effort: reasoningEffort },
   };
 
   if (includeSchema && options?.responseSchema) {
@@ -5336,7 +5383,8 @@ async function askPromptEnhancer(
  *   what saves an Enhance whose first ask hangs while the second writer fails. The wait on a
  *   silent second writer is `PROMPT_ENHANCER_HEDGE_AFTER_MS` after a failure, or less where the
  *   deadline is near, so that the ask is left `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS`; after a slow
- *   first ask, which may still answer, the ask waits until only that room is left. That ask
+ *   first ask, which may still answer, the ask waits until only that room is left, or for
+ *   `slowSecondAskAfterMs` where the caller gives it (a background Enhance). That ask
  *   comes later than it did when it followed the failure at once, so an Enhance whose second
  *   answer would have taken most of a short deadline can still be lost to a silent second writer.
  *
@@ -5441,11 +5489,12 @@ export async function callPromptEnhancer(
         // A second writer that hangs is not waited on alone, nor for so long that the first
         // writer's second ask could no longer be answered. After a failure that ask is the first
         // writer's only other chance, so it comes after the hedge's wait; after a slow first ask,
-        // which is still writing, it is kept for last, when just the room for an answer is left.
+        // which is still writing, it is kept for last, when just the room for an answer is left,
+        // or sooner where the caller set a limit (a background Enhance's three-minute deadline).
         if (!askedSameAgain && !firstWriterDeclined) {
           const untilLastRoomMs = remainingMs() - PROMPT_ENHANCER_SECOND_ASK_ROOM_MS;
           askAgainWhenSlow(Math.max(0, reason === 'slow'
-            ? untilLastRoomMs
+            ? Math.min(untilLastRoomMs, options.slowSecondAskAfterMs ?? Number.POSITIVE_INFINITY)
             : Math.min(PROMPT_ENHANCER_HEDGE_AFTER_MS, untilLastRoomMs)));
         }
       };
@@ -5486,4 +5535,291 @@ export async function callPromptEnhancer(
     clearTimeout(hedge);
     for (const cancel of openAsks) cancel.abort();
   }
+}
+
+/** The request shape an Advanced model's Kie endpoint takes. */
+type AdvancedWriterShape = 'responses' | 'chat' | 'messages';
+
+interface AdvancedWriterRoute {
+  endpoint: string;
+  /** The model's id at Kie, sent in the body where the endpoint's path does not name it. */
+  model: string;
+  shape: AdvancedWriterShape;
+}
+
+/**
+ * How each Advanced model is reached (docs.kie.ai, read 2026-12-20): GPT-6.3 Astra on the
+ * Responses endpoint Terra uses, Gemini 4 Argon on a chat/completions endpoint like Fast's Gemini,
+ * and Claude Opus 5.5 on Kie's Anthropic Messages endpoint. Kept on the server: the clients send
+ * Magic Booklet's own ids (`ugc-mobile/lib/enhance-writers/`) and never learn a provider's.
+ */
+const ADVANCED_WRITER_ROUTES: Record<AdvancedEnhanceWriterId, AdvancedWriterRoute> = {
+  'gpt-6.3-astra': { endpoint: 'https://api.kie.ai/codex/v1/responses', model: 'gpt-6-3-astra', shape: 'responses' },
+  'gemini-4-argon': {
+    endpoint: 'https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions',
+    model: 'gemini-4-argon',
+    shape: 'chat',
+  },
+  'claude-opus-5.5': { endpoint: 'https://api.kie.ai/claude/v1/messages', model: 'claude-opus-5-5', shape: 'messages' },
+};
+
+/**
+ * How long an Advanced model may write before Fast takes its Enhance over. Within a background
+ * Enhance's three minutes (`PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS`) this leaves Fast
+ * `PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS`, more than its longest answers of 2026-12-19 (46 s).
+ */
+export const PROMPT_ENHANCER_ADVANCED_BUDGET_MS = 115_000;
+
+/** What an Advanced Enhance keeps of its deadline for Fast, should its model fail. */
+export const PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS = 60_000;
+
+/**
+ * Claude's room to answer in. Its thinking is counted against it, and a long video brief's plan is
+ * about 2,000 tokens; Kie's own default, 4,096, could cut a plan short behind a long think.
+ */
+const ADVANCED_MESSAGES_MAX_TOKENS = 16_000;
+
+/**
+ * Claude's request, in Kie's Anthropic Messages shape. That endpoint documents no system prompt
+ * and no answer schema, so the instructions open the one user turn and the plan's schema is asked
+ * for in words, which `askAdvancedWriter` holds the answer to. Pictures go first, as Anthropic
+ * advises, as URL image blocks.
+ */
+function buildMessagesRequestBody(
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+): string {
+  const instructions = [systemPrompt];
+  if (options.responseSchema) {
+    instructions.push(
+      'Answer with one JSON object that matches this JSON Schema, and nothing else: no words before or after it, and no code fence.',
+      JSON.stringify(options.responseSchema),
+    );
+  }
+  const content: Array<Record<string, unknown>> = (options.imageUrls ?? []).map((url) => ({
+    type: 'image',
+    source: { type: 'url', url },
+  }));
+  content.push({ type: 'text', text: `${instructions.join('\n\n')}\n\n---\n\n${userPrompt}` });
+  return JSON.stringify({
+    model,
+    messages: [{ role: 'user', content }],
+    max_tokens: ADVANCED_MESSAGES_MAX_TOKENS,
+    thinkingFlag: true,
+    stream: false,
+  });
+}
+
+/** Why an Anthropic Messages answer is not one the app takes. */
+export type MessagesAnswerFailure = 'error' | 'incomplete' | 'empty';
+
+/**
+ * A Messages answer as the app reads it: the text of its text blocks, in order, and why it is not an
+ * answer, if it is not. Kie answers a failure as {"code", "msg"} or {"error": {…}}, either possibly
+ * in an HTTP 200; an answer cut at its token limit or refused stops for that reason.
+ */
+export function judgeMessagesAnswer(data: unknown): { text: string; failure: MessagesAnswerFailure | null } {
+  const record = isRecord(data) ? data : {};
+  const content = Array.isArray(record.content) ? record.content : [];
+  const text = content
+    .map((block) => (isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+    .join('')
+    .trim();
+  if (isRecord(record.error) || readEnvelopeStatus(data) !== null) return { text, failure: 'error' };
+  if (record.stop_reason === 'max_tokens' || record.stop_reason === 'refusal') return { text, failure: 'incomplete' };
+  if (!text) return { text, failure: 'empty' };
+  return { text, failure: null };
+}
+
+function advancedRequestBody(
+  route: AdvancedWriterRoute,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+  includeSchema: boolean,
+): string {
+  if (route.shape === 'responses') {
+    return buildResponsesRequestBody(route.model, 'medium', systemPrompt, userPrompt, options, includeSchema);
+  }
+  if (route.shape === 'chat') return buildGeminiRequestBody(systemPrompt, userPrompt, options, includeSchema, 'high');
+  return buildMessagesRequestBody(route.model, systemPrompt, userPrompt, options);
+}
+
+/** The text of an Advanced model's answer, or the reason it is none, read in its endpoint's shape. */
+function readAdvancedAnswer(route: AdvancedWriterRoute, data: unknown): { text: string; failure: string | null } {
+  if (route.shape === 'responses') return judgeTerraAnswer(data);
+  if (route.shape === 'messages') return judgeMessagesAnswer(data);
+  const content = (data as { choices?: Array<{ message?: { content?: unknown } }> } | null)?.choices?.[0]?.message?.content;
+  if (readEnvelopeStatus(data) !== null) return { text: '', failure: 'error' };
+  return typeof content === 'string' && content.trim()
+    ? { text: content.trim(), failure: null }
+    : { text: '', failure: 'empty' };
+}
+
+/**
+ * One ask of an Advanced model, recorded under its own service name: backend health leaves it out
+ * of the provider's failures, since Fast absorbs one (`isAbsorbedByFallback`). An answer is taken
+ * only when it is one: where a plan was asked for, it must read as a JSON object, or Fast writes
+ * the Enhance instead.
+ */
+async function askAdvancedWriter(
+  apiKey: string,
+  writer: AdvancedEnhanceWriterId,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+  timeoutMs: number,
+  cancelSignal: AbortSignal,
+): Promise<KieEnhancementResponse> {
+  const route = ADVANCED_WRITER_ROUTES[writer];
+  const startedAtMs = Date.now();
+  const remainingMs = () => Math.max(0, timeoutMs - (Date.now() - startedAtMs));
+  const send = (includeSchema: boolean) => fetchWithProviderTimeout(
+    route.endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: advancedRequestBody(route, systemPrompt, userPrompt, options, includeSchema),
+    },
+    remainingMs(),
+    fetch,
+    PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE,
+    { cancelSignal },
+  );
+
+  let response = await send(true);
+  if (
+    !response.ok
+    && route.shape !== 'messages'
+    && options.responseSchema
+    && (response.status === 400 || response.status === 422)
+    && remainingMs() >= PROMPT_ENHANCER_MIN_SEND_MS
+  ) {
+    logBackendError('promptenhancer_response_format_unsupported', {
+      error: `provider rejected response_format with ${response.status}`,
+      writer,
+    });
+    response = await send(false);
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    logBackendError('promptenhancer_kie_api_error', { error: response.status, errorBody, writer });
+    throw new PromptEnhancerProviderError(`Kie API returned ${response.status}: ${errorBody}`, response.status);
+  }
+
+  const data: unknown = await response.json();
+  const answer = readAdvancedAnswer(route, data);
+  if (answer.failure) {
+    logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });
+    throw new PromptEnhancerProviderError(`Invalid response from Kie API: no answer from ${writer}`, readEnvelopeStatus(data), 'declined');
+  }
+  if (options.responseSchema) {
+    const plan = parseStructuredOutput(answer.text);
+    if (!plan || !meetsPlanSchema(plan, options.responseSchema)) {
+      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500) });
+      throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
+    }
+  }
+
+  // What the ask cost at Kie, where the answer says: the price of an Advanced Enhance was set from
+  // list prices (2026-12-20), and these lines are what it is checked against.
+  const creditsConsumed = isRecord(data) && typeof data.credits_consumed === 'number' ? data.credits_consumed : null;
+  logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed });
+  return { enhancedPrompt: answer.text };
+}
+
+/**
+ * Whether a plan has what its schema asks for: each required field present, a list where it asks
+ * for a list and an object where it asks for one, and each item of a list held to the same. Fast's
+ * writers are held to the schema by the provider (`response_format`); an Advanced model may be
+ * given it in words only (Claude's Messages endpoint), so its answer is checked here before it is
+ * kept at the Advanced price, and Fast writes the Enhance where it falls short (max review of PR
+ * 1133: any object was kept, and one without the plan's fields compiled to the creator's own words).
+ * A field of any other kind is the model's words, and being there is enough.
+ */
+function meetsPlanSchema(value: unknown, schema: Record<string, unknown>): boolean {
+  if (Array.isArray(schema.anyOf)) {
+    return schema.anyOf.some((option) => isRecord(option) && meetsPlanSchema(value, option));
+  }
+  const types = (Array.isArray(schema.type) ? schema.type : [schema.type])
+    .filter((type): type is string => typeof type === 'string');
+  if (value === null || value === undefined) return types.length === 0 || types.includes('null');
+  if (isRecord(value) && types.includes('object')) {
+    const properties = isRecord(schema.properties) ? schema.properties : {};
+    const required = Array.isArray(schema.required)
+      ? schema.required.filter((key): key is string => typeof key === 'string')
+      : [];
+    // A field left out reads as null, which only a field that may be null takes.
+    return required.every((key) => {
+      const property = properties[key];
+      return isRecord(property) ? meetsPlanSchema(value[key], property) : value[key] !== undefined;
+    });
+  }
+  if (Array.isArray(value) && types.includes('array')) {
+    const items = isRecord(schema.items) ? schema.items : null;
+    return items === null || value.every((item) => meetsPlanSchema(item, items));
+  }
+  // Asked for an object or a list and nothing else, any other value is not one.
+  return !(types.length > 0 && types.every((type) => type === 'object' || type === 'array'));
+}
+
+/** An Enhance's text and the writer that wrote it: the one chosen, or Fast after it failed. */
+export interface WrittenEnhancement extends KieEnhancementResponse {
+  writer: EnhanceWriterId;
+}
+
+/**
+ * Writes an Enhance with the writer the creator chose. Fast is `callPromptEnhancer`. An Advanced
+ * model is asked once, for up to `PROMPT_ENHANCER_ADVANCED_BUDGET_MS` and never into the last
+ * `PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS` of the deadline; when it fails, declines, gives no plan
+ * or runs out that time, Fast writes the Enhance in what is left, and the answer says Fast wrote it
+ * (owner, 2026-12-20: "if one model fails it falls back to the faster model and finishes it"). The
+ * service keeps only Fast's price then. When Fast fails too, Fast's failure is the one reported.
+ */
+export async function callPromptEnhancerWithWriter(
+  writer: EnhanceWriterId,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+): Promise<WrittenEnhancement> {
+  if (!isAdvancedEnhanceWriter(writer)) {
+    return { ...(await callPromptEnhancer(systemPrompt, userPrompt, options)), writer: FAST_ENHANCE_WRITER };
+  }
+  const apiKey = process.env.KIE_AI_API_KEY;
+  if (!apiKey) {
+    throw new Error('KIE_AI_API_KEY is not configured');
+  }
+
+  const startedAtMs = Date.now();
+  const advancedMs = Math.min(
+    PROMPT_ENHANCER_ADVANCED_BUDGET_MS,
+    options.deadlineMs - PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS,
+  );
+  if (advancedMs >= PROMPT_ENHANCER_MIN_SEND_MS) {
+    const cancel = new AbortController();
+    try {
+      const answer = await askAdvancedWriter(apiKey, writer, systemPrompt, userPrompt, options, advancedMs, cancel.signal);
+      return { ...answer, writer };
+    } catch (error) {
+      logBackendWarning('promptenhancer_advanced_fell_back', {
+        writer,
+        afterMs: Date.now() - startedAtMs,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      cancel.abort();
+    }
+  } else {
+    logBackendWarning('promptenhancer_advanced_fell_back', { writer, afterMs: 0, error: 'no time for the advanced model' });
+  }
+
+  const deadlineMs = Math.max(0, options.deadlineMs - (Date.now() - startedAtMs));
+  const fast = await callPromptEnhancer(systemPrompt, userPrompt, { ...options, deadlineMs });
+  return { ...fast, writer: FAST_ENHANCE_WRITER };
 }
