@@ -23,8 +23,8 @@ function studio(more: Partial<LayoutStudioState> = {}) {
   const store = sampleStudioStore(more);
   const controller = createLayoutStudioController(store);
   const api = {
-    create: vi.fn<LayoutStudioApi['create']>(async () => ({ ok: true, id: 'layout-1', docVersion: 1 })),
-    save: vi.fn<LayoutStudioApi['save']>(async (_id, input) => ({ ok: true, id: 'layout-1', docVersion: input.docVersion + 1 })),
+    create: vi.fn<LayoutStudioApi['create']>(async () => ({ ok: true, id: 'layout-1', docVersion: 1, replayed: false })),
+    save: vi.fn<LayoutStudioApi['save']>(async (_id, input) => ({ ok: true, id: 'layout-1', docVersion: input.docVersion + 1, replayed: false })),
     load: vi.fn<LayoutStudioApi['load']>(async () => ({ ok: false, reason: 'missing' })),
   };
   const onStored = vi.fn();
@@ -34,6 +34,7 @@ function studio(more: Partial<LayoutStudioState> = {}) {
     onStored,
     replaceDocument: controller.replaceDocument,
     copyTitle: (title) => `${title} (copy)`,
+    newKey: () => 'a-key',
   });
   const stop = saves.start();
   const wait = () => vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS);
@@ -125,12 +126,16 @@ describe("the layout studio's autosave", () => {
   it('after a conflict, keeps mine as a new layout and leaves the other alone', async () => {
     const { store, controller, api, saves, onStored, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
     api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 5 });
-    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-2', docVersion: 1 });
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-2', docVersion: 1, replayed: false });
     controller.setLabel('kenji', 'MINE');
     await wait();
 
     await saves.keepMineAsCopy();
-    expect(api.create).toHaveBeenCalledWith({ title: 'Street crossing (copy)', doc: store.getState().doc }, undefined);
+    // Named as the copy is titled, which is what the server stores it under.
+    expect(api.create).toHaveBeenCalledWith(
+      { title: 'Street crossing (copy)', doc: { ...store.getState().doc, name: 'Street crossing (copy)' } },
+      { idempotencyKey: 'a-key' },
+    );
     expect(store.getState()).toMatchObject({ layoutId: 'layout-2', docVersion: 1, title: 'Street crossing (copy)', saveState: 'saved' });
     expect(onStored).toHaveBeenCalledWith('layout-2');
     expect(api.save).toHaveBeenCalledTimes(1);
@@ -138,7 +143,7 @@ describe("the layout studio's autosave", () => {
 
   it('says a save failed, and sends it again when asked or at the next change', async () => {
     const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
-    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', code: null, message: '' });
     controller.setLabel('kenji', 'A');
     await wait();
     expect(store.getState().saveState).toBe('failed');
@@ -147,7 +152,7 @@ describe("the layout studio's autosave", () => {
     expect(api.save).toHaveBeenCalledTimes(2);
     expect(store.getState()).toMatchObject({ docVersion: 2, saveState: 'saved' });
 
-    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', code: null, message: '' });
     controller.setLabel('kenji', 'AB');
     await wait();
     controller.setLabel('kenji', 'ABC');

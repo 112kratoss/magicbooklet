@@ -127,12 +127,17 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   };
   const historyFlags = () => ({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
   /** A document that differs from the stored one is unsaved, whether or not it has ever been stored. */
-  const changed = (doc: LayoutDoc): Partial<LayoutStudioState> => ({
-    doc,
+  const changed = (doc: LayoutDoc): Partial<LayoutStudioState> => {
     // A layout that waits on its creator's answer about a newer copy stays waiting.
-    saveState: store.getState().saveState === 'conflict' ? 'conflict' : 'unsaved',
-    ...historyFlags(),
-  });
+    const waiting = store.getState().saveState === 'conflict';
+    return {
+      doc,
+      saveState: waiting ? 'conflict' : 'unsaved',
+      // A change is a new try at storing the layout: what was wrong with the last one is no longer said.
+      ...(waiting ? {} : { saveProblem: null }),
+      ...historyFlags(),
+    };
+  };
 
   const apply = (from: LayoutDoc, ops: LayoutOp[]): LayoutDoc | null => {
     const result = applyLayoutOps(from, ops);

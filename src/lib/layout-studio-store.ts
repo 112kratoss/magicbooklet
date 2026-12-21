@@ -19,6 +19,14 @@ import {
 /** Where the open layout stands with the server. `local` is a layout not yet stored: the sample. */
 export type LayoutSaveState = 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
 
+/**
+ * Why the layout's last save, or the copy asked for, was not stored. `failed`: nothing is known
+ * (no answer, a server error, too many requests), and the same request may well go through.
+ * `missing`: the layout is gone from the server. `refused`: the server turned it down, with its
+ * code and its sentence.
+ */
+export type LayoutSaveProblem = { kind: 'failed' } | { kind: 'missing' } | { kind: 'refused'; code: string | null; message: string };
+
 /** What the studio last had to say, for its live region and its toast. `n` makes a repeat a change. */
 export interface LayoutStudioNotice {
   text: string;
@@ -39,6 +47,8 @@ export interface LayoutStudioState extends ViewportHostState {
   /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
   docVersion: number;
   saveState: LayoutSaveState;
+  /** Set with `failed`, and with `conflict` when the copy asked for could not be made. */
+  saveProblem: LayoutSaveProblem | null;
   canUndo: boolean;
   canRedo: boolean;
   notice: LayoutStudioNotice | null;
@@ -62,6 +72,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     layoutId: null,
     docVersion: 0,
     saveState: 'local',
+    saveProblem: null,
     canUndo: false,
     canRedo: false,
     notice: null,
