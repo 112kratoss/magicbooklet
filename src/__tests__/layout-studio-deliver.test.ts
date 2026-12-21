@@ -365,6 +365,31 @@ describe('making and handing on a layout clip', () => {
     expect(refused.recordExport).toHaveBeenCalledTimes(2);
   });
 
+  it('sends the files again when the clip turns out to be on record with another layout', async () => {
+    // The layout became a copy (a new layout) after its clip was recorded for the old one: the
+    // staged clip has its one record, so this layout's record needs files of its own.
+    const { store, deliver, upload, uploaded, recordExport, findExport } = studio();
+    let sends = 0;
+    upload.mockImplementation(async (file: File) => {
+      uploaded.push(file);
+      return `uploads/user-1/${Math.floor(sends++ / 3)}/${file.name}`;
+    });
+    recordExport.mockResolvedValueOnce({ ok: false, reason: 'clipInUse', message: 'This clip is already recorded as an export of another layout. Export the shot again.' });
+    await deliver.start(plan);
+    expect(store.getState().deliver).toMatchObject({ phase: 'ready', storing: 'failed', storeProblem: 'clipInUse', exportId: null });
+
+    await deliver.store();
+    // All three sent again, recorded under their new paths, without looking for the old record.
+    expect(upload).toHaveBeenCalledTimes(6);
+    expect(findExport).not.toHaveBeenCalled();
+    expect(recordExport.mock.calls[1][1]).toMatchObject({
+      clipPath: 'uploads/user-1/1/street-crossing-layout.mp4',
+      firstFramePath: 'uploads/user-1/1/street-crossing-layout-first.png',
+      lastFramePath: 'uploads/user-1/1/street-crossing-layout-last.png',
+    });
+    expect(store.getState().deliver).toMatchObject({ storing: 'stored', storeProblem: null, exportId: 'export-1' });
+  });
+
   it('records the version the layout is stored at when the files are up', async () => {
     // A rename stored while the clip was going up: the same document, a later version.
     const { store, deliver, upload, recordExport } = studio();

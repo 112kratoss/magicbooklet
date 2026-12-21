@@ -286,7 +286,7 @@ export default function LayoutDeliverPanel() {
                 {state.storing === 'failed' ? (
                   <>
                     <Text variant="bodySm">
-                      <span style={STUDIO_REFUSED_STYLE}>{words.storeFailed}</span>
+                      <span style={STUDIO_REFUSED_STYLE}>{state.storeProblem === 'clipInUse' ? words.storeClipInUse : words.storeFailed}</span>
                     </Text>
                     <Button variant="primary" onClick={() => void deliver.store()}>
                       {words.storeAgain}

@@ -280,6 +280,12 @@ describe("Deliver's panel", () => {
     expect(within(actions).getByText('The clip was not saved to your account, so the video creator cannot open it yet.')).toBeTruthy();
     fireEvent.click(within(actions).getByRole('button', { name: 'Try again' }));
     expect(deliver.store).toHaveBeenCalledTimes(1);
+    // A clip that is on record with another layout says that, and the same press sends it afresh.
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', storeProblem: 'clipInUse' } }));
+    expect(within(actions).getByText('This clip is stored with another layout. Try again to store it with this one.')).toBeTruthy();
+    expect(within(actions).queryByText('The clip was not saved to your account, so the video creator cannot open it yet.')).toBeNull();
+    fireEvent.click(within(actions).getByRole('button', { name: 'Try again' }));
+    expect(deliver.store).toHaveBeenCalledTimes(2);
     // The layout has not changed, so making the clip again would make the same file: no Export.
     expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
   });

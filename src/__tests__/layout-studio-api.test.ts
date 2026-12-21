@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
-import { createLayoutStudioApi } from '@/lib/layout-studio-api';
+import { createLayoutStudioApi, type LayoutExportReport } from '@/lib/layout-studio-api';
 
 const doc = { id: 'd' } as unknown as LayoutDoc;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -113,6 +113,24 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.recordExport('layout-1', report)).toMatchObject({ ok: false, reason: 'refused' });
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
+  });
+
+  it('takes a repeat of a record as the record, and a clip that is another layout’s as its own answer', async () => {
+    const fetchImpl = vi
+      .fn()
+      // The same clip recorded again for the same layout: the record it already has.
+      .mockResolvedValueOnce(json(200, { export: { id: 'export-1' }, replayed: true }))
+      .mockResolvedValueOnce(
+        json(409, { error: 'This clip is already recorded as an export of another layout. Export the shot again.', code: 'LAYOUT_EXPORT_CLIP_IN_USE' }),
+      );
+    const api = createLayoutStudioApi(fetchImpl);
+    const report = { clipPath: 'uploads/user-1/street-crossing-layout.mp4' } as LayoutExportReport;
+    expect(await api.recordExport('layout-1', report)).toEqual({ ok: true, exportId: 'export-1' });
+    expect(await api.recordExport('layout-2', report)).toEqual({
+      ok: false,
+      reason: 'clipInUse',
+      message: 'This clip is already recorded as an export of another layout. Export the shot again.',
+    });
   });
 
   it("finds a clip's record among the layout's exports, and says when it cannot look", async () => {

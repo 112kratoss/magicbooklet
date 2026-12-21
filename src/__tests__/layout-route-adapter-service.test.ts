@@ -7,6 +7,7 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { recordLayoutExport } from '@/lib/layout-export-service';
 import { createLayoutProject } from '@/lib/layout-project-service';
 import { LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
 import {
@@ -318,6 +319,53 @@ describe('a refusal of a hostile document (security review of 1127, finding 2)',
     // Forty problems of at most 200 + 300 characters, and their JSON punctuation.
     expect(text.length).toBeLessThan(LAYOUT_LIMITS.issues * (LAYOUT_LIMITS.issuePathLength + LAYOUT_LIMITS.issueMessageLength + 40));
     expect(text).not.toContain('k'.repeat(LAYOUT_LIMITS.issuePathLength + 1));
+  });
+});
+
+describe('recording an export twice (review of 1131, nit 4)', () => {
+  // The real service behind the adapter, as the route runs it: the answers the studio reads.
+  const clipPath = `uploads/${USER}/layout/clip.mp4`;
+  const description = {
+    docVersion: 6, sceneId: 'sc1', shotId: 'sh1', durationS: 8, fps: 24, aspect: '16:9', width: 1280, height: 720,
+    frameCount: 192, clipPath, clipContentType: 'video/mp4', clipBytes: 250_000,
+  };
+  const stored = {
+    id: REVISION, project_id: PROJECT, doc_version: 6, scene_id: 'sc1', shot_id: 'sh1', duration_s: 8, fps: 24,
+    aspect: '16:9', width: 1280, height: 720, frame_count: 192, clip_path: clipPath, clip_content_type: 'video/mp4',
+    clip_bytes: 250_000, first_frame_path: null, last_frame_path: null, created_at: '2026-12-20T09:00:00+00:00',
+  };
+  const post = async (answer: Record<string, unknown>) => {
+    const service = fakeLayoutSupabase({
+      rpc: { record_layout_export: () => ({ data: answer }) },
+      tables: {
+        media_upload_intents: () => ({
+          data: [{ storage_path: `${USER}/layout/clip.mp4`, kind: 'video', content_type: 'video/mp4', declared_bytes: 250_000, storage_cleared_at: null }],
+        }),
+      },
+    });
+    const { exports } = setup({
+      createServiceClient: mock('createServiceClient', () => service.client),
+      recordLayoutExport: vi.fn(recordLayoutExport) as never,
+    });
+    const response = await exports.POST(request(`/${PROJECT}/exports`, 'POST', description), ofProject);
+    isPrivate(response);
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+
+  it('answers 201 for the first record and 200 with replayed for the same clip again', async () => {
+    const first = await post({ status: 'recorded', export: stored });
+    expect(first.status).toBe(201);
+    expect(first.body).toEqual({ export: expect.objectContaining({ id: REVISION, clipPath, clipAvailable: true }) });
+
+    const again = await post({ status: 'recorded', export: stored, replayed: true });
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ export: first.body.export, replayed: true });
+  });
+
+  it('answers 409 LAYOUT_EXPORT_CLIP_IN_USE for a clip that is another layout’s export', async () => {
+    const taken = await post({ status: 'clip_taken' });
+    expect(taken.status).toBe(409);
+    expect(taken.body).toMatchObject({ code: 'LAYOUT_EXPORT_CLIP_IN_USE' });
   });
 });
 

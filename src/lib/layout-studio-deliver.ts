@@ -211,16 +211,16 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       storing = stop;
       // Another export has begun, or the clip was let go: this one is sent and recorded no further.
       const replaced = (): boolean => stop.signal.aborted || store.getState().deliver.clip !== clip;
-      set({ storing: 'storing', exportId: null });
-      const failed = (): void => {
-        if (!replaced()) set({ storing: 'failed' });
+      set({ storing: 'storing', storeProblem: null, exportId: null });
+      const failed = (storeProblem: LayoutDeliverState['storeProblem'] = null): void => {
+        if (!replaced()) set({ storing: 'failed', storeProblem });
       };
       try {
         // The record names a version of the layout, so the layout is stored first, as it is now.
         const saved = await saves.ensureSaved();
         if (replaced()) return;
         // Not stored, or edited while it was being made or stored: no stored version is the clip's.
-        if (!saved || store.getState().doc !== clip.doc) return failed();
+        if (!saved || store.getState().doc !== clip.doc) return void failed();
         const stem = clip.fileName.replace(/\.mp4$/, '');
         // Each file is sent once: a try that failed half-way left the others where they are.
         files.sent.clip ??= await upload(new File([files.clip], clip.fileName, { type: 'video/mp4' }));
@@ -232,7 +232,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         // Read now, not before the files went up: a rename stored meanwhile is a later version of
         // the same document, and an edit is another document.
         const state = store.getState();
-        if (state.doc !== clip.doc || state.layoutId === null) return failed();
+        if (state.doc !== clip.doc || state.layoutId === null) return void failed();
         const exported = (exportId: string): void => {
           files.recordUnanswered = false;
           set({ storing: 'stored', exportId });
@@ -241,7 +241,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
           const found = await api.findExport(state.layoutId, files.sent.clip);
           if (replaced()) return;
           // Unreadable: recording again on a guess could leave two records of one clip.
-          if (!found.ok) return failed();
+          if (!found.ok) return void failed();
           if (found.exportId) return exported(found.exportId);
         }
         const report: LayoutExportReport = {
@@ -265,7 +265,12 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         // Turned down is an answer: the record was not made.
         if (answer.ok || answer.reason !== 'failed') files.recordUnanswered = false;
         if (replaced()) return;
-        if (!answer.ok) return failed();
+        if (!answer.ok) {
+          // The staged clip is another layout's export (this layout became a copy after its clip
+          // was recorded): a clip has one record, so the next try sends this layout files of its own.
+          if (answer.reason === 'clipInUse') files.sent = {};
+          return void failed(answer.reason === 'clipInUse' ? 'clipInUse' : null);
+        }
         exported(answer.exportId);
       } catch {
         failed();

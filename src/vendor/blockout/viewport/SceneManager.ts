@@ -33,6 +33,7 @@ import {
   type ViewportHostState
 } from '@/lib/layout-view-host'
 import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import { createViewGlide, VIEW_DAMPING_AT_60, type ViewGlide } from '@/lib/layout-view-glide'
 import {
   configureRenderer,
   SCENE_AIDS_NAME,
@@ -163,6 +164,13 @@ export class SceneManager {
   // something it shows has changed: the document, the session, the clock, the
   // view's own camera, a drag, its size. An idle studio draws nothing.
   private needsRender = true
+  // The glide of the free camera after a drag, bounded by the clock
+  // (layout-view-glide.ts). Upstream stepped the controls once a frame with a
+  // fixed damping, so the glide lasted by the frame count: seconds on a slow
+  // machine, with frames drawn at odd moments through its tail.
+  private glide: ViewGlide
+  // The loop's last turn drew nothing.
+  private stillTick = false
   private disposed = false
   private unsubscribers: (() => void)[] = []
   /** True while an export owns the scene — the live loop stands down. */
@@ -191,7 +199,7 @@ export class SceneManager {
 
     this.controls = new OrbitControls(this.freeCam, canvas)
     this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.12
+    this.controls.dampingFactor = VIEW_DAMPING_AT_60
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
     this.controls.target.set(0, 1, 0)
     // A wheel or a middle-button zoom is applied by the controls' own update,
@@ -199,6 +207,9 @@ export class SceneManager {
     // nothing changed and the on-demand loop drew no frame: the zoom showed at
     // the next unrelated one. The controls say when the camera has moved.
     this.controls.addEventListener('change', () => this.requestRender())
+    this.glide = createViewGlide(this.controls)
+    this.controls.addEventListener('start', () => this.glide.began())
+    this.controls.addEventListener('end', () => this.glide.ended(performance.now()))
 
     // Ground: soft grid (editor chrome — lives in overlay so exports never
     // include it) + shadow-catching plane (stays: contact shadows read well)
@@ -317,6 +328,15 @@ export class SceneManager {
   }
 
   /** Asks for one more frame. For whoever changed something the view cannot see change. */
+  /**
+   * Nothing is being drawn and nothing is waiting to be: the last turn of the
+   * loop drew no frame, no frame is asked for, and the free camera is neither
+   * held nor gliding. What a test waits for in place of a guessed time.
+   */
+  get atRest(): boolean {
+    return this.stillTick && !this.needsRender && this.glide.atRest
+  }
+
   requestRender(): void {
     this.needsRender = true
   }
@@ -1325,8 +1345,9 @@ export class SceneManager {
     // it owns scene state; rendering the live view concurrently would perturb
     // it mid-frame. The clock above still runs: Deliver plays the shot from it.
     if (this.suspendLive) return
-    // true while the view's camera is still moving: a drag, or the glide after one.
-    const cameraMoved = this.controls.update()
+    // true while the view's camera is still moving: a drag, or the glide after
+    // one, which ends a set time after the pointer is let go.
+    const cameraMoved = this.glide.step(now, dt)
     const helperMoving = !!this.viewHelper?.animating
     if (helperMoving) this.viewHelper!.update(dt)
 
@@ -1340,7 +1361,11 @@ export class SceneManager {
       this.freeCam.updateProjectionMatrix()
     }
 
-    if (!(this.needsRender || cameraMoved || helperMoving || resized || s.playing || this.transform.dragging)) return
+    if (!(this.needsRender || cameraMoved || helperMoving || resized || s.playing || this.transform.dragging)) {
+      this.stillTick = true
+      return
+    }
+    this.stillTick = false
     this.needsRender = false
     this.applyTime(s.time)
 

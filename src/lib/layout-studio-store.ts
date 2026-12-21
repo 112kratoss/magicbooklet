@@ -73,6 +73,8 @@ export interface LayoutDeliverState {
   clip: LayoutDeliveredClip | null;
   /** Where sending the clip to the creator's account stands; `stored` has an `exportId`. */
   storing: 'idle' | 'storing' | 'stored' | 'failed';
+  /** Why it failed, where there is more to say than that it did: the clip is on record with another layout. */
+  storeProblem: 'clipInUse' | null;
   /** The export's record on the server: what the video creator opens on. */
   exportId: string | null;
 }
@@ -85,7 +87,7 @@ export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState,
   return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
 }
 
-export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', exportId: null };
+export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
 
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
