@@ -5,6 +5,7 @@ import LayoutSaveNotice from '@/app/create-layout/LayoutSaveNotice';
 import LayoutStudioBar from '@/app/create-layout/LayoutStudioBar';
 import { LAYOUT_LIMITS, isLayoutPlainText } from '@/lib/layout-doc-limits';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
+import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import type { LayoutStudioState } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS, layoutSaveNotice } from '@/lib/layout-studio-words';
@@ -117,7 +118,7 @@ function studio(more: Partial<LayoutStudioState>) {
   };
   const show = (
     <LayoutStudioProvider value={store}>
-      <LayoutStudioActionsProvider value={{ controller, saves: saves as unknown as LayoutSaveCoordinator }}>
+      <LayoutStudioActionsProvider value={{ controller, saves: saves as unknown as LayoutSaveCoordinator, deliver: {} as LayoutDeliver }}>
         <LayoutStudioBar onOpenHelp={() => {}} helpButtonRef={null} />
         <LayoutSaveNotice />
       </LayoutStudioActionsProvider>

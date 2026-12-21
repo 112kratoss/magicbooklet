@@ -218,8 +218,17 @@ describe("the layout studio's autosave", () => {
     expect(sample.api.save).toHaveBeenCalledTimes(1);
 
     const failing = studio();
-    failing.api.create.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    failing.api.create.mockResolvedValueOnce({ ok: false, reason: 'failed', code: null, message: '' });
     expect(await failing.saves.ensureSaved()).toBe(false);
+    // A save that only failed is tried again by the next export, and what was said of it goes.
+    expect(await failing.saves.ensureSaved()).toBe(true);
+    expect(failing.api.create).toHaveBeenCalledTimes(2);
+    expect(failing.store.getState()).toMatchObject({ saveState: 'saved', saveProblem: null });
+    // A layout that is gone is not sent again: it is the notice's to offer what can be done.
+    const gone = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'failed', saveProblem: { kind: 'missing' } });
+    expect(await gone.saves.ensureSaved()).toBe(false);
+    expect(gone.api.save).not.toHaveBeenCalled();
+    expect(gone.store.getState().saveProblem).toEqual({ kind: 'missing' });
     const conflicted = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'conflict' });
     expect(await conflicted.saves.ensureSaved()).toBe(false);
     expect(conflicted.api.save).not.toHaveBeenCalled();
