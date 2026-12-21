@@ -33,6 +33,8 @@ import {
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
 import type { AnimeStudioScene } from '@/lib/anime-studio-writer';
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import { readAnimeStudioRunView } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 
@@ -196,6 +198,51 @@ describe('createAnimeStudioRun', () => {
     const db = fakeDatabase();
     const run = await newRun(db, { idea: 'two anime girls naked in a hot spring' });
     expect(run.idea_refused).toBe(true);
+  });
+});
+
+describe('the mobile contract (contracts/mobile-api-v1.json)', () => {
+  const endpoints = mobileApiContract.endpoints;
+  /** A refusal as the route sends it (anime-studio-route-service.ts `refused`). */
+  const asSent = (error: unknown) => {
+    const refusal = error as { status: number; code: string; message: string; extra?: Record<string, unknown> };
+    return { status: refusal.status, body: { code: refusal.code, error: refusal.message, ...(refusal.extra ?? {}) } };
+  };
+  const refusalOf = (promise: Promise<unknown>) => promise.then(() => { throw new Error('expected a refusal'); }, asSent);
+
+  it('pins the start\'s refusals word for word', async () => {
+    const db = fakeDatabase();
+    const key = '11111111-1111-4111-8111-111111111111';
+    const errors = endpoints.startAnimeStudioRun.errors;
+    expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idea: 'x' }, surface: 'app' }, { quote: async () => QUOTE })))
+      .toEqual(errors.keyRequired);
+    expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: ' ' }, surface: 'app' }, { quote: async () => QUOTE })))
+      .toEqual(errors.ideaRequired);
+    expect(await refusalOf(createAnimeStudioRun(
+      { client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'a duel', expectedCostCredits: 100 }, surface: 'app' },
+      { quote: async () => ({ ...QUOTE, total: 120 }), readBalance: async () => 1000 },
+    ))).toEqual(errors.costChanged);
+    expect(await refusalOf(createAnimeStudioRun(
+      { client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'a duel', expectedCostCredits: 100 }, surface: 'app' },
+      { quote: async () => QUOTE, readBalance: async () => 40 },
+    ))).toEqual(errors.insufficientCredits);
+  });
+
+  it('sends the run view the contract pins, and the app reads it whole', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const dto = await toAnimeStudioRunDto(db.client, run, { signMedia: async (_client, url) => url });
+    const pinned = endpoints.getAnimeStudioRun.response.run;
+    expect(Object.keys(dto).sort()).toEqual(Object.keys(pinned).sort());
+    for (const example of [
+      pinned,
+      endpoints.startAnimeStudioRun.response.run,
+      endpoints.startAnimeStudioRun.responseVariants.replay.run,
+      endpoints.resumeAnimeStudioRun.response.run,
+      ...endpoints.listAnimeStudioRuns.response.runs,
+    ]) {
+      expect(readAnimeStudioRunView(example)).toEqual(example);
+    }
   });
 });
 

@@ -153,6 +153,7 @@ import type {
   presetQuoteBody,
   presetStartBody,
 } from './preset-policy/preset-policy';
+import type { AnimeStudioSettings } from './anime-studio-policy/anime-studio-policy';
 
 export class ApiError extends Error {
   constructor(
@@ -2169,6 +2170,27 @@ export function createApiClient({
         generationStartInit(body, 'preset', idempotencyKey),
         GENERATION_START_REQUEST_OPTIONS,
       ),
+    // Anime Studio (`anime-studio-policy/`, docs/plans/anime-studio-plan-2026-12-21.md): the price of
+    // a scene, a person's recent scenes, the start (its key in the body and the header), one run
+    // and its resume after a top-up. Answers are read with `readAnimeStudioRunView`.
+    quoteAnimeStudio: (body: { settings: AnimeStudioSettings; hasStartFrame: boolean }, signal?: AbortSignal) =>
+      request<{ quote?: { total?: number } }>('/api/anime-studio/quote', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        signal,
+      }),
+    listAnimeStudioRuns: (signal?: AbortSignal) =>
+      request<{ runs?: unknown[] }>('/api/anime-studio/runs', { signal }),
+    startAnimeStudioRun: (body: Record<string, unknown>, idempotencyKey: string) =>
+      request<{ run?: unknown }>(
+        '/api/anime-studio/runs',
+        generationStartInit(body, 'anime-studio', idempotencyKey),
+        GENERATION_START_REQUEST_OPTIONS,
+      ),
+    getAnimeStudioRun: (runId: string, signal?: AbortSignal) =>
+      request<{ run?: unknown }>(`/api/anime-studio/runs/${encodeURIComponent(runId)}`, { signal }),
+    resumeAnimeStudioRun: (runId: string) =>
+      request<{ run?: unknown }>(`/api/anime-studio/runs/${encodeURIComponent(runId)}/resume`, { method: 'POST' }),
     ...(catalogSchemaVersion >= 2
       ? {
           startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string) =>

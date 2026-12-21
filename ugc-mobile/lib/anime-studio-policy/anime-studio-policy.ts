@@ -239,3 +239,26 @@ export function animeStudioStartBody(input: {
     ...(input.expectedCostCredits !== null ? { expectedCostCredits: input.expectedCostCredits } : {}),
   };
 }
+
+/**
+ * A run read again, with the addresses already on screen kept: the server signs the frame and
+ * the clip afresh on every read, and a picture keyed on its address would load again every poll
+ * (the app's review of PR 1136). A step keeps its address while its generation is the same one.
+ */
+export function keepAnimeStudioRunMedia(previous: AnimeStudioRunView | null, next: AnimeStudioRunView): AnimeStudioRunView {
+  if (!previous || previous.id !== next.id) return next;
+  const keep = (
+    before: AnimeStudioRunView['frame'],
+    after: AnimeStudioRunView['frame'],
+  ): AnimeStudioRunView['frame'] => (
+    before?.url && after && after.generationId === before.generationId ? { ...after, url: before.url } : after
+  );
+  const frame = keep(previous.frame, next.frame);
+  const video = keep(previous.video, next.video);
+  return frame === next.frame && video === next.video ? next : { ...next, frame, video };
+}
+
+/** The run a screen picks up as it opens: one still being made or waiting on credits, never a finished one. */
+export function animeStudioRunToResume(runs: readonly AnimeStudioRunView[]): AnimeStudioRunView | null {
+  return runs.find((run) => isAnimeStudioRunActive(run.status) || run.status === 'needs_credits') ?? null;
+}
