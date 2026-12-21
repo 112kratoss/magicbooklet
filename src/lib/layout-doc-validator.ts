@@ -534,6 +534,24 @@ function checkShot(
   return okId ? (shot.id as string) : null;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The time of the last mark of a take's tracks, reading only what is a finite number; 0 with none. */
+function lastMarkTime(tracks: unknown): number {
+  let latest = 0;
+  if (!Array.isArray(tracks)) return latest;
+  for (const track of tracks.slice(0, LIMITS.entitiesPerScene)) {
+    const marks = isRecord(track) ? track.marks : undefined;
+    if (!Array.isArray(marks)) continue;
+    for (const mark of marks.slice(0, LIMITS.marksPerTrack)) {
+      const time = isRecord(mark) ? mark.time : undefined;
+      if (typeof time === 'number' && Number.isFinite(time) && time > latest) latest = time;
+    }
+  }
+  return latest;
+}
+
 function checkScene(issues: Issues, value: unknown, path: string, taken: Set<string>): void {
   const scene = issues.dict(value, path, '');
   if (!scene) return;
@@ -619,10 +637,20 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
     }
   }
 
+  // The shots of a scene film one blocking, so none of them ends before its last mark. The
+  // operations refuse to write a shorter shot; this holds a stored document to the same rule.
+  const blockingEnd = lastMarkTime(take?.tracks);
   const shots = issues.listOf(scene.shots, path, '.shots', LIMITS.shotsPerScene, 1);
   for (let i = 0; shots && i < shots.length && !issues.full; i++) {
     const shotId = checkShot(issues, shots[i], `${path}.shots[${i}]`, sceneId, entities);
     if (shotId !== null) claim(shotId, `${path}.shots[${i}].id`);
+    const duration = isRecord(shots[i]) ? (shots[i] as Record<string, unknown>).duration : undefined;
+    if (typeof duration === 'number' && Number.isFinite(duration) && duration + TIME_STEP < blockingEnd) {
+      issues.add(
+        `${path}.shots[${i}].duration`,
+        `the scene's marks run to ${Number(blockingEnd.toFixed(3))} s; a shot is at least as long as the blocking it films`,
+      );
+    }
   }
 }
 

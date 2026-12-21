@@ -251,27 +251,50 @@ describe('a shot and the blocking it films (finding 3)', () => {
     expect(errors[0]!.message).toMatch(/shot "sh2"/);
   });
 
-  // A document from before the rule: sh2 is 5 s and the blocking already runs to 9 s.
-  const fromBefore = (): LayoutDoc => {
+  // A document that breaks the rule: sh2 is 5 s and the blocking runs to 9 s. The operations never
+  // write one and the validator refuses to store one, so it reaches them only from outside.
+  const short = (): LayoutDoc => {
     const doc = ok([...twoShots, { op: 'update_shot', shotId: 'sh2', durationS: 10 }, { op: 'add_mark', shotId: 'sh1', entityId: 'a', mark: at9 }]);
     shotOf(doc, 'sh2').duration = 5;
-    expect(validateLayoutDoc(doc)).toEqual([]);
+    expect(validateLayoutDoc(doc)).toEqual([
+      { path: 'scenes[0].shots[1].duration', message: "the scene's marks run to 9 s; a shot is at least as long as the blocking it films" },
+    ]);
     return doc;
   };
 
-  it('update_shot lengthens a shot that is already shorter than the blocking, by any amount', () => {
-    expect(shotOf(ok([{ op: 'update_shot', shotId: 'sh2', durationS: 6 }], fromBefore()), 'sh2').duration).toBe(6);
-    expect(shotOf(ok([{ op: 'update_shot', shotId: 'sh2', durationS: 12 }], fromBefore()), 'sh2').duration).toBe(12);
+  it('update_shot mends such a document by making the shot as long as the blocking, or longer', () => {
+    expect(shotOf(ok([{ op: 'update_shot', shotId: 'sh2', durationS: 9 }], short()), 'sh2').duration).toBe(9);
+    expect(shotOf(ok([{ op: 'update_shot', shotId: 'sh2', durationS: 12 }], short()), 'sh2').duration).toBe(12);
   });
 
-  it('and still refuses to cut a shot below the marks it films', () => {
-    expect(refused([{ op: 'update_shot', shotId: 'sh1', durationS: 8 }], fromBefore())[0]!.message).toMatch(/marks run to 9 s/);
-    expect(refused([{ op: 'update_shot', shotId: 'sh2', durationS: 4 }], fromBefore())[0]!.message).toMatch(/marks run to 9 s/);
+  it('a longer shot that is still too short is refused by the document rule, naming the operation', () => {
+    const errors = refused([{ op: 'update_shot', shotId: 'sh2', durationS: 6 }], short());
+    expect(errors).toEqual([
+      {
+        index: 0,
+        op: 'update_shot',
+        path: 'scenes[0].shots[1].duration',
+        message: "the scene's marks run to 9 s; a shot is at least as long as the blocking it films",
+        inDocument: true,
+      },
+    ]);
   });
 
-  it('lets a mark that does not lengthen the blocking be edited in such a document', () => {
-    const doc = ok([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: 'a.m2', x: 6 }], fromBefore());
-    expect(marksOf(doc, 'a')[1]!.position.x).toBe(6);
+  it('and a cut below the marks it films is refused as before', () => {
+    expect(refused([{ op: 'update_shot', shotId: 'sh1', durationS: 8 }], short())[0]!.message).toMatch(/marks run to 9 s/);
+    expect(refused([{ op: 'update_shot', shotId: 'sh2', durationS: 4 }], short())[0]!.message).toMatch(/marks run to 9 s/);
+  });
+
+  it('an edit elsewhere in such a document is refused for the shot it did not touch, with no operation named', () => {
+    const errors = refused([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: 'a.m2', x: 6 }], short());
+    expect(errors).toEqual([
+      {
+        index: -1,
+        path: 'scenes[0].shots[1].duration',
+        message: "the scene's marks run to 9 s; a shot is at least as long as the blocking it films",
+        inDocument: true,
+      },
+    ]);
   });
 });
 

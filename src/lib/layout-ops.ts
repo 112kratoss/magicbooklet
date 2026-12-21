@@ -1120,8 +1120,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'update_shot': {
       const { shot, take } = findShot(doc, op.shotId);
       if (op.durationS !== undefined) {
-        // Only a cut is held to the marks. A shot that is already shorter than the blocking it
-        // films (a document from before the scene-wide rule) can always be made longer.
+        // Only a cut is held to the marks here. Lengthening is how a shot shorter than the
+        // blocking it films is mended; the document rule then says whether it is long enough.
         if (op.durationS < shot.duration - 1e-9) {
           const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
           if (op.durationS + 1e-9 < latest) {
