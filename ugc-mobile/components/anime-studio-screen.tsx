@@ -1,7 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { ArrowRight, Clapperboard, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { Image } from 'expo-image';
 
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
@@ -17,13 +18,15 @@ import {
   SegmentedControl,
   StatusBlock,
 } from '@/components/ui';
+import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { withAiDataConsent } from '@/lib/ai-data-consent';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { pickMedia, uploadPickedMedia } from '@/lib/media';
 import { createPostCreateKey } from '@/lib/post-create-key';
-import { appTheme } from '@/lib/theme';
+import { formatCreditAmount } from '@/lib/pricing';
+import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
 import {
@@ -35,14 +38,17 @@ import {
   ANIME_STUDIO_POLL_MS,
   ANIME_STUDIO_QUALITIES,
   ANIME_STUDIO_TAGLINE,
+  animeStudioRunToResume,
   animeStudioStartBody,
   isAnimeStudioRunActive,
+  keepAnimeStudioRunMedia,
   normalizeAnimeStudioIdea,
   readAnimeStudioRunView,
   type AnimeStudioDuration,
   type AnimeStudioQuality,
   type AnimeStudioRunView,
   type AnimeStudioSettings,
+  type AnimeStudioStartFrame,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
 
 const RETURN_TO = '/templates/anime-studio';
@@ -59,6 +65,17 @@ function errorCode(error: unknown): string | null {
   return error instanceof ApiError && typeof error.code === 'string' ? error.code : null;
 }
 
+const PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
+const PAUSED_WORDS = 'Anime Studio is paused for now.';
+const NO_ANSWER_WORDS = 'No answer came back. Press Try again: the same scene is never started twice.';
+
+/** The new price a refused start names (409 `cost_changed`), when it names one. */
+function changedCost(error: unknown): number | null {
+  if (!(error instanceof ApiError) || error.code !== 'cost_changed') return null;
+  const value = (error.details as { costCredits?: unknown } | undefined)?.costCredits;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 /**
  * Anime Studio in the app (docs/plans/anime-studio-plan-2026-12-21.md): an idea, an optional start
  * frame and one price. The server writes, draws, films and refilms after a refusal on its own; the
@@ -67,31 +84,62 @@ function errorCode(error: unknown): string | null {
 export function AnimeStudioScreen() {
   const theme = useAppTheme();
   const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
-  const { api, user } = useAuth();
+  const { api, user, identityUserId, credits, refreshProfile } = useAuth();
+  const queryClient = useQueryClient();
   const signedIn = Boolean(user);
+  const userId = user?.id ?? null;
 
   const [idea, setIdea] = useState('');
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
   const [frame, setFrame] = useState<PickedFrame | null>(null);
   const [price, setPrice] = useState<number | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [start, setStart] = useState<StartState>({ phase: 'idle' });
+  // A start whose answer never came (or could not be read) holds its key and its fields until it
+  // is sent again, so the same scene is never started, or charged, twice.
+  const [pending, setPending] = useState(false);
   const [run, setRun] = useState<AnimeStudioRunView | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   // One key per scene composed: a retry after a lost answer starts it, and charges it, once.
   const keyRef = useRef<string | null>(null);
+  // The picked frame's upload, kept for a retry of the same picture.
+  const uploadRef = useRef<{ uri: string; startFrame: AnimeStudioStartFrame } | null>(null);
+
+  // Another account signed in (or out): nothing of the last one's scene stays on screen.
+  useEffect(() => {
+    keyRef.current = null;
+    uploadRef.current = null;
+    setRun(null);
+    setPending(false);
+    setStart({ phase: 'idle' });
+  }, [userId]);
+
+  const afterCharge = useCallback(() => {
+    void refreshProfile();
+    invalidateActiveGenerations(queryClient, identityUserId);
+  }, [identityUserId, queryClient, refreshProfile]);
 
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
     setPrice(null);
+    setQuoteError(null);
     api.quoteAnimeStudio({ settings, hasStartFrame: Boolean(frame) }, controller.signal)
       .then((answer) => {
-        if (!controller.signal.aborted && typeof answer.quote?.total === 'number') setPrice(answer.quote.total);
+        if (controller.signal.aborted) return;
+        if (typeof answer.quote?.total === 'number') setPrice(answer.quote.total);
+        else setQuoteError('The price could not be worked out.');
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setQuoteError(errorCode(error) === PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
+      });
     return () => controller.abort();
-  }, [api, frame, settings, signedIn]);
+  }, [api, frame, settings, signedIn, quoteAttempt]);
 
-  // The scene still being made, if any, picked up again when the screen opens.
+  // A scene still being made, or waiting on credits, picked up again when the screen opens.
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
@@ -99,11 +147,11 @@ export function AnimeStudioScreen() {
       .then((answer) => {
         if (controller.signal.aborted || !Array.isArray(answer.runs)) return;
         const runs = answer.runs.map(readAnimeStudioRunView).filter((value): value is AnimeStudioRunView => value !== null);
-        setRun((current) => current ?? runs.find((item) => isAnimeStudioRunActive(item.status)) ?? runs[0] ?? null);
+        setRun((current) => current ?? animeStudioRunToResume(runs));
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [api, signedIn]);
+  }, [api, signedIn, userId]);
 
   const runId = run?.id ?? null;
   const runActive = run ? isAnimeStudioRunActive(run.status) : false;
@@ -115,8 +163,11 @@ export function AnimeStudioScreen() {
         .then((answer) => {
           const next = readAnimeStudioRunView(answer.run);
           if (controller.signal.aborted || !next) return;
-          setRun(next);
-          if (next.status === 'succeeded') haptic.success();
+          setRun((current) => keepAnimeStudioRunMedia(current, next));
+          if (!isAnimeStudioRunActive(next.status)) {
+            if (next.status === 'succeeded') haptic.success();
+            afterCharge();
+          }
         })
         .catch(() => undefined);
     }, ANIME_STUDIO_POLL_MS);
@@ -124,11 +175,14 @@ export function AnimeStudioScreen() {
       controller.abort();
       clearInterval(timer);
     };
-  }, [api, runId, runActive]);
+  }, [afterCharge, api, runId, runActive]);
 
   const cleanIdea = normalizeAnimeStudioIdea(idea);
   const busy = start.phase === 'uploading' || start.phase === 'starting' || runActive;
+  const locked = busy || pending;
   const canMake = cleanIdea.length > 0 && price !== null && !busy;
+  // Owner, 2026-11-02: a balance known to be short of the scene is sold credits in Make it's place.
+  const short = signedIn && !pending && credits !== null && price !== null && credits < price;
 
   const chooseFrame = useCallback(async () => {
     const asset = await pickMedia('image');
@@ -140,21 +194,27 @@ export function AnimeStudioScreen() {
     if (!canMake || price === null) return;
     keyRef.current ??= createPostCreateKey();
     const idempotencyKey = keyRef.current;
-    let startFrame: { url: string; storagePath: string | null } | null = null;
+    let startFrame: AnimeStudioStartFrame | null = null;
     if (frame) {
-      setStart({ phase: 'uploading' });
-      try {
-        const uploaded = await uploadPickedMedia(frame.uri, {
-          api,
-          mimeType: frame.mimeType,
-          fileName: frame.fileName,
-          sizeBytes: frame.sizeBytes,
-          kind: 'image',
-        });
-        startFrame = { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
-      } catch (error) {
-        setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
-        return;
+      const kept = uploadRef.current;
+      if (kept && kept.uri === frame.uri) {
+        startFrame = kept.startFrame;
+      } else {
+        setStart({ phase: 'uploading' });
+        try {
+          const uploaded = await uploadPickedMedia(frame.uri, {
+            api,
+            mimeType: frame.mimeType,
+            fileName: frame.fileName,
+            sizeBytes: frame.sizeBytes,
+            kind: 'image',
+          });
+          startFrame = { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
+          uploadRef.current = { uri: frame.uri, startFrame };
+        } catch (error) {
+          setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
+          return;
+        }
       }
     }
     setStart({ phase: 'starting' });
@@ -166,44 +226,72 @@ export function AnimeStudioScreen() {
       );
     } catch (error) {
       const code = errorCode(error);
+      const status = error instanceof ApiError ? error.status : 0;
+      // No answer, or a fault before one: the scene may have started, so the key is kept.
+      if (status === 0 || (status >= 500 && code !== PAUSED_CODE)) {
+        setPending(true);
+        setStart({ phase: 'error', message: NO_ANSWER_WORDS });
+        return;
+      }
+      // A refusal started nothing: the next press is a new scene.
+      keyRef.current = null;
+      setPending(false);
       if (code === 'INSUFFICIENT_CREDITS') {
-        keyRef.current = null;
         setStart({ phase: 'short', cost: price });
         return;
       }
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) keyRef.current = null;
+      const newPrice = changedCost(error);
+      if (newPrice !== null) setPrice(newPrice);
       setStart({
         phase: 'error',
-        message: error instanceof ApiError && error.status < 500
-          ? error.message
-          : 'No answer came back. Press Make it again: the same scene is never started twice.',
+        message: code === PAUSED_CODE
+          ? PAUSED_WORDS
+          : error instanceof ApiError ? error.message : 'This scene could not be started. Try again in a moment.',
       });
       return;
     }
     const started = readAnimeStudioRunView(answer.run);
-    keyRef.current = null;
     if (!started) {
-      setStart({ phase: 'error', message: 'This scene could not be started. Try again in a moment.' });
+      // An answer the phone cannot read is no answer: the key is kept for Try again.
+      setPending(true);
+      setStart({ phase: 'error', message: NO_ANSWER_WORDS });
       return;
     }
+    keyRef.current = null;
+    uploadRef.current = null;
+    setPending(false);
     haptic.light();
     setStart({ phase: 'idle' });
     setRun(started);
     setIdea('');
     setFrame(null);
-  }, [api, canMake, cleanIdea, frame, price, settings]);
+    afterCharge();
+  }, [afterCharge, api, canMake, cleanIdea, frame, price, settings]);
 
   const resume = useCallback(() => {
-    if (!run) return;
+    if (!run || resuming) return;
+    setResuming(true);
+    setResumeError(null);
     api.resumeAnimeStudioRun(run.id)
       .then((answer) => {
         const next = readAnimeStudioRunView(answer.run);
-        if (next) setRun(next);
+        if (next) setRun((current) => keepAnimeStudioRunMedia(current, next));
       })
       .catch((error: unknown) => {
-        if (errorCode(error) === 'INSUFFICIENT_CREDITS') router.push('/(tabs)/pricing');
-      });
-  }, [api, run]);
+        if (errorCode(error) === 'INSUFFICIENT_CREDITS') {
+          router.push('/(tabs)/pricing');
+          return;
+        }
+        setResumeError(
+          errorCode(error) === PAUSED_CODE
+            ? PAUSED_WORDS
+            : error instanceof ApiError && error.status > 0 && error.status < 500
+              ? error.message
+              : 'Your scene could not continue just now. Try again in a moment.',
+        );
+      })
+      .finally(() => setResuming(false));
+  }, [api, resuming, run]);
 
   return (
     <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
@@ -220,7 +308,7 @@ export function AnimeStudioScreen() {
         <AppText variant="body" color="muted">{ANIME_STUDIO_TAGLINE}</AppText>
       </View>
 
-      {run ? <RunCard run={run} onResume={resume} /> : null}
+      {run ? <RunCard run={run} onResume={resume} resuming={resuming} resumeError={resumeError} /> : null}
 
       <View style={{ gap: 16 }}>
         <AppTextInput
@@ -230,7 +318,7 @@ export function AnimeStudioScreen() {
           placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER}
           maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
           multiline
-          editable={!busy}
+          editable={!locked}
         />
 
         <View style={{ gap: 8 }}>
@@ -243,17 +331,17 @@ export function AnimeStudioScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Remove the start frame"
                 hitSlop={8}
-                disabled={busy}
+                disabled={locked}
                 onPress={() => setFrame(null)}
                 style={{ position: 'absolute', top: 4, right: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
               >
-                <View style={{ borderRadius: appTheme.radii.pill, padding: 6, backgroundColor: theme.colors.surfaceStrong }}>
-                  <X color={theme.colors.text} size={appTheme.icon.sm} />
+                <View style={{ borderRadius: appTheme.radii.pill, padding: 6, backgroundColor: mediaColors.mediaChip }}>
+                  <X color={mediaColors.onMedia} size={appTheme.icon.sm} />
                 </View>
               </Pressable>
             </View>
           ) : (
-            <SecondaryButton label="Add a picture" icon={ImagePlus} disabled={busy} onPress={() => void chooseFrame()} />
+            <SecondaryButton label="Add a picture" icon={ImagePlus} disabled={locked} onPress={() => void chooseFrame()} />
           )}
         </View>
 
@@ -263,7 +351,7 @@ export function AnimeStudioScreen() {
             accessibilityLabel="Length"
             options={ANIME_STUDIO_DURATIONS.map((value) => ({ value: String(value), label: `${value} s` }))}
             value={String(settings.durationSeconds)}
-            disabled={busy}
+            disabled={locked}
             onChange={(value) => setSettings((current) => ({ ...current, durationSeconds: Number(value) as AnimeStudioDuration }))}
           />
         </View>
@@ -273,14 +361,29 @@ export function AnimeStudioScreen() {
             accessibilityLabel="Quality"
             options={ANIME_STUDIO_QUALITIES.map((value) => ({ value, label: value }))}
             value={settings.quality}
-            disabled={busy}
+            disabled={locked}
             onChange={(value) => setSettings((current) => ({ ...current, quality: value as AnimeStudioQuality }))}
           />
         </View>
 
-        {signedIn ? (
+        {signedIn && quoteError ? (
+          <View style={{ gap: 10 }}>
+            <AppText variant="caption" color="muted">{quoteError}</AppText>
+            <SecondaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
+          </View>
+        ) : null}
+        {short && price !== null && credits !== null ? (
+          <View style={{ gap: 10 }}>
+            <StatusBlock
+              tone="neutral"
+              title="More credits needed"
+              body={`This scene costs ${formatCreditAmount(price)} credits, and your balance is ${formatCreditAmount(credits)}.`}
+            />
+            <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
+          </View>
+        ) : signedIn ? (
           <PrimaryButton
-            label={price !== null ? `Make it · ${price} credits` : 'Make it'}
+            label={price === null ? 'Make it' : pending ? `Try again · ${price} credits` : `Make it · ${price} credits`}
             loadingLabel={start.phase === 'uploading' ? 'Uploading…' : 'Starting…'}
             loading={start.phase === 'uploading' || start.phase === 'starting'}
             disabled={!canMake}
@@ -310,13 +413,25 @@ export function AnimeStudioScreen() {
   );
 }
 
-function RunCard({ run, onResume }: { run: AnimeStudioRunView; onResume: () => void }) {
+function RunCard({ run, onResume, resuming, resumeError }: {
+  run: AnimeStudioRunView;
+  onResume: () => void;
+  resuming: boolean;
+  resumeError: string | null;
+}) {
   const theme = useAppTheme();
   const active = isAnimeStudioRunActive(run.status);
+  // Android reads the stage line's live region; VoiceOver is told each new stage here.
+  const announcedRef = useRef(run.stageLabel);
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || announcedRef.current === run.stageLabel) return;
+    announcedRef.current = run.stageLabel;
+    AccessibilityInfo.announceForAccessibility(run.stageLabel);
+  }, [run.stageLabel]);
   return (
     <Card padding="md" style={{ gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        {active ? <ActivityIndicator color={theme.colors.primary} /> : <Clapperboard color={theme.colors.textSecondary} size={appTheme.icon.default} />}
+        {active ? <ActivityIndicator color={theme.colors.primary} accessibilityLabel={run.stageLabel} /> : <Clapperboard color={theme.colors.textSecondary} size={appTheme.icon.default} />}
         <View style={{ flex: 1, gap: 2 }}>
           <AppText variant="cardTitle" heading numberOfLines={2}>{run.title ?? run.idea}</AppText>
           <AppText variant="bodySm" color="muted" accessibilityLiveRegion="polite">{run.stageLabel}</AppText>
@@ -339,7 +454,8 @@ function RunCard({ run, onResume }: { run: AnimeStudioRunView; onResume: () => v
         <View style={{ gap: 10 }}>
           <StatusBlock tone="warning" title="Top up to continue" body="Your scene is kept where it stopped." />
           <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
-          <SecondaryButton label="Continue" icon={RefreshCw} onPress={onResume} />
+          <SecondaryButton label="Continue" loadingLabel="Continuing…" loading={resuming} icon={RefreshCw} onPress={onResume} />
+          {resumeError ? <StatusBlock tone="danger" title={resumeError} /> : null}
         </View>
       ) : null}
     </Card>

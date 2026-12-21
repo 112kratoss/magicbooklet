@@ -33,6 +33,7 @@ import {
   animeStudioStartBody,
   isAnimeStudioRunActive,
   normalizeAnimeStudioIdea,
+  keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
   type AnimeStudioDuration,
   type AnimeStudioQuality,
@@ -138,7 +139,8 @@ export default function AnimeStudioClient() {
           const body = await readJsonResponse<{ run?: unknown }>(response);
           const next = response.ok ? readAnimeStudioRunView(body.run) : null;
           if (cancelled || !next) return;
-          setRun(next);
+          // Each read signs the media again: the address on screen is kept for the same step.
+          setRun((current) => keepAnimeStudioRunMedia(current, next));
           if (!isAnimeStudioRunActive(next.status)) {
             window.dispatchEvent(new Event('credits_updated'));
             setRecent((items) => [next, ...items.filter((item) => item.id !== next.id)]);
@@ -225,7 +227,7 @@ export default function AnimeStudioClient() {
       const response = await fetch(`/api/anime-studio/runs/${encodeURIComponent(run.id)}/resume`, { method: 'POST', headers: await authHeaders() });
       const body = await readJsonResponse<{ run?: unknown; code?: string }>(response);
       const next = response.ok ? readAnimeStudioRunView(body.run) : null;
-      if (next) setRun(next);
+      if (next) setRun((current) => keepAnimeStudioRunMedia(current, next));
       else if (body.code === 'INSUFFICIENT_CREDITS') openCreditTopUp({ cost: run.quotedCredits, balance: credits ?? 0 });
     } catch {
       // Nothing changed; the button stays.
