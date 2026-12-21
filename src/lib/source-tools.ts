@@ -87,6 +87,8 @@ const APP_SOURCE_TOOL: SourceToolOption = sourceTool({
     { slug: 'qwen3-pro', label: 'Qwen Image 3.0 Pro' },
     { slug: 'ideogram-character', label: 'Ideogram Character' },
     { slug: 'seedance-2-5', label: 'Seedance 2.5' },
+    { slug: 'seedance-2-6', label: 'Seedance 2.6' },
+    { slug: 'seedance-2-5-flash', label: 'Seedance 2.5 Flash' },
     { slug: 'kling-o3', label: 'Kling O3' },
     { slug: 'minimax-h3', label: 'MiniMax H3' },
     { slug: 'gpt-image-2.5-flare', label: 'GPT Image 2.5 Flare' },

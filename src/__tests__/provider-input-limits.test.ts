@@ -55,6 +55,9 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'pixverse-v7': 20000,
   'muse-video-2.0': 20480,
   'ideogram-4.6-dev': 5000,
+  // 2026-12-21: seedance-2-6.md (20,480 on both 2.6 and 2.5 Flash).
+  'seedance-2-6': 20480,
+  'seedance-2-5-flash': 20480,
   // Switched off in the catalog; their pages say 5,000.
   'imagen-4': 5000,
   'imagen-4-fast': 5000,
