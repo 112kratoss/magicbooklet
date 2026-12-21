@@ -473,6 +473,7 @@ function startPost(id: string): CreatorStartPost {
     creator: { id: 'creator-1', username: 'fluffy', name: 'Fluffy' },
     makeHref: `/create-video?remix=gen-${id}&remixPost=${id}`,
     remix: { cost: 42 },
+    modelId: 'kling-3.0-video',
   };
 }
 

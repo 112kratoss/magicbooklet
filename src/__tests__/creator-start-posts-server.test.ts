@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
-import { startPostRemixCost } from '@/lib/creator-start-posts';
+import { CREATOR_START_POSTS_HANDED, startPostRemixCost } from '@/lib/creator-start-posts';
 import { buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
 import {
   fitVideoFormToModel,
@@ -118,7 +118,7 @@ describe('the start posts\' remix forecasts', () => {
     expect(forecasts['post-2']).toEqual({ cost: 19 });
     expect(asked.map((input) => input.modelId)).toEqual(['kling-3.0-video', 'seedance-2-mini']);
     // The card says that price, over the shelf's own quote of the stored settings.
-    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'] })).toBe(76);
+    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'], modelId: 'kling-3.0-video' })).toBe(76);
   });
 
   // The server's run is the page's: a card can only say what the page will once it opens.
@@ -239,7 +239,7 @@ function cardOf(id: string) {
 }
 
 function creation(id: string, overrides: Partial<HomeShelfCreationWithPost> = {}): HomeShelfCreationWithPost {
-  return { ...cardOf(id), post: { id, generationId: `gen-of-${id}` } as HomeShelfCreationWithPost['post'], ...overrides };
+  return { ...cardOf(id), post: { id, generationId: `gen-of-${id}`, model: `model-of-${id}` } as HomeShelfCreationWithPost['post'], ...overrides };
 }
 
 describe('the creators\' start posts', () => {
@@ -318,7 +318,9 @@ describe('the creators\' start posts', () => {
 
   // Owner, 2026-12-21: "same tool should be first , then trending items". The shelf hands every
   // creation its viewer may see, trending first; each creator fills its row with its own tool's.
-  it('fills the row with the creator\'s own tool first, from past the six Home shows, and keeps to six', async () => {
+  // The page shows six, the model it is on first (`pickStartPosts`), so it is handed more, each
+  // with the model it was made with (owner, 2026-12-21: "we have to show the same model list also").
+  it('hands the page its own tool first, from past the six Home shows, each with its model, and more than a row', async () => {
     const image = (id: string) => creation(id, { tool: 'image', price: { kind: 'credits', credits: 8 } });
     const shelf = [
       ...['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'].map(image),
@@ -332,8 +334,20 @@ describe('the creators\' start posts', () => {
     const video = await loadCreatorStartPosts(viewer, 'video');
     const images = await loadCreatorStartPosts(viewer, 'image');
 
-    expect(video.map((item) => item.id)).toEqual(['video-1', 'video-2', 'image-1', 'image-2', 'image-3', 'image-4']);
+    expect(video.map((item) => item.id)).toEqual(['video-1', 'video-2', 'image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6']);
     expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 76]);
-    expect(images.map((item) => item.id)).toEqual(['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6']);
+    expect(video.map((item) => item.modelId)).toEqual(video.map((item) => `model-of-${item.id}`));
+    expect(images.map((item) => item.id)).toEqual(['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6', 'video-1', 'video-2']);
+  });
+
+  it('hands the page at most three rows', async () => {
+    const shelf = Array.from({ length: 25 }, (_, index) => creation(`video-${index}`));
+    creationsMock.mockResolvedValue(shelf);
+    sharedCreationsMock.mockResolvedValue([]);
+
+    const posts = await loadCreatorStartPosts(viewer, 'video');
+
+    expect(posts).toHaveLength(CREATOR_START_POSTS_HANDED);
+    expect(posts.map((item) => item.id)).toEqual(shelf.slice(0, CREATOR_START_POSTS_HANDED).map((item) => item.id));
   });
 });

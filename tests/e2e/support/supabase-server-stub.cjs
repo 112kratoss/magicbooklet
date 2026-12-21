@@ -1192,7 +1192,7 @@ const READS = [
     // of the table leaves the database's own functions.
     methods: ['GET'],
     path: '/rest/v1/post_feed_stats',
-    filters: { window_key: 'in.(24h,7d)', order: 'remix_complete_count.desc,purchase_count.desc,post_id.asc,window_key.desc' },
+    filters: { window_key: 'in.(24h,7d)', order: 'remix_complete_count.desc,purchase_count.desc,save_count.desc,post_id.asc,window_key.desc' },
     answer: () => json([], { 'content-range': '*/0' }),
   },
   {

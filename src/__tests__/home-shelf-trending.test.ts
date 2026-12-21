@@ -11,8 +11,9 @@ import {
 
 /**
  * Which posts lead the "Make this" shelf and "Start from a post" (owner, 2026-12-21: "same tool
- * should be first , then trending items"): a post someone else remixed or bought from this week,
- * ranked by the week's acts with the last day counted again, a finished remix worth most.
+ * should be first , then trending items", then "count saves too"): a post someone else remixed or
+ * bought from this week, or two accounts saved, ranked by the week's acts with the last day counted
+ * again, a finished remix worth most.
  */
 
 function row(postId: string, windowKey: '24h' | '7d' | '30d', counts: Partial<HomeShelfTrendStatsRow> = {}): HomeShelfTrendStatsRow {
@@ -54,7 +55,14 @@ describe('homeShelfTrendQualifies', () => {
   it('takes a finished remix or a purchase, and nothing that can be repeated for free', () => {
     expect(homeShelfTrendQualifies(row('a', '7d', { remix_complete_count: 1 }))).toBe(true);
     expect(homeShelfTrendQualifies(row('a', '7d', { purchase_count: 1 }))).toBe(true);
-    expect(homeShelfTrendQualifies(row('a', '7d', { save_count: 9, share_count: 9, remix_start_count: 9, comment_count: 9 }))).toBe(false);
+    expect(homeShelfTrendQualifies(row('a', '7d', { save_count: 1, share_count: 9, remix_start_count: 9, comment_count: 9 }))).toBe(false);
+  });
+
+  // Owner, 2026-12-21: "count saves too". An account's save of a post counts once, so one
+  // account's save is not enough.
+  it('takes saves from two accounts, and not one', () => {
+    expect(homeShelfTrendQualifies(row('a', '7d', { save_count: 2 }))).toBe(true);
+    expect(homeShelfTrendQualifies(row('a', '7d', { save_count: 1 }))).toBe(false);
   });
 });
 
@@ -72,20 +80,21 @@ describe('HOME_SHELF_TREND_READ_ORDER_PARAM', () => {
   // Past its limit the read keeps the top of this order: the rows with a qualifying act, then the
   // rest by post, each post's week ('7d' sorts after '24h' as text) before its day, so the same
   // rows are always the ones read.
-  it('keeps the rows with a qualifying act first, then goes by post, the week before the day', () => {
-    expect(HOME_SHELF_TREND_READ_ORDER_PARAM).toBe('remix_complete_count.desc,purchase_count.desc,post_id.asc,window_key.desc');
+  it('keeps the rows with a finished remix, a purchase or saves first, then goes by post, the week before the day', () => {
+    expect(HOME_SHELF_TREND_READ_ORDER_PARAM).toBe('remix_complete_count.desc,purchase_count.desc,save_count.desc,post_id.asc,window_key.desc');
   });
 });
 
 describe('rankHomeShelfTrendingPosts', () => {
-  it('ranks the posts whose week holds a finished remix or a purchase, and leaves out the rest whatever else they have', () => {
+  it('ranks the posts whose week qualifies, and leaves out the rest whatever else they have', () => {
     const ranked = rankHomeShelfTrendingPosts([
-      row('shared', '7d', { save_count: 9, share_count: 9, remix_start_count: 9 }),
+      row('shared', '7d', { save_count: 1, share_count: 9, remix_start_count: 9 }),
+      row('saved', '7d', { save_count: 2 }),
       row('bought', '7d', { purchase_count: 1, save_count: 1 }),
       row('remixed', '7d', { remix_complete_count: 2 }),
     ], 10);
 
-    expect(ranked).toEqual(['remixed', 'bought']);
+    expect(ranked).toEqual(['remixed', 'bought', 'saved']);
   });
 
   it('counts the last day again, so a post rising now leads one that peaked earlier in the week', () => {

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { orderStartPosts, pickStartPosts, startPostRemixCost, type CreatorStartPost } from '@/lib/creator-start-posts';
+import {
+  CREATOR_START_POSTS_HANDED,
+  CREATOR_START_POSTS_SHOWN,
+  orderStartPosts,
+  pickStartPosts,
+  startPostRemixCost,
+  type CreatorStartPost,
+} from '@/lib/creator-start-posts';
+import { HOME_SHELF_MAX_CREATIONS } from '@/lib/home-shelf';
 
 /**
  * "Start from a post" (owner, 2026-10-28): each card's Remix is priced as the remix the page
@@ -24,6 +32,7 @@ function post(overrides: Partial<CreatorStartPost> = {}): CreatorStartPost {
     creator: { id: 'creator-1', username: 'fluffy', name: 'Fluffy' },
     makeHref: '/create-video?remix=gen-1&remixPost=post-1',
     remix: null,
+    modelId: 'kling-3.0-video',
     ...overrides,
   };
 }
@@ -76,5 +85,42 @@ describe('the start posts a creator picks', () => {
 
   it('shows the rest in the shelf\'s order where its own tool has none', () => {
     expect(pickStartPosts(shelf.slice(6), 'image', 6).map((item) => item.id)).toEqual(['video-1', 'motion-1', 'video-2']);
+  });
+});
+
+// Owner, 2026-12-21: "we have to show the same model list also". Within the creator's own tool,
+// the posts made with the model it is on come first.
+describe('the start posts for the model the creator is on', () => {
+  const shelf = [
+    post({ id: 'image-1', tool: 'image', modelId: 'nano-banana-2' }),
+    post({ id: 'video-kling', tool: 'video', modelId: 'kling-3.0-video' }),
+    post({ id: 'video-seedance-1', tool: 'video', modelId: 'seedance-2-mini' }),
+    post({ id: 'image-2', tool: 'image', modelId: 'seedance-2-mini' }),
+    post({ id: 'video-seedance-2', tool: 'video', modelId: 'seedance-2-mini' }),
+  ];
+
+  it('come first within the tool, each group in the shelf\'s order', () => {
+    expect(orderStartPosts(shelf, 'video', 'seedance-2-mini').map((item) => item.id))
+      .toEqual(['video-seedance-1', 'video-seedance-2', 'video-kling', 'image-2', 'image-1']);
+  });
+
+  it('leave the tool\'s order alone where no post was made with the model, or none is known', () => {
+    const byTool = ['video-kling', 'video-seedance-1', 'video-seedance-2', 'image-1', 'image-2'];
+    expect(orderStartPosts(shelf, 'video', 'veo-3').map((item) => item.id)).toEqual(byTool);
+    expect(orderStartPosts(shelf, 'video', null).map((item) => item.id)).toEqual(byTool);
+  });
+
+  it('are picked from past the row, so the model\'s posts further down the shelf are in it', () => {
+    const many = [
+      ...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => post({ id, tool: 'video', modelId: 'kling-3.0-video' })),
+      post({ id: 'seedance', tool: 'video', modelId: 'seedance-2-mini' }),
+    ];
+    expect(pickStartPosts(many, 'video', CREATOR_START_POSTS_SHOWN, 'seedance-2-mini').map((item) => item.id))
+      .toEqual(['seedance', 'a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('are shown as many as Home\'s row, from three times as many handed to the page', () => {
+    expect(CREATOR_START_POSTS_SHOWN).toBe(HOME_SHELF_MAX_CREATIONS);
+    expect(CREATOR_START_POSTS_HANDED).toBe(CREATOR_START_POSTS_SHOWN * 3);
   });
 });
