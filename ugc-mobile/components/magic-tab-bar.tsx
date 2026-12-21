@@ -261,7 +261,7 @@ export function MagicTabBar(props: MagicTabBarProps) {
   const navigateToCreateTab = () => pressTab('creator');
 
   // Generate jumps to the creator tab, which changes the route at the tap: the
-  // menu leaves in the render that draws the creator. Post and Anime Studio push
+  // menu leaves in the render that draws the creator. Post and Templates push
   // their screens, which expo-router builds a render later: the menu waits for them.
   const handleCreateMenuAction = (actionId: CreateMenuActionId) => {
     createMenu.handOff(actionId, () => (

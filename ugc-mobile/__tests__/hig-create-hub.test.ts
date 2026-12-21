@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { CREATE_MENU_ACTIONS, CREATE_MENU_ANIME_STUDIO, getCreateMenuActionHref } from '../lib/create-menu-view-model';
+import { CREATE_MENU_ACTIONS, CREATE_MENU_TEMPLATES, getCreateMenuActionHref } from '../lib/create-menu-view-model';
 
 /**
  * S8's rules, in the form a suite can hold. Sources: Menus, Generative AI,
@@ -32,15 +32,15 @@ describe('S8 — the create menu', () => {
   it('sends each item to the surface its body promises', () => {
     expect(getCreateMenuActionHref('create')).toBe('/(tabs)/creator');
     expect(getCreateMenuActionHref('post')).toBe('/post/new');
-    expect(getCreateMenuActionHref('anime-studio')).toBe('/templates/anime-studio');
+    expect(getCreateMenuActionHref('templates')).toBe('/templates');
   });
 
-  // A tool is named, not a verb: Anime Studio is drawn as a row under the two
-  // actions rather than as a third verb tile, with its own icon (owner, 2026-12-21).
-  it('names the tool below the two actions, with an icon of its own', () => {
-    expect(CREATE_MENU_ANIME_STUDIO.label).toBe('Anime Studio');
-    expect(CREATE_MENU_ACTIONS.map((action) => action.id)).not.toContain('anime-studio');
-    expect(menu).toContain('<Clapperboard size={appTheme.icon.feature} color={theme.colors.text} />');
+  // A place is named, not a verb: Templates is drawn as a row under the two
+  // actions rather than as a third verb tile, with its own icon (owner, 2026-12-22).
+  it('names Templates below the two actions, with an icon of its own', () => {
+    expect(CREATE_MENU_TEMPLATES.label).toBe('Templates');
+    expect(CREATE_MENU_ACTIONS.map((action) => action.id)).not.toContain('templates');
+    expect(menu).toContain('<LayoutTemplate size={appTheme.icon.feature} color={theme.colors.text} />');
   });
 
   // Menus/Icons: "provide icons for all menu items in a group, or none of them."

@@ -1,4 +1,4 @@
-import { ChevronRight, Clapperboard, FilePlus2, Sparkles } from 'lucide-react-native';
+import { ChevronRight, FilePlus2, LayoutTemplate, Sparkles } from 'lucide-react-native';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import {
@@ -19,7 +19,7 @@ import { IconButton } from '@/components/ui';
 import { placeMenuBeside, type MenuRect } from '@/lib/anchored-menu-layout';
 import {
   CREATE_MENU_ACTIONS,
-  CREATE_MENU_ANIME_STUDIO,
+  CREATE_MENU_TEMPLATES,
   createMenuSheetFrame,
   type CreateMenuAction,
   type CreateMenuActionId,
@@ -301,7 +301,7 @@ function CreateMenuHeading({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Generate and Post, side by side, then Anime Studio as a row as wide as the
+ * Generate and Post, side by side, then Templates as a row as wide as the
  * two: the same in both forms.
  */
 function CreateMenuChoices({
@@ -327,16 +327,16 @@ function CreateMenuChoices({
         ))}
       </View>
       <MenuToolRow
-        action={CREATE_MENU_ANIME_STUDIO}
-        chosen={chosen === CREATE_MENU_ANIME_STUDIO.id}
+        action={CREATE_MENU_TEMPLATES}
+        chosen={chosen === CREATE_MENU_TEMPLATES.id}
         width={tileWidth * 2 + 12}
-        onPress={() => onAction(CREATE_MENU_ANIME_STUDIO.id)}
+        onPress={() => onAction(CREATE_MENU_TEMPLATES.id)}
       />
     </View>
   );
 }
 
-/** A tool opened by its name: its icon, its name and what it does, and the way in. */
+/** A place opened by its name: its icon, its name and what it holds, and the way in. */
 function MenuToolRow({
   action,
   chosen,
@@ -386,7 +386,7 @@ function MenuToolRow({
           backgroundColor: theme.colors.surfaceStrong,
         }}
       >
-        <Clapperboard size={appTheme.icon.feature} color={theme.colors.text} />
+        <LayoutTemplate size={appTheme.icon.feature} color={theme.colors.text} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text
@@ -457,7 +457,7 @@ function CreateMenuPopover({
   };
   const width = Math.max(0, Math.min(POPOVER_WIDTH, bounds.right - bounds.left));
   // Held to the room between the window's bars: on a phone held sideways (a
-  // Galaxy S24 is 360pt tall) the menu with Anime Studio under its two tiles is
+  // Galaxy S24 is 360pt tall) the menu with Templates under its two tiles is
   // taller than that, so its choices scroll under the heading rather than
   // running off the window.
   const room = Math.max(0, bounds.bottom - bounds.top);

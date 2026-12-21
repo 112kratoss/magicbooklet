@@ -1,12 +1,12 @@
 import { ANIME_STUDIO_NAME } from './anime-studio-policy/anime-studio-policy';
 
-export type CreateMenuActionId = 'create' | 'post' | 'anime-studio';
+export type CreateMenuActionId = 'create' | 'post' | 'templates';
 
 export interface CreateMenuAction {
   id: CreateMenuActionId;
   label: string;
   body: string;
-  href: '/(tabs)/creator' | '/post/new' | '/templates/anime-studio';
+  href: '/(tabs)/creator' | '/post/new' | '/templates';
 }
 
 export const CREATE_MENU_ACTIONS: CreateMenuAction[] = [
@@ -25,19 +25,21 @@ export const CREATE_MENU_ACTIONS: CreateMenuAction[] = [
 ];
 
 /**
- * Anime Studio, under the two actions: a tool by its name, not a verb, so it
- * is drawn as a row of its own rather than a third tile (owner, 2026-12-21:
- * the app's way into Anime Studio is the Create menu).
+ * Templates, under the two actions: a place to choose from rather than a
+ * verb, so it is drawn as a row of its own rather than a third tile. It opens
+ * the Templates screen, where Anime Studio leads the one-tap templates and the
+ * community formats follow (owner, 2026-12-22: the menu's row is Templates,
+ * with Anime Studio one of the choices it opens on).
  */
-export const CREATE_MENU_ANIME_STUDIO: CreateMenuAction = {
-  id: 'anime-studio',
-  label: ANIME_STUDIO_NAME,
-  body: 'Type a matchup, get an anime clip',
-  href: '/templates/anime-studio',
+export const CREATE_MENU_TEMPLATES: CreateMenuAction = {
+  id: 'templates',
+  label: 'Templates',
+  body: `${ANIME_STUDIO_NAME} and more`,
+  href: '/templates',
 };
 
 /** Everything the menu offers, in the order it draws them. */
-export const CREATE_MENU_ENTRIES: CreateMenuAction[] = [...CREATE_MENU_ACTIONS, CREATE_MENU_ANIME_STUDIO];
+export const CREATE_MENU_ENTRIES: CreateMenuAction[] = [...CREATE_MENU_ACTIONS, CREATE_MENU_TEMPLATES];
 
 export function getCreateMenuActionHref(id: CreateMenuActionId) {
   return CREATE_MENU_ENTRIES.find((action) => action.id === id)?.href ?? '/post/new';
