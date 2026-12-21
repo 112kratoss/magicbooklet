@@ -1,0 +1,414 @@
+import 'server-only';
+
+/**
+ * Anime Studio's writer: the person's idea in, the scene, the first frame's prompt and the Kling
+ * 4.5 Preview brief out (docs/plans/anime-studio-plan-2026-12-21.md).
+ *
+ * Two asks of the Enhance writers (Gemini 3.6 Flash, GPT 6.1 Terra as the hedge):
+ * 1. Casting, in a JSON schema: each character's names, the descriptive name they are filmed
+ *    under, their look, whether they are a real person; the scene in those names; whether a frame
+ *    is drawn and its prompt.
+ * 2. The brief: the scene through the tuned Kling 4.5 Preview playbook (the sectioned-brief
+ *    compiler of PR 1107 with the action craft of PR 1110), exactly as Enhance writes one.
+ *
+ * Descriptive names from the first try (owner, 2026-12-21: "yh go with the best you have"): Kling
+ * refused a named brief three times on 2026-12-17 and passed it renamed. The names are then
+ * removed in code from everything that is sent to a model, so a writer that slips cannot put them
+ * back: the instruction makes a block rare, the replacement makes a named send impossible.
+ */
+
+import {
+  buildEnhancerSystemPrompt,
+  buildPromptEnhancementArtifacts,
+  applyPromptEnhancementSafeguardsWithMetadata,
+  callPromptEnhancer,
+  getPlannerResponseSchema,
+  type EnhancerContext,
+} from '@/lib/prompt-enhancer';
+import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
+import {
+  ANIME_STUDIO_ASPECT_RATIO,
+  ANIME_STUDIO_VIDEO_MODEL_ID,
+  type AnimeStudioQuality,
+} from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+export type AnimeStudioCastMember = Readonly<{
+  /** Every name the character goes by in the idea or their source work. Never sent to a model. */
+  sourceNames: readonly string[];
+  /** The descriptive name they are filmed under, in capitals: "THE RUBBER PIRATE". */
+  screenName: string;
+  look: string;
+  /** A real human named in the idea: filmed as an original character with an original face. */
+  realPerson: boolean;
+}>;
+
+export type AnimeStudioScene = Readonly<{
+  title: string;
+  cast: readonly AnimeStudioCastMember[];
+  /** Franchise, team and work names the idea brought in. Never sent to a model. */
+  sourceWorks: readonly string[];
+  scene: string;
+  drawsFrame: boolean;
+  framePrompt: string;
+  brief: string;
+  /**
+   * Every character of an earlier write, kept so a rewrite whose cast drops one of their names
+   * still keeps it out of the text (PR 1135's review): names stay banned for the whole run.
+   */
+  formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
+  /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
+  filmWithoutFrame?: boolean;
+}>;
+
+export type AnimeStudioWriteInput = Readonly<{
+  idea: string;
+  durationSeconds: number;
+  quality: AnimeStudioQuality;
+  /** A signed link to the person's own start frame, sent to both asks as vision input. */
+  givenFrameUrl: string | null;
+  /** The prompt check refused the idea: the writer makes a version without sexual content. */
+  ideaRefused: boolean;
+  /** Set for a rewrite after a refused try, with the scene that was refused. */
+  rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
+  runHasFrame?: boolean;
+  /** Absolute time (ms since epoch) the whole write must answer by. */
+  answerBy: number;
+}>;
+
+export type AnimeStudioWriterDependencies = Readonly<{
+  call: typeof callPromptEnhancer;
+  now: () => number;
+}>;
+
+const DEFAULT_DEPENDENCIES: AnimeStudioWriterDependencies = {
+  call: callPromptEnhancer,
+  now: () => Date.now(),
+};
+
+/** The casting ask's share of the time left; the brief, the longer write, gets the rest. */
+const CASTING_SHARE = 0.4;
+const MIN_ASK_MS = 15_000;
+
+export class AnimeStudioWriterError extends Error {
+  constructor(message: string, readonly cause?: unknown) {
+    super(message);
+    this.name = 'AnimeStudioWriterError';
+  }
+}
+
+export const ANIME_STUDIO_CASTING_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'sourceWorks', 'cast', 'scene', 'drawsFrame', 'framePrompt'],
+  properties: {
+    title: { type: 'string' },
+    sourceWorks: { type: 'array', items: { type: 'string' } },
+    cast: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sourceNames', 'screenName', 'look', 'realPerson'],
+        properties: {
+          sourceNames: { type: 'array', items: { type: 'string' } },
+          screenName: { type: 'string' },
+          look: { type: 'string' },
+          realPerson: { type: 'boolean' },
+        },
+      },
+    },
+    scene: { type: 'string' },
+    drawsFrame: { type: 'boolean' },
+    framePrompt: { type: 'string' },
+  },
+};
+
+export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'ideaRefused' | 'rewrite'>): string {
+  const lines = [
+    'You write scenes for Anime Studio. A person types a short idea, often a matchup of famous characters ("one punch man vs luffy"), and you turn it into one anime scene that a video model will film.',
+    `The clip is ${input.durationSeconds} seconds long, 16:9, in a polished anime style: clean line art, cel shading, dynamic camera, impact frames, speed lines and particle effects.`,
+    'Answer with JSON in the given schema.',
+    '',
+    'cast: one entry per character in the scene.',
+    '- sourceNames: every name the character goes by in the idea or in their source work, each on its own: the name as typed, their real name, their first name and family name each alone when either is used by itself, aliases and titles ("One Punch Man", "Saitama"; "Monkey D. Luffy", "Luffy"). Empty for a character you invent.',
+    '- screenName: the name they are filmed under, in capitals, two to four words that describe them ("THE BALD HERO", "THE RUBBER PIRATE"). It must not contain any part of a sourceName, a franchise, team or brand name.',
+    '- look: one sentence on hair, build, outfit and colours, enough to draw them the same way every time. For a fictional character keep their recognisable silhouette, outfit and colours.',
+    '- realPerson: true for a real human (an athlete, actor, musician, politician, streamer). Such a character is never shown as themselves: invent an original character in their role, with an original face, hair and outfit, and describe that new look.',
+    '',
+    'sourceWorks: the names of every franchise, show, game, team or brand the idea brings in ("One Piece", "One-Punch Man"). Empty when there are none.',
+    '',
+    `scene: four to seven sentences, present tense, the action beat by beat across the ${input.durationSeconds} seconds, naming characters only by screenName. Describe every special move by what it looks like, never by its name. No franchise, team or brand names, no logos, no on-screen text, no dialogue captions.`,
+    'Keep every scene free of sexual content: no nudity, no sexual acts, no sexualised framing or poses.',
+    '',
+    'drawsFrame: true when the scene opens on its characters (a face-off, a duel, most fights), so a first frame fixes their designs before filming. False when it opens on an empty establishing shot, a character appearing from nothing, or the place changes in the first second.',
+    'framePrompt: when drawsFrame is true, one paragraph for an image model: the opening moment of the scene, before any contact, as a 16:9 anime key visual, each character by screenName with their look, the place, the light and the mood. No names other than screenNames, no text in the picture. Empty when drawsFrame is false.',
+    'title: a short post title, at most 60 characters, in screen names or describing the scene, with no sourceName or sourceWork in it.',
+  ];
+
+  if (input.givenFrameUrl) {
+    lines.push(
+      '',
+      'The person attached the start frame: it is the opening picture, the cast\'s look and the place. Describe the cast as the frame shows them, set drawsFrame to false and framePrompt to "".',
+    );
+  }
+
+  if (input.ideaRefused) {
+    lines.push(
+      '',
+      'The idea asked for sexual content, which is never made. Write a version of the scene without any: keep the characters, the place and the energy, and make the action something else (a duel, a chase, a rivalry, a team-up).',
+    );
+  }
+
+  const rewrite = input.rewrite;
+  if (rewrite) {
+    lines.push(
+      '',
+      'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
+      '- Keep the same characters, place and action.',
+      '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
+      '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
+    );
+    if (rewrite.refusal === 'real_person') {
+      lines.push('- A character looked like a real person: give every realPerson character, and anyone else who could pass for a real person, an original face, hair and outfit.');
+    }
+    if (rewrite.refusal === 'prompt_gate') {
+      lines.push('- The scene read as sexual: remove anything sexual or suggestive from the scene, the looks and the frame prompt.');
+    }
+    if (rewrite.level === 2) {
+      lines.push('- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.');
+    }
+    lines.push(
+      '',
+      'The refused version, as JSON:',
+      JSON.stringify({
+        cast: rewrite.previous.cast.map((member) => ({ screenName: member.screenName, look: member.look })),
+        scene: rewrite.previous.scene,
+        framePrompt: rewrite.previous.framePrompt,
+      }),
+    );
+  }
+
+  return lines.join('\n');
+}
+
+type CastingAnswer = Omit<AnimeStudioScene, 'brief'>;
+
+function stringOr(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value.trim() : fallback;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => stringOr(item)).filter((item) => item.length > 0);
+}
+
+/** Reads the casting answer, throwing on one that cannot make a scene. */
+export function parseCastingAnswer(text: string): CastingAnswer {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  } catch (error) {
+    throw new AnimeStudioWriterError('The casting answer was not JSON.', error);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AnimeStudioWriterError('The casting answer was not an object.');
+  }
+  const record = parsed as Record<string, unknown>;
+  const scene = stringOr(record.scene);
+  if (scene.length < 20) throw new AnimeStudioWriterError('The casting answer had no scene.');
+  const cast = Array.isArray(record.cast)
+    ? record.cast.flatMap((entry): AnimeStudioCastMember[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const member = entry as Record<string, unknown>;
+      const screenName = stringOr(member.screenName).toUpperCase();
+      if (!screenName) return [];
+      return [{
+        sourceNames: stringList(member.sourceNames),
+        screenName,
+        look: stringOr(member.look),
+        realPerson: member.realPerson === true,
+      }];
+    })
+    : [];
+  const drawsFrame = record.drawsFrame === true;
+  const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
+  return {
+    title: stringOr(record.title).slice(0, 60),
+    cast,
+    sourceWorks: stringList(record.sourceWorks),
+    scene,
+    // A frame with no prompt cannot be drawn: the run films without one.
+    drawsFrame: drawsFrame && framePrompt.length > 0,
+    framePrompt,
+  };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** A name that must never reach a model, and what takes its place. */
+export type BannedName = Readonly<{ name: string; replacement: string; caseSensitive: boolean }>;
+
+/**
+ * Every name that must never reach a model, with what replaces it: a character's names become
+ * their screen name, a work's name is dropped. Longest first, so "Monkey D. Luffy" goes before
+ * "Luffy". Names under three letters are left alone: they would match inside ordinary words.
+ *
+ * Names are banned whole, never word by word: "One Punch Man" split into its words would ban
+ * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
+ * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
+ * character called "Light" never takes the word "light" out of a brief. A name of several words
+ * is matched in any case, so a franchise's name never slips through in lower case.
+ */
+export function bannedNameReplacements(
+  answer: Readonly<{ cast: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[]; sourceWorks: readonly string[] }>,
+): BannedName[] {
+  const replacements = new Map<string, BannedName>();
+  const add = (name: string, replacement: string) => {
+    const trimmed = name.trim();
+    if (trimmed.length < 3) return;
+    const caseSensitive = !/\s/.test(trimmed);
+    const key = caseSensitive ? trimmed : trimmed.toLowerCase();
+    if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive });
+  };
+  for (const member of answer.cast) {
+    for (const name of member.sourceNames) add(name, member.screenName);
+  }
+  for (const work of answer.sourceWorks) add(work, '');
+  return [...replacements.values()].sort((a, b) => b.name.length - a.name.length);
+}
+
+function bannedNamePattern({ name, caseSensitive }: Pick<BannedName, 'name' | 'caseSensitive'>, flags: string): RegExp {
+  // A one-word name is matched as written, capitalised ("luffy" listed, "Luffy" written) or in
+  // capitals, never in lower case unless it was listed so.
+  const variants = [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
+  const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
+  // Letters around the name end the match, so "Ace" never matches inside "space".
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:'s|’s)?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
+}
+
+/** Replaces every banned name in a text, then tidies the spaces and punctuation a removal leaves. */
+export function stripBannedNames(text: string, replacements: ReadonlyArray<BannedName>): string {
+  let result = text;
+  for (const banned of replacements) {
+    result = result.replace(bannedNamePattern(banned, 'gu'), (match) => {
+      if (!banned.replacement) return '';
+      return /['’]s$/i.test(match) ? `${banned.replacement}'s` : banned.replacement;
+    });
+  }
+  return result
+    .replace(/\(\s*\)/g, '')
+    // A dropped work's name leaves "from ." or "of ," behind.
+    .replace(/\b(?:from|of|in)\s+(?=[,.;])/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([,.;:!?])/g, '$1')
+    .trim();
+}
+
+/** Whether any banned name is left in a text, for the tests and a last check before a send. */
+export function findBannedNames(text: string, replacements: ReadonlyArray<BannedName>): string[] {
+  return replacements.filter((banned) => bannedNamePattern(banned, 'u').test(text)).map(({ name }) => name);
+}
+
+export function animeStudioEnhancerContext(input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'quality' | 'givenFrameUrl'>, hasFrame: boolean): EnhancerContext {
+  return {
+    modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
+    aspectRatio: ANIME_STUDIO_ASPECT_RATIO,
+    resolution: input.quality,
+    duration: input.durationSeconds,
+    sound: true,
+    hasStartImage: hasFrame,
+    ...(input.givenFrameUrl ? { frameImageUrls: [input.givenFrameUrl] } : {}),
+  };
+}
+
+/**
+ * Writes (or rewrites) the scene and its brief. Throws `AnimeStudioWriterError` when the writers
+ * could not answer in time or answered something unusable; the service tries the write again on a
+ * later pass, and ends the run with nothing charged when the writers stay down.
+ */
+export async function writeAnimeStudioScene(
+  input: AnimeStudioWriteInput,
+  dependencies: Partial<AnimeStudioWriterDependencies> = {},
+): Promise<AnimeStudioScene> {
+  const { call, now } = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const imageUrls = input.givenFrameUrl ? [input.givenFrameUrl] : undefined;
+
+  const castingBudget = Math.max(MIN_ASK_MS, Math.floor((input.answerBy - now()) * CASTING_SHARE));
+  let casting: CastingAnswer;
+  try {
+    const answer = await call(buildCastingSystemPrompt(input), `Idea: ${input.idea}`, {
+      responseSchema: ANIME_STUDIO_CASTING_SCHEMA,
+      deadlineMs: castingBudget,
+      ...(imageUrls ? { imageUrls } : {}),
+    });
+    casting = parseCastingAnswer(answer.enhancedPrompt);
+  } catch (error) {
+    throw error instanceof AnimeStudioWriterError ? error : new AnimeStudioWriterError('The casting ask failed.', error);
+  }
+
+  // Every earlier write's names stay banned: a rewrite whose cast drops a sourceName, or a second
+  // rewrite after the first, must not let one back in.
+  const previous = input.rewrite?.previous;
+  const formerCast = previous
+    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName }) => ({ sourceNames, screenName }))]
+    : [];
+  const previousWorks = previous?.sourceWorks ?? [];
+  const replacements = bannedNameReplacements({
+    cast: [...casting.cast, ...formerCast],
+    sourceWorks: [...casting.sourceWorks, ...previousWorks],
+  });
+  const scene = stripBannedNames(casting.scene, replacements);
+  const framePrompt = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
+    ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
+    : '';
+  const title = stripBannedNames(casting.title, replacements);
+  const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+
+  // A frame is attached whenever the film starts from one: the person's, or the one drawn first;
+  // never once a rewrite has dropped it.
+  const withoutFrame = input.rewrite?.filmWithoutFrame === true || previous?.filmWithoutFrame === true;
+  // A rewrite draws a frame only when the frame itself was refused, and otherwise films from the
+  // run's own frame, or the person's, whatever the new casting says (PR 1135's re-check).
+  const drawsOwnFrame = !withoutFrame && !input.givenFrameUrl
+    && (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame);
+  const hasFrame = !withoutFrame && (input.rewrite
+    ? input.runHasFrame ?? (Boolean(input.givenFrameUrl) || casting.drawsFrame)
+    : Boolean(input.givenFrameUrl) || casting.drawsFrame);
+  const context = animeStudioEnhancerContext(input, hasFrame);
+  const sceneForBrief = [
+    scene,
+    cast.length ? `Cast: ${cast.map((member) => `${member.screenName}: ${member.look}`).join(' ')}` : '',
+  ].filter(Boolean).join('\n\n');
+
+  let brief: string;
+  try {
+    const systemPrompt = buildEnhancerSystemPrompt('video', ANIME_STUDIO_VIDEO_MODEL_ID, context, sceneForBrief);
+    const responseSchema = getPlannerResponseSchema(ANIME_STUDIO_VIDEO_MODEL_ID);
+    const answer = await call(systemPrompt, sceneForBrief, {
+      deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - now()),
+      ...(responseSchema ? { responseSchema } : {}),
+      ...(imageUrls ? { imageUrls } : {}),
+    });
+    const artifacts = buildPromptEnhancementArtifacts('video', ANIME_STUDIO_VIDEO_MODEL_ID, answer.enhancedPrompt, context, sceneForBrief);
+    brief = applyPromptEnhancementSafeguardsWithMetadata(sceneForBrief, artifacts.compiledPrompt, context, ANIME_STUDIO_VIDEO_MODEL_ID).enhancedPrompt;
+  } catch (error) {
+    throw new AnimeStudioWriterError('The brief ask failed.', error);
+  }
+  brief = stripBannedNames(brief, replacements);
+  if (!brief.trim()) throw new AnimeStudioWriterError('The brief came back empty.');
+
+  return {
+    title: title || 'Anime Studio scene',
+    cast,
+    sourceWorks: [...new Set([...casting.sourceWorks, ...previousWorks])],
+    scene,
+    drawsFrame: drawsOwnFrame,
+    framePrompt,
+    brief,
+    ...(formerCast.length ? { formerCast } : {}),
+    ...(withoutFrame ? { filmWithoutFrame: true } : {}),
+  };
+}

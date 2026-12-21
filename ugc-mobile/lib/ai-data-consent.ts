@@ -32,13 +32,16 @@ import { showConfirmDialog } from '@/lib/dialog';
  */
 // 2: PixVerse joined the makers (PixVerse V6, 2026-10-08).
 // 3: ShengShu (Vidu Q4) and Lightricks (LTX 2.5) joined them (2026-12-13).
-export const AI_DATA_CONSENT_VERSION = 3;
+// 4: Anthropic joined them, for an Advanced Enhance written by Claude (2026-12-20).
+export const AI_DATA_CONSENT_VERSION = 4;
 
 export const AI_DATA_CONSENT_STORAGE_KEY = 'magicbooklet.ai-data-consent.v1';
 
 /**
  * The companies whose models the app can send a request to, through Kie.ai. The
- * prompt enhancer is OpenAI's GPT, and Google's Gemini when GPT fails.
+ * prompt enhancer is OpenAI's GPT, and Google's Gemini when GPT fails; an
+ * Advanced Enhance is the model picked beside Enhance, OpenAI's, Google's or
+ * Anthropic's (`lib/enhance-writers/`).
  * `src/__tests__/ai-data-recipients.test.ts`
  * fails when a model in `src/lib/models.ts` has a maker missing from this list.
  */
@@ -55,6 +58,7 @@ export const AI_MODEL_MAKERS = [
   'PixVerse',
   'ShengShu',
   'Lightricks',
+  'Anthropic',
 ] as const;
 
 export function formatAiModelMakers(conjunction: 'or' | 'and' = 'or') {
@@ -82,7 +86,8 @@ export const AI_DATA_SHARED_ITEMS =
 
 export const AI_DATA_RECIPIENTS =
   'Kie.ai, which runs our AI models, and the company that made the model you choose: '
-  + `${formatAiModelMakers('or')}. Enhance prompt uses OpenAI’s GPT, or Google’s Gemini when GPT can’t answer.`;
+  + `${formatAiModelMakers('or')}. Enhance prompt uses OpenAI’s GPT, or Google’s Gemini when GPT can’t answer; `
+  + 'an Advanced Enhance uses the model you pick, from OpenAI, Google or Anthropic.';
 
 export const AI_DATA_USE =
   'Only to make the result you asked for. Your name, email and payment details are never sent.';

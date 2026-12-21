@@ -45,7 +45,7 @@ export default async function CreateVideoPage({
   const { welcome, handoverNonce } = readCreatorReturn(resolvedSearchParams);
   // The shelf's posts, for the empty canvas (owner, 2026-10-28), read beside the rest and waited
   // for only briefly (`startPostsWithin`). A remix opens on its own post instead.
-  const startPostsRead = prefill.remixId ? null : loadCreatorStartPostsForRequest();
+  const startPostsRead = prefill.remixId ? null : loadCreatorStartPostsForRequest('video');
   // Whether /templates lists anything, from the creators' shared cache: the ways into it are drawn
   // only then, so a reader is never sent to an empty catalog.
   const templatesLiveRead = loadTemplatesLive();

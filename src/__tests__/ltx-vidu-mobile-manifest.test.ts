@@ -135,6 +135,7 @@ describe('ltx-vidu-mobile release', () => {
     for (const modelId of MODELS) {
       expect(mobileMakers(), modelId).toContain(AI_MODEL_MAKER_BY_MODEL_ID[modelId as keyof typeof AI_MODEL_MAKER_BY_MODEL_ID]);
     }
-    expect(consentSource()).toMatch(/export const AI_DATA_CONSENT_VERSION = 3;/);
+    // 3 named them; a later version (4 named Anthropic, 2026-12-20) names them still.
+    expect(Number(/export const AI_DATA_CONSENT_VERSION = (\d+);/.exec(consentSource())?.[1])).toBeGreaterThanOrEqual(3);
   });
 });

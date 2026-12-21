@@ -44,7 +44,8 @@
 // "Make this" shelf's pins, which the image, video and motion creators draw as "Start from a post"
 // and the signed-out Home as its shelf: three pictures made in the app by a creator of their own
 // (fixtures/creator-start-posts.json), with what a signed-in viewer's shelf reads of the E2E user
-// (none of them hidden, reported or blocked). And a second creator page, /creators/e2e-recipe-page-creator:
+// (none of them hidden, reported or blocked), and no posts trending this week, so the pins are
+// the whole shelf. And a second creator page, /creators/e2e-recipe-page-creator:
 // four pictures made elsewhere by a creator of their own, three with a recipe, two free and one paid
 // (fixtures/creator-page-recipes.json), which creator-page-own-recipe-chips.spec.ts draws for that
 // creator, another reader and a visitor.
@@ -1184,6 +1185,17 @@ const READS = [
     answer: ({ wantsObject }) => json(wantsObject ? { show_mature: true } : [{ show_mature: true }], { 'content-range': '0-0/1' }),
   },
   {
+    // The shelf's trending read (loadTrendingPostIds, src/lib/home-shelf-server.ts): the posts acted
+    // on in the last day and week, from the feed's counts. None, so the shelf the specs draw is its
+    // pins, as before 2026-12-21; unanswered, the read fails offline after supabase-js's retries and
+    // every creator a spec draws waits for it. Matched by its windows and its order: no other read
+    // of the table leaves the database's own functions.
+    methods: ['GET'],
+    path: '/rest/v1/post_feed_stats',
+    filters: { window_key: 'in.(24h,7d)', order: 'remix_complete_count.desc,purchase_count.desc,save_count.desc,post_id.asc,window_key.desc' },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
     // The shelf's build (buildHomeShelfCreations, src/lib/home-shelf-server.ts) reads its pins as the
     // feed does (getShowcaseFeedItemsByPostIds): public and not archived. Three of the five answer.
     methods: ['GET'],
@@ -1235,8 +1247,10 @@ const READS = [
     answer: () => json([], { 'content-range': '*/0' }),
   },
   {
-    // ...and their creations: the card's model (loadGenerationPreviewInfoMap) and the settings its
-    // remix opens on, which the shelf prices on the code catalog (loadGenerations), in both reads.
+    // ...and their creations: the card's model (loadGenerationPreviewInfoMap), the settings its
+    // remix opens on, which the shelf prices on the code catalog (loadGenerations), and the model the
+    // creators order their posts by (buildStartPostModels, which asks for the runs in id order), in
+    // all three reads.
     methods: ['GET'],
     path: '/rest/v1/generations',
     filters: { id: startPostGenerationIds },

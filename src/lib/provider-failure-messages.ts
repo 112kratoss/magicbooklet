@@ -20,7 +20,11 @@
 
 export const UNKNOWN_PROVIDER_FAILURE = 'Unknown error';
 
+/** What a known refusal is about: a real person's likeness, or the model's own content filter. */
+export type ProviderRefusalKind = 'real_person' | 'content_filter';
+
 type ProviderFailureRule = {
+  readonly kind: ProviderRefusalKind;
   readonly patterns: readonly RegExp[];
   readonly message: string;
   /** False where the same run, sent again, meets the same refusal. */
@@ -33,6 +37,7 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
     // as a real person. This is a provider likeness policy, so no retry and no
     // change of resolution, duration or aspect ratio gets past it -- only a
     // different reference image or a different model.
+    kind: 'real_person',
     patterns: [
       /may contain (?:a )?real person/i,
       /inputimagesensitivecontentdetected/i,
@@ -50,6 +55,7 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
     // as is, they named the provider and spoke as its maker. The same run meets the
     // same filter, so it is not offered again. The credits are left to the creator
     // pages, which already say they are back.
+    kind: 'content_filter',
     patterns: [
       /content[ _-]?polic(?:y|ies)/i,
       /flagged as sensitive/i,
@@ -91,6 +97,23 @@ export function describeKnownProviderRefusal(raw: string | null | undefined): st
       || candidate.patterns.some((pattern) => pattern.test(trimmed)),
   );
   return rule ? rule.message : null;
+}
+
+/**
+ * The kind of provider refusal a failure is, read off the provider's words or the rewrite stored
+ * for them, or null for any other failure. Anime Studio rewrites its scene on either kind and
+ * films again (docs/plans/anime-studio-plan-2026-12-21.md): Kling 4.5 Preview says only "The
+ * input or output was flagged as sensitive" whatever it refused, so the kind says which rule
+ * matched, never why the provider refused.
+ */
+export function providerRefusalKind(message: string | null | undefined): ProviderRefusalKind | null {
+  const trimmed = typeof message === 'string' ? message.trim() : '';
+  if (!trimmed) return null;
+  const rule = PROVIDER_FAILURE_RULES.find(
+    (candidate) => candidate.message === trimmed
+      || candidate.patterns.some((pattern) => pattern.test(trimmed)),
+  );
+  return rule ? rule.kind : null;
 }
 
 /**

@@ -37,6 +37,12 @@ vi.mock('@/lib/template-run-jobs', () => ({
   pruneTemplateRunJobs: async () => 0,
 }));
 
+// Anime Studio runs share this job; none is due in these cases.
+vi.mock('@/lib/anime-studio-run-service', () => ({
+  hasDueAnimeStudioRuns: async () => false,
+  processAnimeStudioRuns: async () => ({ driven: 0, ids: [] }),
+}));
+
 vi.mock('@/lib/workflow-run-jobs-processor', () => ({
   WORKFLOW_RUN_STEP_BATCH_LIMIT: 10,
   processWorkflowRunStepJobs: (...args: unknown[]) => mocks.processWorkflowRunStepJobs(...args),

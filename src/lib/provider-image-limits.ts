@@ -183,6 +183,10 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   'bytedance/seedance-2-fast': SEEDANCE_2_LIMITS,
   'bytedance/seedance-2-mini': SEEDANCE_2_LIMITS,
   'bytedance/seedance-2-5': SEEDANCE_2_LIMITS,
+  // Seedance 2.6 and 2.5 Flash: "Single image less than 30 MB" (bytedance/seedance-2-6:201,
+  // -2-5-flash:205, read 2026-12-21).
+  'bytedance/seedance-2-6': SEEDANCE_2_LIMITS,
+  'bytedance/seedance-2-5-flash': SEEDANCE_2_LIMITS,
   // MiniMax H3: each frame "single image size not exceeding 30 MB"
   // (minimax-h3/image-to-video:98-104, :111-114); each reference "cannot exceed 30 MB"
   // (minimax-h3/reference-to-video:109-115).

@@ -1,3 +1,4 @@
+import type { AdvancedEnhanceWriterId } from './enhance-writers/enhance-writers';
 import type { GenerationSetupEntry } from './generation-setup/generation-setup';
 import type {
   SearchCorrectedQuery,
@@ -950,6 +951,8 @@ export interface PromptEnhancementRequest {
     /** 'faithful' = light-touch slot filling; 'cinematic' (default) = full rewrite. */
     enhancementLevel?: PromptEnhancementLevel;
   };
+  /** An Advanced model to write it (`lib/enhance-writers/`); left out, Fast writes it. */
+  writer?: AdvancedEnhanceWriterId;
 }
 
 export interface PromptEnhancementResponse {
@@ -959,6 +962,12 @@ export interface PromptEnhancementResponse {
   qualityScore?: number;
   warnings?: PromptEnhancementWarning[];
   appliedSafeguards?: Array<{ code: string; message: string }>;
+  /** An Advanced press: who wrote it, and where Fast did, the model asked and the credits given back (`readEnhanceWriterOutcome`). */
+  writer?: string;
+  requestedWriter?: string;
+  fellBack?: boolean;
+  chargedCredits?: number;
+  refundedCredits?: number;
 }
 
 export interface ShowcaseCreator {

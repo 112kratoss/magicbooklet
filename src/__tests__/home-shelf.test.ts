@@ -4,6 +4,7 @@ import {
   HOME_SHELF_MAX_CREATIONS,
   arrangeHomeShelf,
   buildHomeShelfMakeHref,
+  poolHomeShelfCreations,
   selectHomeShelfActions,
   toHomeShelfCreation,
   type HomeShelfAction,
@@ -276,5 +277,53 @@ describe('arrangeHomeShelf', () => {
 
     expect(items.filter((item) => item.kind === 'creation')).toHaveLength(HOME_SHELF_MAX_CREATIONS);
     expect(items.filter((item) => item.kind === 'action')).toHaveLength(2);
+  });
+});
+
+describe('poolHomeShelfCreations', () => {
+  function by(id: string, creatorId: string | null): HomeShelfCreation {
+    return { ...creation(id), creator: { id: creatorId, username: creatorId, name: creatorId } };
+  }
+
+  it('leads with the trending posts in their order, then fills with the pins in theirs', () => {
+    const pool = poolHomeShelfCreations(
+      [by('hot', 'ana'), by('warm', 'ben')],
+      [by('pin-1', 'cy'), by('pin-2', 'dee')],
+    );
+
+    expect(pool.map((card) => card.id)).toEqual(['hot', 'warm', 'pin-1', 'pin-2']);
+  });
+
+  it('keeps one trending post per creator, so one busy creator never fills the row', () => {
+    const pool = poolHomeShelfCreations(
+      [by('ana-1', 'ana'), by('ana-2', 'ana'), by('ben-1', 'ben'), by('ana-3', 'ana')],
+      [],
+    );
+
+    expect(pool.map((card) => card.id)).toEqual(['ana-1', 'ben-1']);
+  });
+
+  it('never holds a pin to one per creator: the owner chose each', () => {
+    const pool = poolHomeShelfCreations(
+      [by('ana-hot', 'ana')],
+      [by('ana-pin-1', 'ana'), by('ana-pin-2', 'ana')],
+    );
+
+    expect(pool.map((card) => card.id)).toEqual(['ana-hot', 'ana-pin-1', 'ana-pin-2']);
+  });
+
+  it('shows a pin that is trending once, in its trending place', () => {
+    const pool = poolHomeShelfCreations(
+      [by('hot', 'ana'), by('pinned-and-hot', 'ben')],
+      [by('pinned-and-hot', 'ben'), by('pin', 'cy')],
+    );
+
+    expect(pool.map((card) => card.id)).toEqual(['hot', 'pinned-and-hot', 'pin']);
+  });
+
+  it('does not count a post with no creator against anyone', () => {
+    const pool = poolHomeShelfCreations([by('x', null), by('y', null)], []);
+
+    expect(pool.map((card) => card.id)).toEqual(['x', 'y']);
   });
 });
