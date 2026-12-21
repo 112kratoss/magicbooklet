@@ -4,7 +4,7 @@
 // exports a function beside a component makes Fast Refresh reload the whole page on every edit.
 import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutStudioCommand } from './layout-studio-keymap';
-import { clampToShot, enterLayoutMode, shotDuration, shotFps, type LayoutStudioStore } from './layout-studio-store';
+import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame, stepFrames } from './layout-studio-timeline-math';
 
 export type LayoutStudioTransportCommand = Extract<
@@ -51,8 +51,10 @@ export function runLayoutStudioCommand(store: LayoutStudioStore, command: Layout
 export function runLayoutStudioEdit({ store, controller }: { store: LayoutStudioStore; controller: LayoutStudioController }, command: LayoutStudioEditCommand): void {
   const state = store.getState();
   // Deliver's view is the clip: nothing in it is picked up, dragged or removed. Undo, redo and
-  // the way to another step stay.
+  // the way to another step stay, except while a clip is being drawn: the controller turns those
+  // down then, and says why.
   if (state.mode === 'deliver' && !['undo', 'redo', 'mode'].includes(command.kind)) return;
+  if (layoutExportIsDrawing(state) && !['undo', 'redo', 'mode'].includes(command.kind)) return;
   switch (command.kind) {
     case 'undo':
       controller.undo();
@@ -74,7 +76,7 @@ export function runLayoutStudioEdit({ store, controller }: { store: LayoutStudio
       store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
       return;
     case 'mode':
-      store.setState(enterLayoutMode(command.mode));
+      controller.enterMode(command.mode);
       return;
     case 'letGo':
       store.setState(state.tool ? { tool: null } : { selection: null });

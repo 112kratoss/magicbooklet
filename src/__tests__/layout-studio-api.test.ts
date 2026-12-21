@@ -114,4 +114,33 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
   });
+
+  it("finds a clip's record among the layout's exports, and says when it cannot look", async () => {
+    const exports = [
+      { id: 'export-2', clipPath: 'uploads/user-1/later.mp4' },
+      { id: 'export-1', clipPath: 'uploads/user-1/street-crossing-layout.mp4' },
+    ];
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { exports }))
+      .mockResolvedValueOnce(json(200, { exports }))
+      .mockResolvedValueOnce(json(200, { exports: [] }))
+      .mockResolvedValueOnce(json(404, { error: 'Layout not found.', code: 'LAYOUT_NOT_FOUND' }))
+      .mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }))
+      .mockResolvedValueOnce(json(200, { somethingElse: true }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const api = createLayoutStudioApi(fetchImpl);
+
+    expect(await api.findExport('layout 1', 'uploads/user-1/street-crossing-layout.mp4')).toEqual({ ok: true, exportId: 'export-1' });
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts/layout%201/exports');
+    expect(fetchImpl.mock.calls[0][1].method).toBe('GET');
+    // Not on record: the caller may record it.
+    expect(await api.findExport('layout-1', 'uploads/user-1/never-recorded.mp4')).toEqual({ ok: true, exportId: null });
+    expect(await api.findExport('layout-1', 'uploads/user-1/street-crossing-layout.mp4')).toEqual({ ok: true, exportId: null });
+    // Could not look: never read as "not on record".
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+  });
 });

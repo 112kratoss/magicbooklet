@@ -21,9 +21,9 @@ import {
   undoLayoutEdit,
   type LayoutHistory,
 } from './layout-studio-history';
-import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
+import { enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame } from './layout-studio-timeline-math';
-import { LAYOUT_STUDIO_EDITS as EDITS } from './layout-studio-words';
+import { LAYOUT_STUDIO_EDITS as EDITS, LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 import {
   CAMERA_LANE_ID,
   sceneOf,
@@ -71,6 +71,8 @@ export interface LayoutStudioController {
   endLive(): void;
   undo(): void;
   redo(): void;
+  /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
+  enterMode(mode: LayoutStudioState['mode']): boolean;
   /** Says something in the studio's one live region that is not an edit: an export finished. */
   announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
@@ -198,8 +200,19 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return null;
   };
 
+  /**
+   * True, with the reason said, while a clip is being drawn: its frames are drawn from the open
+   * document one at a time, so a change between two of them would put two layouts in one clip.
+   */
+  const heldByExport = (): boolean => {
+    if (!layoutExportIsDrawing(store.getState())) return false;
+    say(LAYOUT_STUDIO_WORDS.deliver.waitForExport, 'refused');
+    return true;
+  };
+
   const commit = (label: string, ops: LayoutOp[]): boolean => {
     liveEdit = null;
+    if (heldByExport()) return false;
     const before = store.getState().doc;
     if (!before || ops.length === 0) return false;
     const after = apply(before, ops);
@@ -213,6 +226,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   };
 
   const live = (key: string, label: string, ops: LayoutOp[]): boolean => {
+    if (heldByExport()) return false;
     const current = store.getState().doc;
     if (!current || ops.length === 0) return false;
     const starting = liveEdit?.key !== key;
@@ -290,6 +304,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     undo() {
       liveEdit = null;
+      if (heldByExport()) return;
       const step = undoLayoutEdit(history);
       if (!step) return;
       history = step.history;
@@ -298,11 +313,17 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     redo() {
       liveEdit = null;
+      if (heldByExport()) return;
       const step = redoLayoutEdit(history);
       if (!step) return;
       history = step.history;
       store.setState(changed(step.entry.after));
       say(EDITS.redid(step.entry.label), 'done');
+    },
+    enterMode(mode) {
+      if (heldByExport()) return false;
+      store.setState(enterLayoutMode(mode));
+      return true;
     },
     announce(text, tone = 'done') {
       say(text, tone);

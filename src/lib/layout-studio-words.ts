@@ -84,6 +84,9 @@ export const LAYOUT_STUDIO_WORDS = {
     modelTitle: 'Make the clip for',
     modelsLoading: 'Loading the models',
     noModels: 'No model takes a layout clip right now.',
+    /** The catalog could not be read: no list is offered in its place, and the clip is held to no model. */
+    modelsFailed: 'The models could not be loaded, so the clip is not checked against one.',
+    modelsRetry: 'Try again',
     /** One model's limits, on its row: "Runs 4 to 15 s. Clips up to 15 s." */
     modelRuns: (lengths: string) => `Runs ${lengths}.`,
     modelClipUpTo: (seconds: number) => `Clips up to ${seconds} s.`,
@@ -93,6 +96,10 @@ export const LAYOUT_STUDIO_WORDS = {
       `${Math.round(clip.seconds * 100) / 100} s · ${clip.width} × ${clip.height} · ${clip.aspect} · ${clip.frames} frames`,
     clipLook: 'Grey shapes, evenly lit, a colour for each named subject. No grid, marks or labels.',
     fits: (model: string) => `It fits ${model}.`,
+    /** Beside an Export that waits: what does not fit, and the press that fixes it, are in the card above. */
+    exportNeedsFit: (model: string) => `Make the shot fit ${model} to export it.`,
+    /** On a clip: the model whose limits it was held to, which the video creator opens on. */
+    madeFor: (model: string) => `Made for ${model}.`,
     problems: {
       notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths}. This shot is ${seconds} s.`,
       clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
@@ -109,6 +116,8 @@ export const LAYOUT_STUDIO_WORDS = {
     progress: (done: number, total: number) => `${done} of ${total} frames`,
     cancel: 'Cancel',
     cancelled: 'The export was cancelled.',
+    /** Said when something tries to change the layout, or leave Deliver, while a clip is drawn. */
+    waitForExport: 'The clip is being made. Cancel the export to change the layout.',
     failed: 'The clip could not be made. Try again.',
     finished: (frames: number) => `Export finished, ${frames} frames.`,
     stale: 'The layout has changed since this clip was made.',

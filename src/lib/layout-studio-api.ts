@@ -61,11 +61,19 @@ export type LayoutExportAnswer =
   /** `unsaved`: the clip is of a version of the layout the server never stored. */
   | { ok: false; reason: 'unsaved' | 'refused' | 'failed'; message: string };
 
+/** Whether a clip is already on record: `exportId` is null when it is not. Not ok when that could not be read. */
+export type LayoutExportLookup = { ok: true; exportId: string | null } | { ok: false };
+
 export interface LayoutStudioApi {
   create(input: { title: string; doc: LayoutDoc }, options?: LayoutCreateOptions): Promise<LayoutSaveAnswer>;
   save(id: string, input: { docVersion: number; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
   load(id: string): Promise<LayoutLoadAnswer>;
   recordExport(id: string, report: LayoutExportReport): Promise<LayoutExportAnswer>;
+  /**
+   * The record of the clip stored at `clipPath`, if the layout has one. A record has no key of
+   * its own, so a try whose answer was lost asks this before it records the clip again.
+   */
+  findExport(id: string, clipPath: string): Promise<LayoutExportLookup>;
 }
 
 /**
@@ -154,6 +162,19 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
       if (answer.code === 'LAYOUT_EXPORT_VERSION_UNKNOWN') return { ok: false, reason: 'unsaved', message };
       if (response.status >= 400 && response.status < 500) return { ok: false, reason: 'refused', message };
       return { ok: false, reason: 'failed', message };
+    },
+    async findExport(id, clipPath) {
+      try {
+        const response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}/exports`, { method: 'GET' });
+        const answer = await readJsonResponse<{ exports?: unknown }>(response);
+        if (!response.ok || !Array.isArray(answer.exports)) return { ok: false };
+        const found = (answer.exports as { id?: unknown; clipPath?: unknown }[]).find(
+          (record) => typeof record?.id === 'string' && record.clipPath === clipPath,
+        );
+        return { ok: true, exportId: typeof found?.id === 'string' ? found.id : null };
+      } catch {
+        return { ok: false };
+      }
     },
     async load(id) {
       let response: Response;

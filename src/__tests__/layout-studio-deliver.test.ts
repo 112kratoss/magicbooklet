@@ -3,8 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { planLayoutExport } from '@/lib/layout-export-plan';
 import type { LayoutExportOutcome } from '@/lib/layout-export';
-import type { LayoutExportAnswer, LayoutExportReport } from '@/lib/layout-studio-api';
+import type { LayoutExportAnswer, LayoutExportLookup, LayoutExportReport } from '@/lib/layout-studio-api';
+import { runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
+import type { LayoutClipModel } from '@/lib/layout-deliver-models';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { createLayoutDeliver, layoutClipFileName, layoutHandOffAddress } from '@/lib/layout-studio-deliver';
 import { enterLayoutMode, type LayoutStudioState } from '@/lib/layout-studio-store';
 import type { LayoutCleanFrameSource } from '@/lib/layout-view-host';
@@ -32,6 +35,7 @@ function studio(more: Partial<LayoutStudioState> = {}) {
     }),
   };
   const recordExport = vi.fn<(id: string, report: LayoutExportReport) => Promise<LayoutExportAnswer>>(async () => ({ ok: true, exportId: 'export-1' }));
+  const findExport = vi.fn<(id: string, clipPath: string) => Promise<LayoutExportLookup>>(async () => ({ ok: true, exportId: null }));
   const ensureSaved = vi.fn(async () => true);
   const uploaded: File[] = [];
   const upload = vi.fn(async (file: File) => {
@@ -41,7 +45,7 @@ function studio(more: Partial<LayoutStudioState> = {}) {
   const urls = { create: vi.fn((blob: Blob) => `blob:${blob.size}`), revoke: vi.fn() };
   const deliver = createLayoutDeliver({
     store,
-    api: { recordExport },
+    api: { recordExport, findExport },
     saves: { ensureSaved },
     loadExporter: async () => exporter as unknown as typeof import('@/lib/layout-export'),
     upload,
@@ -49,8 +53,31 @@ function studio(more: Partial<LayoutStudioState> = {}) {
   });
   const frames: LayoutCleanFrameSource = { canvas: {} as HTMLCanvasElement, draw: vi.fn() };
   deliver.attachFrames(frames);
-  return { store, controller, deliver, exporter, recordExport, ensureSaved, upload, uploaded, urls, frames };
+  /** An export that draws until the test lets it end. It does not look at the signal itself. */
+  const drawing = async () => {
+    let finish!: (outcome: LayoutExportOutcome) => void;
+    let signal: AbortSignal | undefined;
+    exporter.exportLayoutClip.mockImplementationOnce((_source, _plan, options) => {
+      signal = options?.signal;
+      return new Promise<LayoutExportOutcome>((resolve) => (finish = resolve));
+    });
+    const done = deliver.start(plan);
+    await vi.waitFor(() => expect(store.getState().deliver.phase).toBe('drawing'));
+    return { done, finish: () => finish(made()), signal: () => signal! };
+  };
+  return { store, controller, deliver, exporter, recordExport, findExport, ensureSaved, upload, uploaded, urls, frames, drawing };
 }
+
+const model = (more: Partial<LayoutClipModel> = {}): LayoutClipModel => ({
+  id: 'seedance-2-5',
+  name: 'Seedance 2.5',
+  documented: true,
+  runLengths: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  aspects: ['16:9', '9:16', '1:1'],
+  maxClipSeconds: 15,
+  minClipSeconds: 2,
+  ...more,
+});
 
 describe('making and handing on a layout clip', () => {
   it('draws the clip, keeps it on the page, stores it and records the export against the stored version', async () => {
@@ -127,7 +154,7 @@ describe('making and handing on a layout clip', () => {
     expect(recordExport).not.toHaveBeenCalled();
   });
 
-  it('hears a cancel from the first moment, and one pressed while frames are drawn', async () => {
+  it('hands the exporter the signal a cancel sets, from the first moment', async () => {
     const early = studio();
     early.exporter.canExportLayoutClip.mockImplementationOnce(async () => {
       early.deliver.cancel();
@@ -147,6 +174,105 @@ describe('making and handing on a layout clip', () => {
     expect(late.upload).not.toHaveBeenCalled();
   });
 
+  it('honours a cancel the encoder did not hear: no clip, nothing sent, nothing recorded', async () => {
+    // Pressed as the last frame went in: the exporter answers a finished clip all the same.
+    const { store, deliver, drawing, upload, recordExport, ensureSaved, urls } = studio();
+    const export_ = await drawing();
+    deliver.cancel();
+    expect(export_.signal().aborted).toBe(true);
+    export_.finish();
+    await export_.done;
+    expect(store.getState().deliver).toMatchObject({ phase: 'cancelled', clip: null, storing: 'idle', exportId: null });
+    expect(urls.create).not.toHaveBeenCalled();
+    expect(ensureSaved).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(recordExport).not.toHaveBeenCalled();
+  });
+
+  it('lets nothing change the layout or leave Deliver while a clip is drawn', async () => {
+    const { store, controller, drawing } = studio({ mode: 'deliver' });
+    controller.setLabel('kenji', 'BEFORE');
+    const before = store.getState().doc;
+    const export_ = await drawing();
+    const refusals = () => store.getState().notice;
+
+    // An edit, by any of the controller's ways in.
+    controller.setLabel('kenji', 'DURING');
+    expect(refusals()).toMatchObject({ text: LAYOUT_STUDIO_WORDS.deliver.waitForExport, tone: 'refused' });
+    controller.setShot({ durationS: 5 });
+    controller.moveEntity('kenji', { x: 9, z: 9 }, true);
+    controller.endLive();
+    expect(store.getState().doc).toBe(before);
+    // Undo and redo, from the bar and from the keys.
+    controller.undo();
+    runLayoutStudioEdit({ store, controller }, { kind: 'undo' });
+    runLayoutStudioEdit({ store, controller }, { kind: 'redo' });
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().canUndo).toBe(true);
+    // Another step, from the bar and from the keys: the panel with Cancel stays.
+    expect(controller.enterMode('stage')).toBe(false);
+    runLayoutStudioEdit({ store, controller }, { kind: 'mode', mode: 'shoot' });
+    runLayoutStudioEdit({ store, controller }, { kind: 'toggleMarkTool' });
+    expect(store.getState()).toMatchObject({ mode: 'deliver', tool: null });
+    expect(export_.signal().aborted).toBe(false);
+
+    export_.finish();
+    await export_.done;
+    // One document from the first frame to the last, and it is the one the clip names.
+    expect(store.getState().deliver).toMatchObject({ phase: 'ready', storing: 'stored' });
+    expect(store.getState().deliver.clip?.doc).toBe(before);
+
+    // And once the clip is made, the layout is the creator's again.
+    controller.undo();
+    expect(store.getState().doc).not.toBe(before);
+    expect(controller.enterMode('stage')).toBe(true);
+    expect(store.getState().mode).toBe('stage');
+  });
+
+  it('stops the export when the layout is replaced or the step changes under it', async () => {
+    // A newer copy loaded from the notice over the view: not an edit, and not the document being drawn.
+    const replaced = studio({ mode: 'deliver' });
+    const first = await replaced.drawing();
+    replaced.controller.replaceDocument({ ...replaced.store.getState().doc!, name: 'Newer copy' }, {});
+    expect(first.signal().aborted).toBe(true);
+    first.finish();
+    await first.done;
+    expect(replaced.store.getState().deliver).toMatchObject({ phase: 'cancelled', clip: null });
+    expect(replaced.upload).not.toHaveBeenCalled();
+
+    // The step set by something that does not ask the controller.
+    const left = studio({ mode: 'deliver' });
+    const second = await left.drawing();
+    left.store.setState(enterLayoutMode('shoot'));
+    expect(second.signal().aborted).toBe(true);
+    second.finish();
+    await second.done;
+    expect(left.store.getState().deliver).toMatchObject({ phase: 'cancelled', clip: null });
+    expect(left.recordExport).not.toHaveBeenCalled();
+  });
+
+  it('makes the clip for a model, and refuses a shot the model cannot take', async () => {
+    const fits = studio();
+    await fits.deliver.start(plan, { model: model() });
+    expect(fits.store.getState().deliver.clip).toMatchObject({ modelId: 'seedance-2-5' });
+
+    // No model to make it for (the catalog could not be read): the clip is made, for none.
+    const none = studio();
+    await none.deliver.start(plan);
+    expect(none.store.getState().deliver.clip).toMatchObject({ modelId: null });
+
+    // Seven seconds for a model that runs five or ten: nothing is drawn, sent or recorded.
+    const long = studio();
+    await long.deliver.start(plan, { model: model({ id: 'wan-2.7', name: 'Wan 2.7', runLengths: [5, 10] }) });
+    expect(long.store.getState().deliver).toMatchObject({ phase: 'idle', clip: null });
+    expect(long.exporter.exportLayoutClip).not.toHaveBeenCalled();
+    expect(long.upload).not.toHaveBeenCalled();
+    // A shape the model has none of.
+    const tall = studio();
+    await tall.deliver.start(planLayoutExport({ duration: 7, fps: 24, aspect: '9:16' }), { model: model({ aspects: ['16:9'] }) });
+    expect(tall.exporter.exportLayoutClip).not.toHaveBeenCalled();
+  });
+
   it('keeps the clip when storing it fails, and stores it on a second try', async () => {
     const { store, deliver, upload, recordExport } = studio();
     upload.mockRejectedValueOnce(new Error('Please log in to upload files.'));
@@ -163,6 +289,106 @@ describe('making and handing on a layout clip', () => {
     refused.recordExport.mockResolvedValueOnce({ ok: false, reason: 'unsaved', message: 'Save the layout, then export.' });
     await refused.deliver.start(plan);
     expect(refused.store.getState().deliver.storing).toBe('failed');
+  });
+
+  it('sends each file once, however many tries storing takes', async () => {
+    const { store, deliver, upload, uploaded, recordExport } = studio();
+    // The clip goes up, the first still does not.
+    upload.mockImplementationOnce(async (file: File) => `uploads/user-1/${file.name}`).mockRejectedValueOnce(new Error('offline'));
+    await deliver.start(plan);
+    expect(store.getState().deliver.storing).toBe('failed');
+    expect(upload).toHaveBeenCalledTimes(2);
+
+    await deliver.store();
+    expect(store.getState().deliver).toMatchObject({ storing: 'stored', exportId: 'export-1' });
+    // The second try sends the two stills, not the clip again.
+    expect(uploaded.map((file) => file.name)).toEqual(['street-crossing-layout-first.png', 'street-crossing-layout-last.png']);
+    expect(recordExport).toHaveBeenCalledTimes(1);
+    expect(recordExport.mock.calls[0][1]).toMatchObject({
+      clipPath: 'uploads/user-1/street-crossing-layout.mp4',
+      firstFramePath: 'uploads/user-1/street-crossing-layout-first.png',
+      lastFramePath: 'uploads/user-1/street-crossing-layout-last.png',
+    });
+  });
+
+  it('asks whether a record whose answer was lost was made, before making it again', async () => {
+    // The record landed and its answer did not come back.
+    const landed = studio();
+    landed.recordExport.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    await landed.deliver.start(plan);
+    expect(landed.store.getState().deliver.storing).toBe('failed');
+    expect(landed.findExport).not.toHaveBeenCalled();
+    landed.findExport.mockResolvedValueOnce({ ok: true, exportId: 'export-landed' });
+    await landed.deliver.store();
+    expect(landed.findExport).toHaveBeenCalledWith('layout-1', 'uploads/user-1/street-crossing-layout.mp4');
+    expect(landed.store.getState().deliver).toMatchObject({ storing: 'stored', exportId: 'export-landed' });
+    expect(landed.recordExport).toHaveBeenCalledTimes(1);
+    expect(landed.upload).toHaveBeenCalledTimes(3);
+
+    // It did not land: recorded on the second try, once.
+    const lost = studio();
+    lost.recordExport.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    await lost.deliver.start(plan);
+    await lost.deliver.store();
+    expect(lost.findExport).toHaveBeenCalledTimes(1);
+    expect(lost.recordExport).toHaveBeenCalledTimes(2);
+    expect(lost.store.getState().deliver).toMatchObject({ storing: 'stored', exportId: 'export-1' });
+
+    // Whether it landed cannot be read: nothing is recorded on a guess.
+    const unread = studio();
+    unread.recordExport.mockResolvedValueOnce({ ok: false, reason: 'failed', message: '' });
+    await unread.deliver.start(plan);
+    unread.findExport.mockResolvedValueOnce({ ok: false });
+    await unread.deliver.store();
+    expect(unread.recordExport).toHaveBeenCalledTimes(1);
+    expect(unread.store.getState().deliver.storing).toBe('failed');
+
+    // A record the server turned down was not made: the next try does not go looking for it.
+    const refused = studio();
+    refused.recordExport.mockResolvedValueOnce({ ok: false, reason: 'refused', message: 'No.' });
+    await refused.deliver.start(plan);
+    await refused.deliver.store();
+    expect(refused.findExport).not.toHaveBeenCalled();
+    expect(refused.recordExport).toHaveBeenCalledTimes(2);
+  });
+
+  it('records the version the layout is stored at when the files are up', async () => {
+    // A rename stored while the clip was going up: the same document, a later version.
+    const { store, deliver, upload, recordExport } = studio();
+    upload.mockImplementation(async (file: File) => {
+      store.setState({ docVersion: 5 });
+      return `uploads/user-1/${file.name}`;
+    });
+    await deliver.start(plan);
+    expect(recordExport.mock.calls[0][1].docVersion).toBe(5);
+  });
+
+  it('stops storing a clip that another export, or leaving, has replaced', async () => {
+    const { store, deliver, upload, recordExport } = studio();
+    let release!: (path: string) => void;
+    upload.mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)));
+    const first = deliver.start(plan);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    // Export again, pressed while the first clip is still going up.
+    const second = deliver.start(plan);
+    release('uploads/user-1/old.mp4');
+    await Promise.all([first, second]);
+    // One record, of the second clip: the first clip's stills were never sent.
+    expect(recordExport).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(4);
+    expect(store.getState().deliver).toMatchObject({ phase: 'ready', storing: 'stored' });
+
+    const leaving = studio();
+    let letGo!: (path: string) => void;
+    leaving.upload.mockImplementationOnce(() => new Promise<string>((resolve) => (letGo = resolve)));
+    const started = leaving.deliver.start(plan);
+    await vi.waitFor(() => expect(letGo).toBeTypeOf('function'));
+    leaving.deliver.reset();
+    letGo('uploads/user-1/gone.mp4');
+    await started;
+    expect(leaving.upload).toHaveBeenCalledTimes(1);
+    expect(leaving.recordExport).not.toHaveBeenCalled();
+    expect(leaving.store.getState().deliver).toMatchObject({ phase: 'idle', storing: 'idle' });
   });
 
   it('does not record a clip against a layout that could not be stored, or that has changed since', async () => {

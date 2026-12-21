@@ -59,6 +59,8 @@ export interface LayoutDeliveredClip {
   ms: number;
   /** The document it was made from: a layout edited since holds another, and the clip is then old. */
   doc: LayoutDoc;
+  /** The model it was made for, whose limits it was held to: the one the video creator opens on. Null with no model to hold it to. */
+  modelId: string | null;
   sceneId: string;
   shotId: string;
 }
@@ -73,6 +75,14 @@ export interface LayoutDeliverState {
   storing: 'idle' | 'storing' | 'stored' | 'failed';
   /** The export's record on the server: what the video creator opens on. */
   exportId: string | null;
+}
+
+/**
+ * Whether a clip is being drawn. While it is, the layout stands still and Deliver stays open: a
+ * frame drawn after an edit would be of another document than the frames before it.
+ */
+export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
+  return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
 }
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', exportId: null };
