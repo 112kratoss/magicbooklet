@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { LAYOUT_ASPECT_IDS, LAYOUT_FPS, LAYOUT_ID_PATTERN, LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { LAYOUT_EXPORT_CLIP_TYPES, LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
 
-const sql = readFileSync('supabase/migrations/20261220082107_layout_projects.sql', 'utf8');
+const sql = readFileSync('supabase/migrations/20261221204218_layout_projects.sql', 'utf8');
 const TABLES = ['layout_projects', 'layout_project_revisions', 'layout_exports'] as const;
 const FUNCTIONS = {
   create_layout_project: 'uuid, text, jsonb, jsonb, text, integer',

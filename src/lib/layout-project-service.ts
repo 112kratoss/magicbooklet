@@ -26,7 +26,7 @@ import {
  *
  * Two clients, on purpose. Reads use the caller's own (`supabase`), so row-level security decides
  * what an account can see whatever this file asks for. Writes use the service role
- * (`serviceClient`) and only through the database functions of migration 20261220082107: a save
+ * (`serviceClient`) and only through the database functions of migration 20261221204218: a save
  * is checked here against the validator first, and no client role can write the row past it.
  *
  * Rate limits are the caller's to apply: the route adapter counts a browser's saves, and the
