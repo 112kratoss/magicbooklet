@@ -4,6 +4,9 @@ import { formatTimecode } from './layout-studio-timeline-math';
 
 export const LAYOUT_STUDIO_NAME = 'Layout Studio';
 
+/** `LAYOUT_LIMITS.nameLength`, restated: this module holds words and imports no engine. */
+const LAYOUT_NAME_LENGTH = 60;
+
 export const LAYOUT_STUDIO_WORDS = {
   pageTitle: LAYOUT_STUDIO_NAME,
   pageDescription: 'Block a shot in 3D and export a layout clip a video model follows.',
@@ -86,7 +89,42 @@ export const LAYOUT_STUDIO_WORDS = {
       conflict: 'Not saved',
     },
     saveAgain: 'Save again',
-    copyTitle: (title: string) => `${title} (copy)`,
+    /** A copy's name: the layout's, cut between characters where it would pass a name's length. */
+    copyTitle: (title: string) => {
+      const mark = ' (copy)';
+      const characters = Array.from(title);
+      while (characters.join('').length > LAYOUT_NAME_LENGTH - mark.length) characters.pop();
+      return `${characters.join('').trimEnd()}${mark}`;
+    },
+  },
+
+  /** Why a layout is not stored, said over the view. Drafts: not yet read by the owner. */
+  saveProblems: {
+    deleted: {
+      title: 'This layout was deleted somewhere else.',
+      body: 'What is open here is the only copy of it. Keep it as a new layout, or it is gone when you leave.',
+    },
+    storageFull: {
+      title: 'Your layouts have filled their storage.',
+      body: 'Delete a layout you no longer need, then save again.',
+    },
+    layoutLimit: {
+      title: 'You have as many layouts as one account keeps.',
+      body: 'Delete one you no longer need, then save again.',
+    },
+    tooLarge: {
+      title: 'This layout is too large to save.',
+      body: 'Take some of it out. It is saved at the next change that makes it fit.',
+    },
+    /** Any other refusal: the server's own sentence is the body. */
+    refused: { title: 'This layout could not be saved.' },
+    newerFailed: 'The newer version did not load. Check your connection, then try again.',
+    copyFailed: 'The copy was not made. Check your connection, then try again.',
+    copyAtLimit: 'The copy was not made: you have as many layouts as one account keeps. Delete one you no longer need, then try again.',
+    copyStorageFull: 'The copy was not made: your layouts have filled their storage. Delete a layout you no longer need, then try again.',
+    copyRefused: (reason: string) => (reason ? `The copy was not made: ${reason}` : 'The copy was not made.'),
+    /** What the browser is asked to confirm when leaving would lose work. Browsers show their own words. */
+    leave: 'This layout has changes that are not saved.',
   },
 
   notFound: {
@@ -262,4 +300,50 @@ export function scrubberValueText(time: number, duration: number): string {
 /** The timeline's readout: "00:02.4 / 00:07.0". */
 export function timecodeReadout(time: number, duration: number): string {
   return `${formatTimecode(time)} / ${formatTimecode(duration)}`;
+}
+
+/** What a creator can do about a layout that is not stored. */
+export type LayoutSaveNoticeAction = 'loadNewer' | 'keepMine' | 'saveAgain';
+
+export interface LayoutSaveNoticeWords {
+  tone: 'warning' | 'danger';
+  title: string;
+  body: string | undefined;
+  actions: LayoutSaveNoticeAction[];
+}
+
+type SaveStanding = {
+  saveState: 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
+  saveProblem: { kind: 'failed' } | { kind: 'missing' } | { kind: 'refused'; code: string | null; message: string } | null;
+};
+
+/**
+ * What is said over the view of a layout that is not stored, and what is offered: null while
+ * there is nothing to say (a save that only failed is the bar's "Not saved" and "Save again").
+ * A save is offered again only where the same save could go through: the server refused it for
+ * room, which deleting another layout makes, not for the document itself.
+ */
+export function layoutSaveNotice(standing: SaveStanding, newer: 'idle' | 'loading' | 'failed'): LayoutSaveNoticeWords | null {
+  const words = LAYOUT_STUDIO_WORDS.saveProblems;
+  const problem = standing.saveProblem;
+  if (standing.saveState === 'conflict') {
+    // What went wrong with the choice last made, if anything: the copy, or loading the newer version.
+    let body: string | undefined;
+    if (problem?.kind === 'refused') {
+      body =
+        problem.code === 'LAYOUT_LIMIT_REACHED'
+          ? words.copyAtLimit
+          : problem.code === 'LAYOUT_STORAGE_FULL'
+            ? words.copyStorageFull
+            : words.copyRefused(problem.message);
+    } else if (problem) body = words.copyFailed;
+    else if (newer === 'failed') body = words.newerFailed;
+    return { tone: 'warning', title: LAYOUT_STUDIO_WORDS.changedElsewhere.title, body, actions: ['loadNewer', 'keepMine'] };
+  }
+  if (standing.saveState !== 'failed' || !problem || problem.kind === 'failed') return null;
+  if (problem.kind === 'missing') return { tone: 'warning', ...words.deleted, actions: ['keepMine'] };
+  if (problem.code === 'LAYOUT_STORAGE_FULL') return { tone: 'danger', ...words.storageFull, actions: ['saveAgain'] };
+  if (problem.code === 'LAYOUT_LIMIT_REACHED') return { tone: 'danger', ...words.layoutLimit, actions: ['saveAgain'] };
+  if (problem.code === 'LAYOUT_TOO_LARGE') return { tone: 'danger', ...words.tooLarge, actions: [] };
+  return { tone: 'danger', title: words.refused.title, body: problem.message || undefined, actions: [] };
 }

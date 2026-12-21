@@ -21,10 +21,11 @@ import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-lay
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
 import LayoutHelpPanel from './LayoutHelpPanel';
+import LayoutSaveNotice from './LayoutSaveNotice';
 import LayoutSceneOutline from './LayoutSceneOutline';
 import LayoutShootPanel from './LayoutShootPanel';
 import LayoutStagePanel from './LayoutStagePanel';
-import { STUDIO_CONFLICT_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
+import { STUDIO_STACK_STYLE } from './layout-studio-styles';
 import LayoutStudioBar from './LayoutStudioBar';
 import LayoutTimeline from './LayoutTimeline';
 import LayoutViewport from './LayoutViewport';
@@ -84,11 +85,6 @@ export default function LayoutStudioClient() {
   const { store, saves, openId } = studio;
   const loadState = useSyncExternalStore(store.subscribe, () => store.getState().loadState, () => store.getState().loadState);
   const mode = useSyncExternalStore(store.subscribe, () => store.getState().mode, () => store.getState().mode);
-  const conflict = useSyncExternalStore(
-    store.subscribe,
-    () => store.getState().saveState === 'conflict',
-    () => false,
-  );
 
   useEffect(() => {
     const stop = saves.start();
@@ -98,10 +94,20 @@ export default function LayoutStudioClient() {
     const onHidden = () => {
       if (document.visibilityState === 'hidden') onLeave();
     };
+    // Where leaving would lose work (a save that was not stored, a choice not made, a change too
+    // large for the browser to finish after the page), the browser asks first, in its own words.
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!saves.leavingLosesWork()) return;
+      event.preventDefault();
+      // Chrome before 119 and Safari ask only when this is set.
+      event.returnValue = LAYOUT_STUDIO_WORDS.saveProblems.leave;
+    };
     window.addEventListener('pagehide', onLeave);
+    window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onHidden);
       stop();
     };
@@ -201,27 +207,7 @@ export default function LayoutStudioClient() {
             {mode === 'shoot' ? <LayoutShootPanel /> : <LayoutStagePanel />}
           </div>
           <LayoutViewport
-            overlay={
-              conflict ? (
-                <div style={STUDIO_CONFLICT_STYLE} data-layout-studio-conflict>
-                  <StatusCallout
-                    tone="warning"
-                    icon={TriangleAlert}
-                    title={LAYOUT_STUDIO_WORDS.changedElsewhere.title}
-                    action={
-                      <div className="flex items-center gap-2">
-                        <Button variant="primary" onClick={() => void saves.loadNewer()}>
-                          {LAYOUT_STUDIO_WORDS.changedElsewhere.loadNewer}
-                        </Button>
-                        <Button variant="secondary" onClick={() => void saves.keepMineAsCopy()}>
-                          {LAYOUT_STUDIO_WORDS.changedElsewhere.keepMine}
-                        </Button>
-                      </div>
-                    }
-                  />
-                </div>
-              ) : null
-            }
+            overlay={<LayoutSaveNotice />}
           />
           <LayoutTimeline />
         </div>
