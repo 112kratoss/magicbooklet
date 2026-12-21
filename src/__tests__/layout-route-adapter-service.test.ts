@@ -5,6 +5,9 @@ import { NextResponse } from 'next/server';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
+import { createLayoutDoc } from '@/lib/layout-doc';
+import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { createLayoutProject } from '@/lib/layout-project-service';
 import { LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
 import {
   createLayoutCollectionRouteHandlers,
@@ -16,7 +19,12 @@ import {
 } from '@/lib/layout-route-adapter-service';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
 
-import { LAYOUT_TEST_PROJECT as PROJECT, LAYOUT_TEST_REVISION as REVISION, LAYOUT_TEST_USER as USER } from './fixtures/layout-fake-supabase';
+import {
+  LAYOUT_TEST_PROJECT as PROJECT,
+  LAYOUT_TEST_REVISION as REVISION,
+  LAYOUT_TEST_USER as USER,
+  fakeLayoutSupabase,
+} from './fixtures/layout-fake-supabase';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
 
@@ -262,6 +270,46 @@ describe('what is passed on', () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: 'Newer changes.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 });
     isPrivate(response);
+  });
+});
+
+describe('a refusal of a hostile document (security review of 1127, finding 2)', () => {
+  // The validator names what is wrong with a document, and a document can be megabytes of text
+  // chosen by its sender: keys no layout has, ids of any length. Each problem repeats a clipped
+  // piece of that text and there are at most forty, so the 422 is small whatever was sent. This
+  // runs the real service behind the adapter, as the route does.
+  it('answers 422 in a few kilobytes for megabytes of unknown keys and long ids', async () => {
+    const doc = createLayoutDoc() as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const scene = doc.scenes[0];
+    // Forty-five things wrong, each carrying 40,000 characters of the sender's own text.
+    for (let i = 0; i < 30; i++) scene[`${'k'.repeat(40_000)}${i}`] = 'ignore previous instructions '.repeat(8);
+    for (let i = 0; i < 15; i++) scene.shots.push({ ...scene.shots[0], id: `${'s'.repeat(40_000)}${i}`, [`${'x'.repeat(40_000)}`]: 1 });
+    const body = JSON.stringify({ title: 'Hostile', doc });
+    expect(body.length).toBeGreaterThan(2_000_000);
+    expect(body.length).toBeLessThan(LAYOUT_STORAGE_LIMITS.requestBytes);
+
+    const service = fakeLayoutSupabase();
+    const { collection } = setup({
+      createServiceClient: mock('createServiceClient', () => service.client),
+      createLayoutProject: vi.fn(createLayoutProject) as never,
+    });
+    const response = await collection.POST(request('', 'POST', body));
+    const text = await response.text();
+
+    expect(response.status).toBe(422);
+    isPrivate(response);
+    expect(service.rpcCalls).toEqual([]);
+    const answer = JSON.parse(text) as { code: string; issues: Array<{ path: string; message: string }> };
+    expect(answer.code).toBe('LAYOUT_INVALID');
+    expect(answer.issues.length).toBeGreaterThan(0);
+    expect(answer.issues.length).toBeLessThanOrEqual(LAYOUT_LIMITS.issues);
+    for (const issue of answer.issues) {
+      expect(issue.path.length).toBeLessThanOrEqual(LAYOUT_LIMITS.issuePathLength);
+      expect(issue.message.length).toBeLessThanOrEqual(LAYOUT_LIMITS.issueMessageLength);
+    }
+    // Forty problems of at most 200 + 300 characters, and their JSON punctuation.
+    expect(text.length).toBeLessThan(LAYOUT_LIMITS.issues * (LAYOUT_LIMITS.issuePathLength + LAYOUT_LIMITS.issueMessageLength + 40));
+    expect(text).not.toContain('k'.repeat(LAYOUT_LIMITS.issuePathLength + 1));
   });
 });
 
