@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
 import { startPostRemixCost } from '@/lib/creator-start-posts';
-import { buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
+import { buildStartPostModels, buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
 import {
   fitVideoFormToModel,
   videoRunOnModel,
@@ -118,7 +118,7 @@ describe('the start posts\' remix forecasts', () => {
     expect(forecasts['post-2']).toEqual({ cost: 19 });
     expect(asked.map((input) => input.modelId)).toEqual(['kling-3.0-video', 'seedance-2-mini']);
     // The card says that price, over the shelf's own quote of the stored settings.
-    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'] })).toBe(76);
+    expect(startPostRemixCost({ ...cardOf('post-1'), price: { kind: 'credits', credits: 64 }, remix: forecasts['post-1'], modelId: 'kling-3.0-video' })).toBe(76);
   });
 
   // The server's run is the page's: a card can only say what the page will once it opens.
@@ -159,7 +159,7 @@ describe('the start posts\' remix forecasts', () => {
     expect(asked[0]).toMatchObject({ modelId: 'gemini-omni-video', inputCounts: { preparedAudios: 1, characters: 1 } });
   });
 
-  it('has no forecast where the catalog refuses the run, and fails the build on any other answer', async () => {
+  it('has no forecast where the catalog refuses the run, and fails the build where the catalog changed or no run could be priced', async () => {
     const refusing = deps([row('gen-1', KLING_RUN)], async (inputs) => inputs.map(() => (
       { status: 'rejected', reason: new CatalogError('Unsupported settings', 'INVALID_MODEL_SETTINGS', 422) }
     )));
@@ -176,8 +176,8 @@ describe('the start posts\' remix forecasts', () => {
     await expect(buildStartPostRemixForecasts([{ postId: 'post-1', generationId: 'gen-1' }], unreadable)).rejects.toThrow('price table unreadable');
   });
 
-  // One request prices every post: a refused run costs only its own card, any other failure the whole build.
-  it('keeps the other posts\' forecasts beside a refused run, and keeps no half-priced build', async () => {
+  // One request prices every post: a refused run costs only its own card, a changed catalog the whole build.
+  it('keeps the other posts\' forecasts beside a refused run, and keeps no build priced on a changed catalog', async () => {
     const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
     const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
     const failingMini = (reason: Error) => deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
@@ -188,6 +188,20 @@ describe('the start posts\' remix forecasts', () => {
       .toEqual({ 'post-1': { cost: 76 } });
     await expect(buildStartPostRemixForecasts(posts, failingMini(new CatalogError('The catalog changed', 'CATALOG_CHANGED', 409))))
       .rejects.toMatchObject({ code: 'CATALOG_CHANGED' });
+  });
+
+  // The review of PR 1134: the shelf holds any trending video, so one post's stored settings must
+  // not cost every other card its forecast.
+  it('keeps the other posts\' forecasts beside a run whose price could not be worked out, and logs it', async () => {
+    logBackendErrorMock.mockClear();
+    const posts = [{ postId: 'post-1', generationId: 'gen-1' }, { postId: 'post-2', generationId: 'gen-2' }];
+    const rows = [row('gen-1', KLING_RUN), row('gen-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' })];
+    const failingMini = deps(rows, async (inputs) => quoteAll(inputs).map((answer, index) => (
+      inputs[index].modelId === 'seedance-2-mini' ? { status: 'rejected', reason: new Error('price table unreadable') } : answer
+    )));
+
+    expect(await buildStartPostRemixForecasts(posts, failingMini)).toEqual({ 'post-1': { cost: 76 } });
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_unpriced', expect.objectContaining({ unpriced: 1 }));
   });
 
   it('has nothing to forecast where the page would not read the run alone', async () => {
@@ -203,6 +217,28 @@ describe('the start posts\' remix forecasts', () => {
       row('gen-retired', { ...KLING_RUN, model: 'kling-1.0' }),
     ]));
     expect(forecasts).toEqual({});
+  });
+});
+
+describe('buildStartPostModels', () => {
+  // The E2E server answers the runs' read for the ids in one order (supabase-server-stub.cjs): asked
+  // in the posts' order, it went to the network and the posts came seconds after the page.
+  it('reads each run once, in id order, and names each post by its run\'s model', async () => {
+    const loadGenerations = vi.fn(async (_ids: string[]) => [
+      row('gen-1', { model: 'nano-banana-2' }),
+      row('gen-2', KLING_RUN),
+      row('gen-3', null),
+    ]);
+
+    const models = await buildStartPostModels([
+      { postId: 'b', generationId: 'gen-2' },
+      { postId: 'a', generationId: 'gen-1' },
+      { postId: 'c', generationId: 'gen-2' },
+      { postId: 'd', generationId: 'gen-3' },
+    ], { loadGenerations });
+
+    expect(loadGenerations).toHaveBeenCalledWith(['gen-1', 'gen-2', 'gen-3']);
+    expect(models).toEqual({ a: 'nano-banana-2', b: 'kling-3.0-video', c: 'kling-3.0-video' });
   });
 });
 
@@ -225,7 +261,7 @@ function cardOf(id: string) {
 }
 
 function creation(id: string, overrides: Partial<HomeShelfCreationWithPost> = {}): HomeShelfCreationWithPost {
-  return { ...cardOf(id), post: { id, generationId: `gen-of-${id}` } as HomeShelfCreationWithPost['post'], ...overrides };
+  return { ...cardOf(id), post: { id, generationId: `gen-of-${id}`, model: `model-of-${id}` } as HomeShelfCreationWithPost['post'], ...overrides };
 }
 
 describe('the creators\' start posts', () => {
@@ -253,7 +289,7 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue(shelf);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(creationsMock).toHaveBeenCalledWith(viewer);
     expect(posts.map((item) => item.id)).toEqual(['video-1', 'image-1']);
@@ -263,18 +299,18 @@ describe('the creators\' start posts', () => {
   });
 
   // One build for every viewer: their hides and blocks never make a build of their own, and a release is priced on its own.
-  it('keys one build by the shelf\'s shared posts and the catalog release', async () => {
+  it('keys its builds by the shelf\'s shared posts, and the forecasts\' by the catalog release too', async () => {
     creationsMock.mockResolvedValue([creation('video-2')]);
     sharedCreationsMock.mockResolvedValue([creation('video-1'), creation('video-2')]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
-    expect(cacheCalls).toEqual([[
-      JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]),
-      CATALOG.revision,
-    ]]);
-    expect(posts.map((item) => [item.id, item.remix?.cost])).toEqual([['video-2', 76]]);
+    const shared = JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]);
+    expect(cacheCalls).toHaveLength(2);
+    // The models', then the forecasts'.
+    expect(cacheCalls).toEqual(expect.arrayContaining([[shared], [shared, CATALOG.revision]]));
+    expect(posts.map((item) => [item.id, item.remix?.cost, item.modelId])).toEqual([['video-2', 76, 'kling-3.0-video']]);
   });
 
   it('keeps the shelf\'s price on a viewer\'s own post, whose remix brings their media back', async () => {
@@ -283,22 +319,80 @@ describe('the creators\' start posts', () => {
     sharedCreationsMock.mockResolvedValue([own]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
   });
 
-  it('keeps the shelf\'s prices when the forecasts cannot be built', async () => {
+  it('keeps the shelf\'s prices, and orders by tool alone, when the runs cannot be read', async () => {
     creationsMock.mockResolvedValue([creation('video-1')]);
     sharedCreationsMock.mockResolvedValue([creation('video-1')]);
     generationRows.error = new Error('generations read failed');
 
-    const posts = await loadCreatorStartPosts(viewer);
+    const posts = await loadCreatorStartPosts(viewer, 'video');
 
     expect(posts).toHaveLength(1);
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
+    expect(posts[0].modelId).toBeNull();
     expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_forecasts_failed', expect.anything());
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_models_failed', expect.anything());
+  });
+
+  // Owner, 2026-12-21: "same tool should be first , then trending items". The shelf hands every
+  // creation its viewer may see, trending first; each creator fills its row with its own tool's.
+  // The page shows six, the model it is on first (`pickStartPosts`), so it is handed more, each
+  // with the model it was made with (owner, 2026-12-21: "we have to show the same model list also").
+  it('hands the page its own tool first, from past the six Home shows, each post with the model its remix opens on', async () => {
+    const image = (id: string) => creation(id, { tool: 'image', price: { kind: 'credits', credits: 8 } });
+    const images = ['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'];
+    const shelf = [...images.map(image), creation('video-1'), creation('video-2')];
+    creationsMock.mockResolvedValue(shelf);
+    sharedCreationsMock.mockResolvedValue(shelf);
+    generationRows.rows = [
+      ...images.map((id) => row(`gen-of-${id}`, { model: 'nano-banana-2', aspectRatio: '1:1' })),
+      row('gen-of-video-1', KLING_RUN),
+      row('gen-of-video-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' }),
+    ];
+
+    const video = await loadCreatorStartPosts(viewer, 'video');
+    const forImages = await loadCreatorStartPosts(viewer, 'image');
+
+    expect(video.map((item) => [item.id, item.modelId])).toEqual([
+      ['video-1', 'kling-3.0-video'],
+      ['video-2', 'seedance-2-mini'],
+      ...images.map((id) => [id, 'nano-banana-2']),
+    ]);
+    expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 19]);
+    expect(forImages.map((item) => item.id)).toEqual([...images, 'video-1', 'video-2']);
+  });
+
+  // PR 1137's review: a generation's own \`model\` column may hold its provider's id; a remix opens
+  // on its run's model, the one its card names, and that is the model the page orders by.
+  it('names each post by its run\'s model, not the generation\'s model column', async () => {
+    creationsMock.mockResolvedValue([creation('video-1')]);
+    sharedCreationsMock.mockResolvedValue([creation('video-1')]);
+    generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
+
+    const [post] = await loadCreatorStartPosts(viewer, 'video');
+
+    expect(post.modelId).toBe('kling-3.0-video');
+  });
+
+  // PR 1137's review: the first eighteen by tool alone left a model's one post past them off the page.
+  it('hands the page each model\'s first six, a model\'s one post far down the shelf with them', async () => {
+    const kling = Array.from({ length: 20 }, (_, index) => `kling-${index}`);
+    const shelf = [...kling.map((id) => creation(id)), creation('seedance')];
+    creationsMock.mockResolvedValue(shelf);
+    sharedCreationsMock.mockResolvedValue(shelf);
+    generationRows.rows = [
+      ...kling.map((id) => row(`gen-of-${id}`, KLING_RUN)),
+      row('gen-of-seedance', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' }),
+    ];
+
+    const posts = await loadCreatorStartPosts(viewer, 'video');
+
+    expect(posts.map((item) => item.id)).toEqual([...kling.slice(0, 6), 'seedance']);
   });
 });

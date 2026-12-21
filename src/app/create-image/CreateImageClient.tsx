@@ -2341,7 +2341,7 @@ function ImageCreator({
                         </div>
                         </div>
                         {/* Until the first run this visit: back over the prompt after one, it pushed the field the creator went to. */}
-                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="image" /> : null}
+                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="image" modelId={selectedModel} /> : null}
 
                         <AnimatePresence>
                             {modelNotice ? (
@@ -2611,7 +2611,7 @@ function ImageCreator({
                                     </CreatorCanvasFrame>
                                 </CreatorCanvasStage>
                                 {runShape?.answered ? <CreatorRunWaitLines noun="image" heldCredits={runShape.cost} /> : null}
-                                <CreatorWhileYouWait source={startPosts} tool="image" />
+                                <CreatorWhileYouWait source={startPosts} tool="image" modelId={selectedModel} />
                             </>
                         ) : isBackgroundProcessing ? (
                             <div className="w-full max-w-md">
@@ -2640,6 +2640,7 @@ function ImageCreator({
                             <CreatorEmptyCanvas
                                 source={startPosts}
                                 tool="image"
+                                modelId={selectedModel}
                                 templatesLive={templatesLive}
                                 icon={ImageIcon}
                                 title={isVisitor ? 'Try it before you sign up' : 'Your image will appear here'}

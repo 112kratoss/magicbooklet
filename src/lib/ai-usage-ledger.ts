@@ -15,6 +15,8 @@ export class AiUsageLedgerError extends Error {
     | 'AI_USAGE_REPLAY_UNAVAILABLE'
     | 'AI_USAGE_KEY_ALREADY_USED';
   requiredCredits?: number;
+  /** The balance the ledger read, where its answer gave one: after a refund, the refunded balance. */
+  remainingCredits?: number;
 
   constructor(
     message: string,
@@ -133,12 +135,57 @@ export function hashAiUsageLedgerIdempotencyKey(userId: string, feature: string,
     .digest('hex');
 }
 
+/** The account's spendable balance (`profiles.credits`), or 0 where it has no profile. */
+export async function readCreditBalance(client: SupabaseClient, userId: string): Promise<number> {
+  const { data, error } = await client
+    .from('profiles')
+    .select('credits')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  const credits = (data as { credits?: unknown } | null)?.credits;
+  return typeof credits === 'number' ? credits : 0;
+}
+
 export function buildAiUsageReplayResponse(ledger: AiUsageLedger): Record<string, unknown> {
   return {
     ...(ledger.responsePayload ?? {}),
     remainingCredits: ledger.remainingCredits,
     idempotentReplay: true,
   };
+}
+
+/**
+ * What became of a paid request a client asks after under its key, read without the hold's locks:
+ * `pending` while it runs, `settled` once it succeeded or was refunded, and null where nothing was
+ * started under the key. A client that follows a request in the background asks every few
+ * seconds (`prompt-enhancement-service.ts`), and an ask about a running request is answered from
+ * this alone. A settled one is answered by `startAiUsageLedger`, which replays it or says it was
+ * refunded, with the balance, and never charges again.
+ */
+export async function readAiUsageEventStatusByKey(
+  client: SupabaseClient,
+  input: { userId: string; feature: string; idempotencyKey: string },
+): Promise<'pending' | 'settled' | null> {
+  const { data, error } = await client
+    .from('ai_usage_events')
+    .select('status')
+    .eq('user_id', input.userId)
+    .eq('feature', input.feature)
+    .eq('client_request_key_hash', hashAiUsageLedgerIdempotencyKey(input.userId, input.feature, input.idempotencyKey))
+    .maybeSingle();
+
+  if (error) {
+    throw new AiUsageLedgerError(
+      errorMessage(error, 'Failed to read AI usage.'),
+      500,
+      'USAGE_EVENT_FAILED',
+    );
+  }
+
+  const status = isRecord(data) ? data.status : null;
+  if (status === null || status === undefined) return null;
+  return status === 'pending' ? 'pending' : 'settled';
 }
 
 export async function startAiUsageLedger(
@@ -226,11 +273,15 @@ export async function startAiUsageLedger(
   }
 
   if (status === 'key_already_used') {
-    throw new AiUsageLedgerError(
+    const keyUsed = new AiUsageLedgerError(
       'This idempotency key was already used by a failed or refunded paid AI request. Retry with a new key.',
       409,
       'AI_USAGE_KEY_ALREADY_USED',
     );
+    // A client that followed the request in the background learns of the refund here, and its
+    // balance with it.
+    if (remainingCredits !== null) keyUsed.remainingCredits = remainingCredits;
+    throw keyUsed;
   }
 
   if (status === 'invalid_idempotency_key') {

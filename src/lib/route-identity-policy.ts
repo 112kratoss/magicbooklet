@@ -64,6 +64,12 @@ const GUEST_ROUTES = [
   // template and the caller's files, started, held and charged like the
   // creators' own (generation-preset-run-route-adapter-service.ts).
   '/api/presets/[slug]/runs',
+  // Anime Studio: an idea the server writes, draws and films. Each step is a creation of the
+  // caller's own, started, held and charged like the creators' (anime-studio-run-service.ts).
+  '/api/anime-studio/quote',
+  '/api/anime-studio/runs',
+  '/api/anime-studio/runs/[id]',
+  '/api/anime-studio/runs/[id]/resume',
   '/api/workflow-canvases',
   // A Voiceover or Sound Effects step's price on the canvas. Like the catalog quote it reads
   // no identity and is counted per client network.

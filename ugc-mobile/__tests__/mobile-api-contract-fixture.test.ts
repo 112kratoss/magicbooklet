@@ -55,6 +55,7 @@ import type { CatalogGenerationRequest } from '../lib/generation-model-catalog';
 import { remixSourcePostField } from '../lib/remix-source-link';
 import { describeRestoreOutcome, restoreLandedPurchase } from '../lib/pricing-view-model';
 import { capturePendingReferral, readReferralProgram } from '../lib/referral-attribution';
+import { animeStudioStartBody, readAnimeStudioRunView } from '../lib/anime-studio-policy/anime-studio-policy';
 
 // referral-attribution keeps its invite in the keychain; only its reader runs here.
 vi.mock('expo-secure-store', () => ({
@@ -672,6 +673,24 @@ const successCases: Array<{
   { key: 'markAllMobileNotificationsRead', call: (api) => api.markAllMobileNotificationsRead() },
   { key: 'getMobileNotificationPreferences', call: (api) => api.getMobileNotificationPreferences() },
   { key: 'updateMobileNotificationPreferences', call: (api) => api.updateMobileNotificationPreferences({ pushEnabled: false }) },
+  // Anime Studio: requests as the screen sends them, answers read through the shared run view.
+  { key: 'quoteAnimeStudio', call: (api) => api.quoteAnimeStudio({ settings: { durationSeconds: 10, quality: '480p' }, hasStartFrame: false }) },
+  { key: 'listAnimeStudioRuns', call: (api) => api.listAnimeStudioRuns() },
+  {
+    key: 'startAnimeStudioRun',
+    call: (api) => api.startAnimeStudioRun(
+      animeStudioStartBody({
+        idempotencyKey: '11111111-1111-4111-8111-111111111111',
+        idea: 'one punch man vs luffy, rooftop at sunset',
+        settings: { durationSeconds: 10, quality: '480p' },
+        startFrame: { url: 'https://project.supabase.co/storage/v1/object/sign/uploads/user-1/frame.jpg?token=signed', storagePath: 'user-1/frame.jpg' },
+        expectedCostCredits: 100,
+      }),
+      '11111111-1111-4111-8111-111111111111',
+    ),
+  },
+  { key: 'getAnimeStudioRun', call: (api) => api.getAnimeStudioRun('44444444-4444-4444-8444-444444444444') },
+  { key: 'resumeAnimeStudioRun', call: (api) => api.resumeAnimeStudioRun('77777777-7777-4777-8777-777777777777') },
 ];
 
 type RegisteredOperationKey = keyof typeof mobileApiOperationsV1.operations;
@@ -973,6 +992,28 @@ describe('mobile shared API v1 contract fixture', () => {
     expect(sent.length).toBeGreaterThan(0);
     if (auth === 'none') expect(sent).toEqual(sent.map(() => null));
     if (auth === 'required') expect(sent).toEqual(sent.map(() => 'Bearer token-1'));
+  });
+
+  it('reads every Anime Studio run the contract pins through the shared run view, losing nothing', () => {
+    type PinnedRoute = {
+      response: { run?: unknown; runs?: unknown[] };
+      responseVariants?: { replay?: { run: unknown } };
+      errors: Record<string, { status: number; body: Record<string, unknown> }>;
+    };
+    const endpoints = contract.endpoints as unknown as Record<string, PinnedRoute>;
+    for (const run of [
+      endpoints.getAnimeStudioRun.response.run,
+      endpoints.startAnimeStudioRun.response.run,
+      endpoints.startAnimeStudioRun.responseVariants?.replay?.run,
+      endpoints.resumeAnimeStudioRun.response.run,
+      ...(endpoints.listAnimeStudioRuns.response.runs ?? []),
+    ]) {
+      expect(readAnimeStudioRunView(run)).toEqual(run);
+    }
+    // The screen keys its refusals on these codes and reads the new price from cost_changed.
+    expect(endpoints.startAnimeStudioRun.errors.costChanged.body).toMatchObject({ code: 'cost_changed', costCredits: 120 });
+    expect(endpoints.startAnimeStudioRun.errors.insufficientCredits.body.code).toBe('INSUFFICIENT_CREDITS');
+    expect(endpoints.quoteAnimeStudio.errors.paused.body.code).toBe('ANIME_STUDIO_DISABLED');
   });
 
   it.each(successCases)('consumes the $key response example through the mobile API client', async ({ key, call }) => {

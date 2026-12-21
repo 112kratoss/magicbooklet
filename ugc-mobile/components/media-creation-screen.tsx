@@ -207,7 +207,7 @@ import {
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
-import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
+import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH } from '@/lib/model-catalog/protocol';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
 import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limits';
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
@@ -221,6 +221,17 @@ import { useReferenceMentionInput } from '@/lib/use-reference-mention-input';
 import { usePromptMentionAnchor, usePromptMentionGeometry, type PromptMentionAnchor } from '@/lib/prompt-mention-anchor';
 import { lineIndexAtOffset, placePromptMentionMenu, promptParagraphEnd } from '@/lib/prompt-mention-placement';
 import { showActionSheet } from '@/lib/action-sheet';
+import { useEnhanceWriterChoice } from '@/lib/enhance-writer-choice';
+import {
+  ENHANCE_WRITER_OPTIONS,
+  FAST_ENHANCE_WRITER,
+  enhanceButtonWords,
+  enhanceFellBackNoteFor,
+  enhanceWriterCostCredits,
+  enhanceWriterLabel,
+  enhanceWriterPriceLabel,
+  type EnhanceWriterId,
+} from '@/lib/enhance-writers/enhance-writers';
 
 // The space each reference rail keeps after its last item: its scroller's end padding, and where
 // a reveal leaves the item just added (`useRailReveal`).
@@ -788,29 +799,63 @@ function startRefusalActionLabel(code: string | null): string | null {
 type EnhanceVerb = 'Enhance' | 'Polish';
 
 /**
- * An Enhance button's words. Every press debits the enhancer's price, so the button states it, and
- * so does what is announced while the press runs, as on the web button.
+ * After this long a press says it is still being written, as the web button does: a long video
+ * brief takes the writer a minute or more, which "Enhancing" alone would leave looking stuck.
  */
-function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean) {
-  const word = busy ? (verb === 'Polish' ? 'Polishing' : 'Enhancing') : verb;
+const ENHANCE_LONG_WAIT_AFTER_MS = 15_000;
+
+/** Whether a press has been out for `ENHANCE_LONG_WAIT_AFTER_MS`. */
+function useEnhanceLongWait(isEnhancing: boolean): boolean {
+  const [longWait, setLongWait] = useState(false);
+  useEffect(() => {
+    if (!isEnhancing) {
+      setLongWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setLongWait(true), ENHANCE_LONG_WAIT_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [isEnhancing]);
+  return isEnhancing && longWait;
+}
+
+/** The busy word: what the press does, and after `ENHANCE_LONG_WAIT_AFTER_MS` that it is still at it. */
+function enhanceBusyWord(verb: EnhanceVerb, longWait: boolean) {
+  if (longWait) return 'Still writing';
+  return verb === 'Polish' ? 'Polishing' : 'Enhancing';
+}
+
+/**
+ * An Enhance button's words: who writes the press and its price, "Enhance · Fast · 2 credits", so
+ * the writer chip beside it reads as the writer (owner, 2026-12-20). Every press debits that price,
+ * so the button states it, and so does what is announced while the press runs, as on the web button.
+ */
+function enhanceButtonLabels(verb: EnhanceVerb, busy: boolean, longWait = false, writer: EnhanceWriterId = FAST_ENHANCE_WRITER) {
+  const word = busy ? enhanceBusyWord(verb, longWait) : enhanceButtonWords(verb, writer);
+  const cost = enhanceWriterCostCredits(writer);
   return {
-    label: busy ? word : withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
-    accessibilityLabel: withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
+    label: busy ? word : withCreditCost(word, cost),
+    accessibilityLabel: withCreditCost(word, cost),
   };
 }
 
-/** A shot's Enhance names its shot, so it is not taken for the prompt's, priced as every Enhance is. */
-function shotEnhanceButtonLabels(shotNumber: number, busy: boolean) {
-  const word = `${busy ? 'Enhancing' : 'Enhance'} shot ${shotNumber}`;
+/** A shot's Enhance names its shot, so it is not taken for the prompt's, with its writer and price. */
+function shotEnhanceButtonLabels(shotNumber: number, busy: boolean, longWait = false, writer: EnhanceWriterId = FAST_ENHANCE_WRITER) {
+  const word = busy
+    ? `${enhanceBusyWord('Enhance', longWait)} shot ${shotNumber}`
+    : enhanceButtonWords(`Enhance shot ${shotNumber}`, writer);
+  const cost = enhanceWriterCostCredits(writer);
   return {
-    label: busy ? word : withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
-    accessibilityLabel: withCreditCost(word, PROMPT_ENHANCEMENT_COST_CREDITS),
+    label: busy ? word : withCreditCost(word, cost),
+    accessibilityLabel: withCreditCost(word, cost),
   };
 }
 
 /** Notes such as a prompt longer than the model reads; a blocking one is a refusal, not a note. */
 function enhancementNotes(result: PromptEnhancementResponse): PromptEnhancementWarning[] {
-  return (result.warnings ?? []).filter((warning) => warning.severity !== 'blocking').slice(0, 3);
+  const notes = (result.warnings ?? []).filter((warning) => warning.severity !== 'blocking').slice(0, 3);
+  // An Advanced press Fast wrote: which model could not answer, and the credits given back.
+  const fellBack = enhanceFellBackNoteFor(result);
+  return fellBack ? [{ code: 'ENHANCE_FELL_BACK', severity: 'info', message: fellBack }, ...notes] : notes;
 }
 
 /** The references an image run sends: the first ones, up to the model's max; all of them before its descriptor is in. */
@@ -1163,6 +1208,8 @@ function IdentityCreationScreen({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [enhanceLevel, setEnhanceLevel] = useState<'cinematic' | 'faithful'>('cinematic');
+  // Who writes a press, chosen in any composer's Enhance row and kept on the device.
+  const [enhanceWriter] = useEnhanceWriterChoice();
   // `shotId` names the shot of a multi-shot run whose words were enhanced, and not the prompt.
   const [enhanceUndo, setEnhanceUndo] = useState<{ previous: string; enhanced: string; shotId?: string } | null>(null);
   // What the enhancer said about the prompt it wrote, shown while that prompt (or that shot's words) stands.
@@ -2785,6 +2832,13 @@ function IdentityCreationScreen({
     const details = error && typeof error === 'object' && 'details' in error ? (error as { details?: unknown }).details : null;
     const remainingCredits = details && typeof details === 'object' ? (details as { remainingCredits?: unknown }).remainingCredits : undefined;
     if (typeof remainingCredits === 'number' && Number.isFinite(remainingCredits)) updateCredits(remainingCredits);
+    // A press given up on while the server may still be writing it is charged or refunded by the time
+    // the error says, and a running answer lowered the balance shown: it is read again then (re-review
+    // of PR 1133).
+    const settlesBy = details && typeof details === 'object' ? (details as { settlesBy?: unknown }).settlesBy : undefined;
+    if (typeof settlesBy === 'number' && Number.isFinite(settlesBy)) {
+      setTimeout(() => { void refreshProfile().catch(() => undefined); }, Math.max(0, settlesBy - Date.now()));
+    }
     haptic.error();
   };
 
@@ -2815,8 +2869,9 @@ function IdentityCreationScreen({
     setIsEnhancing(true);
     try {
       const { tool, prompt: previousPrompt } = currentDraft;
-      const result = await api.enhancePrompt(promptEnhancementRequest(currentDraft));
-      // The box stays open while the enhancer works, for up to 45 s: the answer replaces
+      // The balance after the hold is shown while the prompt is written, up to three minutes.
+      const result = await api.enhancePrompt(promptEnhancementRequest(currentDraft), { onBalance: updateCredits });
+      // The box stays open while the enhancer works, for up to three minutes: the answer replaces
       // only the words it was asked about, and is offered beside any typed since.
       const promptNow = latestDrafts.current[tool].prompt;
       if (promptNow === previousPrompt) {
@@ -2843,7 +2898,7 @@ function IdentityCreationScreen({
    */
   const enhanceShotPrompt = async (shotId: string) => {
     if (currentDraft.tool !== 'video') return;
-    const request = buildShotPromptEnhancementRequest(currentDraft, shotId, { level: enhanceLevel, ...videoRunEnhancement(currentDraft) });
+    const request = buildShotPromptEnhancementRequest(currentDraft, shotId, { level: enhanceLevel, writer: enhanceWriter, ...videoRunEnhancement(currentDraft) });
     if (!request?.prompt.trim()) return;
     if (!identityUserId) {
       openAuthForCurrentDraft();
@@ -2857,7 +2912,7 @@ function IdentityCreationScreen({
     dropEnhanceOffer('video', shotId);
     setIsEnhancing(true);
     try {
-      const result = await api.enhancePrompt(request);
+      const result = await api.enhancePrompt(request, { onBalance: updateCredits });
       if (typeof result.remainingCredits === 'number') updateCredits(result.remainingCredits);
       // As for the prompt: the shot's words are replaced only if they are the ones sent. A shot
       // removed during the wait leaves the answer nowhere to go, and nothing says it went.
@@ -2895,10 +2950,10 @@ function IdentityCreationScreen({
    * video's describes what its run sends too: its frames, pictures, clips and named references.
    */
   const promptEnhancementRequest = (draft: CreationDraft): PromptEnhancementRequest => {
-    if (draft.tool === 'video') return buildPromptEnhancementRequest(draft, { level: enhanceLevel, ...videoRunEnhancement(draft) });
-    if (draft.tool !== 'image') return buildPromptEnhancementRequest(draft, { level: enhanceLevel });
+    if (draft.tool === 'video') return buildPromptEnhancementRequest(draft, { level: enhanceLevel, writer: enhanceWriter, ...videoRunEnhancement(draft) });
+    if (draft.tool !== 'image') return buildPromptEnhancementRequest(draft, { level: enhanceLevel, writer: enhanceWriter });
     const model = catalog ? getCatalogModel(catalog, draft.model) : null;
-    const request = buildPromptEnhancementRequest({ ...draft, references: imageRunReferences(draft, model) }, { level: enhanceLevel });
+    const request = buildPromptEnhancementRequest({ ...draft, references: imageRunReferences(draft, model) }, { level: enhanceLevel, writer: enhanceWriter });
     const context = {
       ...request.context,
       modelId: draft.model,
@@ -4473,6 +4528,8 @@ function ImagePromptComposer({
   onBlur: () => void;
   onMentionStateChange: (active: boolean) => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
+  const [enhanceWriter] = useEnhanceWriterChoice();
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -4574,7 +4631,7 @@ function ImagePromptComposer({
       </View>
 
         <View testID="composer-action-grid" style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing)} onPress={onEnhance} disabled={isEnhancing} accent />
+          <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels(enhanceVerb, isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing} accent />
         </View>
 
         <EnhanceControlsRow
@@ -4824,7 +4881,9 @@ function CompactShotEditor({
   const selectedShotNumber = selectedShot ? draft.multiPrompts.findIndex((shot) => shot.id === selectedShot.id) + 1 : 0;
   // Each shot against its model's shot limit (Kling 3.0 takes 500 characters, Kling O3 512).
   const shotMeters = catalogPromptMeters(draft, model).shots;
-  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing);
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
+  const [enhanceWriter] = useEnhanceWriterChoice();
+  const shotEnhanceLabels = shotEnhanceButtonLabels(selectedShotNumber, isEnhancing, enhanceLongWait, enhanceWriter);
   // A shot with no words has nothing to enhance, as the web's per-shot button says by being off.
   const shotEnhanceDisabled = isEnhancing || !selectedShot?.prompt.trim();
 
@@ -5049,6 +5108,8 @@ function VideoCreatorComposer({
   onBlur: () => void;
   onMentionStateChange: (active: boolean) => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
+  const [enhanceWriter] = useEnhanceWriterChoice();
   const theme = useAppTheme();
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const {
@@ -5349,7 +5410,7 @@ function VideoCreatorComposer({
       )}
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing || draft.isMultiShot} accent />
       </View>
 
         <EnhanceControlsRow
@@ -5809,6 +5870,8 @@ function MotionCreatorComposer({
   onFocus: () => void;
   onBlur: () => void;
 }) {
+  const enhanceLongWait = useEnhanceLongWait(isEnhancing);
+  const [enhanceWriter] = useEnhanceWriterChoice();
   const theme = useAppTheme();
   const promptInputRef = useRef<TextInput>(null);
   useFocusRequest(promptFocusRequest, promptInputRef);
@@ -5917,7 +5980,7 @@ function MotionCreatorComposer({
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
+        <ComposerToolbarButton icon={<Wand2 size={16} color={theme.colors.primary} />} {...enhanceButtonLabels('Enhance', isEnhancing, enhanceLongWait, enhanceWriter)} onPress={onEnhance} disabled={isEnhancing || !draft.prompt.trim()} accent />
       </View>
 
         <EnhanceControlsRow
@@ -6188,8 +6251,30 @@ function EnhanceControlsRow({
   polishes?: boolean;
 }) {
   const theme = useAppTheme();
+  const [writer, chooseWriter] = useEnhanceWriterChoice();
+  // Who writes a press: Fast or an Advanced model, each with its price. Full and Light, beside it,
+  // say how much it rewrites.
+  const chooseEnhanceWriter = () => showActionSheet({
+    title: 'Who writes your Enhance',
+    message: 'Advanced models take up to two minutes. If one can’t answer, Fast writes it and the difference is refunded.',
+    actions: ENHANCE_WRITER_OPTIONS.map((option) => ({
+      label: `${option.label} · ${enhanceWriterPriceLabel(option.id)}${option.id === writer ? ' ✓' : ''}`,
+      detail: option.detail,
+      onPress: () => chooseWriter(option.id),
+    })),
+  });
+  const writerChip = (
+    <SecondaryButton
+      label={enhanceWriterLabel(writer)}
+      trailingIcon={ChevronDown}
+      accessibilityLabel={`Enhance writer, ${enhanceWriterLabel(writer)}, ${enhanceWriterPriceLabel(writer)}`}
+      accessibilityHint="Chooses who writes your Enhance"
+      onPress={chooseEnhanceWriter}
+      disabled={disabled}
+    />
+  );
   const row = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
       {polishes ? (
         <Text testID="polish-note" style={{ flex: 1, color: theme.colors.muted, fontSize: 11, lineHeight: 15 }}>
           Your @references stay as written. Polish only adds light visual detail around them.
@@ -6203,6 +6288,7 @@ function EnhanceControlsRow({
           disabled={disabled}
         />
       )}
+      {writerChip}
       {canUndo ? (
         <SecondaryButton label="Undo" accessibilityLabel="Undo enhancement" onPress={onUndo} />
       ) : null}

@@ -1,0 +1,217 @@
+/**
+ * Anime Studio's run, as pure decisions: given what the run holds and what became of its last
+ * try, what happens next. The service (`anime-studio-run-service.ts`) does each step and stores
+ * what it did; nothing here reads the database, calls a model or spends a credit, so every row of
+ * the plan's failure table is a unit test (docs/plans/anime-studio-plan-2026-12-21.md).
+ *
+ * A run walks writing → drawing (only when it draws its own frame) → filming → succeeded. A try
+ * the provider refuses sends it back to writing with a rewrite, at most twice for the whole run.
+ */
+
+import { GENERATION_PROMPT_BLOCKED_MESSAGE, type GenerationStartFailureCode } from '@/lib/generation-public-failure';
+import { providerRefusalKind } from '@/lib/provider-failure-messages';
+import {
+  ANIME_STUDIO_MAX_REWRITES,
+  type AnimeStudioFailureReason,
+  type AnimeStudioStatus,
+} from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+/** Sends of the same request after a provider glitch, for the whole run. */
+export const ANIME_STUDIO_MAX_RESENDS = 2;
+
+export type AnimeStudioStep = 'frame' | 'video';
+
+export type AnimeStudioTry = Readonly<{
+  generationId: string | null;
+  status: 'processing' | 'succeeded' | 'failed';
+  errorMessage: string | null;
+}>;
+
+export type AnimeStudioRunState = Readonly<{
+  status: AnimeStudioStatus;
+  /** The person gave the start frame; it is never redrawn. */
+  givenFrame: boolean;
+  /** The writer's call on whether a frame is drawn; null until the scene is written. */
+  drawsFrame: boolean | null;
+  frame: AnimeStudioTry | null;
+  video: AnimeStudioTry | null;
+  rewritesUsed: number;
+  resendsUsed: number;
+  /** Set when a rewrite is due: the next write is a rewrite at this level, not a first write. */
+  pendingRewrite: AnimeStudioRewrite | null;
+}>;
+
+export type AnimeStudioRewrite = Readonly<{
+  /** 1 removes names, titles, logos and move names; 2 also softens costume details. */
+  level: 1 | 2;
+  /** Which step was refused. */
+  refusedStep: AnimeStudioStep;
+  /** The rule that matched, never the provider's reason: Kling says only "flagged as sensitive". */
+  refusal: 'real_person' | 'content_filter' | 'prompt_gate';
+  /** Draw the frame again after the rewrite: only ever when the frame itself was refused. */
+  redrawFrame: boolean;
+  /**
+   * Film from the brief alone, without the start frame: a film refused again at the second
+   * rewrite, since the frame may be what was flagged. Drawing a new frame instead would charge a
+   * second one above the price shown (PR 1135's review).
+   */
+  filmWithoutFrame?: boolean;
+}>;
+
+export type AnimeStudioAction =
+  | { type: 'none' }
+  | { type: 'write' }
+  | { type: 'start'; step: AnimeStudioStep }
+  | { type: 'wait'; step: AnimeStudioStep }
+  | { type: 'resend'; step: AnimeStudioStep }
+  | { type: 'rewrite'; rewrite: AnimeStudioRewrite }
+  | { type: 'advance'; to: 'filming' }
+  | { type: 'succeed'; generationId: string }
+  | { type: 'fail'; reason: AnimeStudioFailureReason };
+
+/** What a failed generation's stored words make of it. */
+export type AnimeStudioFailureSort = 'real_person' | 'content_filter' | 'prompt_gate' | 'glitch' | 'final';
+
+/**
+ * Provider glitches worth one more send of the same request: timeouts, overload, a task that
+ * never finished. Anything not named here and not a refusal ends the run.
+ */
+const GLITCH_PATTERNS: readonly RegExp[] = [
+  /time(?:d)?[ -]?out/i,
+  /\bbusy\b/i,
+  /overload/i,
+  /try again later/i,
+  /internal (?:server )?error/i,
+  /service (?:is )?(?:temporarily )?unavailable/i,
+  /did not finish/i,
+  /rate limit/i,
+];
+
+export function sortGenerationFailure(errorMessage: string | null | undefined): AnimeStudioFailureSort {
+  const message = typeof errorMessage === 'string' ? errorMessage.trim() : '';
+  if (message === GENERATION_PROMPT_BLOCKED_MESSAGE) return 'prompt_gate';
+  const kind = providerRefusalKind(message);
+  if (kind) return kind;
+  if (GLITCH_PATTERNS.some((pattern) => pattern.test(message))) return 'glitch';
+  return 'final';
+}
+
+/** What a start the service could not make is, by its public failure code. */
+export type AnimeStudioStartFailureSort =
+  | AnimeStudioFailureSort
+  /** The provider or the admission gate was full: try the same start again on a later pass. */
+  | 'busy'
+  /** Credits are held for a submission whose outcome is not known yet: the same start, sent again, replays it. */
+  | 'pending'
+  | 'credits'
+  | 'price';
+
+export function sortStartFailure(
+  code: GenerationStartFailureCode | 'cost_changed',
+  message: string | null | undefined,
+): AnimeStudioStartFailureSort {
+  switch (code) {
+    case 'prompt_blocked':
+      return 'prompt_gate';
+    case 'provider_rejected':
+      return providerRefusalKind(message) ?? 'final';
+    case 'provider_busy':
+    case 'provider_unavailable':
+      return 'busy';
+    case 'submission_pending':
+      return 'pending';
+    case 'insufficient_credits':
+      return 'credits';
+    case 'cost_changed':
+      return 'price';
+    case 'invalid_input_media':
+    case 'service_misconfigured':
+    default:
+      return 'final';
+  }
+}
+
+/**
+ * The rewrite due after a refusal, or null when the run has used its rewrites. A frame that was
+ * refused is drawn again (it was refunded, so the run still pays for one frame). A film refused at
+ * the second rewrite is filmed without its start frame, the person's or the run's own, since two
+ * of the three refusals of 2026-12-17 started from a frame and the frame may be what was flagged;
+ * a frame that was made is never drawn again, which would charge a second one.
+ */
+export function rewriteAfterRefusal(
+  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame'>,
+  refusedStep: AnimeStudioStep,
+  refusal: AnimeStudioRewrite['refusal'],
+): AnimeStudioRewrite | null {
+  if (state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
+  const level = (state.rewritesUsed + 1) as 1 | 2;
+  const ownFrame = !state.givenFrame && state.drawsFrame === true;
+  const redrawFrame = ownFrame && refusedStep === 'frame';
+  const filmWithoutFrame = level === 2 && refusedStep === 'video' && (ownFrame || state.givenFrame);
+  return { level, refusedStep, refusal, redrawFrame, ...(filmWithoutFrame ? { filmWithoutFrame: true } : {}) };
+}
+
+function afterFailedTry(
+  state: AnimeStudioRunState,
+  step: AnimeStudioStep,
+  errorMessage: string | null,
+): AnimeStudioAction {
+  const sort = sortGenerationFailure(errorMessage);
+  if (sort === 'glitch') {
+    return state.resendsUsed < ANIME_STUDIO_MAX_RESENDS
+      ? { type: 'resend', step }
+      : { type: 'fail', reason: 'provider' };
+  }
+  if (sort === 'final') return { type: 'fail', reason: 'provider' };
+  const rewrite = rewriteAfterRefusal(state, step, sort);
+  return rewrite ? { type: 'rewrite', rewrite } : { type: 'fail', reason: 'refused' };
+}
+
+/** The next thing to do for a run, from what it holds now. */
+export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAction {
+  switch (state.status) {
+    case 'writing':
+      return { type: 'write' };
+    case 'drawing': {
+      const frame = state.frame;
+      if (!frame) return { type: 'start', step: 'frame' };
+      if (frame.status === 'processing') return { type: 'wait', step: 'frame' };
+      if (frame.status === 'succeeded') return { type: 'advance', to: 'filming' };
+      return afterFailedTry(state, 'frame', frame.errorMessage);
+    }
+    case 'filming': {
+      const video = state.video;
+      if (!video) return { type: 'start', step: 'video' };
+      if (video.status === 'processing') return { type: 'wait', step: 'video' };
+      if (video.status === 'succeeded') {
+        return video.generationId
+          ? { type: 'succeed', generationId: video.generationId }
+          : { type: 'fail', reason: 'provider' };
+      }
+      return afterFailedTry(state, 'video', video.errorMessage);
+    }
+    case 'succeeded':
+    case 'failed':
+    case 'needs_credits':
+    default:
+      return { type: 'none' };
+  }
+}
+
+/**
+ * Where a run goes once its scene is written (or rewritten): drawing when it draws a frame now,
+ * filming otherwise. A first write draws when the writer asked for a frame and the person gave
+ * none; a rewrite draws only when the rewrite says the frame is drawn again.
+ */
+export function statusAfterWrite(
+  state: Pick<AnimeStudioRunState, 'givenFrame' | 'pendingRewrite' | 'frame'>,
+  writerWantsFrame: boolean,
+): 'drawing' | 'filming' {
+  if (state.givenFrame) return 'filming';
+  if (state.pendingRewrite) {
+    // A run whose own frame is kept films from it; one that never drew a frame keeps filming
+    // without one, whatever the rewrite's writer now says.
+    return state.pendingRewrite.redrawFrame ? 'drawing' : 'filming';
+  }
+  return writerWantsFrame ? 'drawing' : 'filming';
+}

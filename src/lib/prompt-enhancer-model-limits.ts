@@ -62,6 +62,11 @@ export const MODEL_ALIASES: Record<string, string> = {
   // docs/model-api-references/ltx-2-5.md: Pro's text and image-to-video bodies are Fast's with
   // fewer resolutions and lengths, the same prompt grammar and always-on audio.
   'ltx-2.5-pro': 'ltx-2.5-fast',
+  // docs/model-api-references/seedance-2-6.md: Seedance 2.5's body field for field under their
+  // own ids (2.6 without 480p and draft, Flash at 480p and 720p with fewer references), from
+  // the same ByteDance model line and its one prompt guide.
+  'seedance-2-6': 'seedance-2-5',
+  'seedance-2-5-flash': 'seedance-2-5',
 };
 
 export function normalizeEnhancerModelId(selectedModel: string): string {

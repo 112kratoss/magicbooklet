@@ -36,6 +36,24 @@ export const ABANDONED_SLOW_REQUEST = 'AbandonedSlowRequest';
 /** The service name the prompt enhancer records its Kie calls under (prompt-enhancer.ts). */
 export const PROMPT_ENHANCER_PROVIDER_SERVICE = 'KIE prompt enhancer';
 
+/**
+ * The service name an Advanced Enhance's model records its Kie calls under (prompt-enhancer.ts):
+ * the model the creator picked beside Enhance, which takes a minute or two and, when it fails or
+ * runs out its time, is replaced by the Fast writers (recorded under the enhancer's own name).
+ */
+export const PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE = 'KIE prompt enhancer advanced';
+
+/**
+ * Whether health leaves a row out of its failures and slow calls: an Advanced Enhance's model,
+ * whose failure Fast absorbs (the creator gets the prompt, and the price above Fast's back) and
+ * whose answers take most of two minutes by design. Counted under a name of its own, so a model
+ * that keeps failing still shows; the cost report behind `/api/ops/backend-alerts` reads the
+ * rows without this rule.
+ */
+export function isAbsorbedByFallback(row: { service_name?: string | null }): boolean {
+  return row.service_name === PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE;
+}
+
 /** Two thirds of the enhancer's longest budget, 45 s, and above its ordinary answers. */
 const PROMPT_ENHANCER_SLOW_AFTER_MS = 30_000;
 

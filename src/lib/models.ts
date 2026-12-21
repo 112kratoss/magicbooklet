@@ -1767,6 +1767,74 @@ export const VIDEO_MODELS = {
             '720p': 6,
         },
     },
+    // Seedance 2.6 and 2.5 Flash take Seedance 2.5's request body field for field
+    // (docs/model-api-references/seedance-2-6.md). 2.6 has no 480p and no draft mode; Flash
+    // stops at 720p and takes a third of 2.5's references. Kie's listed prices, read
+    // 2026-12-21, with no offer marked; the half-credit rates round up on the run's total.
+    'seedance-2-6': {
+        id: 'seedance-2-6' as const,
+        displayName: 'Seedance 2.6',
+        description: 'Newest ByteDance model, 720p to 4K with 30-second output',
+        provider: 'seedance' as const,
+        apiModelId: 'bytedance/seedance-2-6',
+        enhancerModelId: 'seedance-2-5',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+        durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+        singleShotDurationRange: {
+            min: 4,
+            max: 30,
+            default: 5,
+        } as const,
+        modeOptions: [] as const,
+        resolutions: ['720p', '1080p', '4k'] as const,
+        pricing: {
+            '720p': {
+                noVideo: 66.5,
+                withVideo: 40.5,
+            },
+            '1080p': {
+                noVideo: 167.5,
+                withVideo: 100.5,
+            },
+            '4k': {
+                noVideo: 267,
+                withVideo: 165.5,
+            },
+        },
+    },
+    'seedance-2-5-flash': {
+        id: 'seedance-2-5-flash' as const,
+        displayName: 'Seedance 2.5 Flash',
+        description: 'Faster, lower-cost Seedance 2.5 at 480p or 720p',
+        provider: 'seedance' as const,
+        apiModelId: 'bytedance/seedance-2-5-flash',
+        enhancerModelId: 'seedance-2-5',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+        durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+        singleShotDurationRange: {
+            min: 4,
+            max: 30,
+            default: 5,
+        } as const,
+        modeOptions: [] as const,
+        resolutions: ['480p', '720p'] as const,
+        pricing: {
+            '480p': {
+                noVideo: 18.5,
+                withVideo: 11.5,
+            },
+            '720p': {
+                noVideo: 41,
+                withVideo: 25.5,
+            },
+        },
+    },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -1840,8 +1908,13 @@ export function getVideoElementSupport(
     }
 
     // 2.5's reference_image_urls takes 30 where the rest of the family stops at 5.
-    if (modelId === 'seedance-2-5') {
+    if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') {
         return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
+    }
+
+    // Seedance 2.5 Flash's reference_image_urls stops at 10.
+    if (modelId === 'seedance-2-5-flash') {
+        return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
     }
 
     // Kling O3 accepts 7 reference images and names at most 3 of them as subjects the
@@ -2137,7 +2210,14 @@ export function getVideoCost(
         return options.sound ? pricing.withSound[durationKey] : pricing.noSound[durationKey];
     }
 
-    if (modelId === 'seedance-2' || modelId === 'seedance-2-fast' || modelId === 'seedance-2-mini' || modelId === 'seedance-2-5') {
+    if (
+        modelId === 'seedance-2'
+        || modelId === 'seedance-2-fast'
+        || modelId === 'seedance-2-mini'
+        || modelId === 'seedance-2-5'
+        || modelId === 'seedance-2-6'
+        || modelId === 'seedance-2-5-flash'
+    ) {
         const pricingTable = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
             ? options.resolution as keyof typeof pricingTable
