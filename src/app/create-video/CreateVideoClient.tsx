@@ -6191,7 +6191,7 @@ function VideoCreator({
                             </div>
                         </div>
                         {/* Until the first run this visit: back over the prompt after one, it pushed the field the creator went to. */}
-                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="video" /> : null}
+                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="video" modelId={selectedModel} /> : null}
 
                         <AnimatePresence>
                             {remixId && remixRead.loading && (
@@ -6973,7 +6973,7 @@ function VideoCreator({
                                     </CreatorCanvasFrame>
                                 </CreatorCanvasStage>
                                 {runShape?.answered ? <CreatorRunWaitLines noun="video" heldCredits={runShape.cost} /> : null}
-                                <CreatorWhileYouWait source={startPosts} tool="video" />
+                                <CreatorWhileYouWait source={startPosts} tool="video" modelId={selectedModel} />
                             </>
                         ) : isBackgroundProcessing ? (
                             <div className="w-full max-w-md">
@@ -7003,6 +7003,7 @@ function VideoCreator({
                                 source={startPosts}
                                 templatesLive={templatesLive}
                                 tool="video"
+                                modelId={selectedModel}
                                 icon={Video}
                                 title={isVisitor ? 'Try it before you sign up' : 'Your video will appear here'}
                                 hint={`${isVisitor ? CREATOR_VISITOR_CANVAS_HINT : emptyCanvasHint} Or remix a post below.`}

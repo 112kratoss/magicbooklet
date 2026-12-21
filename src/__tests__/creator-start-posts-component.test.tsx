@@ -56,6 +56,7 @@ function post(id: string, overrides: Partial<CreatorStartPost> = {}): CreatorSta
     creator: { id: 'creator-1', username: 'fluffy', name: 'Fluffy' },
     makeHref: `/create-video?remix=gen-${id}&remixPost=${id}`,
     remix: FORECAST,
+    modelId: 'kling-3.0-video',
     ...overrides,
   };
 }
@@ -99,6 +100,28 @@ describe('the empty canvas\'s start posts', () => {
       .toHaveAttribute('href', '/create-image?remix=gen-g&remixPost=giraffe');
     expect(within(section).getByRole('link', { name: 'See all in Explore' })).toHaveAttribute('href', '/showcase');
     expect(screen.getByRole('link', { name: 'Browse templates' })).toHaveAttribute('href', '/templates');
+  });
+
+  // Owner, 2026-12-21: "we have to show the same model list also". The page hands over more posts
+  // than it shows; the model the creator is on comes first among its own tool's, again whenever the
+  // model changes (a draft read back, or the creator's own pick).
+  it('puts the posts made with the model the creator is on first, shows six, and orders again when the model changes', async () => {
+    const posts = [
+      ...['k1', 'k2', 'k3', 'k4', 'k5', 'k6'].map((id) => post(id)),
+      post('s1', { modelId: 'seedance-2-mini' }),
+      IMAGE,
+    ];
+    const canvas = (modelId: string) => (
+      <CreatorEmptyCanvas source={posts} tool="video" modelId={modelId} icon={Video} title="t" hint="h" frame={FRAME} />
+    );
+    const shown = () => within(screen.getByRole('region', { name: 'Start from a post' })).getAllByRole('link')
+      .flatMap((link) => (link.getAttribute('href')?.startsWith('/showcase/') ? [link.getAttribute('href')!.slice('/showcase/'.length)] : []));
+
+    const view = await renderSettled(canvas('kling-3.0-video'));
+    expect(shown()).toEqual(['k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+
+    view.rerender(canvas('seedance-2-mini'));
+    expect(shown()).toEqual(['s1', 'k1', 'k2', 'k3', 'k4', 'k5']);
   });
 
   // The web sweep of 2026-11-17 followed "Browse templates" to "No templates are live yet".

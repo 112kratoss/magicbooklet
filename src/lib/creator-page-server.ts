@@ -18,6 +18,7 @@ import {
 } from '@/lib/generation-model-catalog';
 import { loadPublishedGenerationModelCatalog } from '@/lib/generation-model-catalog-store';
 import { REFERRAL_CLAIM_REASON_PATTERN, REFERRAL_CLAIM_STATUS_PARAM } from '@/lib/referral-claim-copy';
+import type { RemixTool } from '@/lib/remix-tools';
 import { getServerAuthState } from '@/lib/supabase-server';
 import { loadWelcomeCreditAmount } from '@/lib/welcome-credit-program-server';
 
@@ -70,18 +71,19 @@ export async function loadVisitorWelcomeCredits(): Promise<number | null> {
 }
 
 /**
- * The posts a creator's empty canvas offers to start from (`loadCreatorStartPosts`), for
- * this request's viewer: one with no sign-in cookie is a visitor. Started as the page starts
- * and waited for only briefly (`startPostsWithin`), so the creator never waits long on them.
+ * The posts a creator's empty canvas offers to start from (`loadCreatorStartPosts`), its own
+ * tool's first, for this request's viewer: one with no sign-in cookie is a visitor. Started as
+ * the page starts and waited for only briefly (`startPostsWithin`), so the creator never waits
+ * long on them.
  * Never throws: the canvas draws without them.
  */
-export async function loadCreatorStartPostsForRequest(): Promise<CreatorStartPost[]> {
+export async function loadCreatorStartPostsForRequest(tool: RemixTool): Promise<CreatorStartPost[]> {
   try {
     if (!(await requestHasAuthHint())) {
-      return await loadCreatorStartPosts({ viewerUserId: null, isAnonymous: false });
+      return await loadCreatorStartPosts({ viewerUserId: null, isAnonymous: false }, tool);
     }
     const user = (await getServerAuthState()).session?.user ?? null;
-    return await loadCreatorStartPosts({ viewerUserId: user?.id ?? null, isAnonymous: user?.is_anonymous === true });
+    return await loadCreatorStartPosts({ viewerUserId: user?.id ?? null, isAnonymous: user?.is_anonymous === true }, tool);
   } catch (error) {
     logBackendError('creator_start_posts_load_failed', { error });
     return [];

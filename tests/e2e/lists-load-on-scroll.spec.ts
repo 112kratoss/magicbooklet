@@ -232,6 +232,17 @@ test('Templates: a page that fails is asked for again after 2 s, then 8 s more, 
   await expect.poll(() => asks.length).toBe(1);
   const tryAgain = page.getByRole('button', { name: 'Try again' });
   await expect(tryAgain).toBeVisible();
+  // The page is asked for while the grid's end is still up to 600 px below the window
+  // (LOAD_MORE_ROOT_MARGIN), so where the button lands depends on the page's height: the reader
+  // turns the wheel on to it. The hook asks again only after its wait, however the page scrolls.
+  const onScreen = () => tryAgain.evaluate((button) => {
+    const { top, bottom } = button.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight;
+  });
+  for (let turn = 0; turn < 8 && !(await onScreen()); turn += 1) {
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(150);
+  }
   await expect(tryAgain).toBeInViewport();
 
   // The list's end in reach the whole time: asked twice more by itself, then no more.
