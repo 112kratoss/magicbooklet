@@ -186,6 +186,24 @@ export const LAYOUT_STUDIO_WORDS = {
     leave: 'This layout has changes that are not saved.',
   },
 
+  /** Asked before the studio is left with work that leaving would lose. Drafts: not yet read by the owner. */
+  leave: {
+    unsaved: {
+      title: 'Leave without saving?',
+      message: 'The last changes to this layout are not stored. If you leave, they are lost.',
+      confirmLabel: 'Leave without saving',
+      cancelLabel: 'Stay',
+      tone: 'danger',
+    },
+    duringExport: {
+      title: 'Leave while the clip is being made?',
+      message: 'The export stops and no clip is kept.',
+      confirmLabel: 'Leave',
+      cancelLabel: 'Stay',
+      tone: 'danger',
+    },
+  },
+
   notFound: {
     title: 'This layout is not here',
     body: 'It may have been deleted, or it belongs to another account.',

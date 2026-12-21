@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutList from '@/app/create-layout/LayoutList';
@@ -16,13 +16,25 @@ vi.mock('@/components/feedback-state', async (original) => ({
 
 let search = '';
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search) }));
-// The studio itself is not this file's subject: its stand-in says what it was asked to open.
-vi.mock('next/dynamic', () => ({
-  default: () =>
-    function Studio({ open }: { open: unknown }) {
-      return <div data-testid="studio">{JSON.stringify(open)}</div>;
-    },
-}));
+// The studio itself is not this file's subject: its stand-in says what it was asked to open as it
+// was made (the real one reads that once too), which mount of the stand-in it is, and can report a
+// new layout as stored.
+const studios = vi.hoisted(() => ({ made: 0, stored: null as null | ((id: string) => void) }));
+vi.mock('next/dynamic', async () => {
+  const { useState } = await import('react');
+  return {
+    default: () =>
+      function Studio({ open, onStored }: { open: unknown; onStored?: (id: string) => void }) {
+        const [made] = useState(() => ({ n: ++studios.made, open }));
+        studios.stored = onStored ?? null;
+        return (
+          <div data-testid="studio" data-mount={made.n}>
+            {JSON.stringify(made.open)}
+          </div>
+        );
+      },
+  };
+});
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 
@@ -303,5 +315,42 @@ describe("the page's two faces", () => {
     }
     // The studio's face reads no list.
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('opens another studio when the address goes from one layout straight to another', () => {
+    // Back held down and an entry two back chosen: the page stays mounted and the list is never drawn.
+    search = 'id=layout-b';
+    const { rerender } = render(<LayoutStudioEntry />);
+    const first = screen.getByTestId('studio').dataset.mount;
+    expect(JSON.parse(screen.getByTestId('studio').textContent!)).toEqual({ kind: 'layout', id: 'layout-b' });
+    search = 'id=layout-a';
+    rerender(<LayoutStudioEntry />);
+    // A studio made for layout a, not layout b's under a's address.
+    expect(screen.getByTestId('studio').dataset.mount).not.toBe(first);
+    expect(JSON.parse(screen.getByTestId('studio').textContent!)).toEqual({ kind: 'layout', id: 'layout-a' });
+    // And from a layout to a new one.
+    const second = screen.getByTestId('studio').dataset.mount;
+    search = 'new=blank';
+    rerender(<LayoutStudioEntry />);
+    expect(screen.getByTestId('studio').dataset.mount).not.toBe(second);
+    expect(JSON.parse(screen.getByTestId('studio').textContent!)).toEqual({ kind: 'new', from: 'blank' });
+  });
+
+  it('keeps its studio when a new layout is first stored and the address comes to name it', () => {
+    search = 'new=blank';
+    const { rerender } = render(<LayoutStudioEntry />);
+    const mount = screen.getByTestId('studio').dataset.mount;
+    // The studio says its layout is stored, then the address changes under it.
+    act(() => studios.stored!('layout-new'));
+    expect(screen.getByTestId('studio').dataset.mount).toBe(mount);
+    search = 'id=layout-new';
+    rerender(<LayoutStudioEntry />);
+    expect(screen.getByTestId('studio').dataset.mount).toBe(mount);
+    // The same studio, still holding what it was made with: its undo history, its view.
+    expect(JSON.parse(screen.getByTestId('studio').textContent!)).toEqual({ kind: 'new', from: 'blank' });
+    // Another new layout's address, met in history with no list between, is another studio.
+    search = 'new=blank';
+    rerender(<LayoutStudioEntry />);
+    expect(screen.getByTestId('studio').dataset.mount).not.toBe(mount);
   });
 });

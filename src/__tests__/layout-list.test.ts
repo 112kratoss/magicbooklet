@@ -8,6 +8,8 @@ import {
   layoutAge,
   layoutListIsFull,
   layoutStudioAddress,
+  layoutStudioInstanceFor,
+  layoutStudioInstanceStored,
   readLayoutListPage,
   readLayoutStudioOpen,
   withLayoutRenamed,
@@ -150,5 +152,59 @@ describe('what an address of the page asks for', () => {
     for (const open of [{ kind: 'layout', id: 'a b/c' }, { kind: 'new', from: 'sample' }] as const) {
       expect(read(layoutStudioAddress(open).split('?')[1])).toEqual(open);
     }
+  });
+});
+
+describe('which studio an address belongs to', () => {
+  // The page keeps one studio mounted while its address changes only in ways that studio made.
+  const layout = (id: string) => ({ kind: 'layout', id }) as const;
+  const blank = { kind: 'new', from: 'blank' } as const;
+  const sample = { kind: 'new', from: 'sample' } as const;
+  const first = (open: Parameters<typeof layoutStudioInstanceFor>[1]) => layoutStudioInstanceFor(null, open);
+
+  it('is a studio of its own for the first address, and the same one while the address stays', () => {
+    const opened = first(layout('a'));
+    expect(opened).toMatchObject({ shows: layout('a'), was: null });
+    expect(layoutStudioInstanceFor(opened, layout('a'))).toBe(opened);
+  });
+
+  it('is another studio when history goes from one layout straight to another', () => {
+    // Back held down, then an entry two back chosen: the list between them is never drawn.
+    const onB = first(layout('b'));
+    const onA = layoutStudioInstanceFor(onB, layout('a'));
+    expect(onA.key).not.toBe(onB.key);
+    expect(onA).toMatchObject({ shows: layout('a'), was: null });
+    // And between a layout and a new one, either way, and between the two kinds of new.
+    expect(layoutStudioInstanceFor(onA, blank).key).not.toBe(onA.key);
+    expect(layoutStudioInstanceFor(first(blank), layout('a')).key).not.toBe(first(blank).key);
+    expect(layoutStudioInstanceFor(first(blank), sample).key).not.toBe(first(blank).key);
+  });
+
+  it('stays the same studio when a new layout is first stored and its address comes to name it', () => {
+    const fresh = first(blank);
+    // Stored as x: the studio now shows layout x, and the address still says new until the router hears.
+    const stored = layoutStudioInstanceStored(fresh, 'x');
+    expect(stored).toEqual({ key: fresh.key, shows: layout('x'), was: blank });
+    expect(layoutStudioInstanceFor(stored, blank)).toBe(stored);
+    // The address has caught up: what it was is forgotten.
+    const caughtUp = layoutStudioInstanceFor(stored, layout('x'));
+    expect(caughtUp).toEqual({ key: fresh.key, shows: layout('x'), was: null });
+    // So another new layout's address, met in history with no list drawn between, is another studio.
+    expect(layoutStudioInstanceFor(caughtUp, blank).key).not.toBe(fresh.key);
+    expect(layoutStudioInstanceFor(caughtUp, layout('a')).key).not.toBe(fresh.key);
+  });
+
+  it('gives every studio a key of its own, and takes a stored id only from the studio that is showing', () => {
+    const keys = new Set<string>();
+    let current = first(layout('a'));
+    keys.add(current.key);
+    for (const open of [layout('b'), blank, sample, layout('a'), blank]) {
+      current = layoutStudioInstanceFor(current, open);
+      keys.add(current.key);
+    }
+    expect(keys.size).toBe(6);
+    // A layout that is already stored has nothing to be told.
+    const onA = first(layout('a'));
+    expect(layoutStudioInstanceStored(onA, 'a')).toBe(onA);
   });
 });

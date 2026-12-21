@@ -1,6 +1,6 @@
 'use client';
 
-import type { MouseEvent, Ref } from 'react';
+import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, CircleHelp, Redo2, Undo2 } from 'lucide-react';
@@ -10,10 +10,13 @@ import { layoutStudioAddress } from '@/lib/layout-list';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import type { LayoutStudioMode } from '@/lib/layout-view-host';
 import { layoutExportIsDrawing } from '@/lib/layout-studio-store';
-import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
+import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
 import { STUDIO_REFUSED_STYLE } from './layout-studio-styles';
 import { StudioIconButton } from './LayoutStudioFields';
+
+/** How long the way back waits for a save before it goes all the same. */
+const LEAVE_WAIT_MS = 4000;
 
 const MODE_OPTIONS: readonly SegmentedControlOption<LayoutStudioMode>[] = [
   { value: 'stage', label: LAYOUT_STUDIO_WORDS.modes.stage },
@@ -28,8 +31,7 @@ export default function LayoutStudioBar({
   onOpenHelp: () => void;
   helpButtonRef: Ref<HTMLButtonElement>;
 }) {
-  const store = useLayoutStudioStore();
-  const { controller, saves, start } = useLayoutStudioActions();
+  const { controller, saves, start, leaveStudio } = useLayoutStudioActions();
   const router = useRouter();
   const title = useLayoutStudio((state) => state.title);
   const mode = useLayoutStudio((state) => state.mode);
@@ -37,6 +39,8 @@ export default function LayoutStudioBar({
   const canUndo = useLayoutStudio((state) => state.canUndo && !layoutExportIsDrawing(state));
   const canRedo = useLayoutStudio((state) => state.canRedo && !layoutExportIsDrawing(state));
   const saveState = useLayoutStudio((state) => state.saveState);
+  // A stored layout that is still arriving is not the sample: nothing is said of it until it is here.
+  const opening = useLayoutStudio((state) => state.loadState === 'loading');
   // A save that only failed can be sent again as it is. One the server refused, or to a layout
   // that is gone, cannot: the notice over the view says why and what can be done.
   const canSaveAgain = useLayoutStudio((state) => state.saveState === 'failed' && (state.saveProblem === null || state.saveProblem.kind === 'failed'));
@@ -44,15 +48,30 @@ export default function LayoutStudioBar({
   const words = LAYOUT_STUDIO_WORDS.bar;
   const listAddress = layoutStudioAddress(null);
 
-  // The list is read as it opens, so what is unsaved is sent first and the list shows it. A layout
-  // that could not be stored keeps the creator here, where the bar says so and offers to try again.
+  // The list is read as it opens, so what is unsaved is sent first and the list shows it. Then
+  // the studio is left through its own guard: where that save was not stored it asks first, and
+  // the creator can always go. A save that hangs is waited for a few seconds and no longer (it
+  // goes on being sent, and the list reads again when it lands). While the page is guarded
+  // already (a save not stored, a clip being drawn) the guard holds this link's click itself and
+  // this never runs.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const toLayouts = (event: MouseEvent<HTMLAnchorElement>) => {
     // A press that asks for a new tab or window leaves this page as it is.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
-    void saves.flush().then(() => {
-      const owed = store.getState().saveState;
-      if (owed === 'saved' || owed === 'local') router.push(listAddress);
+    const go = () => router.push(listAddress);
+    const waited = new Promise<void>((resolve) => window.setTimeout(resolve, LEAVE_WAIT_MS));
+    void Promise.race([saves.flush(), waited]).then(() => {
+      // Left another way while the save flew: the list is not pushed onto the page they chose.
+      if (!here.current) return;
+      if (leaveStudio) leaveStudio(go);
+      else go();
     });
   };
 
@@ -97,7 +116,7 @@ export default function LayoutStudioBar({
       </div>
       <div className="flex shrink-0 items-center gap-2" data-layout-studio-save={saveState}>
         <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
-          {saveState === 'local' && start === 'blank' ? LAYOUT_STUDIO_WORDS.layouts.blankNotStored : words.save[saveState]}
+          {opening ? '' : saveState === 'local' && start === 'blank' ? LAYOUT_STUDIO_WORDS.layouts.blankNotStored : words.save[saveState]}
         </Text>
         {canSaveAgain ? (
           <Button variant="ghost" onClick={() => void saves.retry()}>

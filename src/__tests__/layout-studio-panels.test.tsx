@@ -288,17 +288,17 @@ describe("the layout studio's bar", () => {
     await waitFor(() => expect(routerPush).toHaveBeenCalledWith('/create-layout'));
     expect(flush).toHaveBeenCalledTimes(1);
 
-    // A layout that could not be stored keeps its creator in the studio, where the bar says so.
+    // A save that was not stored does not hold the creator here. With no guard on the page the
+    // link goes; in the studio the way out is handed to the studio's guard, which asks first
+    // (layout-studio-leave-guard.test.tsx).
     routerPush.mockClear();
     flush.mockImplementation(async () => {
       studio.setState({ saveState: 'failed' });
     });
     act(() => controller.setLabel('kenji', 'KK'));
     fireEvent.click(back);
-    await waitFor(() => expect(flush).toHaveBeenCalledTimes(2));
-    await Promise.resolve();
-    expect(routerPush).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-layout-studio-save]')!.textContent).toContain('Not saved');
+    await waitFor(() => expect(routerPush).toHaveBeenCalledWith('/create-layout'));
+    expect(flush).toHaveBeenCalledTimes(2);
 
     // A press that asks for a new tab is the browser's to answer.
     fireEvent.click(back, { metaKey: true });

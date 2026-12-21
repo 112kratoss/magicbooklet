@@ -40,6 +40,12 @@ export interface LayoutStudioActions {
   deliver: LayoutDeliver;
   /** What a new layout began as: the sample or a blank one. Null or absent for a stored layout. */
   start?: LayoutStart | null;
+  /**
+   * Leaves the studio by `navigate`, a way out that is not a link's own (the bar's, once what is
+   * unsaved was sent). Where leaving would lose work the studio asks first, and `navigate` runs
+   * only on a yes. Absent where nothing guards the page: the caller navigates.
+   */
+  leaveStudio?: (navigate: () => void) => void;
 }
 
 const LayoutStudioActionsContext = createContext<LayoutStudioActions | null>(null);

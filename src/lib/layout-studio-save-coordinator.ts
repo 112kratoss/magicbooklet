@@ -24,6 +24,12 @@ export interface LayoutSaveCoordinatorOptions {
   api: Pick<LayoutStudioApi, 'create' | 'save' | 'load'>;
   /** Told the id a layout was first stored under, to put it in the page's address. */
   onStored?: (id: string) => void;
+  /**
+   * Told the key of a new layout as its first create is sent. The page keeps it with its place in
+   * history, so the same new layout, opened again before that create was answered (a reload, Back
+   * and then Forward), asks after the layout the create made in place of starting another.
+   */
+  onCreateKey?: (key: string) => void;
   /** Hands a loaded document to the document's owner, which starts its history over. */
   replaceDocument: (doc: LayoutDoc, patch: Partial<LayoutStudioState>) => void;
   /** What a copy kept beside a newer version is called. */
@@ -67,10 +73,27 @@ export interface LayoutSaveCoordinator {
   /** Opens a stored layout. */
   open(id: string): Promise<LayoutLoadAnswer>;
   /**
+   * Opens a new layout whose first create may already have landed, by that create's key: the
+   * create is sent again with what a new layout starts as. Answered as a repeat, the layout exists
+   * and holds the work: it is opened. Answered as made, it had not landed, and the layout made now
+   * is this one. Unanswered, the page opens as new and keeps the key.
+   */
+  resumeCreate(key: string, start: { title: string; doc: LayoutDoc; sceneId: string | null; shotId: string | null }): Promise<void>;
+  /**
    * Starts watching the layout for changes, and gives back what stops it. A page effect calls it:
    * it can be started again after it was stopped, as React does to every effect in development.
    */
   start(): () => void;
+}
+
+/**
+ * Whether leaving the studio for another page of the app has to be asked about: what is open is
+ * not stored, and leaving would not store it. A save that was refused, a layout that is gone, a
+ * newer version waiting for a choice, a save that failed. A change that is only unsaved, or on its
+ * way, is not asked about: it is sent as the studio goes, and another page does not end a request.
+ */
+export function layoutLeavingNeedsAnAnswer(state: Pick<LayoutStudioState, 'doc' | 'readOnly' | 'saveState'>): boolean {
+  return state.doc !== null && !state.readOnly && (state.saveState === 'failed' || state.saveState === 'conflict');
 }
 
 /** The document as it is sent: named as the layout is titled, which is what the server stores it under. */
@@ -95,9 +118,24 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
   let disposed = true;
   // The key of the layout being created, kept until a create is answered as stored.
   let createKey: string | null = null;
+  // The key came with the page (`resumeCreate`), not from a create this studio sent: a repeat
+  // under it is a layout holding other work than what is open here.
+  let keyResumed = false;
+  let resumeAsked = false;
   // The key of the copy asked for after a conflict, kept until that copy is stored.
   let copyKey: string | null = null;
   let copying = false;
+
+  /**
+   * A new layout gets its create's key at its first change, while the page is still on the entry
+   * it was opened on, and the page is told then: sent a moment later, the create may go as the
+   * page is left.
+   */
+  const claimCreateKey = (): void => {
+    if (createKey !== null || store.getState().layoutId !== null) return;
+    createKey = newKey();
+    if (!disposed) options.onCreateKey?.(createKey);
+  };
 
   const cancelTimer = (): void => {
     if (timer !== null) clearTimer(timer);
@@ -117,13 +155,25 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     if (!doc || sent.readOnly) return;
     store.setState({ saveState: 'saving', saveProblem: null });
     const creating = sent.layoutId === null;
-    if (creating) createKey ??= newKey();
+    if (creating) claimCreateKey();
     const answer: LayoutSaveAnswer =
       sent.layoutId === null
         ? await api.create({ title: sent.title, doc: named(doc, sent.title) }, { ...sendOptions, idempotencyKey: createKey ?? undefined })
         : await api.save(sent.layoutId, { docVersion: sent.docVersion, doc: named(doc, sent.title) }, sendOptions);
     if (answer.ok) {
-      if (creating) createKey = null;
+      const resumed = creating && keyResumed;
+      if (creating) {
+        createKey = null;
+        keyResumed = false;
+      }
+      if (resumed && answer.replayed) {
+        // The layout this key made exists, with work the page that made it was showing. What is
+        // open here is something else: the creator chooses, as for any newer version.
+        cancelTimer();
+        store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: 'conflict', saveProblem: null });
+        if (!disposed) options.onStored?.(answer.id);
+        return;
+      }
       const now = store.getState();
       // What was edited while the save flew is not stored yet. Nor, for all this answer says, is
       // what a repeated create carried: the layout was made by an earlier try, with what was open then.
@@ -158,6 +208,28 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       inFlight = null;
     });
     await inFlight;
+  };
+
+  const openStored = async (id: string): Promise<LayoutLoadAnswer> => {
+    store.setState({ loadState: 'loading' });
+    const answer = await api.load(id);
+    if (disposed) return answer;
+    if (!answer.ok) {
+      store.setState({ loadState: answer.reason });
+      return answer;
+    }
+    const scene = answer.doc.scenes[0];
+    options.replaceDocument(answer.doc, {
+      loadState: 'ready',
+      title: answer.title,
+      layoutId: answer.id,
+      docVersion: answer.docVersion,
+      saveState: 'saved',
+      saveProblem: null,
+      sceneId: scene?.id ?? null,
+      shotId: scene?.shots[0]?.id ?? null,
+    });
+    return answer;
   };
 
   return {
@@ -260,34 +332,45 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (inFlight && state.saveState === 'unsaved') return true;
       return !layoutSaveOutlivesPage({ docVersion: state.docVersion, title: state.title, doc: named(state.doc, state.title) });
     },
-    async open(id) {
+    open: openStored,
+    async resumeCreate(key, start) {
+      // Once for a studio: an effect that runs twice asks once.
+      if (resumeAsked) return;
+      resumeAsked = true;
       store.setState({ loadState: 'loading' });
-      const answer = await api.load(id);
-      if (disposed) return answer;
+      const asNew = (patch: Partial<LayoutStudioState>): void =>
+        options.replaceDocument(start.doc, { loadState: 'ready', title: start.title, sceneId: start.sceneId, shotId: start.shotId, saveProblem: null, ...patch });
+      const answer = await api.create({ title: start.title, doc: named(start.doc, start.title) }, { idempotencyKey: key });
+      if (disposed) return;
       if (!answer.ok) {
-        store.setState({ loadState: answer.reason });
-        return answer;
+        // Unanswered, or turned down: the page opens as new. The key stays this layout's, and a
+        // create under it that is answered as a repeat becomes a choice (`sendOnce`).
+        createKey = key;
+        keyResumed = true;
+        asNew({ layoutId: null, docVersion: 0, saveState: 'local' });
+        return;
       }
-      const scene = answer.doc.scenes[0];
-      options.replaceDocument(answer.doc, {
-        loadState: 'ready',
-        title: answer.title,
-        layoutId: answer.id,
-        docVersion: answer.docVersion,
-        saveState: 'saved',
-        saveProblem: null,
-        sceneId: scene?.id ?? null,
-        shotId: scene?.shots[0]?.id ?? null,
-      });
-      return answer;
+      options.onStored?.(answer.id);
+      if (answer.replayed) {
+        // The first create landed: the layout is there, with the work that was sent with it and after.
+        await openStored(answer.id);
+        return;
+      }
+      asNew({ layoutId: answer.id, docVersion: answer.docVersion, saveState: 'saved' });
     },
     start() {
       disposed = false;
       const unsubscribe = store.subscribe((state, previous) => {
-        if (state.doc !== previous.doc && state.saveState === 'unsaved' && !state.readOnly) schedule();
+        if (state.doc !== previous.doc && state.saveState === 'unsaved' && !state.readOnly) {
+          claimCreateKey();
+          schedule();
+        }
       });
       // A change made before anything watched (or while nothing did) is still owed a save.
-      if (store.getState().saveState === 'unsaved') schedule();
+      if (store.getState().saveState === 'unsaved') {
+        claimCreateKey();
+        schedule();
+      }
       return () => {
         disposed = true;
         cancelTimer();

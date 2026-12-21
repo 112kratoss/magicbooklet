@@ -59,9 +59,10 @@ describe('what the studio opens on', () => {
     expect(validateLayoutDoc(stored[0].body.doc)).toEqual([]);
     expect((stored[0].body.doc as { name: string; scenes: unknown[] }).name).toBe('Untitled layout');
     expect((stored[0].body.doc as { scenes: unknown[] }).scenes).toHaveLength(1);
-    // The page that was left is not sent back to the studio by the answer.
+    // The page that was left is not sent back to the studio by the answer: the one write to
+    // history was the new layout's key, at its first change, on the entry it was opened on.
     await Promise.resolve();
-    expect(replaced).not.toHaveBeenCalled();
+    expect(replaced.mock.calls.map(([, , address]) => String(address))).toEqual([window.location.href]);
   });
 
   it('opens a stored layout by the id it is handed, whatever the browser’s own address says', async () => {

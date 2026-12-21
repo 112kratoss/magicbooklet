@@ -140,3 +140,37 @@ export function layoutStudioAddress(open: LayoutStudioOpen | null): string {
     ? `${LAYOUT_STUDIO_PATH}?id=${encodeURIComponent(open.id)}`
     : `${LAYOUT_STUDIO_PATH}?new=${open.from}`;
 }
+
+/**
+ * The studio the page has mounted: its key, what it shows now, and what it showed before a new
+ * layout was first stored, until the address has caught up with that.
+ *
+ * The page stays mounted while its address changes, so going through history from one layout
+ * straight to another (no list drawn between) would leave the first studio open under the second's
+ * address, saving to the first. The studio is keyed by what it shows: an address that asks for
+ * anything else is another key, and so another studio. One change of address is the studio's own:
+ * a new layout, first stored, becomes `?id=`. That must not remount it, so the instance is told
+ * (`layoutStudioInstanceStored`) and answers to both addresses until the new one is seen.
+ */
+export interface LayoutStudioInstance {
+  key: string;
+  shows: LayoutStudioOpen;
+  was: LayoutStudioOpen | null;
+}
+
+const sameOpen = (a: LayoutStudioOpen, b: LayoutStudioOpen): boolean =>
+  a.kind === 'layout' ? b.kind === 'layout' && a.id === b.id : b.kind === 'new' && a.from === b.from;
+
+/** The instance for what the address asks for now: the one mounted if it is that one's, else a new one. */
+export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen): LayoutStudioInstance {
+  if (mounted && sameOpen(mounted.shows, open)) return mounted.was ? { ...mounted, was: null } : mounted;
+  if (mounted?.was && sameOpen(mounted.was, open)) return mounted;
+  const serial = mounted ? Number(mounted.key) + 1 : 0;
+  return { key: String(serial), shows: open, was: null };
+}
+
+/** The mounted studio's new layout was stored under `id`: it shows that layout from now on. */
+export function layoutStudioInstanceStored(mounted: LayoutStudioInstance, id: string): LayoutStudioInstance {
+  if (mounted.shows.kind !== 'new') return mounted;
+  return { key: mounted.key, shows: { kind: 'layout', id }, was: mounted.shows };
+}

@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
+import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
+import { readLayoutCreateMark, storedLayoutEntryState, withLayoutCreateMark } from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
@@ -17,8 +19,9 @@ import {
 import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
-import { createLayoutSaveCoordinator, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
-import { createLayoutStudioStore, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
+import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
+import { createLayoutStudioStore, initialLayoutStudioState, layoutExportIsDrawing, type LayoutStudioStore } from '@/lib/layout-studio-store';
+import { holdForLeaveGuard, useLeaveGuard } from '@/lib/use-leave-guard';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
@@ -55,6 +58,11 @@ export interface LayoutStudio {
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
   start: LayoutStart | null;
+  /**
+   * A new layout whose history entry carries a create key: it was changed here before, and its
+   * first create may have landed. Asked about once, as the studio comes up.
+   */
+  resume: { key: string; start: ReturnType<typeof newLayoutState> } | null;
 }
 
 const BLANK_SCENE_ID = 'scene-1';
@@ -79,11 +87,15 @@ function newLayoutState(from: LayoutStart) {
  * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
  * the first change they make to it.
  */
-function createStudio(open: LayoutStudioOpen): LayoutStudio {
+function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): LayoutStudio {
   const openId = open.kind === 'layout' ? open.id : null;
   const start = open.kind === 'new' ? open.from : null;
+  // The entry of a new layout that was changed on an earlier visit (before a reload, or before
+  // Back and Forward) carries that layout's create key: the layout may exist, holding the work.
+  const resumeKey = open.kind === 'new' ? readLayoutCreateMark(window.history.state) : null;
+  const resume = open.kind === 'new' && resumeKey ? { key: resumeKey, start: newLayoutState(open.from) } : null;
   const store = createLayoutStudioStore(
-    initialLayoutStudioState(open.kind === 'layout' ? { loadState: 'loading' } : newLayoutState(open.from)),
+    initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
   const api = createLayoutStudioApi();
@@ -92,32 +104,88 @@ function createStudio(open: LayoutStudioOpen): LayoutStudio {
     api,
     replaceDocument: controller.replaceDocument,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
-    // The address then names the layout, so a reload opens it and not the sample.
-    onStored: (id) => window.history.replaceState(window.history.state, '', layoutStudioAddress({ kind: 'layout', id })),
+    // The address then names the layout, so a reload opens it and not a new one. The page is told
+    // first, so it knows this studio by the new address; and the address is written by a state
+    // without Next's own fields, which is how Next's router comes to hold it too (a state passed
+    // on as it is would change the address bar alone, and the router would write the old address
+    // back at its next commit).
+    onStored: (id) => {
+      onStored?.(id);
+      window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
+    },
+    // Kept on the entry the new layout was opened on: read above when that entry is opened again.
+    onCreateKey: (key) => window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href),
   });
   const deliver = createLayoutDeliver({ store, api, saves });
-  return { store, controller, saves, deliver, openId, start };
+  return { store, controller, saves, deliver, openId, start, resume };
 }
 
-export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen }) {
+/** How long the bar's way back waits for a save before it goes all the same. */
+const LEAVE_WAIT_MS = 4000;
+
+export default function LayoutStudioClient({
+  open,
+  onStored,
+}: {
+  open: LayoutStudioOpen;
+  /** Told the id a new layout is first stored under. Read once, as the studio is made. */
+  onStored?: (id: string) => void;
+}) {
   // One studio for this page, made once, from what the address asked for as the page opened:
-  // nothing about it lives at module level.
-  const [studio] = useState(() => createStudio(open));
+  // nothing about it lives at module level. The page gives each layout a studio of its own (a key).
+  const [studio] = useState(() => createStudio(open, onStored));
   const { store, saves, openId } = studio;
+
+  // Leaving for another page of the app, by a link or by Back, asks first where it would lose
+  // work: a save that was not stored and will not be by leaving, or a clip being drawn. The
+  // app's own guard asks (`use-leave-guard.ts`): it holds links, Back, and a closed tab.
+  const needsAnAnswer = useSyncExternalStore(
+    store.subscribe,
+    () => layoutLeavingNeedsAnAnswer(store.getState()),
+    () => false,
+  );
+  const drawing = useSyncExternalStore(
+    store.subscribe,
+    () => layoutExportIsDrawing(store.getState()),
+    () => false,
+  );
+  const { leave } = useLeaveGuard({
+    isDirty: needsAnAnswer || drawing,
+    question: drawing && !needsAnAnswer ? LAYOUT_STUDIO_WORDS.leave.duringExport : LAYOUT_STUDIO_WORDS.leave.unsaved,
+    historyKey: 'layoutStudioLeaveGuard',
+  });
+  // A way out that is no link's own click. Asked about if the page is guarded now; else it steps
+  // off the guard's entry, where there is one, and goes.
+  const leaveStudio = useCallback(
+    (navigate: () => void) => {
+      if (!holdForLeaveGuard(navigate)) leave(navigate);
+    },
+    [leave],
+  );
+  const actions = useMemo(() => ({ ...studio, leaveStudio }), [studio, leaveStudio]);
   const loadState = useSyncExternalStore(store.subscribe, () => store.getState().loadState, () => store.getState().loadState);
   const mode = useSyncExternalStore(store.subscribe, () => store.getState().mode, () => store.getState().mode);
 
   useEffect(() => {
     const stop = saves.start();
     if (openId && store.getState().loadState === 'loading') void saves.open(openId);
+    const resume = studio.resume;
+    // Asked once, however often this effect runs (the coordinator takes the first call only), and
+    // after a save an earlier studio sent as it was left: its create is the one being asked about.
+    if (resume) void layoutSavesSettled(LEAVE_WAIT_MS).then(() => saves.resumeCreate(resume.key, resume.start));
     // Leaving the page sends what is unsaved, as a request the browser finishes after the page.
-    const onLeave = () => void saves.flush({ leaving: true });
+    // It is registered for whoever reads the list of layouts next, which waits for it.
+    const onLeave = () => trackLayoutSave(saves.flush({ leaving: true }));
     const onHidden = () => {
       if (document.visibilityState === 'hidden') onLeave();
     };
-    // Where leaving would lose work (a save that was not stored, a choice not made, a change too
-    // large for the browser to finish after the page), the browser asks first, in its own words.
+    // A closed tab or a reload ends requests, so it can lose what another page of the app would
+    // not: a change waiting behind a save in flight, or one too large for the browser to finish
+    // after the page. The browser asks first, in its own words. Where the guard above is up it
+    // asks itself, and this stays quiet: two questions would follow a Back that leaves the site.
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const state = store.getState();
+      if (layoutLeavingNeedsAnAnswer(state) || layoutExportIsDrawing(state)) return;
       if (!saves.leavingLosesWork()) return;
       event.preventDefault();
       // Chrome before 119 and Safari ask only when this is set.
@@ -135,7 +203,7 @@ export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen })
       onLeave();
       stop();
     };
-  }, [saves, store, openId]);
+  }, [saves, store, openId, studio]);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const roomy = useSyncExternalStore(subscribeToScreen, screenIsRoomy, () => true);
@@ -183,6 +251,12 @@ export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen })
           icon={MonitorUp}
           title={LAYOUT_STUDIO_WORDS.smallScreen.title}
           body={LAYOUT_STUDIO_WORDS.smallScreen.body}
+          // The list of layouts works on any screen, and every way into the studio starts there.
+          action={
+            <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
+              {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
+            </Button>
+          }
           className="max-w-xl"
         />
       </div>
@@ -204,9 +278,21 @@ export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen })
                 {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
               </Button>
             ) : (
-              <Button variant="primary" onClick={() => (openId ? void saves.open(openId) : undefined)}>
-                {LAYOUT_STUDIO_WORDS.openFailed.retry}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    // The layout the address names, or the one a new layout's first create turned out to have made.
+                    const id = openId ?? store.getState().layoutId;
+                    if (id) void saves.open(id);
+                  }}
+                >
+                  {LAYOUT_STUDIO_WORDS.openFailed.retry}
+                </Button>
+                <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
+                  {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
+                </Button>
+              </div>
             )
           }
           className="max-w-xl"
@@ -217,7 +303,7 @@ export default function LayoutStudioClient({ open }: { open: LayoutStudioOpen })
 
   return (
     <LayoutStudioProvider value={store}>
-      <LayoutStudioActionsProvider value={studio}>
+      <LayoutStudioActionsProvider value={actions}>
         <div
           ref={rootRef}
           className={LAYOUT_STUDIO_FRAME_CLASS}
