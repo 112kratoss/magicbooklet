@@ -256,7 +256,7 @@ describe('update_mark changes one mark', () => {
     const doc = staged();
     const before = serializeLayoutDoc(doc);
     expect(refusal(doc, [{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: 'a.m3', x: 60 }])).toMatch(
-      /-1 .*13\.5 m\/s this asset can do/,
+      /^0 scenes\[0\]\.blocking\[0\]\.tracks\[0\]\.marks\[2\] .*13\.5 m\/s this asset can do/,
     );
     expect(serializeLayoutDoc(doc)).toBe(before);
   });
@@ -309,7 +309,9 @@ describe('remove_mark removes one mark', () => {
     const elsewhere = ok(applyLayoutOps(staged(), [mark(0, -8, { gait: 'stand' })]));
     expect(marksOf(elsewhere)[0]).toMatchObject({ id: 'a.m1', position: { x: -8 } });
     const doc = ok(remove('a.m1', elsewhere));
-    expect(marksOf(doc)[0]).toMatchObject({ id: 'a.m5', time: 0, gait: 'stand', position: { x: -4, y: 0, z: 0 } });
+    // It is still the entity's start mark, so it keeps its id: no number is spent on it.
+    expect(marksOf(doc)[0]).toMatchObject({ id: 'a.m1', time: 0, gait: 'stand', position: { x: -4, y: 0, z: 0 } });
+    expect(trackOf(doc)!.markSeq).toBe(trackOf(elsewhere)!.markSeq);
   });
 
   it('refuses a mark that is not there', () => {
@@ -442,7 +444,7 @@ describe('update_camera_mark changes one key', () => {
   });
 
   it("aims at a subject from where the key now is, at where the subject is at the key's time", () => {
-    // Ana is at x = -1 at 3 s (half way from -2 at 2 s to 0 at 4 s), 1.65 m tall, aimed at 0.8 of her height.
+    // Ana is at x = -1 at 3 s (half way from -2 at 2 s to 0 at 4 s), 1.65 m tall, and the aim is at 0.8 of that height.
     const aimed = second(ok(update({ x: -1, z: 5, lookAt: { entityId: 'a' } })));
     expect(aimed.pan).toBeCloseTo(0, 6);
     expect(aimed.tilt).toBeCloseTo(Math.atan2(1.65 * 0.8 - 1.6, 5), 6);
