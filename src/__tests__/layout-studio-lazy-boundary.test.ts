@@ -46,8 +46,20 @@ function resolveLocal(specifier: string, importer: string): string | null {
 
 type Imports = { runtime: string[]; typeOnly: string[]; dynamic: string[] };
 
-/** A file's imports by kind. A type-only import is erased by the compiler and reaches no bundle. */
+type ImportReader = (file: string) => Imports;
+
+const parsed = new Map<string, Imports>();
+
+/** A file's imports by kind, read once. A type-only import is erased by the compiler and reaches no bundle. */
 function importsOf(file: string): Imports {
+  const known = parsed.get(file);
+  if (known) return known;
+  const found = parseImports(file);
+  parsed.set(file, found);
+  return found;
+}
+
+function parseImports(file: string): Imports {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext, true);
   const found: Imports = { runtime: [], typeOnly: [], dynamic: [] };
   const visit = (node: ts.Node): void => {
@@ -91,6 +103,66 @@ function staticClosure(roots: string[]): { files: Set<string>; packages: Set<str
 const isThree = (specifier: string): boolean => specifier === 'three' || specifier.startsWith('three/');
 const HEAVY_PACKAGE = (specifier: string): boolean => isThree(specifier) || specifier === 'mediabunny';
 const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor/blockout/');
+
+const isStudioFile = (file: string): boolean =>
+  relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
+
+/**
+ * What no file outside the studio may reach, by itself: three.js (or the encoder), written as a
+ * static or a dynamic import; the vendored viewport; a file of the studio's page; the test handle.
+ */
+function heavyInItself(file: string, read: ImportReader): string | null {
+  const name = relative(file);
+  const imports = read(file);
+  const heavyPackage = [...imports.runtime, ...imports.dynamic].find(HEAVY_PACKAGE);
+  if (heavyPackage) return `${name} -> ${heavyPackage}`;
+  if (name.startsWith('vendor/blockout/viewport/') || name.startsWith('app/create-layout/') || name === 'lib/layout-studio-test-handle.ts') return name;
+  return null;
+}
+
+/**
+ * Every way a file outside the studio pulls the studio or three.js into a bundle, each as the
+ * chain of imports that does it. A static import is followed through every file it reaches, since
+ * all of that lands in the importer's own chunk; a dynamic import of anything that reaches the
+ * studio is a second door to it, and is refused too. `read` is how a file's imports are read, so a
+ * test can ask what the check would say of an import nobody has written.
+ */
+function boundaryOffenders(files: string[], read: ImportReader = importsOf): string[] {
+  const local = (file: string, specifiers: string[]): string[] =>
+    specifiers.map((specifier) => resolveLocal(specifier, file)).filter((target): target is string => target !== null);
+
+  // The chain from a file to the heavy thing it reaches, for every file that reaches one: first
+  // the files heavy in themselves, then, until nothing is added, every file that statically
+  // imports one already found (walking the imports backwards, so a cycle cannot hide anything).
+  const chain = new Map<string, string>();
+  const importers = new Map<string, string[]>();
+  for (const file of files) {
+    const itself = heavyInItself(file, read);
+    if (itself) chain.set(file, itself);
+    for (const target of local(file, read(file).runtime)) importers.set(target, [...(importers.get(target) ?? []), file]);
+  }
+  const queue = [...chain.keys()];
+  while (queue.length > 0) {
+    const reached = queue.pop()!;
+    for (const importer of importers.get(reached) ?? []) {
+      if (chain.has(importer)) continue;
+      chain.set(importer, `${relative(importer)} -> ${chain.get(reached)}`);
+      queue.push(importer);
+    }
+  }
+
+  const offenders: string[] = [];
+  for (const file of files) {
+    if (isStudioFile(file)) continue;
+    const reached = chain.get(file);
+    if (reached) offenders.push(reached);
+    for (const target of local(file, read(file).dynamic)) {
+      const lazily = chain.get(target);
+      if (lazily) offenders.push(`${relative(file)} -> import() -> ${lazily}`);
+    }
+  }
+  return offenders.sort();
+}
 
 // The files that may import three.js or the viewport at run time. Each is reachable only through
 // the studio's dynamic import, which the tests below hold.
@@ -137,30 +209,59 @@ describe("the layout studio's lazy boundary", () => {
     expect([...studio.files].map(relative)).toContain('vendor/blockout/engine/evaluate.ts');
   });
 
-  it('lets only the studio import three.js', () => {
+  it('lets only the studio import three.js, written as a static import or as import()', () => {
     const importers = sourcesUnder(SRC)
-      .filter((file) => importsOf(file).runtime.some(HEAVY_PACKAGE))
+      .filter((file) => [...importsOf(file).runtime, ...importsOf(file).dynamic].some(HEAVY_PACKAGE))
       .map(relative)
       .sort();
     expect(importers).toEqual([...MAY_IMPORT_THREE].filter((file) => file !== 'app/create-layout/LayoutViewport.tsx').sort());
   });
 
-  it('lets nothing outside the studio pull the viewport or the studio into its bundle', () => {
-    const studioFiles = (file: string): boolean =>
-      relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
-    const heavyTargets = (file: string, specifiers: string[]): string[] =>
-      specifiers
-        .map((specifier) => resolveLocal(specifier, file))
-        .filter((target): target is string => target !== null)
-        .map(relative)
-        .filter((target) => target.startsWith('vendor/blockout/viewport/') || MAY_IMPORT_THREE.has(target) || target === 'lib/layout-studio-test-handle.ts');
-    const offenders: string[] = [];
-    for (const file of sourcesUnder(SRC)) {
-      if (studioFiles(file)) continue;
-      const imports = importsOf(file);
-      for (const target of heavyTargets(file, [...imports.runtime, ...imports.dynamic])) offenders.push(`${relative(file)} -> ${target}`);
-    }
-    expect(offenders).toEqual([]);
+  it('lets nothing outside the studio pull the viewport, three.js or the studio into its bundle', () => {
+    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual([]);
+  });
+
+  it('would catch each way in: a direct import, one through other files, and a dynamic one', () => {
+    const all = sourcesUnder(SRC);
+    const page = 'app/create-video/CreateVideoClient.tsx';
+    /** The tree as it is, with one import added to one file. */
+    const withImport =
+      (file: string, kind: 'runtime' | 'dynamic', specifier: string): ImportReader =>
+      (asked) => {
+        const real = importsOf(asked);
+        return relative(asked) === file ? { ...real, [kind]: [...real[kind], specifier] } : real;
+      };
+    expect(all.map(relative)).toContain(page);
+
+    /** The file itself is named with the chain, and so is everything that imports it, and nothing else. */
+    const caught = (kind: 'runtime' | 'dynamic', specifier: string, chain: string): void => {
+      const offenders = boundaryOffenders(all, withImport(page, kind, specifier));
+      expect(offenders, specifier).toContain(chain);
+      expect(offenders.filter((offender) => !offender.endsWith(chain)), specifier).toEqual([]);
+    };
+
+    // The studio's page component, for one function it exports.
+    caught('runtime', '@/app/create-layout/LayoutStudioClient', `${page} -> app/create-layout/LayoutStudioClient.tsx`);
+    // A panel of the studio's, which brings the rest with it.
+    caught('runtime', '@/app/create-layout/LayoutTimeline', `${page} -> app/create-layout/LayoutTimeline.tsx`);
+    // A file of the studio's in src/lib that draws with three.js.
+    caught('runtime', '@/lib/layout-view-stills', `${page} -> lib/layout-view-stills.ts -> three`);
+    // three.js itself, statically and lazily: a lazy chunk of another page is still that page's.
+    caught('runtime', 'three', `${page} -> three`);
+    caught('dynamic', 'three', `${page} -> three`);
+    caught('dynamic', 'three/examples/jsm/controls/OrbitControls.js', `${page} -> three/examples/jsm/controls/OrbitControls.js`);
+    // The studio opened by a second lazy import, from another page.
+    caught('dynamic', '@/app/create-layout/LayoutStudioClient', `${page} -> import() -> app/create-layout/LayoutStudioClient.tsx`);
+
+    // Through a file every page imports: each page that reaches it is named, with the chain.
+    const shared = 'components/DesignSystem.tsx';
+    const through = boundaryOffenders(all, withImport(shared, 'runtime', '@/vendor/blockout/viewport/SceneManager'));
+    expect(through).toContain(`${shared} -> vendor/blockout/viewport/SceneManager.ts -> three`);
+    expect(through.some((offender) => offender.startsWith(`${page} -> `) && offender.endsWith(`${shared} -> vendor/blockout/viewport/SceneManager.ts -> three`))).toBe(true);
+    expect(through.length).toBeGreaterThan(20);
+
+    // And a light file of the studio's is nobody's offence: the words, the store's types.
+    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual([]);
   });
 
   it('imports the viewport at run time only where the list says', () => {
