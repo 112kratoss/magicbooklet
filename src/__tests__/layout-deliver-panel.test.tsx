@@ -109,8 +109,15 @@ describe("Deliver's panel", () => {
     expect(cards.style.paddingBottom).toBe('1px');
     // The actions are beside the region, not in it: nothing scrolls under them.
     expect(cards.contains(foot)).toBe(false);
-    expect(foot.style.flex).toMatch(/^(none|0 0 auto)$/);
     expect(foot.parentElement).toBe(cards.parentElement);
+    // They take the height they need and no more than leaves the cards eight rems: in a window
+    // too short for a tall foot (a clip not stored, beside another model that does not fit) the
+    // foot scrolls by itself, where it used to push the cards to nothing and be cut with no way
+    // to reach the rest of it.
+    expect(foot.style.flex).toBe('0 1 auto');
+    expect(foot.style.maxHeight).toBe('calc(100% - 8.75rem)');
+    expect(foot.style.overflowY).toBe('auto');
+    expect(foot.style.minHeight).toBe('0px');
   });
 
   it('offers what the catalog lists: a model it withdraws goes, and one whose clip slot it takes away', () => {
@@ -327,6 +334,29 @@ describe("Deliver's panel", () => {
     act(() => controller.setLabel('kenji', 'LATER'));
     expect(actions()).toEqual(['Export again', 'Download']);
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it('keeps the focus with the actions, and says how storing ended, when "Try again" is pressed', () => {
+    const { store, show, clip } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const card = document.querySelector('[data-layout-studio-export]') as HTMLElement;
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'failed' } }));
+    // Said in the studio's live region: nothing else on the page announces it.
+    expect(store.getState().notice).toMatchObject({ text: 'The clip was not saved to your account, so the video creator cannot open it yet.', tone: 'refused' });
+
+    const again = screen.getByRole('button', { name: 'Try again' });
+    again.focus();
+    fireEvent.click(again);
+    // The pressed button gives way to "Saving the clip": the focus stays with the actions.
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'storing' } }));
+    expect(document.activeElement).toBe(card);
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account. It can be used in the video creator.', tone: 'done' });
+    expect(document.activeElement).toBe(card);
+
+    // On record with another layout: that sentence, not the general one.
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', storeProblem: 'clipInUse', exportId: null } }));
+    expect(store.getState().notice?.text).toBe('This clip is stored with another layout. Try again to store it with this one.');
   });
 
   it('keeps the focus in the card when the pressed button goes away, so the studio still hears its keys', () => {

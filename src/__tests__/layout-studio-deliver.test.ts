@@ -264,6 +264,53 @@ describe('making and handing on a layout clip', () => {
     expect(recordExport).not.toHaveBeenCalled();
   });
 
+  it('keeps the clip that is there until another is made: a second export that is cancelled costs nothing', async () => {
+    const { store, deliver, drawing, urls, recordExport } = studio({ mode: 'deliver' });
+    await deliver.start(plan, { model: model() });
+    const first = store.getState().deliver.clip;
+    expect(store.getState().deliver).toMatchObject({ storing: 'stored', exportId: 'export-1' });
+
+    // "Export for" another model, then Cancel.
+    const second = await drawing();
+    // While the second is drawn the first is still there, stored, with its way to the creator.
+    expect(store.getState().deliver).toMatchObject({ phase: 'drawing', clip: first, storing: 'stored', exportId: 'export-1' });
+    deliver.cancel();
+    second.finish();
+    await second.done;
+    expect(store.getState().deliver).toMatchObject({ phase: 'cancelled', clip: first, storing: 'stored', exportId: 'export-1' });
+    expect(urls.revoke).not.toHaveBeenCalled();
+    expect(recordExport).toHaveBeenCalledTimes(1);
+
+    // One that is made takes its place, and the first is let go then.
+    recordExport.mockResolvedValueOnce({ ok: true, exportId: 'export-2' });
+    await deliver.start(plan);
+    expect(store.getState().deliver.clip).not.toBe(first);
+    expect(store.getState().deliver).toMatchObject({ phase: 'ready', storing: 'stored', exportId: 'export-2' });
+    expect(urls.revoke).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes on storing the first clip while a second export is drawn, and records it if the second is cancelled', async () => {
+    const { store, deliver, upload, recordExport, exporter } = studio({ mode: 'deliver' });
+    let sendFirst!: (path: string) => void;
+    upload.mockImplementationOnce(() => new Promise<string>((resolve) => (sendFirst = resolve)));
+    const first = deliver.start(plan);
+    await vi.waitFor(() => expect(sendFirst).toBeTypeOf('function'));
+    expect(store.getState().deliver.storing).toBe('storing');
+
+    let finish!: (outcome: LayoutExportOutcome) => void;
+    exporter.exportLayoutClip.mockImplementationOnce(() => new Promise<LayoutExportOutcome>((resolve) => (finish = resolve)));
+    const second = deliver.start(plan);
+    await vi.waitFor(() => expect(store.getState().deliver.phase).toBe('drawing'));
+    deliver.cancel();
+    finish(made());
+    await second;
+    // The first clip's files go up and it is recorded: the cancelled export took nothing from it.
+    sendFirst('uploads/user-1/street-crossing-layout.mp4');
+    await first;
+    expect(recordExport).toHaveBeenCalledTimes(1);
+    expect(store.getState().deliver).toMatchObject({ phase: 'cancelled', storing: 'stored', exportId: 'export-1' });
+  });
+
   it('makes the clip for a model, and refuses a shot the model cannot take', async () => {
     const fits = studio();
     await fits.deliver.start(plan, { model: model() });
@@ -402,15 +449,20 @@ describe('making and handing on a layout clip', () => {
   });
 
   it('stops storing a clip that another export, or leaving, has replaced', async () => {
-    const { store, deliver, upload, recordExport } = studio();
+    const { store, deliver, upload, recordExport, exporter } = studio();
     let release!: (path: string) => void;
     upload.mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)));
     const first = deliver.start(plan);
     await vi.waitFor(() => expect(release).toBeTypeOf('function'));
-    // Export again, pressed while the first clip is still going up.
+    // Export again, pressed while the first clip is still going up, and made before it is up.
+    let finish!: (outcome: LayoutExportOutcome) => void;
+    exporter.exportLayoutClip.mockImplementationOnce(() => new Promise<LayoutExportOutcome>((resolve) => (finish = resolve)));
     const second = deliver.start(plan);
+    await vi.waitFor(() => expect(store.getState().deliver.phase).toBe('drawing'));
+    finish(made());
+    await second;
     release('uploads/user-1/old.mp4');
-    await Promise.all([first, second]);
+    await first;
     // One record, of the second clip: the first clip's stills were never sent.
     expect(recordExport).toHaveBeenCalledTimes(1);
     expect(upload).toHaveBeenCalledTimes(4);

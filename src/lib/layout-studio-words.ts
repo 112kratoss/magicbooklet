@@ -129,6 +129,8 @@ export const LAYOUT_STUDIO_WORDS = {
     madeIn: (clip: { megabytes: string; seconds: string }) => `${clip.megabytes} MB, made in ${clip.seconds} s`,
     download: 'Download',
     storing: 'Saving the clip to your account',
+    /** Said in the studio's live region as storing ends: the button that appears is not announced by itself. */
+    stored: 'The clip is saved to your account. It can be used in the video creator.',
     storeFailed: 'The clip was not saved to your account, so the video creator cannot open it yet.',
     /** The staged clip is on record with another layout (this one became a copy): the same press sends it afresh. */
     storeClipInUse: 'This clip is stored with another layout. Try again to store it with this one.',

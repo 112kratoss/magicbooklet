@@ -88,6 +88,13 @@ export default function LayoutDeliverPanel() {
     if (phase === 'cancelled') controller.announce(words.cancelled);
     if (phase === 'failed') controller.announce(words.failed, 'refused');
   }, [phase, frames, controller]);
+  // And how storing ended: the sentence and the button that appear then are in no live region of
+  // their own (the "Saving" line, which is, has just been taken away).
+  const { storing, storeProblem } = state;
+  useEffect(() => {
+    if (storing === 'stored') controller.announce(words.stored);
+    if (storing === 'failed') controller.announce(storeProblem === 'clipInUse' ? words.storeClipInUse : words.storeFailed, 'refused');
+  }, [storing, storeProblem, controller]);
 
   const busy = phase === 'checking' || phase === 'drawing';
   const clip = state.clip;
@@ -111,17 +118,18 @@ export default function LayoutDeliverPanel() {
     if (clipUrl) clipRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
   }, [clipUrl]);
 
-  // The button that was pressed goes away as the export starts, and again as the clip arrives.
-  // The focus would fall to the page's body, outside the studio, where its keys are not heard and
-  // a screen reader is nowhere: it is kept with the actions.
+  // The button that was pressed goes away as the export starts, as the clip arrives, and as a
+  // clip that was not stored is tried again. The focus would fall to the page's body, outside the
+  // studio, where its keys are not heard and a screen reader is nowhere: it is kept with the actions.
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const phaseBefore = useRef(phase);
+  const actionsBefore = useRef(`${phase} ${storing}`);
   useEffect(() => {
-    if (phaseBefore.current === phase) return;
-    phaseBefore.current = phase;
+    const now = `${phase} ${storing}`;
+    if (actionsBefore.current === now) return;
+    actionsBefore.current = now;
     const focused = document.activeElement;
     if (!focused || focused === document.body) cardRef.current?.focus({ preventScroll: true });
-  }, [phase]);
+  }, [phase, storing]);
 
   // The player and the stills hold their shape before their pictures load, so the card is its
   // full height when it is scrolled to and nothing moves after.
@@ -243,8 +251,9 @@ export default function LayoutDeliverPanel() {
       </div>
 
       {/*
-        What can be done, under the cards and outside what scrolls: in sight whatever is above it
-        and however tall the text is, so no action is ever below the fold or cut by it.
+        What can be done, under the cards and outside what scrolls: in sight whatever is above it.
+        Where the column has no room for all of it and eight rems of cards (a short window, very
+        large text), it scrolls by itself, so no action is cut with no way to reach it.
       */}
       <div style={STUDIO_SPLIT_ACTIONS_STYLE} data-layout-studio-actions>
         <Surface variant="panel" padding="sm" className="rounded-3xl">

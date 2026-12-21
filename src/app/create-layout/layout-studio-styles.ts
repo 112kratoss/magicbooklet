@@ -56,9 +56,10 @@ export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   backgroundColor: 'var(--ui-surface-inset)',
 };
 /**
- * Deliver's side column is two parts: its cards, which scroll, over its actions, which do not. So
- * the actions are in sight however tall the cards and the text are, nothing scrolls under them,
- * and what is scrolled to (a card, a field the focus moves to) is never behind them.
+ * Deliver's side column is two parts: its cards, which scroll, over its actions. So the actions
+ * are in sight however tall the cards are, nothing scrolls under them, and what is scrolled to (a
+ * card, a field the focus moves to) is never behind them. The actions themselves are whole
+ * wherever the column has room for them and eight rems of cards; below that they scroll.
  */
 export const STUDIO_SPLIT_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem', overflow: 'hidden' };
 export const STUDIO_SPLIT_CARDS_STYLE: CSSProperties = {
@@ -75,7 +76,13 @@ export const STUDIO_SPLIT_CARDS_STYLE: CSSProperties = {
   paddingBottom: '1px',
   borderRadius: 'var(--ui-radius-2xl)',
 };
-export const STUDIO_SPLIT_ACTIONS_STYLE: CSSProperties = { flex: 'none' };
+/**
+ * The actions take the height they need, up to what leaves the cards eight rems (and the gap). A
+ * foot taller than that scrolls by itself: in a short window, or at very large text, a foot of an
+ * error, three buttons and a hint would otherwise shrink the cards to nothing and be cut by the
+ * column's edge, with nothing to scroll.
+ */
+export const STUDIO_SPLIT_ACTIONS_STYLE: CSSProperties = { flex: '0 1 auto', minHeight: 0, maxHeight: 'calc(100% - 8.75rem)', overflowY: 'auto' };
 export const STUDIO_ACTIONS_STACK_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0 0.75rem' };
 export const STUDIO_PROGRESS_STYLE: CSSProperties = { width: '100%', height: '0.5rem', accentColor: 'var(--ui-primary)' };
 

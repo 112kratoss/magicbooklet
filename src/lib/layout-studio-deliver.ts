@@ -134,12 +134,11 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       // The clip's own length and shape, held to what the model takes. The panel offers the change
       // that makes it fit and keeps Export from being pressed; this is the rule itself.
       if (model && layoutClipProblems({ duration: plan.endTime, fps: plan.fps, aspect: plan.aspect }, model).length > 0) return;
-      // A clip still being stored gives way to this one.
-      storing?.abort();
-      letGo(opened.deliver.clip);
-      held = null;
+      // The clip that is there stays, stored or being stored, until this one is made: an export
+      // that is cancelled, or fails, takes nothing away.
+      const before = opened.deliver.clip;
       // A shot that is playing would move the clock under the frames being drawn.
-      store.setState({ playing: false, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'checking', total: plan.frameCount } });
+      store.setState({ playing: false, deliver: { ...opened.deliver, phase: 'checking', done: 0, total: plan.frameCount } });
       // From the first moment, so a Cancel pressed while the encoder is still arriving is heard.
       const stop = new AbortController();
       making = stop;
@@ -175,10 +174,15 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       if (!outcome.ok) return over(outcome.reason);
       unwatch();
       if (making === stop) making = null;
+      // The new clip takes the old one's place: what was still being stored of the old is sent
+      // and recorded no further.
+      storing?.abort();
+      letGo(before);
       held = { clip: outcome.clip, firstFrame: outcome.firstFrame, lastFrame: outcome.lastFrame, sent: {}, recordUnanswered: false };
       set({
         phase: 'ready',
         storing: 'idle',
+        storeProblem: null,
         exportId: null,
         clip: {
           url: urls.create(outcome.clip),

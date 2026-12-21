@@ -21,7 +21,7 @@ test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 
 type StudioWindow = Window & { __layoutStudioTest?: { state(): { doc: unknown; layoutId: string | null; docVersion: number } } };
 
 type Stored = { title: string; docVersion: number; doc: unknown; updatedAt: string; summary: { scenes: number; shots: number; subjects: number } };
-type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Call = { method: string; path: string; body: Record<string, unknown> | null; key: string | null };
 
 interface LayoutServer {
   calls: Call[];
@@ -39,11 +39,15 @@ const MINUTE = 60_000;
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
   const server: LayoutServer = { calls: [], stored: new Map(), limit: 50, holdSaveMs: 0, conflicts: 0 };
   let created = 0;
+  // The layout each create key made: a create sent again under its key answers that layout, as
+  // the real route does (200, `replayed`), and makes no second one.
+  const madeByKey = new Map<string, string>();
   await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
     const body = ['GET', 'DELETE'].includes(request.method()) ? null : (request.postDataJSON() as Record<string, unknown>);
-    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
+    const key = request.headers()['idempotency-key'] ?? null;
+    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body, key });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
     const now = () => new Date().toISOString();
 
@@ -54,9 +58,16 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       return json(200, { layouts, limit: server.limit });
     }
     if (!id && request.method() === 'POST') {
+      const madeBefore = key ? madeByKey.get(key) : undefined;
+      const before = madeBefore ? server.stored.get(madeBefore) : undefined;
+      if (madeBefore && before) return json(200, { layout: { id: madeBefore, title: before.title, docVersion: before.docVersion }, replayed: true });
       const newId = `e2e-layout-${++created}`;
+      // Stored before the answer is held back: a page that goes away meanwhile has still made it.
       server.stored.set(newId, { title: String(body?.title ?? ''), docVersion: 1, doc: body?.doc, updatedAt: now(), summary: { scenes: 1, shots: 1, subjects: 0 } });
-      return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1 } });
+      if (key) madeByKey.set(key, newId);
+      if (server.holdSaveMs > 0) await new Promise((resolve) => setTimeout(resolve, server.holdSaveMs));
+      // The page that asked may be gone by now (a reload): there is nobody to answer.
+      return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1 } }).catch(() => undefined);
     }
     const layout = id ? server.stored.get(id) : undefined;
     if (!id || !layout) return json(404, { error: 'This layout was not found.', code: 'LAYOUT_NOT_FOUND' });
@@ -272,6 +283,13 @@ test.describe("Layout Studio's list of layouts", () => {
     expect(server.conflicts).toBe(0);
     expect(server.stored.get('layout-kitchen')!.docVersion).toBe(5);
     expect(server.calls.filter((call) => call.method === 'PATCH').map((call) => call.body?.docVersion)).toEqual([2, 3, 4]);
+    // And the list this Back opened waited for those saves: it was read after the last of them,
+    // so its first row is the layout as it now is, not as it was when Back was pressed.
+    await expect(rows(page)).toHaveCount(3, { timeout: 15_000 });
+    const lastSave = server.calls.map((call) => call.method).lastIndexOf('PATCH');
+    expect(server.calls.slice(lastSave + 1).some((call) => call.method === 'GET' && call.path === '/api/layouts')).toBe(true);
+    await expect(rows(page).nth(0)).toContainText('Kitchen two-shot');
+    await expect(rows(page).nth(0)).toContainText('Edited just now');
     server.holdSaveMs = 0;
     expect(pageErrors).toEqual([]);
   });
@@ -319,5 +337,85 @@ test.describe("Layout Studio's list of layouts", () => {
     await page.getByRole('link', { name: 'Your layouts' }).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page).first()).toContainText('Untitled layout');
+  });
+
+  test('a new layout reloaded while its first save is on its way opens that layout, not a second one', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await page.goto('/create-layout', { timeout: 0 });
+    await page.getByRole('group', { name: 'New layout' }).getByRole('link', { name: 'Blank layout' }).click();
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+
+    // The first change, and its create held on the server: the page says Saving, and is reloaded.
+    server.holdSaveMs = 8_000;
+    const create = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/layouts'));
+    await page.locator('[data-layout-studio-library] [data-asset]').first().click();
+    await page.locator('[data-layout-studio-armed]').getByRole('button', { name: 'Add it in the middle of the view' }).click();
+    const sent = await create;
+    const key = sent.headers()['idempotency-key'];
+    expect(key).toBeTruthy();
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
+    server.holdSaveMs = 0;
+    await page.reload({ timeout: 0 });
+
+    // The same entry, opened again: the studio asks by the create's key and opens what it made.
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/, COLD_PAGE);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
+    // The work is there, and there is one layout.
+    expect(await entityCount(page)).toBe(1);
+    expect(server.stored.size).toBe(1);
+    const creates = server.calls.filter((call) => call.method === 'POST');
+    expect(creates.map((call) => call.key)).toEqual([key, key]);
+
+    // A change now is a save of that layout, not a create.
+    await page.locator('[data-layout-studio-library] [data-asset]').first().click();
+    await page.locator('[data-layout-studio-armed]').getByRole('button', { name: 'Add it in the middle of the view' }).click();
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved', { timeout: 15_000 });
+    expect(server.calls.filter((call) => call.method === 'POST')).toHaveLength(2);
+    expect(server.stored.size).toBe(1);
+    expect(await entityCount(page)).toBe(2);
+  });
+
+  test('a layout that cannot be stored can still be left, by the bar and by Back, once the question is answered', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await seed(page, server);
+    // Every save of this layout is turned down: the account's storage is full.
+    await page.route(/\/api\/layouts\/layout-kitchen$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      return route.fulfill({ status: 413, contentType: 'application/json', body: JSON.stringify({ error: 'Your layouts have filled their storage.', code: 'LAYOUT_STORAGE_FULL' }) });
+    });
+    await page.goto('/create-layout', { timeout: 0 });
+    await rows(page).filter({ hasText: 'Kitchen two-shot' }).getByRole('link').click();
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('CHEF');
+    await page.getByLabel('Name', { exact: true }).press('Enter');
+    await expect(page.locator('[data-layout-studio-save]')).toContainText('Not saved', { timeout: 15_000 });
+
+    // The bar's link asks, and stays on a no.
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await page.getByRole('link', { name: 'Your layouts' }).click();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(question).toHaveCount(0);
+    await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
+
+    // Back asks the same, and stays on a no.
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
+    await expect(studioReady(page)).toBeVisible();
+
+    // And on a yes the link leads to the list, where a layout can be deleted to make room.
+    await page.getByRole('link', { name: 'Your layouts' }).click();
+    await question.getByRole('button', { name: 'Leave without saving' }).click();
+    await expect(page).toHaveURL(/\/create-layout$/);
+    await expect(rows(page)).toHaveCount(3, { timeout: 15_000 });
   });
 });
