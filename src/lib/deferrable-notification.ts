@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { after } from 'next/server';
+
 import { logBackendError } from '@/lib/backend-logger';
 
 /**
@@ -8,6 +10,19 @@ import { logBackendError } from '@/lib/backend-logger';
  * answer back.
  */
 export type RunAfterResponse = (task: () => Promise<unknown>) => void;
+
+/**
+ * Next's `after`, which takes a task only inside a request. Outside one (a test, a script) it throws,
+ * and the task runs at once instead, so work handed over to go on behind an answer, a background
+ * Enhance's writing and its charge among it, is never dropped.
+ */
+export function runAfterResponseOrNow(task: () => Promise<unknown>): void {
+  try {
+    after(task);
+  } catch {
+    void task();
+  }
+}
 
 /**
  * Once something is recorded, what is left is telling the other person: a

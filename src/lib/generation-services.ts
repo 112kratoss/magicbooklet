@@ -3987,13 +3987,19 @@ export async function startVideoGeneration(params: {
         const input: Record<string, unknown> = {
           prompt: compiledPrompt,
           resolution: isSeedancePreview ? '480p' : resolution,
-          aspect_ratio: aspectRatio,
+          // bytedance/seedance-2-5-flash: "First-frame and first-and-last-frame requests only
+          // support `adaptive`", so a run that sends a frame follows its picture there.
+          aspect_ratio: model === 'seedance-2-5-flash' && effectiveReferenceMode === 'frames' && frameImageUrls.length > 0
+            ? 'adaptive'
+            : aspectRatio,
           duration,
           generate_audio: soundEnabled,
           web_search: false,
-          // Still listed for 2.5; `deprecated: true` for Seedance 2 and Fast, and gone
-          // from Mini's spec, so only 2.5 is sent it.
-          ...(model === 'seedance-2-5' ? { return_last_frame: false } : {}),
+          // Still listed for 2.5, 2.6 and 2.5 Flash; `deprecated: true` for Seedance 2 and
+          // Fast, and gone from Mini's spec, so only those three are sent it.
+          ...(model === 'seedance-2-5' || model === 'seedance-2-6' || model === 'seedance-2-5-flash'
+            ? { return_last_frame: false }
+            : {}),
           ...(isSeedancePreview ? { draft: true } : {}),
         };
 

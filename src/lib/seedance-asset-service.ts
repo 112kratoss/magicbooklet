@@ -58,9 +58,16 @@ type ResolveStoredMediaUrl = typeof defaultResolveStoredMediaUrl;
 /**
  * The models that run prepared assets (`isSeedance2VideoModelId`). An asset is prepared before
  * the run names its model and runs on any of them, so its track is held to the formats every one
- * takes: WAV and MP3 today (2.5 also takes AAC and Ogg, the others do not).
+ * takes: WAV and MP3 today (2.5 and 2.6 also take AAC and Ogg, the others do not).
  */
-const SEEDANCE_ASSET_MODEL_IDS = ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5'] as const;
+const SEEDANCE_ASSET_MODEL_IDS = [
+  'seedance-2',
+  'seedance-2-fast',
+  'seedance-2-mini',
+  'seedance-2-5',
+  'seedance-2-6',
+  'seedance-2-5-flash',
+] as const;
 
 function seedanceAssetTrackFormats(): readonly string[] {
   const [first = [], ...rest] = SEEDANCE_ASSET_MODEL_IDS.map((modelId) => providerReferenceTrackFormats(modelId) ?? []);

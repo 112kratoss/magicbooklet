@@ -1114,6 +1114,26 @@ describe('collectBackendHealth', () => {
       expect(others.dependencies.slowAfterMs).toBe(15_000);
     });
 
+    it('leaves an Advanced Enhance\'s model out of the failures and slow calls, under names of its own', async () => {
+      const advanced = (row: Record<string, unknown>) => enhancerRow({ service_name: 'KIE prompt enhancer advanced', timeout_ms: 115_000, ...row });
+      const { dependencies, codes } = await providerHealth([
+        advanced({ outcome: 'success', duration_ms: 92_000, status: 200 }),
+        advanced({ outcome: 'timeout', duration_ms: 115_000, error_name: 'TimeoutError' }),
+        advanced({ outcome: 'http_error', duration_ms: 4_000, status: 500 }),
+        answered(14_000),
+      ]);
+
+      expect(codes).toEqual([]);
+      expect(dependencies).toMatchObject({
+        status: 'ok',
+        recentEventCount: 4,
+        failedEventCount: 0,
+        timeoutCount: 0,
+        slowCount: 0,
+        countsByOutcome: { advanced_enhance_answered: 1, advanced_enhance_fell_back: 2, success: 1 },
+      });
+    });
+
     it('reads the name each row was recorded under', async () => {
       const { db } = await providerHealth([]);
 

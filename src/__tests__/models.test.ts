@@ -513,6 +513,36 @@ describe('Model Pricing', () => {
             }
             expect(Object.keys(IDEOGRAM_4_6_IMAGE_SIZES).sort()).toEqual([...IMAGE_MODELS['ideogram-4.6-dev'].aspectRatios].sort());
         });
+
+        it('prices Seedance 2.6 per second by resolution, at the lower rate with a clip (2026-12-21)', () => {
+            // docs/model-api-references/seedance-2-6.md: 66.5 / 167.5 / 267 credits/s at 720p /
+            // 1080p / 4k without a clip, 40.5 / 100.5 / 165.5 with one; the total rounds up.
+            expect(getVideoCost('seedance-2-6', { resolution: '720p', durationSeconds: 5 })).toBe(333);
+            expect(getVideoCost('seedance-2-6', { resolution: '720p', durationSeconds: 5, hasReferenceVideo: true })).toBe(203);
+            expect(getVideoCost('seedance-2-6', { resolution: '1080p', durationSeconds: 10 })).toBe(1675);
+            expect(getVideoCost('seedance-2-6', { resolution: '1080p', durationSeconds: 10, hasReferenceVideo: true })).toBe(1005);
+            expect(getVideoCost('seedance-2-6', { resolution: '4k', durationSeconds: 30 })).toBe(8010);
+            expect(getVideoCost('seedance-2-6', { resolution: '4k', durationSeconds: 5, hasReferenceVideo: true })).toBe(828);
+            expect(getVideoCost('seedance-2-6', {})).toBe(333);
+            expect(VIDEO_MODELS['seedance-2-6'].resolutions).toEqual(['720p', '1080p', '4k']);
+            expect(getVideoDurationRange('seedance-2-6')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('seedance-2-6', 3)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6', 31)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6', -1)).toBe(false);
+        });
+
+        it('prices Seedance 2.5 Flash per second at 480p and 720p, at the lower rate with a clip (2026-12-21)', () => {
+            // docs/model-api-references/seedance-2-6.md: 18.5 / 41 credits/s at 480p / 720p without a
+            // clip, 11.5 / 25.5 with one; the total rounds up.
+            expect(getVideoCost('seedance-2-5-flash', { resolution: '480p', durationSeconds: 5 })).toBe(93);
+            expect(getVideoCost('seedance-2-5-flash', { resolution: '480p', durationSeconds: 4 })).toBe(74);
+            expect(getVideoCost('seedance-2-5-flash', { resolution: '480p', durationSeconds: 5, hasReferenceVideo: true })).toBe(58);
+            expect(getVideoCost('seedance-2-5-flash', { resolution: '720p', durationSeconds: 30 })).toBe(1230);
+            expect(getVideoCost('seedance-2-5-flash', { resolution: '720p', durationSeconds: 5, hasReferenceVideo: true })).toBe(128);
+            expect(VIDEO_MODELS['seedance-2-5-flash'].resolutions).toEqual(['480p', '720p']);
+            expect(getVideoDurationRange('seedance-2-5-flash')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('seedance-2-5-flash', 31)).toBe(false);
+        });
     });
 
     describe('video duration metadata', () => {
