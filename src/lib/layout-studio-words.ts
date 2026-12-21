@@ -197,6 +197,8 @@ export const LAYOUT_STUDIO_WORDS = {
     cameraTitle: 'Camera',
     lens: 'Lens',
     lensValue: (mm: number) => `${mm} mm`,
+    lensNone: 'No lens set',
+    lensSetsAll: 'The camera changes lens during this shot. Choosing a lens here sets it for the whole shot.',
     frame: 'Frame',
     frameOf: (name: string) => `Framing ${name}`,
     cameraMove: 'Camera move',
@@ -287,6 +289,7 @@ export const LAYOUT_STUDIO_EDITS = {
   refused: (reason: string) => `That change can't be made: ${reason}`,
   nothingSelected: 'Select something first.',
   needsPerson: 'Select a person first.',
+  needsView: 'The 3D view is not running, so the camera has no place to be put.',
   needsSubject: 'Add someone or something to the scene first.',
   camera: 'the camera',
 } as const;

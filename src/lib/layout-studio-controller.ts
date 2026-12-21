@@ -31,7 +31,9 @@ import {
   selectionIsCamera,
   selectionSubjectIds,
   shotOf,
+  takeOf,
   type ViewportGesture,
+  type ViewSelection,
 } from './layout-view-host';
 
 /** What the controller asks of the 3D view. The view is absent in a unit test and before it mounts. */
@@ -116,6 +118,50 @@ export function nextEntityId(doc: LayoutDoc, assetId: string): string {
   }
 }
 
+/** Whether two pieces of a layout read the same: plain data, compared without building anything. */
+export function sameLayoutData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    if (a.length !== other.length) return false;
+    for (let index = 0; index < a.length; index++) if (!sameLayoutData(a[index], other[index])) return false;
+    return true;
+  }
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one).filter((key) => one[key] !== undefined);
+  if (keys.length !== Object.keys(other).filter((key) => other[key] !== undefined).length) return false;
+  for (const key of keys) if (!sameLayoutData(one[key], other[key])) return false;
+  return true;
+}
+
+/**
+ * The selection held to what a document still has: after an undo or a redo, what was selected may
+ * be gone. A group loses its missing members (one left is one subject selected), a mark that is
+ * gone falls back to its subject, and a subject that is gone leaves nothing selected. The very
+ * selection it was given when nothing is missing.
+ */
+export function selectionIn(state: Pick<LayoutStudioState, 'doc' | 'sceneId' | 'shotId' | 'selection'>): ViewSelection {
+  const selection = state.selection;
+  if (!selection || selection.kind === 'camera') return selection;
+  const scene = sceneOf(state);
+  const has = (entityId: string): boolean => scene?.entities.some((entity) => entity.id === entityId) ?? false;
+  if (selection.kind === 'entity') return has(selection.entityId) ? selection : null;
+  if (selection.kind === 'entities') {
+    const left = selection.entityIds.filter(has);
+    if (left.length === selection.entityIds.length) return selection;
+    return left.length === 0 ? null : left.length === 1 ? { kind: 'entity', entityId: left[0] } : { kind: 'entities', entityIds: left };
+  }
+  if (selection.entityId === CAMERA_LANE_ID) {
+    return shotOf(state)?.camera.marks.some((key) => key.id === selection.markId) ? selection : { kind: 'camera' };
+  }
+  if (!has(selection.entityId)) return null;
+  const marks = takeOf(state)?.tracks.find((track) => track.entityId === selection.entityId)?.marks ?? [];
+  return marks.some((mark) => mark.id === selection.markId) ? selection : { kind: 'entity', entityId: selection.entityId };
+}
+
 export function createLayoutStudioController(store: LayoutStudioStore): LayoutStudioController {
   let history: LayoutHistory = EMPTY_LAYOUT_HISTORY;
   let view: LayoutStudioViewPort | null = null;
@@ -129,9 +175,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   /** A document that differs from the stored one is unsaved, whether or not it has ever been stored. */
   const changed = (doc: LayoutDoc): Partial<LayoutStudioState> => {
     // A layout that waits on its creator's answer about a newer copy stays waiting.
-    const waiting = store.getState().saveState === 'conflict';
+    const state = store.getState();
+    const waiting = state.saveState === 'conflict';
     return {
       doc,
+      // An undo or a redo may have taken what was selected out of the layout.
+      selection: selectionIn({ doc, sceneId: state.sceneId, shotId: state.shotId, selection: state.selection }),
       saveState: waiting ? 'conflict' : 'unsaved',
       // A change is a new try at storing the layout: what was wrong with the last one is no longer said.
       ...(waiting ? {} : { saveProblem: null }),
@@ -153,6 +202,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     if (!before || ops.length === 0) return false;
     const after = apply(before, ops);
     if (!after) return false;
+    // An edit that changes nothing (the colour it already has) is no undo step and no save.
+    if (sameLayoutData(before, after)) return true;
     history = recordLayoutEdit(history, { label, before, after });
     store.setState(changed(after));
     say(label, 'done');
@@ -166,6 +217,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const before = starting ? current : liveEdit!.before;
     const after = apply(before, ops);
     if (!after) return false;
+    // A step that leaves the layout as it is: nothing to record, and nothing to store.
+    if (sameLayoutData(current, after)) return true;
     history = starting ? recordLayoutEdit(history, { label, before, after }) : amendLayoutEdit(history, after, label);
     liveEdit = { key, before };
     store.setState(changed(after));
@@ -198,6 +251,33 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const state = store.getState();
     const open = shot();
     return open ? snapToFrame(state.time, open.fps, open.duration) : 0;
+  };
+
+  /** Keys the camera where the view is, at the view's own lens or the one given. */
+  const cameraHere = (label: string, focalLengthMm?: number): boolean => {
+    const open = shot();
+    if (!open) return false;
+    // The place comes from the 3D view: where that could not start there is none to take.
+    if (!view) {
+      say(EDITS.needsView, 'refused');
+      return false;
+    }
+    const pose = view.viewPose();
+    return commit(label, [
+      {
+        op: 'add_camera_mark',
+        shotId: open.id,
+        mark: {
+          time: frameTime(),
+          x: round(pose.x),
+          y: Math.max(0.1, round(pose.y)),
+          z: round(pose.z),
+          panDeg: degrees(pose.pan),
+          tiltDeg: degrees(pose.tilt),
+          focalLengthMm: focalLengthMm ?? round(pose.focalLength),
+        },
+      },
+    ]);
   };
 
   const controller: LayoutStudioController = {
@@ -433,7 +513,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const open = shot();
       if (!open) return;
       const keys = open.camera.marks;
-      if (keys.length === 0) return controller.setCameraHere();
+      // No key yet: the camera is put where the view is, at the lens that was chosen.
+      if (keys.length === 0) return void cameraHere(EDITS.lensChanged(focalLengthMm), focalLengthMm);
       edit(
         isLive,
         'lens',
@@ -442,16 +523,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       );
     },
     setCameraHere() {
-      const open = shot();
-      if (!open || !view) return;
-      const pose = view.viewPose();
-      commit(EDITS.cameraKeyAdded, [
-        {
-          op: 'add_camera_mark',
-          shotId: open.id,
-          mark: { time: frameTime(), x: round(pose.x), y: Math.max(0.1, round(pose.y)), z: round(pose.z), panDeg: degrees(pose.pan), tiltDeg: degrees(pose.tilt), focalLengthMm: round(pose.focalLength) },
-        },
-      ]);
+      cameraHere(EDITS.cameraKeyAdded);
     },
     setShot(change) {
       const open = shot();
