@@ -55,10 +55,9 @@ const REFERENCE_VIDEO_SECONDS_CAPS: Record<string, number> = {
   'seedance-2-fast': 15,
   'seedance-2-mini': 15,
   'seedance-2-5': 30,
-  // bytedance/seedance-2-6 and -2-5-flash: "Total duration of reference videos must not exceed
-  // 30 seconds", as 2.5's.
+  // bytedance/seedance-2-6: "Total duration of reference videos must not exceed 30 seconds", as
+  // 2.5's. seedance-2-5-flash is sent no clip (generation-model-catalog.ts).
   'seedance-2-6': 30,
-  'seedance-2-5-flash': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds".
   'wan-3.0': 15,
@@ -898,7 +897,8 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'seedance-2-mini':
     case 'seedance-2-5':
     // Kie bills 2.6 and 2.5 Flash as 2.5: with a clip, the lower rate × (clip seconds + output
-    // seconds); without, the higher rate × output seconds (seedance-2-6.md).
+    // seconds); without, the higher rate × output seconds (seedance-2-6.md). Flash is sent no
+    // clip yet, so only its no-clip rate is reached.
     case 'seedance-2-6':
     case 'seedance-2-5-flash':
       return seedanceReferencePricing(model);

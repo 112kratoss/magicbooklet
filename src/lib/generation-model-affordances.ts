@@ -207,15 +207,14 @@ function legacyFallbackAffordances(
     referenceVideos: {
       max: isKling ? 0 : references.videos,
       // Mirrors referenceAssetCapSeconds in generation-model-catalog.
-      maxDurationSeconds: modelId === 'seedance-2-5'
-        || modelId === 'seedance-2-6'
-        || modelId === 'seedance-2-5-flash'
-        || modelId === 'gemini-omni-video'
-        || modelId === 'gemini-omni-1.1-flash'
-        ? 30
-        : modelId === 'happywan'
-          ? 45
-          : (modelId.startsWith('seedance-2') || modelId === 'minimax-h3' || modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' ? 15 : null),
+      // seedance-2-5-flash is sent no clip yet.
+      maxDurationSeconds: modelId === 'seedance-2-5-flash'
+        ? null
+        : modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
+          ? 30
+          : modelId === 'happywan'
+            ? 45
+            : (modelId.startsWith('seedance-2') || modelId === 'minimax-h3' || modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' ? 15 : null),
     },
     referenceAudios: { max: references.audios },
     frames: {

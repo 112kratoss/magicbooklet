@@ -994,9 +994,10 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     case 'seedance-2-5':
     case 'seedance-2-6':
       return { videos: 10, audios: 10 };
-    // Flash takes 5 clips and 5 tracks, 30 s of each in total.
+    // Flash takes 5 tracks, 30 s in total, and no clip yet: Kie takes its clips at 480p or
+    // 720p only, which nothing checks before the hold (generation-model-catalog.ts).
     case 'seedance-2-5-flash':
-      return { videos: 5, audios: 5 };
+      return { videos: 0, audios: 5 };
     case 'wan-2.7':
       return { videos: 5, audios: 1 };
     case 'minimax-h3':

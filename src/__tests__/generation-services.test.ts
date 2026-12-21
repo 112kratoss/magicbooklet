@@ -6145,21 +6145,35 @@ describe('generation services', () => {
       expect(sixFrames.body.input.aspect_ratio).toBe('9:16');
     });
 
-    it('lets Seedance 2.5 Flash send five clips and five tracks', async () => {
-      const referenceVideoUrls = [1, 2, 3, 4, 5].map((index) => `https://cdn.example.com/clip-${index}.mp4`);
+    it('lets Seedance 2.5 Flash send five tracks, and refuses a clip before anything is held', async () => {
       const referenceAudioUrls = [1, 2, 3, 4, 5].map((index) => `https://cdn.example.com/track-${index}.mp3`);
       const { body } = await startSeedance({
         model: 'seedance-2-5-flash',
         resolution: '480p',
         referenceMode: 'elements',
-        referenceVideoUrls,
         referenceAudioUrls,
       });
+      expect(body).toMatchObject({ model: 'bytedance/seedance-2-5-flash', input: { reference_audio_urls: referenceAudioUrls } });
+      expect(body.input).not.toHaveProperty('reference_video_urls');
 
-      expect(body).toMatchObject({
-        model: 'bytedance/seedance-2-5-flash',
-        input: { reference_video_urls: referenceVideoUrls, reference_audio_urls: referenceAudioUrls },
-      });
+      // Kie takes Flash's clips at 480p or 720p only, which nothing measures before the hold.
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const { supabase, generations } = createSupabaseMock();
+      vi.mocked(fetch).mockClear();
+      await expect(startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'Cut to the beat of the clip.',
+        model: 'seedance-2-5-flash',
+        duration: 5,
+        aspectRatio: '16:9',
+        resolution: '480p',
+        referenceMode: 'elements',
+        referenceVideoUrls: ['https://cdn.example.com/clip-1.mp4'],
+      })).rejects.toThrow();
+      expect(generations).toHaveLength(0);
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
     });
   });
 

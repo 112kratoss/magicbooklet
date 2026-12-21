@@ -227,18 +227,22 @@ describe('seedance-2-6-flash-20261221 release', () => {
     expect(getVideoCost('seedance-2-6', { resolution: '1080p', durationSeconds: 10 })).toBe(1675);
   });
 
-  it('quotes Seedance 2.5 Flash at 18.5 / 41 a second, and 11.5 / 25.5 over clip and output seconds', () => {
+  it('quotes Seedance 2.5 Flash at 18.5 / 41 a second, with pictures and tracks but no clip', () => {
     expect(options('seedance-2-5-flash', 'resolution')).toEqual(['480p', '720p']);
     expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 5 })).toBe(93);
     expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 4 })).toBe(74);
     expect(quote('seedance-2-5-flash', { resolution: '720p', duration: 30 })).toBe(1230);
-    expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, [clip(4)])).toBe(104);
-    expect(quote('seedance-2-5-flash', { resolution: '720p', duration: 5, referenceMode: 'elements' }, [clip(10)])).toBe(383);
-    // Flash's arrays stop at 10 pictures, 5 clips and 5 tracks.
-    expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, pictures(10))).toBe(93);
+    // Flash takes 10 pictures and 5 tracks. Kie takes its clips at 480p or 720p only, which
+    // nothing measures before the hold, so no clip slot is published (seedance-2-6.md).
+    expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, [...pictures(10), ...[2, 2, 2, 2, 2].map(track)])).toBe(93);
     expect(() => quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, pictures(11))).toThrow();
-    expect(() => quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, [2, 2, 2, 2, 2, 2].map(clip))).toThrow();
     expect(() => quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, [2, 2, 2, 2, 2, 2].map(track))).toThrow();
+    expect(() => quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'elements' }, [clip(4)])).toThrow();
+    const inputModes = published.get('seedance-2-5-flash')!.inputModes;
+    expect(inputModes?.length).toBeGreaterThan(0);
+    const slots = (inputModes ?? []).flatMap((mode) => mode.slots.map((slot) => slot.key));
+    expect(slots).toContain('audioReferences');
+    expect(slots).not.toContain('videoReferences');
     expect(quote('seedance-2-5-flash', { resolution: '480p', duration: 5, referenceMode: 'frames' }, [startFrame])).toBe(93);
     expect(() => quote('seedance-2-5-flash', { resolution: '1080p', duration: 5 })).toThrow();
     expect(getVideoCost('seedance-2-5-flash', { resolution: '720p', durationSeconds: 30 })).toBe(1230);

@@ -5,7 +5,7 @@
     "schemaVersion": 2,
     "revision": "seedance-2-6-flash-20261221",
     "basedOnRevision": "kie-rules-20261216",
-    "changeNote": "Add Seedance 2.6 (720p, 1080p or 4K; 30 pictures, 10 clips, 10 tracks; 66.5/167.5/267 credits a second, 40.5/100.5/165.5 with a clip) and Seedance 2.5 Flash (480p or 720p; 10 pictures, 5 clips, 5 tracks; 18.5/41 credits a second, 11.5/25.5 with a clip), 4–30 s with sound on or off, on web and mobile, from Kie's specs and prices of 2026-12-21.",
+    "changeNote": "Add Seedance 2.6 (720p, 1080p or 4K; 30 pictures, 10 clips, 10 tracks; 66.5/167.5/267 credits a second, 40.5/100.5/165.5 with a clip) and Seedance 2.5 Flash (480p or 720p; 10 pictures and 5 tracks, no clip yet; 18.5/41 credits a second), 4–30 s with sound on or off, on web and mobile, from Kie's specs and prices of 2026-12-21.",
     "createdBy": "catalog-operations"
   },
   "upgrade": {
@@ -539,9 +539,7 @@
             "max": 10,
             "supportsNaming": true
           },
-          "videoReferences": {
-            "max": 5
-          },
+          "videoReferences": null,
           "audioReferences": {
             "max": 5
           },
@@ -610,17 +608,6 @@
                 "supportsNaming": true
               },
               {
-                "key": "videoReferences",
-                "kind": "video",
-                "role": "reference",
-                "label": "Reference videos",
-                "min": 0,
-                "max": 5,
-                "durationMetadata": "required",
-                "maxDurationSeconds": 30,
-                "minDurationSeconds": 2
-              },
-              {
                 "key": "audioReferences",
                 "kind": "audio",
                 "role": "reference",
@@ -634,16 +621,7 @@
             ]
           }
         ],
-        "inputConstraints": [
-          {
-            "type": "combined-duration",
-            "slotKeys": [
-              "videoReferences"
-            ],
-            "max": 30,
-            "message": "Reference videos may be at most 30 seconds in total."
-          }
-        ]
+        "inputConstraints": []
       },
       "webEnabled": true,
       "mobileEnabled": true,
@@ -725,15 +703,6 @@
             ],
             "field": "startFrame",
             "message": "Add a start frame to use an end frame with this model."
-          },
-          {
-            "type": "combined-duration",
-            "slotKeys": [
-              "videoReferences"
-            ],
-            "max": 30,
-            "field": "videos",
-            "message": "Reference videos may be at most 30 seconds in total."
           },
           {
             "type": "combined-duration",

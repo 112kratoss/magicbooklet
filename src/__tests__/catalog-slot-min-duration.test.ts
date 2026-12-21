@@ -77,7 +77,6 @@ describe('the shortest clip a slot takes', () => {
       'seedance-2-5 audioReferences 2',
       'seedance-2-5 videoReferences 2',
       'seedance-2-5-flash audioReferences 2',
-      'seedance-2-5-flash videoReferences 2',
       'seedance-2-6 audioReferences 2',
       'seedance-2-6 videoReferences 2',
       'seedance-2-fast audioReferences 2',

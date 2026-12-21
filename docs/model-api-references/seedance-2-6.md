@@ -43,6 +43,7 @@ Both bodies are Seedance 2.5's field for field (`prompt`, `first_frame_url`, `la
 | `reference_audio_urls` `maxItems` | 10 | 10 | 5 |
 | Track formats | wav, mp3, aac, ogg | wav, mp3, aac, ogg (2-6:243) | wav, mp3 (2-5-flash:258) |
 | Frames and `aspect_ratio` | any ratio | any ratio | "First-frame and first-and-last-frame requests only support `adaptive`" (2-5-flash:376-378) |
+| Reference clips | mp4, mov, mkv; 480p or 720p, 409,600–927,408 pixels | mp4, mov, mkv; no resolution or pixel rule | mp4, mov; 480p or 720p, 409,600–927,408 pixels; 24–60 fps; 200 MB (2-5-flash:213-243) |
 
 Common to all three:
 
@@ -88,8 +89,17 @@ A run's total rounds up to whole credits: 2.6 at 720p for 5 s is 333 credits, Fl
 
 - App ids `seedance-2-6` and `seedance-2-5-flash`, provider `seedance`, in the Seedance 2 family
   (`isSeedance2VideoModelId`): 2.5's request body, prepared assets, reference pricing and caps.
-- 2.6: 720p, 1080p, 4k; 30 pictures, 10 clips, 10 tracks. Flash: 480p, 720p; 10 pictures, 5
-  clips, 5 tracks; a frames run is sent `aspect_ratio: adaptive`.
+- 2.6: 720p, 1080p, 4k; 30 pictures, 10 clips, 10 tracks. Flash: 480p, 720p; 10 pictures and 5
+  tracks; a frames run is sent `aspect_ratio: adaptive`.
+- Flash is offered **no reference clip** (review of PR 1138, 2026-12-21): Kie takes its clips at
+  480p or 720p only, and nothing measures a clip's size before the hold, so a phone's 1080p clip
+  would hold credits, fail at Kie and be refunded. A clip slot returns once the start checks a
+  clip's size or scales it to 720p. Seedance 2.5's spec states the same clip rule and the app
+  does not check it either (unchanged here).
+- **Rollout order:** merge, then the app OTA that carries `isSeedance2VideoModelId` with the two
+  ids, then publish the release. An app without that OTA never offers to prepare a Seedance asset
+  for these ids, so a real person's picture or clip goes as a plain link and Kie refuses it after
+  the hold (refunded). Prices and ordinary references are right either way.
 - 4–30 s, default 5; the six fixed ratios (not `adaptive` as a choice); Sound on or off. Not
   offered: `duration: -1` (cannot be priced before the run), `omni_reference_task_type`, draft.
 - Enhance aliases both to Seedance 2.5's playbook (same body, same ByteDance prompt guide).
