@@ -96,6 +96,23 @@ describe("Deliver's panel", () => {
     expect(screen.getByText('Seedance 2.6 may follow a layout only loosely. Seedance 2.5 is the model documented to follow one.')).toBeTruthy();
   });
 
+  it('scrolls its cards as one region that ends past the last card, over actions that do not scroll', () => {
+    const { show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const cards = document.querySelector('[data-layout-studio-deliver-cards]') as HTMLElement;
+    const foot = document.querySelector('[data-layout-studio-actions]') as HTMLElement;
+    expect(cards.style.overflowY).toBe('auto');
+    expect(cards.style.minHeight).toBe('0px');
+    // A browser snaps the region's height and its content's to whole pixels separately. At a text
+    // size that makes them fractional (110%: a rem of 17.6px) the scroll could stop up to a pixel
+    // short of the last card's edge, as it did on CI's fonts. The region ends a pixel past the card.
+    expect(cards.style.paddingBottom).toBe('1px');
+    // The actions are beside the region, not in it: nothing scrolls under them.
+    expect(cards.contains(foot)).toBe(false);
+    expect(foot.style.flex).toMatch(/^(none|0 0 auto)$/);
+    expect(foot.parentElement).toBe(cards.parentElement);
+  });
+
   it('offers what the catalog lists: a model it withdraws goes, and one whose clip slot it takes away', () => {
     Object.assign(served, {
       catalog: { models: CATALOG.filter((model) => model.id !== 'wan-2.7') },

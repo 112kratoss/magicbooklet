@@ -143,9 +143,12 @@ async function openStudio(page: Page, address = '/create-layout?new=sample'): Pr
 
 /**
  * How Deliver's column stands, measured and not assumed from one machine's fonts: its cards scroll
- * as one region over its actions. Every action is whole inside the column and nothing lies over
- * it; no card lies over another and nothing inside a card scrolls by itself; the first card and the
- * last can be scrolled to; and every control in a card can be brought whole into the region.
+ * as one region over its actions. What a person needs of it: every action whole inside the column
+ * with nothing over it; no card over another and nothing inside a card scrolling by itself; every
+ * card, the first and the last included, able to be brought whole into the region, top edge and
+ * bottom edge (`cardsCut` names any that cannot, with how far short); and every control in a card
+ * able to be brought whole into the region. The numbers are in what is returned, so a failure on a
+ * runner with other fonts says by how much.
  */
 const deliverStanding = (page: Page) =>
   page.evaluate(() => {
@@ -191,7 +194,19 @@ const deliverStanding = (page: Page) =>
     cards.scrollTop = 0;
     const firstCardReached = cards.firstElementChild!.getBoundingClientRect().top >= region().top - 0.5;
     cards.scrollTop = cards.scrollHeight;
-    const lastCardReached = cards.lastElementChild!.getBoundingClientRect().bottom <= region().bottom + 0.5;
+    // Past the region's bottom edge once scrolled to the end: more than half a pixel is a card
+    // whose edge a person cannot reach.
+    const lastCardBelowBy = cards.lastElementChild!.getBoundingClientRect().bottom - region().bottom;
+    const lastCardReached = lastCardBelowBy <= 0.5;
+    // Every card in turn: its top edge and its bottom edge can each be brought inside the region,
+    // to within a pixel (a scroll lands on a whole pixel, and an edge may sit between two).
+    const cardsCut = [...cards.children].flatMap((card, index) => {
+      card.scrollIntoView({ block: 'start' });
+      const above = region().top - card.getBoundingClientRect().top;
+      card.scrollIntoView({ block: 'end' });
+      const below = card.getBoundingClientRect().bottom - region().bottom;
+      return above > 1 || below > 1 ? [{ card: index, above: Math.round(above * 100) / 100, below: Math.round(below * 100) / 100 }] : [];
+    });
     const unreachable = [...cards.querySelectorAll('button, a, select, input, video')]
       .filter((control) => {
         control.scrollIntoView({ block: 'nearest' });
@@ -206,7 +221,12 @@ const deliverStanding = (page: Page) =>
       innerScrollers,
       firstCardReached,
       lastCardReached,
+      lastCardBelowBy: Math.round(lastCardBelowBy * 100) / 100,
+      cardsCut,
       unreachable,
+      // How far the region scrolls, and its own height: fractional where the text size makes a rem so.
+      scrollRange: cards.scrollHeight - cards.clientHeight,
+      regionHeight: Math.round(region().height * 100) / 100,
       // The actions are under the cards, not over them, and leave the cards room to be read.
       footUnderCards: foot.getBoundingClientRect().top >= region().bottom - 0.5,
       cardsHeight: Math.round(region().height),
@@ -222,7 +242,7 @@ async function setTextScale(page: Page, percent: number): Promise<void> {
 }
 
 const TEXT_SCALES = [100, 110, 125];
-const STANDS = { overlaps: [], innerScrollers: 0, firstCardReached: true, lastCardReached: true, unreachable: [], footUnderCards: true };
+const STANDS = { overlaps: [], innerScrollers: 0, firstCardReached: true, lastCardReached: true, cardsCut: [], unreachable: [], footUnderCards: true };
 
 type Mp4Box = { type: string; start: number; end: number };
 

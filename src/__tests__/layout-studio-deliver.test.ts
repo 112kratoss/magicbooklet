@@ -251,6 +251,19 @@ describe('making and handing on a layout clip', () => {
     expect(left.recordExport).not.toHaveBeenCalled();
   });
 
+  it('stops the export when the view it draws with is taken down', async () => {
+    // The studio left for the list, or a 3D context lost: there is no canvas to draw the rest on.
+    const { store, deliver, drawing, upload, recordExport } = studio({ mode: 'deliver' });
+    const export_ = await drawing();
+    deliver.attachFrames(null);
+    expect(export_.signal().aborted).toBe(true);
+    export_.finish();
+    await export_.done;
+    expect(store.getState().deliver).toMatchObject({ phase: 'cancelled', clip: null });
+    expect(upload).not.toHaveBeenCalled();
+    expect(recordExport).not.toHaveBeenCalled();
+  });
+
   it('makes the clip for a model, and refuses a shot the model cannot take', async () => {
     const fits = studio();
     await fits.deliver.start(plan, { model: model() });

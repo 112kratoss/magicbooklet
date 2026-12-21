@@ -68,6 +68,11 @@ export const STUDIO_SPLIT_CARDS_STYLE: CSSProperties = {
   flex: '1 1 0%',
   minHeight: 0,
   overflowY: 'auto',
+  // The region ends a pixel past its last card. A browser snaps a scroll region's height and its
+  // content's to whole pixels separately, so where they are fractional (text at 110% makes a rem
+  // 17.6px) the scroll can stop up to a pixel short of the last card's edge: the Linux runner did,
+  // at 110% alone, where 100% and 125% keep every rem a whole pixel.
+  paddingBottom: '1px',
   borderRadius: 'var(--ui-radius-2xl)',
 };
 export const STUDIO_SPLIT_ACTIONS_STYLE: CSSProperties = { flex: 'none' };

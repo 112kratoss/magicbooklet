@@ -104,6 +104,8 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
   const deliver: LayoutDeliver = {
     attachFrames(next) {
       source = next;
+      // The view taken down (the studio left, a 3D context lost): nothing can draw the rest.
+      if (!next) making?.abort();
     },
     frames: () => source,
     warm() {
