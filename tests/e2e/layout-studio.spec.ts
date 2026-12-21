@@ -409,6 +409,17 @@ test.describe('Layout Studio', () => {
     await page.mouse.up();
     await twoFrames(page);
     expect(await frames()).toBeGreaterThan(afterStep + 5);
+
+    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
+    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
+    // drawn for something else.
+    await page.waitForTimeout(1200);
+    const beforeScroll = await frames();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBe(beforeScroll);
+    await page.mouse.wheel(0, -240);
+    await twoFrames(page);
+    expect(await frames()).toBeGreaterThan(beforeScroll);
   });
 
   test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {

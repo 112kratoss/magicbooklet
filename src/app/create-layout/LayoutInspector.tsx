@@ -123,7 +123,8 @@ export default function LayoutInspector() {
               type="range"
               min={-180}
               max={180}
-              step={5}
+              // One degree a step, so a heading set by a drag in the view is shown as it is.
+              step={1}
               value={facing}
               aria-valuetext={words.facingValue(facing)}
               className="ui-focus-ring h-12 cursor-pointer rounded-full"
@@ -131,6 +132,17 @@ export default function LayoutInspector() {
               data-layout-studio-field="facing"
               // Every step of a drag is drawn, and the whole drag is one undo.
               onChange={(event) => controller.moveEntity(id, { headingDeg: Number(event.currentTarget.value) }, true)}
+              // A drag let go outside the slider sends the slider no pointerup, so its end is heard
+              // on the window: the next drag is then a step of its own, not more of this one.
+              onPointerDown={() => {
+                const end = () => {
+                  controller.endLive();
+                  window.removeEventListener('pointerup', end);
+                  window.removeEventListener('pointercancel', end);
+                };
+                window.addEventListener('pointerup', end);
+                window.addEventListener('pointercancel', end);
+              }}
               onPointerUp={() => controller.endLive()}
               onKeyUp={() => controller.endLive()}
               onBlur={() => controller.endLive()}

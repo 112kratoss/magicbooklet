@@ -328,6 +328,24 @@ describe("the layout studio's inspector", () => {
     act(() => controller.undo());
     expect(entity('kenji')!.transform.rotationY).toBeCloseTo(Math.PI, 6);
 
+    // A drag let go outside the slider sends the slider no pointerup: its end is heard on the
+    // window, so the next drag is a step of its own and not more of this one.
+    fireEvent.pointerDown(facing);
+    fireEvent.change(facing, { target: { value: '45' } });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(facing);
+    fireEvent.change(facing, { target: { value: '10' } });
+    fireEvent.pointerUp(window);
+    act(() => controller.undo());
+    expect(facing.value).toBe('45');
+    act(() => controller.undo());
+    expect(facing.value).toBe('180');
+    // A heading that is no multiple of the slider's old step is shown as it is.
+    act(() => controller.moveEntity('kenji', { headingDeg: 37 }));
+    expect(facing.value).toBe('37');
+    expect(facing.step).toBe('1');
+    act(() => controller.undo());
+
     fireEvent.click(screen.getByRole('radio', { name: 'Turn' }));
     expect(studio.getState().gizmo).toBe('rotate');
 
@@ -377,8 +395,12 @@ describe("the layout studio's library", () => {
     expect(within(library()).getByRole('button', { name: 'Sedan' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'sed' } });
     expect(within(library()).getAllByRole('button').map((row) => row.textContent)).toEqual(['Sedan']);
+    // Said in a live region that was there before the search, so a screen reader hears it.
+    const empty = document.querySelector('[data-layout-studio-library-empty]') as HTMLElement;
+    expect(empty.getAttribute('role')).toBe('status');
+    expect(empty.textContent).toBe('');
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'zzz' } });
-    expect(screen.getByText('Nothing by that name.')).toBeTruthy();
+    expect(empty.textContent).toBe('Nothing by that name.');
   });
 
   it('changes the set in place of placing one, and can take it away', () => {

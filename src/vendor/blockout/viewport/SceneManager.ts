@@ -194,6 +194,11 @@ export class SceneManager {
     this.controls.dampingFactor = 0.12
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
     this.controls.target.set(0, 1, 0)
+    // A wheel or a middle-button zoom is applied by the controls' own update,
+    // inside their event handler, so the loop's update that follows finds
+    // nothing changed and the on-demand loop drew no frame: the zoom showed at
+    // the next unrelated one. The controls say when the camera has moved.
+    this.controls.addEventListener('change', () => this.requestRender())
 
     // Ground: soft grid (editor chrome — lives in overlay so exports never
     // include it) + shadow-catching plane (stays: contact shadows read well)
