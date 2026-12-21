@@ -1,8 +1,9 @@
 // Which key does what in Layout Studio. Pure: a key event's facts in, a command out, so every row
 // of the table and every exclusion is tested without a page.
 //
-// The studio hears keys on its own root element, never on the window, so a shortcut cannot fire
-// while the focus is in another part of the app (upstream's viewport listened on the window).
+// The studio hears a key pressed inside it, or with nothing focused (`layoutStudioHearsKey`), so a
+// shortcut cannot fire while the focus is in another part of the app (upstream's viewport acted on
+// every key the window heard).
 
 export type LayoutStudioCommand =
   | { kind: 'togglePlay' }
@@ -122,4 +123,15 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
   const pressable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || isChoiceInput || role === 'button' || role === 'tab';
   const ownsArrows = isRange || type === 'radio' || role === 'radio' || role === 'tab' || role === 'slider' || role === 'option';
   return { editable, pressable, ownsArrows };
+}
+
+/**
+ * Whether a key is the studio's to act on, by where it was pressed: on the studio's root or
+ * anything in it, or on the page's body, which is where a key goes when nothing has the focus (the
+ * page has just opened, or the last press was on a gap between two panels). A key pressed in the
+ * app's own bars, or in a dialog drawn outside the root, is not.
+ */
+export function layoutStudioHearsKey(target: EventTarget | null, root: Element): boolean {
+  if (target === null || !(target instanceof Node)) return false;
+  return target === root.ownerDocument.body || root.contains(target);
 }

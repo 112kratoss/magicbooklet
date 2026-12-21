@@ -4,6 +4,8 @@ import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 import {
   callPromptEnhancer,
   getPlannerResponseSchema,
+  PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+  PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
   PROMPT_ENHANCER_FALLBACK_MODEL,
   PROMPT_ENHANCER_HEDGE_AFTER_MS,
   PROMPT_ENHANCER_PROVIDER_MODEL,
@@ -409,6 +411,27 @@ describe('the enhancer’s two writers', () => {
       await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered on the second Terra ask' });
       expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
       expect(vi.mocked(AbortSignal.timeout).mock.calls.map((call) => call[0])).toEqual([45_000, 33_000, 13_000]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+    // A background Enhance has three minutes. Kept for last, Terra's second ask would come at
+    // 167 s, too late for a brief it takes 24 to 46 s to write; it comes 48 s after the hedge.
+    it('under a background deadline, Terra\'s second ask comes 48 s after the hedge, not at the end', async () => {
+      const sent = stubFetch((request, index) => (index < 2
+        ? hangUntilAborted({ signal: request.signal })
+        : terraAnswer('Answered on the second Terra ask')));
+
+      const enhanced = callPromptEnhancer('system prompt', 'user prompt', {
+        deadlineMs: PROMPT_ENHANCER_BACKGROUND_DEADLINE_MS,
+        slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
+      });
+      await vi.advanceTimersByTimeAsync(PROMPT_ENHANCER_HEDGE_AFTER_MS + PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS - 1);
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI]);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(enhanced).resolves.toEqual({ enhancedPrompt: 'Answered on the second Terra ask' });
+      expect(sent.map((request) => request.url)).toEqual([TERRA, GEMINI, TERRA]);
+      // The second ask has the 120 s left, where kept for last it would have had 13.
+      expect(vi.mocked(AbortSignal.timeout).mock.calls.map((call) => call[0])).toEqual([180_000, 168_000, 120_000]);
       expect(vi.getTimerCount()).toBe(0);
     });
   });

@@ -164,9 +164,11 @@ Also changed:
   the display's rate whether or not anything moved. The loop still runs, but a
   frame is drawn only when the host's state changed, the view's own camera is
   moving, a shot is playing, a gizmo is hovered or dragged, or the canvas
-  changed size; `requestRender()` asks for one more. An idle studio draws
-  nothing (`counts.frames` stands still), which
-  `tests/e2e/layout-studio.spec.ts` holds.
+  changed size; `requestRender()` asks for one more. The orbit controls' own
+  `change` event asks too: they apply a wheel zoom inside their event handler,
+  which the loop's own `update()` cannot see. An idle studio draws nothing
+  (`counts.frames` stands still), which `tests/e2e/layout-studio.spec.ts`
+  holds.
 - **A drag is reported as a distance.** `moved` carries how far each subject
   was moved and turned (`dx`, `dy`, `dz`, `dRotationY`), not where it ended. A
   subject with marks is drawn where the shot has it at the playhead, which is
@@ -187,6 +189,11 @@ Also changed:
   the WebGL context back. Upstream disposed the renderer alone.
 - `counts` totals what was built and drawn, and `onFirstFrame` fires once, for
   the page and its tests.
+- The boxes around the other members of a multi-selection follow their
+  subjects while a shot plays. Upstream updated only the last-picked one's.
+- The device pixel ratio is read again whenever the canvas is measured, so a
+  window moved to a screen of another density is drawn at that screen's.
+  Upstream read it once.
 
 ## Removed motion presets
 

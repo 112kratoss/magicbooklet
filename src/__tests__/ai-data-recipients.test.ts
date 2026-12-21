@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { AI_MODEL_MAKER_BY_MODEL_ID, AI_MODEL_MAKERS, PROMPT_ENHANCER_MAKERS } from '@/lib/ai-data-recipients';
+import { ADVANCED_ENHANCER_MAKERS, AI_MODEL_MAKER_BY_MODEL_ID, AI_MODEL_MAKERS, PROMPT_ENHANCER_MAKERS } from '@/lib/ai-data-recipients';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { IMAGE_MODELS, MOTION_MODELS, SOUND_EFFECT_MODELS, VIDEO_MODELS, VOICEOVER_MODELS } from '@/lib/models';
 
@@ -48,11 +48,12 @@ describe('who receives a person’s prompts and media', () => {
   it('lists every maker in the privacy policy, once', () => {
     for (const maker of Object.values(makerOf)) expect(policyMakers).toContain(maker);
     for (const maker of PROMPT_ENHANCER_MAKERS) expect(policyMakers).toContain(maker);
+    for (const maker of ADVANCED_ENHANCER_MAKERS) expect(policyMakers).toContain(maker);
     expect(policyMakers.size).toBe(AI_MODEL_MAKERS.length);
   });
 
   it('names exactly the makers the mobile app can send to, in the question it asks first', () => {
-    const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS]);
+    const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]);
     expect([...mobileMakers()].sort()).toEqual([...expected].sort());
   });
 

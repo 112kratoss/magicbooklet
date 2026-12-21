@@ -717,6 +717,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => createApiClient({
       baseUrl: env.apiBaseUrl,
       getAccessToken,
+      // An Enhance followed in the background asks only under the account that pressed it.
+      getSessionUserId: () => sessionUserIdRef.current,
       getInstallationId: getFeedInstallationId,
       clientInfo: {
         appVersion: Constants.expoConfig?.version ?? '0.0.0',

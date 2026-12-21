@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutHelpPanel from '@/app/create-layout/LayoutHelpPanel';
 import LayoutSceneOutline from '@/app/create-layout/LayoutSceneOutline';
-import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/app/create-layout/LayoutStudioClient';
+import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
 import LayoutInspector from '@/app/create-layout/LayoutInspector';
 import LayoutMarkLane from '@/app/create-layout/LayoutMarkLane';
@@ -329,6 +329,24 @@ describe("the layout studio's inspector", () => {
     act(() => controller.undo());
     expect(entity('kenji')!.transform.rotationY).toBeCloseTo(Math.PI, 6);
 
+    // A drag let go outside the slider sends the slider no pointerup: its end is heard on the
+    // window, so the next drag is a step of its own and not more of this one.
+    fireEvent.pointerDown(facing);
+    fireEvent.change(facing, { target: { value: '45' } });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(facing);
+    fireEvent.change(facing, { target: { value: '10' } });
+    fireEvent.pointerUp(window);
+    act(() => controller.undo());
+    expect(facing.value).toBe('45');
+    act(() => controller.undo());
+    expect(facing.value).toBe('180');
+    // A heading that is no multiple of the slider's old step is shown as it is.
+    act(() => controller.moveEntity('kenji', { headingDeg: 37 }));
+    expect(facing.value).toBe('37');
+    expect(facing.step).toBe('1');
+    act(() => controller.undo());
+
     fireEvent.click(screen.getByRole('radio', { name: 'Turn' }));
     expect(studio.getState().gizmo).toBe('rotate');
 
@@ -378,8 +396,12 @@ describe("the layout studio's library", () => {
     expect(within(library()).getByRole('button', { name: 'Sedan' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'sed' } });
     expect(within(library()).getAllByRole('button').map((row) => row.textContent)).toEqual(['Sedan']);
+    // Said in a live region that was there before the search, so a screen reader hears it.
+    const empty = document.querySelector('[data-layout-studio-library-empty]') as HTMLElement;
+    expect(empty.getAttribute('role')).toBe('status');
+    expect(empty.textContent).toBe('');
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'zzz' } });
-    expect(screen.getByText('Nothing by that name.')).toBeTruthy();
+    expect(empty.textContent).toBe('Nothing by that name.');
   });
 
   it('changes the set in place of placing one, and can take it away', () => {
@@ -444,6 +466,43 @@ describe("the layout studio's Shoot panel", () => {
     fireEvent.change(camera.getByLabelText('Camera move'), { target: { value: 'orbit-180' } });
     fireEvent.click(moveApply);
     expect(studio.getState().notice?.text).toMatch(/^Camera move: /);
+  });
+
+  it('shows no lens as chosen for a shot with no camera key, and keys the camera with the one then chosen', () => {
+    const { studio, controller, show } = editing({ mode: 'shoot' });
+    controller.attachView({
+      revertToDocument: () => {},
+      viewCenterOnGround: () => ({ x: 0, z: 0, heading: 0 }),
+      viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: 0, tilt: 0, focalLength: 35 }),
+      snapSelectionToGround: () => {},
+    });
+    for (const key of [...shotOf(studio.getState())!.camera.marks]) controller.removeMark('camera', key.id);
+    act(() => studio.setState({ selection: null }));
+    render(show(<LayoutShootPanel />));
+    const lens = within(document.querySelector('[data-layout-studio-camera]') as HTMLElement).getByLabelText('Lens') as HTMLSelectElement;
+    // Not the list's first lens, as a select with no matching option would show.
+    expect(lens.value).toBe('');
+    expect(lens.selectedOptions[0].textContent).toBe('No lens set');
+
+    fireEvent.change(lens, { target: { value: '85' } });
+    expect(shotOf(studio.getState())!.camera.marks.map((key) => key.focalLength)).toEqual([85]);
+    expect(lens.value).toBe('85');
+  });
+
+  it('says that a lens chosen for a shot that zooms sets the whole shot', () => {
+    const { studio, controller, show } = editing({ mode: 'shoot' });
+    render(show(<LayoutShootPanel />));
+    const camera = document.querySelector('[data-layout-studio-camera]') as HTMLElement;
+    const hint = 'The camera changes lens during this shot. Choosing a lens here sets it for the whole shot.';
+    expect(camera.textContent).not.toContain(hint);
+    const keys = shotOf(studio.getState())!.camera.marks;
+    expect(keys.length).toBeGreaterThan(1);
+    act(() => {
+      controller.commit('zoom', [{ op: 'update_camera_mark', shotId: shotOf(studio.getState())!.id, markId: keys[keys.length - 1].id, focalLengthMm: 85 }]);
+    });
+    expect(camera.textContent).toContain(hint);
+    fireEvent.change(within(camera).getByLabelText('Lens'), { target: { value: '50' } });
+    expect(camera.textContent).not.toContain(hint);
   });
 
   it('gives the selected subject marks and an action, and the camera keys', () => {

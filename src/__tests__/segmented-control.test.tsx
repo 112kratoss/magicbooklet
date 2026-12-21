@@ -45,6 +45,19 @@ describe('SegmentedControl', () => {
     expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1]);
   });
 
+  it('reads each choice with the words beside the control that say what it does', () => {
+    render(
+      <>
+        <Picker options={ORDERS.map((order) => ({ ...order, describedBy: `hint-${order.value}` }))} />
+        <p id="hint-top">Most liked first</p>
+        <p id="hint-newest">Latest first</p>
+        <p id="hint-oldest">Earliest first</p>
+      </>,
+    );
+    expect(screen.getByRole('radio', { name: 'Top' })).toHaveAccessibleDescription('Most liked first');
+    expect(screen.getByRole('radio', { name: 'Old' })).toHaveAccessibleDescription('Earliest first');
+  });
+
   it('moves the choice with the arrow keys, Home and End, and takes the focus with it', () => {
     const onChange = vi.fn();
     render(<Picker onChange={onChange} />);

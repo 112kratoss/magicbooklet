@@ -215,7 +215,8 @@ describe('a batch applies whole or not at all', () => {
     const before = serializeLayoutDoc(doc);
     const result = applyLayoutOps(doc, [person('a', 0, 0), walkTo('a', 1, 50, 0, 'run')]);
     expect(result.ok).toBe(false);
-    expect(errorsOf(result)[0]!.index).toBe(-1);
+    // The operations applied; the document they left did not pass. The refusal names the one that wrote the mark.
+    expect(errorsOf(result)[0]).toMatchObject({ index: 1, op: 'add_mark', inDocument: true });
     expect(serializeLayoutDoc(doc)).toBe(before);
   });
 

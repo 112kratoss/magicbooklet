@@ -118,6 +118,10 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       }
       layout.docVersion += 1;
       layout.doc = body.doc;
+      // As the real route: a save with no title names the layout after its document.
+      const named = (body.doc as { name?: unknown } | undefined)?.name;
+      if (typeof body.title === 'string') layout.title = body.title;
+      else if (typeof named === 'string') layout.title = named;
       return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion } });
     }
     return json(400, { error: 'Not handled by the stand-in.', code: 'LAYOUT_REQUEST_INVALID' });
@@ -254,6 +258,15 @@ test.describe('Layout Studio', () => {
     await openStudio(page);
     const time = () => page.evaluate(() => window.__layoutStudioTest!.state().time);
     const timecode = page.locator('[data-layout-studio-timecode]');
+
+    // Before anything in the studio has the focus a key goes to the page's body, and is heard.
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press('k');
+    await expect.poll(time).toBeGreaterThan(0.1);
+    await page.keyboard.press('k');
+    const heldAt = await time();
+    await twoFrames(page);
+    expect(await time()).toBe(heldAt);
 
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await expect.poll(time).toBeGreaterThan(0.3);
@@ -453,6 +466,17 @@ test.describe('Layout Studio', () => {
     await page.mouse.up();
     await twoFrames(page);
     expect(await frames()).toBeGreaterThan(afterStep + 5);
+
+    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
+    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
+    // drawn for something else.
+    await page.waitForTimeout(1200);
+    const beforeScroll = await frames();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBe(beforeScroll);
+    await page.mouse.wheel(0, -240);
+    await twoFrames(page);
+    expect(await frames()).toBeGreaterThan(beforeScroll);
   });
 
   test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {
@@ -594,15 +618,21 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
     expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
     await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    // The copy's own next save keeps its name: the server names a layout after its document, and
+    // the copy's document is sent under the copy's name.
+    await rename('MINE TOO', 'MINE STILL');
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.stored.get('e2e-layout-2')).toMatchObject({ title: 'Street crossing (copy)', docVersion: 2 });
+    expect((server.stored.get('e2e-layout-2')!.doc as { name: string }).name).toBe('Street crossing (copy)');
 
     // The newer copy: what was not stored is dropped for the server's version.
     server.conflictNext = true;
-    await rename('MINE TOO', 'DROPPED');
+    await rename('MINE STILL', 'DROPPED');
     await expect(conflict).toBeVisible({ timeout: 10_000 });
     await conflict.getByRole('button', { name: 'Load the newer version' }).click();
     await expect(conflict).toHaveCount(0);
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed elsewhere');
-    await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    await expect(outline.getByRole('button', { name: 'MINE STILL' })).toBeVisible();
     await expect(saved).toHaveText('Saved');
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
   });

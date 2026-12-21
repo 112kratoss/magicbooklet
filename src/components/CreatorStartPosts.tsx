@@ -10,7 +10,7 @@ import { CREATOR_NOTE_LINK_CLASS, creditsWords, SIDEWAYS_TRACK_CLASS } from '@/c
 import { HoverVideo } from '@/components/HoverVideo';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
-import { orderStartPosts, startPostRemixCost, type CreatorStartPost } from '@/lib/creator-start-posts';
+import { CREATOR_START_POSTS_SHOWN, pickStartPosts, startPostRemixCost, type CreatorStartPost } from '@/lib/creator-start-posts';
 import { homeShelfCreatorLabel } from '@/lib/home-shelf-copy';
 import { isGeneratedPreviewImage } from '@/lib/preview-images';
 import type { RemixTool } from '@/lib/remix-tools';
@@ -53,40 +53,48 @@ class StartPostsErrorBoundary extends Component<{ fallback: ReactNode; children:
   }
 }
 
-function OrderedList({ posts, tool, children }: {
+/**
+ * The posts a place shows: the creator's own tool first and, within it, the model it is on
+ * (`modelId`), as many as Home's row. Ordered again when the model changes: a draft read back, or
+ * the creator's own pick.
+ */
+function OrderedList({ posts, tool, modelId, children }: {
   posts: CreatorStartPost[];
   tool: RemixTool;
+  modelId: string | null;
   children: (posts: CreatorStartPost[]) => ReactNode;
 }) {
-  const ordered = useMemo(() => orderStartPosts(posts, tool), [posts, tool]);
+  const ordered = useMemo(() => pickStartPosts(posts, tool, CREATOR_START_POSTS_SHOWN, modelId), [posts, tool, modelId]);
   return <>{children(ordered)}</>;
 }
 
-function OrderedPosts({ source, tool, children }: {
+function OrderedPosts({ source, tool, modelId, children }: {
   source: Promise<CreatorStartPost[]>;
   tool: RemixTool;
+  modelId: string | null;
   children: (posts: CreatorStartPost[]) => ReactNode;
 }) {
   const posts = use(source);
-  return <OrderedList posts={posts} tool={tool}>{children}</OrderedList>;
+  return <OrderedList posts={posts} tool={tool} modelId={modelId}>{children}</OrderedList>;
 }
 
 /**
  * One place's posts: drawn at once when the page was handed them, else read in a boundary of its
  * own, `loading` while they are on their way and `failed` where they never came.
  */
-function WithStartPosts({ source, tool, loading, failed, children }: {
+function WithStartPosts({ source, tool, modelId, loading, failed, children }: {
   source: CreatorStartPost[] | Promise<CreatorStartPost[]>;
   tool: RemixTool;
+  modelId: string | null;
   loading: ReactNode;
   failed: ReactNode;
   children: (posts: CreatorStartPost[]) => ReactNode;
 }) {
-  if (Array.isArray(source)) return <OrderedList posts={source} tool={tool}>{children}</OrderedList>;
+  if (Array.isArray(source)) return <OrderedList posts={source} tool={tool} modelId={modelId}>{children}</OrderedList>;
   return (
     <StartPostsErrorBoundary fallback={failed}>
       <Suspense fallback={loading}>
-        <OrderedPosts source={source} tool={tool}>{children}</OrderedPosts>
+        <OrderedPosts source={source} tool={tool} modelId={modelId}>{children}</OrderedPosts>
       </Suspense>
     </StartPostsErrorBoundary>
   );
@@ -325,9 +333,11 @@ function EmptyCanvasBody({ posts, icon, title, hint, frame, templatesLive }: {
  * Under the column, and where there are no posts, the frame alone (`frame`, drawn in a
  * `CreatorCanvasStage`), as before.
  */
-export function CreatorEmptyCanvas({ source, tool, icon, title, hint, frame, templatesLive = false }: {
+export function CreatorEmptyCanvas({ source, tool, modelId = null, icon, title, hint, frame, templatesLive = false }: {
   source: StartPostsSource;
   tool: RemixTool;
+  /** The model the creator is on: its posts come first among the tool's. */
+  modelId?: string | null;
   icon: LucideIcon;
   title: string;
   hint: string;
@@ -340,6 +350,7 @@ export function CreatorEmptyCanvas({ source, tool, icon, title, hint, frame, tem
     <WithStartPosts
       source={source}
       tool={tool}
+      modelId={modelId}
       loading={<EmptyCanvasBody posts={null} {...shared} />}
       failed={frame}
     >
@@ -369,12 +380,13 @@ function StripSection({ children }: { children: ReactNode }) {
  * artboard Main at 390. Their places are held while they come, so the prompt under them
  * does not move down when they arrive.
  */
-export function CreatorStartPostsStrip({ source, tool }: { source: StartPostsSource; tool: RemixTool }) {
+export function CreatorStartPostsStrip({ source, tool, modelId = null }: { source: StartPostsSource; tool: RemixTool; modelId?: string | null }) {
   if (!source) return null;
   return (
     <WithStartPosts
       source={source}
       tool={tool}
+      modelId={modelId}
       loading={<StripSection><CardPlaces count={3} className={clsx(STRIP_TRACK_CLASS, 'overflow-hidden')} /></StripSection>}
       failed={null}
     >
@@ -391,10 +403,10 @@ export function CreatorStartPostsStrip({ source, tool }: { source: StartPostsSou
 }
 
 /** Posts to watch under a run at work (the artboard Generating). */
-export function CreatorWhileYouWait({ source, tool }: { source: StartPostsSource; tool: RemixTool }) {
+export function CreatorWhileYouWait({ source, tool, modelId = null }: { source: StartPostsSource; tool: RemixTool; modelId?: string | null }) {
   if (!source) return null;
   return (
-    <WithStartPosts source={source} tool={tool} loading={null} failed={null}>
+    <WithStartPosts source={source} tool={tool} modelId={modelId} loading={null} failed={null}>
       {(posts) => (posts.length === 0 ? null : (
         <section aria-labelledby="creator-while-you-wait-title" className="space-y-3">
           <h3 id="creator-while-you-wait-title" className="ui-kicker">While you wait</h3>

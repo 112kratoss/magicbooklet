@@ -1809,7 +1809,7 @@ function MotionCreator({
                             </div>
                         </div>
                         {/* Until the first run this visit: back over the prompt after one, it pushed the field the creator went to. */}
-                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="motion" /> : null}
+                        {showsEmptyCanvas && canvasRevealKey === 0 ? <CreatorStartPostsStrip source={startPosts} tool="motion" modelId={selectedModel} /> : null}
 
                         <AnimatePresence>
                             {modelNotice ? (
@@ -2036,7 +2036,7 @@ function MotionCreator({
                                     </CreatorCanvasFrame>
                                 </CreatorCanvasStage>
                                 {runAnswered ? <CreatorRunWaitLines noun="motion clip" heldCredits={runCost} /> : null}
-                                <CreatorWhileYouWait source={startPosts} tool="motion" />
+                                <CreatorWhileYouWait source={startPosts} tool="motion" modelId={selectedModel} />
                             </>
                         ) : isBackgroundProcessing ? (
                             <div className="w-full max-w-md">
@@ -2066,6 +2066,7 @@ function MotionCreator({
                                 source={startPosts}
                                 templatesLive={templatesLive}
                                 tool="motion"
+                                modelId={selectedModel}
                                 icon={Play}
                                 title={isVisitor ? 'Try it before you sign up' : 'Your motion clip will appear here'}
                                 hint={`${emptyCanvasHint} Or remix a post below.`}

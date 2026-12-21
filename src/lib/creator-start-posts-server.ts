@@ -6,7 +6,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { catalogVideoEntryFields } from '@/lib/catalog-video-entry';
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
-import type { CreatorStartPost, StartPostRemixForecast } from '@/lib/creator-start-posts';
+import { handStartPosts, type CreatorStartPost, type StartPostRemixForecast } from '@/lib/creator-start-posts';
 import {
   fitVideoFormToModel,
   makesVideoLength,
@@ -31,9 +31,11 @@ import {
   loadSharedHomeShelfCreations,
   remixQuoteSettings,
   withoutPost,
+  type HomeShelfCreationWithPost,
   type HomeShelfIdentity,
   type ShelfGenerationRow,
 } from '@/lib/home-shelf-server';
+import type { RemixTool } from '@/lib/remix-tools';
 import { createServiceClient } from '@/lib/server-helpers';
 
 /**
@@ -48,6 +50,8 @@ import { createServiceClient } from '@/lib/server-helpers';
 
 /** Part of the cache key: bump it whenever what a build holds changes. */
 const START_POST_REMIX_BUILD_VERSION = 'creator-start-post-remixes-v3';
+/** Part of the models' cache key: bump it whenever what a build holds changes. */
+const START_POST_MODELS_BUILD_VERSION = 'creator-start-post-models-v1';
 
 type StoredGeneration = Pick<ShelfGenerationRow, 'id' | 'workflow_settings' | 'share_input_media_for_remix'>;
 
@@ -139,25 +143,33 @@ type Run = VideoRunOnModel<VideoRunMedia>;
 type PlannedPost = { postId: string; run: Run };
 
 /**
- * Each run's price, by run. A run the catalog refuses (the model cannot take it) has none;
- * any other failure (the catalog unreadable or changed under the build, a price it cannot
- * work out) fails the build, so nothing half-priced is kept and the cards fall back to the
+ * Each run's price, by run. A run the catalog refuses (the model cannot take it) has none, and
+ * so does one whose price could not be worked out while others' could: the shelf holds any
+ * trending video, so one post's stored settings must not cost every other card its forecast.
+ * A catalog that changed under the build, or a failure every run met, fails the build instead,
+ * so nothing priced on a stale or unreadable catalog is kept and the cards fall back to the
  * shelf's own prices, where the page would wait and ask again.
  */
 async function pricesOf(runs: readonly Run[], quote: StartPostRemixDependencies['quote']): Promise<Map<Run, number | null>> {
   const prices = new Map<Run, number | null>();
   if (runs.length === 0) return prices;
   const answers = await quote(runs.map((run) => run.quoteInput));
+  const failures: unknown[] = [];
   answers.forEach((answer, index) => {
     if (answer.status === 'fulfilled') {
       prices.set(runs[index], answer.value.costCredits);
       return;
     }
-    const refused = answer.reason instanceof CatalogError
-      && (answer.reason.code === 'INVALID_MODEL_SETTINGS' || answer.reason.code === 'MODEL_UNAVAILABLE');
-    if (!refused) throw answer.reason;
+    const { reason } = answer;
+    if (reason instanceof CatalogError && reason.code === 'CATALOG_CHANGED') throw reason;
+    const refused = reason instanceof CatalogError
+      && (reason.code === 'INVALID_MODEL_SETTINGS' || reason.code === 'MODEL_UNAVAILABLE');
+    if (!refused) failures.push(reason);
     prices.set(runs[index], null);
   });
+  if (failures.length === 0) return prices;
+  if (failures.length === runs.length) throw failures[0];
+  logBackendError('creator_start_post_remix_unpriced', { error: failures[0], unpriced: failures.length });
   return prices;
 }
 
@@ -218,8 +230,9 @@ export async function buildStartPostRemixForecasts(
 /**
  * Shared by every viewer: the forecasts depend only on the posts and the catalog release,
  * and both are the key (the release's revision, read from the store's short-lived copy), so
- * a release is priced on its own and a post taken off the shelf drops out of the key. A
- * build that throws is not kept.
+ * a release is priced on its own and a post taken off the shelf drops out of the key. The
+ * posts are keyed in id order, so trending posts trading places price nothing again. A build
+ * that throws is not kept.
  */
 const loadCachedStartPostRemixForecasts = unstable_cache(
   async (postsKey: string, catalogRevision: string) => {
@@ -231,14 +244,14 @@ const loadCachedStartPostRemixForecasts = unstable_cache(
 );
 
 /** The forecasts for the shelf's shared build of video posts: none where it has none, or they cannot be built. */
-async function loadStartPostRemixForecasts(): Promise<Record<string, StartPostRemixForecast>> {
+async function loadStartPostRemixForecasts(shelf: readonly HomeShelfCreationWithPost[]): Promise<Record<string, StartPostRemixForecast>> {
   try {
-    const [shelf, catalog] = await Promise.all([loadSharedHomeShelfCreations(), loadPublishedWebCatalog()]);
+    const catalog = await loadPublishedWebCatalog();
     const videoPosts = shelf.flatMap((creation) => (
       creation.tool === 'video' && creation.price?.kind === 'credits' && creation.post.generationId
         ? [{ postId: creation.id, generationId: creation.post.generationId }]
         : []
-    ));
+    )).sort((a, b) => (a.postId < b.postId ? -1 : a.postId > b.postId ? 1 : 0));
     return videoPosts.length > 0 ? await loadCachedStartPostRemixForecasts(JSON.stringify(videoPosts), catalog.revision) : {};
   } catch (error) {
     logBackendError('creator_start_post_remix_forecasts_failed', { error });
@@ -247,18 +260,74 @@ async function loadStartPostRemixForecasts(): Promise<Record<string, StartPostRe
 }
 
 /**
- * The creators' "Start from a post" for one viewer: the shelf's creations (none where the
- * Home shelf would draw none), each video post with its remix forecast, read alongside. A
+ * The model each post's remix opens on, by post id: its run's own `workflow_settings.model`, the
+ * model its card is named for (`describeShelfPost`) and the creators open its remix on, rather
+ * than the generation's `model` column, which a run may fill with its provider's id. A post whose
+ * run names none is left out.
+ */
+export async function buildStartPostModels(
+  posts: ReadonlyArray<{ postId: string; generationId: string }>,
+  dependencies: Partial<Pick<StartPostRemixDependencies, 'loadGenerations'>> = {},
+): Promise<Record<string, string>> {
+  if (posts.length === 0) return {};
+  const { loadGenerations } = { ...defaultDependencies, ...dependencies };
+  // Each run once, in one order, whatever order the posts came in.
+  const generations = await loadGenerations([...new Set(posts.map((post) => post.generationId))].sort());
+  const runById = new Map(generations.map((generation) => [generation.id, generation.workflow_settings]));
+  const models: Record<string, string> = {};
+  for (const { postId, generationId } of posts) {
+    const stored = runById.get(generationId);
+    const modelId = isRecord(stored) && typeof stored.model === 'string' ? stored.model.trim() : '';
+    if (modelId) models[postId] = modelId;
+  }
+  return models;
+}
+
+/** Shared by every viewer, as the forecasts are: keyed by the shelf's posts, in id order. A build that throws is not kept. */
+const loadCachedStartPostModels = unstable_cache(
+  async (postsKey: string) => buildStartPostModels(JSON.parse(postsKey) as Array<{ postId: string; generationId: string }>),
+  [START_POST_MODELS_BUILD_VERSION],
+  { revalidate: HOME_SHELF_REVALIDATE_SECONDS },
+);
+
+/** The models of the shelf's shared build of posts: none where they cannot be read, and the page then orders by tool alone. */
+async function loadStartPostModels(shelf: readonly HomeShelfCreationWithPost[]): Promise<Record<string, string>> {
+  const posts = shelf.flatMap((creation) => (
+    creation.post.generationId ? [{ postId: creation.id, generationId: creation.post.generationId }] : []
+  )).sort((a, b) => (a.postId < b.postId ? -1 : a.postId > b.postId ? 1 : 0));
+  if (posts.length === 0) return {};
+  try {
+    return await loadCachedStartPostModels(JSON.stringify(posts));
+  } catch (error) {
+    logBackendError('creator_start_post_models_failed', { error });
+    return {};
+  }
+}
+
+/** What a creator page needs of the shelf's shared build beyond its cards: each post's model, and each video post's forecast. */
+async function loadStartPostFacts(): Promise<{ models: Record<string, string>; forecasts: Record<string, StartPostRemixForecast> }> {
+  const shared = await loadSharedHomeShelfCreations();
+  const [models, forecasts] = await Promise.all([loadStartPostModels(shared), loadStartPostRemixForecasts(shared)]);
+  return { models, forecasts };
+}
+
+/**
+ * The creators' "Start from a post" for one viewer on one creator: the shelf's creations
+ * (none where the Home shelf would draw none), each with the model its remix opens on and each
+ * video post with its remix forecast, read alongside, handed as the page needs them
+ * (`handStartPosts`): it shows six, its own tool's first and, within them, the model it is on. A
  * viewer's own post keeps the shelf's price: its remix brings their media back, which the
  * forecast does not hold. A forecast that cannot be built leaves the shelf's prices.
  */
-export async function loadCreatorStartPosts(identity: HomeShelfIdentity): Promise<CreatorStartPost[]> {
-  const [creations, forecasts] = await Promise.all([
+export async function loadCreatorStartPosts(identity: HomeShelfIdentity, tool: RemixTool): Promise<CreatorStartPost[]> {
+  // The facts are read from the shared build, alongside this viewer's own pool of it.
+  const [creations, { models, forecasts }] = await Promise.all([
     loadHomeShelfCreationsWithPosts(identity),
-    loadStartPostRemixForecasts(),
+    loadStartPostFacts(),
   ]);
-  return creations.map((creation) => ({
+  return handStartPosts(creations.map((creation): CreatorStartPost => ({
     ...withoutPost(creation),
     remix: creation.creator.id !== null && creation.creator.id === identity.viewerUserId ? null : forecasts[creation.id] ?? null,
-  }));
+    modelId: models[creation.id] ?? null,
+  })), tool);
 }

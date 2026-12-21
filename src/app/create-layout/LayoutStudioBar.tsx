@@ -32,6 +32,9 @@ export default function LayoutStudioBar({
   const canUndo = useLayoutStudio((state) => state.canUndo);
   const canRedo = useLayoutStudio((state) => state.canRedo);
   const saveState = useLayoutStudio((state) => state.saveState);
+  // A save that only failed can be sent again as it is. One the server refused, or to a layout
+  // that is gone, cannot: the notice over the view says why and what can be done.
+  const canSaveAgain = useLayoutStudio((state) => state.saveState === 'failed' && (state.saveProblem === null || state.saveProblem.kind === 'failed'));
   const notice = useLayoutStudio((state) => state.notice);
   const words = LAYOUT_STUDIO_WORDS.bar;
 
@@ -66,7 +69,7 @@ export default function LayoutStudioBar({
         <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
           {words.save[saveState]}
         </Text>
-        {saveState === 'failed' ? (
+        {canSaveAgain ? (
           <Button variant="ghost" onClick={() => void saves.retry()}>
             {words.saveAgain}
           </Button>

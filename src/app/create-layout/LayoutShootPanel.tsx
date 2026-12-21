@@ -71,6 +71,8 @@ export default function LayoutShootPanel() {
   const duration = useLayoutStudio((state) => shotOf(state)?.duration ?? 0);
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const lens = useLayoutStudio((state) => shotOf(state)?.camera.marks[0]?.focalLength ?? 0);
+  // A move that zooms gives its keys different lenses, and choosing one lens sets them all.
+  const lensVaries = useLayoutStudio((state) => new Set(shotOf(state)?.camera.marks.map((key) => key.focalLength)).size > 1);
   const markTool = useLayoutStudio((state) => state.tool?.kind === 'mark');
   const selection = useLayoutStudio((state) => state.selection);
   const cameraSelected = selectionIsCamera(selection);
@@ -173,12 +175,15 @@ export default function LayoutShootPanel() {
             label={words.lens}
             value={LENS_SET.includes(lens) ? String(lens) : ''}
             options={LENS_OPTIONS}
-            placeholder={lens > 0 && !LENS_SET.includes(lens) ? words.lensValue(Math.round(lens)) : undefined}
+            // A shot with no camera key has no lens yet, and a lens outside the set is named as it is:
+            // either way the list says so, and does not show its first lens as if it were set.
+            placeholder={LENS_SET.includes(lens) ? undefined : lens > 0 ? words.lensValue(Math.round(lens)) : words.lensNone}
             onChange={(value) => {
               if (value !== '') controller.setLens(Number(value));
             }}
             dataName="lens"
           />
+          {lensVaries ? <Text variant="bodySm">{words.lensSetsAll}</Text> : null}
           {framed ? <Text variant="bodySm">{words.frameOf(framed)}</Text> : null}
           <ChooseAndApply label={words.frame} options={SIZE_OPTIONS} onApply={(value) => controller.frameSubject(value as ShotSizeId)} dataName="frame" />
           <ChooseAndApply label={words.cameraMove} options={MOVE_OPTIONS} onApply={(value, label) => controller.applyCameraMove(value, label)} dataName="camera-move" />
