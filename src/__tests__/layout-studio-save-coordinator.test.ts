@@ -247,7 +247,7 @@ describe("the layout studio's autosave", () => {
     controller.setLabel('kenji', 'B');
     const leaving = saves.flush({ leaving: true });
     stop();
-    first.settle({ ok: true, id: 'layout-1', docVersion: 5 });
+    first.settle({ ok: true, id: 'layout-1', docVersion: 5, replayed: false });
     await leaving;
 
     // The second save is made from version 5, not from the 4 the first one was made from, which
@@ -269,7 +269,7 @@ describe("the layout studio's autosave", () => {
     controller.setLabel('kenji', 'B');
     const leaving = saves.flush({ leaving: true });
     stop();
-    first.settle({ ok: true, id: 'layout-9', docVersion: 1 });
+    first.settle({ ok: true, id: 'layout-9', docVersion: 1, replayed: false });
     await leaving;
 
     // One layout, not two: the rest is a save of the layout the create made.
