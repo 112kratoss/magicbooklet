@@ -7,6 +7,7 @@ import {
   Modal,
   type ModalProps,
   Pressable,
+  ScrollView,
   Text,
   useWindowDimensions,
   View,
@@ -455,6 +456,11 @@ function CreateMenuPopover({
     bottom: area.height - insets.bottom - POPOVER_MARGIN,
   };
   const width = Math.max(0, Math.min(POPOVER_WIDTH, bounds.right - bounds.left));
+  // Held to the room between the window's bars: on a phone held sideways (a
+  // Galaxy S24 is 360pt tall) the menu with Anime Studio under its two tiles is
+  // taller than that, so its choices scroll under the heading rather than
+  // running off the window.
+  const room = Math.max(0, bounds.bottom - bounds.top);
   const placement = frame && panelSize
     ? placeMenuBeside({
       // The control was measured in the window and the panel is placed in this
@@ -577,6 +583,7 @@ function CreateMenuPopover({
           {
             position: 'absolute',
             width,
+            maxHeight: room,
             overflow: 'hidden',
             borderRadius: appTheme.radii.xl,
             borderCurve: 'continuous',
@@ -599,7 +606,9 @@ function CreateMenuPopover({
         ]}
       >
         <CreateMenuHeading onClose={onClose} />
-        <CreateMenuChoices chosen={chosen} tileWidth={Math.max(116, (width - 52) / 2)} onAction={onAction} />
+        <ScrollView testID="create-menu-popover-choices" style={{ flexShrink: 1 }} bounces={false} keyboardShouldPersistTaps="handled">
+          <CreateMenuChoices chosen={chosen} tileWidth={Math.max(116, (width - 52) / 2)} onAction={onAction} />
+        </ScrollView>
       </AnimatedView>
     </View>
   );

@@ -17,6 +17,8 @@ vi.mock('react-native', () => ({
       ...props,
       style: resolvePressableStyle(style),
     }, children),
+  ScrollView: ({ children, ...props }: MockProps) =>
+    React.createElement('scroll-view', props, children),
   Text: ({ children, ...props }: MockProps) =>
     React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) =>
@@ -271,6 +273,26 @@ describe('MagicCreateMenu beside the rail or the sidebar', () => {
   const scrimsOf = (tree: ReturnType<typeof renderer.create>) => tree.root.findAll((node) => (
     typeof node.type === 'string' && flat(node.props.style).backgroundColor === themes.dark.dim.color
   ));
+
+  it('holds itself to a short window, a Galaxy S24 held sideways, and scrolls its choices under the heading', () => {
+    // 360pt tall: with Anime Studio under the two tiles the panel is about 356pt,
+    // more than the room between the window's bars and the menu's margins.
+    const shortWindow: Box = { x: 0, y: 0, width: 780, height: 360 };
+    // The room: the window less its bars (24pt each in this suite) and the menu's margins.
+    const room = 360 - 24 - 24 - 2 * appTheme.spacing.compact;
+    // Measured as the panel lays out under its cap.
+    const { tree } = renderMenu({ beside: { anchor: { x: 12, y: 150, width: 56, height: 56 }, edge: 80 } }, shortWindow, { width: 360, height: room });
+    const [panel] = popoverOf(tree);
+    const style = flat(panel.props.style);
+    expect(style.maxHeight).toBe(room);
+    // Placed inside that room, from its top, rather than past the window's foot.
+    expect(style.top).toBe(24 + appTheme.spacing.compact);
+    const [choices] = panel.findAll((node) => String(node.type) === 'scroll-view' && node.props.testID === 'create-menu-popover-choices');
+    expect(choices.props.style).toMatchObject({ flexShrink: 1 });
+    expect(choices.findAll((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Anime Studio')).toHaveLength(1);
+    // The heading and its close button stay above the scroll.
+    expect(choices.findAll((node) => node.props.accessibilityLabel === 'Close create menu')).toHaveLength(0);
+  });
 
   it('opens beside the navigation, level with the Create control, and grows from it', () => {
     const { tree } = renderMenu({ beside: rail });
