@@ -21,6 +21,7 @@ import {
   TEMPLATE_RUN_JOB_BATCH_LIMIT,
   processTemplateRunJobs,
 } from '@/lib/template-run-jobs-processor';
+import { processAnimeStudioRuns } from '@/lib/anime-studio-run-service';
 import {
   WORKFLOW_RUN_STEP_BATCH_LIMIT,
   processWorkflowRunStepJobs,
@@ -276,6 +277,24 @@ export async function handleKieWebhookForRoute(input: KieWebhookRouteInput): Pro
         // A finished task has just freed a slot. The head of the queue is
         // served now, not at the next cron pass.
         await driveQueuedSubmissions({ client: serviceClient, fresh: true });
+      }
+      if (completion.completed > 0 || outputImports.completed > 0) {
+        // A settled frame or film made its Anime Studio run due (the generations trigger of
+        // 20261220211609): its next step, often the film's start, is taken here, after the
+        // creators' queue has been served. Only runs waiting on a generation: a write takes up
+        // to two minutes and stays with the cron and the person's own reads (PR 1135's review).
+        try {
+          await processAnimeStudioRuns({
+            client: serviceClient,
+            lockedBy: `${lockedBy}:anime-studio`,
+            limit: Math.max(1, completion.completed + outputImports.completed),
+            passEndsAt: invocationStartedAtMs + 270_000,
+            statuses: ['drawing', 'filming'],
+            noWrites: true,
+          });
+        } catch (error) {
+          logBackendError('kie_webhook_anime_studio_drain_failed', { predictionId, error });
+        }
       }
     } catch (error) {
       logBackendError('kie_webhook_completion_processing_failed', {

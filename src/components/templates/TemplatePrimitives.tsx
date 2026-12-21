@@ -24,6 +24,7 @@ import {
   UserRound,
   Video,
   VideoOff,
+  Clapperboard,
 } from 'lucide-react';
 
 import {
@@ -37,6 +38,7 @@ import {
 } from '@/components/DesignSystem';
 import { requiresReplacementGenerationInput } from '@/lib/generation-public-failure';
 import { presetPriceLine, type PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
+import { ANIME_STUDIO_NAME, ANIME_STUDIO_TAGLINE } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
 import type {
   MediaTemplate,
@@ -198,6 +200,35 @@ export function PresetCard({ preset }: { preset: PresetSummary }) {
           ) : null}
           <span className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-white">
             Use template
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+/** The Anime Studio template's card: it has no catalog row, so it is drawn on its own. */
+export function AnimeStudioCard() {
+  return (
+    <Link
+      href="/templates/anime-studio"
+      className="ui-card ui-card-interactive ui-focus-ring group flex h-full flex-col overflow-hidden rounded-3xl"
+    >
+      <MediaFrame aspectRatio="4 / 5" className="relative rounded-none border-0 border-b border-white/8">
+        <div className="relative flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_70%_10%,rgba(244,63,94,0.26),transparent_36%),linear-gradient(145deg,#211318,#08090c)]">
+          <Clapperboard className="h-12 w-12 text-rose-100/70" aria-hidden />
+        </div>
+        <div className="absolute left-4 top-4">
+          <Pill accent="video" icon={Sparkles}>New</Pill>
+        </div>
+      </MediaFrame>
+      <div className="flex flex-1 flex-col p-5">
+        <Text as="h2" variant="cardTitle" className="line-clamp-2">{ANIME_STUDIO_NAME}</Text>
+        <Text variant="bodySm" className="mt-2 line-clamp-2">{ANIME_STUDIO_TAGLINE}</Text>
+        <div className="mt-auto flex items-center gap-3 border-t border-white/8 pt-4">
+          <span className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-white">
+            Make a scene
             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
           </span>
         </div>
