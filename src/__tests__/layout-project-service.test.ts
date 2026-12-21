@@ -144,8 +144,10 @@ describe('creating', () => {
     expect(args).toMatchObject({
       p_user_id: USER,
       p_title: 'Jetty at dusk',
+      p_create_key: null,
       p_actor: 'user',
       p_max_projects: LAYOUT_STORAGE_LIMITS.projectsPerAccount,
+      p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
       p_summary: { scenes: 1, shots: 1, subjects: 0 },
     });
     expect((args.p_doc as LayoutDoc).name).toBe('Jetty at dusk');
@@ -203,6 +205,100 @@ describe('creating', () => {
       body: { code: 'LAYOUT_TOO_LARGE', limit: LAYOUT_STORAGE_LIMITS.docBytes },
     });
     expect(rpcCalls).toEqual([]);
+  });
+
+  it('refuses a document of very small numbers that is short to send and long to store: 413, never a storage failure', async () => {
+    const { client, rpcCalls } = fakeLayoutSupabase();
+    // 10,000 numbers of six characters each: 70 KB of JSON, and 3.3 MB as jsonb writes them.
+    const doc = { ...staged(), padding: Array.from({ length: 10_000 }, () => 5e-324) };
+    expect(JSON.stringify(doc).length).toBeLessThan(100_000);
+    const result = await createLayoutProject({ serviceClient: client, userId: USER, input: { doc } });
+    expect(result).toMatchObject({ ok: false, status: 413, body: { code: 'LAYOUT_TOO_LARGE', limit: LAYOUT_STORAGE_LIMITS.docBytes } });
+    expect(!result.ok && result.body.bytes).toBeGreaterThan(3_000_000);
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it('answers 413 if the tables\' own size check ever refuses a document, not 500', async () => {
+    const refusedByCheck = {
+      code: '23514',
+      message: 'new row for relation "layout_projects" violates check constraint "layout_projects_doc_bytes_check"',
+    };
+    const { client } = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ error: refusedByCheck }) } });
+    expect(await createLayoutProject({ serviceClient: client, userId: USER, input: {} })).toMatchObject({
+      status: 413,
+      body: { code: 'LAYOUT_TOO_LARGE' },
+    });
+    // Another check failing is still a failure of ours.
+    const other = { code: '23514', message: 'violates check constraint "layout_projects_title_is_doc_name"' };
+    const second = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ error: other }) } });
+    expect(await createLayoutProject({ serviceClient: second.client, userId: USER, input: {} })).toMatchObject({ status: 500 });
+  });
+
+  const KEY = '5e500000-0000-4000-8000-000000000005';
+
+  it('sends the key its client made for this layout, so a repeat finds the layout already made', async () => {
+    const { client, rpcCalls } = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ data: created }) } });
+    const result = await createLayoutProject({ serviceClient: client, userId: USER, input: { createKey: KEY.toUpperCase() } });
+    expect(result).toMatchObject({ ok: true, status: 201 });
+    expect(rpcCalls[0]!.args.p_create_key).toBe(KEY);
+    expect(result.ok && 'replayed' in result.body).toBe(false);
+  });
+
+  it('answers the layout a key already made, as it is stored now, and says it is a repeat', async () => {
+    const stored = staged('Made the first time');
+    const exists = {
+      status: 'exists',
+      id: PROJECT,
+      title: 'Made the first time',
+      doc: stored,
+      doc_version: 3,
+      summary: { scenes: 1, shots: 1, subjects: 1 },
+      created_at: '2026-12-20T08:00:00+00:00',
+      updated_at: '2026-12-20T08:20:00+00:00',
+    };
+    const { client } = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ data: exists }) } });
+    const result = await createLayoutProject({
+      serviceClient: client,
+      userId: USER,
+      input: { createKey: KEY, title: 'Sent the second time', doc: staged('Sent the second time') },
+    });
+    expect(result).toEqual({
+      ok: true,
+      status: 200,
+      body: {
+        layout: {
+          id: PROJECT,
+          title: 'Made the first time',
+          docVersion: 3,
+          summary: { scenes: 1, shots: 1, subjects: 1 },
+          createdAt: '2026-12-20T08:00:00+00:00',
+          updatedAt: '2026-12-20T08:20:00+00:00',
+          doc: stored,
+        },
+        replayed: true,
+      },
+    });
+  });
+
+  it('refuses a key that is not a UUID rather than create without one', async () => {
+    const { client, rpcCalls } = fakeLayoutSupabase();
+    for (const createKey of ['', 'first-layout', '5e500000-0000-4000-8000', 7, {}]) {
+      expect(await createLayoutProject({ serviceClient: client, userId: USER, input: { createKey } })).toMatchObject({
+        status: 400,
+        body: { code: 'LAYOUT_REQUEST_INVALID' },
+      });
+    }
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it('says so when the account’s layouts fill their storage', async () => {
+    const full = { status: 'budget', bytes: 100_400_000, limit: LAYOUT_STORAGE_LIMITS.accountBytes };
+    const { client } = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ data: full }) } });
+    expect(await createLayoutProject({ serviceClient: client, userId: USER, input: {} })).toMatchObject({
+      ok: false,
+      status: 413,
+      body: { code: 'LAYOUT_STORAGE_FULL', limit: LAYOUT_STORAGE_LIMITS.accountBytes },
+    });
   });
 
   it('says so when the account holds as many layouts as it may', async () => {
@@ -288,6 +384,7 @@ describe('saving', () => {
           p_coalesce_seconds: LAYOUT_STORAGE_LIMITS.revisionCoalesceSeconds,
           p_keep_revisions: LAYOUT_STORAGE_LIMITS.revisionsKept,
           p_keep_revision_bytes: LAYOUT_STORAGE_LIMITS.revisionBytesKept,
+          p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
         },
       },
     ]);
@@ -315,6 +412,35 @@ describe('saving', () => {
         updatedAt: '2026-12-20T09:10:00+00:00',
       },
     });
+  });
+
+  // A save lands and its answer is lost; the studio sends it again from the version before. The
+  // function knows its own save (the layout is one version on and holds exactly this document)
+  // and answers saved, so the creator is not told someone else changed their layout.
+  it('answers a save that had already landed as saved, where the layout is, and says it is a repeat', async () => {
+    const both = clients(() => ({ data: { ...saved(5), replayed: true } }));
+    const result = await save(both, { docVersion: 4, doc: staged() });
+    expect(result).toMatchObject({
+      ok: true,
+      status: 200,
+      body: { layout: { id: PROJECT, docVersion: 5 }, revisionId: REVISION, coalesced: false, replayed: true },
+    });
+    // An ordinary save says nothing of it.
+    const plain = await save(clients(() => ({ data: saved(5) })), { docVersion: 4, doc: staged() });
+    expect(plain.ok && 'replayed' in plain.body).toBe(false);
+  });
+
+  it('says so when the account’s layouts fill their storage, and when the tables refuse the size', async () => {
+    const full = clients(() => ({ data: { status: 'budget', bytes: 100_400_000, limit: LAYOUT_STORAGE_LIMITS.accountBytes } }));
+    expect(await save(full, { docVersion: 4, doc: staged() })).toMatchObject({
+      ok: false,
+      status: 413,
+      body: { code: 'LAYOUT_STORAGE_FULL', limit: LAYOUT_STORAGE_LIMITS.accountBytes },
+    });
+    const check = clients(() => ({
+      error: { code: '23514', message: 'violates check constraint "layout_project_revisions_doc_bytes_check"' },
+    }));
+    expect(await save(check, { docVersion: 4, doc: staged() })).toMatchObject({ status: 413, body: { code: 'LAYOUT_TOO_LARGE' } });
   });
 
   it('renames a layout by its title alone: the stored document, with the new name', async () => {

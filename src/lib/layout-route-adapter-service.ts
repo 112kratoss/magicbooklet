@@ -170,7 +170,8 @@ export function createLayoutCollectionRouteHandlers({ dependencies }: Options = 
           await resolved.createLayoutProject({
             serviceClient,
             userId: auth.userId,
-            input: { title: body.value.title, doc: body.value.doc },
+            // The key the studio made once for this new layout and sends on every retry of its create.
+            input: { title: body.value.title, doc: body.value.doc, createKey: request.headers.get('Idempotency-Key') ?? undefined },
           }),
         );
       });

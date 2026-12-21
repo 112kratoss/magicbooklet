@@ -8,8 +8,8 @@ import { LAYOUT_EXPORT_CLIP_TYPES, LAYOUT_STORAGE_LIMITS } from '@/lib/layout-pr
 const sql = readFileSync('supabase/migrations/20261221204218_layout_projects.sql', 'utf8');
 const TABLES = ['layout_projects', 'layout_project_revisions', 'layout_exports'] as const;
 const FUNCTIONS = {
-  create_layout_project: 'uuid, text, jsonb, jsonb, text, integer',
-  save_layout_project: 'uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint',
+  create_layout_project: 'uuid, uuid, text, jsonb, jsonb, text, integer, bigint',
+  save_layout_project: 'uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint, bigint',
   record_layout_export:
     'uuid, uuid, integer, text, text, numeric, integer, text, integer, integer, integer, text, text, bigint, text, text, integer',
 } as const;
@@ -24,7 +24,14 @@ describe('layout storage migration', () => {
       expect(sql).toContain(`alter table public.${table} enable row level security`);
     }
     expect(sql.match(/user_id uuid not null references auth\.users\(id\) on delete cascade/gu)).toHaveLength(3);
-    expect(sql.match(/project_id uuid not null references public\.layout_projects\(id\) on delete cascade/gu)).toHaveLength(2);
+    // A revision and an export are their layout's account's: one foreign key on both columns.
+    expect(sql).toContain('constraint layout_projects_owner_key unique (id, user_id)');
+    for (const table of ['layout_project_revisions', 'layout_exports']) {
+      expect(sql).toContain(
+        `constraint ${table}_owner_fkey\n    foreign key (project_id, user_id) references public.layout_projects (id, user_id) on delete cascade`,
+      );
+    }
+    expect(sql).not.toMatch(/project_id uuid not null references/u);
     expect(sql).toContain('doc_version integer not null default 1 check (doc_version >= 1)');
     expect(sql).toContain("constraint layout_projects_title_is_doc_name check (doc ->> 'name' = title)");
     expect(sql).toContain('constraint layout_project_revisions_version_key unique (project_id, doc_version)');
@@ -81,7 +88,50 @@ describe('layout storage migration', () => {
       );
     }
     // Each runs as its owner with nothing on its search path, so every name in it is spelled out.
-    expect(sql.match(/security definer\nset search_path = ''/gu)).toHaveLength(Object.keys(FUNCTIONS).length);
+    // The fourth is the account's byte pass, which the create and the save call and nobody else may.
+    expect(sql.match(/security definer\nset search_path = ''/gu)).toHaveLength(Object.keys(FUNCTIONS).length + 1);
+    expect(sql).toMatch(
+      /revoke all on function public\.fit_layout_account_bytes\(uuid, bigint\)\s+from public, anon, authenticated, service_role;/u,
+    );
+    expect(sql).not.toMatch(/grant execute on function public\.fit_layout_account_bytes/u);
+  });
+
+  it('makes one layout for a create key, however often it is sent', () => {
+    expect(sql).toContain('create_key uuid,');
+    expect(sql).toContain('constraint layout_projects_create_key_key unique (user_id, create_key)');
+    expect(sql).toMatch(/where user_id = p_user_id and create_key = p_create_key;\s+if found then/u);
+    expect(sql).toContain("'status', 'exists'");
+    // The key is looked up under the account's lock and before its layouts are counted.
+    const body = sql.slice(sql.indexOf('create function public.create_layout_project('));
+    expect(body.indexOf('pg_advisory_xact_lock')).toBeLessThan(body.indexOf('create_key = p_create_key'));
+    expect(body.indexOf('create_key = p_create_key')).toBeLessThan(body.indexOf('if v_count >= p_max_projects then'));
+  });
+
+  it('answers a save that already landed as saved, and writes nothing for it', () => {
+    expect(sql).toMatch(
+      /and v_project\.doc_version - 1 = p_expected_version\s+and v_project\.title = p_title\s+and v_project\.doc = p_doc/u,
+    );
+    expect(sql).toContain("'replayed', true");
+  });
+
+  it('holds an account to a byte budget under the lock that counts its layouts', () => {
+    const lock = "pg_catalog.hashtextextended('layout_projects:' || p_user_id::text, 0)";
+    expect(sql.split(lock)).toHaveLength(3); // the create and the save
+    const save = sql.slice(sql.indexOf('create function public.save_layout_project('));
+    // The account's lock before the row's, as the create takes it.
+    expect(save.indexOf(lock)).toBeLessThan(save.indexOf('for update;'));
+    expect(sql.match(/v_held := public\.fit_layout_account_bytes\(p_user_id, p_account_bytes\);/gu)).toHaveLength(2);
+    expect(sql.match(/exception when sqlstate 'LAY01' then\s+return pg_catalog\.jsonb_build_object\('status', 'budget'/gu)).toHaveLength(2);
+    // The oldest revisions go first and the newest of each layout stays.
+    expect(sql).toContain('over (partition by project_id order by doc_version desc) = 1 as newest');
+    expect(sql).toContain('and not ranked.newest');
+  });
+
+  it("binds an export's files to its account's own upload folder", () => {
+    for (const column of ['clip_path', 'first_frame_path', 'last_frame_path']) {
+      expect(sql).toContain(`constraint layout_exports_${column}_is_owners`);
+      expect(sql).toContain(`${column} like 'uploads/' || user_id::text || '/%' and ${column} !~ '(^|/)\\.\\.(/|$)'`);
+    }
   });
 
   it('saves only from the version the caller saw, under a lock on the row', () => {
@@ -105,15 +155,18 @@ describe('layout storage migration', () => {
   });
 
   it('counts an account’s layouts under a lock, so two requests cannot both take the last place', () => {
-    expect(sql).toContain("pg_catalog.hashtextextended('layout_projects:' || p_user_id::text, 0)");
     expect(sql).toContain('if v_count >= p_max_projects then');
   });
 
   it("holds the tables' own checks to the limits the code states", () => {
     expect(sql).toContain(`check (char_length(title) between 1 and ${LAYOUT_LIMITS.nameLength})`);
-    // The table's cap is a backstop above the server's: jsonb's text form is wider than compact JSON.
-    const tableCap = Number(/doc_bytes between 2 and (\d+)/u.exec(sql)![1]);
-    expect(tableCap).toBeGreaterThan(LAYOUT_STORAGE_LIMITS.docBytes * 1.25);
+    // One measure: the functions record octet_length(doc::text), which is what the server counts
+    // (layoutDocBytes), so the tables' cap need only be above the server's to never refuse a
+    // document the server passed.
+    expect(sql.match(/v_bytes integer := pg_catalog\.octet_length\(p_doc::text\);/gu)).toHaveLength(2);
+    const tableCaps = [...sql.matchAll(/doc_bytes between 2 and (\d+)/gu)].map((match) => Number(match[1]));
+    expect(tableCaps).toEqual([3_000_000, 3_000_000]);
+    expect(tableCaps[0]).toBeGreaterThan(LAYOUT_STORAGE_LIMITS.docBytes);
     expect(sql).toContain(`check (duration_s between ${LAYOUT_LIMITS.shotDurationMinS} and ${LAYOUT_LIMITS.shotDurationMaxS})`);
     expect(sql).toContain(`check (fps in (${LAYOUT_FPS.join(', ')}))`);
     expect(sql).toContain(`check (aspect in (${LAYOUT_ASPECT_IDS.map((id) => `'${id}'`).join(', ')}))`);

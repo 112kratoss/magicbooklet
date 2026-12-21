@@ -18,13 +18,29 @@ import {
 export const LAYOUT_STORAGE_LIMITS = {
   /** Layouts one account may hold. */
   projectsPerAccount: 50,
-  /** A document as compact JSON, in UTF-8 bytes. The heaviest scene the engine makes is under half of it. */
-  docBytes: 4_000_000,
-  /** A request body: a document and the little that travels with it. */
-  requestBytes: 4_300_000,
+  /**
+   * A document as the database holds it (`layoutDocBytes`: the bytes of its jsonb text, a little
+   * over its compact JSON). The heaviest scene the engine stages, thirty dancers through sixty
+   * seconds, is 1.2 MB of it, so a layout may hold two such scenes; a layout of thirty people with
+   * five marks each is 27 KB.
+   */
+  docBytes: 2_500_000,
+  /**
+   * A request body: a document and the little that travels with it. A compact body is no larger
+   * than its document stored, so one over this holds no document under the cap.
+   */
+  requestBytes: 2_600_000,
   /** Revisions kept for a layout, and the bytes of documents they may hold together, counted from the newest. */
   revisionsKept: 50,
   revisionBytesKept: 32_000_000,
+  /**
+   * The documents of an account's layouts and of their histories, together, in the same bytes.
+   * Fifty ordinary layouts with every revision kept are 70 MB of it, and one layout at the cap
+   * with a full history is a third. Over it an account loses its oldest revisions, across its
+   * layouts, never the newest of any; a write is refused (`LAYOUT_STORAGE_FULL`) only when the
+   * documents with one revision each would not fit, which takes twenty layouts at the cap.
+   */
+  accountBytes: 100_000_000,
   /**
    * The creator's saves share a revision for this long, counted from the revision's first save.
    * The studio autosaves after every gesture, so without it the history would hold a few minutes;
@@ -108,7 +124,8 @@ export interface LayoutExportRecord {
   createdAt: string;
   /**
    * False once the clip's staged upload is gone: reclaimed unused, or cleared after a run took its
-   * copy. The record stays, and says which shot of which version to export again.
+   * copy. The record stays, and says which shot to export again from the layout as it is now
+   * (the version it names may no longer be in the history).
    */
   clipAvailable: boolean;
 }
@@ -139,6 +156,8 @@ export const LAYOUT_API_ERROR_CODES = [
   /** The document is not a layout. The answer carries `issues`, the validator's own. */
   'LAYOUT_INVALID',
   'LAYOUT_TOO_LARGE',
+  /** The account's layouts fill their storage: delete a layout to save this one. */
+  'LAYOUT_STORAGE_FULL',
   'LAYOUT_LIMIT_REACHED',
   'LAYOUT_REQUEST_INVALID',
   'LAYOUT_EXPORT_INVALID',
@@ -177,9 +196,68 @@ export function layoutUtf8Bytes(text: string): number {
   return bytes;
 }
 
-/** A document's size as the server counts it: compact JSON, in UTF-8 bytes. */
+/**
+ * How many characters Postgres writes a number in. It stores a JSON number exactly and prints it
+ * with no exponent, so a number is as long as its digits and the zeros that place them:
+ * `5e-324` is six characters of JSON and 326 of jsonb.
+ */
+function storedNumberLength(value: number): number {
+  if (!Number.isFinite(value)) return 4; // JSON has no such number: it is written `null`.
+  const text = JSON.stringify(value);
+  const at = text.indexOf('e');
+  if (at < 0) return text.length;
+  const exponent = Number(text.slice(at + 1));
+  const sign = text.startsWith('-') ? 1 : 0;
+  const digits = at - sign - (text.lastIndexOf('.', at) < 0 ? 0 : 1);
+  // 1.5e-7 is 0.00000015: "0.", the zeros before the digits, the digits.
+  if (exponent < 0) return sign + 2 + (-exponent - 1) + digits;
+  // 1.5e+21 is 1500000000000000000000: the digits, then zeros up to the decimal point.
+  const whole = exponent + 1;
+  return sign + (digits <= whole ? whole : digits + 1);
+}
+
+function storedBytes(value: unknown): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case 'number':
+      return storedNumberLength(value);
+    case 'boolean':
+      return value ? 4 : 5;
+    case 'string':
+      return layoutUtf8Bytes(JSON.stringify(value));
+    case 'object':
+      break;
+    default:
+      return 4; // What JSON cannot say (a function, a symbol) it writes `null` in a list.
+  }
+  let bytes = 2;
+  let members = 0;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      bytes += storedBytes(item);
+      members++;
+    }
+  } else {
+    for (const [key, member] of Object.entries(value as Record<string, unknown>)) {
+      // JSON leaves a member out when its value is one it cannot say.
+      if (member === undefined || typeof member === 'function' || typeof member === 'symbol') continue;
+      bytes += layoutUtf8Bytes(JSON.stringify(key)) + 2 + storedBytes(member);
+      members++;
+    }
+  }
+  return bytes + (members > 1 ? 2 * (members - 1) : 0);
+}
+
+/**
+ * A document's size as the database holds it: the UTF-8 bytes of its `jsonb` text
+ * (`octet_length(doc::text)`, which the tables record as `doc_bytes`). That text is wider than
+ * compact JSON, a space after every `:` and `,`, and a number is written with no exponent, so a
+ * document of very small numbers is far larger stored than sent. The server's cap, the tables'
+ * checks and the history's byte budgets all count this one measure; the migration's pgTAP file
+ * holds this function to Postgres on a document of the hard cases.
+ */
 export function layoutDocBytes(doc: unknown): number {
-  return layoutUtf8Bytes(JSON.stringify(doc) ?? '');
+  return storedBytes(doc);
 }
 
 const isInteger = (value: unknown, min: number, max: number): value is number =>

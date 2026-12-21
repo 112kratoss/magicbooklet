@@ -196,6 +196,14 @@ describe('what is passed on', () => {
     ]);
   });
 
+  it('passes a create the key its client made for it: the Idempotency-Key header, never a body field', async () => {
+    const key = '5e500000-0000-4000-8000-000000000005';
+    const { dependencies, collection } = setup();
+    await collection.POST(request('', 'POST', { title: 'A', createKey: 'from-the-body' }, { 'Idempotency-Key': key }));
+    await collection.POST(request('', 'POST', { title: 'A' }));
+    expect(dependencies.createLayoutProject.mock.calls.map(([call]) => call.input.createKey)).toEqual([key, undefined]);
+  });
+
   it('creates an empty layout from an empty body', async () => {
     const { dependencies, collection } = setup();
     expect((await collection.POST(request('', 'POST'))).status).toBe(201);

@@ -29,6 +29,11 @@ import {
  * (`serviceClient`) and only through the database functions of migration 20261221204218: a save
  * is checked here against the validator first, and no client role can write the row past it.
  *
+ * Both writes can be sent twice. A create carries the key its client made for the new layout, and
+ * a repeat is answered with the layout the first one made (`replayed`). A save whose answer was
+ * lost is sent again from the version before, and the function answers its own save as saved
+ * (`replayed`) rather than as a conflict. Neither repeat writes anything.
+ *
  * Rate limits are the caller's to apply: the route adapter counts a browser's saves, and the
  * assistant and an agent have limits of their own.
  */
@@ -52,6 +57,28 @@ const refuse = (
 
 const NOT_FOUND = refuse(404, 'LAYOUT_NOT_FOUND', 'Layout not found.');
 const failed = (what: string): Refusal => refuse(500, 'LAYOUT_STORAGE_FAILED', `Failed to ${what}.`);
+const tooLarge = (bytes?: number): Refusal =>
+  refuse(413, 'LAYOUT_TOO_LARGE', 'The layout is too large to save.', {
+    ...(bytes === undefined ? {} : { bytes }),
+    limit: LAYOUT_STORAGE_LIMITS.docBytes,
+  });
+const storageFull = (): Refusal =>
+  refuse(
+    413,
+    'LAYOUT_STORAGE_FULL',
+    'Your layouts have filled their storage. Delete a layout you no longer need, then save again.',
+    { limit: LAYOUT_STORAGE_LIMITS.accountBytes },
+  );
+
+/**
+ * The tables' own size check refusing a document. The server counts the bytes the tables count
+ * (`layoutDocBytes`) and refuses first, so this should not happen; if the two ever disagree the
+ * creator is still told the truth, that the layout is too large, and not that storage failed.
+ */
+const refusedForSize = (error: unknown): boolean => {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return code === '23514' && typeof message === 'string' && message.includes('doc_bytes');
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An id a route was given: anything that is not a UUID names no row, and is never sent to the database. */
@@ -118,16 +145,9 @@ function checkDoc(candidate: unknown, title: string | undefined): CheckedDoc {
     return { ok: false, refusal: refuse(400, 'LAYOUT_REQUEST_INVALID', 'doc must be a layout document.') };
   }
   const named = title === undefined ? candidate : { ...candidate, name: title };
+  // The bytes the database will hold it in, not the bytes it was sent in: see `layoutDocBytes`.
   const bytes = layoutDocBytes(named);
-  if (bytes > LAYOUT_STORAGE_LIMITS.docBytes) {
-    return {
-      ok: false,
-      refusal: refuse(413, 'LAYOUT_TOO_LARGE', 'The layout is too large to save.', {
-        bytes,
-        limit: LAYOUT_STORAGE_LIMITS.docBytes,
-      }),
-    };
-  }
+  if (bytes > LAYOUT_STORAGE_LIMITS.docBytes) return { ok: false, refusal: tooLarge(bytes) };
   const issues: LayoutDocIssue[] = validateLayoutDoc(named);
   if (issues.length > 0) {
     return { ok: false, refusal: refuse(422, 'LAYOUT_INVALID', 'The document is not a valid layout.', { issues }) };
@@ -150,6 +170,19 @@ function checkTitle(title: unknown): { ok: true; title: string | undefined } | {
     };
   }
   return { ok: true, title: trimmed };
+}
+
+/** The key of a create: none, or a UUID its client made once for the new layout. */
+function checkCreateKey(key: unknown): { ok: true; key: string | null } | { ok: false; refusal: Refusal } {
+  if (key === undefined || key === null) return { ok: true, key: null };
+  const trimmed = typeof key === 'string' ? key.trim() : key;
+  if (!isLayoutRowId(trimmed)) {
+    return {
+      ok: false,
+      refusal: refuse(400, 'LAYOUT_REQUEST_INVALID', 'The Idempotency-Key of a new layout must be a UUID.'),
+    };
+  }
+  return { ok: true, key: trimmed.toLowerCase() };
 }
 
 const isVersion = (value: unknown): value is number =>
@@ -250,9 +283,12 @@ export async function createLayoutProject({
 }: {
   serviceClient: SupabaseClient;
   userId: string;
-  input: { title?: unknown; doc?: unknown };
+  /** `createKey`: a UUID the client made once for this new layout and sends on every retry of its create. */
+  input: { title?: unknown; doc?: unknown; createKey?: unknown };
   actor?: LayoutRevisionActor;
-}): Promise<LayoutServiceResult<{ layout: LayoutProject }>> {
+}): Promise<LayoutServiceResult<{ layout: LayoutProject; replayed?: true }>> {
+  const createKey = checkCreateKey(input.createKey);
+  if (!createKey.ok) return createKey.refusal;
   const title = checkTitle(input.title);
   if (!title.ok) return title.refusal;
   const checked = checkDoc(input.doc === undefined ? createLayoutDoc() : input.doc, title.title);
@@ -260,18 +296,45 @@ export async function createLayoutProject({
 
   const { data, error } = await serviceClient.rpc('create_layout_project', {
     p_user_id: userId,
+    p_create_key: createKey.key,
     p_title: checked.title,
     p_doc: checked.doc,
     p_summary: checked.summary,
     p_actor: actor,
     p_max_projects: LAYOUT_STORAGE_LIMITS.projectsPerAccount,
+    p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
   });
   const answer = data as FunctionAnswer | null;
 
   if (error || !answer) {
+    if (refusedForSize(error)) return tooLarge();
     logBackendError('failed_to_create_layout_project', { error });
     return failed('create the layout');
   }
+  if (answer.status === 'exists' && typeof answer.id === 'string') {
+    // This key already made a layout: the first create landed and its answer was lost. The
+    // layout is answered as it is stored now, which is not what this request carried if the
+    // creator kept working, and nothing is written; the client saves on from `docVersion`.
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        layout: {
+          ...toListItem({
+            id: answer.id,
+            title: answer.title as string,
+            doc_version: answer.doc_version as number,
+            summary: answer.summary as ProjectRow['summary'],
+            created_at: answer.created_at as string,
+            updated_at: answer.updated_at as string,
+          }),
+          doc: answer.doc as LayoutDoc,
+        },
+        replayed: true,
+      },
+    };
+  }
+  if (answer.status === 'budget') return storageFull();
   if (answer.status === 'limit') {
     return refuse(
       409,
@@ -306,6 +369,8 @@ export type LayoutSaveBody = {
   /** The revision the save was written to, and whether it joined one already there. */
   revisionId: string;
   coalesced: boolean;
+  /** Present when this save had already landed and was sent again: nothing was written this time. */
+  replayed?: true;
 };
 
 async function writeSave({
@@ -340,14 +405,17 @@ async function writeSave({
     p_coalesce_seconds: actor === 'user' ? LAYOUT_STORAGE_LIMITS.revisionCoalesceSeconds : 0,
     p_keep_revisions: LAYOUT_STORAGE_LIMITS.revisionsKept,
     p_keep_revision_bytes: LAYOUT_STORAGE_LIMITS.revisionBytesKept,
+    p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
   });
   const answer = data as FunctionAnswer | null;
 
   if (error || !answer) {
+    if (refusedForSize(error)) return tooLarge();
     logBackendError('failed_to_save_layout_project', { error });
     return failed('save the layout');
   }
   if (answer.status === 'not_found') return NOT_FOUND;
+  if (answer.status === 'budget') return storageFull();
   if (answer.status === 'conflict') {
     return refuse(409, 'LAYOUT_VERSION_CONFLICT', 'The layout has newer changes. Reload it and try again.', {
       docVersion: answer.doc_version,
@@ -372,6 +440,7 @@ async function writeSave({
       },
       revisionId: answer.revision_id as string,
       coalesced: answer.coalesced === true,
+      ...(answer.replayed === true ? { replayed: true as const } : {}),
     },
   };
 }
