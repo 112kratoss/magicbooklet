@@ -132,6 +132,15 @@ test.describe('Layout Studio', () => {
     const time = () => page.evaluate(() => window.__layoutStudioTest!.state().time);
     const timecode = page.locator('[data-layout-studio-timecode]');
 
+    // Before anything in the studio has the focus a key goes to the page's body, and is heard.
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press('k');
+    await expect.poll(time).toBeGreaterThan(0.1);
+    await page.keyboard.press('k');
+    const heldAt = await time();
+    await twoFrames(page);
+    expect(await time()).toBe(heldAt);
+
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await expect.poll(time).toBeGreaterThan(0.3);
     await expect(timecode).not.toHaveText('00:00.0 / 00:07.0');
