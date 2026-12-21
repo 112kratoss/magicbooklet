@@ -169,6 +169,17 @@ Also changed:
   which the loop's own `update()` cannot see. An idle studio draws nothing
   (`counts.frames` stands still), which `tests/e2e/layout-studio.spec.ts`
   holds.
+- **The glide after a drag is bounded by the clock.** Upstream stepped the
+  orbit controls once a frame with a fixed damping factor, so a glide lasted
+  by the count of frames: about a second at sixty a second, seven at ten, and
+  through its tail the camera moved by less than the controls call a move for
+  a few frames, then by enough, so frames were drawn at odd moments long after
+  the pointer was let go (CI's software renderer drew four in 400 ms, 1.2 s
+  after a drag). The loop now steps the controls through
+  `src/lib/layout-view-glide.ts`: the damping is taken by the clock, and
+  0.6 s after the controls' `end` event the last of the glide is applied in
+  one undamped step. `atRest` says when no frame was drawn in the loop's last
+  turn, none is asked for, and the camera is neither held nor gliding.
 - **A drag is reported as a distance.** `moved` carries how far each subject
   was moved and turned (`dx`, `dy`, `dz`, `dRotationY`), not where it ended. A
   subject with marks is drawn where the shot has it at the playhead, which is
