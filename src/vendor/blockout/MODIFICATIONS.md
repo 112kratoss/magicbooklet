@@ -169,6 +169,11 @@ Also changed:
   the WebGL context back. Upstream disposed the renderer alone.
 - `counts` totals what was built and drawn, and `onFirstFrame` fires once, for
   the page and its tests.
+- The boxes around the other members of a multi-selection follow their
+  subjects while a shot plays. Upstream updated only the last-picked one's.
+- The device pixel ratio is read again whenever the canvas is measured, so a
+  window moved to a screen of another density is drawn at that screen's.
+  Upstream read it once.
 
 ## Removed motion presets
 
