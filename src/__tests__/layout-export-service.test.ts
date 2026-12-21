@@ -136,6 +136,29 @@ describe('recording an export', () => {
     ]);
   });
 
+  // The studio records an export, the answer is lost, and it records the same clip again. A clip
+  // is one file and has one record: the second call is answered with the first's.
+  it('answers the record a clip already has, for the same layout, as 200 and a repeat', async () => {
+    const { result } = run(input(), () => ({ data: { status: 'recorded', export: storedRow(), replayed: true } }));
+    expect(await result).toEqual({ ok: true, status: 200, body: { export: record, replayed: true } });
+    // A first record says nothing of it.
+    const first = await run(input()).result;
+    expect(first).toMatchObject({ ok: true, status: 201 });
+    expect(first.ok && 'replayed' in first.body).toBe(false);
+  });
+
+  it('refuses a clip that is already the export of another layout', async () => {
+    const { result } = run(input(), () => ({ data: { status: 'clip_taken' } }));
+    expect(await result).toEqual({
+      ok: false,
+      status: 409,
+      body: {
+        error: 'This clip is already recorded as an export of another layout. Export the shot again.',
+        code: 'LAYOUT_EXPORT_CLIP_IN_USE',
+      },
+    });
+  });
+
   it('refuses a clip that was never uploaded, or whose file is gone, and records nothing', async () => {
     for (const uploads of [[], [upload('clip.mp4', { storage_cleared_at: '2026-12-20T09:00:00+00:00' })]]) {
       const { service, result } = run(input(), undefined, { data: uploads });

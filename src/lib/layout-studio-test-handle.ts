@@ -29,6 +29,8 @@ export interface LayoutStudioTestHandle {
   state(): LayoutStudioState;
   setState(patch: Partial<LayoutStudioState>): void;
   counts(): ViewBuildCounts;
+  /** The view has stopped drawing: nothing asked for, nothing gliding. What a spec waits for before it counts frames. */
+  atRest(): boolean;
   /** Live WebGL contexts the studio holds: the view's, and the clean-frame target's once used. */
   contexts(): number;
   rendererSettings(): { view: RendererFacts; cleanFrame: RendererFacts | null };
@@ -87,6 +89,7 @@ export function createLayoutStudioTestHandle(
     state: () => store.getState(),
     setState: (patch) => store.setState(patch),
     counts: () => ({ ...view.counts }),
+    atRest: () => view.atRest,
     contexts: () => 1 + (targets.made() ? 1 : 0),
     rendererSettings: () => ({ view: factsOf(view.renderer), cleanFrame: targets.made() ? factsOf(cleanTarget().renderer) : null }),
     async cleanFrame(request) {

@@ -41,6 +41,7 @@ type Handle = {
   };
   setState(patch: Record<string, unknown>): void;
   counts(): { entities: number; labels: number; overlays: number; environments: number; frames: number };
+  atRest(): boolean;
   contexts(): number;
   rendererSettings(): { view: Record<string, unknown>; cleanFrame: Record<string, unknown> | null };
   cleanFrame(request: { time: number; width: number; height: number; look: Look }): Promise<{
@@ -442,8 +443,10 @@ test.describe('Layout Studio', () => {
   test('draws nothing while nothing changes', async ({ page }) => {
     await openStudio(page);
     const frames = () => page.evaluate(() => window.__layoutStudioTest!.counts().frames);
-    // The view's own camera glides to rest after the page settles.
-    await page.waitForTimeout(800);
+    // The view says when it has stopped drawing: nothing asked for, its camera neither held nor
+    // gliding. Waited for, never guessed at: how long a frame takes is the machine's.
+    const rest = () => page.waitForFunction(() => window.__layoutStudioTest!.atRest(), null, { timeout: 15_000 });
+    await rest();
     const atRest = await frames();
     await page.waitForTimeout(1500);
     // Upstream drew some ninety frames in this second and a half.
@@ -468,16 +471,25 @@ test.describe('Layout Studio', () => {
     await twoFrames(page);
     expect(await frames()).toBeGreaterThan(afterStep + 5);
 
-    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
-    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
-    // drawn for something else.
-    await page.waitForTimeout(1200);
+    // The glide after the drag ends by the clock, at any frame rate: the view comes to rest, and
+    // then draws nothing. (Stepped by the frame, as upstream had it, a slow runner was still
+    // drawing its tail seconds later.)
+    await rest();
     const beforeScroll = await frames();
     await page.waitForTimeout(400);
     expect(await frames()).toBe(beforeScroll);
+
+    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
+    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
+    // drawn for something else.
     await page.mouse.wheel(0, -240);
     await twoFrames(page);
-    expect(await frames()).toBeGreaterThan(beforeScroll);
+    const afterScroll = await frames();
+    expect(afterScroll).toBeGreaterThan(beforeScroll);
+    // A scroll leaves nothing to glide: at rest again, with no frame drawn for its end.
+    await rest();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBeLessThanOrEqual(afterScroll + 1);
   });
 
   test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {
