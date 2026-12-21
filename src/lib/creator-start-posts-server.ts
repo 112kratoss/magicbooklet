@@ -271,7 +271,8 @@ export async function buildStartPostModels(
 ): Promise<Record<string, string>> {
   if (posts.length === 0) return {};
   const { loadGenerations } = { ...defaultDependencies, ...dependencies };
-  const generations = await loadGenerations(posts.map((post) => post.generationId));
+  // Each run once, in one order, whatever order the posts came in.
+  const generations = await loadGenerations([...new Set(posts.map((post) => post.generationId))].sort());
   const runById = new Map(generations.map((generation) => [generation.id, generation.workflow_settings]));
   const models: Record<string, string> = {};
   for (const { postId, generationId } of posts) {

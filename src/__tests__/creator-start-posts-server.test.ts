@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
 import { startPostRemixCost } from '@/lib/creator-start-posts';
-import { buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
+import { buildStartPostModels, buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
 import {
   fitVideoFormToModel,
   videoRunOnModel,
@@ -217,6 +217,28 @@ describe('the start posts\' remix forecasts', () => {
       row('gen-retired', { ...KLING_RUN, model: 'kling-1.0' }),
     ]));
     expect(forecasts).toEqual({});
+  });
+});
+
+describe('buildStartPostModels', () => {
+  // The E2E server answers the runs' read for the ids in one order (supabase-server-stub.cjs): asked
+  // in the posts' order, it went to the network and the posts came seconds after the page.
+  it('reads each run once, in id order, and names each post by its run\'s model', async () => {
+    const loadGenerations = vi.fn(async (_ids: string[]) => [
+      row('gen-1', { model: 'nano-banana-2' }),
+      row('gen-2', KLING_RUN),
+      row('gen-3', null),
+    ]);
+
+    const models = await buildStartPostModels([
+      { postId: 'b', generationId: 'gen-2' },
+      { postId: 'a', generationId: 'gen-1' },
+      { postId: 'c', generationId: 'gen-2' },
+      { postId: 'd', generationId: 'gen-3' },
+    ], { loadGenerations });
+
+    expect(loadGenerations).toHaveBeenCalledWith(['gen-1', 'gen-2', 'gen-3']);
+    expect(models).toEqual({ a: 'nano-banana-2', b: 'kling-3.0-video', c: 'kling-3.0-video' });
   });
 });
 

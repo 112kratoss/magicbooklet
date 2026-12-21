@@ -1247,8 +1247,10 @@ const READS = [
     answer: () => json([], { 'content-range': '*/0' }),
   },
   {
-    // ...and their creations: the card's model (loadGenerationPreviewInfoMap) and the settings its
-    // remix opens on, which the shelf prices on the code catalog (loadGenerations), in both reads.
+    // ...and their creations: the card's model (loadGenerationPreviewInfoMap), the settings its
+    // remix opens on, which the shelf prices on the code catalog (loadGenerations), and the model the
+    // creators order their posts by (buildStartPostModels, which asks for the runs in id order), in
+    // all three reads.
     methods: ['GET'],
     path: '/rest/v1/generations',
     filters: { id: startPostGenerationIds },
