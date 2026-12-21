@@ -73,8 +73,6 @@ vi.mock('lucide-react-native', () => {
   return {
     ArrowRight: icon('arrow-right'),
     Check: icon('check'),
-    // The catalog's Anime Studio card.
-    Clapperboard: icon('clapperboard'),
     CircleDollarSign: icon('circle-dollar-sign'),
     CircleUserRound: icon('circle-user-round'),
     Download: icon('download'),
@@ -171,6 +169,7 @@ vi.mock('@/lib/media', () => ({ pickMedia: vi.fn(), uploadTemplateRunInput: vi.f
 vi.mock('@/lib/template-run-resume', () => resumeState);
 
 import { MediaTemplateCatalogScreen, MediaTemplateDetailScreen, MediaTemplateRunScreen } from '../components/media-template-screens';
+import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
 import { ApiError } from '../lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import {
@@ -791,7 +790,9 @@ describe('the catalog (01-5)', () => {
 
   const list = (tree: renderer.ReactTestRenderer) => hosts(tree, 'flat-list')[0];
   const cardKeys = (tree: renderer.ReactTestRenderer) => hosts(tree, 'list-cell').map((cell) => cell.props.cellKey as string);
-  const posters = (tree: renderer.ReactTestRenderer) => hosts(tree, 'image');
+  // The templates' own posters, read from the server: Anime Studio's ships with the app.
+  const isRemote = (image: renderer.ReactTestInstance) => Boolean((image.props.source as { uri?: string } | null)?.uri);
+  const posters = (tree: renderer.ReactTestRenderer) => hosts(tree, 'image').filter(isRemote);
 
   async function reachEnd(tree: renderer.ReactTestRenderer) {
     await renderer.act(async () => { (list(tree).props.onEndReached as () => void)(); });
@@ -806,6 +807,15 @@ describe('the catalog (01-5)', () => {
       && node.props.accessibilityLabel.startsWith('Anime Studio.'));
     expect(card.length).toBeGreaterThan(0);
     expect(tree.root.findAll((node) => node.props.title === 'No templates yet')).toHaveLength(0);
+  });
+
+  it('shows a clip’s frame on the Anime Studio card, shipped with the app (owner, 2026-12-22)', async () => {
+    authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    const tree = await mountCatalog();
+    const [poster, ...rest] = hosts(tree, 'image');
+    expect(rest).toHaveLength(0);
+    expect(poster.props.source).toBe(animeStudioPoster);
+    expect(poster.props).toMatchObject({ contentFit: 'cover', accessibilityIgnoresInvertColors: true });
   });
 
   it('keeps every card and its poster when a read signs the posters again', async () => {

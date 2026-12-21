@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowRight, Clapperboard, Image as ImageIcon, RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react-native';
+import { ArrowRight, Image as ImageIcon, RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
+
+import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
 
 import { MediaPreview } from '@/components/media-preview';
 import { SideInsetArea } from '@/components/side-inset-area';
@@ -734,7 +736,10 @@ export function PresetCatalogCard({ preset }: { preset: PresetSummary }) {
   );
 }
 
-/** Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. */
+/**
+ * Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. Its poster
+ * ships with the app, a frame of a clip of ours with characters of its own (owner, 2026-12-22).
+ */
 export function AnimeStudioCatalogCard() {
   const theme = useAppTheme();
   return (
@@ -745,8 +750,9 @@ export function AnimeStudioCatalogCard() {
       style={({ pressed }) => ({ opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
       <Card padding="sm" style={{ gap: 10 }}>
-        <View style={{ height: 160, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
-          <Clapperboard color={theme.colors.textSecondary} size={appTheme.icon.feature} />
+        <View style={{ height: 220, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong }}>
+          {/* Cropped about the face, which stands right of the frame's middle. */}
+          <Image source={animeStudioPoster} contentFit="cover" contentPosition={{ left: '65%', top: '50%' }} style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
         </View>
         <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
           <AppText variant="cardTitle" heading numberOfLines={2}>{ANIME_STUDIO_NAME}</AppText>

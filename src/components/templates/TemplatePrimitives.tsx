@@ -24,7 +24,6 @@ import {
   UserRound,
   Video,
   VideoOff,
-  Clapperboard,
 } from 'lucide-react';
 
 import {
@@ -39,6 +38,8 @@ import {
 import { requiresReplacementGenerationInput } from '@/lib/generation-public-failure';
 import { presetPriceLine, type PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 import { ANIME_STUDIO_NAME, ANIME_STUDIO_TAGLINE } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+import animeStudioPoster from './anime-studio-poster.webp';
 
 import type {
   MediaTemplate,
@@ -208,7 +209,10 @@ export function PresetCard({ preset }: { preset: PresetSummary }) {
   );
 }
 
-/** The Anime Studio template's card: it has no catalog row, so it is drawn on its own. */
+/**
+ * The Anime Studio template's card: it has no catalog row, so it is drawn on its own. Its poster
+ * is a frame of a clip of ours with characters of its own (owner, 2026-12-22), as in the app.
+ */
 export function AnimeStudioCard() {
   return (
     <Link
@@ -216,9 +220,17 @@ export function AnimeStudioCard() {
       className="ui-card ui-card-interactive ui-focus-ring group flex h-full flex-col overflow-hidden rounded-3xl"
     >
       <MediaFrame aspectRatio="4 / 5" className="relative rounded-none border-0 border-b border-white/8">
-        <div className="relative flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_70%_10%,rgba(244,63,94,0.26),transparent_36%),linear-gradient(145deg,#211318,#08090c)]">
-          <Clapperboard className="h-12 w-12 text-rose-100/70" aria-hidden />
+        <div className="relative h-full w-full bg-[radial-gradient(circle_at_70%_10%,rgba(244,63,94,0.26),transparent_36%),linear-gradient(145deg,#211318,#08090c)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={animeStudioPoster.src}
+            alt={`${ANIME_STUDIO_NAME} example`}
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-cover object-[65%_50%]"
+          />
         </div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
         <div className="absolute left-4 top-4">
           <Pill accent="video" icon={Sparkles}>New</Pill>
         </div>

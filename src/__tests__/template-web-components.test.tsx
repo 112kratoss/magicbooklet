@@ -14,12 +14,17 @@ import {
   validateTemplateInputFileMetadata,
 } from '@/components/templates/TemplateRunClient';
 import {
+  AnimeStudioCard,
   TemplateCard,
   TemplateRunStepCard,
   TemplateRunStepper,
   TemplateSlotUpload,
 } from '@/components/templates/TemplatePrimitives';
 import { isStepCutShort, shouldPollTemplateRun, type MediaTemplate, type TemplateRunStep } from '@/components/templates/types';
+
+vi.mock('@/components/templates/anime-studio-poster.webp', () => ({
+  default: { src: '/_next/static/media/anime-studio-poster.webp', width: 848, height: 474 },
+}));
 
 const template: MediaTemplate = {
   id: 'template-1',
@@ -54,6 +59,13 @@ describe('template web primitives', () => {
     expect(screen.getByText('23 uses')).toBeInTheDocument();
     expect(screen.getByText('14 credits')).toBeInTheDocument();
     expect(screen.getByRole('link')).toHaveAttribute('href', '/templates/rider-transformation');
+  });
+
+  it('shows a clip’s frame on the Anime Studio card (owner, 2026-12-22)', () => {
+    render(<AnimeStudioCard />);
+
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/templates/anime-studio');
+    expect(screen.getByRole('img', { name: 'Anime Studio example' })).toHaveAttribute('src', '/_next/static/media/anime-studio-poster.webp');
   });
 
   it('says "1 use" for a template used once', () => {
