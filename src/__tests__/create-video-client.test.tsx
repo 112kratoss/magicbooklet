@@ -3806,6 +3806,41 @@ describe('CreateVideoClient Kling video elements', () => {
       } as unknown as Record<string, unknown>;
     }
 
+    // Owner, 2026-12-21: "we have to show the same model list also". A returning creator's draft
+    // brings back the model they were on once the page is open, and "Start from a post" follows it,
+    // once, from the posts of the model the page opened on to the draft's (PR 1137's review).
+    it('puts the posts of the model a saved draft brings back first, once the draft is read back', async () => {
+      modelCatalogState.extraModels = [miniWithDefaults({})];
+      let answerDraft: ((draft: unknown) => void) | null = null;
+      loadCreatorDraftMock.mockImplementation(() => new Promise((resolve) => { answerDraft = resolve; }));
+      const posts = Promise.resolve([startPost('cats'), { ...startPost('boats'), modelId: 'seedance-2-mini' }]);
+      await act(async () => {
+        render(<CreateVideoClient prefill={{}} startPosts={posts} />);
+      });
+      // The canvas's posts and the column's strip of them, each in its order.
+      const shown = () => screen.getAllByRole('region', { name: 'Start from a post' }).map((place) => within(place)
+        .getAllByRole('link')
+        .flatMap((link) => {
+          const href = link.getAttribute('href') ?? '';
+          return href.startsWith('/showcase/') ? [href.slice('/showcase/'.length)] : [];
+        }));
+
+      // Opened on Kling 3.0: its post first.
+      await waitFor(() => expect(shown()).toEqual([['cats', 'boats'], ['cats', 'boats']]));
+      await waitFor(() => expect(answerDraft).not.toBeNull());
+      await act(async () => answerDraft!({
+        prompt: 'A harbour at dusk',
+        modelId: 'seedance-2-mini',
+        mode: '',
+        aspectRatio: '16:9',
+        sound: false,
+        resolution: '480p',
+        duration: 5,
+      }));
+
+      await waitFor(() => expect(shown()).toEqual([['boats', 'cats'], ['boats', 'cats']]));
+    });
+
     it('opens on the default\'s published settings when its details arrive before the stand-in\'s', async () => {
       // A browser that has Mini's details but not Kling 3.0's: nothing clears the page's
       // own 720p before Mini is chosen, and the run would be 41 credits.

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  CREATOR_START_POSTS_HANDED,
   CREATOR_START_POSTS_SHOWN,
+  handStartPosts,
   orderStartPosts,
   pickStartPosts,
   startPostRemixCost,
@@ -119,8 +119,49 @@ describe('the start posts for the model the creator is on', () => {
       .toEqual(['seedance', 'a', 'b', 'c', 'd', 'e']);
   });
 
-  it('are shown as many as Home\'s row, from three times as many handed to the page', () => {
+  it('are shown as many as Home\'s row', () => {
     expect(CREATOR_START_POSTS_SHOWN).toBe(HOME_SHELF_MAX_CREATIONS);
-    expect(CREATOR_START_POSTS_HANDED).toBe(CREATOR_START_POSTS_SHOWN * 3);
+  });
+});
+
+// PR 1137's review: the page was handed the first eighteen of the shelf by tool alone, so a model's
+// only post past the eighteenth never reached it, though the shelf had it.
+describe('the start posts handed to a creator page', () => {
+  const video = (id: string, modelId: string | null) => post({ id, tool: 'video', modelId });
+  const image = (id: string, modelId: string | null) => post({ id, tool: 'image', modelId });
+  const shelf = [
+    image('nano-1', 'nano-banana-2'),
+    ...['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8'].map((id) => video(id, 'kling-3.0-video')),
+    image('nano-2', 'nano-banana-2'),
+    video('none-1', null),
+    ...['s1', 'k9', 's2'].map((id) => video(id, id.startsWith('s') ? 'seedance-2-mini' : 'kling-3.0-video')),
+    ...['nano-3', 'nano-4', 'nano-5', 'nano-6', 'nano-7'].map((id) => image(id, 'nano-banana-2')),
+    image('seedream-1', 'seedream-4'),
+    post({ id: 'motion-1', tool: 'motion', modelId: 'kling-3.0-motion' }),
+  ];
+  const models = [null, 'kling-3.0-video', 'seedance-2-mini', 'nano-banana-2', 'seedream-4', 'kling-3.0-motion', 'veo-3'];
+
+  it('are, for every model the page may be on, enough for the six it would show from the whole shelf', () => {
+    for (const tool of ['video', 'image', 'motion'] as const) {
+      const handed = handStartPosts(shelf, tool);
+      for (const modelId of models) {
+        expect(pickStartPosts(handed, tool, CREATOR_START_POSTS_SHOWN, modelId).map((item) => item.id), `${tool} on ${modelId}`)
+          .toEqual(pickStartPosts(shelf, tool, CREATOR_START_POSTS_SHOWN, modelId).map((item) => item.id));
+      }
+    }
+  });
+
+  it('hold no more than six of a model, and every model\'s first six however far down the shelf', () => {
+    const handed = handStartPosts(shelf, 'video').map((item) => item.id);
+    expect(handed.filter((id) => /^k\d/.test(id))).toEqual(['k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+    expect(handed).toEqual(expect.arrayContaining(['s1', 's2', 'none-1', 'seedream-1', 'motion-1']));
+    expect(handed.filter((id) => id.startsWith('nano'))).toEqual(['nano-1', 'nano-2', 'nano-3', 'nano-4', 'nano-5', 'nano-6']);
+  });
+
+  it('come in the shelf\'s order, the page\'s own tool first', () => {
+    expect(handStartPosts(shelf, 'video').map((item) => item.id)).toEqual([
+      'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'none-1', 's1', 's2',
+      'nano-1', 'nano-2', 'nano-3', 'nano-4', 'nano-5', 'nano-6', 'seedream-1', 'motion-1',
+    ]);
   });
 });

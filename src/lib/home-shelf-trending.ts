@@ -65,10 +65,13 @@ export const HOME_SHELF_TREND_WEIGHTS = {
  * What makes a post trending at all, any one of them in its week: a finished remix by someone
  * else (the creator's own and their linked accounts' are never counted, `notifyCompletedRemix`)
  * or a purchase of what the post sells, each of which costs the one who makes it credits or
- * tokens; or saves from two accounts (owner, 2026-12-21: "count saves too"), as an account's
- * save of a post counts once. The other acts only rank the posts that qualify: a share, a remix
- * opened or a comment counts again each time the feed serves the post again, so one person
- * repeating them could otherwise put a post on every viewer's shelf.
+ * tokens; or saves from two accounts (owner, 2026-12-21: "count saves too"). The feed counts an
+ * account's first save of a post once, ever, and only one made on a card it served (the save
+ * signal's unique index, `feed_events_user_post_signal_unique_idx`, and the stats' delivery
+ * rule), and taking a save back does not take it off the week's count. The other acts only rank
+ * the posts that qualify: a share, a remix opened or a comment counts again each time the feed
+ * serves the post again, so one person repeating them could otherwise put a post on every
+ * viewer's shelf.
  */
 export const HOME_SHELF_TREND_QUALIFYING_ACTS = {
   remix_complete_count: 1,

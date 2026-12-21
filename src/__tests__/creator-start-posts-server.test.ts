@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import type { VideoRunMedia } from '@/lib/creator-run-inputs';
-import { CREATOR_START_POSTS_HANDED, startPostRemixCost } from '@/lib/creator-start-posts';
+import { startPostRemixCost } from '@/lib/creator-start-posts';
 import { buildStartPostRemixForecasts, loadCreatorStartPosts } from '@/lib/creator-start-posts-server';
 import {
   fitVideoFormToModel,
@@ -277,18 +277,18 @@ describe('the creators\' start posts', () => {
   });
 
   // One build for every viewer: their hides and blocks never make a build of their own, and a release is priced on its own.
-  it('keys one build by the shelf\'s shared posts and the catalog release', async () => {
+  it('keys its builds by the shelf\'s shared posts, and the forecasts\' by the catalog release too', async () => {
     creationsMock.mockResolvedValue([creation('video-2')]);
     sharedCreationsMock.mockResolvedValue([creation('video-1'), creation('video-2')]);
     generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
 
     const posts = await loadCreatorStartPosts(viewer, 'video');
 
-    expect(cacheCalls).toEqual([[
-      JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]),
-      CATALOG.revision,
-    ]]);
-    expect(posts.map((item) => [item.id, item.remix?.cost])).toEqual([['video-2', 76]]);
+    const shared = JSON.stringify([{ postId: 'video-1', generationId: 'gen-of-video-1' }, { postId: 'video-2', generationId: 'gen-of-video-2' }]);
+    expect(cacheCalls).toHaveLength(2);
+    // The models', then the forecasts'.
+    expect(cacheCalls).toEqual(expect.arrayContaining([[shared], [shared, CATALOG.revision]]));
+    expect(posts.map((item) => [item.id, item.remix?.cost, item.modelId])).toEqual([['video-2', 76, 'kling-3.0-video']]);
   });
 
   it('keeps the shelf\'s price on a viewer\'s own post, whose remix brings their media back', async () => {
@@ -303,7 +303,7 @@ describe('the creators\' start posts', () => {
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
   });
 
-  it('keeps the shelf\'s prices when the forecasts cannot be built', async () => {
+  it('keeps the shelf\'s prices, and orders by tool alone, when the runs cannot be read', async () => {
     creationsMock.mockResolvedValue([creation('video-1')]);
     sharedCreationsMock.mockResolvedValue([creation('video-1')]);
     generationRows.error = new Error('generations read failed');
@@ -313,41 +313,64 @@ describe('the creators\' start posts', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].remix).toBeNull();
     expect(posts[0].price).toEqual({ kind: 'credits', credits: 70 });
+    expect(posts[0].modelId).toBeNull();
     expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_remix_forecasts_failed', expect.anything());
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_start_post_models_failed', expect.anything());
   });
 
   // Owner, 2026-12-21: "same tool should be first , then trending items". The shelf hands every
   // creation its viewer may see, trending first; each creator fills its row with its own tool's.
   // The page shows six, the model it is on first (`pickStartPosts`), so it is handed more, each
   // with the model it was made with (owner, 2026-12-21: "we have to show the same model list also").
-  it('hands the page its own tool first, from past the six Home shows, each with its model, and more than a row', async () => {
+  it('hands the page its own tool first, from past the six Home shows, each post with the model its remix opens on', async () => {
     const image = (id: string) => creation(id, { tool: 'image', price: { kind: 'credits', credits: 8 } });
-    const shelf = [
-      ...['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'].map(image),
-      creation('video-1'),
-      creation('video-2'),
-    ];
+    const images = ['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6'];
+    const shelf = [...images.map(image), creation('video-1'), creation('video-2')];
     creationsMock.mockResolvedValue(shelf);
     sharedCreationsMock.mockResolvedValue(shelf);
-    generationRows.rows = [row('gen-of-video-1', KLING_RUN), row('gen-of-video-2', KLING_RUN)];
+    generationRows.rows = [
+      ...images.map((id) => row(`gen-of-${id}`, { model: 'nano-banana-2', aspectRatio: '1:1' })),
+      row('gen-of-video-1', KLING_RUN),
+      row('gen-of-video-2', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' }),
+    ];
 
     const video = await loadCreatorStartPosts(viewer, 'video');
-    const images = await loadCreatorStartPosts(viewer, 'image');
+    const forImages = await loadCreatorStartPosts(viewer, 'image');
 
-    expect(video.map((item) => item.id)).toEqual(['video-1', 'video-2', 'image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6']);
-    expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 76]);
-    expect(video.map((item) => item.modelId)).toEqual(video.map((item) => `model-of-${item.id}`));
-    expect(images.map((item) => item.id)).toEqual(['image-1', 'image-2', 'image-3', 'image-4', 'image-5', 'image-6', 'video-1', 'video-2']);
+    expect(video.map((item) => [item.id, item.modelId])).toEqual([
+      ['video-1', 'kling-3.0-video'],
+      ['video-2', 'seedance-2-mini'],
+      ...images.map((id) => [id, 'nano-banana-2']),
+    ]);
+    expect(video.slice(0, 2).map((item) => item.remix?.cost)).toEqual([76, 19]);
+    expect(forImages.map((item) => item.id)).toEqual([...images, 'video-1', 'video-2']);
   });
 
-  it('hands the page at most three rows', async () => {
-    const shelf = Array.from({ length: 25 }, (_, index) => creation(`video-${index}`));
+  // PR 1137's review: a generation's own \`model\` column may hold its provider's id; a remix opens
+  // on its run's model, the one its card names, and that is the model the page orders by.
+  it('names each post by its run\'s model, not the generation\'s model column', async () => {
+    creationsMock.mockResolvedValue([creation('video-1')]);
+    sharedCreationsMock.mockResolvedValue([creation('video-1')]);
+    generationRows.rows = [row('gen-of-video-1', KLING_RUN)];
+
+    const [post] = await loadCreatorStartPosts(viewer, 'video');
+
+    expect(post.modelId).toBe('kling-3.0-video');
+  });
+
+  // PR 1137's review: the first eighteen by tool alone left a model's one post past them off the page.
+  it('hands the page each model\'s first six, a model\'s one post far down the shelf with them', async () => {
+    const kling = Array.from({ length: 20 }, (_, index) => `kling-${index}`);
+    const shelf = [...kling.map((id) => creation(id)), creation('seedance')];
     creationsMock.mockResolvedValue(shelf);
-    sharedCreationsMock.mockResolvedValue([]);
+    sharedCreationsMock.mockResolvedValue(shelf);
+    generationRows.rows = [
+      ...kling.map((id) => row(`gen-of-${id}`, KLING_RUN)),
+      row('gen-of-seedance', { ...KLING_RUN, model: 'seedance-2-mini', mode: '' }),
+    ];
 
     const posts = await loadCreatorStartPosts(viewer, 'video');
 
-    expect(posts).toHaveLength(CREATOR_START_POSTS_HANDED);
-    expect(posts.map((item) => item.id)).toEqual(shelf.slice(0, CREATOR_START_POSTS_HANDED).map((item) => item.id));
+    expect(posts.map((item) => item.id)).toEqual([...kling.slice(0, 6), 'seedance']);
   });
 });

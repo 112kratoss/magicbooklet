@@ -20,7 +20,7 @@ export interface StartPostRemixForecast {
 
 export type CreatorStartPost = HomeShelfCreation & {
   remix: StartPostRemixForecast | null;
-  /** The catalog model the post was made with (`ShowcaseFeedItem.model`), the one its Remix opens on. */
+  /** The catalog model its Remix opens on: its run's own (`workflow_settings.model`), the one its card names. */
   modelId: string | null;
 };
 
@@ -30,12 +30,6 @@ export type CreatorStartPost = HomeShelfCreation & {
  */
 export const CREATOR_START_POSTS_SHOWN = 6;
 
-/**
- * How many posts the server hands a creator page, more than it shows: the page orders them by
- * the model it is on, which it may restore from a draft or the creator may change, so the
- * model's posts have to be among them already.
- */
-export const CREATOR_START_POSTS_HANDED = CREATOR_START_POSTS_SHOWN * 3;
 
 /**
  * What a card's Remix costs: the run it opens, on the post's own model. A post without a
@@ -77,4 +71,21 @@ export function pickStartPosts<T extends { tool: RemixTool; modelId?: string | n
   modelId: string | null = null,
 ): T[] {
   return orderStartPosts(posts, tool, modelId).slice(0, Math.max(0, limit));
+}
+
+/**
+ * The posts the server hands a creator page, from every post the shelf may show its viewer: of each
+ * model's posts, its own tool's and the other tools' apart, the first six in the shelf's order, its
+ * own tool's first. Whatever model the page orders by (the one it opens on, one a draft brings back,
+ * or one the creator picks), the six it shows of these (`pickStartPosts`) are the six it would show
+ * of the whole shelf, and no post that could never be among them is sent.
+ */
+export function handStartPosts<T extends { tool: RemixTool; modelId?: string | null }>(posts: readonly T[], tool: RemixTool): T[] {
+  const handed = new Map<string, number>();
+  return orderStartPosts(posts, tool).filter((post) => {
+    const group = `${post.tool === tool ? 'own' : 'other'}:${post.modelId ?? ''}`;
+    const before = handed.get(group) ?? 0;
+    handed.set(group, before + 1);
+    return before < CREATOR_START_POSTS_SHOWN;
+  });
 }
