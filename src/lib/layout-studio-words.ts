@@ -128,6 +128,8 @@ export const LAYOUT_STUDIO_WORDS = {
     download: 'Download',
     storing: 'Saving the clip to your account',
     storeFailed: 'The clip was not saved to your account, so the video creator cannot open it yet.',
+    /** The staged clip is on record with another layout (this one became a copy): the same press sends it afresh. */
+    storeClipInUse: 'This clip is stored with another layout. Try again to store it with this one.',
     storeAgain: 'Try again',
     useInCreator: 'Use in the video creator',
   },

@@ -57,9 +57,13 @@ export interface LayoutExportReport {
 }
 
 export type LayoutExportAnswer =
+  /** Recorded now, or already on record for this layout (a repeat answers the record it has). */
   | { ok: true; exportId: string }
-  /** `unsaved`: the clip is of a version of the layout the server never stored. */
-  | { ok: false; reason: 'unsaved' | 'refused' | 'failed'; message: string };
+  /**
+   * `unsaved`: the clip is of a version of the layout the server never stored. `clipInUse`: the
+   * staged clip is already the export of another layout, and a clip has one record.
+   */
+  | { ok: false; reason: 'unsaved' | 'clipInUse' | 'refused' | 'failed'; message: string };
 
 /** Whether a clip is already on record: `exportId` is null when it is not. Not ok when that could not be read. */
 export type LayoutExportLookup = { ok: true; exportId: string | null } | { ok: false };
@@ -160,6 +164,7 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
       if (response.ok && typeof answer.export?.id === 'string') return { ok: true, exportId: answer.export.id };
       const message = typeof answer.error === 'string' ? answer.error : '';
       if (answer.code === 'LAYOUT_EXPORT_VERSION_UNKNOWN') return { ok: false, reason: 'unsaved', message };
+      if (answer.code === 'LAYOUT_EXPORT_CLIP_IN_USE') return { ok: false, reason: 'clipInUse', message };
       if (response.status >= 400 && response.status < 500) return { ok: false, reason: 'refused', message };
       return { ok: false, reason: 'failed', message };
     },
