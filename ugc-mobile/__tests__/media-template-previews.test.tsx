@@ -75,6 +75,7 @@ vi.mock('react-native', () => ({
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
 }));
 
+vi.mock('@/components/bundled-clip-loop', () => ({ BundledClipLoop: () => null }));
 vi.mock('@/components/media-preview', () => ({
   MediaPreview: (props: MockProps) => React.createElement('media-preview', props),
 }));
