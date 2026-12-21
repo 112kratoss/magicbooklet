@@ -87,7 +87,7 @@ describe("the layout studio's autosave", () => {
     // The second change waits its turn: nothing is sent while the first is in flight.
     expect(api.save).toHaveBeenCalledTimes(1);
 
-    first.settle({ ok: true, id: 'layout-1', docVersion: 2 });
+    first.settle({ ok: true, id: 'layout-1', docVersion: 2, replayed: false });
     await vi.advanceTimersByTimeAsync(0);
     await wait();
     expect(api.save).toHaveBeenCalledTimes(2);
