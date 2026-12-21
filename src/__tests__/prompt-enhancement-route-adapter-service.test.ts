@@ -73,8 +73,33 @@ describe('prompt enhancement route adapter service', () => {
       userId: 'user-1',
       request,
       client: createServiceClient,
+      runAfterResponse: expect.any(Function),
     });
     expect(createServiceClient).not.toHaveBeenCalled();
+  });
+
+  // A background Enhance not yet written is answered 202, and its writing is handed to the
+  // route's scheduler (Next's `after`) to go on behind the answer.
+  it('answers a background Enhance still being written 202, and hands its writing to the scheduler', async () => {
+    const runAfterResponse = vi.fn();
+    enhancePromptForUser.mockImplementationOnce(async ({ runAfterResponse: schedule }) => {
+      schedule(async () => undefined);
+      return { ok: true, status: 202, response: { status: 'running', retryAfterMs: 2_000, remainingCredits: 96 } };
+    });
+
+    const response = await postPromptEnhancementRouteResponse({
+      request: new Request('http://localhost/api/enhance-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'enhance:press-1' },
+        body: JSON.stringify({ medium: 'video', selectedModel: 'kling-4.5-preview', prompt: 'A duel', background: true }),
+      }),
+      dependencies: { createUserClient, createServiceClient, enhancePromptForUser, runAfterResponse },
+    });
+
+    expect(response.status).toBe(202);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({ status: 'running', retryAfterMs: 2_000, remainingCredits: 96 });
+    expect(runAfterResponse).toHaveBeenCalledTimes(1);
   });
 
   it('rejects unauthenticated requests before parsing JSON or creating privileged clients', async () => {

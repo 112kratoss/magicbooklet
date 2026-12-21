@@ -148,9 +148,11 @@ function homeShelfClipUrl(media: ShowcaseMediaItem): string | null {
 }
 
 /**
- * One pinned post as a shelf card, or null when it should not be on the shelf.
+ * One post as a shelf card, or null when it should not be on the shelf: a
+ * pinned post, or a trending one, which comes with a pin of its own id and no
+ * badge.
  *
- * A pin is checked again on every build rather than trusted: a post can be
+ * A post is checked again on every build rather than trusted: a post can be
  * archived, hidden by moderation, or have its remix put behind a paid recipe
  * after it was pinned, and a card that cannot be made is worse than no card. The
  * read it comes from (`getShowcaseFeedItemsByPostIds`) already drops posts that
@@ -233,6 +235,32 @@ export function selectHomeShelfActions(
   }
 
   return actions;
+}
+
+/**
+ * The shelf's creations in the order it offers them (owner, 2026-12-21): the trending ones first,
+ * best first (`home-shelf-trending.ts`), at most one per creator so that one busy creator never
+ * fills the row, then the pins (`home-shelf-lineup.ts`) in their order, to fill what trending
+ * leaves. A pin is never held to that one per creator: the owner chose each. A pin that is
+ * trending takes its trending place, and appears once.
+ */
+export function poolHomeShelfCreations<C extends HomeShelfCreation>(trending: readonly C[], pinned: readonly C[]): C[] {
+  const pool: C[] = [];
+  const postIds = new Set<string>();
+  const creatorIds = new Set<string>();
+  for (const creation of trending) {
+    const creatorId = creation.creator.id;
+    if (postIds.has(creation.id) || (creatorId !== null && creatorIds.has(creatorId))) continue;
+    if (creatorId !== null) creatorIds.add(creatorId);
+    postIds.add(creation.id);
+    pool.push(creation);
+  }
+  for (const creation of pinned) {
+    if (postIds.has(creation.id)) continue;
+    postIds.add(creation.id);
+    pool.push(creation);
+  }
+  return pool;
 }
 
 /**

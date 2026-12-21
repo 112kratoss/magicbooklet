@@ -6,14 +6,14 @@ import {
   isLegacyRequest,
   type AuthInfo,
 } from '@modelcontextprotocol/server';
-import { after, NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 import { admitAgentAccessToken } from '@/lib/agent-oauth-admission';
 import { isAppAgentAccessToken } from '@/lib/agent-token';
 import { buildAgentToolCallRow, recordAgentToolCall } from '@/lib/agent-tool-calls';
 import { getApiRequestId } from '@/lib/api-cache';
 import { logBackendEvent, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
-import type { RunAfterResponse } from '@/lib/deferrable-notification';
+import { runAfterResponseOrNow, type RunAfterResponse } from '@/lib/deferrable-notification';
 import {
   createMcpServer,
   defaultMcpToolServices,
@@ -103,17 +103,6 @@ export type McpRouteDependencies = {
   env?: Environment;
 };
 
-/**
- * Next's `after`, which takes a task only inside a request. Outside one (a test, a script) it
- * throws, and the task runs at once instead: the record is still written, in front of nothing.
- */
-function runAfterResponseByDefault(task: () => Promise<unknown>): void {
-  try {
-    after(task);
-  } catch {
-    void task();
-  }
-}
 
 export function isMcpServerDisabled(env: Environment = process.env): boolean {
   const value = env.MCP_SERVER_DISABLED?.trim().toLowerCase();
@@ -330,7 +319,7 @@ async function handleMcpPost(request: NextRequest, dependencies: McpRouteDepende
   }
 
   const makeServiceClient = dependencies.createServiceClient ?? createServiceClient;
-  const runAfterResponse = dependencies.runAfterResponse ?? runAfterResponseByDefault;
+  const runAfterResponse = dependencies.runAfterResponse ?? runAfterResponseOrNow;
   let admin: ReturnType<typeof createServiceClient> | null = null;
   const createAdminSupabase = () => {
     admin ??= makeServiceClient();
