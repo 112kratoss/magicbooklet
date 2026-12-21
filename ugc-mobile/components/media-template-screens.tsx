@@ -295,29 +295,20 @@ export function MediaTemplateCatalogScreen() {
     void templatesQuery.fetchNextPage();
   };
 
-  const hasPresets = presets.length > 0;
+  // Anime Studio always leads the one-tap section, so the section is drawn whether or not any
+  // other one-tap template is published (with none, it held the card back, 2026-12-21).
   const header = (
     <View style={{ gap: appTheme.spacing.section, paddingBottom: appTheme.spacing.section }}>
-      {hasPresets ? (
-        <>
-          <SectionHeader
-            eyebrow="Ready to use"
-            title="Make it yours in one tap"
-            body="Pick a template, add your photo or clip, see the price, and get the result."
-          />
-          <View style={{ gap: 16 }}>
-            <AnimeStudioCatalogCard />
-            {presets.map((preset) => <PresetCatalogCard key={preset.slug} preset={preset} />)}
-          </View>
-          {templates.length > 0 ? <SectionHeader eyebrow="Community formats" title="Workflow templates" /> : null}
-        </>
-      ) : (
-        <SectionHeader
-          eyebrow="Create faster"
-          title="Workflow templates"
-          body="Choose a format, add its required media, and review each generated step on the way to your result."
-        />
-      )}
+      <SectionHeader
+        eyebrow="Ready to use"
+        title="Make it yours in one tap"
+        body="Pick a template, add your photo or clip, see the price, and get the result."
+      />
+      <View style={{ gap: 16 }}>
+        <AnimeStudioCatalogCard />
+        {presets.map((preset) => <PresetCatalogCard key={preset.slug} preset={preset} />)}
+      </View>
+      {templates.length > 0 ? <SectionHeader eyebrow="Community formats" title="Workflow templates" /> : null}
       {posters.failedIds.length > 0 ? (
         <View style={{ gap: 12 }}>
           <AppText variant="bodySm" color="muted">Some previews could not load. You can still open a template.</AppText>
@@ -338,9 +329,7 @@ export function MediaTemplateCatalogScreen() {
       <StatusBlock title="Templates are unavailable" body={errorMessage(templatesQuery.error, 'Check your connection and try again.')} tone="danger" />
       <SecondaryButton label="Try again" onPress={() => void templatesQuery.refetch()} />
     </View>
-  ) : hasPresets ? null : (
-    <StatusBlock title="No templates yet" body="Published creator templates will appear here." tone="neutral" />
-  );
+  ) : null;
 
   const footer = templatesQuery.isFetchingNextPage ? (
     <View style={{ minHeight: 72, alignItems: 'center', justifyContent: 'center' }}>
