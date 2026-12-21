@@ -6,13 +6,14 @@
 -- account's deletion takes all of it. Also: a create's key makes one layout however often it is
 -- sent; a save that landed and is sent again is answered as saved; doc_bytes is the measure the
 -- server counts; an account's histories are cut to its byte budget; and a revision, an export and
--- an export's files belong to the layout's account by the tables' own rules.
+-- an export's files belong to the layout's account by the tables' own rules; and a clip has one
+-- record, however often it is recorded.
 begin;
 
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(114);
+select plan(118);
 
 -- Row-level security, the identity-state restriction and the indexes.
 select ok((select relrowsecurity from pg_class where oid = 'public.layout_projects'::regclass), 'layout_projects has row-level security enabled');
@@ -364,6 +365,33 @@ select is(
   ) ->> 'status',
   'recorded',
   'an export of the current version is recorded'
+);
+-- A clip has one record. Recorded again for the same layout (the first answer was lost), the
+-- record it has is answered and nothing is written; for another layout it is refused.
+select has_index('public', 'layout_exports', 'layout_exports_clip_path_key', 'a clip''s path is unique among exports');
+select is(
+  public.record_layout_export(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+    'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
+    'uploads/1a100000-0000-4000-8000-000000000001/clip-1.mp4', 'video/mp4', 250000, null, null, 2
+  ) - 'export',
+  '{"status":"recorded","replayed":true}'::jsonb,
+  'the same clip recorded again for its layout is answered as recorded, and as a repeat'
+);
+select is(
+  (select count(*)::int || ':' || pg_catalog.min(shot_id) from public.layout_exports
+   where clip_path = 'uploads/1a100000-0000-4000-8000-000000000001/clip-1.mp4'),
+  '1:sh1',
+  'and there is still one record of it'
+);
+select is(
+  public.record_layout_export(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.second')::uuid, 1,
+    'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
+    'uploads/1a100000-0000-4000-8000-000000000001/clip-1.mp4', 'video/mp4', 250000, null, null, 2
+  ),
+  '{"status":"clip_taken"}'::jsonb,
+  'the same clip recorded for another layout is refused, and nothing is written'
 );
 select is(
   public.record_layout_export(

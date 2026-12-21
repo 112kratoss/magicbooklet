@@ -127,6 +127,14 @@ describe('layout storage migration', () => {
     expect(sql).toContain('and not ranked.newest');
   });
 
+  it('gives a clip one record: recorded again it is answered, not written twice', () => {
+    // The path names its account (the check below), so the path alone is the key.
+    expect(sql).toContain('constraint layout_exports_clip_path_key unique (clip_path)');
+    expect(sql).toMatch(/on conflict \(clip_path\) do nothing\s+returning \* into v_export;/u);
+    expect(sql).toContain("'status', 'recorded', 'export', pg_catalog.to_jsonb(v_export), 'replayed', true");
+    expect(sql).toContain("'status', 'clip_taken'");
+  });
+
   it("binds an export's files to its account's own upload folder", () => {
     for (const column of ['clip_path', 'first_frame_path', 'last_frame_path']) {
       expect(sql).toContain(`constraint layout_exports_${column}_is_owners`);
