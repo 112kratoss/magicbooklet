@@ -224,6 +224,19 @@ test('a hand-off whose clip is gone, or that is not the account’s, says so and
   await expect(clips(page)).toHaveCount(0);
 });
 
+test('a link with half a hand-off says so, reads nothing, and loses the half', async ({ page, context }) => {
+  await signIn(context, []);
+  const { exportReads } = await answerApi(page, 'there');
+  // The export with no layout to read it under: a link cut short, or put together by hand.
+  await page.goto('/create-video?layout=export-1&model=seedance-2-5', COLD_PAGE);
+  await expect(page.getByText('That layout link is incomplete. Open the clip from Layout Studio again.', { exact: true })).toBeVisible(COLD_PAGE);
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5$/);
+  await expect(clips(page)).toHaveCount(0);
+  expect(exportReads).toEqual([]);
+  // The page is the creator all the same, on the model the link named.
+  await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5');
+});
+
 test('a visitor opening a hand-off is sent to sign in, and back to it', async ({ page }) => {
   await page.goto(HAND_OFF, COLD_PAGE);
   await expect(page).toHaveURL(/\/login\?returnUrl=/, COLD_PAGE);

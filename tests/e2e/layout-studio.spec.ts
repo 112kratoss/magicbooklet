@@ -36,6 +36,7 @@ type Handle = {
     layoutId: string | null;
     docVersion: number;
     title: string;
+    notice: { text: string; tone: string } | null;
     deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
   };
   setState(patch: Record<string, unknown>): void;
@@ -703,6 +704,10 @@ test.describe('Layout Studio', () => {
     await expect(planLine).toContainText('7 s · 1280 × 536 · 2.39:1 · 168 frames');
     const problem = page.locator('[data-layout-studio-problem="shape"]');
     await expect(problem).toContainText('has no 2.39:1 shape.');
+    // A shot the model cannot take is not exported: Export waits for the press that makes it fit.
+    const card = page.locator('[data-layout-studio-export]');
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeDisabled();
+    await expect(card).toContainText('Make the shot fit ');
     await saveEvidence(page, '13-deliver-does-not-fit');
     await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
     await expect(problem).toHaveCount(0);
@@ -721,9 +726,43 @@ test.describe('Layout Studio', () => {
     expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
     await saveEvidence(page, '14-deliver-fits');
 
-    // Export.
-    const card = page.locator('[data-layout-studio-export]');
+    // Export. Armed before the press: in the first turn of the page that finds the clip being
+    // drawn, Undo, a step key and Redo are pressed, and what they left is read in that same turn.
+    // A turn later the export could be over, and Undo would be an edit like any other.
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeEnabled();
+    const pressedWhileDrawing = page.evaluate(
+      () =>
+        new Promise<{ mode: string; sameDoc: boolean; notice: string | null } | null>((resolve) => {
+          const handle = window.__layoutStudioTest!;
+          const began = Date.now();
+          const look = () => {
+            const phase = handle.state().deliver.phase;
+            if (phase === 'drawing') {
+              const before = handle.state().doc;
+              const press = (key: string, more: KeyboardEventInit = {}) =>
+                document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+              press('z', { ctrlKey: true });
+              press('1');
+              press('z', { ctrlKey: true, shiftKey: true });
+              const after = handle.state();
+              resolve({ mode: after.mode, sameDoc: after.doc === before, notice: after.notice?.text ?? null });
+            } else if (['ready', 'unsupported', 'failed', 'cancelled'].includes(phase) || Date.now() - began > 60_000) {
+              resolve(null);
+            } else {
+              setTimeout(look, 0);
+            }
+          };
+          look();
+        }),
+    );
     await card.getByRole('button', { name: 'Export layout clip' }).click();
+    const whileDrawing = await pressedWhileDrawing;
+    if (whileDrawing) {
+      // One layout from the first frame to the last: nothing was undone, and Deliver stayed open.
+      expect(whileDrawing).toEqual({ mode: 'deliver', sameDoc: true, notice: 'The clip is being made. Cancel the export to change the layout.' });
+    } else {
+      test.info().annotations.push({ type: 'note', description: 'No turn of the page found the clip being drawn: the keys were not pressed.' });
+    }
     await expect(card).toHaveAttribute('data-layout-studio-export', /ready|unsupported|failed/, { timeout: 90_000 });
     const phase = await card.getAttribute('data-layout-studio-export');
     if (phase === 'unsupported') {
@@ -736,6 +775,8 @@ test.describe('Layout Studio', () => {
     const delivered = (await state()).deliver;
     expect(delivered.clip).toMatchObject({ frames: 168 });
     await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Export finished, 168 frames.');
+    // The clip remembers the model it was held to, which the hand-off below opens.
+    await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for ');
 
     // The clip plays in the page at the size and length that were planned.
     const player = page.locator('[data-layout-studio-clip] video');
