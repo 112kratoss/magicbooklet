@@ -33,6 +33,10 @@ import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
  * answer (`clipAvailable: true`) is as true as every later one. What the bookkeeping does not
  * hold, the record still takes on the caller's word (duration, frame count, frame size), so
  * whatever consumes a clip reads those from the file, not from here.
+ *
+ * A clip has one record, held by the table. Recording can be sent twice: the same clip for the
+ * same layout answers the record it already has (200, `replayed`), as it was first described,
+ * and writes nothing. The same clip for another layout is refused (`LAYOUT_EXPORT_CLIP_IN_USE`).
  */
 
 /** The one bucket an export's files may be in: where the upload path stages a creator's files. */
@@ -275,7 +279,7 @@ export async function recordLayoutExport({
   userId: string;
   projectId: string;
   input: unknown;
-}): Promise<LayoutServiceResult<{ export: LayoutExportRecord }>> {
+}): Promise<LayoutServiceResult<{ export: LayoutExportRecord; replayed?: true }>> {
   if (!isLayoutRowId(projectId)) return NOT_FOUND;
   const read = readLayoutExportInput(input);
   if (!read.ok) return invalid(read.field);
@@ -351,9 +355,23 @@ export async function recordLayoutExport({
       },
     };
   }
+  if (answer.status === 'clip_taken') {
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: 'This clip is already recorded as an export of another layout. Export the shot again.',
+        code: 'LAYOUT_EXPORT_CLIP_IN_USE',
+      },
+    };
+  }
   if (answer.status !== 'recorded' || !answer.export) {
     logBackendError('unexpected_record_layout_export_answer', { status: answer.status });
     return failed('record the export');
+  }
+  if (answer.replayed === true) {
+    // This clip was recorded for this layout before, and that answer was lost: the record it has.
+    return { ok: true, status: 200, body: { export: toRecord(answer.export, true), replayed: true } };
   }
   // The clip's upload was read a moment ago and its file was there.
   return { ok: true, status: 201, body: { export: toRecord(answer.export, true) } };

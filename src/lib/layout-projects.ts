@@ -166,6 +166,8 @@ export const LAYOUT_API_ERROR_CODES = [
   'LAYOUT_EXPORT_NOT_FOUND',
   /** The record is there and its clip is not. The answer carries `export`: offer to export that shot again. */
   'LAYOUT_EXPORT_CLIP_GONE',
+  /** The clip is already recorded as an export of another layout. A clip has one record. */
+  'LAYOUT_EXPORT_CLIP_IN_USE',
   'RATE_LIMITED',
 ] as const;
 export type LayoutApiErrorCode = (typeof LAYOUT_API_ERROR_CODES)[number];

@@ -43,6 +43,9 @@
 -- Owners. A revision and an export belong to their layout's account by a foreign key on both
 -- columns, and an export's files are in that account's own upload folder by a check, whatever
 -- wrote the row.
+--
+-- A clip has one record. An export sent again, the same clip for the same layout, answers the
+-- record that clip already has and writes nothing; the same clip for another layout is refused.
 
 -- The foreign keys lock auth.users, which is written all day: wait at most five seconds for it
 -- and fail rather than queue every sign-in behind this file. A plain SET, reset at the end, as in
@@ -136,6 +139,10 @@ create table public.layout_exports (
   -- Its account is its layout's account.
   constraint layout_exports_owner_fkey
     foreign key (project_id, user_id) references public.layout_projects (id, user_id) on delete cascade,
+  -- A clip is one staged file and has one record. The path alone is the key: the check below
+  -- puts the account's id in it, so a key on (user_id, clip_path) would say nothing more and
+  -- would read as if two accounts could hold one path.
+  constraint layout_exports_clip_path_key unique (clip_path),
   -- Each file is in the account's own upload folder, with no step out of it. A uuid's text holds
   -- neither % nor _, so it is safe inside the pattern.
   constraint layout_exports_clip_path_is_owners
@@ -531,7 +538,10 @@ end;
 $$;
 
 -- An export's record. The clip must be of a version the layout has reached; the newest p_keep of
--- a layout are kept.
+-- a layout are kept. A clip already recorded is not recorded twice: for the same layout the
+-- record it has is answered ('replayed'), for another layout the call is refused ('clip_taken').
+-- The insert steps aside for a row with the same clip rather than looking first, so two calls at
+-- once for one clip end as one record and one repeat, never as an error.
 create function public.record_layout_export(
   p_user_id uuid,
   p_project_id uuid,
@@ -587,7 +597,23 @@ begin
      p_first_frame_path, p_last_frame_path,
      -- The wall clock, not the transaction's: exports recorded in one transaction keep their order.
      pg_catalog.clock_timestamp())
+  on conflict (clip_path) do nothing
   returning * into v_export;
+
+  if not found then
+    -- The clip has its record already. Its path is in this account's folder (the table's check),
+    -- so the record is this account's own.
+    select * into v_export
+    from public.layout_exports
+    where clip_path = p_clip_path;
+
+    if found and v_export.project_id = p_project_id and v_export.user_id = p_user_id then
+      return pg_catalog.jsonb_build_object(
+        'status', 'recorded', 'export', pg_catalog.to_jsonb(v_export), 'replayed', true
+      );
+    end if;
+    return pg_catalog.jsonb_build_object('status', 'clip_taken');
+  end if;
 
   delete from public.layout_exports e
   using (
