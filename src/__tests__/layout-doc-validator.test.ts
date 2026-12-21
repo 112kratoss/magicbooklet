@@ -211,6 +211,17 @@ describe('text and ids', () => {
     expectRefused((doc) => (doc.name = ''), /^name: must be 1 to 60/);
   });
 
+  it('half of a surrogate pair, which JSON can carry and a database cannot store', () => {
+    // "\ud800" is valid JSON and parses to a lone surrogate; Postgres refuses it in jsonb.
+    expectRefused((doc) => (ana(doc).label.text = JSON.parse('"Ana\\ud800"')), /label\.text: must be 1 to 40/);
+    expectRefused((doc) => (doc.name = '\udc00 first'), /^name: must be 1 to 60/);
+    expectRefused((doc) => (scene(doc).shots[0].name = 'a\ud83d'), /shots\[0\]\.name/);
+    expectRefused((doc) => (scene(doc).shots[0].name = '\ude00\ud83d'), /shots\[0\]\.name/);
+    // A whole pair is one character of plain text.
+    expect(after((doc) => (ana(doc).label.text = 'Ana \ud83d\ude00'))).toEqual([]);
+    expect(after((doc) => (doc.name = '\ud83d\ude00\ud83d\ude00'))).toEqual([]);
+  });
+
   it('an id of the wrong shape, a reserved one, one used twice', () => {
     expectRefused((doc) => (ana(doc).id = 'Ana Lucia'), /entities\[1\]\.id: must be an id/);
     expectRefused((doc) => (ana(doc).id = 'constructor'), /entities\[1\]\.id: must be an id/);
