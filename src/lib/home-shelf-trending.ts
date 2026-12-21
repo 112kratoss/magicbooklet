@@ -62,14 +62,22 @@ export const HOME_SHELF_TREND_WEIGHTS = {
 } as const satisfies Partial<Record<keyof HomeShelfTrendStatsRow, number>>;
 
 /**
- * The acts that make a post trending at all, one of them in its week: a finished remix by
- * someone else (the creator's own and their linked accounts' are never counted,
- * `notifyCompletedRemix`) or a purchase of what the post sells. Each costs the one who makes it
- * credits or tokens. The other acts only rank the posts that qualify: a save counts once per
- * person, but a share, a remix opened or a comment counts again each time the feed serves the
- * post again, so one person repeating them could otherwise put a post on every viewer's shelf.
+ * What makes a post trending at all, any one of them in its week: a finished remix by someone
+ * else (the creator's own and their linked accounts' are never counted, `notifyCompletedRemix`)
+ * or a purchase of what the post sells, each of which costs the one who makes it credits or
+ * tokens; or saves from two accounts (owner, 2026-12-21: "count saves too"). The feed counts an
+ * account's first save of a post once, ever, and only one made on a card it served (the save
+ * signal's unique index, `feed_events_user_post_signal_unique_idx`, and the stats' delivery
+ * rule), and taking a save back does not take it off the week's count. The other acts only rank
+ * the posts that qualify: a share, a remix opened or a comment counts again each time the feed
+ * serves the post again, so one person repeating them could otherwise put a post on every
+ * viewer's shelf.
  */
-export const HOME_SHELF_TREND_QUALIFYING_COLUMNS = ['remix_complete_count', 'purchase_count'] as const;
+export const HOME_SHELF_TREND_QUALIFYING_ACTS = {
+  remix_complete_count: 1,
+  purchase_count: 1,
+  save_count: 2,
+} as const satisfies Partial<Record<keyof HomeShelfTrendStatsRow, number>>;
 
 /**
  * The read asks only for rows with at least one act worth something: a row with none is worth
@@ -82,13 +90,15 @@ export const HOME_SHELF_TREND_ACTIVITY_FILTER = Object.entries(HOME_SHELF_TREND_
 
 /**
  * The order the read keeps the top of when it has more rows than its limit: the rows with a
- * qualifying act first, so a post that qualifies keeps its week row until that many rows have
- * one; then by post, the week before the day (a week holds its day, so it never comes after
- * it), so the same rows are always the ones read and the shelf does not change on nothing.
+ * finished remix, a purchase or saves first, so a post that qualifies keeps its week row until
+ * that many rows have one; then by post, the week before the day (a week holds its day, so it
+ * never comes after it), so the same rows are always the ones read and the shelf does not
+ * change on nothing.
  */
 export const HOME_SHELF_TREND_READ_ORDER = [
   { column: 'remix_complete_count', ascending: false },
   { column: 'purchase_count', ascending: false },
+  { column: 'save_count', ascending: false },
   { column: 'post_id', ascending: true },
   { column: 'window_key', ascending: false },
 ] as const;
@@ -112,9 +122,11 @@ export function homeShelfTrendPoints(row: HomeShelfTrendStatsRow): number {
   return points;
 }
 
-/** Whether a week holds an act that makes its post trending. */
+/** Whether a week holds what makes its post trending. */
 export function homeShelfTrendQualifies(week: HomeShelfTrendStatsRow): boolean {
-  return HOME_SHELF_TREND_QUALIFYING_COLUMNS.some((column) => count(week, column) > 0);
+  return Object.entries(HOME_SHELF_TREND_QUALIFYING_ACTS).some(([column, least]) => (
+    count(week, column as keyof typeof HOME_SHELF_TREND_QUALIFYING_ACTS) >= least
+  ));
 }
 
 function isTrendWindow(value: string): value is HomeShelfTrendWindow {
@@ -123,7 +135,7 @@ function isTrendWindow(value: string): value is HomeShelfTrendWindow {
 
 /**
  * The trending posts' ids, best first, at most `limit` of them: the week's points with the
- * day's counted again on top. A post whose week holds no qualifying act is left out. Ties go to
+ * day's counted again on top. A post whose week does not qualify is left out. Ties go to
  * the post with more finished remixes, then to the lower id, so the same rows always rank the
  * same way.
  */

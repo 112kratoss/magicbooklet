@@ -392,6 +392,12 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // 30 images, 10 videos, 10 audios. The 30s combined-duration ceiling on reference
   // videos is unchanged, so the extra video slots buy more clips, not more footage.
   'seedance-2-5': { images: 30, videos: 10, audios: 10, startFrame: true, endFrame: true },
+  // seedance-2-6 keeps 2.5's arrays. seedance-2-5-flash takes 10 images and 5 tracks; its clips
+  // must be 480p or 720p (409,600–927,408 pixels), mp4 or mov, 24–60 fps, which nothing measures
+  // before the hold, so a phone's 1080p clip would fail at Kie: no clip slot until something
+  // checks or scales them (docs/model-api-references/seedance-2-6.md).
+  'seedance-2-6': { images: 30, videos: 10, audios: 10, startFrame: true, endFrame: true },
+  'seedance-2-5-flash': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
   // Kling O3 has no discrete frame slots — image-to-video and reference-to-video both
   // take `image_urls`, so the start frame stands in for the single-image variant.
   'kling-o3': { images: 7, videos: 0, audios: 0, startFrame: true, endFrame: false },
@@ -505,7 +511,10 @@ export function getVideoInputLimits(modelId: VideoModelId): VideoInputLimits {
  * is the weighted slot count, which `videoInputConstraints` returns first.
  */
 function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
-  if (modelId === 'seedance-2-5') return 30;
+  // seedance-2-6: each clip and track 2–30 s, 30 s of each kind in total. seedance-2-5-flash
+  // takes tracks only (referenceAudioCapSeconds).
+  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return 30;
+  if (modelId === 'seedance-2-5-flash') return undefined;
   if (modelId.startsWith('seedance-2')) return 15;
   if (modelId === 'minimax-h3') return 15;
   // wan/3-0-video: each reference clip and audio file 1–15 s, each kind 15 s in total.
@@ -526,6 +535,8 @@ function referenceAudioCapSeconds(modelId: VideoModelId): number | undefined {
   if (modelId === 'wan-2.7') return 10;
   // happywan/video-prime: tracks of 2–45 s, 45 s in total, and no clip.
   if (modelId === 'happywan-prime') return 45;
+  // bytedance/seedance-2-5-flash: tracks of 2–30 s, 30 s in total; no clip is sent yet.
+  if (modelId === 'seedance-2-5-flash') return 30;
   return referenceAssetCapSeconds(modelId);
 }
 
@@ -868,7 +879,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
         'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
-        'pixverse-v7', 'muse-video-2.0',
+        'pixverse-v7', 'muse-video-2.0', 'seedance-2-6', 'seedance-2-5-flash',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,
