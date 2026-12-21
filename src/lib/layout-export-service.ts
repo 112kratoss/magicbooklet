@@ -26,6 +26,13 @@ import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
  * `LAYOUT_EXPORT_CLIP_GONE` on a read of one), and the studio and the video creator offer to
  * export the shot again. Whether a clip is there is read from the upload bookkeeping
  * (`media_upload_intents`), never from Storage.
+ *
+ * That bookkeeping is looked at when a record is made, too: a record names only files this
+ * account signed an upload for and that are still staged, a video for the clip and pictures for
+ * the stills, and says of the clip the size and type its upload was signed with. So the first
+ * answer (`clipAvailable: true`) is as true as every later one. What the bookkeeping does not
+ * hold, the record still takes on the caller's word (duration, frame count, frame size), so
+ * whatever consumes a clip reads those from the file, not from here.
  */
 
 /** The one bucket an export's files may be in: where the upload path stages a creator's files. */
@@ -77,34 +84,66 @@ const toRecord = (row: ExportRow, clipAvailable: boolean): LayoutExportRecord =>
   clipAvailable,
 });
 
+type StagedUpload = {
+  kind: string;
+  /** What the upload was signed with: its type, and its size where the client said one. */
+  contentType: string | null;
+  declaredBytes: number | null;
+};
+
 /**
- * Which of these clips are still staged: the paths with an upload record of this account's whose
+ * The staged uploads behind these paths: each path with an upload record of this account's whose
  * file has not been cleared. A path with no record was never uploaded, so it is not there either.
  * Null when the bookkeeping cannot be read: the caller must not guess.
  */
-async function clipsStillStaged(
+async function stagedUploads(
   serviceClient: SupabaseClient,
   userId: string,
-  clipPaths: string[],
-): Promise<Set<string> | null> {
-  const byIntentPath = new Map(clipPaths.map((path) => [normalizeUploadIntentPath(path), path]));
-  if (byIntentPath.size === 0) return new Set();
+  paths: string[],
+): Promise<Map<string, StagedUpload> | null> {
+  const byIntentPath = new Map(paths.map((path) => [normalizeUploadIntentPath(path), path]));
+  const staged = new Map<string, StagedUpload>();
+  if (byIntentPath.size === 0) return staged;
   const { data, error } = await serviceClient
     .from(MEDIA_UPLOAD_INTENTS_TABLE)
-    .select('storage_path, storage_cleared_at')
+    .select('storage_path, kind, content_type, declared_bytes, storage_cleared_at')
     .eq('user_id', userId)
     .in('storage_path', [...byIntentPath.keys()]);
   if (error) {
     logBackendError('failed_to_read_layout_export_upload_records', { error });
     return null;
   }
-  const staged = new Set<string>();
-  for (const intent of (data ?? []) as Array<{ storage_path: string; storage_cleared_at: string | null }>) {
-    const clipPath = byIntentPath.get(intent.storage_path);
-    if (clipPath && intent.storage_cleared_at === null) staged.add(clipPath);
+  type Intent = {
+    storage_path: string;
+    kind?: string | null;
+    content_type?: string | null;
+    declared_bytes?: number | string | null;
+    storage_cleared_at: string | null;
+  };
+  for (const intent of (data ?? []) as Intent[]) {
+    const path = byIntentPath.get(intent.storage_path);
+    if (!path || intent.storage_cleared_at !== null) continue;
+    staged.set(path, {
+      kind: intent.kind ?? '',
+      contentType: intent.content_type ?? null,
+      declaredBytes: intent.declared_bytes == null ? null : Number(intent.declared_bytes),
+    });
   }
   return staged;
 }
+
+/** Which of these clips are still staged. Null when the bookkeeping cannot be read. */
+async function clipsStillStaged(
+  serviceClient: SupabaseClient,
+  userId: string,
+  clipPaths: string[],
+): Promise<Set<string> | null> {
+  const staged = await stagedUploads(serviceClient, userId, clipPaths);
+  return staged && new Set(staged.keys());
+}
+
+/** A content type without its parameters: `video/webm; codecs=vp9` is `video/webm`. */
+const baseType = (contentType: string): string => contentType.split(';')[0]!.trim().toLowerCase();
 
 const NOT_FOUND = {
   ok: false,
@@ -115,11 +154,11 @@ const NOT_FOUND = {
 const failed = (what: string) =>
   ({ ok: false, status: 500, body: { error: `Failed to ${what}.`, code: 'LAYOUT_STORAGE_FAILED' } }) as const;
 
-const invalid = (field: string) =>
+const invalid = (field: string, problem = 'is missing or not allowed') =>
   ({
     ok: false,
     status: 400,
-    body: { error: `The export's ${field} is missing or not allowed.`, code: 'LAYOUT_EXPORT_INVALID', field },
+    body: { error: `The export's ${field} ${problem}.`, code: 'LAYOUT_EXPORT_INVALID', field },
   }) as const;
 
 /** A staged upload of this account's, as `uploads/<user id>/…`, or null. */
@@ -256,6 +295,25 @@ export async function recordLayoutExport({
     frames[field] = owned;
   }
 
+  // And each is a file that was uploaded and is still there, of the kind the record says it is.
+  const stills = [frames.firstFramePath, frames.lastFramePath].filter((path): path is string => path !== null);
+  const staged = await stagedUploads(serviceClient, userId, [clipPath, ...stills]);
+  if (!staged) return failed('record the export');
+  const clip = staged.get(clipPath);
+  if (!clip || clip.kind !== 'video') return invalid('clipPath', 'is not a video you uploaded, or is no longer stored');
+  if (clip.contentType !== null && baseType(clip.contentType) !== read.input.clipContentType) {
+    return invalid('clipContentType', 'is not the type the clip was uploaded as');
+  }
+  if (clip.declaredBytes !== null && clip.declaredBytes !== read.input.clipBytes) {
+    return invalid('clipBytes', 'is not the size the clip was uploaded as');
+  }
+  for (const field of ['firstFramePath', 'lastFramePath'] as const) {
+    const path = frames[field];
+    if (path !== null && staged.get(path)?.kind !== 'image') {
+      return invalid(field, 'is not a picture you uploaded, or is no longer stored');
+    }
+  }
+
   const { data, error } = await serviceClient.rpc('record_layout_export', {
     p_user_id: userId,
     p_project_id: projectId,
@@ -297,6 +355,6 @@ export async function recordLayoutExport({
     logBackendError('unexpected_record_layout_export_answer', { status: answer.status });
     return failed('record the export');
   }
-  // Just recorded: the browser finalized the clip's upload before it sent this.
+  // The clip's upload was read a moment ago and its file was there.
   return { ok: true, status: 201, body: { export: toRecord(answer.export, true) } };
 }

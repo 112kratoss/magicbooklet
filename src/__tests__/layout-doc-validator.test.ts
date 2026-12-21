@@ -211,6 +211,17 @@ describe('text and ids', () => {
     expectRefused((doc) => (doc.name = ''), /^name: must be 1 to 60/);
   });
 
+  it('half of a surrogate pair, which JSON can carry and a database cannot store', () => {
+    // "\ud800" is valid JSON and parses to a lone surrogate; Postgres refuses it in jsonb.
+    expectRefused((doc) => (ana(doc).label.text = JSON.parse('"Ana\\ud800"')), /label\.text: must be 1 to 40/);
+    expectRefused((doc) => (doc.name = '\udc00 first'), /^name: must be 1 to 60/);
+    expectRefused((doc) => (scene(doc).shots[0].name = 'a\ud83d'), /shots\[0\]\.name/);
+    expectRefused((doc) => (scene(doc).shots[0].name = '\ude00\ud83d'), /shots\[0\]\.name/);
+    // A whole pair is one character of plain text.
+    expect(after((doc) => (ana(doc).label.text = 'Ana \ud83d\ude00'))).toEqual([]);
+    expect(after((doc) => (doc.name = '\ud83d\ude00\ud83d\ude00'))).toEqual([]);
+  });
+
   it('an id of the wrong shape, a reserved one, one used twice', () => {
     expectRefused((doc) => (ana(doc).id = 'Ana Lucia'), /entities\[1\]\.id: must be an id/);
     expectRefused((doc) => (ana(doc).id = 'constructor'), /entities\[1\]\.id: must be an id/);
@@ -300,6 +311,28 @@ describe('references and structure', () => {
 
   it('an empty track is a layout: its marks were removed and it keeps its count', () => {
     expect(after((doc) => (anaTrack(doc).marks = []))).toEqual([]);
+  });
+});
+
+describe('a shot and the blocking it films', () => {
+  // The shots of a scene share one blocking, so none of them may end before its last mark: the
+  // operations refuse to write that, and a stored document is held to the same rule.
+  it('refuses a shot shorter than its scene\'s marks run, naming the shot', () => {
+    // The driver's wave runs to 7.6 s (a float a hair over it) and both shots are 8 s long.
+    expectRefused((doc) => {
+      scene(doc).shots[1].duration = 3;
+      scene(doc).shots[1].camera.marks = scene(doc).shots[1].camera.marks.filter((mark: any) => mark.time <= 3); // eslint-disable-line @typescript-eslint/no-explicit-any
+    }, /^scenes\[0\]\.shots\[1\]\.duration: the scene's marks run to 7\.6 s; a shot is at least as long as the blocking it films$/);
+    const problems = after((doc) => (anaMarks(doc).at(-1).time = 8.5));
+    expect(problems.filter((line) => /marks run to 8\.5 s/.test(line)).map((line) => line.split(':')[0])).toEqual([
+      'scenes[0].shots[0].duration',
+      'scenes[0].shots[1].duration',
+    ]);
+  });
+
+  it('takes a shot exactly as long as the blocking, and one a rounding step short of it', () => {
+    expect(after((doc) => (anaMarks(doc).at(-1).time = 8))).toEqual([]);
+    expect(after((doc) => (anaMarks(doc).at(-1).time = 8 + 1e-9))).toEqual([]);
   });
 });
 

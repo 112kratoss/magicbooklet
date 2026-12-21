@@ -62,6 +62,21 @@ export interface LayoutDoc extends Omit<ProjectDoc, 'scenes'> {
 
 export const LAYOUT_LIMITS = {
   opsPerBatch: 80,
+  /**
+   * How much of a scene's movement one batch may work out, in marks. Aiming a key at a subject,
+   * following one with a camera move and framing one all need to know where that subject is,
+   * which costs in proportion to the marks the engine prepares for it: one unit a mark of the
+   * subject's track and of what it rides, a unit per entity of the scene, and a little for each
+   * moment looked up. An ordinary batch uses a few hundredths of this. The cap is what the worst
+   * batch the other caps allow may use before it is refused, whole, at the operation that went
+   * over: measured at about a fifth of a second of work on the dev Mac, where the same batch took
+   * minutes without it.
+   */
+  batchWork: 50_000,
+  /** The most characters of its caller's own text a refusal repeats in one place, a path, and a message. */
+  echoLength: 40,
+  issuePathLength: 200,
+  issueMessageLength: 300,
   scenes: 8,
   shotsPerScene: 12,
   /** Not counting the environment kit. */
@@ -185,10 +200,22 @@ export const LAYOUT_ACTOR_MARK_ID_PATTERN = /^([a-z][a-z0-9_-]{0,31})\.m([1-9][0
 export const LAYOUT_CAMERA_MARK_ID_PATTERN = /^([a-z][a-z0-9_-]{0,31})\.c([1-9][0-9]{0,5})$/;
 
 const CONTROL_OR_MARKUP = /[\u0000-\u001f\u007f<>]/;
+// Half of a surrogate pair: a high one with no low one after it, or a low one with no high one
+// before it. JSON can carry one ("\ud800") and Postgres refuses it in jsonb.
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/;
 
-/** Names, labels and notes are plain text: no control characters and no angle brackets. */
+/**
+ * Names, labels and notes are plain text: no control characters, no angle brackets, and text a
+ * database can store (no half of a surrogate pair).
+ */
 export function isLayoutPlainText(value: unknown, maxLength: number): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= maxLength && !CONTROL_OR_MARKUP.test(value);
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= maxLength &&
+    !CONTROL_OR_MARKUP.test(value) &&
+    !LONE_SURROGATE.test(value)
+  );
 }
 
 export const LAYOUT_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;

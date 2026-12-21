@@ -70,8 +70,25 @@ const record = {
 };
 
 describe('recording an export', () => {
-  const run = (body: unknown, rpc = () => ({ data: { status: 'recorded', export: storedRow() } as unknown })) => {
-    const service = fakeLayoutSupabase({ rpc: { record_layout_export: rpc } });
+  /** The upload bookkeeping's row for a staged file: what was signed for, and whether the file was cleared. */
+  const upload = (file: string, overrides: Record<string, unknown> = {}) => ({
+    storage_path: `${USER}/layout/${file}`,
+    kind: file.endsWith('.png') ? 'image' : 'video',
+    content_type: file.endsWith('.png') ? 'image/png' : 'video/mp4',
+    declared_bytes: file.endsWith('.png') ? 40_000 : 250_000,
+    storage_cleared_at: null,
+    ...overrides,
+  });
+  const uploaded = [upload('clip.mp4'), upload('first.png'), upload('last.png')];
+  const run = (
+    body: unknown,
+    rpc = () => ({ data: { status: 'recorded', export: storedRow() } as unknown }),
+    uploads: { data?: unknown; error?: unknown } = { data: uploaded },
+  ) => {
+    const service = fakeLayoutSupabase({
+      rpc: { record_layout_export: rpc },
+      tables: { media_upload_intents: () => uploads },
+    });
     return {
       service,
       result: recordLayoutExport({ serviceClient: service.client, userId: USER, projectId: PROJECT, input: body }),
@@ -107,7 +124,58 @@ describe('recording an export', () => {
         },
       },
     ]);
-    expect(service.tableCalls).toEqual([]);
+    // It looked before it said the clip is there: the uploads of all three files, as this account's.
+    expect(service.tableCalls).toEqual([
+      expect.objectContaining({
+        table: 'media_upload_intents',
+        filters: [
+          ['user_id', USER],
+          ['storage_path', [`${USER}/layout/clip.mp4`, `${USER}/layout/first.png`, `${USER}/layout/last.png`]],
+        ],
+      }),
+    ]);
+  });
+
+  it('refuses a clip that was never uploaded, or whose file is gone, and records nothing', async () => {
+    for (const uploads of [[], [upload('clip.mp4', { storage_cleared_at: '2026-12-20T09:00:00+00:00' })]]) {
+      const { service, result } = run(input(), undefined, { data: uploads });
+      expect(await result).toMatchObject({ ok: false, status: 400, body: { code: 'LAYOUT_EXPORT_INVALID', field: 'clipPath' } });
+      expect(service.rpcCalls).toEqual([]);
+    }
+  });
+
+  it('refuses a clip that is not a video upload, and a still that is missing or is not a picture', async () => {
+    const notVideo = run(input(), undefined, { data: [upload('clip.mp4', { kind: 'image' })] });
+    expect(await notVideo.result).toMatchObject({ status: 400, body: { field: 'clipPath' } });
+
+    const stills = { firstFramePath: `uploads/${USER}/layout/first.png`, lastFramePath: `uploads/${USER}/layout/last.png` };
+    const missing = run(input(stills), undefined, { data: [upload('clip.mp4'), upload('first.png')] });
+    expect(await missing.result).toMatchObject({ status: 400, body: { field: 'lastFramePath' } });
+    const notPicture = run(input(stills), undefined, { data: [upload('clip.mp4'), upload('first.png', { kind: 'video' }), upload('last.png')] });
+    expect(await notPicture.result).toMatchObject({ status: 400, body: { field: 'firstFramePath' } });
+    for (const { service } of [notVideo, missing, notPicture]) expect(service.rpcCalls).toEqual([]);
+  });
+
+  it('holds what the record says of the clip to what its upload was signed for', async () => {
+    const size = run(input({ clipBytes: 250_001 }));
+    expect(await size.result).toMatchObject({ status: 400, body: { code: 'LAYOUT_EXPORT_INVALID', field: 'clipBytes' } });
+    const type = run(input({ clipContentType: 'video/webm' }));
+    expect(await type.result).toMatchObject({ status: 400, body: { field: 'clipContentType' } });
+    for (const { service } of [size, type]) expect(service.rpcCalls).toEqual([]);
+
+    // An upload signed with codecs in its type, or with no size or type on record, says nothing against the record.
+    const codecs = run(input({ clipContentType: 'video/webm' }), undefined, {
+      data: [upload('clip.mp4', { content_type: 'Video/WebM; codecs=vp9' })],
+    });
+    expect(await codecs.result).toMatchObject({ ok: true, status: 201 });
+    const unsaid = run(input({ clipBytes: 7 }), undefined, { data: [upload('clip.mp4', { content_type: null, declared_bytes: null })] });
+    expect(await unsaid.result).toMatchObject({ ok: true, status: 201 });
+  });
+
+  it('answers 500, and records nothing, when the upload bookkeeping cannot be read', async () => {
+    const { service, result } = run(input(), undefined, { error: { message: 'boom' } });
+    expect(await result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_STORAGE_FAILED' } });
+    expect(service.rpcCalls).toEqual([]);
   });
 
   it.each([

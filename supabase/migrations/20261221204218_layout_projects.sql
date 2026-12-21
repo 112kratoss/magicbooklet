@@ -25,6 +25,24 @@
 -- and an agent, whose every change is a row of its own. The row made with the layout and a row
 -- made by a restore are never joined, so the starting point and each restored state stay as they
 -- were.
+--
+-- Bytes. One measure throughout: doc_bytes is octet_length(doc::text), the document as jsonb
+-- writes it. The server counts the same bytes before it calls (layoutDocBytes in
+-- src/lib/layout-projects.ts, held to Postgres by the pgTAP file) and refuses a document over its
+-- cap with a 413; the tables' check is that measure with room above the server's cap, so a
+-- document the server passed cannot fail it. Three budgets count it: a layout's history
+-- (p_keep_revision_bytes), and an account's layouts and histories together (p_account_bytes).
+-- An account over its budget loses its oldest revisions, across its layouts, never the newest of
+-- any layout; a write is refused ('budget') only when the documents with one revision each
+-- would not fit. Both run under one lock per account, with the count of its layouts.
+--
+-- Retries. A create carries a key its client made once (p_create_key): a repeat answers the
+-- layout that key already made ('exists') and writes nothing. A save that landed and is sent
+-- again, the same document from the version before, answers saved again and writes nothing.
+--
+-- Owners. A revision and an export belong to their layout's account by a foreign key on both
+-- columns, and an export's files are in that account's own upload folder by a check, whatever
+-- wrote the row.
 
 -- The foreign keys lock auth.users, which is written all day: wait at most five seconds for it
 -- and fail rather than queue every sign-in behind this file. A plain SET, reset at the end, as in
@@ -34,19 +52,25 @@ set lock_timeout = '5s';
 create table public.layout_projects (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
+  -- The key the client made for this layout's create, so a repeated create finds it. Null for a
+  -- layout made without one.
+  create_key uuid,
   -- The document's own name, kept beside it for the list. One truth: the check below.
   title text not null check (char_length(title) between 1 and 60),
   doc jsonb not null check (jsonb_typeof(doc) = 'object'),
   -- octet_length(doc::text), written by the functions. The server refuses a document over
-  -- 4,000,000 bytes of compact JSON; this is the backstop, with room for jsonb's own spacing.
-  doc_bytes integer not null check (doc_bytes between 2 and 6000000),
+  -- 2,500,000 of these same bytes; this is the backstop above it.
+  doc_bytes integer not null check (doc_bytes between 2 and 3000000),
   doc_version integer not null default 1 check (doc_version >= 1),
   -- Counts for the list (scenes, shots, subjects), written by the server from the document.
   summary jsonb not null default '{}'::jsonb
     check (jsonb_typeof(summary) = 'object' and octet_length(summary::text) <= 400),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint layout_projects_title_is_doc_name check (doc ->> 'name' = title)
+  constraint layout_projects_title_is_doc_name check (doc ->> 'name' = title),
+  constraint layout_projects_create_key_key unique (user_id, create_key),
+  -- What a revision and an export point at: the layout and its account together.
+  constraint layout_projects_owner_key unique (id, user_id)
 );
 
 comment on table public.layout_projects is
@@ -58,14 +82,14 @@ create index layout_projects_user_updated_idx
 
 create table public.layout_project_revisions (
   id uuid primary key default gen_random_uuid(),
-  project_id uuid not null references public.layout_projects(id) on delete cascade,
+  project_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
   actor text not null check (actor in ('user', 'assistant', 'agent')),
   -- create: the layout as it was made. save: a change. restore: an older revision put back.
   kind text not null check (kind in ('create', 'save', 'restore')),
   title text not null check (char_length(title) between 1 and 60),
   doc jsonb not null check (jsonb_typeof(doc) = 'object'),
-  doc_bytes integer not null check (doc_bytes between 2 and 6000000),
+  doc_bytes integer not null check (doc_bytes between 2 and 3000000),
   -- The layout's doc_version once this revision's latest save was written.
   doc_version integer not null check (doc_version >= 1),
   summary jsonb not null default '{}'::jsonb
@@ -75,7 +99,10 @@ create table public.layout_project_revisions (
   -- When the revision was opened, and when its latest save joined it.
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint layout_project_revisions_version_key unique (project_id, doc_version)
+  constraint layout_project_revisions_version_key unique (project_id, doc_version),
+  -- Its account is its layout's account.
+  constraint layout_project_revisions_owner_fkey
+    foreign key (project_id, user_id) references public.layout_projects (id, user_id) on delete cascade
 );
 
 comment on table public.layout_project_revisions is
@@ -86,7 +113,7 @@ create index layout_project_revisions_user_idx
 
 create table public.layout_exports (
   id uuid primary key default gen_random_uuid(),
-  project_id uuid not null references public.layout_projects(id) on delete cascade,
+  project_id uuid not null,
   user_id uuid not null references auth.users(id) on delete cascade,
   -- The layout's doc_version the clip was rendered from.
   doc_version integer not null check (doc_version >= 1),
@@ -105,7 +132,20 @@ create table public.layout_exports (
   clip_bytes bigint not null check (clip_bytes between 1 and 262144000),
   first_frame_path text check (first_frame_path is null or char_length(first_frame_path) between 3 and 1024),
   last_frame_path text check (last_frame_path is null or char_length(last_frame_path) between 3 and 1024),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- Its account is its layout's account.
+  constraint layout_exports_owner_fkey
+    foreign key (project_id, user_id) references public.layout_projects (id, user_id) on delete cascade,
+  -- Each file is in the account's own upload folder, with no step out of it. A uuid's text holds
+  -- neither % nor _, so it is safe inside the pattern.
+  constraint layout_exports_clip_path_is_owners
+    check (clip_path like 'uploads/' || user_id::text || '/%' and clip_path !~ '(^|/)\.\.(/|$)'),
+  constraint layout_exports_first_frame_path_is_owners
+    check (first_frame_path is null
+      or (first_frame_path like 'uploads/' || user_id::text || '/%' and first_frame_path !~ '(^|/)\.\.(/|$)')),
+  constraint layout_exports_last_frame_path_is_owners
+    check (last_frame_path is null
+      or (last_frame_path like 'uploads/' || user_id::text || '/%' and last_frame_path !~ '(^|/)\.\.(/|$)'))
 );
 
 comment on table public.layout_exports is
@@ -177,15 +217,73 @@ grant select, delete on public.layout_projects to service_role;
 grant select on public.layout_project_revisions to service_role;
 grant select on public.layout_exports to service_role;
 
--- A new layout and its first revision. The count and the insert are under one lock per account,
--- so two requests at once cannot both take the last place.
+-- The bytes an account's layouts and their histories hold, once the history is cut to fit
+-- p_account_bytes: the oldest revisions go first, across the account's layouts, and the newest
+-- revision of each layout stays. The answer is over the budget only when the documents and one
+-- revision each do not fit it. Called by the two functions below, under their lock on the
+-- account; nobody else may run it.
+create function public.fit_layout_account_bytes(p_user_id uuid, p_account_bytes bigint)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_docs bigint;
+  v_history bigint;
+begin
+  select coalesce(pg_catalog.sum(doc_bytes::bigint), 0) into v_docs
+  from public.layout_projects
+  where user_id = p_user_id;
+
+  select coalesce(pg_catalog.sum(doc_bytes::bigint), 0) into v_history
+  from public.layout_project_revisions
+  where user_id = p_user_id;
+
+  if v_docs + v_history <= p_account_bytes then
+    return v_docs + v_history;
+  end if;
+
+  -- Counted from what is kept whatever happens (the newest revision of each layout), then from
+  -- the most recently written: a revision goes when the count, with it, passes the budget.
+  delete from public.layout_project_revisions r
+  using (
+    select id,
+           newest,
+           pg_catalog.sum(doc_bytes::bigint) over (order by newest desc, updated_at desc, id) as bytes
+    from (
+      select id,
+             doc_bytes,
+             updated_at,
+             pg_catalog.row_number() over (partition by project_id order by doc_version desc) = 1 as newest
+      from public.layout_project_revisions
+      where user_id = p_user_id
+    ) placed
+  ) ranked
+  where r.id = ranked.id
+    and not ranked.newest
+    and v_docs + ranked.bytes > p_account_bytes;
+
+  select coalesce(pg_catalog.sum(doc_bytes::bigint), 0) into v_history
+  from public.layout_project_revisions
+  where user_id = p_user_id;
+
+  return v_docs + v_history;
+end;
+$$;
+
+-- A new layout and its first revision. The key, the count, the insert and the account's bytes
+-- are under one lock per account, so two requests at once cannot both take the last place, and
+-- a create sent twice with one key makes one layout: the second is answered with the first's.
 create function public.create_layout_project(
   p_user_id uuid,
+  p_create_key uuid,
   p_title text,
   p_doc jsonb,
   p_summary jsonb,
   p_actor text,
-  p_max_projects integer
+  p_max_projects integer,
+  p_account_bytes bigint
 )
 returns jsonb
 language plpgsql
@@ -195,16 +293,38 @@ as $$
 declare
   v_count integer;
   v_bytes integer := pg_catalog.octet_length(p_doc::text);
+  v_held bigint;
   v_project public.layout_projects%rowtype;
   v_revision_id uuid;
 begin
-  if p_user_id is null or p_max_projects is null or p_max_projects < 1 then
-    raise exception 'create_layout_project: an account and a positive limit are required';
+  if p_user_id is null or p_max_projects is null or p_max_projects < 1
+     or p_account_bytes is null or p_account_bytes < 1 then
+    raise exception 'create_layout_project: an account and positive limits are required';
   end if;
 
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('layout_projects:' || p_user_id::text, 0)
   );
+
+  if p_create_key is not null then
+    select * into v_project
+    from public.layout_projects
+    where user_id = p_user_id and create_key = p_create_key;
+
+    if found then
+      -- The layout as it is now: it may have been saved since.
+      return pg_catalog.jsonb_build_object(
+        'status', 'exists',
+        'id', v_project.id,
+        'title', v_project.title,
+        'doc', v_project.doc,
+        'doc_version', v_project.doc_version,
+        'summary', v_project.summary,
+        'created_at', v_project.created_at,
+        'updated_at', v_project.updated_at
+      );
+    end if;
+  end if;
 
   select pg_catalog.count(*) into v_count
   from public.layout_projects
@@ -214,15 +334,25 @@ begin
     return pg_catalog.jsonb_build_object('status', 'limit', 'count', v_count);
   end if;
 
-  insert into public.layout_projects (user_id, title, doc, doc_bytes, summary)
-  values (p_user_id, p_title, p_doc, v_bytes, p_summary)
-  returning * into v_project;
+  -- The writes, undone together when the account has no room for them.
+  begin
+    insert into public.layout_projects (user_id, create_key, title, doc, doc_bytes, summary)
+    values (p_user_id, p_create_key, p_title, p_doc, v_bytes, p_summary)
+    returning * into v_project;
 
-  insert into public.layout_project_revisions
-    (project_id, user_id, actor, kind, title, doc, doc_bytes, doc_version, summary)
-  values
-    (v_project.id, p_user_id, p_actor, 'create', p_title, p_doc, v_bytes, v_project.doc_version, p_summary)
-  returning id into v_revision_id;
+    insert into public.layout_project_revisions
+      (project_id, user_id, actor, kind, title, doc, doc_bytes, doc_version, summary)
+    values
+      (v_project.id, p_user_id, p_actor, 'create', p_title, p_doc, v_bytes, v_project.doc_version, p_summary)
+    returning id into v_revision_id;
+
+    v_held := public.fit_layout_account_bytes(p_user_id, p_account_bytes);
+    if v_held > p_account_bytes then
+      raise exception using errcode = 'LAY01', message = 'the account''s layouts are over their byte budget';
+    end if;
+  exception when sqlstate 'LAY01' then
+    return pg_catalog.jsonb_build_object('status', 'budget', 'bytes', v_held, 'limit', p_account_bytes);
+  end;
 
   return pg_catalog.jsonb_build_object(
     'status', 'created',
@@ -238,7 +368,9 @@ $$;
 -- A save: the document replaces the stored one only if the caller saw the stored version, and
 -- the history gains a revision, or its newest one takes the save (the rule at the top of this
 -- file). Then the history is pruned to the newest p_keep_revisions, and to p_keep_revision_bytes
--- of documents counted from the newest; the newest revision is always kept.
+-- of documents counted from the newest; the newest revision is always kept. Last, the account's
+-- histories are cut to p_account_bytes. The account's lock is taken before the row's, as a
+-- create takes it, so the account's bytes are counted by one writer at a time.
 create function public.save_layout_project(
   p_user_id uuid,
   p_project_id uuid,
@@ -250,7 +382,8 @@ create function public.save_layout_project(
   p_kind text,
   p_coalesce_seconds integer,
   p_keep_revisions integer,
-  p_keep_revision_bytes bigint
+  p_keep_revision_bytes bigint,
+  p_account_bytes bigint
 )
 returns jsonb
 language plpgsql
@@ -261,6 +394,7 @@ declare
   v_project public.layout_projects%rowtype;
   v_latest public.layout_project_revisions%rowtype;
   v_bytes integer := pg_catalog.octet_length(p_doc::text);
+  v_held bigint;
   v_version integer;
   v_now timestamptz := pg_catalog.now();
   v_revision_id uuid;
@@ -270,8 +404,15 @@ begin
     raise exception 'save_layout_project: kind must be save or restore';
   end if;
   if p_keep_revisions is null or p_keep_revisions < 1
-     or p_keep_revision_bytes is null or p_keep_revision_bytes < 1 then
+     or p_keep_revision_bytes is null or p_keep_revision_bytes < 1
+     or p_account_bytes is null or p_account_bytes < 1 then
     raise exception 'save_layout_project: positive history limits are required';
+  end if;
+
+  if p_user_id is not null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('layout_projects:' || p_user_id::text, 0)
+    );
   end if;
 
   select * into v_project
@@ -284,6 +425,29 @@ begin
   end if;
 
   if p_expected_version is null or v_project.doc_version <> p_expected_version then
+    -- A save that landed, whose answer never arrived, sent again: the layout is one version on
+    -- and holds exactly what this save carries. It is answered as saved, and nothing is written.
+    if p_expected_version is not null
+       and v_project.doc_version - 1 = p_expected_version
+       and v_project.title = p_title
+       and v_project.doc = p_doc
+    then
+      select id into v_revision_id
+      from public.layout_project_revisions
+      where project_id = p_project_id
+      order by doc_version desc
+      limit 1;
+
+      return pg_catalog.jsonb_build_object(
+        'status', 'saved',
+        'doc_version', v_project.doc_version,
+        'updated_at', v_project.updated_at,
+        'revision_id', v_revision_id,
+        'coalesced', false,
+        'replayed', true
+      );
+    end if;
+
     return pg_catalog.jsonb_build_object(
       'status', 'conflict',
       'doc_version', v_project.doc_version,
@@ -293,58 +457,68 @@ begin
 
   v_version := v_project.doc_version + 1;
 
-  update public.layout_projects
-  set title = p_title,
-      doc = p_doc,
-      doc_bytes = v_bytes,
-      summary = p_summary,
-      doc_version = v_version,
-      updated_at = v_now
-  where id = p_project_id;
-
-  select * into v_latest
-  from public.layout_project_revisions
-  where project_id = p_project_id
-  order by doc_version desc
-  limit 1;
-
-  if found
-     and p_kind = 'save'
-     and v_latest.kind = 'save'
-     and v_latest.actor = p_actor
-     and coalesce(p_coalesce_seconds, 0) > 0
-     and v_latest.created_at > v_now - pg_catalog.make_interval(secs => p_coalesce_seconds)
-  then
-    update public.layout_project_revisions
+  -- The writes, undone together when the account has no room for them.
+  begin
+    update public.layout_projects
     set title = p_title,
         doc = p_doc,
         doc_bytes = v_bytes,
-        doc_version = v_version,
         summary = p_summary,
-        save_count = save_count + 1,
+        doc_version = v_version,
         updated_at = v_now
-    where id = v_latest.id;
-    v_revision_id := v_latest.id;
-    v_coalesced := true;
-  else
-    insert into public.layout_project_revisions
-      (project_id, user_id, actor, kind, title, doc, doc_bytes, doc_version, summary, created_at, updated_at)
-    values
-      (p_project_id, p_user_id, p_actor, p_kind, p_title, p_doc, v_bytes, v_version, p_summary, v_now, v_now)
-    returning id into v_revision_id;
-  end if;
+    where id = p_project_id;
 
-  delete from public.layout_project_revisions r
-  using (
-    select id,
-           pg_catalog.row_number() over (order by doc_version desc) as place,
-           pg_catalog.sum(doc_bytes::bigint) over (order by doc_version desc) as bytes
+    select * into v_latest
     from public.layout_project_revisions
     where project_id = p_project_id
-  ) ranked
-  where r.id = ranked.id
-    and ranked.place > 1
-    and (ranked.place > p_keep_revisions or ranked.bytes > p_keep_revision_bytes);
+    order by doc_version desc
+    limit 1;
+
+    if found
+       and p_kind = 'save'
+       and v_latest.kind = 'save'
+       and v_latest.actor = p_actor
+       and coalesce(p_coalesce_seconds, 0) > 0
+       and v_latest.created_at > v_now - pg_catalog.make_interval(secs => p_coalesce_seconds)
+    then
+      update public.layout_project_revisions
+      set title = p_title,
+          doc = p_doc,
+          doc_bytes = v_bytes,
+          doc_version = v_version,
+          summary = p_summary,
+          save_count = save_count + 1,
+          updated_at = v_now
+      where id = v_latest.id;
+      v_revision_id := v_latest.id;
+      v_coalesced := true;
+    else
+      insert into public.layout_project_revisions
+        (project_id, user_id, actor, kind, title, doc, doc_bytes, doc_version, summary, created_at, updated_at)
+      values
+        (p_project_id, p_user_id, p_actor, p_kind, p_title, p_doc, v_bytes, v_version, p_summary, v_now, v_now)
+      returning id into v_revision_id;
+    end if;
+
+    delete from public.layout_project_revisions r
+    using (
+      select id,
+             pg_catalog.row_number() over (order by doc_version desc) as place,
+             pg_catalog.sum(doc_bytes::bigint) over (order by doc_version desc) as bytes
+      from public.layout_project_revisions
+      where project_id = p_project_id
+    ) ranked
+    where r.id = ranked.id
+      and ranked.place > 1
+      and (ranked.place > p_keep_revisions or ranked.bytes > p_keep_revision_bytes);
+
+    v_held := public.fit_layout_account_bytes(p_user_id, p_account_bytes);
+    if v_held > p_account_bytes then
+      raise exception using errcode = 'LAY01', message = 'the account''s layouts are over their byte budget';
+    end if;
+  exception when sqlstate 'LAY01' then
+    return pg_catalog.jsonb_build_object('status', 'budget', 'bytes', v_held, 'limit', p_account_bytes);
+  end;
 
   return pg_catalog.jsonb_build_object(
     'status', 'saved',
@@ -427,14 +601,18 @@ begin
 end;
 $$;
 
-revoke all on function public.create_layout_project(uuid, text, jsonb, jsonb, text, integer)
+-- The account's byte pass is the two functions' own: not even the service role calls it.
+revoke all on function public.fit_layout_account_bytes(uuid, bigint)
+  from public, anon, authenticated, service_role;
+
+revoke all on function public.create_layout_project(uuid, uuid, text, jsonb, jsonb, text, integer, bigint)
   from public, anon, authenticated;
-grant execute on function public.create_layout_project(uuid, text, jsonb, jsonb, text, integer)
+grant execute on function public.create_layout_project(uuid, uuid, text, jsonb, jsonb, text, integer, bigint)
   to service_role;
 
-revoke all on function public.save_layout_project(uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint)
+revoke all on function public.save_layout_project(uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint, bigint)
   from public, anon, authenticated;
-grant execute on function public.save_layout_project(uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint)
+grant execute on function public.save_layout_project(uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint, bigint)
   to service_role;
 
 revoke all on function public.record_layout_export(uuid, uuid, integer, text, text, numeric, integer, text, integer, integer, integer, text, text, bigint, text, text, integer)

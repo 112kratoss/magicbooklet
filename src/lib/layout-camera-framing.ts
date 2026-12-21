@@ -12,7 +12,7 @@ import { entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { headingOf } from '@/vendor/blockout/engine/path';
-import type { Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
+import type { Scene, Shot, ShotSizeId, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
 
@@ -73,9 +73,29 @@ const ANGLE_TURN_DEG: Record<string, number> = {
   three_quarter_right: -45,
 };
 
-export function frameSubjectsPose(scene: Scene, shot: Shot, request: LayoutFramingRequest): LayoutCameraPose {
+/**
+ * Where the scene's entities and the shot's camera are at a moment. A caller that has already
+ * worked the scene's movement out passes its own, so a framing does not work it out again.
+ */
+export type LayoutSceneReader = (t: number) => Pick<ShotState, 'entities' | 'camera'>;
+
+/** A camera's height kept to what a camera may have: `cameraYMinM` to `cameraYMaxM`. */
+export function clampCameraHeight(y: number): number {
+  return Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM, y));
+}
+
+/**
+ * The pose that frames the subjects, in the world. A camera that rides a vehicle stores its keys
+ * as offsets from it: turning this pose into such a key is the caller's (layout-ops.ts).
+ */
+export function frameSubjectsPose(
+  scene: Scene,
+  shot: Shot,
+  request: LayoutFramingRequest,
+  read: LayoutSceneReader = (time) => new ShotEvaluator(scene, shot).evaluate(time),
+): LayoutCameraPose {
   const t = Math.min(request.atS ?? 0, shot.duration);
-  const state = new ShotEvaluator(scene, shot).evaluate(t);
+  const state = read(t);
   const subjects = request.subjectIds.map((subjectId) => {
     const entity = scene.entities.find((candidate) => candidate.id === subjectId);
     if (!entity) throw new LayoutFramingError(`no entity "${subjectId}" in scene "${scene.id}"`, 'subjectIds');
@@ -118,7 +138,7 @@ export function frameSubjectsPose(scene: Scene, shot: Shot, request: LayoutFrami
     const side = { x: bz, z: -bx };
     const position = {
       x: near.pos.x + bx * 0.75 + side.x * 0.45,
-      y: Math.max(LIMITS.cameraYMinM, near.pos.y + near.height * 0.92),
+      y: clampCameraHeight(near.pos.y + near.height * 0.92),
       z: near.pos.z + bz * 0.75 + side.z * 0.45,
     };
     const look = { x: far.pos.x, y: far.pos.y + far.height * 0.88, z: far.pos.z };
@@ -130,12 +150,28 @@ export function frameSubjectsPose(scene: Scene, shot: Shot, request: LayoutFrami
     for (const subject of subjects) {
       span = Math.max(span, Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z) * 2 + 2);
     }
-    const height = Math.max(4, span / 2 / Math.tan(verticalFov(sensor, focal, aspect) / 2) + 1);
+    const halfFov = Math.tan(verticalFov(sensor, focal, aspect) / 2);
+    let height = Math.max(4, span / 2 / halfFov + 1);
+    let lens = focal;
+    // A camera has a ceiling. Where the group is too wide to see from under it with this lens, a
+    // wider lens is used from the ceiling (the tangent of half the view is in inverse proportion
+    // to the focal length); where no lens is wide enough, the framing cannot be made.
+    const room = LIMITS.cameraYMaxM - mid.y;
+    if (height > room) {
+      lens = (focal * (room - 1)) / (height - 1);
+      height = room;
+      if (lens < LIMITS.focalMinMm || room < 4) {
+        throw new LayoutFramingError(
+          `these subjects are ${Math.round(span - 2)} m apart, too far to see together from above; frame fewer of them`,
+          'subjectIds',
+        );
+      }
+    }
     return {
       position: { x: mid.x, y: mid.y + height, z: mid.z + 0.01 },
       pan: subjects[0]!.heading,
       tilt: -Math.PI / 2 + 0.001,
-      focal,
+      focal: lens,
     };
   }
 
@@ -198,7 +234,7 @@ export function frameSubjectsPose(scene: Scene, shot: Shot, request: LayoutFrami
   const elevation = (request.height === 'low' ? -20 : request.height === 'high' ? 30 : 0) * DEG;
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
-    y: Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation)),
+    y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),
     z: target.z + direction.z * distance * Math.cos(elevation),
   };
   return { position, ...aimAngles(position, target), focal };
