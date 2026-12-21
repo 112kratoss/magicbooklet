@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   addressWithoutLayoutHandOff,
+  LAYOUT_HAND_OFF_WORDS,
+  layoutHandOffOpening,
   layoutHandOffReadAddress,
+  layoutHandOffStanding,
   readLayoutHandOff,
 } from '@/lib/layout-handoff-client';
 
@@ -98,5 +101,51 @@ describe("the video creator's read of a layout hand-off", () => {
     );
     expect(addressWithoutLayoutHandOff('/create-video?layout=e1&layoutOf=l1')).toBe('/create-video');
     expect(addressWithoutLayoutHandOff('/create-video?prompt=a%20b#top')).toBe('/create-video?prompt=a+b#top');
+  });
+});
+
+describe('a hand-off as the page opens on it', () => {
+  it('is taken when the address names the export and its layout, and is nothing when it names neither', () => {
+    expect(layoutHandOffOpening({ layoutExportId: 'export-1', layoutId: 'layout-1' })).toEqual({ kind: 'take', exportId: 'export-1', layoutId: 'layout-1' });
+    expect(layoutHandOffOpening({})).toEqual({ kind: 'none' });
+    expect(layoutHandOffOpening({ layoutExportId: '', layoutId: undefined, remixId: 'generation-1' })).toEqual({ kind: 'none' });
+  });
+
+  it('is turned down, with a reason to say, when half of it is missing', () => {
+    expect(layoutHandOffOpening({ layoutExportId: 'export-1' })).toEqual({ kind: 'refused', why: 'incomplete' });
+    expect(layoutHandOffOpening({ layoutId: 'layout-1' })).toEqual({ kind: 'refused', why: 'incomplete' });
+    expect(layoutHandOffOpening({ layoutExportId: 'export-1', layoutId: '' })).toEqual({ kind: 'refused', why: 'incomplete' });
+    expect(LAYOUT_HAND_OFF_WORDS.incomplete).toBe('That layout link is incomplete. Open the clip from Layout Studio again.');
+  });
+
+  it('gives way to a remix in the same address, and says so', () => {
+    // A remix opens on its own run's inputs: the page never reads a draft's files, which the clip waits for.
+    expect(layoutHandOffOpening({ layoutExportId: 'export-1', layoutId: 'layout-1', remixId: 'generation-1' })).toEqual({ kind: 'refused', why: 'withRemix' });
+    expect(layoutHandOffOpening({ layoutExportId: 'export-1', remixId: 'generation-1' })).toEqual({ kind: 'refused', why: 'withRemix' });
+    expect(LAYOUT_HAND_OFF_WORDS.withRemix).toBe('This link opens a remix, so the layout clip was left out. Open the clip from Layout Studio again.');
+  });
+});
+
+describe('a handed-off clip that is on the page', () => {
+  const held = { held: true, modelRead: true, canMark: true, clipSlots: 3 };
+
+  it('is marked once the page knows the model and the model can be told to follow it', () => {
+    expect(layoutHandOffStanding(held)).toBe('mark');
+  });
+
+  it('waits, with nothing to say, until the clip is drawn and the model is read', () => {
+    expect(layoutHandOffStanding({ ...held, held: false })).toBe('waiting');
+    expect(layoutHandOffStanding({ ...held, modelRead: false })).toBe('waiting');
+  });
+
+  it('says why it is not marked, whichever the reason', () => {
+    // No clip slot at all.
+    expect(layoutHandOffStanding({ ...held, canMark: false, clipSlots: 0 })).toBe('noSlot');
+    // A clip slot, and nothing that marks one in it as the layout for this run.
+    expect(layoutHandOffStanding({ ...held, canMark: false })).toBe('notMarked');
+    expect(LAYOUT_HAND_OFF_WORDS.noSlot('Veo 3.1')).toBe('Veo 3.1 takes no reference clip. Pick a model that does to use your layout clip.');
+    expect(LAYOUT_HAND_OFF_WORDS.notMarked('Kling 3.0')).toBe(
+      'Your layout clip is in the reference videos, but this run on Kling 3.0 cannot be told to follow it. Pick a model that follows a layout and it is marked for you.',
+    );
   });
 });

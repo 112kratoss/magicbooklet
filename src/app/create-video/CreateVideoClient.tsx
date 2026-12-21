@@ -120,7 +120,13 @@ import {
     withLayoutClip,
     withoutLayoutClip,
 } from '@/lib/creator-layout-reference';
-import { addressWithoutLayoutHandOff, LAYOUT_HAND_OFF_WORDS, readLayoutHandOff } from '@/lib/layout-handoff-client';
+import {
+    addressWithoutLayoutHandOff,
+    LAYOUT_HAND_OFF_WORDS,
+    layoutHandOffOpening,
+    layoutHandOffStanding,
+    readLayoutHandOff,
+} from '@/lib/layout-handoff-client';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
 import EnhancePromptButton from '@/components/EnhancePromptButton';
@@ -3616,8 +3622,19 @@ function VideoCreator({
     // names, taken as a reference video as one picked from the creator's own files is, first
     // among them, once the saved draft and its files are back so it lands beside them. It is read
     // once: the address then loses the hand-off, so a reload does not read it again.
-    const layoutHandOffExportId = prefill.layoutExportId ?? null;
-    const layoutHandOffLayoutId = prefill.layoutId ?? null;
+    // A link that names half a hand-off, or a remix beside one, is turned down with its reason said
+    // (`layoutHandOffOpening`), and loses the hand-off as one that was read does.
+    const layoutHandOffOnOpen = layoutHandOffOpening({ layoutExportId: prefill.layoutExportId, layoutId: prefill.layoutId, remixId: prefill.remixId });
+    const layoutHandOffExportId = layoutHandOffOnOpen.kind === 'take' ? layoutHandOffOnOpen.exportId : null;
+    const layoutHandOffLayoutId = layoutHandOffOnOpen.kind === 'take' ? layoutHandOffOnOpen.layoutId : null;
+    const layoutHandOffRefusal = layoutHandOffOnOpen.kind === 'refused' ? layoutHandOffOnOpen.why : null;
+    const sayLayoutHandOffRefusedEvent = useEffectEvent((why: 'incomplete' | 'withRemix') => {
+        setPickNotice(LAYOUT_HAND_OFF_WORDS[why]);
+        window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
+    });
+    useEffect(() => {
+        if (layoutHandOffRefusal) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
+    }, [layoutHandOffRefusal]);
     const layoutHandOffStartedRef = useRef(false);
     const [layoutHandOffClipId, setLayoutHandOffClipId] = useState<string | null>(null);
     const savedFilesAreBack = mediaRestoredFor !== null && mediaRestoredFor.owner === draftOwner;
@@ -3648,19 +3665,36 @@ function VideoCreator({
         void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);
     }, [layoutHandOffExportId, layoutHandOffLayoutId, draftReady, savedFilesAreBack]);
     // The mark goes on once the page has drawn the clip on a model that takes one: the model's
-    // lines are written for the model the page is on then. On a model with no clip slot the clip
-    // waits, and the page says what it is waiting for.
+    // lines are written for the model the page is on then. Where it cannot go on the clip waits,
+    // and the page says what it is waiting for (`layoutHandOffStanding`): a model with no clip
+    // slot, or a run with a slot and no way to call a clip in it the layout.
     const layoutHandOffClipHeld = layoutHandOffClipId !== null && referenceVideos.some((reference) => reference.id === layoutHandOffClipId);
+    // What the page last said the clip was waiting for, so that line goes when the mark does.
+    const layoutWaitNoticeRef = useRef<string | null>(null);
     const markHandedOffClipEvent = useEffectEvent((clipId: string) => {
         setLayoutHandOffClipId(null);
+        const said = layoutWaitNoticeRef.current;
+        layoutWaitNoticeRef.current = null;
+        if (said) setPickNotice((current) => (current === said ? null : current));
         void markLayoutClip(clipId);
     });
-    const sayLayoutNeedsSlotEvent = useEffectEvent(() => setPickNotice(LAYOUT_HAND_OFF_WORDS.noSlot(videoModel.displayName)));
+    const sayLayoutWaitsEvent = useEffectEvent((why: 'noSlot' | 'notMarked') => {
+        const line = LAYOUT_HAND_OFF_WORDS[why](videoModel.displayName);
+        layoutWaitNoticeRef.current = line;
+        setPickNotice(line);
+    });
+    const layoutHandOffStands = layoutHandOffStanding({
+        held: layoutHandOffClipHeld,
+        modelRead: modelCatalog.detailsReady,
+        canMark: layoutGrammar !== null,
+        clipSlots: referenceVideoLimit,
+    });
     useEffect(() => {
-        if (!layoutHandOffClipId || !layoutHandOffClipHeld || !modelCatalog.detailsReady) return;
-        if (layoutGrammar) markHandedOffClipEvent(layoutHandOffClipId);
-        else if (referenceVideoLimit === 0) sayLayoutNeedsSlotEvent();
-    }, [layoutHandOffClipId, layoutHandOffClipHeld, layoutGrammar, referenceVideoLimit, modelCatalog.detailsReady]);
+        if (!layoutHandOffClipId || layoutHandOffStands === 'waiting') return;
+        if (layoutHandOffStands === 'mark') markHandedOffClipEvent(layoutHandOffClipId);
+        else sayLayoutWaitsEvent(layoutHandOffStands);
+        // The model's name is among what the effect follows: the line names the model the page is on.
+    }, [layoutHandOffClipId, layoutHandOffStands, selectedModel]);
 
     /**
      * The clip a remix opens on, as one of its reference clips (owner, 2026-11-02, as the image

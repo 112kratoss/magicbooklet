@@ -14,7 +14,61 @@ export const LAYOUT_HAND_OFF_WORDS = {
   failed: 'Your layout clip did not load. Check your connection, then open it from Layout Studio again.',
   /** The model the page is on takes no reference clip, so the clip waits for one that does. */
   noSlot: (model: string) => `${model} takes no reference clip. Pick a model that does to use your layout clip.`,
+  /** The clip is among the reference videos and this run has no way to call it the layout. */
+  notMarked: (model: string) =>
+    `Your layout clip is in the reference videos, but this run on ${model} cannot be told to follow it. Pick a model that follows a layout and it is marked for you.`,
+  /** The address names the export or its layout, not both. */
+  incomplete: 'That layout link is incomplete. Open the clip from Layout Studio again.',
+  /** The address also opens a remix, which wins. */
+  withRemix: 'This link opens a remix, so the layout clip was left out. Open the clip from Layout Studio again.',
 } as const;
+
+/**
+ * What the page does with a hand-off its address names. The studio's own link always names the
+ * export and its layout and never a remix; a link changed by hand, or cut short, is turned down
+ * with a reason the page says, in place of a clip that silently never arrives. A remix in the
+ * same address wins: it opens on its own run's inputs, and the page reads no draft's files for
+ * it, which a handed-off clip waits for.
+ */
+export type LayoutHandOffOpening =
+  | { kind: 'none' }
+  | { kind: 'take'; exportId: string; layoutId: string }
+  | { kind: 'refused'; why: 'incomplete' | 'withRemix' };
+
+export function layoutHandOffOpening(address: {
+  layoutExportId?: string | null;
+  layoutId?: string | null;
+  remixId?: string | null;
+}): LayoutHandOffOpening {
+  const exportId = address.layoutExportId || null;
+  const layoutId = address.layoutId || null;
+  if (!exportId && !layoutId) return { kind: 'none' };
+  if (address.remixId) return { kind: 'refused', why: 'withRemix' };
+  if (!exportId || !layoutId) return { kind: 'refused', why: 'incomplete' };
+  return { kind: 'take', exportId, layoutId };
+}
+
+/**
+ * Where a clip that was handed over stands once it is among the page's reference videos:
+ * `mark` it as the layout; or say why it is not marked, on a model with no clip slot (`noSlot`)
+ * or on a run that has a slot and no way to call a clip in it the layout (`notMarked`). The clip
+ * keeps waiting either way and is marked when the creator picks a model that follows one.
+ * `waiting` until the clip is drawn and the model's own facts are read: nothing is said on a guess.
+ */
+export function layoutHandOffStanding(input: {
+  /** The clip is among the reference videos the page holds. */
+  held: boolean;
+  /** The chosen model's facts are in from the catalog. */
+  modelRead: boolean;
+  /** This run carries its clips on a model the layout lines have words for. */
+  canMark: boolean;
+  /** How many reference clips the model takes. */
+  clipSlots: number;
+}): 'waiting' | 'mark' | 'noSlot' | 'notMarked' {
+  if (!input.held || !input.modelRead) return 'waiting';
+  if (input.canMark) return 'mark';
+  return input.clipSlots === 0 ? 'noSlot' : 'notMarked';
+}
 
 /** What the studio's export record says of a clip, as far as the creator reads it. */
 export interface LayoutHandOffExport {
