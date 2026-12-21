@@ -575,12 +575,19 @@ select is(
   'first:11,first:12,second:4,second:5',
   'and the account''s oldest revisions go, across its layouts, with the newest of each layout kept'
 );
+-- One byte short of both documents with the newest revision of each: the history cannot be cut
+-- to fit without taking a layout's newest revision, so the save is refused instead.
 select is(
   public.save_layout_project(
     '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.second')::uuid, 5,
-    'Second', '{"name":"Second","n":6}'::jsonb, '{}'::jsonb, 'agent', 'save', 0, 50, 32000000, 10
-  ) - 'bytes',
-  '{"status":"budget","limit":10}'::jsonb,
+    'Second', '{"name":"Second","n":6}'::jsonb, '{}'::jsonb, 'agent', 'save', 0, 50, 32000000,
+    (select doc_bytes from public.layout_projects where id = current_setting('layout_test.id')::uuid)
+    + 2 * pg_catalog.octet_length('{"name":"Second","n":6}'::jsonb::text)
+    + (select doc_bytes from public.layout_project_revisions
+       where project_id = current_setting('layout_test.id')::uuid and doc_version = 12)
+    - 1
+  ) ->> 'status',
+  'budget',
   'a save is refused when the documents with one revision each would not fit the budget'
 );
 select is(
