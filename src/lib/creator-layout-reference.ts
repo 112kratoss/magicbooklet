@@ -52,14 +52,81 @@ export function withoutLayoutClip<Clip extends LayoutRoleClip>(clips: readonly C
 }
 
 /**
- * A remix's clips with its original's layout marked again. The run kept no role, so it is read
- * off the prompt it was sent with: one that still opens with the app's own untouched lines was
- * sent with its first clip as the layout. A prompt whose lines the creator edited marks nothing.
+ * The clips a remixed run was sent with, as they come back, its layout marked among them. The
+ * run kept no role, so it is read off the prompt it was sent with: one that still opens with
+ * the app's own untouched lines was sent with its first clip as the layout. `places` holds one
+ * entry for each clip the run was sent with, in its order, null where the clip cannot come
+ * back. The mark goes on the clip in the run's first place and on no other: when that clip
+ * cannot come back, the one that moves up is not the blocking (2026-12-20 review).
  */
-export function withRestoredLayoutClip<Clip extends LayoutRoleClip>(clips: readonly Clip[], prompt: string): Clip[] {
-  const [first] = clips;
-  if (!first || layoutClipOf(clips) || !readLayoutBlock(prompt)) return [...clips];
-  return withLayoutClip(clips, first.id);
+export function remixOriginalClips<Seed extends object>(
+  places: readonly (Seed | null)[],
+  prompt: string,
+): Array<Seed & { role?: 'layout' | null }> {
+  const sentWithLayout = readLayoutBlock(prompt) !== null;
+  return places.flatMap((seed, place) => {
+    if (!seed) return [];
+    return [place === 0 && sentWithLayout ? { ...seed, role: 'layout' as const } : seed];
+  });
+}
+
+/**
+ * A remix form's clips and the prompt it takes from its original, once the original's clips
+ * are in (`restoredClips`: `remixOriginalClips`, less the ones the form has no place for, so
+ * the layout is among them only if it came back) beside the ones the creator added while it
+ * loaded. The layout is the original's only on a form that takes the original's prompt, which
+ * names it, and a clip the creator marked meanwhile is the layout instead; either way it
+ * stands first. The prompt then opens with the lines for the form's model, as after a model
+ * switch. With no layout among the clips, lines the app wrote come off the prompt: no clip of
+ * the run is the blocking they describe. Lines the creator edited stay, always.
+ */
+export function remixLayoutOutcome<Clip extends LayoutRoleClip>(input: {
+  /** The prompt the original run was sent with. */
+  prompt: string;
+  restoredClips: readonly Clip[];
+  ownClips: readonly Clip[];
+  /** The form shows the original's prompt, not words the creator typed while it loaded. */
+  formTakesPrompt: boolean;
+  /** The form's model, and whether its run carries reference clips. */
+  modelId: string;
+  carriesClips: boolean;
+}): { clips: Clip[]; prompt: string } {
+  const ownLayout = layoutClipOf(input.ownClips);
+  const restored = ownLayout || !input.formTakesPrompt ? withoutLayoutClip(input.restoredClips) : [...input.restoredClips];
+  const together = [...restored, ...input.ownClips];
+  const layout = layoutClipOf(together);
+  if (!layout) return { clips: together, prompt: withoutLayoutBlock(input.prompt) };
+  return {
+    clips: withLayoutClip(together, layout.id),
+    prompt: layoutPromptOnModel(input.prompt, { hasLayoutClip: true, modelId: input.modelId, carriesClips: input.carriesClips }),
+  };
+}
+
+/**
+ * The run's length after a model switch with a layout clip marked, and the line under the
+ * clips, or null where the length is the form's own again and nothing is said. While the
+ * length still follows the clip (`followed`: nobody set another since the mark), a model whose
+ * run carries the clip and names it (`carried`) gets the clip's length fitted to the lengths
+ * it offers, with its own line. A model that leaves the clip out keeps the form's length, and
+ * the length goes on following the clip for the way back. A length the creator set by hand is
+ * theirs on every model.
+ */
+export function layoutLengthOnSwitch(input: {
+  followed: boolean;
+  carried: boolean;
+  clipSeconds: number | null | undefined;
+  /** The lengths the model switched to offers a single shot, and its name. */
+  lengths: readonly number[];
+  modelName: string;
+  /** The length the form's own fit gives on that model. */
+  formDuration: number;
+  /** The line the length had before the switch. */
+  note: string;
+}): { duration: number; note: string } | null {
+  if (!input.followed) return null;
+  if (!input.carried) return { duration: input.formDuration, note: input.note };
+  const outcome = layoutLengthOutcome({ clipSeconds: input.clipSeconds, lengths: input.lengths, modelName: input.modelName });
+  return { duration: outcome.duration ?? input.formDuration, note: outcome.note };
 }
 
 /**

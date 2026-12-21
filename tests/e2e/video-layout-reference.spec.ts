@@ -236,6 +236,10 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await expect(promptBox(page)).toHaveValue(`${WAN_LINES}\n\n${WORDS}`);
   await expect(page.getByText('Wan 3.0 may follow a layout only loosely. Seedance 2.5 is the model documented to follow one.', { exact: true })).toBeVisible();
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 2*', 'Video reference 1']);
+  // The run's length still follows the clip: fitted again to the lengths this model offers,
+  // with this model's line in place of Seedance 2.5's.
+  await expect(page.getByText(/^Duration set to \d+s/)).toBeVisible();
+  await expect(page.getByText(/Seedance 2\.5’s shortest run/)).toHaveCount(0);
 
   // A model with no clip slot: the clip is on standby, and the run has no first clip to name.
   await pickModel(page, /^Kling 4\.0/);
@@ -243,10 +247,14 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await expect(promptBox(page)).toHaveValue(WORDS);
 
   // Back on a clip model the mark is as it was left and the lines are back.
-  await pickModel(page, /^Seedance 2\.5/);
+  // Not Seedance 2.5 Flash, which the same words begin and which takes no clip.
+  await pickModel(page, /^Seedance 2\.5(?! Flash)/);
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5');
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 2*', 'Video reference 1']);
+  // And the length is the clip's again, through the model that left the clip out.
+  await expect(settingsChip(page)).toHaveAccessibleName(/ · 4s/);
+  await expect(page.getByText('Duration set to 4s: the clip is 2.0s and Seedance 2.5’s shortest run is 4s.', { exact: true })).toBeVisible();
 
   // The creator's own edit of the lines: theirs from then on, through a switch and an unmark.
   const edited = `${SEEDANCE_LINES.replace('Follow its camera path', 'Follow only its camera path')}\n\n${WORDS}`;

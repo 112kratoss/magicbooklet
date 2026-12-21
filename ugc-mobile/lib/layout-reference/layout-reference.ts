@@ -43,6 +43,9 @@ export const LAYOUT_GRAMMAR_BY_MODEL: Readonly<Record<string, LayoutGrammar>> = 
   'seedance-2-fast': 'numbered',
   'seedance-2-mini': 'numbered',
   'seedance-2-5': 'numbered',
+  // Seedance 2.5's request and prompt guide field for field (2026-12-22). Seedance 2.5 Flash
+  // takes no clip, so it has no entry.
+  'seedance-2-6': 'numbered',
   'wan-3.0': 'joined',
   'wan-3.0-prime': 'joined',
   'happywan': 'joined',
@@ -55,6 +58,8 @@ export const LAYOUT_GRAMMAR_BY_MODEL: Readonly<Record<string, LayoutGrammar>> = 
 /**
  * The models whose own documentation says a run follows a layout clip. A list here and not a
  * catalog field: it is a claim about published guidance, updated by hand from real results.
+ * Seedance 2.6 is not on it (2026-12-22): its reference documents the clip field and says
+ * nothing about following a blocking clip, so it gets the softer line until a source says more.
  */
 export const LAYOUT_DOCUMENTED_MODEL_IDS: readonly string[] = ['seedance-2-5'];
 
