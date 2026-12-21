@@ -113,10 +113,23 @@ describe('the lines under the reference clips', () => {
     expect(within(said).getByText('Duration set to 4s: the clip is 2.0s and Seedance 2.5’s shortest run is 4s.')).toBeInTheDocument();
   });
 
-  it('keeps only the help while no clip is marked', () => {
+  it('shows only the help while no clip is marked, with the region its lines are said in already there, empty', () => {
     render(<CreatorLayoutNote lines={[]} help={help} />);
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
     expect(screen.getByText('What is a layout clip?')).toBeInTheDocument();
+  });
+
+  it('says the first mark’s lines in the region that was there before them', () => {
+    // A screen reader says what changes inside a live region it already knows, and often not
+    // a region that arrives with its words in it: the same node takes the lines.
+    const { rerender } = render(<CreatorLayoutNote lines={[]} help={help} />);
+    const region = screen.getByRole('status');
+    rerender(<CreatorLayoutNote lines={['Duration set to 8s, the clip’s length.']} help={help} />);
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('Duration set to 8s, the clip’s length.');
+    rerender(<CreatorLayoutNote lines={[]} help={help} />);
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toBeEmptyDOMElement();
   });
 
   it('explains a layout clip in place, closed until asked', () => {

@@ -20,7 +20,7 @@ import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import { listTemplatePage, listTemplates } from './api';
-import { PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
+import { AnimeStudioCard, PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
 import type { MediaTemplate } from './types';
 import type { PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 import { useTemplatePosterRecovery } from './useTemplatePosterRecovery';
@@ -277,10 +277,12 @@ export default function TemplateCatalogClient({
         <div className="pointer-events-none absolute right-[-7rem] top-[-8rem] h-72 w-72 rounded-full bg-rose-500/10 blur-[90px]" />
       </Surface>
 
-      {hasPresets ? (
+      {!isOwnerMode ? (
         <section aria-labelledby="one-tap-templates" className="mt-8">
           <Text as="h2" variant="sectionTitle" id="one-tap-templates">One-tap templates</Text>
           <div className="ui-stagger mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {/* Anime Studio (anime-studio-plan-2026-12-21.md): an idea in, a finished clip out. */}
+            <AnimeStudioCard />
             {shownPresets.map((preset) => (
               <PresetCard key={preset.slug} preset={preset} />
             ))}

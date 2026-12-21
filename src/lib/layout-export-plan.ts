@@ -38,6 +38,11 @@ export interface LayoutExportPlan {
   frameCount: number;
   /** The clip's own length: its frames at its rate, which is the shot's length to within a frame. */
   durationS: number;
+  /**
+   * The shot's last moment. No frame of the clip shows it: frame `i` is the shot at `i / fps`, so
+   * the last one is a frame short of the end. The "last frame" still is drawn here instead.
+   */
+  endTime: number;
   aspect: AspectId;
   bitrate: number;
 }
@@ -62,6 +67,7 @@ export function planLayoutExport(shot: LayoutExportShot): LayoutExportPlan {
     fps: shot.fps,
     frameCount,
     durationS: frameCount / shot.fps,
+    endTime: shot.duration,
     aspect: shot.aspect,
     bitrate: LAYOUT_CLIP_BITRATE,
   };
@@ -70,11 +76,6 @@ export function planLayoutExport(shot: LayoutExportShot): LayoutExportPlan {
 /** When frame `index` is, in seconds from the start of the shot. */
 export function layoutFrameTime(plan: Pick<LayoutExportPlan, 'fps'>, index: number): number {
   return index / plan.fps;
-}
-
-/** The same moment as the encoder is told it: whole microseconds. */
-export function layoutFrameTimestampMicros(plan: Pick<LayoutExportPlan, 'fps'>, index: number): number {
-  return Math.round((index * 1_000_000) / plan.fps);
 }
 
 export type LayoutClipProblem =
@@ -97,28 +98,31 @@ export function modelOffersAspect(limits: Pick<LayoutClipLimits, 'aspects'>, asp
 /**
  * What about the shot does not fit the model, each with the one change that makes it fit. The
  * length a run can have is the model's own list; a reference clip also has a longest and sometimes
- * a shortest. Nothing here changes the shot: the studio offers the change as a button.
+ * a shortest. What is judged is the clip the shot makes, whole frames at its rate, since that is
+ * what the model is handed; what is said is the shot's own length. Nothing here changes the shot:
+ * the studio offers the change as a button.
  */
 export function layoutClipProblems(shot: LayoutExportShot, limits: LayoutClipLimits): LayoutClipProblem[] {
   const problems: LayoutClipProblem[] = [];
+  const clipSeconds = planLayoutExport(shot).durationS;
   const longest = limits.maxClipSeconds ?? Infinity;
   const shortest = limits.minClipSeconds ?? 0;
   const takes = limits.runLengths.filter((length) => length <= longest + SAME_LENGTH_SECONDS && length >= shortest - SAME_LENGTH_SECONDS);
-  const nearest = layoutRunDuration(shot.duration, takes);
+  const nearest = layoutRunDuration(clipSeconds, takes);
   if (nearest && nearest.fit !== 'exact') {
     problems.push({
       kind: 'length',
-      why: shot.duration > longest + SAME_LENGTH_SECONDS ? 'clipTooLong' : shot.duration < shortest - SAME_LENGTH_SECONDS ? 'clipTooShort' : 'notARunLength',
+      why: clipSeconds > longest + SAME_LENGTH_SECONDS ? 'clipTooLong' : clipSeconds < shortest - SAME_LENGTH_SECONDS ? 'clipTooShort' : 'notARunLength',
       shotSeconds: shot.duration,
       setTo: nearest.duration,
     });
-  } else if (!nearest && (shot.duration > longest + SAME_LENGTH_SECONDS || shot.duration < shortest - SAME_LENGTH_SECONDS)) {
+  } else if (!nearest && (clipSeconds > longest + SAME_LENGTH_SECONDS || clipSeconds < shortest - SAME_LENGTH_SECONDS)) {
     // A model that publishes no run lengths we can read still has a longest and a shortest clip.
     problems.push({
       kind: 'length',
-      why: shot.duration > longest ? 'clipTooLong' : 'clipTooShort',
+      why: clipSeconds > longest ? 'clipTooLong' : 'clipTooShort',
       shotSeconds: shot.duration,
-      setTo: shot.duration > longest ? Math.floor(longest) : Math.ceil(shortest),
+      setTo: clipSeconds > longest ? Math.floor(longest) : Math.ceil(shortest),
     });
   }
   if (!modelOffersAspect(limits, shot.aspect)) {

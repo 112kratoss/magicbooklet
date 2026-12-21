@@ -20,6 +20,14 @@ import {
 /** Where the open layout stands with the server. `local` is a layout not yet stored: the sample. */
 export type LayoutSaveState = 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
 
+/**
+ * Why the layout's last save, or the copy asked for, was not stored. `failed`: nothing is known
+ * (no answer, a server error, too many requests), and the same request may well go through.
+ * `missing`: the layout is gone from the server. `refused`: the server turned it down, with its
+ * code and its sentence.
+ */
+export type LayoutSaveProblem = { kind: 'failed' } | { kind: 'missing' } | { kind: 'refused'; code: string | null; message: string };
+
 /** What the studio last had to say, for its live region and its toast. `n` makes a repeat a change. */
 export interface LayoutStudioNotice {
   text: string;
@@ -51,6 +59,8 @@ export interface LayoutDeliveredClip {
   ms: number;
   /** The document it was made from: a layout edited since holds another, and the clip is then old. */
   doc: LayoutDoc;
+  /** The model it was made for, whose limits it was held to: the one the video creator opens on. Null with no model to hold it to. */
+  modelId: string | null;
   sceneId: string;
   shotId: string;
 }
@@ -65,6 +75,14 @@ export interface LayoutDeliverState {
   storing: 'idle' | 'storing' | 'stored' | 'failed';
   /** The export's record on the server: what the video creator opens on. */
   exportId: string | null;
+}
+
+/**
+ * Whether a clip is being drawn. While it is, the layout stands still and Deliver stays open: a
+ * frame drawn after an edit would be of another document than the frames before it.
+ */
+export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
+  return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
 }
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', exportId: null };
@@ -82,6 +100,8 @@ export interface LayoutStudioState extends ViewportHostState {
   /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
   docVersion: number;
   saveState: LayoutSaveState;
+  /** Set with `failed`, and with `conflict` when the copy asked for could not be made. */
+  saveProblem: LayoutSaveProblem | null;
   canUndo: boolean;
   canRedo: boolean;
   notice: LayoutStudioNotice | null;
@@ -116,6 +136,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     layoutId: null,
     docVersion: 0,
     saveState: 'local',
+    saveProblem: null,
     canUndo: false,
     canRedo: false,
     notice: null,

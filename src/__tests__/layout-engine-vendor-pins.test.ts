@@ -14,10 +14,12 @@ import { describe, expect, it } from 'vitest';
 const VENDOR = path.join(process.cwd(), 'src/vendor/blockout');
 const UPSTREAM_COMMIT = '3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9';
 
-// One digest over every `path upstreamSha256` line of PINS.json, sorted. PINS.json says what
-// upstream was; this says PINS.json still says it. Moving to another upstream commit changes this
-// line, the commit above and MODIFICATIONS.md together, which is what a reviewer should see.
-const UPSTREAM_RECORD_DIGEST = '6214c4a1589d9308c18b715fbe21d6898620604bd842c38bd64bd7bc0ce6f8b8';
+// One digest over every `path upstreamSha256 upstreamGitBlob` line of PINS.json, sorted. PINS.json
+// says what upstream was; this says PINS.json still says it. Both of upstream's ids are in it: a
+// file we changed no longer has upstream's bytes to check its recorded blob id against, so without
+// the digest nothing would hold that id. Moving to another upstream commit changes this line, the
+// commit above and MODIFICATIONS.md together, which is what a reviewer should see.
+const UPSTREAM_RECORD_DIGEST = 'c97c56674fef10ebe792fcc6acaeccd3c3b1574873df3a68b5509240ca1d4ff7';
 
 const PORT_NOTICE = '// Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md.';
 const OUR_NOTICE = /Modified by Magic Booklet in 20\d\d; see MODIFICATIONS\.md\./;
@@ -65,9 +67,31 @@ describe('the vendored layout engine is what its pins say', () => {
     expect(modifications.toString('utf8')).toContain(`Pinned commit: \`${UPSTREAM_COMMIT}\``);
   });
 
+  const upstreamRecordDigest = (files: Record<string, Pin>): string =>
+    sha256(
+      Buffer.from(
+        Object.keys(files)
+          .sort()
+          .map((file) => `${file} ${files[file].upstreamSha256} ${files[file].upstreamGitBlob}\n`)
+          .join(''),
+        'utf8',
+      ),
+    );
+
   it('keeps the record of what upstream was', () => {
-    const record = pinned.map((file) => `${file} ${pins.files[file].upstreamSha256}\n`).join('');
-    expect(sha256(Buffer.from(record, 'utf8'))).toBe(UPSTREAM_RECORD_DIGEST);
+    expect(upstreamRecordDigest(pins.files)).toBe(UPSTREAM_RECORD_DIGEST);
+  });
+
+  it("holds a changed file's upstream ids too, which its own bytes can no longer vouch for", () => {
+    // The files we changed are the ones whose recorded upstream blob id nothing else checks.
+    expect(changed).toEqual(['engine/choreography.ts', 'engine/motions.ts', 'viewport/SceneManager.ts', 'viewport/builders.ts']);
+    for (const file of changed) {
+      for (const field of ['upstreamGitBlob', 'upstreamSha256'] as const) {
+        const edited = structuredClone(pins.files);
+        edited[file][field] = edited[file][field].replace(/^./, (first) => (first === '0' ? '1' : '0'));
+        expect(upstreamRecordDigest(edited), `${file} ${field}`).not.toBe(UPSTREAM_RECORD_DIGEST);
+      }
+    }
   });
 
   it('holds exactly the pinned files: the engine, the one helper it imports, the viewport, the licence and the notice', () => {

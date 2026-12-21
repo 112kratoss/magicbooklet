@@ -36,6 +36,7 @@ type Handle = {
     layoutId: string | null;
     docVersion: number;
     title: string;
+    notice: { text: string; tone: string } | null;
     deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
   };
   setState(patch: Record<string, unknown>): void;
@@ -118,6 +119,10 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       }
       layout.docVersion += 1;
       layout.doc = body.doc;
+      // As the real route: a save with no title names the layout after its document.
+      const named = (body.doc as { name?: unknown } | undefined)?.name;
+      if (typeof body.title === 'string') layout.title = body.title;
+      else if (typeof named === 'string') layout.title = named;
       return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion } });
     }
     return json(400, { error: 'Not handled by the stand-in.', code: 'LAYOUT_REQUEST_INVALID' });
@@ -340,6 +345,15 @@ test.describe('Layout Studio', () => {
     const time = () => page.evaluate(() => window.__layoutStudioTest!.state().time);
     const timecode = page.locator('[data-layout-studio-timecode]');
 
+    // Before anything in the studio has the focus a key goes to the page's body, and is heard.
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press('k');
+    await expect.poll(time).toBeGreaterThan(0.1);
+    await page.keyboard.press('k');
+    const heldAt = await time();
+    await twoFrames(page);
+    expect(await time()).toBe(heldAt);
+
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await expect.poll(time).toBeGreaterThan(0.3);
     await expect(timecode).not.toHaveText('00:00.0 / 00:07.0');
@@ -538,6 +552,17 @@ test.describe('Layout Studio', () => {
     await page.mouse.up();
     await twoFrames(page);
     expect(await frames()).toBeGreaterThan(afterStep + 5);
+
+    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
+    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
+    // drawn for something else.
+    await page.waitForTimeout(1200);
+    const beforeScroll = await frames();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBe(beforeScroll);
+    await page.mouse.wheel(0, -240);
+    await twoFrames(page);
+    expect(await frames()).toBeGreaterThan(beforeScroll);
   });
 
   test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {
@@ -679,15 +704,21 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
     expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
     await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    // The copy's own next save keeps its name: the server names a layout after its document, and
+    // the copy's document is sent under the copy's name.
+    await rename('MINE TOO', 'MINE STILL');
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.stored.get('e2e-layout-2')).toMatchObject({ title: 'Street crossing (copy)', docVersion: 2 });
+    expect((server.stored.get('e2e-layout-2')!.doc as { name: string }).name).toBe('Street crossing (copy)');
 
     // The newer copy: what was not stored is dropped for the server's version.
     server.conflictNext = true;
-    await rename('MINE TOO', 'DROPPED');
+    await rename('MINE STILL', 'DROPPED');
     await expect(conflict).toBeVisible({ timeout: 10_000 });
     await conflict.getByRole('button', { name: 'Load the newer version' }).click();
     await expect(conflict).toHaveCount(0);
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed elsewhere');
-    await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    await expect(outline.getByRole('button', { name: 'MINE STILL' })).toBeVisible();
     await expect(saved).toHaveText('Saved');
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
   });
@@ -759,6 +790,10 @@ test.describe('Layout Studio', () => {
     await expect(planLine).toContainText('7 s · 1280 × 536 · 2.39:1 · 168 frames');
     const problem = page.locator('[data-layout-studio-problem="shape"]');
     await expect(problem).toContainText('has no 2.39:1 shape.');
+    // A shot the model cannot take is not exported: Export waits for the press that makes it fit.
+    const card = page.locator('[data-layout-studio-export]');
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeDisabled();
+    await expect(card).toContainText('Make the shot fit ');
     await saveEvidence(page, '13-deliver-does-not-fit');
     await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
     await expect(problem).toHaveCount(0);
@@ -788,9 +823,43 @@ test.describe('Layout Studio', () => {
     }
     await setTextScale(page, 100);
 
-    // Export.
-    const card = page.locator('[data-layout-studio-export]');
+    // Export. Armed before the press: in the first turn of the page that finds the clip being
+    // drawn, Undo, a step key and Redo are pressed, and what they left is read in that same turn.
+    // A turn later the export could be over, and Undo would be an edit like any other.
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeEnabled();
+    const pressedWhileDrawing = page.evaluate(
+      () =>
+        new Promise<{ mode: string; sameDoc: boolean; notice: string | null } | null>((resolve) => {
+          const handle = window.__layoutStudioTest!;
+          const began = Date.now();
+          const look = () => {
+            const phase = handle.state().deliver.phase;
+            if (phase === 'drawing') {
+              const before = handle.state().doc;
+              const press = (key: string, more: KeyboardEventInit = {}) =>
+                document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+              press('z', { ctrlKey: true });
+              press('1');
+              press('z', { ctrlKey: true, shiftKey: true });
+              const after = handle.state();
+              resolve({ mode: after.mode, sameDoc: after.doc === before, notice: after.notice?.text ?? null });
+            } else if (['ready', 'unsupported', 'failed', 'cancelled'].includes(phase) || Date.now() - began > 60_000) {
+              resolve(null);
+            } else {
+              setTimeout(look, 0);
+            }
+          };
+          look();
+        }),
+    );
     await card.getByRole('button', { name: 'Export layout clip' }).click();
+    const whileDrawing = await pressedWhileDrawing;
+    if (whileDrawing) {
+      // One layout from the first frame to the last: nothing was undone, and Deliver stayed open.
+      expect(whileDrawing).toEqual({ mode: 'deliver', sameDoc: true, notice: 'The clip is being made. Cancel the export to change the layout.' });
+    } else {
+      test.info().annotations.push({ type: 'note', description: 'No turn of the page found the clip being drawn: the keys were not pressed.' });
+    }
     await expect(card).toHaveAttribute('data-layout-studio-export', /ready|unsupported|failed/, { timeout: 90_000 });
     const phase = await card.getAttribute('data-layout-studio-export');
     if (phase === 'unsupported') {
@@ -803,6 +872,8 @@ test.describe('Layout Studio', () => {
     const delivered = (await state()).deliver;
     expect(delivered.clip).toMatchObject({ frames: 168 });
     await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Export finished, 168 frames.');
+    // The clip remembers the model it was held to, which the hand-off below opens.
+    await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for ');
 
     // The clip plays in the page at the size and length that were planned.
     const player = page.locator('[data-layout-studio-clip] video');

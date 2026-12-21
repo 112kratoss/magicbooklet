@@ -57,6 +57,21 @@ function moduleSpecifiers(source: ts.SourceFile): string[] {
   return found;
 }
 
+/**
+ * Every triple-slash directive of a file that brings something in from outside it:
+ * `/// <reference lib="dom" />`, `types="node"`, `path="…"`, `no-default-lib`, `<amd-dependency>`.
+ * A file can widen its own compile with one, which no import shows.
+ */
+function referenceDirectives(source: ts.SourceFile): string[] {
+  return [
+    ...source.libReferenceDirectives.map((reference) => `lib="${reference.fileName}"`),
+    ...source.typeReferenceDirectives.map((reference) => `types="${reference.fileName}"`),
+    ...source.referencedFiles.map((reference) => `path="${reference.fileName}"`),
+    ...source.amdDependencies.map((dependency) => `amd-dependency="${dependency.path}"`),
+    ...(source.hasNoDefaultLib ? ['no-default-lib'] : []),
+  ];
+}
+
 // The engine's own compile, with only the language's library loaded: no DOM, no Node types, no
 // package types. Under it a name the language itself does not define cannot be found.
 const LANGUAGE_ONLY: ts.CompilerOptions = {
@@ -129,6 +144,45 @@ describe('the vendored layout engine is plain TypeScript', () => {
 
   it('names no browser, Node or three.js global in code', () => {
     expect(problems(ts.createProgram(SOURCES, LANGUAGE_ONLY))).toEqual([]);
+  });
+
+  it('loads no library or types by a triple-slash directive, which would switch that check off', () => {
+    // Why this is its own check: the compile above is strict only about what it was told to load.
+    // One line at the top of a file loads the DOM back in, and a `window` after it compiles clean.
+    const control = path.join(VENDOR, 'engine/__purity_control__.ts');
+    const withDirective = '/// <reference lib="dom" />\nexport const used = [window, document];\n';
+    const host = ts.createCompilerHost(LANGUAGE_ONLY);
+    const readSource = host.getSourceFile.bind(host);
+    host.fileExists = (file) => file === control || ts.sys.fileExists(file);
+    host.getSourceFile = (file, languageVersion, ...rest) =>
+      file === control
+        ? ts.createSourceFile(file, withDirective, languageVersion, true)
+        : readSource(file, languageVersion, ...rest);
+    expect(problems(ts.createProgram([control], LANGUAGE_ONLY, host))).toEqual([]);
+
+    // The detector finds each kind of directive, and is not fooled by one in an ordinary comment.
+    const directives = (text: string): string[] =>
+      referenceDirectives(ts.createSourceFile(control, text, ts.ScriptTarget.ESNext, true));
+    expect(directives(withDirective)).toEqual(['lib="dom"']);
+    expect(
+      directives(
+        [
+          '/// <reference types="node" />',
+          '/// <reference path="./globals.d.ts" />',
+          '/// <reference lib="webworker" />',
+          '/// <reference no-default-lib="true" />',
+          '/// <amd-dependency path="three" />',
+          'export const one = 1;',
+        ].join('\n'),
+      ),
+    ).toEqual(['lib="webworker"', 'types="node"', 'path="./globals.d.ts"', 'amd-dependency="three"', 'no-default-lib']);
+    expect(directives('// see <reference lib="dom" /> in the handbook\nexport const one = 1;\n')).toEqual([]);
+    expect(directives('export const one = 1;\n/// <reference lib="dom" />\n')).toEqual([]);
+
+    const found = SOURCES.flatMap((file) =>
+      referenceDirectives(parse(file)).map((directive) => `${relative(file)}: /// <reference ${directive} />`),
+    );
+    expect(found).toEqual([]);
   });
 
   it('reads the clock and unseeded randomness only where a new id or a new seed is made', () => {

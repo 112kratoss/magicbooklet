@@ -243,6 +243,135 @@ describe("the layout studio's controller", () => {
   });
 });
 
+describe('the selection after an undo or a redo', () => {
+  it('lets go of a subject that an undo took out of the scene', () => {
+    const { store, controller, entity } = studio();
+    controller.place('person.woman');
+    const placed = (store.getState().selection as { kind: 'entity'; entityId: string }).entityId;
+    expect(entity(placed)).toBeTruthy();
+
+    controller.undo();
+    // What was selected is no longer in the layout: nothing is selected, and no panel acts on a ghost.
+    expect(store.getState().selection).toBeNull();
+    controller.addMarkHere();
+    expect(store.getState().notice).toMatchObject({ text: 'Select something first.', tone: 'refused' });
+    controller.removeSelected();
+    expect(store.getState().notice?.text).toBe('Select something first.');
+
+    // Redo brings the subject back; the selection is not conjured back with it.
+    controller.redo();
+    expect(entity(placed)).toBeTruthy();
+    expect(store.getState().selection).toBeNull();
+  });
+
+  it('keeps the rest of a group, and falls back from a mark that is gone to its subject', () => {
+    const { store, controller, marks } = studio();
+    controller.place('person.man');
+    const placed = (store.getState().selection as { kind: 'entity'; entityId: string }).entityId;
+    store.setState({ selection: { kind: 'entities', entityIds: ['kenji', placed, 'amara'] } });
+    controller.undo();
+    expect(store.getState().selection).toEqual({ kind: 'entities', entityIds: ['kenji', 'amara'] });
+
+    // One left of a group is one subject selected.
+    controller.redo();
+    store.setState({ selection: { kind: 'entities', entityIds: ['kenji', placed] } });
+    controller.undo();
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'kenji' });
+
+    // A mark added and undone: its subject stays selected, the mark does not.
+    store.setState({ selection: { kind: 'entity', entityId: 'amara' }, time: 2 });
+    const before = marks('amara').length;
+    controller.addMarkHere();
+    const added = marks('amara').find((mark) => Math.abs(mark.time - 2) < 1e-6)!;
+    expect(marks('amara')).toHaveLength(before + 1);
+    store.setState({ selection: { kind: 'mark', entityId: 'amara', markId: added.id } });
+    controller.undo();
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'amara' });
+  });
+
+  it('keeps a selection that is still there, as the very object it was', () => {
+    const { store, controller } = studio();
+    const selection = { kind: 'entity', entityId: 'amara' } as const;
+    store.setState({ selection });
+    controller.setLabel('kenji', 'K');
+    controller.undo();
+    expect(store.getState().selection).toBe(selection);
+    store.setState({ selection: { kind: 'camera' } });
+    controller.redo();
+    expect(store.getState().selection).toEqual({ kind: 'camera' });
+  });
+});
+
+describe('the lens', () => {
+  it('keys the camera with the lens that was chosen when the shot has no key yet', () => {
+    const { store, controller, view } = studio();
+    const open = shotOf(store.getState())!;
+    // A shot with no camera keys.
+    for (const key of [...open.camera.marks]) {
+      store.setState({ selection: { kind: 'mark', entityId: 'camera', markId: key.id } });
+      controller.removeSelected();
+    }
+    expect(shotOf(store.getState())!.camera.marks).toEqual([]);
+
+    controller.setLens(85);
+    const keys = shotOf(store.getState())!.camera.marks;
+    expect(keys).toHaveLength(1);
+    // Where the view is, at the lens asked for: not the free view's own 35 mm.
+    expect(keys[0]).toMatchObject({ focalLength: 85, position: { x: 3, z: 4 } });
+    expect(view.viewPose().focalLength).toBe(35);
+    expect(store.getState().notice?.text).toBe('Lens 85 mm');
+  });
+
+  it('says so when there is no view to take the camera’s place from', () => {
+    const { store, controller } = studio();
+    const open = shotOf(store.getState())!;
+    for (const key of [...open.camera.marks]) {
+      store.setState({ selection: { kind: 'mark', entityId: 'camera', markId: key.id } });
+      controller.removeSelected();
+    }
+    controller.attachView(null);
+    const before = store.getState().doc;
+    controller.setLens(85);
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().notice).toMatchObject({ text: 'The 3D view is not running, so the camera has no place to be put.', tone: 'refused' });
+    controller.setCameraHere();
+    expect(store.getState().notice?.tone).toBe('refused');
+    expect(store.getState().doc).toBe(before);
+  });
+});
+
+describe('an edit that changes nothing', () => {
+  it('is no undo step and no save', () => {
+    const { store, controller, entity } = studio();
+    const before = store.getState();
+    // The colour and the name it already has.
+    controller.setLabel('kenji', entity('kenji').label!.text);
+    expect(store.getState().doc).toBe(before.doc);
+    expect(store.getState()).toMatchObject({ saveState: before.saveState, canUndo: false });
+
+    // After a real edit, the same edit again adds nothing to undo.
+    controller.setLabel('kenji', 'K');
+    const once = store.getState().doc;
+    controller.setLabel('kenji', 'K');
+    expect(store.getState().doc).toBe(once);
+    controller.undo();
+    expect(store.getState().canUndo).toBe(false);
+  });
+
+  it('leaves a slider that comes back to where it was with nothing to undo beyond its one step', () => {
+    const { store, controller } = studio();
+    const start = store.getState().doc;
+    controller.moveEntity('kenji', { headingDeg: 40 }, true);
+    controller.moveEntity('kenji', { headingDeg: 40 }, true);
+    const moved = store.getState().doc;
+    expect(moved).not.toBe(start);
+    controller.endLive();
+    controller.undo();
+    expect(store.getState().doc).toBe(start);
+    expect(store.getState().canUndo).toBe(false);
+  });
+});
+
 describe('ids and names the controller gives', () => {
   it('numbers a new entity after the ones of its kind, in the id rule', () => {
     const doc = sampleStudioStore().getState().doc!;

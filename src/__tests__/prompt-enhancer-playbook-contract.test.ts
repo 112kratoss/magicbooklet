@@ -100,6 +100,11 @@ describe('prompt enhancer playbook contract', () => {
       // docs.kie.ai/market/ltx/2-5-pro-*.md, read 2026-12-12: Fast's bodies with 720p/1080p and
       // 6–10 s, the same prompt grammar and always-on audio.
       'ltx-2.5-pro': 'ltx-2.5-fast',
+      // docs.kie.ai/market/bytedance/seedance-2-6.md and seedance-2-5-flash.md, read 2026-12-21:
+      // Seedance 2.5's body field for field (2.6 without 480p and draft; Flash at 480p/720p with
+      // 10 pictures, 5 clips and 5 tracks), the same ByteDance prompt guide.
+      'seedance-2-6': 'seedance-2-5',
+      'seedance-2-5-flash': 'seedance-2-5',
     });
   });
 

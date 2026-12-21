@@ -33,9 +33,15 @@ import {
 } from '@/vendor/blockout/engine/choreography';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { choreographMotion, generateSequence } from '@/vendor/blockout/engine/sequences';
-import type { ActorMark, CameraMark, Entity, GaitId, V3 } from '@/vendor/blockout/engine/types';
+import type { ActorMark, CameraMark, CameraState, Entity, EntityState, GaitId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LayoutFramingError, aimAngles, focalLengthAt, frameSubjectsPose } from './layout-camera-framing';
+import {
+  LayoutFramingError,
+  aimAngles,
+  clampCameraHeight,
+  focalLengthAt,
+  frameSubjectsPose,
+} from './layout-camera-framing';
 import {
   cloneLayoutData,
   defaultLayoutEnvironment,
@@ -56,7 +62,7 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { layoutLegSpeed, validateLayoutDoc } from './layout-doc-validator';
+import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
   LAYOUT_OP_NAMES,
@@ -67,12 +73,29 @@ import {
 } from './layout-op-schemas';
 
 export interface LayoutOpError {
-  /** Index of the operation in the batch, or -1 for the batch as a whole or the document it leaves. */
+  /**
+   * Index of the operation in the batch. -1 for the batch as a whole, and for a problem in a part
+   * of the document that no operation of the batch touched.
+   */
   index: number;
   op?: string;
-  /** The field of the operation at fault, or the place in the document. */
+  /** The field of the operation at fault; where `inDocument` is set, the place in the document. */
   path?: string;
   message: string;
+  /**
+   * Set when the operations all applied and the document they left was what was wrong (a mark no
+   * one can reach in time, a cap passed). `index` and `op` then name the last operation that wrote
+   * the part of the document at fault.
+   */
+  inDocument?: true;
+}
+
+export interface LayoutApplyOptions {
+  /**
+   * Told of an error that was not a refusal: a bug, here or in the engine. The caller of the batch
+   * is told only that the operation could not be applied, never the error's own text.
+   */
+  onInternalError?: (error: unknown, index: number) => void;
 }
 
 export type LayoutApplyResult =
@@ -156,6 +179,182 @@ function subjectInScene(scene: Scene, entityId: string, path = 'entityId'): Enti
 
 const isPerson = (entity: Entity): boolean => entity.assetId.startsWith('person.');
 
+/* ------------------------------------ the scene's movement ------------------------------------ */
+
+type Placed = { position: V3; heading: number };
+
+const marksIn = (tracks: readonly { marks: readonly unknown[] }[]): number =>
+  tracks.reduce((sum, track) => sum + track.marks.length, 0);
+
+/** Operations that change a camera, a shot or a name, and nothing about where an entity is. */
+const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
+  'create_scene',
+  'set_label',
+  'create_shot',
+  'update_shot',
+  'delete_shot',
+  'set_camera',
+  'add_camera_mark',
+  'update_camera_mark',
+  'remove_camera_mark',
+  'set_camera_marks',
+  'set_camera_options',
+  'apply_camera_move',
+  'aim_lock',
+  'frame_subject',
+]);
+
+/**
+ * Where the scene's entities are, for the operations that have to know: a key aimed at a subject,
+ * a camera move that follows one, a framing, a camera that rides a vehicle.
+ *
+ * Working that out is the one costly thing an operation does. The engine prepares movement by
+ * building a path for every leg of every track it is given, and the prototype gave it the whole
+ * scene afresh for each key it aimed: 40 aimed keys on the largest scene took a second and a half.
+ * Here the engine is given only what the question depends on, the entity asked about and whatever
+ * it rides, and what it prepares is kept for the batch until an operation changes what an entity
+ * does. What is read is also counted, in marks (`LAYOUT_LIMITS.batchWork`), so no batch the caps
+ * allow can keep a server busy: one that would go over is refused at the operation that went over.
+ */
+class BatchMotion {
+  private used = 0;
+  private readonly prepared = new Map<Scene, Map<string, { evaluator: ShotEvaluator; marks: number }>>();
+
+  private spend(units: number): void {
+    this.used += units;
+    if (this.used > LIMITS.batchWork) {
+      throw new ApplyError(
+        "this batch works out where the scene's entities are more times than one batch may on a scene this full; send it as smaller batches",
+      );
+    }
+  }
+
+  /** After an operation that may have changed what an entity does: what was prepared is stale. */
+  forget(): void {
+    this.prepared.clear();
+  }
+
+  /** The scene with only the movement these entities depend on: their own tracks and those of what they ride. */
+  private lean(scene: Scene, shot: Shot, entityIds: readonly (string | undefined)[]): { scene: Scene; marks: number } {
+    const needed = new Set<string>();
+    for (const start of entityIds) {
+      let cursor = start;
+      for (let hops = 0; cursor !== undefined && !needed.has(cursor) && hops <= scene.entities.length; hops++) {
+        needed.add(cursor);
+        const rider: string = cursor;
+        cursor = scene.entities.find((candidate) => candidate.id === rider)?.attachedTo;
+      }
+    }
+    const take = takeOf(scene, shot);
+    const tracks = take.tracks.filter((track) => needed.has(track.entityId));
+    return {
+      scene: { ...scene, blocking: scene.blocking.map((each) => (each === take ? { ...take, tracks } : each)) },
+      marks: marksIn(tracks),
+    };
+  }
+
+  /** One entity at t, as the engine plays it: null for an id the scene does not hold. */
+  stateAt(scene: Scene, shot: Shot, entityId: string, t: number): EntityState | null {
+    let ofScene = this.prepared.get(scene);
+    if (!ofScene) this.prepared.set(scene, (ofScene = new Map()));
+    let entry = ofScene.get(entityId);
+    if (!entry) {
+      const lean = this.lean(scene, shot, [entityId]);
+      this.spend(lean.marks + scene.entities.length);
+      // Every shot of a scene films the same take, so what any of them prepares serves them all.
+      entry = { evaluator: new ShotEvaluator(lean.scene, shot), marks: lean.marks };
+      ofScene.set(entityId, entry);
+    }
+    this.spend(Math.ceil(entry.marks / 200) + 1);
+    return entry.evaluator.evaluate(t).entities.find((candidate) => candidate.entityId === entityId) ?? null;
+  }
+
+  entityAt(scene: Scene, shot: Shot, entityId: string, t: number): Placed | null {
+    const state = this.stateAt(scene, shot, entityId, t);
+    return state ? { position: state.position, heading: state.heading } : null;
+  }
+
+  /**
+   * The shot's camera at t, in the world, as its keys now are. A camera changes with every camera
+   * operation, so this is never kept. It depends on the vehicle the camera rides and the subject
+   * its aim is locked on, so those are all the engine is given.
+   */
+  cameraAt(scene: Scene, shot: Shot, t: number): CameraState {
+    const lean = this.lean(scene, shot, [shot.camera.mountEntityId, shot.camera.trackEntityId]);
+    this.spend(lean.marks + scene.entities.length + Math.ceil(lean.marks / 200) + 1);
+    return new ShotEvaluator(lean.scene, shot).evaluate(t).camera;
+  }
+}
+
+/* -------------------------------- a camera that rides a vehicle -------------------------------- */
+
+// The engine reads the keys of a camera on the carMount rig as offsets from its vehicle, turned
+// with it (evaluate.ts, "Car mount"). So a key means one of two things, and every operation that
+// works a key out in the world, or changes what the camera rides, has to say which.
+
+/** The id of the vehicle this shot's camera rides, or null: both the rig and the vehicle make a mount. */
+const mountOf = (shot: Shot): string | null =>
+  shot.camera.rig === 'carMount' && shot.camera.mountEntityId ? shot.camera.mountEntityId : null;
+
+function mountAt(motion: BatchMotion, scene: Scene, shot: Shot, t: number): Placed | null {
+  const mountId = mountOf(shot);
+  return mountId === null ? null : motion.entityAt(scene, shot, mountId, t);
+}
+
+/** A key as the world sees it, from a key as a camera on this mount stores it. */
+function keyInWorld(mount: Placed | null, key: CameraMark): CameraMark {
+  if (!mount) return key;
+  const cos = Math.cos(mount.heading);
+  const sin = Math.sin(mount.heading);
+  const { x, y, z } = key.position;
+  return {
+    ...key,
+    position: { x: mount.position.x + x * cos + z * sin, y: mount.position.y + y, z: mount.position.z - x * sin + z * cos },
+    pan: key.pan + mount.heading,
+  };
+}
+
+/** The other way: a key worked out in the world, as a camera on this mount stores it. */
+function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
+  if (!mount) return key;
+  const cos = Math.cos(mount.heading);
+  const sin = Math.sin(mount.heading);
+  const dx = key.position.x - mount.position.x;
+  const dz = key.position.z - mount.position.z;
+  return {
+    ...key,
+    position: { x: dx * cos - dz * sin, y: key.position.y - mount.position.y, z: dx * sin + dz * cos },
+    pan: key.pan - mount.heading,
+  };
+}
+
+/** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
+function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
+  const world = { ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } };
+  return keyOnMount(mountAt(motion, scene, shot, key.time), world);
+}
+
+/**
+ * Change what a shot's camera rides without moving the camera. Its keys are read where they are
+ * in the world, the change is made, and they are written for the new arrangement: put on a
+ * vehicle, taken off one, moved to another or left behind by one that is removed, the camera
+ * stays where it was at each key.
+ */
+function rehomeCamera(motion: BatchMotion, scene: Scene, shot: Shot, change: () => void): void {
+  const before = mountOf(shot);
+  const inWorld =
+    before === null
+      ? shot.camera.marks
+      : shot.camera.marks.map((key) => keyInWorld(mountAt(motion, scene, shot, key.time), key));
+  change();
+  const after = mountOf(shot);
+  if (after === before) return;
+  shot.camera.marks =
+    after === null
+      ? inWorld.map((key) => ({ ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } }))
+      : inWorld.map((key) => keyOnMount(mountAt(motion, scene, shot, key.time), key));
+}
+
 /* ------------------------------------------- marks ------------------------------------------- */
 
 /** The time of the last mark of a scene's blocking, 0 when nobody moves. Every shot of the scene films it. */
@@ -206,11 +405,25 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
  * Write an entity's marks: sorted, started at 0 s, the new ones named. An empty list leaves the
  * track in place with no marks, so the numbers it has given out are not given out again; the
  * engine plays an entity with an empty track as it plays one with none, standing where it was put.
+ *
+ * Shots of a scene share one blocking, so a mark is in every one of them. Marks that make the
+ * blocking run longer than it did must end inside every shot of the scene, not only the one the
+ * operation named: otherwise a shorter shot is left filming a walk it cannot finish.
  */
-function setTrack(take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
+function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
   const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
   if (marks.length === 0 && !track) return;
   const started = withStartMark(entity, marks);
+  const end = started.reduce((latest, mark) => Math.max(latest, mark.time), 0);
+  if (end > takeEnd(take) + SAME_TIME) {
+    const short = scene.shots.find((shot) => shot.duration + 1e-9 < end);
+    if (short) {
+      throw new ApplyError(
+        `that puts a mark at ${end} s, past the end of shot "${short.id}" (${short.duration} s), which films the same scene; lengthen that shot with update_shot first`,
+        'shotId',
+      );
+    }
+  }
   if (started.length > LIMITS.marksPerTrack) {
     throw new ApplyError(
       `"${entity.id}" would have ${started.length} marks; a track holds at most ${LIMITS.marksPerTrack}`,
@@ -289,26 +502,91 @@ function fitRoutine(entity: Entity, marks: ActorMark[], shot: Shot): ActorMark[]
   return kept;
 }
 
+/**
+ * A routine for someone who is already in the scene, standing somewhere else.
+ *
+ * A routine is written around its own spots, and its first mark is at its start or a moment
+ * after: a person asked to fight from 25 m away would have to be at the fight at once, or in a
+ * fifth of a second. So where the first mark cannot be reached from where the person stands, they
+ * run to the routine:
+ * one mark at a run to where the routine is when they get there, and the routine from then on.
+ * Too far to reach before the shot ends is refused, by name. Where the first mark can be reached,
+ * the routine is left exactly as it was.
+ */
+function joinRoutine(entity: Entity, routine: ActorMark[], shot: Shot, kind: string): ActorMark[] {
+  const first = routine[0];
+  if (!first) return routine;
+  const home = entity.transform.position;
+  // By the validator's own rule, which also says how far a first mark at 0 s may be from where
+  // the person stands before it is a jump: the few metres a person covers in a quarter second.
+  if (!layoutLegSpeed(entity.assetId, { time: 0, hold: 0, position: home }, first).tooFast) return routine;
+
+  // Three quarters of a flat-out run on average: the engine eases into and out of a leg, so the
+  // fastest moment of this one is about a run, which the shot report does not call impossible.
+  const pace = layoutRunSpeed(entity.assetId) * 0.75;
+  const far = (to: V3): number => Math.hypot(to.x - home.x, to.y - home.y, to.z - home.z);
+  const secondsTo = (to: V3): number => Math.ceil((far(to) / pace) * 100) / 100;
+  // Where the routine is by the time they could be at its start, and how long that spot takes.
+  const meet = routine.find((mark) => mark.time >= secondsTo(first.position) + 0.1) ?? routine[routine.length - 1]!;
+  const arrive = Math.max(secondsTo(first.position), secondsTo(meet.position));
+  if (arrive > shot.duration + SAME_TIME) {
+    throw new ApplyError(
+      `"${entity.id}" is too far from the ${kind} (${Math.round(far(first.position))} m) to reach it before the shot ends at ${shot.duration} s; move it closer or lengthen the shot`,
+      'entityIds',
+    );
+  }
+  const approach = unnamed({
+    time: arrive,
+    hold: 0,
+    easeIn: 0.25,
+    easeOut: 0.25,
+    position: { ...meet.position },
+    gait: 'run',
+  });
+  return fitRoutine(entity, [approach, ...routine.filter((mark) => mark.time >= arrive + 0.1)], shot);
+}
+
 /** Where a camera aims to look at an entity at time t: 0.8 of the way up it, as upstream aims. */
-function aimPointOf(scene: Scene, shot: Shot, entityId: string, t: number): V3 {
+function aimPointOf(motion: BatchMotion, scene: Scene, shot: Shot, entityId: string, t: number): V3 {
   const entity = entityInScene(scene, entityId, 'lookAt.entityId');
-  const state = new ShotEvaluator(scene, shot).evaluate(t);
-  const position =
-    state.entities.find((candidate) => candidate.entityId === entityId)?.position ?? entity.transform.position;
+  const position = motion.entityAt(scene, shot, entityId, t)?.position ?? entity.transform.position;
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   return { x: position.x, y: position.y + height * 0.8, z: position.z };
 }
 
 type LookAt = NonNullable<LayoutCameraMarkInput['lookAt']>;
 
-function lookAtAngles(scene: Scene, shot: Shot, from: V3, lookAt: LookAt, t: number): { pan: number; tilt: number } {
-  return aimAngles(from, 'entityId' in lookAt ? aimPointOf(scene, shot, lookAt.entityId, t) : lookAt);
+/**
+ * The pan and tilt a key at `stored` needs to look at something at time t, as the camera stores
+ * them. A camera that rides a vehicle is aimed from where it is in the world, and its pan is kept
+ * as a turn from its vehicle's heading.
+ */
+function lookAtAngles(
+  motion: BatchMotion,
+  scene: Scene,
+  shot: Shot,
+  stored: V3,
+  lookAt: LookAt,
+  t: number,
+): { pan: number; tilt: number } {
+  const target = 'entityId' in lookAt ? aimPointOf(motion, scene, shot, lookAt.entityId, t) : lookAt;
+  const mount = mountAt(motion, scene, shot, t);
+  if (!mount) return aimAngles(stored, target);
+  const from = keyInWorld(mount, { position: stored, pan: 0 } as CameraMark).position;
+  const aim = aimAngles(from, target);
+  return { pan: aim.pan - mount.heading, tilt: aim.tilt };
 }
 
-function toCameraMark(scene: Scene, shot: Shot, input: LayoutCameraMarkInput, fallbackFocal: number): CameraMark {
+function toCameraMark(
+  motion: BatchMotion,
+  scene: Scene,
+  shot: Shot,
+  input: LayoutCameraMarkInput,
+  fallbackFocal: number,
+): CameraMark {
   const position = { x: input.x, y: input.y, z: input.z };
   const aim = input.lookAt
-    ? lookAtAngles(scene, shot, position, input.lookAt, input.time)
+    ? lookAtAngles(motion, scene, shot, position, input.lookAt, input.time)
     : { pan: toRad(input.panDeg!), tilt: toRad(input.tiltDeg!) };
   return {
     id: '',
@@ -372,7 +650,7 @@ function materializeRoutine(
       entity.label = { text: labelText.slice(0, LIMITS.labelLength), color: spec.label?.color ?? ROUTINE_LABEL_COLOR };
     }
     addEntityToScene(scene, entity);
-    setTrack(take, entity, fitRoutine(entity, spec.marks.map(fromGenerated), shot));
+    setTrack(scene, take, entity, fitRoutine(entity, spec.marks.map(fromGenerated), shot));
   });
 }
 
@@ -420,7 +698,23 @@ function given<T extends Record<string, unknown>>(options: T): { [K in keyof T]?
 
 /* ---------------------------------------- one operation ---------------------------------------- */
 
-function applyOne(doc: LayoutDoc, op: LayoutOp): void {
+/** How an entity sits on what it rides: where it is from there, and how it is turned. */
+function seatOn(parent: Entity, rider: Entity): NonNullable<Entity['attachedLocal']> {
+  const child = rider.transform.position;
+  const base = parent.transform.position;
+  const heading = parent.transform.rotationY;
+  const dx = child.x - base.x;
+  const dz = child.z - base.z;
+  return {
+    x: dx * Math.cos(heading) - dz * Math.sin(heading),
+    y: child.y - base.y,
+    z: dx * Math.sin(heading) + dz * Math.cos(heading),
+    rotY: rider.transform.rotationY - heading,
+  };
+}
+
+/** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
+function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
   switch (op.op) {
     case 'create_scene': {
       if (doc.scenes.length + 1 > LIMITS.scenes) throw new ApplyError(`at most ${LIMITS.scenes} scenes`);
@@ -495,16 +789,25 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       entity.transform.position = to;
       if (op.headingDeg !== undefined) entity.transform.rotationY = toRad(op.headingDeg);
       if (op.scale !== undefined) entity.transform.scale = op.scale;
-      // Its marks move with it, so "move Kofi a metre left" moves his whole walk.
+      // Its marks move with it, so "move Kofi a metre left" moves the whole walk.
       if (by.x !== 0 || by.y !== 0 || by.z !== 0) {
         const shifted = (p: V3): V3 => ({ x: p.x + by.x, y: Math.max(0, p.y + by.y), z: p.z + by.z });
         for (const take of scene.blocking) {
           const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
-          for (const mark of track?.marks ?? []) {
-            mark.position = shifted(mark.position);
-            if (mark.via) mark.via = mark.via.map(shifted);
-          }
+          if (!track) continue;
+          // A new list, as every other writer of a track makes: a refusal of the finished
+          // document is traced to the operation that last wrote the list at fault.
+          track.marks = track.marks.map((mark) => ({
+            ...mark,
+            position: shifted(mark.position),
+            ...(mark.via ? { via: mark.via.map(shifted) } : {}),
+          }));
         }
+      }
+      // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
+      if (entity.attachedTo !== undefined) {
+        const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
+        if (parent) entity.attachedLocal = seatOn(parent, entity);
       }
       return;
     }
@@ -516,6 +819,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
     }
     case 'remove_entity': {
       const { scene, entity } = findEntity(doc, op.entityId);
+      // A camera that rode it is left where it was at each of its keys, on sticks. Its keys are
+      // read before anything is removed, while the vehicle can still say where it was.
+      for (const shot of scene.shots) {
+        if (shot.camera.mountEntityId !== entity.id) continue;
+        rehomeCamera(motion, scene, shot, () => {
+          delete shot.camera.mountEntityId;
+          if (shot.camera.rig === 'carMount') shot.camera.rig = 'sticks';
+        });
+      }
       scene.entities = scene.entities.filter((existing) => existing.id !== entity.id);
       for (const take of scene.blocking) take.tracks = take.tracks.filter((track) => track.entityId !== entity.id);
       for (const rider of scene.entities) {
@@ -526,10 +838,6 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       }
       for (const shot of scene.shots) {
         if (shot.camera.trackEntityId === entity.id) delete shot.camera.trackEntityId;
-        if (shot.camera.mountEntityId === entity.id) {
-          delete shot.camera.mountEntityId;
-          if (shot.camera.rig === 'carMount') shot.camera.rig = 'sticks';
-        }
       }
       return;
     }
@@ -549,18 +857,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         const next: string | undefined = cursor.attachedTo;
         cursor = next === undefined ? undefined : scene.entities.find((candidate) => candidate.id === next);
       }
-      const child = entity.transform.position;
-      const base = parent.transform.position;
-      const heading = parent.transform.rotationY;
-      const dx = child.x - base.x;
-      const dz = child.z - base.z;
       entity.attachedTo = parent.id;
-      entity.attachedLocal = {
-        x: dx * Math.cos(heading) - dz * Math.sin(heading),
-        y: child.y - base.y,
-        z: dx * Math.sin(heading) + dz * Math.cos(heading),
-        rotY: entity.transform.rotationY - heading,
-      };
+      entity.attachedLocal = seatOn(parent, entity);
       return;
     }
     case 'add_mark': {
@@ -571,7 +869,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       // A mark at a time that already has one takes its place, and its id.
       const replaced = existing.find((mark) => Math.abs(mark.time - op.mark.time) <= SAME_TIME);
       const mark = toActorMark(op.mark);
-      setTrack(take, entity, [
+      setTrack(scene, take, entity, [
         ...existing.filter((other) => other !== replaced),
         replaced ? { ...mark, id: replaced.id } : mark,
       ]);
@@ -603,6 +901,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       if (op.via === null || op.via?.length === 0) delete next.via;
       else if (op.via !== undefined) next.via = op.via.map((p) => ({ x: p.x, y: p.y ?? 0, z: p.z }));
       setTrack(
+        scene,
         take,
         entity,
         marks.map((mark) => (mark === current ? next : mark)),
@@ -613,15 +912,33 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       const { scene, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
       const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
-      if (!marks.some((mark) => mark.id === op.markId)) {
-        throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
+      const removed = marks.find((mark) => mark.id === op.markId);
+      if (!removed) throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
+      const rest = marks.filter((mark) => mark !== removed);
+      if (removed.time > SAME_TIME || rest.length === 0) {
+        setTrack(scene, take, entity, rest);
+        return;
       }
-      setTrack(
-        take,
-        entity,
-        marks.filter((mark) => mark.id !== op.markId),
-      );
-      return;
+      // The mark at 0 s is where the entity starts, and an entity with marks always has one. So
+      // taking it away puts the start back where the entity stands: the same mark, with the same
+      // id, standing at the placed position. Where it is that already, nothing would change.
+      const home = entity.transform.position;
+      const start: ActorMark = { id: removed.id, time: 0, hold: 0, easeIn: 0.25, easeOut: 0.25, position: { ...home }, gait: 'stand' };
+      const isPlainStart =
+        removed.gait === 'stand' &&
+        removed.hold === 0 &&
+        removed.via === undefined &&
+        removed.arriveHeading === undefined &&
+        removed.joints === undefined &&
+        Math.hypot(removed.position.x - home.x, removed.position.y - home.y, removed.position.z - home.z) < 1e-6;
+      if (isPlainStart) {
+        throw new ApplyError(
+          `"${entity.id}" already starts where it stands, and its other marks need that start; remove those, or move it with move_entity`,
+          'markId',
+        );
+      }
+      setTrack(scene, take, entity, [start, ...rest]);
+      return `Put ${entity.id}'s start back where it stands`;
     }
     case 'set_marks': {
       const { scene, shot, take } = findShot(doc, op.shotId);
@@ -629,7 +946,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       const times = op.marks.map((mark) => mark.time);
       checkMarkTimes(times, shot, 'marks');
       if (new Set(times).size !== times.length) throw new ApplyError('two marks share a time', 'marks');
-      setTrack(take, entity, op.marks.map(toActorMark));
+      setTrack(scene, take, entity, op.marks.map(toActorMark));
       return;
     }
     case 'shift_marks': {
@@ -649,6 +966,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       if (new Set(times).size !== times.length) throw new ApplyError('two marks would share a time', 'byS');
       // Moving the first mark later leaves a gap at 0 s, which the first-mark rule fills: the entity waits.
       setTrack(
+        scene,
         take,
         entity,
         shifted.map((mark) => ({ ...mark, time: Math.max(0, mark.time) })),
@@ -672,7 +990,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         if (!specs || specs.length === 0) {
           throw new ApplyError(`motion preset "${op.presetId}" produced no marks`, 'presetId');
         }
-        setTrack(take, entity, withinShot(specs.map(fromGenerated), shot));
+        setTrack(scene, take, entity, withinShot(specs.map(fromGenerated), shot));
       }
       return;
     }
@@ -685,7 +1003,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         start: { x: at.x, y: at.y, z: at.z, heading: entity.transform.rotationY },
         duration: shot.duration,
       });
-      setTrack(take, entity, withinShot(specs.map(fromGenerated), shot));
+      setTrack(scene, take, entity, withinShot(specs.map(fromGenerated), shot));
       return;
     }
     case 'stage_routine': {
@@ -759,7 +1077,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         const spec = specs[i];
         if (!spec) return;
         entity.transform.rotationY = spec.rotationY;
-        setTrack(take, entity, fitRoutine(entity, spec.marks.map(fromGenerated), shot));
+        const routine = fitRoutine(entity, spec.marks.map(fromGenerated), shot);
+        setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });
       return;
     }
@@ -801,12 +1120,16 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
     case 'update_shot': {
       const { shot, take } = findShot(doc, op.shotId);
       if (op.durationS !== undefined) {
-        const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
-        if (op.durationS + 1e-9 < latest) {
-          throw new ApplyError(
-            `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long`,
-            'durationS',
-          );
+        // Only a cut is held to the marks here. Lengthening is how a shot shorter than the
+        // blocking it films is mended; the document rule then says whether it is long enough.
+        if (op.durationS < shot.duration - 1e-9) {
+          const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
+          if (op.durationS + 1e-9 < latest) {
+            throw new ApplyError(
+              `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long`,
+              'durationS',
+            );
+          }
         }
         shot.duration = op.durationS;
       }
@@ -824,13 +1147,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
     }
     case 'set_camera': {
       const { scene, shot } = findShot(doc, op.shotId);
-      setCameraMarks(shot, [toCameraMark(scene, shot, { ...op.mark, time: 0 }, focalLengthAt(shot, 0))]);
+      setCameraMarks(shot, [toCameraMark(motion, scene, shot, { ...op.mark, time: 0 }, focalLengthAt(shot, 0))]);
       return;
     }
     case 'add_camera_mark': {
       const { scene, shot } = findShot(doc, op.shotId);
       checkMarkTimes([op.mark.time], shot, 'mark.time');
-      placeCameraMark(shot, toCameraMark(scene, shot, op.mark, focalLengthAt(shot, op.mark.time)));
+      placeCameraMark(shot, toCameraMark(motion, scene, shot, op.mark, focalLengthAt(shot, op.mark.time)));
       return;
     }
     case 'update_camera_mark': {
@@ -851,7 +1174,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       if (op.z !== undefined) next.position.z = op.z;
       if (op.lookAt !== undefined) {
         // Aimed from where the key now is, at where the subject is at the key's time.
-        Object.assign(next, lookAtAngles(scene, shot, next.position, op.lookAt, next.time));
+        Object.assign(next, lookAtAngles(motion, scene, shot, next.position, op.lookAt, next.time));
       } else {
         if (op.panDeg !== undefined) next.pan = toRad(op.panDeg);
         if (op.tiltDeg !== undefined) next.tilt = toRad(op.tiltDeg);
@@ -888,7 +1211,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       const marks = [...op.marks]
         .sort((a, b) => a.time - b.time)
         .map((input) => {
-          const mark = toCameraMark(scene, shot, input, focal);
+          const mark = toCameraMark(motion, scene, shot, input, focal);
           focal = mark.focalLength;
           return mark;
         });
@@ -898,30 +1221,39 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
     case 'set_camera_options': {
       const { scene, shot } = findShot(doc, op.shotId);
       if (op.sensor !== undefined) shot.camera.sensorId = op.sensor;
-      if (op.rig !== undefined) shot.camera.rig = op.rig;
       if (op.rigIntensity !== undefined) shot.camera.rigIntensity = op.rigIntensity;
-      if (op.mountEntityId === null) delete shot.camera.mountEntityId;
-      else if (op.mountEntityId !== undefined) {
+      if (op.mountEntityId !== undefined && op.mountEntityId !== null) {
         subjectInScene(scene, op.mountEntityId, 'mountEntityId');
-        shot.camera.mountEntityId = op.mountEntityId;
       }
-      if (shot.camera.rig === 'carMount' && !shot.camera.mountEntityId) {
+      const rig = op.rig ?? shot.camera.rig;
+      const mountId = op.mountEntityId === null ? undefined : (op.mountEntityId ?? shot.camera.mountEntityId);
+      if (rig === 'carMount' && mountId === undefined) {
         throw new ApplyError('the carMount rig needs mountEntityId (the vehicle)', 'rig');
       }
+      if (rig !== 'carMount' && typeof op.mountEntityId === 'string') {
+        throw new ApplyError(`mountEntityId is for the carMount rig; this camera is on ${rig}. Send rig: "carMount" with it`, 'mountEntityId');
+      }
+      // The camera does not move when what it rides changes: its keys are rewritten for the new
+      // arrangement. And only a camera on the carMount rig keeps a vehicle: on any other rig the
+      // vehicle is forgotten, so it cannot come back unasked the next time the rig is changed.
+      rehomeCamera(motion, scene, shot, () => {
+        shot.camera.rig = rig;
+        if (rig === 'carMount' && mountId !== undefined) shot.camera.mountEntityId = mountId;
+        else delete shot.camera.mountEntityId;
+      });
       return;
     }
     case 'apply_camera_move': {
       const { scene, shot } = findShot(doc, op.shotId);
       const subject = subjectInScene(scene, op.subjectId, 'subjectId');
       const preset = CAMERA_MOVE_PRESETS.find((candidate) => candidate.id === op.presetId)!;
-      const evaluator = new ShotEvaluator(scene, shot);
-      const camera = evaluator.evaluate(0).camera;
+      // The move starts from where the camera is in the world, whatever it rides.
+      const camera = motion.cameraAt(scene, shot, 0);
       const duration = shot.duration;
       const placed = subject.transform;
       const specs = preset.generate({
         subjectAt: (t) => {
-          const state = evaluator.evaluate(Math.min(Math.max(t, 0), duration));
-          const evaluated = state.entities.find((candidate) => candidate.entityId === subject.id);
+          const evaluated = motion.entityAt(scene, shot, subject.id, Math.min(Math.max(t, 0), duration));
           return evaluated
             ? { x: evaluated.position.x, y: evaluated.position.y, z: evaluated.position.z, heading: evaluated.heading }
             : { x: placed.position.x, y: placed.position.y, z: placed.position.z, heading: placed.rotationY };
@@ -937,20 +1269,24 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         },
         duration,
       });
+      // The engine's moves are written in the world. Each key is kept under the camera's ceiling
+      // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.
       setCameraMarks(
         shot,
-        specs.map((spec) => ({
-          id: '',
-          time: Math.min(Math.max(0, spec.time), duration),
-          hold: spec.hold,
-          easeIn: spec.easeIn,
-          easeOut: spec.easeOut,
-          position: { ...spec.position },
-          pan: spec.pan,
-          tilt: spec.tilt,
-          roll: spec.roll,
-          focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
-        })),
+        specs.map((spec) =>
+          storeWorldKey(motion, scene, shot, {
+            id: '',
+            time: Math.min(Math.max(0, spec.time), duration),
+            hold: spec.hold,
+            easeIn: spec.easeIn,
+            easeOut: spec.easeOut,
+            position: { ...spec.position },
+            pan: spec.pan,
+            tilt: spec.tilt,
+            roll: spec.roll,
+            focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
+          }),
+        ),
       );
       // A move that follows its subject also locks the aim on it, as the preset says.
       if (preset.track) shot.camera.trackEntityId = subject.id;
@@ -967,8 +1303,14 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
       const { scene, shot } = findShot(doc, op.shotId);
       const at = op.atS ?? 0;
       checkMarkTimes([at], shot, 'atS');
-      const pose = frameSubjectsPose(scene, shot, op);
-      const mark: CameraMark = {
+      const pose = frameSubjectsPose(scene, shot, op, (t) => ({
+        entities: op.subjectIds.flatMap((subjectId) => motion.stateAt(scene, shot, subjectId, t) ?? []),
+        // Asked for only by a framing of two or more, to stay on the camera's side of their line.
+        get camera() {
+          return motion.cameraAt(scene, shot, t);
+        },
+      }));
+      const mark = storeWorldKey(motion, scene, shot, {
         id: '',
         time: op.mode === 'add_mark' ? at : 0,
         hold: 0,
@@ -979,7 +1321,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
         tilt: pose.tilt,
         roll: 0,
         focalLength: pose.focal,
-      };
+      });
       if (op.mode === 'add_mark') placeCameraMark(shot, mark);
       else setCameraMarks(shot, [mark]);
       return;
@@ -991,8 +1333,95 @@ function applyOne(doc: LayoutDoc, op: LayoutOp): void {
 
 const hasOwn = (object: object, key: string): boolean => Object.prototype.hasOwnProperty.call(object, key);
 
-/** Parse every operation, apply them in order to a copy, check the result. All or nothing. */
-export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown): LayoutApplyResult {
+const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+
+/** A refusal as it is sent back: never longer than this, whatever the caller's own text was. */
+function bounded(error: LayoutOpError): LayoutOpError {
+  return {
+    ...error,
+    ...(error.op !== undefined ? { op: clip(error.op, 64) } : {}),
+    ...(error.path !== undefined ? { path: clip(error.path, LIMITS.issuePathLength) } : {}),
+    message: clip(error.message, LIMITS.issueMessageLength),
+  };
+}
+
+/**
+ * Which operation each list of marks was last written by. Every writer of a track or of a
+ * camera's keys leaves a new list, so a list not seen after the operation before is this one's.
+ */
+class WrittenBy {
+  private readonly lists = new Map<readonly unknown[], number>();
+
+  constructor(doc: LayoutDoc) {
+    this.note(doc, -1);
+  }
+
+  note(doc: LayoutDoc, index: number): void {
+    for (const scene of doc.scenes) {
+      for (const take of scene.blocking) {
+        for (const track of take.tracks) if (!this.lists.has(track.marks)) this.lists.set(track.marks, index);
+      }
+      for (const shot of scene.shots) {
+        if (!this.lists.has(shot.camera.marks)) this.lists.set(shot.camera.marks, index);
+      }
+    }
+  }
+
+  of(list: readonly unknown[] | undefined): number {
+    return (list && this.lists.get(list)) ?? -1;
+  }
+}
+
+const TRACK_PATH = /^scenes\[(\d+)\]\.blocking\[(\d+)\]\.tracks\[(\d+)\]/;
+const SHOT_PATH = /^scenes\[(\d+)\]\.shots\[(\d+)\]/;
+const ENTITY_PATH = /^scenes\[(\d+)\]\.entities\[(\d+)\]/;
+
+/** The ids an operation names, by any of its fields. */
+function idsNamedBy(op: LayoutOp): Set<string> {
+  const named = new Set<string>();
+  for (const value of Object.values(op as Record<string, unknown>)) {
+    if (typeof value === 'string') named.add(value);
+    else if (Array.isArray(value)) for (const item of value) if (typeof item === 'string') named.add(item);
+  }
+  return named;
+}
+
+/**
+ * The operation to name for a problem in the finished document: the last one that wrote the list
+ * of marks the problem is in, else the last one that named the shot or the entity it is about.
+ * -1 where the batch did not touch that part of the document at all.
+ */
+function culprit(issue: LayoutDocIssue, doc: LayoutDoc, ops: LayoutOp[], written: WrittenBy): number {
+  const lastNaming = (id: string | undefined): number => {
+    if (id === undefined) return -1;
+    for (let index = ops.length - 1; index >= 0; index--) if (idsNamedBy(ops[index]!).has(id)) return index;
+    return -1;
+  };
+  const track = TRACK_PATH.exec(issue.path);
+  if (track) {
+    const found = doc.scenes[Number(track[1])]?.blocking[Number(track[2])]?.tracks[Number(track[3])];
+    const index = written.of(found?.marks);
+    return index >= 0 ? index : lastNaming(found?.entityId);
+  }
+  const shot = SHOT_PATH.exec(issue.path);
+  if (shot) {
+    const found = doc.scenes[Number(shot[1])]?.shots[Number(shot[2])];
+    const index = issue.path.includes('.camera.marks') ? written.of(found?.camera.marks) : -1;
+    return index >= 0 ? index : lastNaming(found?.id);
+  }
+  const entity = ENTITY_PATH.exec(issue.path);
+  if (entity) return lastNaming(doc.scenes[Number(entity[1])]?.entities[Number(entity[2])]?.id);
+  return -1;
+}
+
+/**
+ * Parse every operation, apply them in order to a copy, check the result. All or nothing.
+ *
+ * A refusal says which operation it is about (`index`, `op`) and is short, whoever wrote the
+ * batch: at most `LAYOUT_LIMITS.issues` of them, none repeating more of its caller's text than a
+ * path and a message hold.
+ */
+export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutApplyOptions = {}): LayoutApplyResult {
   if (!Array.isArray(rawOps)) return { ok: false, errors: [{ index: -1, message: 'ops must be an array' }] };
   if (rawOps.length > LIMITS.opsPerBatch) {
     return { ok: false, errors: [{ index: -1, message: `at most ${LIMITS.opsPerBatch} operations per batch` }] };
@@ -1000,20 +1429,24 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown): LayoutApplyResu
   const errors: LayoutOpError[] = [];
   const ops: LayoutOp[] = [];
   rawOps.forEach((raw, index) => {
+    if (errors.length >= LIMITS.issues) return;
     const name = typeof raw === 'object' && raw !== null ? (raw as { op?: unknown }).op : undefined;
     const schema = typeof name === 'string' && hasOwn(LAYOUT_OPS, name) ? LAYOUT_OPS[name as LayoutOpName] : undefined;
     if (!schema) {
-      errors.push({
-        index,
-        ...(typeof name === 'string' ? { op: name.slice(0, 64) } : {}),
-        message: `unknown operation (one of: ${LAYOUT_OP_NAMES.join(', ')})`,
-      });
+      errors.push(
+        bounded({
+          index,
+          ...(typeof name === 'string' ? { op: name } : {}),
+          message: `unknown operation (one of: ${LAYOUT_OP_NAMES.join(', ')})`,
+        }),
+      );
       return;
     }
     const parsed = schema.safeParse(raw);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
-        errors.push({ index, op: name as string, path: issue.path.join('.'), message: issue.message });
+        if (errors.length >= LIMITS.issues) break;
+        errors.push(bounded({ index, op: name as string, path: issue.path.join('.'), message: issue.message }));
       }
       return;
     }
@@ -1022,29 +1455,51 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown): LayoutApplyResu
   if (errors.length > 0) return { ok: false, errors };
 
   const next = cloneLayoutData(doc);
+  const motion = new BatchMotion();
+  const written = new WrittenBy(next);
+  const said: (string | undefined)[] = [];
   for (let index = 0; index < ops.length; index++) {
     const op = ops[index]!;
     try {
-      applyOne(next, op);
+      said.push(applyOne(next, op, motion) ?? undefined);
     } catch (error) {
       if (error instanceof ApplyError || error instanceof LayoutFramingError) {
         return {
           ok: false,
-          errors: [{ index, op: op.op, ...(error.path ? { path: error.path } : {}), message: error.message }],
+          errors: [bounded({ index, op: op.op, ...(error.path ? { path: error.path } : {}), message: error.message })],
         };
       }
       if (error instanceof LayoutMarkIdsSpentError) {
-        return { ok: false, errors: [{ index, op: op.op, message: error.message }] };
+        return { ok: false, errors: [bounded({ index, op: op.op, message: error.message })] };
       }
-      const detail = error instanceof Error ? error.message : String(error);
-      return { ok: false, errors: [{ index, op: op.op, message: `internal error: ${detail}` }] };
+      // Not a refusal: a bug, here or in the engine. Its text may hold anything, so the caller of
+      // the batch is not shown it; whoever runs this can ask to be.
+      options.onInternalError?.(error, index);
+      return {
+        ok: false,
+        errors: [{ index, op: op.op, message: 'this operation could not be applied (an internal error)' }],
+      };
     }
+    if (!LEAVES_MOVEMENT_ALONE.has(op.op)) motion.forget();
+    written.note(next, index);
   }
   const issues = validateLayoutDoc(next);
   if (issues.length > 0) {
-    return { ok: false, errors: issues.map((issue) => ({ index: -1, path: issue.path, message: issue.message })) };
+    return {
+      ok: false,
+      errors: issues.map((issue) => {
+        const index = culprit(issue, next, ops, written);
+        return bounded({
+          index,
+          ...(index >= 0 ? { op: ops[index]!.op } : {}),
+          path: issue.path,
+          message: issue.message,
+          inDocument: true,
+        });
+      }),
+    };
   }
-  return { ok: true, doc: next, progress: ops.map(describeLayoutOp) };
+  return { ok: true, doc: next, progress: ops.map((op, index) => said[index] ?? describeLayoutOp(op)) };
 }
 
 /** A plain progress line built from the operation itself (plan decision 5): "Placed June", "Keyed the camera at 3s". */

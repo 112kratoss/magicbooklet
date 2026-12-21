@@ -52,10 +52,20 @@ export async function exportLayoutClip(
 ): Promise<LayoutExportOutcome> {
   const began = performance.now();
   if (!(await canExportLayoutClip(plan))) return { ok: false, reason: 'unsupported', message: '' };
+  // A cancel is looked for after every wait, up to the moment the file is handed back: one
+  // pressed during the last frame, a still or the closing of the file is a cancel all the same.
+  const cancelled = (): boolean => options.signal?.aborted === true;
+  const CANCELLED = { ok: false, reason: 'cancelled', message: '' } as const;
+  if (cancelled()) return CANCELLED;
 
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
   let started = false;
+  /** The half-made file thrown away. */
+  const stop = async (): Promise<typeof CANCELLED> => {
+    if (started) await output.cancel().catch(() => {});
+    return CANCELLED;
+  };
   try {
     // The first frame is drawn before the encoder is made, so the canvas is the clip's size when
     // the encoder first looks at it.
@@ -70,22 +80,29 @@ export async function exportLayoutClip(
     started = true;
 
     let firstFrame: Blob | null = null;
-    let lastFrame: Blob | null = null;
     for (let index = 0; index < plan.frameCount; index++) {
-      if (options.signal?.aborted) {
-        await output.cancel();
-        return { ok: false, reason: 'cancelled', message: '' };
-      }
+      if (cancelled()) return stop();
       const time = layoutFrameTime(plan, index);
       if (index > 0) source.draw(time, plan.width, plan.height);
-      if (index === 0) firstFrame = await stillOf(source.canvas);
-      if (index === plan.frameCount - 1) lastFrame = await stillOf(source.canvas);
+      if (index === 0) {
+        firstFrame = await stillOf(source.canvas);
+        if (cancelled()) return stop();
+      }
       // Resolves when the encoder and the file can take another frame.
       await video.add(time, 1 / plan.fps);
+      if (cancelled()) return stop();
       options.onProgress?.(index + 1, plan.frameCount);
       await yieldToPage();
     }
+    if (cancelled()) return stop();
+    // The shot's last moment, drawn once the last frame is in the file: a clip's last frame is a
+    // frame short of the end, and the still is of the end.
+    source.draw(plan.endTime, plan.width, plan.height);
+    const lastFrame = await stillOf(source.canvas);
+    if (cancelled()) return stop();
     await output.finalize();
+    // Cancelled while the file was being closed: it is whole, and is not handed back.
+    if (cancelled()) return CANCELLED;
     const bytes = target.buffer;
     if (!bytes) return { ok: false, reason: 'failed', message: 'The encoder returned no file.' };
     return {

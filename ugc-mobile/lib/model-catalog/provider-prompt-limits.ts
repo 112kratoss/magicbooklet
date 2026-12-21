@@ -88,6 +88,9 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'seedance-2-fast': { maxLength: 20000, minLength: 3 },
   'seedance-2-mini': { maxLength: 20000, minLength: 3 },
   'seedance-2-5': { maxLength: 20480 },
+  // bytedance/seedance-2-6 (:160) and -2-5-flash (:162): `maxLength: 20480`, no minimum.
+  'seedance-2-6': { maxLength: 20480 },
+  'seedance-2-5-flash': { maxLength: 20480 },
   // Read 2026-12-13: Kie takes 20,000 characters for these too.
   'wan-3.0': { maxLength: 20000 }, // wan/3-0-video:99-102
   'wan-3.0-prime': { maxLength: 20000 }, // wan/3-0-video-prime:99-102

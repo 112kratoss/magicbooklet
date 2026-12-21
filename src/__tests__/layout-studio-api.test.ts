@@ -15,12 +15,12 @@ describe("the layout studio's calls to the layout routes", () => {
       .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
     const api = createLayoutStudioApi(fetchImpl);
 
-    expect(await api.create({ title: 'T', doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 1 });
+    expect(await api.create({ title: 'T', doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 1, replayed: false });
     expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts');
-    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: 'POST', keepalive: false });
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: 'POST', keepalive: true });
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ title: 'T', doc });
 
-    expect(await api.save('layout-1', { docVersion: 1, doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 2 });
+    expect(await api.save('layout-1', { docVersion: 1, doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 2, replayed: false });
     expect(fetchImpl.mock.calls[1][0]).toBe('/api/layouts/layout-1');
     expect(fetchImpl.mock.calls[1][1].method).toBe('PATCH');
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ docVersion: 1, doc });
@@ -41,14 +41,14 @@ describe("the layout studio's calls to the layout routes", () => {
     const save = () => api.save('layout-1', { docVersion: 1, doc });
 
     expect(await save()).toEqual({ ok: false, reason: 'conflict', docVersion: 9 });
-    expect(await save()).toEqual({ ok: false, reason: 'missing', message: 'Not found.' });
-    expect(await save()).toEqual({ ok: false, reason: 'refused', message: 'The layout is not valid.' });
-    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
-    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
-    expect(await save()).toEqual({ ok: false, reason: 'failed', message: '' });
+    expect(await save()).toEqual({ ok: false, reason: 'missing', code: 'LAYOUT_NOT_FOUND', message: 'Not found.' });
+    expect(await save()).toEqual({ ok: false, reason: 'refused', code: 'LAYOUT_INVALID', message: 'The layout is not valid.' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', code: null, message: '' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', code: null, message: '' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', code: null, message: '' });
   });
 
-  it('asks the browser to finish a save sent as the page is left, when it is small enough to be', async () => {
+  it('asks the browser to finish a save after the page, leaving or not, when it is small enough to be', async () => {
     const fetchImpl = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => json(200, { layout: { id: 'layout-1', docVersion: 2 } }));
     const api = createLayoutStudioApi(fetchImpl);
     await api.save('layout-1', { docVersion: 1, doc }, { leaving: true });
@@ -57,6 +57,9 @@ describe("the layout studio's calls to the layout routes", () => {
     const big = { id: 'd', notes: 'x'.repeat(70_000) } as unknown as LayoutDoc;
     await api.save('layout-1', { docVersion: 1, doc: big }, { leaving: true });
     expect(fetchImpl.mock.calls[1][1]).toMatchObject({ keepalive: false });
+    // A save made while the page is open is finished after it too: the tab may close as it flies.
+    await api.save('layout-1', { docVersion: 1, doc });
+    expect(fetchImpl.mock.calls[2][1]).toMatchObject({ keepalive: true });
   });
 
   it('loads a layout, and says missing or failed', async () => {
@@ -110,5 +113,34 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.recordExport('layout-1', report)).toMatchObject({ ok: false, reason: 'refused' });
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
     expect(await api.recordExport('layout-1', report)).toEqual({ ok: false, reason: 'failed', message: '' });
+  });
+
+  it("finds a clip's record among the layout's exports, and says when it cannot look", async () => {
+    const exports = [
+      { id: 'export-2', clipPath: 'uploads/user-1/later.mp4' },
+      { id: 'export-1', clipPath: 'uploads/user-1/street-crossing-layout.mp4' },
+    ];
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { exports }))
+      .mockResolvedValueOnce(json(200, { exports }))
+      .mockResolvedValueOnce(json(200, { exports: [] }))
+      .mockResolvedValueOnce(json(404, { error: 'Layout not found.', code: 'LAYOUT_NOT_FOUND' }))
+      .mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }))
+      .mockResolvedValueOnce(json(200, { somethingElse: true }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const api = createLayoutStudioApi(fetchImpl);
+
+    expect(await api.findExport('layout 1', 'uploads/user-1/street-crossing-layout.mp4')).toEqual({ ok: true, exportId: 'export-1' });
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts/layout%201/exports');
+    expect(fetchImpl.mock.calls[0][1].method).toBe('GET');
+    // Not on record: the caller may record it.
+    expect(await api.findExport('layout-1', 'uploads/user-1/never-recorded.mp4')).toEqual({ ok: true, exportId: null });
+    expect(await api.findExport('layout-1', 'uploads/user-1/street-crossing-layout.mp4')).toEqual({ ok: true, exportId: null });
+    // Could not look: never read as "not on record".
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
+    expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
   });
 });

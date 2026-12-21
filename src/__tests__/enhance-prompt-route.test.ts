@@ -116,7 +116,8 @@ function createAdminClient(options?: {
             status: args.p_outcome,
             settled: true,
             event_id: args.p_event_id,
-            remaining_credits: remainingCredits,
+            // A refund gives Fast's price back: the balance after it, as the ledger reports it.
+            remaining_credits: args.p_outcome === 'refunded' ? remainingCredits + 2 : remainingCredits,
           },
           error: null,
         };
@@ -415,6 +416,74 @@ describe('/api/enhance-prompt route', () => {
     await expect(response.json()).resolves.toEqual(expected.response);
     expect(currentAdminClient.rpcCalls.map((call) => call.fn)).not.toContain('settle_ai_usage_event');
     expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+  });
+
+  // A client following a press in the background asks after it every few seconds: each ask about
+  // a press still being written is one read of the ledger, answered as the contract says, and none
+  // spends the enhancer's rate limit or charges again.
+  describe('an ask after a background press', () => {
+    const { background } = mobileApiContract.endpoints.enhancePrompt;
+    const ask = async () => {
+      const { POST } = await import('@/app/api/enhance-prompt/route');
+      return POST(
+        new Request('http://localhost/api/enhance-prompt', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token',
+            'Idempotency-Key': 'enhance:press-1',
+            'x-magicbooklet-wait-ms': String(background.clientWaitMs),
+          },
+          body: JSON.stringify({
+            medium: 'video',
+            selectedModel: 'veo-3.1',
+            prompt: 'Two rivals duel on a rooftop at dusk',
+            [background.bodyField]: true,
+          }),
+        }) as never
+      );
+    };
+    const earlierPress = (status: string, response_payload?: Record<string, unknown>) => ({
+      id: 'event-existing',
+      user_id: 'user-1',
+      feature: 'prompt_enhancement',
+      client_request_key_hash: testKeyHash('user-1', 'prompt_enhancement', 'enhance:press-1'),
+      status,
+      cost: 2,
+      ...(response_payload ? { response_payload } : {}),
+    });
+
+    it('answers a press still being written 202, from one read', async () => {
+      currentAdminClient = createAdminClient({ existingUsageEvent: earlierPress('pending') });
+
+      const response = await ask();
+
+      expect(response.status).toBe(background.status);
+      await expect(response.json()).resolves.toEqual({
+        status: background.response.status,
+        retryAfterMs: background.pollDelayMs,
+        idempotentReplay: true,
+      });
+      // Counted against no limit: a press is written for three minutes at most (re-review of PR 1133).
+      expect(currentAdminClient.rpcCalls).toEqual([]);
+      expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+    });
+
+    it('answers a written press with its replay, spending only the follow limit', async () => {
+      currentAdminClient = createAdminClient({
+        existingUsageEvent: earlierPress('succeeded', { enhancedPrompt: 'The written brief', remainingCredits: 96 }),
+      });
+
+      const response = await ask();
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ enhancedPrompt: 'The written brief', remainingCredits: 98, idempotentReplay: true });
+      expect(currentAdminClient.rpcCalls.map((call) => [call.fn, call.args.p_scope])).toEqual([
+        ['check_backend_rate_limit', 'prompt-enhancement-follow'],
+        ['start_ai_usage_event', undefined],
+      ]);
+      expect(callPromptEnhancerMock).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects unsupported models before calling the enhancer', async () => {

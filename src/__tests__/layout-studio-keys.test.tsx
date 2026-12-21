@@ -1,0 +1,86 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
+import { layoutStudioHearsKey } from '@/lib/layout-studio-keymap';
+
+// The bar's way back to the list asks for the router; nothing here goes anywhere.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+// Where the studio's keys are heard from. A key pressed with nothing focused goes to the page's
+// body, which is not inside the studio: a creator who opens the page and presses K, or clicks a
+// gap between two panels first, is still in the studio.
+
+// jsdom has no WebGL; the panels reach the view only through the store.
+vi.mock('@/app/create-layout/LayoutViewport', () => ({ default: () => <div data-testid="view" tabIndex={0} /> }));
+
+afterEach(cleanup);
+
+const playing = () => screen.queryByRole('button', { name: 'Pause' }) !== null;
+
+describe('where the layout studio hears its keys', () => {
+  it('plays on K with nothing focused, as the page opens', () => {
+    render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    expect(document.activeElement).toBe(document.body);
+    expect(playing()).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'k' });
+    expect(playing()).toBe(true);
+    fireEvent.keyDown(document.body, { key: ' ' });
+    expect(playing()).toBe(false);
+  });
+
+  it('hears a key from anything inside the studio', () => {
+    render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    const view = screen.getByTestId('view');
+    view.focus();
+    fireEvent.keyDown(view, { key: 'k' });
+    expect(playing()).toBe(true);
+  });
+
+  it('leaves a key pressed in another part of the app alone', () => {
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    elsewhere.focus();
+    const pressed = fireEvent.keyDown(elsewhere, { key: 'k' });
+    expect(playing()).toBe(false);
+    // Not taken from the app either: the event was not cancelled.
+    expect(pressed).toBe(true);
+    elsewhere.remove();
+  });
+
+  it('hears nothing while Help is open, whose own keys are its dialog’s', () => {
+    render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    fireEvent.keyDown(document.body, { key: '?' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    // The dialog holds the focus; a key that reaches the body all the same plays nothing.
+    fireEvent.keyDown(document.body, { key: 'k' });
+    expect(playing()).toBe(false);
+  });
+
+  it('stops hearing when the studio is gone', () => {
+    const { unmount } = render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    unmount();
+    const pressed = fireEvent.keyDown(document.body, { key: 'k' });
+    expect(pressed).toBe(true);
+  });
+});
+
+describe('layoutStudioHearsKey', () => {
+  it('is true for the studio, what is in it, and the page’s body; false for the rest of the app', () => {
+    const root = document.createElement('div');
+    const inside = document.createElement('button');
+    const outside = document.createElement('input');
+    root.append(inside);
+    document.body.append(root, outside);
+    expect(layoutStudioHearsKey(root, root)).toBe(true);
+    expect(layoutStudioHearsKey(inside, root)).toBe(true);
+    expect(layoutStudioHearsKey(document.body, root)).toBe(true);
+    expect(layoutStudioHearsKey(outside, root)).toBe(false);
+    expect(layoutStudioHearsKey(document.documentElement, root)).toBe(false);
+    expect(layoutStudioHearsKey(null, root)).toBe(false);
+    expect(layoutStudioHearsKey(window, root)).toBe(false);
+    root.remove();
+    outside.remove();
+  });
+});

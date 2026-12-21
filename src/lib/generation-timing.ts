@@ -107,6 +107,9 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   'veo-3.1': 210_000,
   'grok-imagine-video': 150_000,
   'seedance-2-5': 180_000,
+  // 2026-12-21: 2.5's figure for 2.6 (up to 4k), Fast's for Flash, until real runs give each its own.
+  'seedance-2-6': 180_000,
+  'seedance-2-5-flash': 120_000,
   'kling-o3': 120_000,
   'minimax-h3': 150_000,
   // Registration audit 2026-08-16: previously missing, so no progress bar.

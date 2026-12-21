@@ -455,6 +455,8 @@ export type SegmentedControlOption<T extends string> = {
   ariaLabel?: string;
   /** A tooltip that says what the choice does. */
   title?: string;
+  /** The id of the words drawn beside the control that say what the choice does, read after its name. */
+  describedBy?: string;
   /** For a tab: its own id (the tab panel's `aria-labelledby`) and its panel's id. */
   id?: string;
   controls?: string;
@@ -578,6 +580,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={toggles ? chosen : undefined}
             aria-controls={option.controls}
             aria-label={option.ariaLabel}
+            aria-describedby={option.describedBy}
             title={option.title}
             // One stop in the tab order, on the choice in use (the first while none is); every
             // toggle is a stop of its own.

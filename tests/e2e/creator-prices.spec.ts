@@ -110,7 +110,7 @@ test('every setting and every model is priced against the balance, and a picked 
   const fits = page.getByRole('group', { name: 'Fits your 25 credits' });
   await expect(fits.getByRole('option', { name: /Seedance 2 Mini/ })).toContainText('19 credits480P · 5s');
   await expect(fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ })).toContainText('7 credits480P · 6s', COLD_PAGE);
-  await expect(page.getByRole('group', { name: 'Needs more credits' }).getByRole('option', { name: /Seedance 2\.5/ }))
+  await expect(page.getByRole('group', { name: 'Needs more credits' }).getByRole('option', { name: /^Seedance 2\.5(?! Flash)/ }))
     .toContainText('140 credits480P · 5s');
 
   await fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ }).click();

@@ -7,9 +7,9 @@ import { ChevronLeft, CircleHelp, Redo2, Undo2 } from 'lucide-react';
 
 import { Button, SegmentedControl, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { layoutStudioAddress } from '@/lib/layout-list';
-import { enterLayoutMode } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import type { LayoutStudioMode } from '@/lib/layout-view-host';
+import { layoutExportIsDrawing } from '@/lib/layout-studio-store';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 
 import { STUDIO_REFUSED_STYLE } from './layout-studio-styles';
@@ -33,9 +33,13 @@ export default function LayoutStudioBar({
   const router = useRouter();
   const title = useLayoutStudio((state) => state.title);
   const mode = useLayoutStudio((state) => state.mode);
-  const canUndo = useLayoutStudio((state) => state.canUndo);
-  const canRedo = useLayoutStudio((state) => state.canRedo);
+  // Nothing is undone or redone while a clip is being drawn: its frames are of one layout.
+  const canUndo = useLayoutStudio((state) => state.canUndo && !layoutExportIsDrawing(state));
+  const canRedo = useLayoutStudio((state) => state.canRedo && !layoutExportIsDrawing(state));
   const saveState = useLayoutStudio((state) => state.saveState);
+  // A save that only failed can be sent again as it is. One the server refused, or to a layout
+  // that is gone, cannot: the notice over the view says why and what can be done.
+  const canSaveAgain = useLayoutStudio((state) => state.saveState === 'failed' && (state.saveProblem === null || state.saveProblem.kind === 'failed'));
   const notice = useLayoutStudio((state) => state.notice);
   const words = LAYOUT_STUDIO_WORDS.bar;
   const listAddress = layoutStudioAddress(null);
@@ -73,7 +77,8 @@ export default function LayoutStudioBar({
       <SegmentedControl<LayoutStudioMode>
         options={MODE_OPTIONS}
         value={mode}
-        onChange={(value) => store.setState(enterLayoutMode(value))}
+        // Turned down, with the reason in the notice beside it, while a clip is being drawn.
+        onChange={(value) => void controller.enterMode(value)}
         ariaLabel={LAYOUT_STUDIO_WORDS.modes.label}
         size="compact"
         fill={false}
@@ -94,7 +99,7 @@ export default function LayoutStudioBar({
         <Text as="span" variant="bodySm" className="text-[var(--ui-text-muted)]">
           {saveState === 'local' && start === 'blank' ? LAYOUT_STUDIO_WORDS.layouts.blankNotStored : words.save[saveState]}
         </Text>
-        {saveState === 'failed' ? (
+        {canSaveAgain ? (
           <Button variant="ghost" onClick={() => void saves.retry()}>
             {words.saveAgain}
           </Button>

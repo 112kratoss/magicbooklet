@@ -325,6 +325,10 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   // pixverse-v7/image-to-video: "The output aspect ratio follows this image"
   // (docs/model-api-references/pixverse-v7.md).
   'pixverse-v7',
+  // bytedance/seedance-2-5-flash: "First-frame and first-and-last-frame requests only support
+  // `adaptive`", which a frames run sends in place of the picked ratio
+  // (docs/model-api-references/seedance-2-6.md).
+  'seedance-2-5-flash',
 ]);
 
 /**

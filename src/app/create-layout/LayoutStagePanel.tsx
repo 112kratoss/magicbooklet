@@ -98,11 +98,14 @@ function LayoutLibrary() {
           );
         })}
       </ul>
-      {items.length === 0 ? (
-        <Text variant="bodySm" className="px-3 pb-2 pt-1">
-          {words.none}
-        </Text>
-      ) : null}
+      {/* Always there, so a screen reader hears it when a search comes to nothing. */}
+      <div role="status" data-layout-studio-library-empty>
+        {items.length === 0 ? (
+          <Text variant="bodySm" className="px-3 pb-2 pt-1">
+            {words.none}
+          </Text>
+        ) : null}
+      </div>
       {armed ? (
         <div style={STUDIO_SECTION_STYLE} data-layout-studio-armed>
           <Text variant="bodySm">{words.armed(assetName(armed))}</Text>

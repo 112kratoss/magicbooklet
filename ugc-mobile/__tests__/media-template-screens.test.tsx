@@ -73,6 +73,8 @@ vi.mock('lucide-react-native', () => {
   return {
     ArrowRight: icon('arrow-right'),
     Check: icon('check'),
+    // The catalog's Anime Studio card.
+    Clapperboard: icon('clapperboard'),
     CircleDollarSign: icon('circle-dollar-sign'),
     CircleUserRound: icon('circle-user-round'),
     Download: icon('download'),
@@ -795,6 +797,16 @@ describe('the catalog (01-5)', () => {
     await renderer.act(async () => { (list(tree).props.onEndReached as () => void)(); });
     await flush();
   }
+
+  it('leads with Anime Studio even when no other one-tap template is published (2026-12-21)', async () => {
+    // No presets are read here, so the one-tap section holds Anime Studio alone.
+    authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    const tree = await mountCatalog();
+    const card = tree.root.findAll((node) => typeof node.props.accessibilityLabel === 'string'
+      && node.props.accessibilityLabel.startsWith('Anime Studio.'));
+    expect(card.length).toBeGreaterThan(0);
+    expect(tree.root.findAll((node) => node.props.title === 'No templates yet')).toHaveLength(0);
+  });
 
   it('keeps every card and its poster when a read signs the posters again', async () => {
     const first = page('first', ['a', 'b']);

@@ -194,6 +194,11 @@ export class SceneManager {
     this.controls.dampingFactor = 0.12
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
     this.controls.target.set(0, 1, 0)
+    // A wheel or a middle-button zoom is applied by the controls' own update,
+    // inside their event handler, so the loop's update that follows finds
+    // nothing changed and the on-demand loop drew no frame: the zoom showed at
+    // the next unrelated one. The controls say when the camera has moved.
+    this.controls.addEventListener('change', () => this.requestRender())
 
     // Ground: soft grid (editor chrome — lives in overlay so exports never
     // include it) + shadow-catching plane (stays: contact shadows read well)
@@ -339,6 +344,11 @@ export class SceneManager {
   private measureCanvas(): void {
     const rect = this.canvas.getBoundingClientRect()
     this.viewSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) }
+    // The window may have moved to a screen of another density: the ratio is
+    // read again here (upstream read it once, as the view was made, so the view
+    // stayed blurry, or drew four times the pixels, after such a move).
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio)
     this.needsRender = true
   }
 
@@ -1437,6 +1447,10 @@ export class SceneManager {
         this.selectionBox.setFromObject(obj)
         this.selectionBox.visible = true
       }
+      // The boxes of the rest of a multi-selection follow their subjects too
+      // (upstream updated only the last-picked one's, so the others stayed
+      // where their subjects stood when they were picked).
+      for (const box of this.extraSelectionBoxes) box.update()
     }
 
     this.counts.frames++

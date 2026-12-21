@@ -1645,13 +1645,14 @@ export function CreatorLayoutNote({ lines, help }: {
   help: { button: string; body: string; points: readonly string[] };
 }) {
   return (
-    <div className="space-y-1 px-1 text-xs leading-5 text-[var(--ui-text-faint)]">
-      {lines.length > 0 ? (
-        // Said when a mark changes them, as the length under a tile is not.
-        <div role="status" className="space-y-1">
-          {lines.map((line) => <p key={line}>{line}</p>)}
-        </div>
-      ) : null}
+    <div className="px-1 text-xs leading-5 text-[var(--ui-text-faint)]">
+      {/* Said when a mark changes them, as the length under a tile is not. The region is here
+          before any line is: a screen reader says what changes inside a live region it already
+          knows, and often not one that arrives with its words in it (2026-12-20 review). Empty,
+          it takes no room: each line carries its own gap. */}
+      <div role="status">
+        {lines.map((line) => <p key={line} className="mb-1">{line}</p>)}
+      </div>
       <details className="group">
         <summary className="ui-focus-ring inline-flex min-h-9 cursor-pointer list-none items-center gap-1 rounded-ui-md font-semibold text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)] [&::-webkit-details-marker]:hidden">
           {help.button}

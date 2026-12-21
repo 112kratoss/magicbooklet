@@ -147,19 +147,49 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
     if (view.counts.frames > 0) markReady();
     else view.onFirstFrame = markReady;
 
+    // A handle for the E2E spec, set further down.
+    let removeTestHandle: (() => void) | null = null;
+    let unmounted = false;
+    let takenDown = false;
+    /** Takes the view off the page, once: by the cleanup, or at once when its context is lost. */
+    const takeDown = () => {
+      if (takenDown) return;
+      takenDown = true;
+      // Before the manager gives its context back, or that would read as a lost context.
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('focus', onFocus);
+      canvas.removeEventListener('blur', onBlur);
+      setCanvasFocused(false);
+      removeTestHandle?.();
+      removeTestHandle = null;
+      unsubscribeGizmo();
+      unsubscribeDeliver();
+      // The export draws its frames with this view: with the view gone it has none to draw.
+      deliver.attachFrames(null);
+      // The controller asks the view where it is looking: a view that is gone is no longer its view.
+      controller.attachView(null);
+      cleanTarget?.canvas.remove();
+      cleanTarget?.dispose();
+      view.dispose();
+      canvas.remove();
+    };
+
     const onContextLost = (event: Event) => {
       event.preventDefault();
+      // A view that says it failed must not go on running under its own message: the clock stops,
+      // and the dead canvas leaves the page, so nothing draws, nothing ticks, and a keyboard or a
+      // screen reader finds no "application" behind the card. Reload makes a new one.
+      store.setState({ playing: false });
+      takeDown();
       setFailed(true);
     };
     canvas.addEventListener('webglcontextlost', onContextLost);
 
-    // A handle for the E2E spec. The first test is one a production build settles to false, so the
-    // branch, the import in it and the module it names are all left out of that build.
-    let removeTestHandle: (() => void) | null = null;
-    let unmounted = false;
+    // The handle for the E2E spec. The first test is one a production build settles to false, so
+    // the branch, the import in it and the module it names are all left out of that build.
     if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1') {
       void import('@/lib/layout-studio-test-handle').then(({ createLayoutStudioTestHandle, LAYOUT_STUDIO_TEST_GLOBAL }) => {
-        if (unmounted) return;
+        if (unmounted || takenDown) return;
         const handle = { ...createLayoutStudioTestHandle(view, store, reported, controller, targets), deliver };
         const globals = window as unknown as Record<string, unknown>;
         globals[LAYOUT_STUDIO_TEST_GLOBAL] = handle;
@@ -171,20 +201,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
 
     return () => {
       unmounted = true;
-      // Before the manager gives its context back, or that would read as a lost context.
-      canvas.removeEventListener('webglcontextlost', onContextLost);
-      canvas.removeEventListener('focus', onFocus);
-      canvas.removeEventListener('blur', onBlur);
-      setCanvasFocused(false);
-      removeTestHandle?.();
-      unsubscribeGizmo();
-      unsubscribeDeliver();
-      deliver.attachFrames(null);
-      controller.attachView(null);
-      cleanTarget?.canvas.remove();
-      cleanTarget?.dispose();
-      view.dispose();
-      canvas.remove();
+      takeDown();
     };
   }, [store, controller, deliver, descriptionId, attempt]);
 

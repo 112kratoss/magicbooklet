@@ -71,6 +71,9 @@ const RULES_ADDED_SINCE = {
   'pixverse-v7': { maxLength: 20000 },
   'muse-video-2.0': { maxLength: 20480 },
   'ideogram-4.6-dev': { maxLength: 5000 },
+  // 2026-12-21: seedance-2-6.md (up to 20,480, no minimum, on 2.6 and 2.5 Flash).
+  'seedance-2-6': { maxLength: 20480 },
+  'seedance-2-5-flash': { maxLength: 20480 },
 };
 
 /**

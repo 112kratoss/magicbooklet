@@ -2,14 +2,24 @@
 // Same-origin requests on the session's own cookie. An answer is read without throwing and turned
 // into what the save coordinator acts on: stored, a newer copy exists, or not stored and why.
 import type { LayoutDoc } from './layout-doc-limits';
+import { layoutUtf8Bytes } from './layout-projects';
 import { readJsonResponse } from './read-json-response';
 
 export type LayoutSaveAnswer =
-  | { ok: true; id: string; docVersion: number }
+  /**
+   * Stored. `replayed`: the server had this request already and wrote nothing. For a save that is
+   * the same as stored. For a create it is not: the layout is answered as it is stored now, which
+   * is what the first create carried (or a later save), so what is open is still owed a save.
+   */
+  | { ok: true; id: string; docVersion: number; replayed: boolean }
   /** The server holds a newer version than the one this save was made from. */
   | { ok: false; reason: 'conflict'; docVersion: number }
-  /** `missing`: the layout is gone. `refused`: the server turned this document down. `failed`: nothing is known. */
-  | { ok: false; reason: 'missing' | 'refused' | 'failed'; message: string };
+  /**
+   * `missing`: the layout is gone. `refused`: the server turned this request down, and `code` says
+   * which rule did. `failed`: nothing is known, or the server asked for fewer requests; the same
+   * request may go through later.
+   */
+  | { ok: false; reason: 'missing' | 'refused' | 'failed'; code: string | null; message: string };
 
 export type LayoutLoadAnswer =
   | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc }
@@ -18,6 +28,14 @@ export type LayoutLoadAnswer =
 export interface LayoutSendOptions {
   /** True for a save sent as the page is left: the browser finishes it after the page is gone. */
   leaving?: boolean;
+}
+
+export interface LayoutCreateOptions extends LayoutSendOptions {
+  /**
+   * One UUID for one new layout, sent on every try at creating it: the server answers a repeat
+   * with the layout the first try made, and makes no second one.
+   */
+  idempotencyKey?: string;
 }
 
 /** What the server is told of a clip made from a layout: `POST /api/layouts/[id]/exports`. */
@@ -43,53 +61,85 @@ export type LayoutExportAnswer =
   /** `unsaved`: the clip is of a version of the layout the server never stored. */
   | { ok: false; reason: 'unsaved' | 'refused' | 'failed'; message: string };
 
+/** Whether a clip is already on record: `exportId` is null when it is not. Not ok when that could not be read. */
+export type LayoutExportLookup = { ok: true; exportId: string | null } | { ok: false };
+
 export interface LayoutStudioApi {
-  create(input: { title: string; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
+  create(input: { title: string; doc: LayoutDoc }, options?: LayoutCreateOptions): Promise<LayoutSaveAnswer>;
   save(id: string, input: { docVersion: number; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
   load(id: string): Promise<LayoutLoadAnswer>;
   recordExport(id: string, report: LayoutExportReport): Promise<LayoutExportAnswer>;
+  /**
+   * The record of the clip stored at `clipPath`, if the layout has one. A record has no key of
+   * its own, so a try whose answer was lost asks this before it records the clip again.
+   */
+  findExport(id: string, clipPath: string): Promise<LayoutExportLookup>;
 }
 
-// A request that outlives its page may carry 64 KiB at most, all such requests of the page together.
-const KEEPALIVE_BODY_BYTES = 60_000;
+/**
+ * A request that outlives its page (`keepalive`) may carry 64 KiB at most, all such requests of the
+ * page together, counted in bytes.
+ */
+export const LAYOUT_LEAVING_SAVE_BYTES = 60_000;
+
+/** Whether a save's body is small enough for the browser to finish after the page is gone. */
+export function layoutSaveOutlivesPage(payload: unknown): boolean {
+  const body = JSON.stringify(payload) ?? '';
+  // A character is at least one byte, so a text longer than the budget is over it without counting.
+  return body.length <= LAYOUT_LEAVING_SAVE_BYTES && layoutUtf8Bytes(body) <= LAYOUT_LEAVING_SAVE_BYTES;
+}
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 interface SavedBody {
   layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown };
+  replayed?: unknown;
   error?: unknown;
   code?: unknown;
   docVersion?: unknown;
 }
 
 export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(input, init)): LayoutStudioApi {
-  const send = async (url: string, method: 'POST' | 'PATCH', payload: unknown, options?: LayoutSendOptions): Promise<LayoutSaveAnswer> => {
+  const send = async (
+    url: string,
+    method: 'POST' | 'PATCH',
+    payload: unknown,
+    options?: LayoutCreateOptions,
+  ): Promise<LayoutSaveAnswer> => {
     const body = JSON.stringify(payload);
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+        },
         body,
-        keepalive: options?.leaving === true && body.length <= KEEPALIVE_BODY_BYTES,
+        // Every save small enough is one the browser finishes after the page: a creator who closes
+        // the tab while a save flies has still saved. A larger one is an ordinary request, and the
+        // page asks before it is left with such a save not yet landed (the save coordinator).
+        keepalive: layoutSaveOutlivesPage(payload),
       });
     } catch {
-      return { ok: false, reason: 'failed', message: '' };
+      return { ok: false, reason: 'failed', code: null, message: '' };
     }
     const answer = await readJsonResponse<SavedBody>(response);
     if (response.ok) {
       const id = answer.layout?.id;
       const docVersion = answer.layout?.docVersion;
-      if (typeof id === 'string' && typeof docVersion === 'number') return { ok: true, id, docVersion };
-      return { ok: false, reason: 'failed', message: '' };
+      if (typeof id === 'string' && typeof docVersion === 'number') return { ok: true, id, docVersion, replayed: answer.replayed === true };
+      return { ok: false, reason: 'failed', code: null, message: '' };
     }
     const message = typeof answer.error === 'string' ? answer.error : '';
-    if (response.status === 409 && answer.code === 'LAYOUT_VERSION_CONFLICT') {
+    const code = typeof answer.code === 'string' ? answer.code : null;
+    if (response.status === 409 && code === 'LAYOUT_VERSION_CONFLICT') {
       return { ok: false, reason: 'conflict', docVersion: typeof answer.docVersion === 'number' ? answer.docVersion : 0 };
     }
-    if (response.status === 404) return { ok: false, reason: 'missing', message };
-    if (response.status >= 400 && response.status < 500) return { ok: false, reason: 'refused', message };
-    return { ok: false, reason: 'failed', message };
+    if (response.status === 404) return { ok: false, reason: 'missing', code, message };
+    // Too many requests is no judgement of the layout: it is the same request, later.
+    if (response.status >= 400 && response.status < 500 && response.status !== 429) return { ok: false, reason: 'refused', code, message };
+    return { ok: false, reason: 'failed', code, message };
   };
 
   return {
@@ -112,6 +162,19 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
       if (answer.code === 'LAYOUT_EXPORT_VERSION_UNKNOWN') return { ok: false, reason: 'unsaved', message };
       if (response.status >= 400 && response.status < 500) return { ok: false, reason: 'refused', message };
       return { ok: false, reason: 'failed', message };
+    },
+    async findExport(id, clipPath) {
+      try {
+        const response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}/exports`, { method: 'GET' });
+        const answer = await readJsonResponse<{ exports?: unknown }>(response);
+        if (!response.ok || !Array.isArray(answer.exports)) return { ok: false };
+        const found = (answer.exports as { id?: unknown; clipPath?: unknown }[]).find(
+          (record) => typeof record?.id === 'string' && record.clipPath === clipPath,
+        );
+        return { ok: true, exportId: typeof found?.id === 'string' ? found.id : null };
+      } catch {
+        return { ok: false };
+      }
     },
     async load(id) {
       let response: Response;

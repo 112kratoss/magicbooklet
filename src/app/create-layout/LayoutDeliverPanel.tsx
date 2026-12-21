@@ -3,22 +3,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
-import {
-  getVideoDurationRange,
-  VIDEO_MODELS,
-  videoLengthOptions,
-  type VideoModelId,
-} from '@/lib/client-generation-models';
-import { getVideoInputAffordances } from '@/lib/generation-model-affordances';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
-import {
-  chosenLayoutClipModel,
-  LAYOUT_CLIP_MODEL_IDS,
-  layoutClipModels,
-  runLengthsInWords,
-  type LayoutClipModel,
-  type LayoutClipModelFacts,
-} from '@/lib/layout-deliver-models';
+import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
+import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
 import { layoutHandOffAddress } from '@/lib/layout-studio-deliver';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -43,36 +30,20 @@ const MODEL_IDS = [...LAYOUT_CLIP_MODEL_IDS];
 const words = LAYOUT_STUDIO_WORDS.deliver;
 
 /**
- * What the catalog publishes of the models a layout clip is for, read the way the video creator
- * reads them: the catalog fills the creators' own model table, and a model's lengths, shapes and
- * clip slot are taken from there, so Deliver and the creator cannot disagree about a limit.
+ * The models a layout clip can be made for, each with what it asks of one, read off the catalog's
+ * own descriptors (`layout-deliver-catalog.ts`): the same published facts the video creator reads,
+ * so Deliver and the creator cannot disagree about a limit. The ids asked about are the ones the
+ * layout lines have words for; whether each is offered is the catalog's to say. `standing` is
+ * `ready` once every one of them is either described or said to be gone. A catalog that cannot be
+ * read offers no list: the app's built-in table may hold a model the catalog has withdrawn.
  */
-function useLayoutClipModels(): { models: LayoutClipModel[]; loading: boolean } {
+function useLayoutClipModels(): { models: LayoutClipModel[]; standing: 'loading' | 'ready' | 'failed'; retry: () => void } {
   const catalog = useWebGenerationModelCatalog({ kind: 'video', selectedIds: MODEL_IDS });
   const descriptors = catalog.catalog?.models;
-  const failed = Boolean(catalog.error);
-  const models = useMemo(() => {
-    // With no catalog to read (it failed to load), the app's built-in table stands in.
-    if (!descriptors && !failed) return [];
-    const facts: LayoutClipModelFacts[] = [];
-    for (const id of MODEL_IDS) {
-      const descriptor = descriptors?.find((model) => model.id === id) ?? null;
-      const known = VIDEO_MODELS[id as VideoModelId];
-      if (!known || (descriptors && !descriptor)) continue;
-      const affordances = getVideoInputAffordances(descriptor, id as VideoModelId, { referenceMode: 'elements' });
-      facts.push({
-        id,
-        name: descriptor?.displayName ?? known.displayName,
-        runLengths: videoLengthOptions(getVideoDurationRange(id as VideoModelId), known.durations),
-        aspects: known.aspectRatios,
-        maxClips: affordances.referenceVideos.max,
-        maxClipSeconds: affordances.referenceVideos.maxDurationSeconds,
-        minClipSeconds: affordances.minimumLengths.get('videoReferences')?.minDurationSeconds ?? null,
-      });
-    }
-    return layoutClipModels(facts);
-  }, [descriptors, failed]);
-  return { models, loading: !descriptors && !failed };
+  const missing = catalog.missingIds;
+  const settled = descriptors !== undefined && MODEL_IDS.every((id) => missing.includes(id) || descriptors.some((model) => model.id === id));
+  const models = useMemo(() => (settled && descriptors ? layoutClipModelsFromCatalog(descriptors) : []), [settled, descriptors]);
+  return { models, standing: settled ? 'ready' : catalog.error ? 'failed' : 'loading', retry: catalog.refetch };
 }
 
 function problemWords(problem: LayoutClipProblem, model: LayoutClipModel): string {
@@ -92,7 +63,7 @@ function problemWords(problem: LayoutClipProblem, model: LayoutClipModel): strin
 export default function LayoutDeliverPanel() {
   const store = useLayoutStudioStore();
   const { controller, deliver } = useLayoutStudioActions();
-  const { models, loading } = useLayoutClipModels();
+  const { models, standing, retry } = useLayoutClipModels();
   const chosenId = useLayoutStudio((state) => state.deliverModelId);
   const duration = useLayoutStudio((state) => shotOf(state)?.duration ?? 0);
   const fps = useLayoutStudio((state) => shotOf(state)?.fps ?? 24);
@@ -123,6 +94,14 @@ export default function LayoutDeliverPanel() {
   const stale = clip !== null && clip.doc !== doc;
   /** A clip of the layout as it stands. */
   const current = clip !== null && !stale;
+  // A clip is made for the chosen model and held to its limits, so one that does not fit is not
+  // made: what is wrong and the press that fixes it are in the card above. Until the models are
+  // here there is nothing to hold it to; when they cannot be read, the clip is made for none.
+  const fitsModel = model !== null && problems.length === 0;
+  const canExport = standing !== 'loading' && (model === null || fitsModel);
+  const madeFor = clip?.modelId ? (models.find((candidate) => candidate.id === clip.modelId)?.name ?? null) : null;
+  /** The clip stands, and was made for another model than the one chosen now. */
+  const forAnotherModel = current && model !== null && clip !== null && clip.modelId !== model.id;
 
   // The cards scroll as one column, over the actions. A finished clip's card is brought into sight
   // as it arrives.
@@ -155,10 +134,17 @@ export default function LayoutDeliverPanel() {
     <>
       <div style={STUDIO_SPLIT_CARDS_STYLE} data-layout-studio-deliver-cards>
         <Surface variant="panel" padding="sm" className="rounded-3xl">
-          {loading || models.length === 0 ? <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle> : null}
-          {loading ? (
+          {standing !== 'ready' || models.length === 0 ? <StudioSectionTitle>{words.modelTitle}</StudioSectionTitle> : null}
+          {standing === 'loading' ? (
             <div style={STUDIO_SECTION_STYLE} role="status">
               <Text variant="bodySm">{words.modelsLoading}</Text>
+            </div>
+          ) : standing === 'failed' ? (
+            <div style={STUDIO_SECTION_STYLE} role="status">
+              <Text variant="bodySm">{words.modelsFailed}</Text>
+              <Button variant="secondary" onClick={retry}>
+                {words.modelsRetry}
+              </Button>
             </div>
           ) : models.length === 0 ? (
             <div style={STUDIO_SECTION_STYLE}>
@@ -248,6 +234,7 @@ export default function LayoutDeliverPanel() {
                 {words.clipLine({ seconds: clip.durationS, width: clip.width, height: clip.height, aspect: clip.aspect, frames: clip.frames })}
                 {'. '}
                 {words.madeIn({ megabytes: (clip.bytes / 1_000_000).toFixed(2), seconds: (clip.ms / 1000).toFixed(1) })}
+                {madeFor ? `. ${words.madeFor(madeFor)}` : ''}
               </Text>
             </div>
           </Surface>
@@ -308,7 +295,8 @@ export default function LayoutDeliverPanel() {
                 ) : state.storing === 'stored' && state.exportId && layoutId ? (
                   <Button
                     variant="primary"
-                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: model?.id ?? null, aspect: clip.aspect })}
+                    // The model the clip was made for and held to, whichever is chosen now.
+                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: clip.modelId, aspect: clip.aspect })}
                     prefetch={false}
                   >
                     {words.useInCreator}
@@ -321,6 +309,15 @@ export default function LayoutDeliverPanel() {
                 <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
                   {words.download}
                 </a>
+                {/* Another model chosen since: the same shot is made again for it, held to its limits. */}
+                {forAnotherModel && model ? (
+                  <>
+                    <Button variant="secondary" disabled={!canExport} onClick={() => void deliver.start(plan, { model })}>
+                      {words.exportFor(model.name)}
+                    </Button>
+                    {!fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name)}</Text> : null}
+                  </>
+                ) : null}
               </>
             ) : (
               <>
@@ -335,9 +332,10 @@ export default function LayoutDeliverPanel() {
                     <span style={STUDIO_REFUSED_STYLE}>{words.stale}</span>
                   </Text>
                 ) : null}
-                <Button variant="primary" onClick={() => void deliver.start(plan)}>
+                <Button variant="primary" disabled={!canExport} onClick={() => void deliver.start(plan, { model })}>
                   {clip ? words.exportAgain : words.export}
                 </Button>
+                {model && !fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name)}</Text> : null}
                 {/* The clip made before the change can still be played above, and kept. */}
                 {clip ? (
                   <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>
