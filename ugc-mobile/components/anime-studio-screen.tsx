@@ -247,7 +247,7 @@ export function AnimeStudioScreen() {
                 onPress={() => setFrame(null)}
                 style={{ position: 'absolute', top: 4, right: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
               >
-                <View style={{ borderRadius: 999, padding: 6, backgroundColor: theme.colors.surfaceStrong }}>
+                <View style={{ borderRadius: appTheme.radii.pill, padding: 6, backgroundColor: theme.colors.surfaceStrong }}>
                   <X color={theme.colors.text} size={appTheme.icon.sm} />
                 </View>
               </Pressable>
