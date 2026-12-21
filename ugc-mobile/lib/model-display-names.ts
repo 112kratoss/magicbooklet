@@ -47,6 +47,8 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'veo-3.1': 'Veo 3.1',
   'grok-imagine-video': 'Grok Imagine Video',
   'seedance-2-5': 'Seedance 2.5',
+  'seedance-2-6': 'Seedance 2.6',
+  'seedance-2-5-flash': 'Seedance 2.5 Flash',
   'kling-o3': 'Kling O3',
   'minimax-h3': 'MiniMax H3',
   'gemini-omni-1.1-flash': 'Gemini Omni 1.1 Flash',

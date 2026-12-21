@@ -207,7 +207,11 @@ function legacyFallbackAffordances(
     referenceVideos: {
       max: isKling ? 0 : references.videos,
       // Mirrors referenceAssetCapSeconds in generation-model-catalog.
-      maxDurationSeconds: modelId === 'seedance-2-5' || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
+      maxDurationSeconds: modelId === 'seedance-2-5'
+        || modelId === 'seedance-2-6'
+        || modelId === 'seedance-2-5-flash'
+        || modelId === 'gemini-omni-video'
+        || modelId === 'gemini-omni-1.1-flash'
         ? 30
         : modelId === 'happywan'
           ? 45

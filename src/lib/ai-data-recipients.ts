@@ -86,6 +86,8 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'seedance-2-fast': 'ByteDance',
   'seedance-2-mini': 'ByteDance',
   'seedance-2-5': 'ByteDance',
+  'seedance-2-6': 'ByteDance',
+  'seedance-2-5-flash': 'ByteDance',
   'wan-2.7': 'Alibaba',
   // Alibaba's ATH unit, revealed as the maker in April 2026.
   'happyhorse-1.1': 'Alibaba',

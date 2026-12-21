@@ -6071,6 +6071,98 @@ describe('generation services', () => {
     });
   });
 
+  // docs/model-api-references/seedance-2-6.md: both take 2.5's body under their own ids; Flash's
+  // frames runs "only support `adaptive`", and its arrays stop at 10 pictures, 5 clips, 5 tracks.
+  describe('Seedance 2.6 and 2.5 Flash (docs/model-api-references/seedance-2-6.md)', () => {
+    async function startSeedance(overrides: Partial<Parameters<typeof import('@/lib/generation-services').startVideoGeneration>[0]>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const bodies: Array<{ model?: string; input: Record<string, unknown> }> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-seedance-new' } }) } as Response;
+      });
+      const { supabase, generations } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A slow push-in on a lantern-lit market at dusk.',
+        model: 'seedance-2-6',
+        duration: 5,
+        aspectRatio: '9:16',
+        resolution: '720p',
+        ...overrides,
+      });
+      return { body: bodies[0]!, generations };
+    }
+
+    it('sends Seedance 2.6 the 2.5 body under its own id, at the ratio picked, and charges 2.6\'s rate', async () => {
+      const { body, generations } = await startSeedance({ model: 'seedance-2-6', resolution: '1080p' });
+
+      expect(body).toEqual({
+        model: 'bytedance/seedance-2-6',
+        callBackUrl: expect.any(String),
+        input: {
+          prompt: expect.any(String),
+          resolution: '1080p',
+          aspect_ratio: '9:16',
+          duration: 5,
+          generate_audio: expect.any(Boolean),
+          web_search: false,
+          return_last_frame: false,
+        },
+      });
+      expect(generations[0].cost).toBe(838);
+    });
+
+    it('sends Seedance 2.5 Flash adaptive in place of the ratio on a frames run only', async () => {
+      const frames = await startSeedance({
+        model: 'seedance-2-5-flash',
+        resolution: '480p',
+        referenceMode: 'frames',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      });
+      expect(frames.body).toMatchObject({
+        model: 'bytedance/seedance-2-5-flash',
+        input: {
+          resolution: '480p',
+          aspect_ratio: 'adaptive',
+          first_frame_url: 'https://cdn.example.com/start.jpg',
+          last_frame_url: 'https://cdn.example.com/end.jpg',
+        },
+      });
+      expect(frames.generations[0].cost).toBe(93);
+
+      const text = await startSeedance({ model: 'seedance-2-5-flash', resolution: '720p' });
+      expect(text.body).toMatchObject({ model: 'bytedance/seedance-2-5-flash', input: { resolution: '720p', aspect_ratio: '9:16' } });
+
+      const sixFrames = await startSeedance({
+        model: 'seedance-2-6',
+        referenceMode: 'frames',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      });
+      expect(sixFrames.body.input.aspect_ratio).toBe('9:16');
+    });
+
+    it('lets Seedance 2.5 Flash send five clips and five tracks', async () => {
+      const referenceVideoUrls = [1, 2, 3, 4, 5].map((index) => `https://cdn.example.com/clip-${index}.mp4`);
+      const referenceAudioUrls = [1, 2, 3, 4, 5].map((index) => `https://cdn.example.com/track-${index}.mp3`);
+      const { body } = await startSeedance({
+        model: 'seedance-2-5-flash',
+        resolution: '480p',
+        referenceMode: 'elements',
+        referenceVideoUrls,
+        referenceAudioUrls,
+      });
+
+      expect(body).toMatchObject({
+        model: 'bytedance/seedance-2-5-flash',
+        input: { reference_video_urls: referenceVideoUrls, reference_audio_urls: referenceAudioUrls },
+      });
+    });
+  });
+
   describe('a Seedance 2.5 preview (Kie draft mode, docs/model-api-references/seedance-2-5-draft-2026-12-16.md)', () => {
     async function startSeedance25(resolution: string) {
       const { startVideoGeneration } = await import('@/lib/generation-services');
@@ -6900,6 +6992,18 @@ describe('generation services', () => {
         model: 'seedance-2-5',
         settings: { duration: 5, resolution: '720p' },
         request: { model: 'bytedance/seedance-2-5', input: { reference_image_urls: [REFERENCE] } },
+      },
+      {
+        label: 'Seedance 2.6',
+        model: 'seedance-2-6',
+        settings: { duration: 5, resolution: '720p' },
+        request: { model: 'bytedance/seedance-2-6', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'Seedance 2.5 Flash',
+        model: 'seedance-2-5-flash',
+        settings: { duration: 5, resolution: '480p' },
+        request: { model: 'bytedance/seedance-2-5-flash', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
       },
       {
         label: 'Wan 2.7',
@@ -9519,11 +9623,11 @@ describe('generation services', () => {
     });
 
     // return_last_frame is `deprecated: true` for Seedance 2 and Fast, absent from Mini's
-    // spec, and still listed for 2.5.
-    it('sends return_last_frame to Seedance 2.5 only', async () => {
+    // spec, and still listed for 2.5, 2.6 and 2.5 Flash.
+    it('sends return_last_frame to Seedance 2.5, 2.6 and 2.5 Flash only', async () => {
       const { startVideoGeneration } = await import('@/lib/generation-services');
       const { supabase } = createSupabaseMock();
-      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5'] as const) {
+      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-6', 'seedance-2-5-flash'] as const) {
         await startVideoGeneration({
           supabase, creditSupabase: supabase, userId: 'user-1', prompt: 'A slow push-in on the stage.', model, duration: 5, aspectRatio: '16:9', resolution: '720p',
         });
@@ -9534,6 +9638,8 @@ describe('generation services', () => {
         ['bytedance/seedance-2-fast', undefined],
         ['bytedance/seedance-2-mini', undefined],
         ['bytedance/seedance-2-5', false],
+        ['bytedance/seedance-2-6', false],
+        ['bytedance/seedance-2-5-flash', false],
       ]);
       expect(sent.slice(0, 3).every((body) => !Object.hasOwn(body.input ?? {}, 'return_last_frame'))).toBe(true);
     });

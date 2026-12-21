@@ -886,6 +886,32 @@ export const VIDEO_MODELS = {
     resolutions: ['720p'] as const,
     modeOptions: [] as const,
   },
+  'seedance-2-6': {
+    id: 'seedance-2-6' as const,
+    displayName: 'Seedance 2.6',
+    description: 'Newest ByteDance model, 720p to 4K with 30-second output',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+    durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['720p', '1080p', '4k'] as const,
+    modeOptions: [] as const,
+  },
+  'seedance-2-5-flash': {
+    id: 'seedance-2-5-flash' as const,
+    displayName: 'Seedance 2.5 Flash',
+    description: 'Faster, lower-cost Seedance 2.5 at 480p or 720p',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+    durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['480p', '720p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -911,7 +937,9 @@ export function getVideoElementSupport(
   if (modelId === 'seedance-1.5-pro') return { enabled: true, maxElements: 2, maxNamed: 2, reason: null };
   if (modelId === 'seedance-2' || modelId === 'seedance-2-fast' || modelId === 'seedance-2-mini' || modelId === 'wan-2.7') return { enabled: true, maxElements: 5, maxNamed: 5, reason: null };
   // 2.5 takes 30 reference images where the rest of the family stops at 5.
-  if (modelId === 'seedance-2-5') return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
+  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
+  // Seedance 2.5 Flash's reference_image_urls stops at 10.
+  if (modelId === 'seedance-2-5-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // 7 reference images, at most 3 of them named as provider-resolved subjects.
   if (modelId === 'kling-o3') return { enabled: true, maxElements: 7, maxNamed: 3, reason: null };
   // Kie bills each image past the fifth, so references stop at the five it includes.
@@ -964,7 +992,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     // 2.5's arrays are far wider than the rest of the family's, though the 30s combined
     // ceiling on reference videos is unchanged.
     case 'seedance-2-5':
+    case 'seedance-2-6':
       return { videos: 10, audios: 10 };
+    // Flash takes 5 clips and 5 tracks, 30 s of each in total.
+    case 'seedance-2-5-flash':
+      return { videos: 5, audios: 5 };
     case 'wan-2.7':
       return { videos: 5, audios: 1 };
     case 'minimax-h3':

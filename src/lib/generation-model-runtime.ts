@@ -55,6 +55,10 @@ const REFERENCE_VIDEO_SECONDS_CAPS: Record<string, number> = {
   'seedance-2-fast': 15,
   'seedance-2-mini': 15,
   'seedance-2-5': 30,
+  // bytedance/seedance-2-6 and -2-5-flash: "Total duration of reference videos must not exceed
+  // 30 seconds", as 2.5's.
+  'seedance-2-6': 30,
+  'seedance-2-5-flash': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds".
   'wan-3.0': 15,
@@ -84,6 +88,10 @@ const REFERENCE_AUDIO_SECONDS_CAPS: Record<string, number> = {
   'seedance-2-fast': 15,
   'seedance-2-mini': 15,
   'seedance-2-5': 30,
+  // bytedance/seedance-2-6 and -2-5-flash: "total duration of reference audio must not exceed 30
+  // seconds".
+  'seedance-2-6': 30,
+  'seedance-2-5-flash': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds" for audio too.
   'wan-3.0': 15,
@@ -110,6 +118,9 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   'seedance-2-fast',
   'seedance-2-mini',
   'seedance-2-5',
+  // seedance-2-6 and -2-5-flash say it in 2.5's words.
+  'seedance-2-6',
+  'seedance-2-5-flash',
   'wan-2.7',
   'kling-3.0-video',
   'veo-3.1',
@@ -189,6 +200,8 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   'seedance-2-fast': 5,
   'seedance-2-mini': 5,
   'seedance-2-5': 30,
+  'seedance-2-6': 30,
+  'seedance-2-5-flash': 10,
   'wan-2.7': 5,
   'happyhorse-1.1': 9,
   'gemini-omni-video': 7,
@@ -596,6 +609,9 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
   // 4k from its task id (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). Read
   // strictly: a map without it must not send a finish to the default id.
   'seedance-2-5': { default: 'bytedance/seedance-2-5', finish: 'bytedance/seedance-2-5-draft' },
+  // One id each for text, frames and references (docs/model-api-references/seedance-2-6.md).
+  'seedance-2-6': { default: 'bytedance/seedance-2-6' },
+  'seedance-2-5-flash': { default: 'bytedance/seedance-2-5-flash' },
   // Kling markets 3.0 Omni as "Kling O3"; the provider ids keep the versioned vendor prefix.
   'kling-o3': {
     default: 'kling-3.0-omni/text-to-video',
@@ -797,7 +813,9 @@ function imagePricingExpression(model: (typeof IMAGE_MODELS)[ImageModelId]): Pri
 }
 
 function seedanceReferencePricing(
-  model: (typeof VIDEO_MODELS)['seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5'],
+  model: (typeof VIDEO_MODELS)[
+    'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash'
+  ],
 ): PricingExpression {
   return {
     strategy: 'reference-adjustment',
@@ -879,6 +897,10 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'seedance-2-fast':
     case 'seedance-2-mini':
     case 'seedance-2-5':
+    // Kie bills 2.6 and 2.5 Flash as 2.5: with a clip, the lower rate × (clip seconds + output
+    // seconds); without, the higher rate × output seconds (seedance-2-6.md).
+    case 'seedance-2-6':
+    case 'seedance-2-5-flash':
       return seedanceReferencePricing(model);
     case 'kling-o3':
       return perSecond(lookup(
