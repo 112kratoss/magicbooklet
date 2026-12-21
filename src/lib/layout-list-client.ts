@@ -8,8 +8,13 @@ export type LayoutListAnswer = { ok: true; page: LayoutListPage } | { ok: false 
 
 export type LayoutRenameAnswer =
   | { ok: true; title: string; docVersion: number; updatedAt: string }
-  /** `missing`: the layout is gone. `refused`: the server turned the name down, and says why. */
-  | { ok: false; reason: 'missing' | 'refused' | 'failed'; message: string };
+  /**
+   * `missing`: the layout is gone. `refused`: the server turned the rename down; `code` says
+   * whether for the name (`LAYOUT_REQUEST_INVALID`) or for something else. `failed`: nothing was
+   * judged (offline, too many requests, a session that ended, a layout being saved as we speak).
+   */
+  | { ok: false; reason: 'missing' | 'failed'; message: string }
+  | { ok: false; reason: 'refused'; code: string | null; message: string };
 
 export type LayoutDeleteAnswer = { ok: true } | { ok: false; reason: 'failed' };
 
@@ -79,9 +84,11 @@ export function createLayoutListApi(fetchImpl: Fetch = (input, init) => fetch(in
         };
       }
       if (response.status === 404) return { ok: false, reason: 'missing', message };
-      // A second conflict is a layout being saved as we speak: nothing the creator typed is wrong.
-      if (response.status >= 400 && response.status < 500 && response.status !== 409 && response.status !== 429) {
-        return { ok: false, reason: 'refused', message };
+      // A second conflict is a layout being saved as we speak, and a session that ended is no
+      // judgement of the name either: nothing the creator typed is wrong.
+      const unjudged = [401, 403, 409, 429].includes(response.status);
+      if (response.status >= 400 && response.status < 500 && !unjudged) {
+        return { ok: false, reason: 'refused', code: typeof body.code === 'string' ? body.code : null, message };
       }
       return { ok: false, reason: 'failed', message };
     },

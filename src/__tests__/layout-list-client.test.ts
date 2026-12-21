@@ -63,8 +63,13 @@ describe('renaming a layout', () => {
     expect(await rename(json(400, { error: 'title must be 1 to 60 characters of plain text.', code: 'LAYOUT_REQUEST_INVALID' }))).toEqual({
       ok: false,
       reason: 'refused',
+      code: 'LAYOUT_REQUEST_INVALID',
       message: 'title must be 1 to 60 characters of plain text.',
     });
+    expect(await rename(json(422, { error: 'The document is not a valid layout.', code: 'LAYOUT_INVALID' }))).toMatchObject({ reason: 'refused', code: 'LAYOUT_INVALID' });
+    // A session that ended is no judgement of the name.
+    expect(await rename(json(401, { error: 'Sign in.' }))).toMatchObject({ ok: false, reason: 'failed' });
+    expect(await rename(json(403, { error: 'Not allowed.' }))).toMatchObject({ ok: false, reason: 'failed' });
     // Too many requests is no judgement of the name.
     expect(await rename(json(429, { error: 'Slow down.' }))).toMatchObject({ ok: false, reason: 'failed' });
     expect(await rename(html(504))).toEqual({ ok: false, reason: 'failed', message: '' });

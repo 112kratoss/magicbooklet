@@ -19,6 +19,7 @@ import {
   type LayoutListPage,
 } from '@/lib/layout-list';
 import { createLayoutListApi, type LayoutListApi } from '@/lib/layout-list-client';
+import { layoutSavesSettled } from '@/lib/layout-saves-pending';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 const words = LAYOUT_STUDIO_WORDS.layouts;
@@ -55,6 +56,13 @@ const GHOST_ROW_STYLE: CSSProperties = { height: '4.25rem', borderRadius: 'var(-
 const BUSY_STYLE: CSSProperties = { opacity: 0.5 };
 
 type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; page: LayoutListPage; readAt: number };
+
+/** How long the first read waits for a save a studio sent as it was left. */
+const SAVES_WAIT_MS = 4000;
+/** A list looked at again is read again if its last read is older than this. */
+const STALE_AFTER_MS = 15_000;
+
+const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...set].filter((member) => member !== id));
 
 function editedLine(updatedAt: string, now: number): string {
   const age = layoutAge(updatedAt, now);
@@ -122,8 +130,14 @@ function RenameForm({
       return;
     }
     setSending(false);
-    // A refusal is the server's own sentence about the name.
-    setProblem(answer.reason === 'refused' && answer.message ? answer.message : words.renameFailed);
+    // The route's own sentences are written for whoever calls it: the list says it in its words.
+    setProblem(
+      answer.reason !== 'refused'
+        ? words.renameFailed
+        : answer.code === 'LAYOUT_REQUEST_INVALID'
+          ? words.renameRefused(LAYOUT_TITLE_MAX_LENGTH)
+          : words.renameNotPossible,
+    );
     fieldRef.current?.focus();
   };
 
@@ -132,6 +146,8 @@ function RenameForm({
       style={RENAME_STYLE}
       onSubmit={(event) => void submit(event)}
       onKeyDown={(event) => {
+        // While an input method composes the name, Escape is its own: it closes the candidates.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === 'Escape' && !sending) onDone(null);
       }}
       data-layout-rename
@@ -186,28 +202,65 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
   const [api] = useState(() => givenApi ?? createLayoutListApi());
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  // Each row keeps its own: a second rename or delete does not take the first one's place.
+  const [renaming, setRenaming] = useState<ReadonlySet<string>>(() => new Set());
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
   const confirm = useConfirmation();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const renameButtons = useRef(new Map<string, HTMLButtonElement>());
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
 
+  // The first read waits for a save a studio sent as it was left (Back to this list, in the
+  // middle of a save): read in the same moment, the list would not hold the layout just made, or
+  // would hold it as it was. A save that hangs is not waited for long: the list is read, and read
+  // again when the save lands.
   useEffect(() => {
     let live = true;
-    void api.list().then((answer) => {
+    const read = async (inPlace: boolean): Promise<void> => {
+      const answer = await api.list();
       if (!live) return;
-      setLoad(answer.ok ? { status: 'ready', page: answer.page, readAt: Date.now() } : { status: 'failed' });
+      if (answer.ok) setLoad({ status: 'ready', page: answer.page, readAt: Date.now() });
+      // A read in place that fails leaves what is shown.
+      else if (!inPlace) setLoad({ status: 'failed' });
+    };
+    void layoutSavesSettled(SAVES_WAIT_MS).then(async (settled) => {
+      if (!live) return;
+      await read(false);
+      if (!settled && live) void layoutSavesSettled().then(() => (live ? read(true) : undefined));
     });
     return () => {
       live = false;
     };
   }, [api, attempt]);
 
+  // A list left open does not hear of a layout made, renamed or deleted in another tab. It is
+  // read again, in place, when the page is looked at again after a while.
+  const readAtRef = useRef(0);
+  useEffect(() => {
+    if (load.status === 'ready') readAtRef.current = load.readAt;
+  }, [load]);
+  useEffect(() => {
+    let live = true;
+    const onShown = () => {
+      if (document.visibilityState !== 'visible' || readAtRef.current === 0 || Date.now() - readAtRef.current < STALE_AFTER_MS) return;
+      // Marked as read now, so two events in a row ask once.
+      readAtRef.current = Date.now();
+      void api.list().then((answer) => {
+        if (live && answer.ok) setLoad({ status: 'ready', page: answer.page, readAt: Date.now() });
+      });
+    };
+    document.addEventListener('visibilitychange', onShown);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', onShown);
+    };
+  }, [api]);
+
   const change = (next: (page: LayoutListPage) => LayoutListPage) =>
     setLoad((current) => (current.status === 'ready' ? { ...current, page: next(current.page), readAt: Date.now() } : current));
 
   const finishRename = (layout: LayoutListItem, renamed: RenameOutcome) => {
-    setRenamingId(null);
+    setRenaming((open) => without(open, layout.id));
     if (renamed === 'gone') {
       change((page) => withoutLayout(page, layout.id));
       pushToast({ tone: 'error', message: words.gone });
@@ -218,8 +271,13 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
       change((page) => withLayoutRenamed(page, { id: layout.id, ...renamed }));
       pushToast({ tone: 'success', message: words.renamed(renamed.title) });
     }
-    // The focus goes back to the button that opened the field, once the row is drawn again.
-    requestAnimationFrame(() => renameButtons.current.get(layout.id)?.focus());
+    // The focus goes back to the button that opened the field, once the row is drawn again,
+    // unless the creator is typing in another row's field by then.
+    requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused.closest('[data-layout-rename]')) return;
+      renameButtons.current.get(layout.id)?.focus();
+    });
   };
 
   const remove = async (layout: LayoutListItem) => {
@@ -231,11 +289,14 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
       tone: 'danger',
     });
     if (!yes) return;
-    setRemovingId(layout.id);
+    setRemoving((out) => new Set([...out, layout.id]));
     const answer = await api.remove(layout.id);
-    setRemovingId(null);
+    setRemoving((out) => without(out, layout.id));
     if (!answer.ok) {
       pushToast({ tone: 'error', message: words.removeFailed });
+      // The dialog gave the focus back to this button, which was disabled while the request ran
+      // and lost it: it is given back once the button can take it.
+      requestAnimationFrame(() => removeButtons.current.get(layout.id)?.focus());
       return;
     }
     change((page) => withoutLayout(page, layout.id));
@@ -334,10 +395,10 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
             ) : null}
             <ul style={LIST_STYLE} aria-label={words.title}>
               {page.layouts.map((layout) => {
-                const busy = removingId === layout.id;
+                const busy = removing.has(layout.id);
                 return (
                   <li key={layout.id} className="ui-card" style={busy ? { ...ROW_STYLE, ...BUSY_STYLE } : ROW_STYLE} data-layout-row={layout.id} aria-busy={busy || undefined}>
-                    {renamingId === layout.id ? (
+                    {renaming.has(layout.id) ? (
                       <RenameForm layout={layout} rename={api.rename} onDone={(renamed) => finishRename(layout, renamed)} />
                     ) : (
                       <>
@@ -359,11 +420,15 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
                           aria-label={words.rename(layout.title)}
                           title={words.rename(layout.title)}
                           disabled={busy}
-                          onClick={() => setRenamingId(layout.id)}
+                          onClick={() => setRenaming((open) => new Set([...open, layout.id]))}
                         >
                           <Pencil className="h-4 w-4" aria-hidden />
                         </button>
                         <button
+                          ref={(element) => {
+                            if (element) removeButtons.current.set(layout.id, element);
+                            else removeButtons.current.delete(layout.id);
+                          }}
                           type="button"
                           className="ui-icon-button ui-focus-ring"
                           aria-label={words.remove(layout.title)}

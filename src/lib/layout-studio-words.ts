@@ -244,7 +244,6 @@ export const LAYOUT_STUDIO_WORDS = {
       days: (n: number) => `Edited ${n} ${n === 1 ? 'day' : 'days'} ago`,
       date: (date: string) => `Edited ${date}`,
     },
-    open: (title: string) => `Open ${title}`,
     rename: (title: string) => `Rename ${title}`,
     nameLabel: 'Name',
     save: 'Save',
@@ -256,6 +255,10 @@ export const LAYOUT_STUDIO_WORDS = {
     },
     renamed: (title: string) => `Renamed to ${title}`,
     renameFailed: 'The name was not saved. Try again.',
+    /** The server turned the name itself down: said in the list's words, not the route's. */
+    renameRefused: (max: number) => `That name was not accepted. Use plain text, ${max} characters at most.`,
+    /** Turned down for something that is not the name: trying again would not help. */
+    renameNotPossible: 'This layout could not be renamed.',
     gone: 'This layout is no longer here.',
     remove: (title: string) => `Delete ${title}`,
     removeConfirm: {

@@ -5,6 +5,7 @@ import LayoutList from '@/app/create-layout/LayoutList';
 import LayoutStudioEntry from '@/app/create-layout/LayoutStudioEntry';
 import { pushToast } from '@/components/feedback-state';
 import type { LayoutListItem } from '@/lib/layout-list';
+import { trackLayoutSave } from '@/lib/layout-saves-pending';
 import type { LayoutDeleteAnswer, LayoutListAnswer, LayoutListApi, LayoutRenameAnswer } from '@/lib/layout-list-client';
 
 // The list of a creator's layouts: what /create-layout shows when its address names no layout.
@@ -141,6 +142,46 @@ describe('the list of layouts', () => {
   });
 });
 
+describe('the list beside a studio that was just left, and beside another tab', () => {
+  it('reads after the save the studio sent as it was left, so the list holds what was just made', async () => {
+    const { api, list } = apiWith([layout('a', 'One')]);
+    let land!: () => void;
+    trackLayoutSave(new Promise<void>((resolve) => (land = resolve)));
+    render(<LayoutList api={api} />);
+    // The frame is drawn at once; the read waits for the save.
+    expect(document.querySelector('[data-layout-list="loading"]')).toBeTruthy();
+    await act(async () => {});
+    expect(list).not.toHaveBeenCalled();
+    await act(async () => land());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads again, in place, when the page is looked at again after a while', async () => {
+    const { api, list } = apiWith([layout('a', 'One')]);
+    render(<LayoutList api={api} />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    // Another tab made a layout meanwhile.
+    list.mockResolvedValueOnce({ ok: true, page: { layouts: [layout('b', 'Two'), layout('a', 'One')], limit: 50 } });
+    // Looked at again a moment later: not read again for that.
+    fireEvent(document, new Event('visibilitychange'));
+    expect(list).toHaveBeenCalledTimes(1);
+    vi.mocked(Date.now).mockReturnValue(NOW + 60_000);
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(rows().map((row) => row.dataset.layoutRow)).toEqual(['b', 'a']));
+    // In place: the rows were never taken away for the placeholder.
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // A read that fails then leaves what is shown.
+    list.mockResolvedValueOnce({ ok: false });
+    vi.mocked(Date.now).mockReturnValue(NOW + 120_000);
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    expect(rows()).toHaveLength(2);
+    expect(screen.queryByRole('heading', { name: 'Your layouts did not load' })).toBeNull();
+  });
+});
+
 describe('renaming a layout from the list', () => {
   async function open(layouts = [layout('a', 'One'), layout('b', 'Two')]) {
     const made = apiWith(layouts);
@@ -221,10 +262,53 @@ describe('renaming a layout from the list', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('The name was not saved. Try again.');
     expect(field().value).toBe('Uno');
 
-    // A name the server turned down is answered in the server's own words.
-    rename.mockResolvedValueOnce({ ok: false, reason: 'refused', message: 'title must be 1 to 60 characters of plain text.' });
+    // A name the server turned down is said in the list's words, not the sentence the route
+    // writes for whoever calls it.
+    rename.mockResolvedValueOnce({ ok: false, reason: 'refused', code: 'LAYOUT_REQUEST_INVALID', message: 'title must be 1 to 60 characters of plain text.' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('title must be 1 to 60 characters of plain text.'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('That name was not accepted. Use plain text, 60 characters at most.'));
+    // Anything else it refuses is not about the name, and trying again would not help.
+    rename.mockResolvedValueOnce({ ok: false, reason: 'refused', code: 'LAYOUT_INVALID', message: 'The document is not a valid layout.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('This layout could not be renamed.'));
+    expect(field().value).toBe('Uno');
+  });
+
+  it('keeps each row its own field: a second rename leaves the first as it was typed', async () => {
+    const { rename } = await open();
+    let answerFirst!: (answer: LayoutRenameAnswer) => void;
+    rename.mockImplementationOnce(() => new Promise<LayoutRenameAnswer>((resolve) => (answerFirst = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename One' }));
+    fireEvent.change(field(), { target: { value: 'Uno' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // The first is on its way; the second row's field opens beside it.
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Two' }));
+    const fields = () => screen.getAllByRole('textbox', { name: 'Name' }) as HTMLInputElement[];
+    expect(fields().map((input) => input.value)).toEqual(['Uno', 'Two']);
+    fireEvent.change(fields()[1], { target: { value: 'Dos, half typed' } });
+
+    // The first answer closes the first field and nothing else.
+    await act(async () => answerFirst({ ok: true, title: 'Uno', docVersion: 4, updatedAt: '2026-12-20T12:00:00.000Z' }));
+    expect(fields().map((input) => input.value)).toEqual(['Dos, half typed']);
+    expect(within(rowOf('a')).getByRole('link').textContent).toMatch(/^Uno/);
+    // And it does not take the focus from the field still being typed in.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Rename Uno' }));
+  });
+
+  it('leaves Escape to an input method that is composing the name', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Rename One' }));
+    fireEvent.change(field(), { target: { value: 'にほん' } });
+    // Escape closes the candidates, not the field.
+    fireEvent.keyDown(field(), { key: 'Escape', isComposing: true });
+    expect(field().value).toBe('にほん');
+    fireEvent.keyDown(field(), { key: 'Escape', keyCode: 229 });
+    expect(field().value).toBe('にほん');
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
   });
 
   it('takes a layout that is gone out of the list', async () => {
@@ -277,6 +361,29 @@ describe('deleting a layout from the list', () => {
     await waitFor(() => expect(pushToast).toHaveBeenCalledWith({ tone: 'error', message: 'The layout was not deleted. Try again.' }));
     expect(rows()).toHaveLength(1);
     expect(rowOf('a').getAttribute('aria-busy')).toBeNull();
+    // The dialog gave the focus back to a button that was then disabled: it is given back again.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete One' })));
+  });
+
+  it('keeps each row busy until its own delete is answered', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { api, remove } = apiWith([layout('a', 'One'), layout('b', 'Two')]);
+    const answers: Array<(answer: LayoutDeleteAnswer) => void> = [];
+    remove.mockImplementation(() => new Promise<LayoutDeleteAnswer>((resolve) => answers.push(resolve)));
+    render(<LayoutList api={api} />);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete One' }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Two' }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(rows().map((row) => row.getAttribute('aria-busy'))).toEqual(['true', 'true']);
+    // The first is answered: the second is still out, and still cannot be pressed again.
+    await act(async () => answers[0]({ ok: true }));
+    expect(rows().map((row) => row.dataset.layoutRow)).toEqual(['b']);
+    expect(rowOf('b').getAttribute('aria-busy')).toBe('true');
+    expect((screen.getByRole('button', { name: 'Delete Two' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => answers[1]({ ok: false, reason: 'failed' }));
+    expect(rowOf('b').getAttribute('aria-busy')).toBeNull();
   });
 
   it('shows the empty page once the last layout is deleted', async () => {
