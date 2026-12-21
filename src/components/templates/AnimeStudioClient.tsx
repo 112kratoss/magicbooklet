@@ -85,6 +85,8 @@ export default function AnimeStudioClient() {
   useEffect(() => {
     const controller = new AbortController();
     setPrice(null);
+    // The quote route answers a signed-in person only; signed out, the button asks to sign in.
+    if (!signedIn) return () => controller.abort();
     void (async () => {
       try {
         const response = await fetch('/api/anime-studio/quote', {
