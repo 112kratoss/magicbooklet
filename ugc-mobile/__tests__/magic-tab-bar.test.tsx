@@ -98,6 +98,8 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 
 vi.mock('lucide-react-native', () => ({
+  ChevronRight: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
+  Clapperboard: (props: Record<string, unknown>) => React.createElement('clapperboard-icon', props),
   ArrowLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   ChevronLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   Share: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
@@ -731,6 +733,20 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
     });
 
     expect(routerState.push).toHaveBeenCalledWith('/post/new');
+    expect(navigation.openTab).not.toHaveBeenCalled();
+  });
+
+  it('routes Anime Studio to its screen (owner, 2026-12-21)', () => {
+    const { tree, navigation } = renderTabBar();
+
+    renderer.act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.onPress();
+    });
+    renderer.act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Anime Studio' }).props.onPress();
+    });
+
+    expect(routerState.push).toHaveBeenCalledWith('/templates/anime-studio');
     expect(navigation.openTab).not.toHaveBeenCalled();
   });
 });

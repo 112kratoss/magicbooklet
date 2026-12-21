@@ -39,6 +39,8 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 
 vi.mock('lucide-react-native', () => ({
+  ChevronRight: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
+  Clapperboard: (props: Record<string, unknown>) => React.createElement('clapperboard-icon', props),
   ArrowLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   ChevronLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   Share: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
@@ -58,7 +60,13 @@ vi.mock('@/lib/safe-area', () => ({
 
 
 import { MagicCreateMenu, createMenuPopoverMotion } from '../components/magic-create-menu';
-import { CREATE_MENU_ACTIONS, createMenuSheetFrame, getCreateMenuActionHref } from '../lib/create-menu-view-model';
+import {
+  CREATE_MENU_ACTIONS,
+  CREATE_MENU_ANIME_STUDIO,
+  CREATE_MENU_ENTRIES,
+  createMenuSheetFrame,
+  getCreateMenuActionHref,
+} from '../lib/create-menu-view-model';
 import { SideInsetsContext } from '../lib/side-insets-context';
 import { appTheme, themes } from '../lib/theme';
 
@@ -67,6 +75,12 @@ describe('create menu view model', () => {
     expect(CREATE_MENU_ACTIONS.map((action) => action.id)).toEqual(['create', 'post']);
     expect(CREATE_MENU_ACTIONS.map((action) => action.label)).toEqual(['Generate', 'Post']);
     expect(CREATE_MENU_ACTIONS.find((action) => action.id === 'post')?.body).toBe('Share finished media');
+  });
+
+  it('offers Anime Studio after the two actions, opening its screen (owner, 2026-12-21)', () => {
+    expect(CREATE_MENU_ENTRIES.map((entry) => entry.id)).toEqual(['create', 'post', 'anime-studio']);
+    expect(CREATE_MENU_ANIME_STUDIO).toMatchObject({ label: 'Anime Studio', href: '/templates/anime-studio' });
+    expect(getCreateMenuActionHref('anime-studio')).toBe('/templates/anime-studio');
   });
 
   it('maps actions to their mobile routes', () => {
@@ -168,6 +182,45 @@ describe('MagicCreateMenu', () => {
     });
 
     expect(onAction).toHaveBeenCalledWith('post');
+  });
+
+  it('draws Anime Studio as a row as wide as the two tiles, its name on one line, and emits it', () => {
+    const onAction = vi.fn();
+    let tree: ReturnType<typeof renderer.create> | undefined;
+
+    renderer.act(() => {
+      tree = renderer.create(<MagicCreateMenu visible onClose={vi.fn()} onAction={onAction} />);
+    });
+
+    const row = tree!.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Anime Studio');
+    expect(row.props).toMatchObject({ accessibilityRole: 'button', accessibilityHint: CREATE_MENU_ANIME_STUDIO.body });
+    const style = row.props.style;
+    const tile = tree!.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Post');
+    // The two tiles and the 12pt gap between them.
+    expect(style.width).toBe(tile.props.style.width * 2 + 12);
+    expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    const [name] = row.findAll((node) => node.type === 'text' && node.props.children === 'Anime Studio');
+    expect(name.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true, maxFontSizeMultiplier: appTheme.typeScale.control });
+    expect(row.findAll((node) => String(node.type) === 'clapperboard-icon')).toHaveLength(1);
+
+    renderer.act(() => {
+      row.props.onPress();
+    });
+
+    expect(onAction).toHaveBeenCalledWith('anime-studio');
+  });
+
+  it('holds the Anime Studio row as pressed while its screen is built under the menu', () => {
+    let tree: ReturnType<typeof renderer.create> | undefined;
+
+    renderer.act(() => {
+      tree = renderer.create(<MagicCreateMenu visible chosen="anime-studio" onClose={vi.fn()} onAction={vi.fn()} />);
+    });
+
+    const row = tree!.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Anime Studio');
+    expect(row.props.style.opacity).toBe(appTheme.opacity.pressed);
+    const tile = tree!.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Post');
+    expect(tile.props.style.opacity).toBe(1);
   });
 });
 

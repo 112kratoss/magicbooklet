@@ -163,6 +163,8 @@ vi.mock('expo-video', () => ({
 }));
 
 vi.mock('lucide-react-native', () => ({
+  ChevronRight: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
+  Clapperboard: (props: Record<string, unknown>) => React.createElement('clapperboard-icon', props),
   ImageIcon: (props: MockProps) => React.createElement('image-icon', props),
   MoreVertical: (props: MockProps) => React.createElement('more-vertical-icon', props),
   Play: (props: MockProps) => React.createElement('play-icon', props),

@@ -1,10 +1,12 @@
-export type CreateMenuActionId = 'create' | 'post';
+import { ANIME_STUDIO_NAME } from './anime-studio-policy/anime-studio-policy';
+
+export type CreateMenuActionId = 'create' | 'post' | 'anime-studio';
 
 export interface CreateMenuAction {
   id: CreateMenuActionId;
   label: string;
   body: string;
-  href: '/(tabs)/creator' | '/post/new';
+  href: '/(tabs)/creator' | '/post/new' | '/templates/anime-studio';
 }
 
 export const CREATE_MENU_ACTIONS: CreateMenuAction[] = [
@@ -22,8 +24,23 @@ export const CREATE_MENU_ACTIONS: CreateMenuAction[] = [
   },
 ];
 
+/**
+ * Anime Studio, under the two actions: a tool by its name, not a verb, so it
+ * is drawn as a row of its own rather than a third tile (owner, 2026-12-21:
+ * the app's way into Anime Studio is the Create menu).
+ */
+export const CREATE_MENU_ANIME_STUDIO: CreateMenuAction = {
+  id: 'anime-studio',
+  label: ANIME_STUDIO_NAME,
+  body: 'Type a matchup, get an anime clip',
+  href: '/templates/anime-studio',
+};
+
+/** Everything the menu offers, in the order it draws them. */
+export const CREATE_MENU_ENTRIES: CreateMenuAction[] = [...CREATE_MENU_ACTIONS, CREATE_MENU_ANIME_STUDIO];
+
 export function getCreateMenuActionHref(id: CreateMenuActionId) {
-  return CREATE_MENU_ACTIONS.find((action) => action.id === id)?.href ?? '/post/new';
+  return CREATE_MENU_ENTRIES.find((action) => action.id === id)?.href ?? '/post/new';
 }
 
 /** The widest the dock's Create menu sheet is drawn. */
