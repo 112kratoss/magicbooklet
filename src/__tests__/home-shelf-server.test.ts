@@ -668,7 +668,7 @@ describe('loadHomeShelf', () => {
 
   describe('the posts trending this week', () => {
     const statsRows = [
-      { post_id: 'shared', window_key: '7d', save_count: 9, share_count: 9 },
+      { post_id: 'shared', window_key: '7d', save_count: 1, share_count: 9 },
       { post_id: 'bought', window_key: '7d', purchase_count: 1, save_count: 3 },
       { post_id: 'hot', window_key: '7d', remix_complete_count: 2 },
       { post_id: 'hot', window_key: '24h', remix_complete_count: 1 },
@@ -680,7 +680,7 @@ describe('loadHomeShelf', () => {
       tableResults.set('generations', { data: ['hot', 'bought', 'a', 'b', 'c'].map((id) => generation(id)), error: null });
     });
 
-    it("lead the pins, read from the feed's counts, and only one someone remixed or bought from trends", async () => {
+    it("lead the pins, read from the feed's counts, and only one someone remixed, bought from or two saved trends", async () => {
       const { loadHomeShelf } = await import('@/lib/home-shelf-server');
 
       const items = await loadHomeShelf();
@@ -694,6 +694,7 @@ describe('loadHomeShelf', () => {
       expect(statsRead.filter((call) => call.method === 'order')).toEqual([
         { table: 'post_feed_stats', method: 'order', args: ['remix_complete_count', { ascending: false }] },
         { table: 'post_feed_stats', method: 'order', args: ['purchase_count', { ascending: false }] },
+        { table: 'post_feed_stats', method: 'order', args: ['save_count', { ascending: false }] },
         { table: 'post_feed_stats', method: 'order', args: ['post_id', { ascending: true }] },
         { table: 'post_feed_stats', method: 'order', args: ['window_key', { ascending: false }] },
       ]);

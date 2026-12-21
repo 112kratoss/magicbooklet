@@ -63,7 +63,7 @@ export const HOME_SHELF_REVALIDATE_SECONDS = 300;
  * Part of the build's cache key. The Data Cache outlives a deploy, so bump this
  * whenever what a build holds or which posts it lets in changes.
  */
-const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v6';
+const HOME_SHELF_BUILD_VERSION = 'home-shelf-creations-v7';
 
 /**
  * How many trending posts a build checks: more than a row holds, since the
