@@ -5,7 +5,6 @@ import {
   layoutClipProblems,
   layoutClipSize,
   layoutFrameTime,
-  layoutFrameTimestampMicros,
   modelOffersAspect,
   planLayoutExport,
   type LayoutClipLimits,
@@ -43,6 +42,7 @@ describe('the plan of an export', () => {
       fps: 24,
       frameCount: 168,
       durationS: 7,
+      endTime: 7,
       aspect: '16:9',
       bitrate: 8_000_000,
     });
@@ -51,20 +51,20 @@ describe('the plan of an export', () => {
     const odd = planLayoutExport({ duration: 2.53, fps: 24, aspect: '16:9' });
     expect(odd.frameCount).toBe(61);
     expect(odd.durationS).toBeCloseTo(61 / 24, 9);
+    // The shot's own last moment, which the last still shows.
+    expect(odd.endTime).toBe(2.53);
     // The shortest shot is still a frame.
     expect(planLayoutExport({ duration: 0.01, fps: 24, aspect: '16:9' }).frameCount).toBe(1);
   });
 
-  it('times each frame from the start, in whole microseconds for the encoder', () => {
+  it('times each frame from the start: the encoder is handed seconds', () => {
     const plan = planLayoutExport({ duration: 7, fps: 24, aspect: '16:9' });
     expect(layoutFrameTime(plan, 0)).toBe(0);
     expect(layoutFrameTime(plan, 24)).toBe(1);
     expect(layoutFrameTime(plan, plan.frameCount - 1)).toBeCloseTo(7 - 1 / 24, 9);
-    expect(layoutFrameTimestampMicros(plan, 1)).toBe(41_667);
-    expect(layoutFrameTimestampMicros(plan, 24)).toBe(1_000_000);
-    // No two frames share a timestamp, and they only rise.
-    const stamps = Array.from({ length: plan.frameCount }, (_, index) => layoutFrameTimestampMicros(plan, index));
-    expect(stamps.every((stamp, index) => index === 0 || stamp > stamps[index - 1])).toBe(true);
+    // No two frames share a time, and they only rise.
+    const times = Array.from({ length: plan.frameCount }, (_, index) => layoutFrameTime(plan, index));
+    expect(times.every((time, index) => index === 0 || time > times[index - 1])).toBe(true);
   });
 });
 
@@ -111,6 +111,22 @@ describe('what does not fit the model', () => {
     // "auto" follows what the model is given.
     expect(modelOffersAspect({ aspects: ['auto'] }, '2.39:1')).toBe(true);
     expect(layoutClipProblems({ duration: 7, fps: 24, aspect: '2.39:1' }, limits({ aspects: ['auto'] }))).toEqual([]);
+  });
+
+  it("judges the clip's own length, which is the shot's to the nearest frame", () => {
+    const fiveOrTen = limits({ runLengths: [5, 10] });
+    // 5.06 s is 121 frames, a clip of 5.04 s: the model is handed a five-second clip.
+    expect(planLayoutExport({ duration: 5.06, fps: 24, aspect: '16:9' }).durationS).toBeCloseTo(121 / 24, 9);
+    expect(layoutClipProblems({ duration: 5.06, fps: 24, aspect: '16:9' }, fiveOrTen)).toEqual([]);
+    expect(layoutClipProblems({ duration: 4.94, fps: 24, aspect: '16:9' }, fiveOrTen)).toEqual([]);
+    // 5.07 s is 122 frames, 5.08 s: past what reads as five seconds. What is said is the shot's length.
+    expect(layoutClipProblems({ duration: 5.07, fps: 24, aspect: '16:9' }, fiveOrTen)).toEqual([
+      { kind: 'length', why: 'notARunLength', shotSeconds: 5.07, setTo: 5 },
+    ]);
+    // The same for the longest clip a model takes.
+    expect(layoutClipProblems({ duration: 10.07, fps: 24, aspect: '16:9' }, limits({ runLengths: [], maxClipSeconds: 10 }))).toEqual([
+      { kind: 'length', why: 'clipTooLong', shotSeconds: 10.07, setTo: 10 },
+    ]);
   });
 
   it('lists a wrong length and a wrong shape together', () => {
