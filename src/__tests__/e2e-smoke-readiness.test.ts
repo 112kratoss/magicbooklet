@@ -279,4 +279,15 @@ describe('E2E smoke job', () => {
     expect(fixture.posts.map((post) => post.id).every((id) => fixture.pinnedPostIds.includes(id))).toBe(true);
     expect(fixture.posts.length).toBeGreaterThanOrEqual(HOME_SHELF_MIN_CREATIONS);
   });
+
+  // Since 2026-12-21 the shelf leads with the posts trending this week, read from the feed's counts
+  // before the pins. The stub answers that read with none, so the shelf the specs draw is the pins
+  // above; its windows or its order changed without the stub, the read would fail offline the same
+  // slow way.
+  it('answers the shelf\'s trending read, by the windows and the order it asks with', async () => {
+    const { HOME_SHELF_TREND_READ_ORDER_PARAM, HOME_SHELF_TREND_WINDOWS } = await import('@/lib/home-shelf-trending');
+    const stub = read('tests/e2e/support/supabase-server-stub.cjs');
+
+    expect(stub).toContain(`filters: { window_key: 'in.(${HOME_SHELF_TREND_WINDOWS.join(',')})', order: '${HOME_SHELF_TREND_READ_ORDER_PARAM}' }`);
+  });
 });

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutHelpPanel from '@/app/create-layout/LayoutHelpPanel';
 import LayoutSceneOutline from '@/app/create-layout/LayoutSceneOutline';
-import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/app/create-layout/LayoutStudioClient';
+import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
 import LayoutInspector from '@/app/create-layout/LayoutInspector';
 import LayoutMarkLane from '@/app/create-layout/LayoutMarkLane';

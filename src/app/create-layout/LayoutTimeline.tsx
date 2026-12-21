@@ -4,13 +4,13 @@ import { useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
 
 import { IconButton, Surface } from '@/components/DesignSystem';
+import { runLayoutStudioCommand } from '@/lib/layout-studio-commands';
 import { shotDuration, shotFps } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS, scrubberValueText, timecodeReadout } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
 
 import { STUDIO_TIMELINE_STYLE, STUDIO_TIMELINE_TRACKS_STYLE } from './layout-studio-styles';
 import LayoutMarkLane from './LayoutMarkLane';
-import { runLayoutStudioCommand } from './LayoutStudioClient';
 
 const SCRUBBER_STYLE = { accentColor: 'var(--ui-primary)' } as const;
 const LOOP_ON_STYLE = { color: 'var(--ui-primary)' } as const;

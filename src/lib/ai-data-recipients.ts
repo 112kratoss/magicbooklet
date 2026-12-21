@@ -36,7 +36,8 @@ export type AiModelMaker =
   | 'ShengShu'
   | 'Lightricks'
   | 'Meta'
-  | 'ElevenLabs';
+  | 'ElevenLabs'
+  | 'Anthropic';
 
 type CatalogModelId = MotionModelId | ImageModelId | VideoModelId | VoiceoverModelId | SoundEffectModelId;
 
@@ -85,6 +86,8 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'seedance-2-fast': 'ByteDance',
   'seedance-2-mini': 'ByteDance',
   'seedance-2-5': 'ByteDance',
+  'seedance-2-6': 'ByteDance',
+  'seedance-2-5-flash': 'ByteDance',
   'wan-2.7': 'Alibaba',
   // Alibaba's ATH unit, revealed as the maker in April 2026.
   'happyhorse-1.1': 'Alibaba',
@@ -129,9 +132,16 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
  */
 export const PROMPT_ENHANCER_MAKERS: ReadonlyArray<AiModelMaker> = ['OpenAI', 'Google'];
 
+/**
+ * An Advanced Enhance is written by the model the creator picks beside Enhance
+ * (`ugc-mobile/lib/enhance-writers/`): OpenAI's GPT-6.3 Astra, Google's Gemini 4 Argon or
+ * Anthropic's Claude Opus 5.5, and by Fast's writers when it cannot answer.
+ */
+export const ADVANCED_ENHANCER_MAKERS: ReadonlyArray<AiModelMaker> = ['OpenAI', 'Google', 'Anthropic'];
+
 /** The policy's list: each maker once, with the model families people will recognise. */
 export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: string }> = [
-  { maker: 'Google', models: 'Veo, Gemini Omni Video, Nano Banana and Imagen, and Gemini for Enhance prompt when GPT can’t answer' },
+  { maker: 'Google', models: 'Veo, Gemini Omni Video, Nano Banana and Imagen, and Gemini for Enhance prompt when GPT can’t answer or when you choose it' },
   { maker: 'OpenAI', models: 'GPT Image, and GPT for Enhance prompt' },
   { maker: 'ByteDance', models: 'Seedance and Seedream' },
   { maker: 'Kuaishou', models: 'Kling' },
@@ -145,4 +155,5 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'Lightricks', models: 'LTX' },
   { maker: 'Meta', models: 'Muse Video, on the web' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
+  { maker: 'Anthropic', models: 'Claude, for Enhance prompt when you choose it' },
 ];

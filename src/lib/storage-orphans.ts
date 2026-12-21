@@ -71,6 +71,7 @@ export const ORPHAN_SCANNED_TABLES: ReadonlyArray<{ table: string; key: readonly
   { table: 'admin_sessions', key: ['session_id'] },
   { table: 'admin_user_sanctions', key: ['id'] },
   { table: 'ai_usage_events', key: ['id'] },
+  { table: 'anime_studio_runs', key: ['id'] },
   { table: 'blocked_upload_owners', key: ['owner_user_id'] },
   { table: 'cash_purchase_adjustments', key: ['id'] },
   { table: 'contact_messages', key: ['id'] },

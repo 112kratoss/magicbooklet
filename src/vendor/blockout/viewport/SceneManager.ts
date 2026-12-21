@@ -339,6 +339,11 @@ export class SceneManager {
   private measureCanvas(): void {
     const rect = this.canvas.getBoundingClientRect()
     this.viewSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) }
+    // The window may have moved to a screen of another density: the ratio is
+    // read again here (upstream read it once, as the view was made, so the view
+    // stayed blurry, or drew four times the pixels, after such a move).
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio)
     this.needsRender = true
   }
 
@@ -1437,6 +1442,10 @@ export class SceneManager {
         this.selectionBox.setFromObject(obj)
         this.selectionBox.visible = true
       }
+      // The boxes of the rest of a multi-selection follow their subjects too
+      // (upstream updated only the last-picked one's, so the others stayed
+      // where their subjects stood when they were picked).
+      for (const box of this.extraSelectionBoxes) box.update()
     }
 
     this.counts.frames++

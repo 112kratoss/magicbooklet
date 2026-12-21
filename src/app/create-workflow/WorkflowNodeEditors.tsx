@@ -10,8 +10,9 @@ import EnhancePromptButton from '@/components/EnhancePromptButton';
 import PromptLengthCounter from '@/components/PromptLengthCounter';
 import Image from 'next/image';
 import { AlertCircle, Image as ImageIcon, Loader2, Sparkles, Trash2, Upload, Video, Volume2, X } from 'lucide-react';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useUnmountSignal } from '@/lib/use-unmount-signal';
 import {
   PromptEnhancementError,
   requestPromptEnhancement,
@@ -171,6 +172,8 @@ interface NodeEditorContentProps {
     file: File,
     bucket: 'generated_images' | 'generated_videos' | 'generated_audio'
   ) => Promise<{ signedUrl: string; storagePath: string }>;
+  /** A prompt node's words as the canvas holds them now, for an Enhance that answers after its panel closed. */
+  readNodeText: (nodeId: string) => string | undefined;
 }
 
 function TextField({
@@ -1528,12 +1531,16 @@ function PromptNodeEnhancer({
   graph,
   node,
   onCreditsUpdate,
+  onSetError,
   onUpdateNode,
+  readNodeText,
 }: {
   graph: WorkflowCanvasGraph;
   node: WorkflowCanvasNode;
   onCreditsUpdate?: (remainingCredits: number | null) => void;
+  onSetError: (message: string | null) => void;
   onUpdateNode: (nodeId: string, updates: Partial<WorkflowNodeData>) => void;
+  readNodeText: (nodeId: string) => string | undefined;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
@@ -1550,12 +1557,30 @@ function PromptNodeEnhancer({
   useLayoutEffect(() => {
     latestPrompt.current = prompt;
   });
+  // The panel is drawn for one node (keyed by its id where it is used), so a press never lands on
+  // another node's panel (max review of PR 1133). Once another node is selected its press goes on,
+  // and its answer goes to its own node, weighed against the words the canvas holds for it then
+  // (re-review of PR 1133: stopping it dropped a paid prompt).
+  const unmountSignal = useUnmountSignal();
   const targetOptions = getPromptEnhancementTargets(graph, node.id)
     .map((target) => getPromptEnhancementTargetOption(graph, target))
     .filter((target): target is PromptEnhancementTargetOption => Boolean(target));
   const canEnhance = prompt.trim().length > 0 && targetOptions.length > 0 && !isEnhancing;
   // The offer stands while the words it found stand.
   const canUseOffer = offer !== null && offer.kept === prompt && !isEnhancing;
+
+  // The balance read again (a plain event, as `EnhancePromptButton` sends), which asks nothing of the
+  // enhancer.
+  const readBalanceAgain = () => {
+    window.dispatchEvent(new Event('credits_updated'));
+  };
+  // A press given up on while the server may still be writing it is charged or refunded later, by
+  // the time the error says: the balance is read once more then.
+  const readBalanceWhenSettled = (enhanceError: unknown) => {
+    if (enhanceError instanceof PromptEnhancementError && enhanceError.settlesBy !== undefined) {
+      window.setTimeout(readBalanceAgain, Math.max(0, enhanceError.settlesBy - Date.now()));
+    }
+  };
 
   const handleEnhance = async (target: PromptEnhancementTargetOption) => {
     if (isEnhancing) {
@@ -1569,6 +1594,7 @@ function PromptNodeEnhancer({
     }
 
     const sentPrompt = prompt;
+    const gone = unmountSignal.current;
     setIsEnhancing(true);
     setError(null);
     setOffer(null);
@@ -1580,8 +1606,27 @@ function PromptNodeEnhancer({
         selectedModel: request.selectedModel,
         prompt: sentPrompt,
         context: request.context,
-      }, { account: session?.user?.id ?? null });
+      }, {
+        account: session?.user?.id ?? null,
+        // The balance after the hold, shown while the prompt is written. The balance is the page's,
+        // so it is set whether or not this panel is still open.
+        onBalance: (remainingCredits) => onCreditsUpdate?.(remainingCredits),
+      });
 
+      if (gone.aborted) {
+        if (result.remainingCredits !== undefined) {
+          onCreditsUpdate?.(result.remainingCredits);
+        }
+        // Its own node takes the answer while it still holds the words sent. Words written there since
+        // are kept, and the answer is said not used; a node removed meanwhile takes nothing.
+        const current = readNodeText(node.id);
+        if (current === sentPrompt) {
+          onUpdateNode(node.id, { text: result.enhancedPrompt } as Partial<WorkflowNodeData>);
+        } else if (current !== undefined) {
+          onSetError(`Enhance finished for “${node.data.title}”, but its prompt had changed, so the enhanced prompt was not used.`);
+        }
+        return;
+      }
       // Only the text goes in: the rest of the node may have changed during the wait,
       // and the update is merged into the node as it is then.
       const current = latestPrompt.current;
@@ -1595,11 +1640,20 @@ function PromptNodeEnhancer({
         onCreditsUpdate?.(result.remainingCredits);
       }
     } catch (enhanceError) {
+      if (gone.aborted) {
+        // No panel to say it on: the balance it brings is still the page's.
+        if (enhanceError instanceof PromptEnhancementError && enhanceError.remainingCredits !== undefined) {
+          onCreditsUpdate?.(enhanceError.remainingCredits);
+        }
+        readBalanceWhenSettled(enhanceError);
+        return;
+      }
       console.error('Workflow prompt enhancement error:', enhanceError);
       if (enhanceError instanceof PromptEnhancementError) {
         if (enhanceError.remainingCredits !== undefined) {
           onCreditsUpdate?.(enhanceError.remainingCredits);
         }
+        readBalanceWhenSettled(enhanceError);
         setError(enhanceError.message);
       } else {
         setError('Something went wrong. Please try again.');
@@ -2022,6 +2076,7 @@ function NodeEditorContent({
   onSetError,
   onUpdateNode,
   onUploadAsset,
+  readNodeText,
 }: NodeEditorContentProps) {
   const modelCatalog = useContext(WorkflowModelCatalogContext);
   const descriptor = modelCatalog?.catalog?.models.find(model => model.id === node.data.model);
@@ -2111,10 +2166,13 @@ function NodeEditorContent({
       {selectedKind === 'text-input' && (
         <>
           <PromptNodeEnhancer
+            key={node.id}
             graph={graph}
             node={node}
             onCreditsUpdate={onCreditsUpdate}
+            onSetError={onSetError}
             onUpdateNode={onUpdateNode}
+            readNodeText={readNodeText}
           />
           <WorkflowPromptField
             value={(node.data as TextInputNodeData).text ?? ''}
@@ -3405,6 +3463,7 @@ function NodeWorkspacePanel({
   onSetError,
   onUpdateNode,
   onUploadAsset,
+  readNodeText,
   runAffordance,
 }: {
   activeTab: WorkflowInspectorTab;
@@ -3420,6 +3479,7 @@ function NodeWorkspacePanel({
   onSetError: (message: string | null) => void;
   onUpdateNode: (nodeId: string, updates: Partial<WorkflowNodeData>) => void;
   onUploadAsset: NodeEditorContentProps['onUploadAsset'];
+  readNodeText: NodeEditorContentProps['readNodeText'];
   runAffordance: WorkflowRunAffordance | null;
 }) {
   return (
@@ -3452,6 +3512,7 @@ function NodeWorkspacePanel({
               onSetError={onSetError}
               onUpdateNode={onUpdateNode}
               onUploadAsset={onUploadAsset}
+              readNodeText={readNodeText}
             />
           </div>
         ) : activeTab === 'data' ? (
@@ -3495,6 +3556,17 @@ export function WorkflowCanvasInspector({
   onUpdateNode,
   onUploadAsset,
 }: WorkflowCanvasInspectorProps) {
+  // The canvas as it is now, for a node's Enhance that answers after its panel closed. The inspector
+  // stays mounted while the canvas is open, so the answer is weighed against the node's words as they
+  // are then (re-review of PR 1133).
+  const latestGraph = useRef(graph);
+  useLayoutEffect(() => {
+    latestGraph.current = graph;
+  });
+  const readNodeText = useCallback((nodeId: string) => {
+    const found = latestGraph.current.nodes.find((candidate) => candidate.id === nodeId);
+    return found ? (found.data as TextInputNodeData).text ?? '' : undefined;
+  }, []);
   const hasNodeSelection = Boolean(selectedNode);
   const hasEdgeSelection = Boolean(selectedEdge);
   const nodePopup = hasNodeSelection && selectedNode && activePanel === 'parameters'
@@ -3513,6 +3585,7 @@ export function WorkflowCanvasInspector({
         onSetError={onSetError}
         onUpdateNode={onUpdateNode}
         onUploadAsset={onUploadAsset}
+        readNodeText={readNodeText}
         runAffordance={runAffordance}
       />
     )

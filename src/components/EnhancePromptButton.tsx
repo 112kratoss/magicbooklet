@@ -1,8 +1,15 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Sparkles, Loader2, AlertCircle, Undo2 } from 'lucide-react';
-import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Sparkles, Loader2, AlertCircle, Undo2, ChevronDown } from 'lucide-react';
+import {
+    ENHANCE_WRITER_OPTIONS,
+    FAST_ENHANCE_WRITER,
+    enhanceButtonWords,
+    enhanceWriterPriceLabel,
+    readEnhanceWriterChoice,
+    type EnhanceWriterId,
+} from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 import type { EnhancerContext, Medium, PromptEnhancementLevel } from '@/lib/prompt-enhancer';
 import {
     PROMPT_ENHANCE_FAILED_MESSAGE,
@@ -13,9 +20,13 @@ import {
 import { useAuth } from '@/components/AuthProvider';
 import { SegmentedControl } from '@/components/DesignSystem';
 import { useUnmountSignal } from '@/lib/use-unmount-signal';
+import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
-// The service debits this same constant, so the price on the button is the charge.
-const ENHANCEMENT_PRICE_LABEL = `${PROMPT_ENHANCEMENT_COST_CREDITS} ${PROMPT_ENHANCEMENT_COST_CREDITS === 1 ? 'credit' : 'credits'}`;
+/**
+ * Where this browser keeps the writer last chosen beside Enhance. Each press still shows its price
+ * on the button, so an Advanced choice kept from an earlier visit is never a hidden charge.
+ */
+export const ENHANCE_WRITER_STORAGE_KEY = 'magicbooklet.enhanceWriter';
 
 // Enhance's faces, shared by both variants so the creators never show two Enhances:
 // ready, and waiting for a prompt; then its price beside the word.
@@ -24,11 +35,26 @@ const ENHANCE_IDLE_CLASS = 'bg-zinc-900/30 text-zinc-600 border border-white/5 c
 const PRICE_READY_CLASS = 'bg-black/25 text-[#ffc1b2]';
 const PRICE_IDLE_CLASS = 'bg-zinc-800 text-zinc-600';
 
+/**
+ * After this long, a press says it is still being written: a long video brief takes the writer a
+ * minute or more, which a spinner alone would leave looking stuck.
+ */
+export const ENHANCE_LONG_WAIT_NOTE_AFTER_MS = 15_000;
+export const ENHANCE_LONG_WAIT_NOTE = 'Still writing. A long brief can take a minute or two.';
 // The level, in the app's words: Full rewrites with the model's craft, Light keeps the creator's.
 const ENHANCEMENT_LEVEL_OPTIONS = [
-    { value: 'cinematic', label: 'Full', title: 'Full rewrite with model-specific craft' },
-    { value: 'faithful', label: 'Light', title: 'Light touch — keeps your wording, fills only missing essentials' },
+    { value: 'cinematic', label: 'Full' },
+    { value: 'faithful', label: 'Light' },
 ] as const;
+
+// What each level does, drawn under the toggle for the choice a mouse rests on or the keyboard is on
+// (owner, 2026-12-20: "show the difference when the mouse hover over them"). Light is an
+// instruction to the writer, so it stays close to the creator's words rather than keeping every one.
+export const LEVEL_HINT_DELAY_MS = 300;
+export const ENHANCEMENT_LEVEL_HINTS: Record<PromptEnhancementLevel, string> = {
+    cinematic: 'Rewrites your whole prompt the way this model works best, adding the detail it needs.',
+    faithful: 'Stays close to your words: fixes what’s unclear and fills in what’s missing, like camera, light or sound.',
+};
 
 interface EnhancePromptButtonProps {
     prompt: string;
@@ -70,6 +96,93 @@ interface EnhancePromptButtonProps {
     account?: string | null;
 }
 
+// Full and Light, and under their row the line of the one a mouse rests on or the keyboard is on,
+// that one alone (owner, 2026-12-20: "give only full's details when its over full not light"). A
+// mouse opens it after a beat, so one passing over doesn't flash it; once it is open, moving to the
+// other choice changes it at once. It goes the moment the mouse or the focus leaves, or on Escape,
+// and lets the pointer through to the Inputs under it. A touch has no hover, so on a phone it stays
+// shut; each choice is read with its line by a screen reader. Its own component, so a toggle the
+// creator page hides (a prompt naming an @reference) takes an open card with it.
+function EnhancementLevelToggle({
+    level,
+    onChange,
+}: {
+    level: PromptEnhancementLevel;
+    onChange: (level: PromptEnhancementLevel) => void;
+}) {
+    const hintId = useId();
+    // The choice the card describes, and whether it shows: it keeps its choice while it fades out,
+    // so the words don't go before the card does.
+    const [hint, setHint] = useState<{ level: PromptEnhancementLevel; open: boolean }>({ level: 'cinematic', open: false });
+    const openTimerRef = useRef<number | undefined>(undefined);
+
+    useEffect(() => {
+        if (!hint.open) return;
+        // Escape puts it away without moving the mouse or the focus.
+        const putAwayOnEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setHint((shown) => ({ ...shown, open: false }));
+        };
+        document.addEventListener('keydown', putAwayOnEscape);
+        return () => document.removeEventListener('keydown', putAwayOnEscape);
+    }, [hint.open]);
+
+    // The level a pointer or the focus is on: the choice under it, named by the line that describes it.
+    const levelAt = (target: EventTarget): PromptEnhancementLevel | undefined => {
+        const describedBy = target instanceof Element ? target.closest('[role="radio"]')?.getAttribute('aria-describedby') : null;
+        return ENHANCEMENT_LEVEL_OPTIONS.find((option) => describedBy === `${hintId}-${option.value}`)?.value;
+    };
+    const show = (shownLevel: PromptEnhancementLevel) => {
+        window.clearTimeout(openTimerRef.current);
+        setHint({ level: shownLevel, open: true });
+    };
+    const putAway = () => {
+        window.clearTimeout(openTimerRef.current);
+        setHint((shown) => (shown.open ? { ...shown, open: false } : shown));
+    };
+
+    return (
+        <div
+            onPointerOver={(event) => {
+                const hovered = levelAt(event.target);
+                if (!hovered || event.pointerType === 'touch') return;
+                if (hint.open) {
+                    show(hovered);
+                    return;
+                }
+                window.clearTimeout(openTimerRef.current);
+                openTimerRef.current = window.setTimeout(() => show(hovered), LEVEL_HINT_DELAY_MS);
+            }}
+            onPointerLeave={putAway}
+            onFocus={(event) => {
+                const focused = levelAt(event.target);
+                if (focused && event.target instanceof Element && event.target.matches(':focus-visible')) show(focused);
+            }}
+            onBlur={(event) => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) putAway();
+            }}
+        >
+            <SegmentedControl
+                fill={false}
+                size="compact"
+                ariaLabel="Enhancement level"
+                options={ENHANCEMENT_LEVEL_OPTIONS.map((option) => ({ ...option, describedBy: `${hintId}-${option.value}` }))}
+                value={level}
+                onChange={onChange}
+            />
+            <div
+                className={`pointer-events-none absolute left-0 top-full z-[90] mt-2 w-max max-w-full rounded-3xl border border-white/10 bg-[var(--ui-surface-1)] px-4 py-3 shadow-[var(--ui-shadow-panel)] transition duration-150 ease-out ${hint.open ? 'visible opacity-100' : 'invisible opacity-0'}`}
+            >
+                {ENHANCEMENT_LEVEL_OPTIONS.map((option) => (
+                    <p key={option.value} hidden={option.value !== hint.level} className="text-xs leading-5 text-zinc-400">
+                        <span className="font-semibold text-zinc-100">{option.label}</span>{' '}
+                        <span id={`${hintId}-${option.value}`}>{ENHANCEMENT_LEVEL_HINTS[option.value]}</span>
+                    </p>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 export default function EnhancePromptButton({
     prompt,
     onEnhanced,
@@ -94,9 +207,45 @@ export default function EnhancePromptButton({
     const [warnings, setWarnings] = useState<PromptEnhancementResult['warnings']>(undefined);
     const [level, setLevel] = useState<PromptEnhancementLevel>('cinematic');
     const [undoState, setUndoState] = useState<{ previous: string; enhanced: string } | null>(null);
+    // Who writes the next press (ugc-mobile/lib/enhance-writers/). Read from storage after the first
+    // draw, so the server's HTML and the first draw agree.
+    const [writer, setWriter] = useState<EnhanceWriterId>(FAST_ENHANCE_WRITER);
+    useEffect(() => {
+        try {
+            setWriter(readEnhanceWriterChoice(window.localStorage.getItem(ENHANCE_WRITER_STORAGE_KEY)));
+        } catch {
+            // Storage refused (a private window): Fast, chosen again on each visit.
+        }
+    }, []);
+    const chooseWriter = (next: EnhanceWriterId) => {
+        setWriter(next);
+        try {
+            window.localStorage.setItem(ENHANCE_WRITER_STORAGE_KEY, next);
+        } catch {
+            // Kept for this page only.
+        }
+    };
+    // A writer picked before the page's script ran is the page's choice, not lost to the next draw.
+    const writerFieldRef = useRef<HTMLSelectElement>(null);
+    useFieldValueBeforeHydration(writerFieldRef, {
+        drawn: FAST_ENHANCE_WRITER,
+        onValue: (value) => chooseWriter(readEnhanceWriterChoice(value)),
+    });
+    // An Advanced press Fast finished: which model could not answer, and the credits given back.
+    const [fellBackNote, setFellBackNote] = useState<string | null>(null);
     // An answer that came back after the prompt was typed over, kept beside the words it found there.
     const [offer, setOffer] = useState<{ result: PromptEnhancementResult; kept: string } | null>(null);
     const loadingLabel = label === 'Polish' ? 'Polishing...' : 'Enhancing...';
+    // Whether the press has been out long enough to say it is still being written.
+    const [longWait, setLongWait] = useState(false);
+    useEffect(() => {
+        if (!isEnhancing) {
+            setLongWait(false);
+            return;
+        }
+        const timeoutId = window.setTimeout(() => setLongWait(true), ENHANCE_LONG_WAIT_NOTE_AFTER_MS);
+        return () => window.clearTimeout(timeoutId);
+    }, [isEnhancing]);
     // The prompt and the parent's callbacks as they are now. The box stays open while
     // the enhancer works, so an answer is applied only to the words it was asked about,
     // and through the newest callback: the one drawn at the press would write a shot
@@ -123,6 +272,7 @@ export default function EnhancePromptButton({
         latest.current.onEnhanced(result.enhancedPrompt, result);
         latest.current.onResult?.(result);
         setWarnings(result.warnings?.filter((warning) => warning.severity !== 'blocking'));
+        setFellBackNote(result.fellBackNote ?? null);
     };
 
     // A press that ends after its button has gone may still have been paid for, or refunded. The
@@ -146,6 +296,7 @@ export default function EnhancePromptButton({
         setError(null);
         setWarnings(undefined);
         setOffer(null);
+        setFellBackNote(null);
 
         try {
             let requestContext = context;
@@ -164,7 +315,15 @@ export default function EnhancePromptButton({
                 selectedModel,
                 prompt: sentPrompt,
                 context: { ...requestContext, enhancementLevel: level },
-            }, { account: pressAccount, signal: gone });
+                writer,
+            }, {
+                account: pressAccount,
+                signal: gone,
+                // The balance after the hold, shown while the prompt is written (max review of PR 1133).
+                onBalance: (remainingCredits) => {
+                    if (!gone.aborted) latest.current.onCreditsUpdate(remainingCredits);
+                },
+            });
 
             if (gone.aborted) {
                 readBalanceAgain();
@@ -229,19 +388,38 @@ export default function EnhancePromptButton({
     }, [error]);
 
     const isToolbar = variant === 'toolbar';
+    // The service debits by the same list, so the price on the button is the charge.
+    const priceLabel = enhanceWriterPriceLabel(writer);
+    // The button names who writes the press, "Enhance · Fast", as the app's does, so the picker
+    // beside it reads as the writer (owner, 2026-12-20: "in the text here say, enhance, fast 2 credits").
+    const buttonWords = isEnhancing ? loadingLabel : enhanceButtonWords(label, writer);
     // The price as a phrase of its own: the two spans can run together ("Enhance2 credits").
-    const enhanceLabel = `${isEnhancing ? loadingLabel : label}, ${ENHANCEMENT_PRICE_LABEL}`;
+    const enhanceLabel = `${buttonWords}, ${priceLabel}`;
 
-    const levelToggle = showLevelToggle ? (
-        <SegmentedControl
-            fill={false}
-            size="compact"
-            ariaLabel="Enhancement level"
-            options={ENHANCEMENT_LEVEL_OPTIONS}
-            value={level}
-            onChange={setLevel}
-        />
-    ) : null;
+    // Who writes it, beside Full and Light, which say how much it rewrites. A native select: the
+    // browser's own list, keyboard and screen-reader reading, with each writer's price in it.
+    const writerPicker = (
+        <label className="relative flex min-h-9 items-center">
+            <span className="sr-only">Enhance writer</span>
+            <select
+                ref={writerFieldRef}
+                value={writer}
+                onChange={(event) => chooseWriter(readEnhanceWriterChoice(event.target.value))}
+                disabled={isEnhancing}
+                title="Who writes your Enhance"
+                className="ui-focus-ring min-h-9 cursor-pointer appearance-none rounded-full border border-white/10 bg-zinc-900/40 py-1.5 pl-3 pr-7 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+                {ENHANCE_WRITER_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                        {`${option.label} · ${enhanceWriterPriceLabel(option.id)}`}
+                    </option>
+                ))}
+            </select>
+            <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 h-3 w-3 text-zinc-500" />
+        </label>
+    );
+
+    const levelToggle = showLevelToggle ? <EnhancementLevelToggle level={level} onChange={setLevel} /> : null;
 
     const undoButton = canUndo ? (
         <button
@@ -267,6 +445,14 @@ export default function EnhancePromptButton({
 
     const notes = (
         <>
+            {isEnhancing && longWait && (
+                <p className="px-1 text-xs text-zinc-500" role="status">{ENHANCE_LONG_WAIT_NOTE}</p>
+            )}
+
+            {!isEnhancing && fellBackNote && (
+                <p className="px-1 text-xs text-zinc-500" role="status">{fellBackNote}</p>
+            )}
+
             {canUseOffer && (
                 <p className="px-1 text-xs text-zinc-500" role="status">Your edits were kept.</p>
             )}
@@ -311,23 +497,22 @@ export default function EnhancePromptButton({
                     >
                         <span className="flex items-center gap-2">
                             {isEnhancing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                            {isEnhancing ? loadingLabel : label}
+                            {buttonWords}
                         </span>
                         {/* The price keeps to one line: where the tile is too narrow for both it takes the next. */}
                         {isEnhancing ? null : (
                             <span className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] ${canEnhance ? PRICE_READY_CLASS : PRICE_IDLE_CLASS}`}>
-                                {ENHANCEMENT_PRICE_LABEL}
+                                {priceLabel}
                             </span>
                         )}
                     </button>
                 </div>
-                {levelToggle || undoButton || offerButton ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {levelToggle}
-                        {undoButton}
-                        {offerButton}
-                    </div>
-                ) : null}
+                <div className="relative flex flex-wrap items-center gap-2">
+                    {levelToggle}
+                    {writerPicker}
+                    {undoButton}
+                    {offerButton}
+                </div>
                 {notes}
             </div>
         );
@@ -336,7 +521,7 @@ export default function EnhancePromptButton({
     return (
         <div className="flex flex-col gap-1.5 mb-2">
             {/* One height for the row, the level control's 36px, and it wraps where a shot card is narrow. */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex flex-wrap items-center gap-2">
                 <button
                     onClick={handleEnhance}
                     disabled={!canEnhance}
@@ -350,13 +535,15 @@ export default function EnhancePromptButton({
                     ) : (
                         <Sparkles className={`w-3.5 h-3.5 transition-all ${canEnhance ? 'group-hover:scale-110' : ''}`} />
                     )}
-                    <span>{isEnhancing ? loadingLabel : label}</span>
+                    <span>{buttonWords}</span>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${canEnhance ? PRICE_READY_CLASS : PRICE_IDLE_CLASS}`}>
-                        {ENHANCEMENT_PRICE_LABEL}
+                        {priceLabel}
                     </span>
                 </button>
 
                 {levelToggle}
+
+                {writerPicker}
 
                 {undoButton}
 

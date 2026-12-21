@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
-import { layoutStudioCommandFor, layoutStudioKeyTargetOf, type LayoutStudioCommand } from '@/lib/layout-studio-keymap';
+import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
+import { layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
   SAMPLE_LAYOUT_SCENE_ID,
@@ -14,15 +15,7 @@ import {
 import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutSaveCoordinator, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
-import {
-  clampToShot,
-  createLayoutStudioStore,
-  initialLayoutStudioState,
-  shotDuration,
-  shotFps,
-  type LayoutStudioStore,
-} from '@/lib/layout-studio-store';
-import { snapToFrame, stepFrames } from '@/lib/layout-studio-timeline-math';
+import { createLayoutStudioStore, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
@@ -85,78 +78,6 @@ function createStudio(): LayoutStudio {
   return { store, controller, saves, openId };
 }
 
-type LayoutStudioTransportCommand = Extract<
-  LayoutStudioCommand,
-  { kind: 'togglePlay' | 'stepFrames' | 'stepSeconds' | 'toStart' | 'toEnd' | 'toggleCameraView' }
->;
-type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioTransportCommand | { kind: 'openHelp' }>;
-
-/** Runs a key's editing command: the same calls the panels' buttons make. */
-export function runLayoutStudioEdit({ store, controller }: Pick<LayoutStudio, 'store' | 'controller'>, command: LayoutStudioEditCommand): void {
-  const state = store.getState();
-  switch (command.kind) {
-    case 'undo':
-      controller.undo();
-      return;
-    case 'redo':
-      controller.redo();
-      return;
-    case 'duplicate':
-      controller.duplicateSelected();
-      return;
-    case 'remove':
-      // A key pressed with nothing selected is a slip, not a request to be told off for.
-      if (state.selection) controller.removeSelected();
-      return;
-    case 'gizmo':
-      store.setState({ gizmo: command.gizmo });
-      return;
-    case 'toggleMarkTool':
-      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
-      return;
-    case 'mode':
-      store.setState({ mode: command.mode, tool: null });
-      return;
-    case 'letGo':
-      store.setState(state.tool ? { tool: null } : { selection: null });
-      return;
-  }
-}
-
-function isTransportCommand(command: LayoutStudioCommand): command is LayoutStudioTransportCommand {
-  return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView'].includes(command.kind);
-}
-
-/** Runs a transport command against the store. The one place the clock is moved from the page. */
-export function runLayoutStudioCommand(store: LayoutStudioStore, command: LayoutStudioTransportCommand): void {
-  const state = store.getState();
-  const duration = shotDuration(state);
-  const fps = shotFps(state);
-  switch (command.kind) {
-    case 'togglePlay':
-      // Play from the end starts the shot again.
-      store.setState(
-        state.playing ? { playing: false } : { playing: true, time: state.time >= duration ? 0 : state.time },
-      );
-      return;
-    case 'stepFrames':
-      store.setState({ playing: false, time: stepFrames(state.time, command.frames, fps, duration) });
-      return;
-    case 'stepSeconds':
-      store.setState({ playing: false, time: snapToFrame(clampToShot(state, state.time + command.seconds), fps, duration) });
-      return;
-    case 'toStart':
-      store.setState({ playing: false, time: 0 });
-      return;
-    case 'toEnd':
-      store.setState({ playing: false, time: duration });
-      return;
-    case 'toggleCameraView':
-      store.setState({ lookThrough: !state.lookThrough });
-      return;
-  }
-}
-
 export default function LayoutStudioClient() {
   // One studio for this page, made once: nothing about it lives at module level.
   const [studio] = useState(createStudio);
@@ -197,10 +118,13 @@ export default function LayoutStudioClient() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
-    // On the studio's own root, not the window: a key pressed elsewhere in the app is not ours.
+    // Help is a dialog of its own outside the root: while it is open its keys are its own.
+    if (!root || helpOpen) return;
+    // Heard on the document, acted on only when pressed in the studio or with nothing focused: a
+    // key pressed elsewhere in the app is not ours, and a key pressed before anything in the
+    // studio has the focus (it goes to the body, never to the root) still is.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || !layoutStudioHearsKey(event.target, root)) return;
       const command = layoutStudioCommandFor(
         {
           key: event.key,
@@ -215,12 +139,12 @@ export default function LayoutStudioClient() {
       if (!command) return;
       event.preventDefault();
       if (command.kind === 'openHelp') setHelpOpen(true);
-      else if (isTransportCommand(command)) runLayoutStudioCommand(store, command);
+      else if (isLayoutStudioTransportCommand(command)) runLayoutStudioCommand(store, command);
       else runLayoutStudioEdit(studio, command);
     };
-    root.addEventListener('keydown', onKeyDown);
-    return () => root.removeEventListener('keydown', onKeyDown);
-  }, [store, studio, roomy, loadState]);
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [store, studio, roomy, loadState, helpOpen]);
 
   if (!roomy) {
     return (
