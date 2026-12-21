@@ -20,6 +20,7 @@ import { openCreditTopUp } from '@/lib/credit-top-up';
 import { isUnconfirmedOutcome, readJsonResponse } from '@/lib/read-json-response';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
+import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
   ANIME_STUDIO_DURATIONS,
@@ -66,6 +67,9 @@ export default function AnimeStudioClient() {
   const [recent, setRecent] = useState<AnimeStudioRunView[]>([]);
   // One key per scene the person composes: a retry after a lost answer starts it, and charges it, once.
   const keyRef = useRef<string | null>(null);
+  // The server draws the idea field, so text typed before the page's script ran is handed over.
+  const ideaRef = useRef<HTMLTextAreaElement>(null);
+  useTypedBeforeHydration(ideaRef, { drawn: '', enabled: true, onTyped: setIdea });
 
   useEffect(() => {
     if (!frameFile) {
@@ -247,6 +251,7 @@ export default function AnimeStudioClient() {
             <label htmlFor="anime-studio-idea" className="text-sm font-bold text-white">Your idea</label>
             <textarea
               id="anime-studio-idea"
+              ref={ideaRef}
               value={idea}
               maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
               onChange={(event) => setIdea(event.target.value)}
