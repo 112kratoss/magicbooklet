@@ -247,7 +247,8 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await expect(promptBox(page)).toHaveValue(WORDS);
 
   // Back on a clip model the mark is as it was left and the lines are back.
-  await pickModel(page, /^Seedance 2\.5/);
+  // Not Seedance 2.5 Flash, which the same words begin and which takes no clip.
+  await pickModel(page, /^Seedance 2\.5(?! Flash)/);
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5');
   await expect(promptBox(page)).toHaveValue(`${SEEDANCE_LINES}\n\n${WORDS}`);
   await expect.poll(() => clipOrder(page)).toEqual(['Video reference 2*', 'Video reference 1']);

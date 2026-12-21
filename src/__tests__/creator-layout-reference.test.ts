@@ -11,7 +11,8 @@ import {
   withoutLayoutClip,
   type LayoutRoleClip,
 } from '@/lib/creator-layout-reference';
-import { layoutRoleLines, withLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
+import { getVideoDurationRange, isValidVideoDuration, VIDEO_MODELS, videoLengthOptions, type VideoModelId } from '@/lib/client-generation-models';
+import { LAYOUT_GRAMMAR_BY_MODEL, layoutRoleLines, withLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 
 /**
  * The web video creator's layout role: what marking a reference video, taking the mark off,
@@ -209,6 +210,29 @@ describe('the run’s length', () => {
   it('is left alone for a clip whose length was not read', () => {
     expect(layoutLengthOutcome({ clipSeconds: null, lengths, modelName: 'Seedance 2.5' }))
       .toEqual({ duration: null, note: 'The clip’s length could not be read, so the duration is unchanged.' });
+  });
+
+  // The lengths the page offers on a model, as its length control lists them.
+  const pageLengths = (modelId: VideoModelId) => videoLengthOptions(getVideoDurationRange(modelId), VIDEO_MODELS[modelId].durations);
+
+  it('is a length the model takes, on every model a clip can be marked on', () => {
+    for (const modelId of Object.keys(LAYOUT_GRAMMAR_BY_MODEL) as VideoModelId[]) {
+      const offered = pageLengths(modelId);
+      expect(offered.length, modelId).toBeGreaterThan(0);
+      for (const clipSeconds of [1, 3.4, 5, 7.6, 12.4, 26.6, 41]) {
+        const fitted = layoutLengthOutcome({ clipSeconds, lengths: offered, modelName: VIDEO_MODELS[modelId].displayName }).duration;
+        expect(fitted === null ? false : isValidVideoDuration(modelId, fitted), `${modelId} at ${clipSeconds}s gave ${fitted}`).toBe(true);
+      }
+    }
+  });
+
+  it('follows a clip on Seedance 2.6, each second from 4 to 30', () => {
+    const offered = pageLengths('seedance-2-6');
+    expect([offered[0], offered.at(-1), offered.length]).toEqual([4, 30, 27]);
+    expect(layoutLengthOutcome({ clipSeconds: 26.6, lengths: offered, modelName: 'Seedance 2.6' }))
+      .toEqual({ duration: 27, note: 'Duration set to 27s, the nearest to the clip’s 26.6s.' });
+    expect(layoutLengthOutcome({ clipSeconds: 41, lengths: offered, modelName: 'Seedance 2.6' }))
+      .toEqual({ duration: 30, note: 'Duration set to 30s: the clip is 41.0s and Seedance 2.6’s longest run is 30s.' });
   });
 
   describe('after a model switch', () => {

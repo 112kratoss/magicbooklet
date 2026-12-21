@@ -46,6 +46,8 @@ describe('which models take a layout', () => {
   it('names each attachment as the model’s own prompts do', () => {
     expect(layoutGrammarForModel('seedance-2-5')).toBe('numbered');
     expect(layoutGrammarForModel('seedance-2-mini')).toBe('numbered');
+    // Seedance 2.6 is prompted as Seedance 2.5 is.
+    expect(layoutGrammarForModel('seedance-2-6')).toBe('numbered');
     expect(layoutGrammarForModel('wan-3.0')).toBe('joined');
     expect(layoutGrammarForModel('happywan')).toBe('joined');
     expect(layoutGrammarForModel('wan-2.7')).toBe('lowercase');
@@ -54,7 +56,8 @@ describe('which models take a layout', () => {
   });
 
   it('offers no layout on a model that takes no clip', () => {
-    for (const modelId of ['kling-4.0', 'veo-3.1', 'kling-3.0-video', 'happywan-prime', 'toString']) {
+    // Seedance 2.5 Flash is of the family and takes no clip.
+    for (const modelId of ['kling-4.0', 'veo-3.1', 'kling-3.0-video', 'happywan-prime', 'seedance-2-5-flash', 'toString']) {
       expect(layoutGrammarForModel(modelId)).toBeNull();
       expect(modelTakesLayout(modelId)).toBe(false);
     }
@@ -64,6 +67,10 @@ describe('which models take a layout', () => {
     expect(LAYOUT_DOCUMENTED_MODEL_IDS).toEqual(['seedance-2-5']);
     expect(modelFollowsLayout('seedance-2-5')).toBe(true);
     expect(modelFollowsLayout('seedance-2')).toBe(false);
+    // Its reference documents the clip field, not that a run follows a blocking clip.
+    expect(modelFollowsLayout('seedance-2-6')).toBe(false);
+    expect(layoutModelLine({ id: 'seedance-2-6', name: 'Seedance 2.6' }, 'Seedance 2.5'))
+      .toBe('Seedance 2.6 may follow a layout only loosely. Seedance 2.5 is the model documented to follow one.');
     expect(LAYOUT_DOCUMENTED_MODEL_IDS.every(modelTakesLayout)).toBe(true);
   });
 });
