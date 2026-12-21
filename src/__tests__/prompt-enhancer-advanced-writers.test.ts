@@ -62,6 +62,7 @@ function stubFetch(respond: (sent: Sent, index: number) => Response | Promise<Re
 
 describe('an Advanced Enhance', () => {
   let timeouts: Array<{ ms: number; deadline: AbortController }>;
+  let nowMs: number;
 
   beforeEach(() => {
     vi.stubEnv('KIE_AI_API_KEY', 'test-key');
@@ -70,6 +71,11 @@ describe('an Advanced Enhance', () => {
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.mocked(recordProviderFetchAttempt).mockClear();
+    // The clock stands still unless a test moves it. A send's timeout is what is left of a budget
+    // counted from its start, so a real clock that crossed a millisecond between the start and the
+    // send gave 114,999 for 115,000 and failed main's Quality on a slow runner (2026-12-21).
+    nowMs = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
     // Each send's timeout is a signal the test can end by hand, and its length is read.
     timeouts = [];
     vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
@@ -106,6 +112,17 @@ describe('an Advanced Enhance', () => {
     });
     expect(timeouts.map((timeout) => timeout.ms)).toEqual([PROMPT_ENHANCER_ADVANCED_BUDGET_MS]);
     expect(vi.mocked(recordProviderFetchAttempt).mock.calls.map((call) => call[0])).toEqual([PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE]);
+  });
+
+  it('gives the send what is left of the budget, counted from the start, never more', async () => {
+    // A clock that moves on every read, as a slow runner's does between two lines.
+    vi.spyOn(Date, 'now').mockImplementation(() => nowMs++);
+    stubFetch(() => responsesAnswer(PLAN));
+
+    await callPromptEnhancerWithWriter('gpt-6.3-astra', 'system prompt', 'user prompt', options);
+    expect(timeouts).toHaveLength(1);
+    expect(timeouts[0].ms).toBeLessThan(PROMPT_ENHANCER_ADVANCED_BUDGET_MS);
+    expect(timeouts[0].ms).toBeGreaterThan(PROMPT_ENHANCER_ADVANCED_BUDGET_MS - 10);
   });
 
   it('asks Gemini 4 Argon on its chat endpoint, reasoning high, with the schema as response_format', async () => {
