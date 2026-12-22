@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
+import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
+import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
   forgetLayoutCreateKey,
@@ -61,6 +63,8 @@ export interface LayoutStudio {
   controller: LayoutStudioController;
   saves: LayoutSaveCoordinator;
   deliver: LayoutDeliver;
+  /** Carries the session on the studio's requests, for the account it was opened by. */
+  requests: LayoutSessionFetch;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
@@ -107,7 +111,7 @@ function newLayoutState(from: LayoutStart) {
  * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
  * the first change they make to it.
  */
-function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): LayoutStudio {
+function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, onStored?: (id: string) => void): LayoutStudio {
   const openId = open.kind === 'layout' ? open.id : null;
   const start = open.kind === 'new' ? open.from : null;
   // The entry of a new layout that was changed on an earlier visit (before a reload, or before
@@ -118,7 +122,8 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
-  const api = createLayoutStudioApi();
+  const requests = createLayoutSessionFetch(session);
+  const api = createLayoutStudioApi(requests.fetch);
   const saves = createLayoutSaveCoordinator({
     store,
     api,
@@ -140,8 +145,8 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
       window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href);
     },
   });
-  const deliver = createLayoutDeliver({ store, api, saves });
-  return { store, controller, saves, deliver, openId, start, resume };
+  const deliver = createLayoutDeliver({ store, api, saves, accountId: session?.user.id });
+  return { store, controller, saves, deliver, requests, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -157,7 +162,9 @@ export default function LayoutStudioClient({
 }) {
   // One studio for this page, made once, from what the address asked for as the page opened:
   // nothing about it lives at module level. The page gives each layout a studio of its own (a key).
-  const [studio] = useState(() => createStudio(open, onStored));
+  const { session } = useAuth();
+  const [studio] = useState(() => createStudio(open, session, onStored));
+  useEffect(() => studio.requests.hold(session), [studio, session]);
   const { store, saves, openId } = studio;
 
   // Leaving for another page of the app, by a link or by Back, asks first where it would lose

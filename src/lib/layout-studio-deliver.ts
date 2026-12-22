@@ -29,6 +29,8 @@ export interface LayoutDeliverOptions {
   /** The encoder's module, fetched when first needed. */
   loadExporter?: () => Promise<LayoutExporter>;
   upload?: LayoutUploader;
+  /** Whose clips these are: they are not uploaded under a session another account has taken since. */
+  accountId?: string | null;
   /** Object URLs, for a test without a browser. */
   urls?: { create(blob: Blob): string; revoke(url: string): void };
 }
@@ -55,10 +57,10 @@ export interface LayoutDeliver {
   reset(): void;
 }
 
-const defaultUpload: LayoutUploader = async (file) => {
+const uploaderFor = (accountId: string | null | undefined): LayoutUploader => async (file) => {
   // The upload client brings the browser's Supabase client with it: fetched only when a clip is stored.
   const { uploadMediaToTemporaryStorage } = await import('./temporary-media-upload');
-  return (await uploadMediaToTemporaryStorage(file)).storagePath;
+  return (await uploadMediaToTemporaryStorage(file, accountId ? { userId: accountId } : {})).storagePath;
 };
 
 /** A file name a creator can find again: the layout's title, made safe. */
@@ -86,7 +88,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
   const { store, api, saves } = options;
   const loadExporter = options.loadExporter ?? (() => import('./layout-export'));
   const urls = options.urls ?? { create: (blob: Blob) => URL.createObjectURL(blob), revoke: (url: string) => URL.revokeObjectURL(url) };
-  let upload = options.upload ?? defaultUpload;
+  let upload = options.upload ?? uploaderFor(options.accountId);
   let source: LayoutCleanFrameSource | null = null;
   /** The making of a clip, for Cancel. */
   let making: AbortController | null = null;

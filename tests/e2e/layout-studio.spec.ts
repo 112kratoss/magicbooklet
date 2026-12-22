@@ -36,6 +36,9 @@ const FRAME = { width: 640, height: 360 };
 /** One request the page made to the layout routes, as the stand-in server saw it. */
 type LayoutCall = { method: string; path: string; body: ({ title?: string; docVersion?: number; doc?: unknown } & Record<string, unknown>) | null };
 
+/** What the page sends of the bypass session (`createE2ESession`). */
+const SESSION_BEARER = 'Bearer e2e-access-token';
+
 interface LayoutServer {
   calls: LayoutCall[];
   /** What the next PATCH is answered with, once: a newer version on the server. */
@@ -58,6 +61,10 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
     const exportsRoute = new URL(request.url()).pathname.endsWith('/exports');
+    // As the real routes: they know the account by this header alone, and read no cookie.
+    if (request.headers().authorization !== SESSION_BEARER) {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }) });
+    }
     const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });

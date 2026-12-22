@@ -88,6 +88,16 @@ export function toolFailure(
   });
 }
 
+/** The creator's limit for an action is spent: how long to wait, in words and as data. */
+export function rateLimited(retryAfterSeconds: number | undefined): CallToolResult {
+  const wait = retryAfterSeconds ?? 60;
+  return toolFailure(
+    MCP_ERROR_CODES.RATE_LIMITED,
+    `The creator's limit for this action is spent for now. Wait ${wait} seconds, then try again.`,
+    { retry_after_seconds: wait },
+  );
+}
+
 /** Whether a result is a failure, and its code when it is. */
 export function toolFailureCode(result: CallToolResult): string | null {
   if (!result.isError) return null;
