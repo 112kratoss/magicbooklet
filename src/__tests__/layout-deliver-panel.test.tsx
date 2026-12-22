@@ -350,6 +350,21 @@ describe("Deliver's panel", () => {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
+  it('says that an agent’s change waits, while a clip that was not saved holds it back', () => {
+    const { store, show, clip } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const words = LAYOUT_STUDIO_WORDS.deliver.agentChangeWaits;
+    act(() => store.setState({ layoutId: 'layout-1', docVersion: 4, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'failed' } }));
+    expect(screen.queryByText(words)).toBeNull();
+    act(() => store.setState({ agentChange: { layoutId: 'layout-1', docVersion: 5 } }));
+    expect(screen.getByText(words).closest('[role="status"]')).toBeTruthy();
+    // Taken since, or of a layout this one was copied from.
+    act(() => store.setState({ docVersion: 5 }));
+    expect(screen.queryByText(words)).toBeNull();
+    act(() => store.setState({ docVersion: 1, layoutId: 'the-copy' }));
+    expect(screen.queryByText(words)).toBeNull();
+  });
+
   it('keeps the focus with the actions, and says how storing ended, when "Try again" is pressed', () => {
     const { store, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));

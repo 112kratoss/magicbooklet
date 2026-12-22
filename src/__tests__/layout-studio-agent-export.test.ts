@@ -7,9 +7,9 @@ import { createLayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import type { LayoutExportAnswer, LayoutExportClaimAnswer, LayoutExportReport, LayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver } from '@/lib/layout-studio-deliver';
-import { layoutExportIsDrawing, type LayoutStudioState } from '@/lib/layout-studio-store';
+import { createViewportHost, layoutExportIsDrawing, type LayoutStudioState } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import type { LayoutCleanFrameSource } from '@/lib/layout-view-host';
+import type { LayoutCleanFrameSource, ViewportHostState } from '@/lib/layout-view-host';
 
 import { sampleStudioStore } from './layout-studio-test-support';
 
@@ -33,9 +33,11 @@ function studio(more: Partial<LayoutStudioState> = {}, busy = { now: false }) {
   store.setState({ doc: staged.doc });
   const controller = createLayoutStudioController(store);
   let release: ((outcome: LayoutExportOutcome) => void) | null = null;
-  const drawn: Array<{ sceneId: string | null; shotId: string | null }> = [];
+  // What the 3D view is told, which is what the frames are drawn from.
+  const view = createViewportHost(store);
+  const drawn: ViewportHostState[] = [];
   const exportLayoutClip = vi.fn((_source: LayoutCleanFrameSource, plan: { durationS: number }, options: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal }) => {
-    drawn.push({ sceneId: store.getState().sceneId, shotId: store.getState().shotId });
+    drawn.push(view.getState());
     options.onProgress?.(84, 168);
     return new Promise<LayoutExportOutcome>((resolve) => {
       release = resolve;
@@ -83,7 +85,7 @@ describe('a clip an agent asked for', () => {
     const h = studio();
     const done = h.agentExport.offer(h.request());
     await h.drawing();
-    expect(h.store.getState().agentExport).toEqual({ phase: 'drawing', askedBy: 'Claude', shotName: h.store.getState().doc!.scenes[0]!.shots[0]!.name, done: 84, total: 168 });
+    expect(h.store.getState().agentExport).toEqual({ phase: 'drawing', askedBy: 'Claude', sceneId: 'scene-1', shotId: 'shot-1', shotName: h.store.getState().doc!.scenes[0]!.shots[0]!.name, done: 84, total: 168 });
     h.finishDrawing();
     await done;
     expect(h.claimExportRequest).toHaveBeenCalledWith('layout-1', 'request-1', 'token-1');
@@ -96,21 +98,25 @@ describe('a clip an agent asked for', () => {
     expect(h.store.getState().deliver).toMatchObject({ phase: 'idle', clip: null, exportId: null });
   });
 
-  it('draws a shot that is not open, and puts the creator back where they were', async () => {
-    const selection = { kind: 'camera' } as const;
+  it('draws a shot that is not open before the view alone: what the creator has open, selected and playing is not touched', async () => {
+    const selection = { kind: 'entity', entityId: 'kenji' } as const;
     const h = studio({ mode: 'shoot', selection, time: 2, playing: true });
+    const theirs = { mode: 'shoot', sceneId: 'scene-1', shotId: 'shot-1', selection, time: 2, playing: true };
     const done = h.agentExport.offer(h.request({ shotId: 'shot-2' }));
     await h.drawing();
-    expect(h.drawn).toEqual([{ sceneId: 'scene-1', shotId: 'shot-2' }]);
-    expect(h.store.getState()).toMatchObject({ mode: 'shoot', playing: false });
+    expect(h.drawn).toMatchObject([{ sceneId: 'scene-1', shotId: 'shot-2', selection: null, time: 0, playing: false, readOnly: true }]);
+    expect(h.store.getState()).toMatchObject({ ...theirs, readOnly: false });
     expect(h.exportLayoutClip.mock.calls[0]![1].durationS).toBe(6);
+    // Selecting something else, or opening another shot, is theirs to do and ends nothing.
+    h.store.setState({ selection: { kind: 'camera' }, shotId: 'shot-2' });
     h.finishDrawing();
     await done;
-    expect(h.store.getState()).toMatchObject({ mode: 'shoot', shotId: 'shot-1', selection, time: 2, playing: true });
+    expect(h.store.getState()).toMatchObject({ ...theirs, selection: { kind: 'camera' }, shotId: 'shot-2' });
     expect(h.recordExport.mock.calls[0]![1]).toMatchObject({ shotId: 'shot-2', durationS: 6 });
+    expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
   });
 
-  it('holds the layout from before the claim to the last frame, and lets it go while the clip is sent', async () => {
+  it('holds the layout while it is drawn, and at no other time', async () => {
     const h = studio();
     let answer!: (value: LayoutExportClaimAnswer) => void;
     h.claimExportRequest.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
@@ -118,12 +124,12 @@ describe('a clip an agent asked for', () => {
     h.upload.mockReturnValueOnce(new Promise((resolve) => (sent = resolve)));
     const rename = () => h.controller.commit('Named', [{ op: 'update_shot', shotId: 'shot-1', name: '9Z' }]);
     const done = h.agentExport.offer(h.request());
-    expect(layoutExportIsDrawing(h.store.getState())).toBe(true);
-    expect(rename()).toBe(false);
-    expect(h.store.getState().notice?.text).toBe(LAYOUT_STUDIO_WORDS.agentExport.wait);
+    expect(layoutExportIsDrawing(h.store.getState())).toBe(false);
+    expect(h.store.getState().agentExport).toBeNull();
     answer({ ok: true, askedBy: null });
     await h.drawing();
     expect(rename()).toBe(false);
+    expect(h.store.getState().notice?.text).toBe(LAYOUT_STUDIO_WORDS.agentExport.wait);
     h.finishDrawing();
     await vi.waitFor(() => expect(h.store.getState().agentExport?.phase).toBe('storing'));
     expect(rename()).toBe(true);
@@ -132,6 +138,89 @@ describe('a clip an agent asked for', () => {
     // Drawn before the edit, so it is recorded as the version it was drawn from.
     expect(h.recordExport.mock.calls[0]![1].docVersion).toBe(4);
     expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
+  });
+
+  describe('with something begun while it was being claimed', () => {
+    /** A claim that is answered once the creator has begun, and a clock that moves when told to. */
+    const begun = async (begin: (h: ReturnType<typeof studio>) => void) => {
+      const h = studio();
+      let answer!: (value: LayoutExportClaimAnswer) => void;
+      h.claimExportRequest.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      const looks: Array<() => void> = [];
+      h.pause.mockImplementation(() => new Promise<void>((resolve) => void looks.push(resolve)));
+      const done = h.agentExport.offer(h.request());
+      begin(h);
+      answer({ ok: true, askedBy: 'Claude' });
+      const look = async () => {
+        await vi.waitFor(() => expect(looks.length).toBeGreaterThan(0));
+        looks.shift()!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      return { ...h, done, look };
+    };
+
+    it('waits for it to be over, with the layout not held and its lease kept, and then draws', async () => {
+      const h = await begun(({ busy }) => (busy.now = true));
+      await vi.waitFor(() => expect(h.store.getState().agentExport).toMatchObject({ phase: 'waiting', askedBy: 'Claude' }));
+      expect(layoutExportIsDrawing(h.store.getState())).toBe(false);
+      expect(h.timers).toMatchObject([{ ms: 45_000, cleared: false }]);
+      await h.look();
+      expect(h.exportLayoutClip).not.toHaveBeenCalled();
+      h.busy.now = false;
+      await h.look();
+      await h.drawing();
+      expect(h.store.getState().agentExport?.phase).toBe('drawing');
+      h.finishDrawing();
+      await h.done;
+      expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
+    });
+
+    it('waits for the creator’s own export too', async () => {
+      const own = (h: ReturnType<typeof studio>, phase: 'drawing' | 'ready') => h.store.setState({ deliver: { ...h.store.getState().deliver, phase } });
+      const h = await begun((studioOf) => own(studioOf, 'drawing'));
+      await h.look();
+      expect(h.exportLayoutClip).not.toHaveBeenCalled();
+      own(h, 'ready');
+      await h.look();
+      await h.drawing();
+      h.finishDrawing();
+      await h.done;
+    });
+
+    it('is not made of a layout they changed: the change stays, and the agent is told why', async () => {
+      const h = await begun(({ controller }) => controller.setLabel('kenji', 'MINE'));
+      await h.done;
+      expect(h.exportLayoutClip).not.toHaveBeenCalled();
+      expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ failure: 'layout_changed' });
+      expect(JSON.stringify(h.store.getState().doc)).toContain('MINE');
+      expect(h.say).toHaveBeenCalledWith('failed', 'Claude');
+    });
+
+    it('can be stopped while it waits, and ends when the studio is left', async () => {
+      const stopped = await begun(({ busy }) => (busy.now = true));
+      await vi.waitFor(() => expect(stopped.store.getState().agentExport?.phase).toBe('waiting'));
+      stopped.agentExport.stop();
+      expect(stopped.store.getState().agentExport).toBeNull();
+      await stopped.look();
+      await stopped.done;
+      expect(stopped.finishExportRequest.mock.calls[0]![3]).toEqual({ failure: 'stopped' });
+      const left = await begun(({ busy }) => (busy.now = true));
+      left.deliver.attachFrames(null);
+      await left.look();
+      await left.done;
+      expect(left.finishExportRequest.mock.calls[0]![3]).toEqual({ failure: 'editor_gone' });
+    });
+
+    it('is given up after ten minutes of it, with a reason of its own', async () => {
+      const h = studio();
+      h.claimExportRequest.mockImplementationOnce(async () => {
+        h.busy.now = true;
+        return { ok: true, askedBy: 'Claude' };
+      });
+      await h.agentExport.offer(h.request());
+      expect(h.pause.mock.calls).toHaveLength(600_000 / 250);
+      expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ failure: 'editor_busy' });
+    });
   });
 
   it.each([
@@ -171,20 +260,26 @@ describe('a clip an agent asked for', () => {
     expect(h.exportLayoutClip).not.toHaveBeenCalled();
   });
 
-  it('lets the layout go at once when the claim gets no answer, and waits before it tries again', async () => {
+  it('asks again itself where the claim got no answer, since the server may have taken it', async () => {
     const h = studio();
-    let waited!: () => void;
-    h.pause.mockReturnValueOnce(new Promise<void>((resolve) => (waited = resolve)));
     h.claimExportRequest.mockResolvedValueOnce({ ok: false, reason: 'failed' });
-    const first = h.agentExport.offer(h.request());
-    await vi.waitFor(() => expect(h.pause).toHaveBeenCalled());
-    expect(h.store.getState().agentExport).toBeNull();
-    await h.agentExport.offer(h.request());
-    expect(h.claimExportRequest).toHaveBeenCalledTimes(1);
-    waited();
-    await first;
-    void h.agentExport.offer(h.request());
-    expect(h.claimExportRequest).toHaveBeenCalledTimes(2);
+    const done = h.agentExport.offer(h.request());
+    await h.drawing();
+    expect(h.pause.mock.calls).toEqual([[15_000]]);
+    expect(h.claimExportRequest.mock.calls).toEqual([['layout-1', 'request-1', 'token-1'], ['layout-1', 'request-1', 'token-1']]);
+    h.finishDrawing();
+    await done;
+
+    const never = studio();
+    never.claimExportRequest.mockResolvedValue({ ok: false, reason: 'failed' });
+    await never.agentExport.offer(never.request());
+    expect(never.claimExportRequest).toHaveBeenCalledTimes(5);
+    expect(never.finishExportRequest).not.toHaveBeenCalled();
+    const moved = studio();
+    moved.claimExportRequest.mockResolvedValue({ ok: false, reason: 'failed' });
+    moved.pause.mockImplementationOnce(async () => moved.store.setState({ docVersion: 5 }));
+    await moved.agentExport.offer(moved.request());
+    expect(moved.claimExportRequest).toHaveBeenCalledTimes(1);
   });
 
   it('is one at a time, and each only once', async () => {

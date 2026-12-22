@@ -522,6 +522,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     snapToGround() {
       if (selectedEntityIds(store.getState().selection).length === 0) return say(EDITS.nothingSelected, 'refused');
+      if (heldByExport()) return;
       view?.snapSelectionToGround();
     },
     addMarkHere() {

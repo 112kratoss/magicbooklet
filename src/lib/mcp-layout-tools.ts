@@ -554,7 +554,9 @@ function noClipWords(request: LayoutExportRequestRecord, url: string): string {
     case 'unsupported':
       return `The browser the studio is open in cannot make a clip. Ask the person to open ${url} in Chrome or Edge on a computer, then request it again.`;
     case 'layout_changed':
-      return 'The layout changed before a studio took the request. Request it again for the layout as it is now.';
+      return 'The layout changed before the clip was drawn. Request it again for the layout as it is now.';
+    case 'editor_busy':
+      return 'The person was in the middle of something in the studio, such as a field they were typing in, and it is never taken from under them. Ask them to finish, then request it again.';
     case 'no_editor':
       return `No studio took it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. The studio must be open on this layout: ask the person to open ${url} on a computer and keep it in front, with nothing unsaved, then request it again.`;
     case 'editor_gone':

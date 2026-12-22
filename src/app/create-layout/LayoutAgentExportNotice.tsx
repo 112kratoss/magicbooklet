@@ -11,12 +11,12 @@ const words = LAYOUT_STUDIO_WORDS.agentExport;
 /**
  * Over the 3D view while this studio makes a clip an agent asked for: whose request it is, how far
  * it has got, and Stop. Nothing is shown while the request is only being claimed, since another
- * studio may have it; how it ended is the bar's to say.
+ * studio may have it (`agentExport` is null until it is this one's); how it ended is the bar's to say.
  */
 export default function LayoutAgentExportNotice() {
   const { agentExport } = useLayoutStudioActions();
   const state = useLayoutStudio((studio) => studio.agentExport);
-  if (!state || state.phase === 'taking') return null;
+  if (!state) return null;
   const drawing = state.phase === 'drawing';
 
   return (
@@ -39,7 +39,7 @@ export default function LayoutAgentExportNotice() {
           ) : null}
           <Text variant="bodySm" className="tabular-nums">
             {!drawing
-              ? words.storing
+              ? state.phase === 'waiting' ? words.waiting : words.storing
               : state.total > 0
                 ? LAYOUT_STUDIO_WORDS.deliver.progress(state.done, state.total)
                 : LAYOUT_STUDIO_WORDS.deliver.checking}

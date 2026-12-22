@@ -391,6 +391,11 @@ describe("an agent's change to the open layout", () => {
     dragging.busy.now = true;
     dragging.api.load.mockResolvedValue(newer(dragging.store.getState().doc!));
     expect(await dragging.saves.takeAgentChange(6)).toBe('later');
+    // What waits is on record, for Deliver to say of a clip that holds it back.
+    expect(dragging.store.getState().agentChange).toEqual({ layoutId: 'layout-1', docVersion: 6 });
+    const heard = dragging.store.getState();
+    expect(await dragging.saves.takeAgentChange(6)).toBe('later');
+    expect(dragging.store.getState()).toBe(heard);
     dragging.busy.now = false;
     expect(await dragging.saves.takeAgentChange(6)).toBe('taken');
   });

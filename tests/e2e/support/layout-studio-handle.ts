@@ -39,6 +39,7 @@ export type LayoutStudioHandle = {
   }>;
   cleanFrameDifference(a: { time: number; look: LayoutLook }, b: { time: number; look: LayoutLook }, size: { width: number; height: number }): number;
   snapSelectionToGround(): void;
+  subject(id: string): { x: number; z: number; page: { x: number; y: number }; gizmo: boolean } | null;
   gestures(): { kind: string }[];
   gesture(gesture: Record<string, unknown>): void;
   deliver: { useUploader(upload: (file: File) => Promise<string>): void };

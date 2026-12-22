@@ -69,8 +69,9 @@ export interface LayoutDeliver {
   /**
    * Draws a shot for an agent and records the clip as an export of the version named. It touches
    * nothing of the creator's: not the step they are on, what they selected or the clip Deliver
-   * holds; and a shot that is not the open one is open only while it is drawn. The caller holds the
-   * layout still (`agentExport` in the store) until `onDrawn`, or until this ends without one.
+   * holds; and a shot that is not the open one is put before the 3D view alone. The caller says
+   * the clip is being drawn (`agentExport` in the store, which holds the layout still and shows the
+   * view the clip's shot) until `onDrawn`, or until this ends without one.
    */
   makeForAgent(clip: LayoutAgentClip): Promise<{ ok: true; exportId: string } | { ok: false; reason: LayoutExportFailure }>;
   /** For the E2E spec, whose browser holds no session to upload under. */
@@ -241,8 +242,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
     },
 
     async makeForAgent({ sceneId, shotId, docVersion, signal, onProgress, onDrawn }) {
-      const opened = store.getState();
-      const { doc, layoutId } = opened;
+      const { doc, layoutId, title } = store.getState();
       const shot = shotOf({ doc, sceneId, shotId });
       if (!doc || !layoutId || !shot || !source || agentView) return { ok: false, reason: 'export_failed' };
       const view = new AbortController();
@@ -267,13 +267,11 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
           }),
         ]);
       const plan = planLayoutExport(shot);
-      const elsewhere = opened.sceneId !== sceneId || opened.shotId !== shotId;
       let made: Extract<Awaited<ReturnType<LayoutExporter['exportLayoutClip']>>, { ok: true }>;
-      // A shot that is playing would move the clock under the frames being drawn.
-      store.setState({ playing: false, ...(elsewhere ? { sceneId, shotId, selection: null, time: 0 } : {}) });
-      // The controller lets no edit through. A layout replaced whole, or another shot opened, ends it.
+      // The view is on this shot already and lets nothing be taken hold of (`stateForView` in the
+      // store), and the controller lets no edit through. A layout replaced whole ends it.
       const unwatch = store.subscribe((state) => {
-        if (state.doc === doc && state.sceneId === sceneId && state.shotId === shotId) return;
+        if (state.doc === doc) return;
         replaced = true;
         view.abort();
       });
@@ -288,17 +286,12 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         return ended('export_failed');
       } finally {
         unwatch();
-        // Back to where the creator was, where nothing else has moved them since.
-        if (!replaced) {
-          const { sceneId: scene, shotId: place, selection, time, playing } = opened;
-          store.setState(elsewhere ? { sceneId: scene, shotId: place, selection, time, playing } : { playing });
-        }
         if (agentView === view) agentView = null;
       }
       onDrawn();
 
       // From here the clip needs no view, and the creator may go on: it is of the version it was drawn from.
-      const stem = layoutClipFileName(opened.title).replace(/\.mp4$/, '');
+      const stem = layoutClipFileName(title).replace(/\.mp4$/, '');
       const sent: HeldClip['sent'] = {};
       for (let tries = 0; ; tries++) {
         try {

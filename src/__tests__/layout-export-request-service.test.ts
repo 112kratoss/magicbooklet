@@ -133,7 +133,7 @@ describe('what an open studio says', () => {
   it('asks nothing of the database for a request that says nothing it can use', async () => {
     for (const input of [
       {}, { action: 'claim' }, { action: 'claim', claimToken: 'mine' }, { action: 'delete', claimToken: TOKEN },
-      { action: 'finish', claimToken: TOKEN }, { action: 'finish', claimToken: TOKEN, failure: 'layout_changed' },
+      { action: 'finish', claimToken: TOKEN }, { action: 'finish', claimToken: TOKEN, failure: 'no_editor' },
       { action: 'finish', claimToken: TOKEN, failure: 'stopped', exportId: EXPORT },
     ]) {
       const { service, result } = await say(input, { status: 'finished' });

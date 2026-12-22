@@ -56,6 +56,8 @@ export const LAYOUT_STUDIO_WORDS = {
   agentExport: {
     anAgent: 'Your agent',
     title: (who: string, shot: string) => (shot ? `${who} asked for a clip of shot ${shot}` : `${who} asked for a clip of this layout`),
+    /** The creator is typing, dragging or exporting: nothing is held until they let go. */
+    waiting: 'It starts when you finish what you are doing.',
     storing: 'Saving the clip for it',
     stop: 'Stop',
     made: (who: string) => `Clip made for ${who}.`,
@@ -151,6 +153,8 @@ export const LAYOUT_STUDIO_WORDS = {
     finishedStored: (frames: number) => `Exported ${frames} frames. Saved to your account.`,
     finishedNotStored: (frames: number) => `Exported ${frames} frames. Not saved to your account.`,
     stale: 'The layout has changed since this clip was made.',
+    /** Under a clip that was not saved, which holds an agent's change back while it can be sent again. */
+    agentChangeWaits: 'Your agent changed this layout. Its change shows once the clip is saved, or when you leave Deliver.',
     player: 'The exported layout clip',
     firstFrame: 'First frame',
     lastFrame: 'Last frame',

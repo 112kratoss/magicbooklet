@@ -871,11 +871,16 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   one shot of the version the layout is at. The studio hears of it in the question where the layout is,
   claims it when it holds that version with nothing unsaved and its creator is not in the middle of
   something, draws and stores it as it does a creator's export, and finishes it with the export's id.
-  The layout is held still for the second or two of drawing, a notice names the agent
-  (`agent_oauth_clients.client_name`) and has Stop, and the creator's own clip in Deliver is untouched.
+  The claim holds nothing. What the creator began while it was on its way is waited for, up to ten
+  minutes, and an edit made meanwhile stays and ends the request. The layout is held still only while
+  the frames are drawn (a second or two for a short shot, longer for a long one): no gizmo, and the
+  fields take no typing. Another shot than the open one is shown to the 3D view alone, so what the
+  creator has selected stays. A notice names the agent (`agent_oauth_clients.client_name`) and has
+  Stop, and the creator's own clip in Deliver is untouched.
   A claim is a two-minute lease, renewed every 45 seconds, so a studio that is closed gives the request
   back. How a request ends (`error_code`): `stopped` by the person; `unsupported`, no encoder in that
-  browser; `export_failed` or `store_failed`; `layout_changed` before a studio took it; `no_editor`,
+  browser; `export_failed` or `store_failed`; `layout_changed` before it was drawn; `editor_busy`, the
+  creator never let go of what they were doing in the studio that took it; `no_editor`,
   nobody took it in ten minutes; `editor_gone`, a studio took it and went away. Each is answered with the
   next step, and with `studio_url` where the studio must be open. What has lapsed is settled by the next
   function that looks, so a request nobody asks about again keeps its last status:

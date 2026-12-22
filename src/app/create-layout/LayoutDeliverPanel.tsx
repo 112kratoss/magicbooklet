@@ -8,6 +8,7 @@ import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
 import { layoutHandOffAddress } from '@/lib/layout-studio-deliver';
+import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { shotOf } from '@/lib/layout-view-host';
@@ -72,7 +73,8 @@ export default function LayoutDeliverPanel() {
   const layoutId = useLayoutStudio((state) => state.layoutId);
   const state = useLayoutStudio((studio) => studio.deliver);
   // An agent's clip is being drawn: the layout is held, and a second export cannot begin beside it.
-  const held = useLayoutStudio((studio) => studio.agentExport?.phase === 'drawing');
+  const held = useLayoutStudio(agentClipIsDrawing);
+  const agentChangeWaits = useLayoutStudio(({ agentChange, layoutId: open, docVersion }) => agentChange !== null && agentChange.layoutId === open && agentChange.docVersion > docVersion);
   const model = chosenLayoutClipModel(models, chosenId);
   const documented = models.find((candidate) => candidate.documented) ?? null;
 
@@ -324,6 +326,7 @@ export default function LayoutDeliverPanel() {
                     <Button variant="primary" onClick={() => void deliver.store()}>
                       {words.storeAgain}
                     </Button>
+                    <div role="status">{agentChangeWaits ? <Text variant="bodySm">{words.agentChangeWaits}</Text> : null}</div>
                   </>
                 ) : state.storing === 'stored' && state.exportId && layoutId ? (
                   <Button

@@ -43,6 +43,8 @@ export interface LayoutStudioTestHandle {
   ): number;
   /** Runs the view's drop-to-the-ground ray under the selection: upstream issue 8 threw here. */
   snapSelectionToGround(): void;
+  /** Where the view has a subject now, on the ground and on the page, and whether the gizmo is on it. */
+  subject(id: string): { x: number; z: number; page: { x: number; y: number }; gizmo: boolean } | null;
   /** The gestures the view has reported that would change the document. */
   gestures(): ViewportGesture[];
   /** Hands the controller a gesture as the view would after a drag or a press the spec cannot aim. */
@@ -115,6 +117,19 @@ export function createLayoutStudioTestHandle(
       return total / first.length;
     },
     snapSelectionToGround: () => view.snapSelectionToGround(),
+    subject(id) {
+      // Private to the view: read here alone, so the vendored class need not open them.
+      const root = view['visuals'].get(id)?.root;
+      if (!root) return null;
+      const seen = root.position.clone().project(view['freeCam']);
+      const box = view.renderer.domElement.getBoundingClientRect();
+      return {
+        x: root.position.x,
+        z: root.position.z,
+        page: { x: box.left + ((seen.x + 1) / 2) * box.width, y: box.top + ((1 - seen.y) / 2) * box.height },
+        gizmo: view['transform'].object === root,
+      };
+    },
     gestures: () => reported.map((gesture) => ({ ...gesture })),
     gesture: (gesture) => controller.gesture(gesture),
   };

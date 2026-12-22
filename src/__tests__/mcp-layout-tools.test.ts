@@ -19,6 +19,7 @@ import {
   MCP_POSTS_SERVER_INSTRUCTIONS,
   MCP_POSTS_TOOL_NAMES,
   MCP_SERVER_INSTRUCTIONS,
+  MCP_TOOLS,
   defaultMcpToolServices,
   mcpToolsFor,
   runMcpTool,
@@ -26,6 +27,8 @@ import {
   type McpToolContext,
 } from '@/lib/mcp-server-service';
 import { MCP_RESULT_CHARACTER_CAP } from '@/lib/mcp-tool-results';
+import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
+import { parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
 
 import {
   LAYOUT_TEST_PROJECT as LAYOUT,
@@ -92,7 +95,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
     onToolCall: (record) => records.push(record),
   };
   const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const tool = MCP_LAYOUT_TOOLS.find((candidate) => candidate.name === name)!;
+    const tool = MCP_TOOLS.find((candidate) => candidate.name === name)!;
     const result = await runMcpTool(tool, tool.inputSchema.parse(args), context);
     return {
       failed: result.isError === true,
@@ -510,6 +513,20 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(h.sleep).toHaveBeenCalledTimes(2);
     expect(data).toMatchObject({ status: 'done', settled: true, input: { url: 'https://signed.test/clip', storage_path: path }, kind: 'video', duration_s: 7, aspect: '16:9', prompt_opening: { model_id: 'seedance-2-5' } });
     expect(text).toContain(data.prompt_opening.text);
+
+    // Handed on as it came: through create_media's own schema, and what a start reads of its request.
+    const start = vi.fn<(input: { readRequestBody: () => Promise<unknown> }) => Promise<unknown>>(async () => ({ ok: true, status: 200, body: { predictionId: 'task-1' } }));
+    Object.assign(h.context.services, { postUnifiedGenerationForRoute: start, sumAgentSpendSince: async () => 0 });
+    const run = await h.call('create_media', {
+      kind: 'video', model_id: data.prompt_opening.model_id, catalog_revision: 'rev-1', prompt: data.prompt_opening.text,
+      inputs: [{ slot: 'videoReferences', kind: data.kind, ...data.input, duration_seconds: data.duration_s }],
+      expected_cost_credits: 40, idempotency_key: 'run-1',
+    });
+    expect(run.failed, run.text).toBe(false);
+    const [input] = parseUnifiedGenerationRequest(await start.mock.calls[0]![0].readRequestBody() as Record<string, unknown>).inputs;
+    expect(input).toMatchObject({ slot: 'videoReferences', kind: 'video', url: 'https://signed.test/clip', storagePath: path, durationSeconds: 7 });
+    // The run copies the file from there only where the path is its creator's own staged one.
+    expect(parseCanonicalStorageLocation(input!.storagePath ?? '', { allowedBuckets: ['uploads'], ownerUserId: USER })).toMatchObject({ bucket: 'uploads' });
   });
 
   it('never ends without saying what to do: the studio to open, or the person to ask', async () => {
@@ -523,6 +540,7 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect((await why('failed', 'stopped')).text).toMatch(/person stopped it.*Ask them before/u);
     expect((await why('failed', 'unsupported')).text).toMatch(/Chrome or Edge/u);
     expect((await why('failed', 'layout_changed')).text).toMatch(/as it is now/u);
+    expect((await why('failed', 'editor_busy')).text).toMatch(/Ask them to finish/u);
     expect((await why('failed', 'store_failed')).text).toContain(STUDIO);
     expect((await waiting([{ status: 'done' }]).wait()).data).toMatchObject({ status: 'done', reason: 'clip_gone' });
     expect((await waiting([{ status: 'done' }], { kind: 'unavailable' }).wait()).data.error).toMatchObject({ code: 'UNAVAILABLE' });
