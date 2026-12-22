@@ -73,7 +73,8 @@ describe('the studio\'s call to the layout assistant', () => {
 
   it('takes a 200 that is not an answer as a failure', async () => {
     for (const body of [{}, { outcome: 'applied' }, { outcome: 'done', docVersion: 5 }]) {
-      expect(await client(json(body)).send('layout-1', REQUEST, KEY)).toEqual({ ok: false, reason: 'failed' });
+      // A 200 that cannot be read is an answer that was given: the outcome is not known, and nothing is claimed.
+      expect(await client(json(body)).send('layout-1', REQUEST, KEY)).toEqual({ ok: false, reason: 'unknown' });
     }
   });
 
@@ -83,7 +84,8 @@ describe('the studio\'s call to the layout assistant', () => {
       [json({ code: 'INSUFFICIENT_CREDITS' }, 402), { ok: false, reason: 'credits', requiredCredits: 1, remainingCredits: null }],
       [json({ code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 }, 409), { ok: false, reason: 'moved', docVersion: 9 }],
       [json({ code: 'RATE_LIMITED', retryAfterSeconds: 240 }, 429), { ok: false, reason: 'limited', retryAfterSeconds: 240 }],
-      [json({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', retryAfterSeconds: 420 }, 429), { ok: false, reason: 'coolingDown', retryAfterSeconds: 420 }],
+      [json({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', because: 'unanswered', retryAfterSeconds: 420 }, 429), { ok: false, reason: 'coolingDown', retryAfterSeconds: 420, slow: false }],
+      [json({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', because: 'slow', retryAfterSeconds: 7_200 }, 429), { ok: false, reason: 'coolingDown', retryAfterSeconds: 7_200, slow: true }],
       [json({ code: 'LAYOUT_ASSISTANT_IN_PROGRESS' }, 409), { ok: false, reason: 'busy' }],
       [json({ code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', remainingCredits: 12, creditShortfall: 99 }, 409), { ok: false, reason: 'accountBusy', creditShortfall: 99 }],
       [json({ code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', creditShortfall: 0 }, 409), { ok: false, reason: 'accountBusy', creditShortfall: null }],
@@ -94,9 +96,13 @@ describe('the studio\'s call to the layout assistant', () => {
       [json({ code: 'UNAUTHENTICATED' }, 401), { ok: false, reason: 'signedOut' }],
       [json({ code: 'LAYOUT_ASSISTANT_REQUEST_INVALID' }, 400), { ok: false, reason: 'refused' }],
       [json({ code: 'LAYOUT_NOT_FOUND' }, 404), { ok: false, reason: 'refused' }],
+      // Only the failure the server names as nothing done is told as that.
       [json({ code: 'LAYOUT_ASSISTANT_FAILED' }, 502), { ok: false, reason: 'failed' }],
+      // The server could not tell what became of the message, and says so.
+      [json({ code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, 500), { ok: false, reason: 'unknown' }],
+      [json({ code: 'SOMETHING_ELSE' }, 500), { ok: false, reason: 'unknown' }],
       // The platform's own page for a function that ran out of time: the message may have been answered.
-      [new Response('<html>504</html>', { status: 504 }), { ok: false, reason: 'unreachable' }],
+      [new Response('<html>504</html>', { status: 504 }), { ok: false, reason: 'unknown' }],
       [new TypeError('Failed to fetch'), { ok: false, reason: 'unreachable' }],
     ];
     for (const [response, expected] of cases) expect(await client(response).send('layout-1', REQUEST, KEY)).toEqual(expected);

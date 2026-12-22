@@ -131,6 +131,11 @@ export type LayoutAssistantErrorCode =
   | 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE'
   /** No model gave an answer that could be read. Nothing changed and nothing was charged. */
   | 'LAYOUT_ASSISTANT_FAILED'
+  /**
+   * The server could not tell what became of the message: it may have been applied and charged.
+   * Nothing is claimed about either, and the same key asks again without a second charge.
+   */
+  | 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN'
   /** A request with this key is still being answered. */
   | 'LAYOUT_ASSISTANT_IN_PROGRESS'
   /** Something else of the account's is still being charged for, and the balance does not cover both: later. */
@@ -247,6 +252,20 @@ export interface LayoutAssistantPricing {
  */
 export const LAYOUT_ASSISTANT_PRICING: LayoutAssistantPricing | null = null;
 
+/**
+ * The second switch, beside the price: whether a message that is charged also pays for a call of
+ * its own that was given up at its timeout, at `layoutAssistantGivenUpCallKieCredits`. NO, by the
+ * owner's word of 2026-12-22 ("We absorb it"): a creator pays only for calls that answered, at
+ * Kie's own figure or the flat fallback, and a given-up call is ours to carry, bounded by its
+ * allowance (six in ten minutes and 24 a day for an account, `LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT`).
+ * With YES a message in which the first writer is given up and the second answers costs about 18
+ * credits at a markup of 3 (4.76 Kie credits of estimate for the call that gave nothing, and the
+ * answer's own 1.19), up to about 27 with the largest request, under a panel that says "usually
+ * about 4": the panel's words and the description must then name that figure. Either way the
+ * ledger holds, and never goes above, the message's worst case by time.
+ */
+export const LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS: boolean = false;
+
 export function isLayoutAssistantPricing(pricing: LayoutAssistantPricing | null): pricing is LayoutAssistantPricing {
   return (
     pricing !== null &&
@@ -282,8 +301,9 @@ export function layoutAssistantCallWorstKieCredits(writer: LayoutAssistantWriter
  * What one message can use at most, at the dearer writer's prices: every call it may make read at
  * its largest (4 x 72,000 tokens in), and writing for the whole of the message's time (90 s x 250
  * = 22,500 tokens out, however the calls share the time). 25.92 + 10.125 = 36.045 Kie credits,
- * about $0.18. It bounds what the calls that answered are charged as. It does not bound what Kie
- * bills for a call that was given up: that one is not waited for, and is not charged to anybody.
+ * about $0.18. It bounds what a message is charged as, and is what the ledger holds and never
+ * goes above. It does not bound what Kie bills for a call that was given up: that one is not
+ * waited for. Who pays for it is `LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS`.
  */
 export function layoutAssistantWorstKieCredits(): number {
   const rates = LAYOUT_ASSISTANT_WRITERS.map((writer) => LAYOUT_ASSISTANT_WRITER_RATES[writer]);
@@ -300,8 +320,8 @@ export function layoutAssistantHoldCredits(pricing: Pick<LayoutAssistantPricing,
 /**
  * What a call that was given up at its timeout is counted as: Kie may write on and bill it, and
  * says nothing of what. The request as it was sent, every byte a token, and writing at the fastest
- * a writer writes for as long as the call was waited for. A message that is charged is charged
- * this for each such call; one that ends unpaid charges nobody for it.
+ * a writer writes for as long as the call was waited for. Our estimate, not Kie's figure. It is
+ * charged to a message only where `LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS` says so.
  */
 export function layoutAssistantGivenUpCallKieCredits(writer: LayoutAssistantWriterId, call: { promptBytes: number; waitedSeconds: number }): number {
   const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];

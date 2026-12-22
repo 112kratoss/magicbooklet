@@ -23,8 +23,11 @@ export type LayoutAssistantSendAnswer =
   | { ok: false; reason: 'accountBusy'; creditShortfall: number | null }
   /** Asked too often: the same message, later. */
   | { ok: false; reason: 'limited'; retryAfterSeconds: number }
-  /** Several messages asked the assistant and none could be charged: nobody is asked until this passes. */
-  | { ok: false; reason: 'coolingDown'; retryAfterSeconds: number }
+  /**
+   * Nobody is asked until this passes. Several messages asked the assistant and none could be
+   * charged; or, `slow`, several of its calls were given up, which answered messages add to too.
+   */
+  | { ok: false; reason: 'coolingDown'; retryAfterSeconds: number; slow: boolean }
   | {
       ok: false;
       reason:
@@ -38,14 +41,20 @@ export type LayoutAssistantSendAnswer =
         | 'signedOut'
         /** The server turned the request down as it is. */
         | 'refused'
-        /** The server answered that it could not; nothing changed and nothing was charged. */
+        /** The server answered that it could not, and says itself that nothing changed and nothing was charged. */
         | 'failed'
+        /**
+         * What became of the message is not known: an answer that could not be read, or a failure
+         * the server does not say the outcome of. It may have been applied and charged, so nothing
+         * is said of either, and the same key asks again without a second charge.
+         */
+        | 'unknown'
         /** No answer at all: the request may or may not have landed, and the same key asks again safely. */
         | 'unreachable';
     };
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-type Body = Partial<Record<keyof LayoutAssistantAnswer | 'error' | 'code' | 'requiredCredits' | 'remainingCredits' | 'retryAfterSeconds' | 'creditShortfall', unknown>>;
+type Body = Partial<Record<keyof LayoutAssistantAnswer | 'error' | 'code' | 'requiredCredits' | 'remainingCredits' | 'retryAfterSeconds' | 'creditShortfall' | 'because', unknown>>;
 
 const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
@@ -92,15 +101,19 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
     }
     const body = await readJsonResponse<Body>(response);
     if (response.ok) {
+      // A 200 whose body was lost on the way (it carries the whole layout) is an answer that was
+      // given: the message was very likely applied and charged.
       const answer = readAnswer(body);
-      return answer ? { ok: true, answer } : { ok: false, reason: 'failed' };
+      return answer ? { ok: true, answer } : { ok: false, reason: 'unknown' };
     }
     const code = typeof body.code === 'string' ? body.code : null;
     if (response.status === 402 || code === 'INSUFFICIENT_CREDITS') {
       return { ok: false, reason: 'credits', requiredCredits: number(body.requiredCredits) ?? 1, remainingCredits: number(body.remainingCredits) };
     }
     if (code === 'LAYOUT_VERSION_CONFLICT') return { ok: false, reason: 'moved', docVersion: number(body.docVersion) };
-    if (code === 'LAYOUT_ASSISTANT_COOLING_DOWN') return { ok: false, reason: 'coolingDown', retryAfterSeconds: number(body.retryAfterSeconds) ?? 600 };
+    if (code === 'LAYOUT_ASSISTANT_COOLING_DOWN') {
+      return { ok: false, reason: 'coolingDown', retryAfterSeconds: number(body.retryAfterSeconds) ?? 600, slow: body.because === 'slow' };
+    }
     if (response.status === 429) return { ok: false, reason: 'limited', retryAfterSeconds: number(body.retryAfterSeconds) ?? 60 };
     if (code === 'LAYOUT_ASSISTANT_IN_PROGRESS') return { ok: false, reason: 'busy' };
     if (code === 'LAYOUT_ASSISTANT_ACCOUNT_BUSY') {
@@ -111,9 +124,11 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
     if (code === 'LAYOUT_ASSISTANT_NOT_READY') return { ok: false, reason: 'notReady' };
     if (code === 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE') return { ok: false, reason: 'tooLarge' };
     if (response.status === 401 || response.status === 403) return { ok: false, reason: 'signedOut' };
-    // A gateway's 502 or 504 with no body of ours: the message may have been answered behind it.
-    if (response.status >= 500 && code === null) return { ok: false, reason: 'unreachable' };
-    return { ok: false, reason: response.status >= 500 ? 'failed' : 'refused' };
+    // Only a failure the server names as nothing done may be told as that. Any other 5xx (a
+    // gateway's 502 or 504 with no body of ours, or the server's own "outcome unknown") may sit
+    // in front of a message that was answered.
+    if (response.status >= 500) return { ok: false, reason: code === 'LAYOUT_ASSISTANT_FAILED' ? 'failed' : 'unknown' };
+    return { ok: false, reason: 'refused' };
   };
 }
 

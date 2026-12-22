@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import {
+  LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
   isLayoutAssistantPricing,
   layoutAssistantCallWorstKieCredits,
@@ -217,14 +218,11 @@ describe('a message that cannot be asked', () => {
     expect(credits.usage.hold).not.toHaveBeenCalled();
   });
 
-  it('is the assistant\'s own failure, not a bare one, when the ledger cannot be reached for the hold', async () => {
+  it('is the assistant\'s own failure, not a bare one, when the ledger cannot be reached for the hold, and claims nothing about a charge', async () => {
     const { layouts, models, dependencies } = world([]);
     dependencies.usage = { ...dependencies.usage!, hold: vi.fn(async () => { throw new Error('the database is away'); }) };
-    expect(await message({ dependencies })).toEqual({
-      ok: false,
-      status: 500,
-      body: { error: 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' },
-    });
+    // This key may be a repeat of a message that was answered and charged: nothing is said of that.
+    expect(await message({ dependencies })).toEqual({ ok: false, status: 500, body: { error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
     expect(models.ask).not.toHaveBeenCalled();
     expect(layouts.state.version).toBe(4);
   });
@@ -614,7 +612,7 @@ describe('a ledger that cannot say whether it knows a key', () => {
     credits.usage.find = vi.fn(async () => {
       throw new Error('the database is away');
     });
-    expect(await message({ dependencies })).toEqual({ ok: false, status: 500, body: { error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' } });
+    expect(await message({ dependencies })).toEqual({ ok: false, status: 500, body: { error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
     expect(credits.usage.hold).not.toHaveBeenCalled();
     expect(models.ask).not.toHaveBeenCalled();
   });
@@ -749,8 +747,25 @@ describe('a save whose answer was lost', () => {
 describe('a call that was given up', () => {
   // Money review of 1153: Terra times out, Gemini answers, the message is charged for Gemini's
   // call alone and Terra's, which Kie may still write and bill, was counted nowhere.
-  it('is charged to the message at what it can have cost in the time it was waited for, and counted', async () => {
+  // The owner's switch (`LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS`), off by their word of
+  // 2026-12-22: the creator pays for the calls that answered, and the given-up one is counted
+  // for its allowance.
+  it('is counted and not charged, by the owner\'s "We absorb it": the message costs what the call that answered used', async () => {
+    expect(LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS).toBe(false);
+    const { credits, dependencies } = world([fails(TERRA, 'timeout'), says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, 0.5)]);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body.outcome).toBe('applied');
+    expect(result.abandonedCalls).toBe(1);
+    expect(result.unpaidAsk).toBeUndefined();
+    // 0.5 Kie credits at three times, rounded up.
+    expect(credits.state.kept).toEqual([2]);
+    expect(result.body.charge).toEqual({ credits: 2, remainingCredits: 498 });
+  });
+
+  it('with the switch on is charged to the message at what it can have cost in the time it was waited for, and counted', async () => {
     const { credits, models, dependencies } = world([fails(TERRA, 'timeout'), says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, 0.5)]);
+    dependencies.chargeGivenUpCalls = true;
     const result = await message({ dependencies });
     if (!result.ok) throw new Error('refused');
     expect(result.body.outcome).toBe('applied');
@@ -831,7 +846,8 @@ describe('a writer that fails', () => {
         throw new Error('boom');
       },
     ]);
-    expect(await message({ dependencies })).toMatchObject({ status: 500, body: { code: 'LAYOUT_ASSISTANT_FAILED' } });
+    // Whether a change was saved before it threw is not known here: the words claim nothing.
+    expect(await message({ dependencies })).toMatchObject({ status: 500, body: { error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
     expect(credits.state).toMatchObject({ balance: 500, kept: [] });
     expect(credits.state.released).toHaveLength(1);
   });

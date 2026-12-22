@@ -34,7 +34,7 @@ export interface LayoutSaveCoordinatorOptions {
   /** Hands a loaded document to the document's owner, which starts its history over. */
   replaceDocument: (doc: LayoutDoc, patch: Partial<LayoutStudioState>) => void;
   /** Hands over a newer version an agent or the assistant made, for the document's owner to take as one undo step. */
-  takeDocument?: (doc: LayoutDoc, patch: Partial<LayoutStudioState>, by: 'agent' | 'assistant') => void;
+  takeDocument?: (doc: LayoutDoc, patch: Partial<LayoutStudioState>, by: 'agent' | 'assistant' | 'elsewhere') => void;
   /** Whether the creator is in the middle of something a new document would take from under them. */
   isBusy?: () => boolean;
   /** What a copy kept beside a newer version is called. */
@@ -44,6 +44,17 @@ export interface LayoutSaveCoordinatorOptions {
   debounceMs?: number;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
+}
+
+export interface LayoutAssistantChange {
+  docVersion: number;
+  title?: string;
+  doc?: LayoutDoc;
+  /** The layout the change was made to. */
+  layoutId?: string;
+  /** The version of that layout the change was made from. */
+  fromVersion?: number;
+  by?: 'assistant' | 'elsewhere';
 }
 
 export interface LayoutSaveCoordinator {
@@ -78,8 +89,14 @@ export interface LayoutSaveCoordinator {
    * an agent's change: taken in place as one step of Undo, never over something unsaved, `later`
    * while nothing can be done. Its answer carries the document; where it does not (an answer
    * repeated from the ledger), the layout is read.
+   *
+   * A change belongs to one layout: with `layoutId`, and `fromVersion` (the version it was made
+   * from), it is never taken by another layout, nor by this one at a version from before it. A
+   * copy kept meanwhile is another layout. The answer is then `elsewhere`, for good. `by` names
+   * whose change it is to Undo: the assistant's, or (`elsewhere`) one made in another place that
+   * a refused message found.
    */
-  takeAssistantChange(change: { docVersion: number; title?: string; doc?: LayoutDoc }): Promise<'taken' | 'asked' | 'later'>;
+  takeAssistantChange(change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere'>;
   /**
    * Stores what is open as a new layout: after a conflict, leaving the other as it is, or when the
    * layout was deleted elsewhere. False when the copy was not stored; the store says why.
@@ -300,6 +317,11 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     async takeAssistantChange(change) {
       const id = store.getState().layoutId;
       if (id === null || !options.takeDocument) return 'later';
+      // Another layout is open (a copy the creator kept), or this one from before the change's own beginning.
+      const elsewhere = (): boolean =>
+        (change.layoutId !== undefined && store.getState().layoutId !== change.layoutId) ||
+        (change.fromVersion !== undefined && store.getState().docVersion < change.fromVersion);
+      if (elsewhere()) return 'elsewhere';
       if (store.getState().docVersion >= change.docVersion) return 'taken';
       const before = standing();
       if (before === 'later') return 'later';
@@ -307,6 +329,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       let taken = change.doc && change.title !== undefined ? { doc: change.doc, title: change.title, docVersion: change.docVersion } : null;
       if (taken === null) {
         const answer = await api.load(id);
+        if (elsewhere()) return 'elsewhere';
         const after = standing();
         if (!answer.ok || after === 'later' || store.getState().layoutId !== id) return 'later';
         if (after === 'unsaved') return askAboutNewer();
@@ -316,7 +339,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       options.takeDocument(
         taken.doc,
         { title: taken.title, docVersion: taken.docVersion, saveState: 'saved', saveProblem: null, ...placeIn(taken.doc) },
-        'assistant',
+        change.by ?? 'assistant',
       );
       return 'taken';
     },

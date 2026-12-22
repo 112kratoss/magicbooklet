@@ -90,6 +90,23 @@ describe('the one switch: LAYOUT_ASSISTANT_PRICING', () => {
   });
 });
 
+describe('the route at the shipped price', () => {
+  // The counterpart of the closed route's test, skipped while the price is null: with the service
+  // as it ships and its own price, a message gets past the 503 and on to the layout.
+  it.skipIf(!isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING))('answers: a message reaches the layout, with the service\'s own price and ledger', async () => {
+    const { answerLayoutAssistantMessage } = await import('@/lib/layout-assistant-service');
+    const readLayoutProject = vi.fn(async () => ({ ok: false as const, status: 404 as const, body: { error: 'Layout not found', code: 'LAYOUT_NOT_FOUND' } }));
+    const { route } = setup({
+      // The real service and its defaults; only the layout's read is stood in for.
+      answerLayoutAssistantMessage: ((input: Parameters<typeof answerLayoutAssistantMessage>[0]) =>
+        answerLayoutAssistantMessage({ ...input, dependencies: { readLayoutProject: readLayoutProject as never } })) as never,
+    });
+    const response = await route.POST(request({ message: 'Move June half a metre to her left.', docVersion: 3, history: [] }), context);
+    expect(response.status).toBe(404);
+    expect(readLayoutProject).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('POST /api/layouts/[id]/assistant', () => {
   it('hands the service the message, the layout, the caller and the key, and answers what it answers', async () => {
     const { dependencies, route } = setup();
@@ -127,7 +144,8 @@ describe('POST /api/layouts/[id]/assistant', () => {
     });
     const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' });
+    // What the message did is not known here, and the answer says so by its code.
+    expect(await response.json()).toEqual({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' });
     isPrivate(response);
   });
 
@@ -241,6 +259,7 @@ describe('POST /api/layouts/[id]/assistant', () => {
       expect(await response.json()).toEqual({
         error: 'The assistant could not answer several times running. Give it a few minutes, then try again.',
         code: 'LAYOUT_ASSISTANT_COOLING_DOWN',
+        because: 'unanswered',
         retryAfterSeconds: 420,
       });
       isPrivate(response);
@@ -345,7 +364,13 @@ describe('POST /api/layouts/[id]/assistant', () => {
           });
           const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
           expect(response.status, scope).toBe(429);
-          expect(await response.json()).toMatchObject({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', retryAfterSeconds: 7_200 });
+          // Said as slowness: messages that were answered and paid for fill this allowance too.
+          expect(await response.json()).toMatchObject({
+            code: 'LAYOUT_ASSISTANT_COOLING_DOWN',
+            because: 'slow',
+            retryAfterSeconds: 7_200,
+            error: 'The assistant has been slow to answer. Give it a while, then try again.',
+          });
           // Nobody is asked: the counts made before the refusal go back.
           expect(dependencies.refundBackendRateLimit, scope).toHaveBeenCalledWith(serviceClient, unpaidCount);
           expect(dependencies.refundBackendRateLimit, scope).toHaveBeenCalledTimes(scope === LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT.scope ? 1 : 2);

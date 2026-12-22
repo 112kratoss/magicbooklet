@@ -68,6 +68,8 @@ export const STUDIO_ASSISTANT_PANEL_STYLE: CSSProperties = {
   boxShadow: 'var(--ui-shadow-panel)',
 };
 export const STUDIO_ASSISTANT_LOG_STYLE: CSSProperties = { flex: '1 1 auto', minHeight: '4rem', overflowY: 'auto', padding: '0 0.75rem', borderRadius: 'var(--ui-radius-md)' };
+/** A way to begin, in the empty panel: a button whose sentence runs over two lines and is set left. */
+export const STUDIO_ASSISTANT_EXAMPLE_STYLE: CSSProperties = { height: 'auto', justifyContent: 'flex-start', whiteSpace: 'normal', paddingBlock: '0.5rem', textAlign: 'left' };
 export const STUDIO_ASSISTANT_ENTRY_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.125rem', minWidth: 0 };
 export const STUDIO_ASSISTANT_OWN_ENTRY_STYLE: CSSProperties = {
   ...STUDIO_ASSISTANT_ENTRY_STYLE,

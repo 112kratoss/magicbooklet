@@ -115,7 +115,7 @@ describe("the assistant's panel", () => {
   });
 
   it('takes no typing while an agent\'s clip is drawn, keeps what was typed, and says why', () => {
-    const { show, store, onClose } = studio();
+    const { show, store, assistant, onClose } = studio();
     render(show(<LayoutAssistantPanel onClose={onClose} />));
     const field = screen.getByRole('textbox', { name: 'Message the assistant' }) as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: 'Move June' } });
@@ -127,6 +127,10 @@ describe("the assistant's panel", () => {
     expect(screen.getByRole('status').textContent).toBe('A clip is being made for your agent. One moment.');
     expect(field.getAttribute('aria-describedby')).toBe(screen.getByRole('status').id);
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+    // Enter sends nothing either: the words stay in the box, not in the log with a refusal.
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(assistant.send).not.toHaveBeenCalled();
+    expect(field.value).toBe('Move June');
     // Once the frames are drawn it is a field again.
     act(() => store.setState({ agentExport: null }));
     expect(field.readOnly).toBe(false);
@@ -209,7 +213,7 @@ describe("the assistant's panel", () => {
   it('offers the top-up beside "Try again" where more credits would send the message now', () => {
     const { show, assistant, onClose } = studio([
       { id: 1, role: 'user', text: 'Move June' },
-      { id: 2, role: 'assistant', tone: 'refused', text: 'Something of yours is still running. Try again when it finishes, or top up 99 credits to send this now.', retry: true, topUp: true },
+      { id: 2, role: 'assistant', tone: 'refused', text: 'Something of yours is still running. Send this when it finishes: nothing more is needed then.', retry: true, topUp: true },
     ]);
     render(show(<LayoutAssistantPanel onClose={onClose} />));
     const refused = document.querySelector('[data-layout-assistant-entry="assistant"]') as HTMLElement;

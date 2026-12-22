@@ -13,6 +13,7 @@ import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio
 import {
   STUDIO_ASSISTANT_COMPOSER_STYLE,
   STUDIO_ASSISTANT_ENTRY_STYLE,
+  STUDIO_ASSISTANT_EXAMPLE_STYLE,
   STUDIO_ASSISTANT_FIELD_STYLE,
   STUDIO_ASSISTANT_LOG_STYLE,
   STUDIO_ASSISTANT_OWN_ENTRY_STYLE,
@@ -180,7 +181,8 @@ function Panel({
   // the studio's other fields do: it keeps its place and its focus, and says why.
   const clipDrawn = useLayoutStudio(agentClipIsDrawing);
   const send = () => {
-    if (assistant.send(draft)) setDraft('');
+    // Read-only means Enter too: what was typed stays in the box until the clip's frames are drawn.
+    if (!clipDrawn && assistant.send(draft)) setDraft('');
     fieldRef.current?.focus();
   };
   const onSubmit = (event: FormEvent) => {
@@ -216,17 +218,21 @@ function Panel({
               {WORDS.intro}
             </Text>
             {WORDS.examples.map((example) => (
-              <Button
+              // The app's secondary button with a look only this panel has (a sentence over two
+              // lines, set left): an inline style, as the studio's other own looks are, so that no
+              // utility is added to the signed-in sheet for it.
+              <button
                 key={example}
-                variant="secondary"
-                className="h-auto justify-start whitespace-normal py-2 text-left"
+                type="button"
+                className="ui-button ui-button-secondary ui-focus-ring"
+                style={STUDIO_ASSISTANT_EXAMPLE_STYLE}
                 onClick={() => {
                   setDraft(example);
                   fieldRef.current?.focus();
                 }}
               >
                 {example}
-              </Button>
+              </button>
             ))}
           </div>
         ) : (

@@ -10,7 +10,7 @@
 // studio is left.
 import { isLayoutAssistantPricing, LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_PRICING, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutAssistantSend, LayoutAssistantSendAnswer } from './layout-assistant-client';
-import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
+import type { LayoutAssistantChange, LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import { layoutExportIsUnfinished, type LayoutStudioStore } from './layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 
@@ -43,6 +43,8 @@ export interface LayoutAssistantEntry {
   retry?: boolean;
   /** More credits would let the message through: the page offers its top-up. */
   topUp?: boolean;
+  /** The studio's own word beside the conversation (a change still to be shown): no turn of it, and not sent to a model. */
+  aside?: boolean;
 }
 
 export interface LayoutStudioAssistantState {
@@ -75,7 +77,7 @@ export interface LayoutStudioAssistant {
 
 export interface LayoutStudioAssistantOptions {
   store: LayoutStudioStore;
-  saves: Pick<LayoutSaveCoordinator, 'ensureSaved' | 'takeAssistantChange' | 'loadNewer'>;
+  saves: Pick<LayoutSaveCoordinator, 'ensureSaved' | 'takeAssistantChange'>;
   send: LayoutAssistantSend;
   /** A new UUID, one for each message. */
   newKey?: () => string;
@@ -132,50 +134,62 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
   const say = (text: string, { retry = true, topUp = false }: { retry?: boolean; topUp?: boolean } = {}): void => {
     add({ role: 'assistant', tone: 'refused', text, retry, ...(topUp ? { topUp } : {}) });
   };
-  const refuse = (problem: Exclude<Problem, 'limited' | 'accountBusy' | 'coolingDown' | 'movedLoaded'>, more: { retry?: boolean } = {}): void => say(WORDS.problems[problem], more);
+  const refuse = (problem: Exclude<Problem, 'limited' | 'accountBusy' | 'coolingDown'>, more: { retry?: boolean } = {}): void => say(WORDS.problems[problem], more);
 
   /** The earlier turns a model is given: what was said, and what was answered in words. */
   const history = (): LayoutAssistantTurn[] =>
     state.entries
-      .filter((entry) => entry.tone !== 'refused' && entry.text.trim() !== '')
+      .filter((entry) => entry.tone !== 'refused' && !entry.aside && entry.text.trim() !== '')
       .map((entry) => ({ role: entry.role, text: entry.text }))
       .slice(-LAYOUT_ASSISTANT_LIMITS.historyTurns);
 
   /**
    * Takes the change the assistant made on the server. Where the studio cannot take it yet (a clip
-   * being made, a save on its way), it is taken at the first change of the studio's state that
-   * lets it be: the server already holds it, and a save from here would only be told so.
+   * being made, a save on its way, the choice a refused save brings), it is taken at the first
+   * change of the studio's state that lets it be: the server already holds it, and a save from
+   * here would only be told so. It waits for its own layout only: once another one is open (a
+   * copy the creator kept meanwhile), it is let go, and `onEnd` says so.
    */
   const take = async (
-    change: { docVersion: number; title?: string; doc?: Parameters<LayoutSaveCoordinator['takeAssistantChange']>[0]['doc'] },
-    /** The change was shown after all, later than its answer. */
-    onShownLater: () => void,
-  ): Promise<boolean> => {
+    change: LayoutAssistantChange & { layoutId: string; fromVersion: number },
+    /** How a change that waited ended: shown after all, here by another way (the newer version loaded), or its layout no longer the open one. */
+    onEnd: (how: 'shown' | 'here' | 'elsewhere') => void,
+  ): Promise<'shown' | 'waiting' | 'elsewhere'> => {
     stopWaiting?.();
     stopWaiting = null;
-    const taken = await saves.takeAssistantChange(change);
-    if (taken !== 'later' || disposed) return taken === 'taken';
+    const first = await saves.takeAssistantChange(change);
+    if (first === 'taken') return 'shown';
+    if (first === 'elsewhere') return 'elsewhere';
+    if (disposed) return 'waiting';
     let trying = false;
+    const end = (how: 'shown' | 'here' | 'elsewhere'): void => {
+      finish();
+      if (!disposed) onEnd(how);
+    };
     const again = (): void => {
       if (trying) return;
+      const now = store.getState();
+      if (now.layoutId !== change.layoutId || now.docVersion < change.fromVersion) return end('elsewhere');
       // It is here already: loaded as the newer version of a conflict, or taken some other way.
-      if (store.getState().docVersion >= change.docVersion) return finish();
+      if (now.docVersion >= change.docVersion) return end('here');
       trying = true;
       void saves.takeAssistantChange(change).then((result) => {
         trying = false;
-        if (result === 'later') return;
-        finish();
-        if (result === 'taken' && !disposed) onShownLater();
+        // `asked`: the choice is the creator's now, and what they choose ends the wait above.
+        if (result === 'taken') end('shown');
+        else if (result === 'elsewhere') end('elsewhere');
       });
     };
     const stop = store.subscribe(again);
     // Not everything that frees the studio changes its state: a pointer held down in the view as
     // the answer came, and then let go. So it is offered again on a short timer too, for a while;
-    // after that a change of the studio's state still brings it in.
+    // after that a change of the studio's state still brings it in. A change that has to be read
+    // from the server (a repeat's) is offered a tenth as often: each offer is a request.
+    const every = change.doc ? 1 : 10;
     let asked = 0;
     const timer = setInterval(() => {
       if (++asked > TAKE_AGAIN_TIMES) clearInterval(timer);
-      else again();
+      else if (asked % every === 0) again();
     }, TAKE_AGAIN_MS);
     const finish = (): void => {
       stop();
@@ -183,7 +197,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       if (stopWaiting === finish) stopWaiting = null;
     };
     stopWaiting = finish;
-    return false;
+    return 'waiting';
   };
 
   /** "Undo this" undoes the newest step: once anything else changes the document it is no longer this. */
@@ -197,7 +211,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
     });
   };
 
-  const answered = async (result: LayoutAssistantSendAnswer): Promise<void> => {
+  const answered = async (result: LayoutAssistantSendAnswer, sent: { layoutId: string; docVersion: number }): Promise<void> => {
     // An answer to a studio that is gone is nobody's: the layout it changed is read when it is opened again.
     if (disposed) return;
     if (!result.ok) {
@@ -217,16 +231,27 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
           if (result.remainingCredits !== null) tellBalance?.(result.remainingCredits);
           return;
         case 'moved': {
-          // The page is behind the server: sending again from here would be refused again. Nothing
-          // here is unsaved (it was stored before the message went), so the newer version is opened.
-          const loaded = store.getState().saveState === 'saved' ? await saves.loadNewer() : 'failed';
+          // Usually the page has the newer version already: an agent's change, followed while the
+          // message was answered. Nothing is opened then, and Undo keeps every step.
+          const here = store.getState();
+          if (here.layoutId !== sent.layoutId) return refuse('moved');
+          if (result.docVersion !== null && here.docVersion >= result.docVersion) return refuse('movedHere');
+          // The page is behind the server, and sending again from here would be refused again. The
+          // newer version is taken as any change made elsewhere is: one step of Undo, never over
+          // something unsaved, and not while a clip is being made.
+          const took = await saves.takeAssistantChange({
+            docVersion: result.docVersion ?? here.docVersion + 1,
+            layoutId: sent.layoutId,
+            fromVersion: sent.docVersion,
+            by: 'elsewhere',
+          });
           if (disposed) return;
-          return say(loaded === 'loaded' ? WORDS.problems.movedLoaded : WORDS.problems.moved);
+          return refuse(took === 'taken' ? 'movedLoaded' : took === 'asked' ? 'conflict' : took === 'later' ? 'movedBusy' : 'moved');
         }
         case 'limited':
           return say(WORDS.problems.limited(Math.max(1, Math.ceil(result.retryAfterSeconds / 60))));
         case 'coolingDown':
-          return say(WORDS.problems.coolingDown(Math.max(1, Math.ceil(result.retryAfterSeconds / 60))));
+          return say(WORDS.problems.coolingDown(Math.max(1, Math.ceil(result.retryAfterSeconds / 60)), result.slow));
         case 'accountBusy':
           // Not out of credits, so no sheet is opened: the way to more is offered beside "Try again".
           shortfall = result.creditShortfall;
@@ -256,13 +281,22 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
     const behind = store.getState().docVersion < answer.docVersion;
     let answerId: number | null = null;
     let waitingId: number | null = null;
-    const shown = await take({ docVersion: answer.docVersion, ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc } : {}) }, () => {
-      // Shown after all: the promise is kept, so it is no longer made, and the change can be undone from here.
+    const change = {
+      docVersion: answer.docVersion,
+      layoutId: sent.layoutId,
+      fromVersion: sent.docVersion,
+      ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc } : {}),
+    };
+    const took = await take(change, (how) => {
+      // The promise that it will show here is kept or void, so it is no longer made.
       const newest = state.entries.at(-1)?.id === waitingId || state.entries.at(-1)?.id === answerId;
-      set({ entries: state.entries.filter((entry) => entry.id !== waitingId).map((entry) => (entry.id === answerId && newest ? { ...entry, undoable: true } : entry)) });
-      if (newest) watchUndo();
+      const undoable = how === 'shown' && newest;
+      set({ entries: state.entries.filter((entry) => entry.id !== waitingId).map((entry) => (entry.id === answerId && undoable ? { ...entry, undoable: true } : entry)) });
+      if (undoable) watchUndo();
+      if (how === 'elsewhere') refuse('waitingElsewhere', { retry: false });
     });
     if (disposed) return;
+    const shown = took === 'shown';
     answerId = add({
       role: 'assistant',
       text: answer.reply || WORDS.changedNoWords,
@@ -272,8 +306,12 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       undoable: shown && behind,
     }).id;
     if (shown && behind) watchUndo();
-    // The server holds the change; the studio shows it when it can, and says that it will.
-    if (!shown && store.getState().saveState !== 'conflict') waitingId = add({ role: 'assistant', text: WORDS.problems.waiting }).id;
+    if (took === 'elsewhere') return refuse('waitingElsewhere', { retry: false });
+    // The server holds the change; the studio shows it when it can, and says that it will. Still
+    // waiting, that is: a change taken or let go in the meantime has said its own.
+    if (took === 'waiting' && stopWaiting !== null && store.getState().saveState !== 'conflict') {
+      waitingId = add({ role: 'assistant', text: WORDS.problems.waiting, aside: true }).id;
+    }
   };
 
   const run = async (text: string, key: string): Promise<void> => {
@@ -290,13 +328,15 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       const saved = store.getState();
       if (saved.layoutId === null) return refuse('notStored');
       const turns = history();
+      const sent = { layoutId: saved.layoutId, docVersion: saved.docVersion };
       await answered(
         await options.send(
-          saved.layoutId,
+          sent.layoutId,
           // The message itself is the newest entry: the turns before it are the conversation.
-          { message: text, docVersion: saved.docVersion, ...(saved.shotId ? { shotId: saved.shotId } : {}), history: turns.slice(0, -1) },
+          { message: text, docVersion: sent.docVersion, ...(saved.shotId ? { shotId: saved.shotId } : {}), history: turns.slice(0, -1) },
           key,
         ),
+        sent,
       );
     } catch {
       if (!disposed) refuse('failed');
@@ -345,7 +385,9 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       // The refusal is taken away: the message is being tried again, and its answer takes its place.
       if (state.pending) return false;
       set({ entries: state.entries.filter((entry) => !entry.retry) });
-      return begin(last.text, last.key ?? newKey(), false, last.resent);
+      // A press is the creator's: a key found spent is again sent once more by itself, so that no
+      // press asks nobody.
+      return begin(last.text, last.key ?? newKey(), false);
     },
     start(tell) {
       disposed = false;

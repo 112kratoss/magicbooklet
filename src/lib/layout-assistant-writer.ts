@@ -118,7 +118,13 @@ export const askLayoutAssistantWriter: LayoutAssistantAskFunction = async (write
       logBackendError('layout_assistant_provider_error', { writer, status: response.status, body: (await response.text().catch(() => '')).slice(0, 500) });
       return failed('provider', response.status);
     }
-    const data: unknown = await response.json().catch(() => null);
+    // The headers can arrive before the answer is written. A call that runs out of time while its
+    // body is read was given up like any other, and is thrown to say so below; a body that is not
+    // JSON is an answer that cannot be used.
+    const data: unknown = await response.json().catch((error: unknown) => {
+      if (isExternalServiceTimeoutError(error) || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) throw error;
+      return null;
+    });
     const answer = readAnswer(writer, data);
     if (answer.failure) {
       const creditsConsumed = isRecord(data) ? count(data.credits_consumed) : null;
@@ -136,6 +142,7 @@ export const askLayoutAssistantWriter: LayoutAssistantAskFunction = async (write
     };
   } catch (error) {
     logBackendError('layout_assistant_provider_unreachable', { writer, error });
-    return failed(isExternalServiceTimeoutError(error) ? 'timeout' : 'network');
+    const timedOut = isExternalServiceTimeoutError(error) || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
+    return failed(timedOut ? 'timeout' : 'network');
   }
 };

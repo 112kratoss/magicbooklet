@@ -24,7 +24,7 @@ import {
   type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
-import { layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
+import { layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
   SAMPLE_LAYOUT_SCENE_ID,
@@ -138,13 +138,13 @@ function creatorIsMidGesture(): boolean {
 
 /**
  * Whether a second or two of a held layout would lose what the creator is doing: a drag, a number,
- * or a text they are typing in this window. A field left focused behind another window is not that.
+ * or a text they are typing in this window. A field left focused behind another window is not that,
+ * and neither is the assistant's box (`layoutFieldTakesTyping`).
  */
 function creatorIsAtWork(): boolean {
   if (creatorIsMidGesture()) return true;
   if (!document.hasFocus()) return false;
-  const field = document.activeElement;
-  return field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && ['text', 'search', 'number'].includes(field.type));
+  return layoutFieldTakesTyping(document.activeElement);
 }
 
 /**
@@ -170,7 +170,11 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     api,
     replaceDocument: controller.replaceDocument,
     takeDocument: (doc, patch, by) =>
-      controller.takeDocument(doc, by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : LAYOUT_STUDIO_WORDS.updatedByAgent, patch),
+      controller.takeDocument(
+        doc,
+        by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : by === 'agent' ? LAYOUT_STUDIO_WORDS.updatedByAgent : LAYOUT_STUDIO_WORDS.updatedElsewhere,
+        patch,
+      ),
     isBusy: creatorIsMidGesture,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told

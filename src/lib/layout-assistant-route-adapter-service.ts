@@ -35,12 +35,24 @@ export type LayoutAssistantRouteAdapterDependencies = {
   answerLayoutAssistantMessage?: typeof answerLayoutAssistantMessage;
 };
 
+/**
+ * This request did nothing that is known, and the message it carries may be a repeat of one that
+ * was applied and charged: it says neither that something changed nor that nothing did.
+ */
+const unknownOutcome = () => NextResponse.json({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, { status: 500 });
+
 /** Said while an allowance (messages that were charged nothing, calls that were given up) is used up. The page words it itself, with the time. */
-const coolingDown = (error: BackendRateLimitError) =>
+const coolingDown = (error: BackendRateLimitError, because: 'unanswered' | 'slow') =>
   NextResponse.json(
     {
-      error: 'The assistant could not answer several times running. Give it a few minutes, then try again.',
+      error:
+        because === 'slow'
+          ? 'The assistant has been slow to answer. Give it a while, then try again.'
+          : 'The assistant could not answer several times running. Give it a few minutes, then try again.',
       code: 'LAYOUT_ASSISTANT_COOLING_DOWN',
+      // Which allowance is used up: messages that were charged nothing, or calls that were given
+      // up at their timeout, which messages that were answered and paid for add to as well.
+      because,
       retryAfterSeconds: error.retryAfterSeconds,
     },
     { status: 429, headers: { 'Retry-After': String(error.retryAfterSeconds) } },
@@ -88,7 +100,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
       } catch (error) {
         if (error instanceof BackendRateLimitError) return respond(createBackendRateLimitResponse(error));
         logBackendError('failed_to_enforce_layout_assistant_rate_limit', { error });
-        return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+        return respond(unknownOutcome());
       }
       const body = await readBody(request);
       if (!body.ok) return respond(body.response);
@@ -122,7 +134,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
           await giveBack(counts);
           if (!(error instanceof BackendRateLimitError)) {
             logBackendError('failed_to_enforce_layout_assistant_allowance', { error, scope: limit.scope });
-            return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+            return respond(unknownOutcome());
           }
           // A message that was already answered and paid for is still answered, from the ledger:
           // the cool-down is for asking a model, and this asks none.
@@ -132,7 +144,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
           } catch (failure) {
             logBackendError('layout_assistant_repeat_lookup_failed', { error: failure });
           }
-          return respond(coolingDown(error));
+          return respond(coolingDown(error, allowance === LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT ? 'unanswered' : 'slow'));
         }
       }
       const [unpaid, ...givenUp] = counts;
@@ -159,7 +171,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
         // say, in JSON the page reads, and not the platform's bare page: what became of the layout
         // and the hold is not known here, so it claims nothing about them.
         logBackendError('layout_assistant_route_failed', { error });
-        return respond(NextResponse.json({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+        return respond(unknownOutcome());
       }
     },
   };

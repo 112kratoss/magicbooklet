@@ -8,6 +8,7 @@ import { reportShots } from '@/lib/layout-agent-view';
 import {
   LAYOUT_ASSISTANT_KEY_PATTERN,
   LAYOUT_ASSISTANT_LIMITS,
+  LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
   LAYOUT_ASSISTANT_WITHHELD_OPS,
   LAYOUT_ASSISTANT_WITHHELD_WORDS,
@@ -60,8 +61,9 @@ import type { LayoutProject } from '@/lib/layout-projects';
  * and nothing is charged.
  *
  * What is charged is what the message's calls used at Kie, marked up (layout-assistant.ts): Kie's
- * own figure for each call that named one, and for a call given up at its timeout what it can have
- * cost in the time it was waited for. Never more than the ceiling the hold was asked with, the
+ * own figure for each call that named one, the flat fallback for an answered call that named none,
+ * and nothing for a call given up at its timeout unless the owner's switch says a message pays our
+ * estimate of it (`LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS`). Never more than the ceiling the hold was asked with, the
  * message's worst case; a hold smaller than the charge is made up from the balance by the ledger.
  * A message that changes nothing because no model could be read, or because its batch was refused
  * twice, or because the layout moved on meanwhile, is not charged. One whose batch was refused
@@ -105,6 +107,8 @@ export interface LayoutAssistantServiceDependencies {
   now?: () => number;
   /** Waits between two tries of a settle. */
   wait?: (ms: number) => Promise<void>;
+  /** Whether a charged message pays for its given-up calls: `LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS` unless given. */
+  chargeGivenUpCalls?: boolean;
 }
 
 /** How long one message may take, every call included; the route's own limit is above it. */
@@ -122,6 +126,11 @@ const refuse = (status: Refusal['status'], code: LayoutAssistantErrorCode | 'LAY
   status,
   body: { error, code, ...more },
 });
+/**
+ * What became of the message is not known here: it may be a repeat of one that was applied and
+ * charged, or it failed after its change was saved. It claims nothing, and the page says so.
+ */
+const unknownOutcome = (): Refusal => refuse(500, 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN', UNKNOWN_WORDS);
 
 const NOT_APPLIED_WORDS = 'I could not make that change. Nothing was changed, and this message was not charged. Try saying it another way.';
 const FAILED_WORDS = 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.';
@@ -204,6 +213,7 @@ export async function answerLayoutAssistantMessage({
   const pricing = dependencies.pricing === undefined ? LAYOUT_ASSISTANT_PRICING : dependencies.pricing;
   const now = dependencies.now ?? (() => Date.now());
   const wait = dependencies.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const chargeGivenUpCalls = dependencies.chargeGivenUpCalls ?? LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS;
   const began = now();
 
   const parsed = readLayoutAssistantRequest(body);
@@ -233,7 +243,7 @@ export async function answerLayoutAssistantMessage({
    * Asks the ledger for the message's hold. A key it already has is answered here and holds
    * nothing: its stored answer, that it is still being answered, or that it was given back.
    */
-  const start = async (failedWords: string): Promise<Started> => {
+  const start = async (): Promise<Started> => {
     let held: Awaited<ReturnType<LayoutAssistantUsage['hold']>>;
     try {
       held = await usage.hold(serviceClient, {
@@ -245,8 +255,9 @@ export async function answerLayoutAssistantMessage({
       });
     } catch (error) {
       // The ledger could not be reached, or the account has no profile: nothing is held, nobody is asked.
+      // Not said to have changed or charged nothing: this key may be a repeat of a message that did.
       logBackendError('layout_assistant_hold_failed', { error });
-      return { ended: refuse(500, 'LAYOUT_ASSISTANT_FAILED', failedWords) };
+      return { ended: unknownOutcome() };
     }
     if (!held.ok) {
       if (held.reason === 'insufficient_credits') {
@@ -287,10 +298,10 @@ export async function answerLayoutAssistantMessage({
       known = await usage.find(serviceClient, { userId, idempotencyKey });
     } catch (error) {
       logBackendError('layout_assistant_key_lookup_failed', { error });
-      return refuse(500, 'LAYOUT_ASSISTANT_FAILED', UNKNOWN_WORDS);
+      return unknownOutcome();
     }
     if (known === null) return repeatOnly ? notARepeat() : movedOn();
-    const repeated = await start(UNKNOWN_WORDS);
+    const repeated = await start();
     if ('ended' in repeated) return repeated.ended;
     // The ledger held for a key it had just said it knew, which it does not do: nothing of this
     // message is known to it after all. The hold goes back, and the message is a new one.
@@ -310,7 +321,7 @@ export async function answerLayoutAssistantMessage({
     return refuse(422, 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE', 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.');
   }
 
-  const started = await start(FAILED_WORDS);
+  const started = await start();
   if ('ended' in started) return started.ended;
   const hold = started.held;
 
@@ -335,11 +346,14 @@ export async function answerLayoutAssistantMessage({
           uses.push({ writer, ...use });
           countedAs = use.kieCredits;
         } else if (answered.failure === 'timeout') {
-          // Given up, not ended: Kie may write it on and bill it, and says nothing of what. A
-          // message that is charged is charged what the call can have cost while it was waited for.
+          // Given up, not ended: Kie may write it on and bill it, and says nothing of what. It is
+          // counted for the route's allowance whatever the message's end. Whether a message that is
+          // charged also pays our estimate of it is the owner's switch, and no unless they say so.
           abandoned++;
-          countedAs = layoutAssistantGivenUpCallKieCredits(writer, { promptBytes: layoutAssistantPromptBytes(system, user), waitedSeconds: timeoutMs / 1000 });
-          uses.push({ writer, kieCredits: countedAs, source: 'given_up' });
+          if (chargeGivenUpCalls) {
+            countedAs = layoutAssistantGivenUpCallKieCredits(writer, { promptBytes: layoutAssistantPromptBytes(system, user), waitedSeconds: timeoutMs / 1000 });
+            uses.push({ writer, kieCredits: countedAs, source: 'given_up' });
+          }
         }
         logBackendError('layout_assistant_call_failed', { writer, failure: answered.failure, status: answered.status, call: calls, creditsConsumed: named, countedAs });
         continue;
@@ -513,8 +527,9 @@ export async function answerLayoutAssistantMessage({
     record(answer.outcome, charge?.credits ?? cost);
     return counted({ ok: true, status: 200, body: { ...answer, layout: changed, charge } }, true);
   } catch (error) {
+    // The hold goes back, so nothing is charged; whether a change was saved before this is not known.
     logBackendError('layout_assistant_message_failed', { error });
     await release(hold, 'the message failed');
-    return unpaid(refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
+    return unpaid(unknownOutcome());
   }
 }

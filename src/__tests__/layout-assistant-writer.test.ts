@@ -154,6 +154,23 @@ describe('one ask of one writer', () => {
     expect(await askLayoutAssistantWriter('gemini-3.6-flash', ASK)).toMatchObject({ ok: false, failure: 'empty', creditsConsumed: 2.7 });
   });
 
+  // Round two of the money review: Kie can send its headers before the answer is written, and a
+  // call that then runs out of time was read as "no text", so it was neither counted nor charged.
+  it('is a call given up, not an empty answer, when the time runs out while its body is read', async () => {
+    const { ExternalServiceTimeoutError } = await import('@/lib/provider-fetch');
+    for (const thrown of [new ExternalServiceTimeoutError('KIE layout assistant', 45_000), Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })]) {
+      const response = new Response(null, { status: 200 });
+      response.json = async () => {
+        throw thrown;
+      };
+      fetchWithProviderTimeout.mockResolvedValueOnce(response);
+      expect(await askLayoutAssistantWriter('gpt-6-1-terra', ASK)).toEqual({ ok: false, writer: 'gpt-6-1-terra', failure: 'timeout', status: null });
+    }
+    // A body that is simply not JSON is still an answer that cannot be used.
+    fetchWithProviderTimeout.mockResolvedValueOnce(new Response('<html>bad gateway</html>', { status: 200 }));
+    expect(await askLayoutAssistantWriter('gpt-6-1-terra', ASK)).toMatchObject({ ok: false, failure: 'empty' });
+  });
+
   it('is a failure when Kie cannot be reached or does not answer in time', async () => {
     fetchWithProviderTimeout.mockRejectedValueOnce(new TypeError('fetch failed'));
     expect(await askLayoutAssistantWriter('gpt-6-1-terra', ASK)).toEqual({ ok: false, writer: 'gpt-6-1-terra', failure: 'network', status: null });
