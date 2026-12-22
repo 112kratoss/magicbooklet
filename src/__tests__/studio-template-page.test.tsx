@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   requests: [] as { method: string; url: string; body: unknown }[],
   answers: {} as Record<string, unknown>,
+  statuses: {} as Record<string, number>,
   auth: { session: { user: { id: 'user-1' } } as { user: { id: string } } | null, credits: 500 },
 }));
 
@@ -71,6 +72,7 @@ describe('a template on the studio page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requests = [];
+    mocks.statuses = {};
     mocks.answers = {
       'POST /api/anime-studio/quote': { quote: { total: 100 } },
       'GET /api/anime-studio/runs': { runs: [] },
@@ -82,7 +84,9 @@ describe('a template on the studio page', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = init.method ?? 'GET';
       mocks.requests.push({ method, url, body: init.body ? JSON.parse(String(init.body)) : undefined });
-      return new Response(JSON.stringify(mocks.answers[`${method} ${url.split('?')[0]}`] ?? {}), { status: 200 });
+      const route = `${method} ${url.split('?')[0]}`;
+      if (mocks.statuses[route] === 0) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify(mocks.answers[route] ?? {}), { status: mocks.statuses[route] ?? 200 });
     }));
   });
   afterEach(() => {
@@ -125,6 +129,33 @@ describe('a template on the studio page', () => {
     const frame = screen.getByTestId('clip').parentElement!;
     expect(frame.style.aspectRatio).toBe('9 / 16');
     expect(frame).toHaveClass('max-w-xs');
+  });
+
+  it('says why there is no price, and asks for it again when told to', async () => {
+    const quote = 'POST /api/anime-studio/quote';
+    const priced = mocks.answers[quote];
+    mocks.answers[quote] = { code: 'ANIME_STUDIO_DISABLED', error: 'Portraits is paused for now.' };
+    mocks.statuses[quote] = 503;
+    render(<PortraitsPage />);
+    await screen.findByRole('button', { name: 'Get the price again' });
+    expect(screen.getByRole('status')).toHaveTextContent('Portraits is paused for now.');
+    expect(screen.queryByRole('button', { name: /Make it/ })).not.toBeInTheDocument();
+
+    // The next failure is another: nothing of the server's is shown that is not a pause's own words.
+    for (const [status, answer] of [[0, {}], [500, { error: 'Internal: relation missing' }], [200, {}]] as const) {
+      mocks.statuses[quote] = status;
+      mocks.answers[quote] = answer;
+      const before = asked('POST', '/api/anime-studio/quote').length;
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Get the price again' })); });
+      await waitFor(() => expect(asked('POST', '/api/anime-studio/quote').length).toBe(before + 1));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('The price could not be worked out.'));
+    }
+
+    mocks.statuses[quote] = 200;
+    mocks.answers[quote] = priced;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Get the price again' })); });
+    expect(await screen.findByRole('button', { name: 'Make it · 100 credits' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/^One price for the whole scene/);
   });
 
   it('asks a signed-out person to sign in, and brings them back to its own page', async () => {

@@ -398,6 +398,7 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     resendsUsed: row.resends_used,
     pendingRewrite: row.pending_rewrite,
     ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
+    ...(row.scene?.photographed ? { photographed: true } : {}),
   };
 }
 
@@ -486,7 +487,9 @@ function changesAfterWrite(row: AnimeStudioRunRow, scene: AnimeStudioScene): Ani
   const frameDropped = Boolean(previous.frameDropped) || scene.filmWithoutFrame === true;
   return {
     renamed: scene.cast.filter((member) => member.sourceNames.length > 0).map((member) => member.screenName),
-    realPeopleReplaced: Boolean(previous.realPeopleReplaced) || scene.cast.some((member) => member.realPerson),
+    // A photo left out of what is made has its person drawn as somebody else, whatever the cast says.
+    realPeopleReplaced: Boolean(previous.realPeopleReplaced) || scene.withoutPictures === true
+      || scene.cast.some((member) => member.realPerson),
     softened: Boolean(previous.softened) || (rewrite?.level === 2),
     madeNonSexual: Boolean(previous.madeNonSexual) || row.idea_refused || rewrite?.refusal === 'prompt_gate',
     frameDropped,
@@ -666,7 +669,7 @@ function startBody(
       prompt: scene.framePrompt,
       settings: frameSettings(frame, aspectRatio),
       // In the order the writer saw them, which is how its frame prompt speaks of them.
-      inputs: (row.given_pictures ?? []).map((given) => picture('imageReferences', given)),
+      inputs: scene.withoutPictures ? [] : (row.given_pictures ?? []).map((given) => picture('imageReferences', given)),
       expectedCostCredits: row.quote?.frame,
     };
   }

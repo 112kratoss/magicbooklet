@@ -18,6 +18,7 @@ import { supabase } from '@/lib/supabase';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
+  ANIME_STUDIO_PAUSED_CODE,
   ANIME_STUDIO_POLL_MS,
   animeStudioStartBody,
   animeStudioStartFailure,
@@ -30,6 +31,8 @@ import {
   type AnimeStudioSettings,
   type StudioGiven,
 } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+const NO_PRICE_WORDS = 'The price could not be worked out.';
 
 async function authHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
   const token = (await supabase.auth.getSession()).data.session?.access_token ?? null;
@@ -66,6 +69,8 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
   const [price, setPrice] = useState<number | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [start, setStart] = useState<StartState>({ phase: 'idle' });
   // A start whose answer never came (or could not be read) holds the box as it was sent until it is
   // sent again, as the app does: the scene that comes back is that one, at the price it was sent at.
@@ -80,6 +85,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
   useEffect(() => {
     const controller = new AbortController();
     setPrice(null);
+    setQuoteError(null);
     // The quote route answers a signed-in person only; signed out, the button asks to sign in.
     if (!signedIn) return () => controller.abort();
     void (async () => {
@@ -90,14 +96,17 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
           headers: await authHeaders(),
           body: quoteBody,
         });
-        const body = await readJsonResponse<{ quote?: { total?: number } }>(response);
-        if (!controller.signal.aborted && response.ok && typeof body.quote?.total === 'number') setPrice(body.quote.total);
+        const body = await readJsonResponse<{ quote?: { total?: number }; code?: string; error?: string }>(response);
+        if (controller.signal.aborted) return;
+        if (response.ok && typeof body.quote?.total === 'number') setPrice(body.quote.total);
+        // While it is paused the server says so, by the template's own name.
+        else setQuoteError((body.code === ANIME_STUDIO_PAUSED_CODE && body.error) || NO_PRICE_WORDS);
       } catch {
-        // No price: Make it waits for one.
+        if (!controller.signal.aborted) setQuoteError(NO_PRICE_WORDS);
       }
     })();
     return () => controller.abort();
-  }, [quoteBody, signedIn, template]);
+  }, [quoteBody, signedIn, template, quoteAttempt]);
 
   // A signed-in person's recent scenes, and the one still being made, if any, picked up again.
   useEffect(() => {
@@ -256,6 +265,9 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
     settings,
     changeSettings,
     price,
+    /** Why there is no price, which keeps Make it from being pressed; null while one is on its way. */
+    quoteError,
+    askPriceAgain: () => setQuoteAttempt((attempt) => attempt + 1),
     short,
     canMake,
     starting,

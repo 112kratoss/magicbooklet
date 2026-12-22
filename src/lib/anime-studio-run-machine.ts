@@ -41,6 +41,8 @@ export type AnimeStudioRunState = Readonly<{
   pendingRewrite: AnimeStudioRewrite | null;
   /** The template's own choice (`StudioRecipe.filmsWithoutRefusedFrame`). */
   filmsWithoutRefusedFrame?: boolean;
+  /** The run's own frame was drawn from a photo of a real person (`AnimeStudioScene.photographed`). */
+  photographed?: boolean;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -56,7 +58,8 @@ export type AnimeStudioRewrite = Readonly<{
    * Film from the brief alone, without the start frame or the person's end frame: a film refused
    * again at the second rewrite, since a frame may be what was flagged. Drawing a new frame instead
    * would charge a second one above the price shown (PR 1135's review). In a template that films
-   * without a refused frame, also a frame the image model turned down twice.
+   * without a refused frame, also a frame the image model turned down twice. A film refused as a
+   * real person's, from a frame drawn from somebody's photo, is made without it at once.
    */
   filmWithoutFrame?: boolean;
 }>;
@@ -140,10 +143,12 @@ export function sortStartFailure(
  * the second rewrite is filmed without its start frame, the person's or the run's own, since two
  * of the three refusals of 2026-12-17 started from a frame and the frame may be what was flagged;
  * a frame that was made is never drawn again, which would charge a second one. A template may film
- * without a frame that was itself refused twice, in place of a third try at drawing it.
+ * without a frame that was itself refused twice, in place of a third try at drawing it. And when a
+ * film is refused as a real person's and its frame came from somebody's photo, that answer is
+ * taken: the same frame is not sent again under other words.
  */
 export function rewriteAfterRefusal(
-  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'filmsWithoutRefusedFrame'>,
+  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'filmsWithoutRefusedFrame' | 'photographed'>,
   refusedStep: AnimeStudioStep,
   refusal: AnimeStudioRewrite['refusal'],
 ): AnimeStudioRewrite | null {
@@ -152,7 +157,9 @@ export function rewriteAfterRefusal(
   const ownFrame = !state.givenFrame && state.drawsFrame === true;
   const frameGivenUp = level === 2 && refusedStep === 'frame' && state.filmsWithoutRefusedFrame === true;
   const redrawFrame = ownFrame && refusedStep === 'frame' && !frameGivenUp;
-  const filmWithoutFrame = frameGivenUp || (level === 2 && refusedStep === 'video' && (ownFrame || state.givenFrame));
+  const personRefused = refusal === 'real_person' && ownFrame && state.photographed === true;
+  const filmWithoutFrame = frameGivenUp
+    || (refusedStep === 'video' && (ownFrame || state.givenFrame) && (level === 2 || personRefused));
   return { level, refusedStep, refusal, redrawFrame, ...(filmWithoutFrame ? { filmWithoutFrame: true } : {}) };
 }
 

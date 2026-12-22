@@ -46,7 +46,10 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
   /** The template's own fields, above the length and quality. */
   children: ReactNode;
 }) {
-  const { template, signedIn, settings, changeSettings, price, short, canMake, starting, startError, locked, run, recent, openRun, make, resume } = studio;
+  const {
+    template, signedIn, settings, changeSettings, price, quoteError, askPriceAgain, short, canMake, starting, startError, locked,
+    run, recent, openRun, make, resume,
+  } = studio;
   const durationOptions = useMemo(
     () => ANIME_STUDIO_DURATIONS.map((value) => ({ value: String(value), label: String(value), ariaLabel: `${value} seconds` })),
     [],
@@ -88,17 +91,25 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
             </div>
           </fieldset>
 
-          <Button
-            variant="primary"
-            icon={short ? undefined : Sparkles}
-            disabled={signedIn && !canMake}
-            pending={starting}
-            onClick={() => void make()}
-          >
-            {!signedIn ? 'Sign in to make it' : short ? 'Top up to make it' : price !== null ? `Make it · ${price} credits` : 'Make it'}
-          </Button>
+          {signedIn && quoteError !== null ? (
+            <Button variant="primary" icon={RefreshCw} onClick={askPriceAgain}>Get the price again</Button>
+          ) : (
+            <Button
+              variant="primary"
+              icon={short ? undefined : Sparkles}
+              disabled={signedIn && !canMake}
+              pending={starting}
+              onClick={() => void make()}
+            >
+              {!signedIn ? 'Sign in to make it' : short ? 'Top up to make it' : price !== null ? `Make it · ${price} credits` : 'Make it'}
+            </Button>
+          )}
           {startError !== null ? <StatusCallout tone="danger" title={startError} /> : null}
-          <Text variant="bodySm">One price for the whole scene. If a try is refused, the studio adjusts the scene and films it again at no extra cost.</Text>
+          <div role="status">
+            <Text variant="bodySm">
+              {(signedIn && quoteError) || 'One price for the whole scene. If a try is refused, the studio adjusts the scene and films it again at no extra cost.'}
+            </Text>
+          </div>
         </Surface>
 
         <Surface as="section" variant="panel" ariaLive="polite" className="flex flex-col gap-4">

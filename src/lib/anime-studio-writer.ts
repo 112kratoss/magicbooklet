@@ -59,6 +59,14 @@ export type AnimeStudioScene = Readonly<{
   formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
   /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
   filmWithoutFrame?: boolean;
+  /** The person's picture is a photo of a real person, where a template's writer says which it is. */
+  photographed?: boolean;
+  /**
+   * Nothing more is made from the person's pictures: they show somebody famous, or what was made
+   * from them was refused as a real person. Kept for the rest of the run, so no other wording of the
+   * scene sends them again.
+   */
+  withoutPictures?: boolean;
   /** The shape this scene is made in, where its template makes more than one (`StudioRecipe.aspectRatios`). */
   aspectRatio?: string;
 }>;
@@ -149,6 +157,46 @@ function sceneLength(durationSeconds: number): { sentences: string; shape: strin
   };
 }
 
+/** How every template's writer names and describes a cast, so no name of theirs is ever filmed under. */
+export const CAST_RULES: readonly string[] = [
+  '- sourceNames: every name the character goes by in the idea or in their source work, each on its own: the name as typed, their real name, their first name and family name each alone when either is used by itself, aliases and titles ("One Punch Man", "Saitama"; "Monkey D. Luffy", "Luffy"). Empty for a character you invent.',
+  '- screenName: the name they are filmed under, in capitals, two to four words that describe them ("THE BALD HERO", "THE RUBBER PIRATE"). It must not contain any part of a sourceName, a franchise, team or brand name.',
+  '- look: one sentence on hair, build, outfit and colours, enough to draw them the same way every time. For a fictional character keep their recognisable silhouette, outfit and colours.',
+  '- realPerson: true for a real human (an athlete, actor, musician, politician, streamer). Such a character is never shown as themselves: invent an original character in their role, with an original face, hair and outfit, and describe that new look.',
+];
+export const SOURCE_WORKS_RULE = 'sourceWorks: the names of every franchise, show, game, team or brand the idea brings in ("One Piece", "One-Punch Man"). Empty when there are none.';
+export const NO_SEXUAL_CONTENT_RULE = 'Keep every scene free of sexual content: no nudity, no sexual acts, no sexualised framing or poses.';
+
+/**
+ * What every template's writer is told of a refusal, with the refused version at its end.
+ * `wordsAlone` is what the template asks for when the film is then made without its pictures.
+ */
+export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite']>, wordsAlone: string | null): string[] {
+  return [
+    'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
+    '- Keep the same characters, place and action.',
+    '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
+    '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
+    ...(rewrite.refusal === 'real_person'
+      ? ['- A character looked like a real person: give every realPerson character, and anyone else who could pass for a real person, an original face, hair and outfit.']
+      : []),
+    ...(rewrite.refusal === 'prompt_gate'
+      ? ['- The scene read as sexual: remove anything sexual or suggestive from the scene, the looks and the frame prompt.']
+      : []),
+    ...(rewrite.filmWithoutFrame && wordsAlone ? [wordsAlone] : []),
+    ...(rewrite.level === 2
+      ? ['- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.']
+      : []),
+    '',
+    'The refused version, as JSON:',
+    JSON.stringify({
+      cast: rewrite.previous.cast.map((member) => ({ screenName: member.screenName, look: member.look })),
+      scene: rewrite.previous.scene,
+      framePrompt: rewrite.previous.framePrompt,
+    }),
+  ];
+}
+
 export function buildCastingSystemPrompt(
   input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'givenEndFrameUrl' | 'ideaRefused' | 'rewrite'>,
 ): string {
@@ -160,15 +208,12 @@ export function buildCastingSystemPrompt(
     'Answer with JSON in the given schema.',
     '',
     'cast: one entry per character in the scene.',
-    '- sourceNames: every name the character goes by in the idea or in their source work, each on its own: the name as typed, their real name, their first name and family name each alone when either is used by itself, aliases and titles ("One Punch Man", "Saitama"; "Monkey D. Luffy", "Luffy"). Empty for a character you invent.',
-    '- screenName: the name they are filmed under, in capitals, two to four words that describe them ("THE BALD HERO", "THE RUBBER PIRATE"). It must not contain any part of a sourceName, a franchise, team or brand name.',
-    '- look: one sentence on hair, build, outfit and colours, enough to draw them the same way every time. For a fictional character keep their recognisable silhouette, outfit and colours.',
-    '- realPerson: true for a real human (an athlete, actor, musician, politician, streamer). Such a character is never shown as themselves: invent an original character in their role, with an original face, hair and outfit, and describe that new look.',
+    ...CAST_RULES,
     '',
-    'sourceWorks: the names of every franchise, show, game, team or brand the idea brings in ("One Piece", "One-Punch Man"). Empty when there are none.',
+    SOURCE_WORKS_RULE,
     '',
     `scene: ${length.sentences} sentences, present tense, the action beat by beat across the ${input.durationSeconds} seconds, naming characters only by screenName.${length.shape} Describe every special move by what it looks like, never by its name. No franchise, team or brand names, no logos, no on-screen text, no dialogue captions.`,
-    'Keep every scene free of sexual content: no nudity, no sexual acts, no sexualised framing or poses.',
+    NO_SEXUAL_CONTENT_RULE,
     '',
     'drawsFrame: true when the scene opens on its characters (a face-off, a duel, most fights), so a first frame fixes their designs before filming. False when it opens on an empty establishing shot, a character appearing from nothing, or the place changes in the first second.',
     'framePrompt: when drawsFrame is true, one paragraph for an image model: the opening moment of the scene, before any contact, as a 16:9 anime key visual, each character by screenName with their look, the place, the light and the mood. No names other than screenNames, no text in the picture. Empty when drawsFrame is false.',
@@ -194,38 +239,13 @@ export function buildCastingSystemPrompt(
     );
   }
 
-  const rewrite = input.rewrite;
-  if (rewrite) {
-    lines.push(
-      '',
-      'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
-      '- Keep the same characters, place and action.',
-      '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
-      '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
-    );
-    if (rewrite.refusal === 'real_person') {
-      lines.push('- A character looked like a real person: give every realPerson character, and anyone else who could pass for a real person, an original face, hair and outfit.');
-    }
-    if (rewrite.refusal === 'prompt_gate') {
-      lines.push('- The scene read as sexual: remove anything sexual or suggestive from the scene, the looks and the frame prompt.');
-    }
-    if (rewrite.filmWithoutFrame && pictureCount > 0) {
-      lines.push(pictureCount === 2
-        ? '- The film is made from words alone this time, without the pictures: put the place and the opening the first one shows, and the ending the second one shows, into the scene.'
-        : '- The film is made from words alone this time, without the picture: put the place and the opening it shows into the scene.');
-    }
-    if (rewrite.level === 2) {
-      lines.push('- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.');
-    }
-    lines.push(
-      '',
-      'The refused version, as JSON:',
-      JSON.stringify({
-        cast: rewrite.previous.cast.map((member) => ({ screenName: member.screenName, look: member.look })),
-        scene: rewrite.previous.scene,
-        framePrompt: rewrite.previous.framePrompt,
-      }),
-    );
+  if (input.rewrite) {
+    const wordsAlone = pictureCount === 2
+      ? '- The film is made from words alone this time, without the pictures: put the place and the opening the first one shows, and the ending the second one shows, into the scene.'
+      : pictureCount === 1
+        ? '- The film is made from words alone this time, without the picture: put the place and the opening it shows into the scene.'
+        : null;
+    lines.push('', ...rewriteRules(input.rewrite, wordsAlone));
   }
 
   return lines.join('\n');
@@ -399,10 +419,13 @@ export type StudioSceneAsk = Readonly<{
   fields?: Readonly<Record<string, unknown>>;
   /**
    * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
-   * an `aspectRatio` among it is the shape the first write picked, which the run then keeps. It
-   * turns the person's pictures down by throwing `StudioPicturesRefusedError`.
+   * an `aspectRatio` among it is the shape the first write picked, which the run then keeps, and
+   * `withoutPictures` leaves the person's pictures out of all that is made. It turns the pictures
+   * down altogether by throwing `StudioPicturesRefusedError`.
    */
-  read?: (answer: Readonly<Record<string, unknown>>) => Readonly<{ aspectRatio?: string } & Record<string, unknown>>;
+  read?: (answer: Readonly<Record<string, unknown>>) => Readonly<
+    Pick<AnimeStudioScene, 'aspectRatio' | 'photographed' | 'withoutPictures'> & Record<string, unknown>
+  >;
   /** The film always opens on a frame drawn for it: a first write that brings none is asked again. */
   alwaysDraws?: boolean;
   /** How the template is filmed ("one take, no cuts"), told to the brief's writer under the scene. */
@@ -478,7 +501,7 @@ export async function writeStudioScene(
     : [];
   const previousWorks = previous?.sourceWorks ?? [];
   // The first write picks the shape: a frame drawn since has it, and the film takes the frame's.
-  const { aspectRatio: picked, ...notes } = own;
+  const { aspectRatio: picked, photographed: photographedNow, withoutPictures: leftOut, ...notes } = own;
   const aspectRatio = studioAspectRatio(ask, previous ?? { aspectRatio: picked });
   const replacements = bannedNameReplacements({
     cast: [...casting.cast, ...formerCast],
@@ -490,6 +513,13 @@ export async function writeStudioScene(
     : '';
   const title = stripBannedNames(casting.title, replacements);
   const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+
+  // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them. A
+  // photo refused as a real person's is not sent again in other words.
+  const photographed = photographedNow === true || previous?.photographed === true;
+  const withoutPictures = leftOut === true || previous?.withoutPictures === true
+    || (input.rewrite?.refusal === 'real_person' && Boolean(input.pictureUrls?.length)
+      && (input.rewrite.refusedStep === 'frame' || photographed));
 
   // A frame is attached whenever the film starts from one: the person's, or the one drawn first;
   // never once a rewrite has dropped it.
@@ -536,6 +566,8 @@ export async function writeStudioScene(
     brief,
     ...(formerCast.length ? { formerCast } : {}),
     ...(withoutFrame ? { filmWithoutFrame: true } : {}),
+    ...(photographed ? { photographed: true } : {}),
+    ...(withoutPictures ? { withoutPictures: true } : {}),
     ...(ask.aspectRatios.length > 1 ? { aspectRatio } : {}),
   };
 }
