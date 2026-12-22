@@ -529,23 +529,31 @@ describe('saving', () => {
 
 describe('deleting', () => {
   it('deletes the caller’s layout as the service role, by both ids', async () => {
-    const { client, tableCalls } = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [{ id: PROJECT }] }) } });
+    const { client, tableCalls, rpcCalls } = fakeLayoutSupabase({ rpc: { delete_layout_project: () => ({ data: { status: 'deleted' } }) } });
     expect(await deleteLayoutProject({ serviceClient: client, userId: USER, projectId: PROJECT })).toEqual({
       ok: true,
       status: 200,
       body: { deleted: true },
     });
-    expect(tableCalls[0]).toMatchObject({
-      table: 'layout_projects',
-      operation: 'delete',
-      filters: [['id', PROJECT], ['user_id', USER]],
-    });
+    // Through the function, which takes the account's lock: a plain delete of the row does not.
+    expect(rpcCalls).toEqual([{ name: 'delete_layout_project', args: { p_user_id: USER, p_project_id: PROJECT } }]);
+    expect(tableCalls).toEqual([]);
   });
 
   it('answers 404 when nothing was deleted', async () => {
-    const { client } = fakeLayoutSupabase();
+    const { client, rpcCalls } = fakeLayoutSupabase({ rpc: { delete_layout_project: () => ({ data: { status: 'not_found' } }) } });
     expect(await deleteLayoutProject({ serviceClient: client, userId: USER, projectId: PROJECT })).toMatchObject({ status: 404 });
     expect(await deleteLayoutProject({ serviceClient: client, userId: USER, projectId: 'nope' })).toMatchObject({ status: 404 });
+    expect(rpcCalls).toHaveLength(1);
+  });
+
+  it.each([
+    ['an error', { error: { message: 'boom' } }],
+    ['no answer', { data: null }],
+    ['an answer it does not know', { data: { status: 'maybe' } }],
+  ])('does not say that a layout is deleted on %s', async (_what, answer) => {
+    const { client } = fakeLayoutSupabase({ rpc: { delete_layout_project: () => answer } });
+    expect(await deleteLayoutProject({ serviceClient: client, userId: USER, projectId: PROJECT })).toMatchObject({ ok: false, status: 500 });
   });
 });
 

@@ -13,7 +13,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(118);
+select plan(134);
 
 -- Row-level security, the identity-state restriction and the indexes.
 select ok((select relrowsecurity from pg_class where oid = 'public.layout_projects'::regclass), 'layout_projects has row-level security enabled');
@@ -61,6 +61,9 @@ select ok(not has_function_privilege('anon', 'public.create_layout_project(uuid,
 select ok(not has_function_privilege('anon', 'public.record_layout_export(uuid, uuid, integer, text, text, numeric, integer, text, integer, integer, integer, text, text, bigint, text, text, integer)', 'EXECUTE'), 'anon cannot call record_layout_export');
 select ok(not has_function_privilege('authenticated', 'public.fit_layout_account_bytes(uuid, bigint)', 'EXECUTE'), 'authenticated cannot run the account''s byte pass');
 select ok(not has_function_privilege('service_role', 'public.fit_layout_account_bytes(uuid, bigint)', 'EXECUTE'), 'nor can the service role: it is the two functions'' own');
+select ok(not has_function_privilege('authenticated', 'public.delete_layout_project(uuid, uuid)', 'EXECUTE'), 'authenticated cannot call delete_layout_project');
+select ok(not has_function_privilege('anon', 'public.delete_layout_project(uuid, uuid)', 'EXECUTE'), 'nor can anon');
+select ok(has_function_privilege('service_role', 'public.delete_layout_project(uuid, uuid)', 'EXECUTE'), 'the service role deletes');
 select ok(has_function_privilege('service_role', 'public.create_layout_project(uuid, uuid, text, jsonb, jsonb, text, integer, bigint)', 'EXECUTE'), 'the service role creates');
 select ok(has_function_privilege('service_role', 'public.save_layout_project(uuid, uuid, integer, text, jsonb, jsonb, text, text, integer, integer, bigint, bigint)', 'EXECUTE'), 'the service role saves');
 select ok(has_function_privilege('service_role', 'public.record_layout_export(uuid, uuid, integer, text, text, numeric, integer, text, integer, integer, integer, text, text, bigint, text, text, integer)', 'EXECUTE'), 'the service role records exports');
@@ -326,7 +329,8 @@ select throws_ok(
   'nor be made by an actor the history does not know'
 );
 
--- Pruning: by count, then by bytes, the newest always kept.
+-- Pruning: by count, then by bytes, the newest always kept, and the newest the creator made
+-- (version 9 here: every save after it is an agent's).
 select is(
   public.save_layout_project(
     '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 9,
@@ -352,14 +356,47 @@ select is(
 select is(
   (select array_agg(doc_version order by doc_version)
    from public.layout_project_revisions where project_id = current_setting('layout_test.id')::uuid),
-  array[11],
-  'still keeps the newest revision, and only it'
+  array[9, 11],
+  'still keeps the newest revision and the newest the creator made, and only them'
+);
+-- An agent at work: more saves than the count holds, and the creator's last one is still there,
+-- inside the count and not beside it.
+select is(
+  (select pg_catalog.string_agg(saved ->> 'status', ',' order by n)
+   from (select n, public.save_layout_project(
+           '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 10 + n,
+           'Jetty at dusk', pg_catalog.jsonb_build_object('name', 'Jetty at dusk', 'n', 100 + n), '{}'::jsonb,
+           'agent', 'save', 0, 3, 32000000, 100000000) as saved
+         from pg_catalog.generate_series(1, 5) as n) made),
+  'saved,saved,saved,saved,saved',
+  'an agent saves five times where three revisions are kept'
+);
+select is(
+  (select pg_catalog.array_agg(actor || ':' || doc_version || ':' || (doc ->> 'n') order by doc_version)
+   from public.layout_project_revisions where project_id = current_setting('layout_test.id')::uuid),
+  array['user:9:8', 'agent:15:104', 'agent:16:105'],
+  'the creator''s newest revision is kept as they left it, and the agent''s oldest go instead'
+);
+-- Only the creator's: the assistant's and an agent's newest are kept by nothing but the limits.
+select is(
+  public.save_layout_project(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 16,
+    'Jetty at dusk', '{"name":"Jetty at dusk","n":11}'::jsonb, '{}'::jsonb, 'user', 'save', 0, 1, 32000000, 100000000
+  ) ->> 'status',
+  'saved',
+  'the creator saves on top of the agent''s work'
+);
+select is(
+  (select pg_catalog.array_agg(actor || ':' || doc_version order by doc_version)
+   from public.layout_project_revisions where project_id = current_setting('layout_test.id')::uuid),
+  array['user:17'],
+  'and one revision is then both: the creator''s older one is not kept beside it, nor the agent''s newest'
 );
 
 -- Exports: of a version the layout has reached, the owner's own, the newest kept.
 select is(
   public.record_layout_export(
-    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
     'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a100000-0000-4000-8000-000000000001/clip-1.mp4', 'video/mp4', 250000, null, null, 2
   ) ->> 'status',
@@ -371,7 +408,7 @@ select is(
 select has_index('public', 'layout_exports', 'layout_exports_clip_path_key', 'a clip''s path is unique among exports');
 select is(
   public.record_layout_export(
-    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
     'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a100000-0000-4000-8000-000000000001/clip-1.mp4', 'video/mp4', 250000, null, null, 2
   ) - 'export',
@@ -395,16 +432,16 @@ select is(
 );
 select is(
   public.record_layout_export(
-    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 12,
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 18,
     'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a100000-0000-4000-8000-000000000001/clip-2.mp4', 'video/mp4', 250000, null, null, 2
   ) - 'export',
-  '{"status":"version_unknown","doc_version":11}'::jsonb,
+  '{"status":"version_unknown","doc_version":17}'::jsonb,
   'an export of a version the layout has not reached is refused'
 );
 select is(
   public.record_layout_export(
-    '1a200000-0000-4000-8000-000000000002', current_setting('layout_test.id')::uuid, 11,
+    '1a200000-0000-4000-8000-000000000002', current_setting('layout_test.id')::uuid, 17,
     'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a200000-0000-4000-8000-000000000002/clip-3.mp4', 'video/mp4', 250000, null, null, 2
   ) ->> 'status',
@@ -413,7 +450,7 @@ select is(
 );
 select throws_ok(
   $$select public.record_layout_export(
-      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
       'sc1', 'sh1', 8, 60, '16:9', 1280, 720, 192,
       'uploads/1a100000-0000-4000-8000-000000000001/clip-4.mp4', 'video/mp4', 250000, null, null, 2)$$,
   '23514',
@@ -422,7 +459,7 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.record_layout_export(
-      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
       'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
       'uploads/1a200000-0000-4000-8000-000000000002/clip-4.mp4', 'video/mp4', 250000, null, null, 2)$$,
   '23514',
@@ -431,7 +468,7 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.record_layout_export(
-      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
       'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
       'uploads/1a100000-0000-4000-8000-000000000001/../1a200000-0000-4000-8000-000000000002/clip-4.mp4', 'video/mp4', 250000, null, null, 2)$$,
   '23514',
@@ -440,7 +477,7 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.record_layout_export(
-      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
       'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
       'uploads/1a100000-0000-4000-8000-000000000001/clip-4.mp4', 'video/mp4', 250000,
       'uploads/1a100000-0000-4000-8000-000000000001/first.png', 'generated/1a100000-0000-4000-8000-000000000001/last.png', 2)$$,
@@ -460,7 +497,7 @@ select is(
 );
 select is(
   public.record_layout_export(
-    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
     'sc1', 'sh3', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a100000-0000-4000-8000-000000000001/clip-6.mp4', 'video/mp4', 250000, null, null, 2
   ) ->> 'status',
@@ -472,6 +509,73 @@ select is(
   2,
   'and the newest two are kept'
 );
+
+-- A clip whose record goes between the insert that met it and the read that looks for it. An insert
+-- that steps aside still fires its statement's triggers, so one that deletes the record after it
+-- stands in for the other session.
+select public.record_layout_export(
+  '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.second')::uuid, 1,
+  'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
+  'uploads/1a100000-0000-4000-8000-000000000001/clip-race.mp4', 'video/mp4', 250000, null, null, 9
+);
+create function pg_temp.lose_the_record() returns trigger language plpgsql as $race$
+begin
+  delete from public.layout_exports where clip_path like '%/clip-race.mp4' and shot_id = 'sh1';
+  return null;
+end;
+$race$;
+create trigger layout_test_lose_the_record after insert on public.layout_exports
+  for each statement execute function pg_temp.lose_the_record();
+select is(
+  (select (answer ->> 'status') || ':' || (answer -> 'export' ->> 'shot_id') || ':' || coalesce(answer ->> 'replayed', 'new')
+   from (select public.record_layout_export(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
+    'sc1', 'sh9', 8, 24, '16:9', 1280, 720, 192,
+    'uploads/1a100000-0000-4000-8000-000000000001/clip-race.mp4', 'video/mp4', 250000, null, null, 9
+  ) as answer) made),
+  'recorded:sh9:new',
+  'a clip whose record went before it could be read is recorded, not said to be another layout''s'
+);
+-- And where another record takes its place every time, the call fails as one to send again.
+create function pg_temp.keep_a_record() returns trigger language plpgsql as $race$
+begin
+  if pg_catalog.pg_trigger_depth() = 1 then
+    delete from public.layout_exports where clip_path like '%/clip-race.mp4';
+    insert into public.layout_exports
+      (project_id, user_id, doc_version, scene_id, shot_id, duration_s, fps, aspect, width, height, frame_count, clip_path, clip_content_type, clip_bytes)
+    values
+      (current_setting('layout_test.second')::uuid, '1a100000-0000-4000-8000-000000000001', 1, 'sc1', 'sh1', 8, 24, '16:9', 1280, 720, 192,
+       'uploads/1a100000-0000-4000-8000-000000000001/clip-race.mp4', 'video/mp4', 1);
+  end if;
+  return null;
+end;
+$race$;
+create trigger layout_test_keep_a_record before insert on public.layout_exports
+  for each statement execute function pg_temp.keep_a_record();
+drop trigger layout_test_lose_the_record on public.layout_exports;
+create function pg_temp.lose_it_again() returns trigger language plpgsql as $race$
+begin
+  if pg_catalog.pg_trigger_depth() = 1 then
+    delete from public.layout_exports where clip_path like '%/clip-race.mp4';
+  end if;
+  return null;
+end;
+$race$;
+create trigger layout_test_lose_it_again after insert on public.layout_exports
+  for each statement execute function pg_temp.lose_it_again();
+select throws_ok(
+  $$select public.record_layout_export(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
+    'sc1', 'sh9', 8, 24, '16:9', 1280, 720, 192,
+    'uploads/1a100000-0000-4000-8000-000000000001/clip-race.mp4', 'video/mp4', 250000, null, null, 9
+  )$$,
+  'LAY02',
+  null,
+  'and one that keeps losing the race fails as a call to send again'
+);
+drop trigger layout_test_keep_a_record on public.layout_exports;
+drop trigger layout_test_lose_it_again on public.layout_exports;
+delete from public.layout_exports where clip_path like '%/clip-race.mp4';
 
 -- A revision's and an export's account is its layout's account, whatever writes the row.
 select throws_ok(
@@ -560,12 +664,12 @@ select is(
   'and a save a second inside the window joins it'
 );
 
--- The account's byte budget. Two layouts with a history each: the first at versions 11 and 12,
--- the second at 1, 2 and 4, written in that order of age (oldest: second 1, second 2, first 11,
--- second 4).
+-- The account's byte budget. Two layouts with a history each, all the creator's but the last of
+-- the first: the first at versions 17 and 18, the second at 1, 2 and 4. The first's 17 is the
+-- oldest of all, and is the creator's newest of that layout.
 select is(
   public.save_layout_project(
-    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 11,
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 17,
     'Jetty at dusk', '{"name":"Jetty at dusk","n":12}'::jsonb, '{}'::jsonb, 'agent', 'save', 0, 50, 32000000, 100000000
   ) ->> 'status',
   'saved',
@@ -575,12 +679,12 @@ update public.layout_project_revisions set updated_at = now() - interval '3 hour
 where project_id = current_setting('layout_test.second')::uuid and doc_version = 1;
 update public.layout_project_revisions set updated_at = now() - interval '2 hours'
 where project_id = current_setting('layout_test.second')::uuid and doc_version = 2;
-update public.layout_project_revisions set updated_at = now() - interval '90 minutes'
-where project_id = current_setting('layout_test.id')::uuid and doc_version = 11;
+update public.layout_project_revisions set updated_at = now() - interval '4 hours'
+where project_id = current_setting('layout_test.id')::uuid and doc_version = 17;
 update public.layout_project_revisions set updated_at = now() - interval '1 hour'
 where project_id = current_setting('layout_test.second')::uuid and doc_version = 4;
--- A budget that holds both documents, the newest revision of each, and the two most recent of
--- the rest, to the byte.
+-- A budget that holds, to the byte, both documents, the newest revision of each, the newest the
+-- creator made of each (first 17, second 4), and the most recent of the rest (second 2).
 select is(
   public.save_layout_project(
     '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.second')::uuid, 4,
@@ -591,6 +695,8 @@ select is(
        where project_id = current_setting('layout_test.id')::uuid)
     + (select doc_bytes from public.layout_project_revisions
        where project_id = current_setting('layout_test.second')::uuid and doc_version = 4)
+    + (select doc_bytes from public.layout_project_revisions
+       where project_id = current_setting('layout_test.second')::uuid and doc_version = 2)
   ) ->> 'status',
   'saved',
   'a save into an account over its byte budget is taken'
@@ -600,11 +706,11 @@ select is(
             case when project_id = current_setting('layout_test.id')::uuid then 'first' else 'second' end || ':' || doc_version,
             ',' order by project_id = current_setting('layout_test.second')::uuid, doc_version)
    from public.layout_project_revisions where user_id = '1a100000-0000-4000-8000-000000000001'),
-  'first:11,first:12,second:4,second:5',
-  'and the account''s oldest revisions go, across its layouts, with the newest of each layout kept'
+  'first:17,first:18,second:2,second:4,second:5',
+  'and the account''s oldest revisions go, but not the creator''s newest of a layout, though it is the oldest of all'
 );
--- One byte short of both documents with the newest revision of each: the history cannot be cut
--- to fit without taking a layout's newest revision, so the save is refused instead.
+-- One byte short of both documents with what is always kept of each: the history cannot be cut to
+-- fit without taking a layout's newest revision or the creator's newest, so the save is refused.
 select is(
   public.save_layout_project(
     '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.second')::uuid, 5,
@@ -612,11 +718,15 @@ select is(
     (select doc_bytes from public.layout_projects where id = current_setting('layout_test.id')::uuid)
     + 2 * pg_catalog.octet_length('{"name":"Second","n":6}'::jsonb::text)
     + (select doc_bytes from public.layout_project_revisions
-       where project_id = current_setting('layout_test.id')::uuid and doc_version = 12)
+       where project_id = current_setting('layout_test.id')::uuid and doc_version = 18)
+    + (select doc_bytes from public.layout_project_revisions
+       where project_id = current_setting('layout_test.id')::uuid and doc_version = 17)
+    + (select doc_bytes from public.layout_project_revisions
+       where project_id = current_setting('layout_test.second')::uuid and doc_version = 4)
     - 1
   ) ->> 'status',
   'budget',
-  'a save is refused when the documents with one revision each would not fit the budget'
+  'a save is refused when the documents with the revisions always kept would not fit the budget'
 );
 select is(
   (select (select doc_version from public.layout_projects where id = current_setting('layout_test.second')::uuid) || ' / ' ||
@@ -624,8 +734,30 @@ select is(
             case when project_id = current_setting('layout_test.id')::uuid then 'first' else 'second' end || ':' || doc_version,
             ',' order by project_id = current_setting('layout_test.second')::uuid, doc_version)
    from public.layout_project_revisions where user_id = '1a100000-0000-4000-8000-000000000001'),
-  '5 / first:11,first:12,second:4,second:5',
+  '5 / first:17,first:18,second:2,second:4,second:5',
   'and writes nothing and prunes nothing'
+);
+-- The creator saves over the agent's work in the first layout, with room for what is always kept
+-- and no more: the agent's revision there was its newest, and nothing keeps it.
+select is(
+  public.save_layout_project(
+    '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 18,
+    'Jetty at dusk', '{"name":"Jetty at dusk","n":13}'::jsonb, '{}'::jsonb, 'user', 'save', 0, 50, 32000000,
+    2 * pg_catalog.octet_length('{"name":"Jetty at dusk","n":13}'::jsonb::text)
+    + (select doc_bytes from public.layout_projects where id = current_setting('layout_test.second')::uuid)
+    + (select pg_catalog.sum(doc_bytes) from public.layout_project_revisions
+       where project_id = current_setting('layout_test.second')::uuid and doc_version in (4, 5))
+  ) ->> 'status',
+  'saved',
+  'a save fits when the account holds exactly what is always kept'
+);
+select is(
+  (select pg_catalog.string_agg(
+            case when project_id = current_setting('layout_test.id')::uuid then 'first' else 'second' end || ':' || actor || ':' || doc_version,
+            ',' order by project_id = current_setting('layout_test.second')::uuid, doc_version)
+   from public.layout_project_revisions where user_id = '1a100000-0000-4000-8000-000000000001'),
+  'first:user:19,second:user:4,second:agent:5',
+  'and only the creator''s newest is kept beside each layout''s newest, not an agent''s'
 );
 select is(
   public.create_layout_project(
@@ -645,7 +777,7 @@ select is(
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"1a100000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 select is((select count(*)::int from public.layout_projects), 2, 'the owner reads their layouts');
-select is((select count(*)::int from public.layout_project_revisions), 4, 'and their revisions');
+select is((select count(*)::int from public.layout_project_revisions), 3, 'and their revisions');
 select is((select count(*)::int from public.layout_exports), 2, 'and their exports');
 select throws_ok(
   $$update public.layout_projects set title = 'Mine now'$$,
@@ -655,7 +787,7 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.save_layout_project(
-      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 12,
+      '1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid, 19,
       'Jetty at dusk', '{"name":"Jetty at dusk"}'::jsonb, '{}'::jsonb, 'user', 'save', 300, 50, 32000000, 100000000)$$,
   '42501',
   null,
@@ -675,9 +807,43 @@ select is((select count(*)::int from public.layout_projects), 0, 'a deleting acc
 -- Not set back: a deleting identity cannot be reactivated, and the transaction rolls back.
 reset role;
 
--- The service role deletes a layout, and its history and exports go with it.
+-- The service role deletes a layout, and its history and exports go with it. Deleting is under the
+-- account's lock, which a create and a save take: seen here for an account that has taken it for
+-- nothing else in this transaction.
+select is(
+  (select count(*)::int from pg_catalog.pg_locks l,
+     (select pg_catalog.hashtextextended('layout_projects:1a300000-0000-4000-8000-000000000003', 0) as key) k
+   where l.locktype = 'advisory' and l.pid = pg_catalog.pg_backend_pid()
+     and l.classid::bigint = ((k.key >> 32) & 4294967295) and l.objid::bigint = (k.key & 4294967295)),
+  0,
+  'an account nobody has written for is not locked'
+);
 set local role service_role;
-delete from public.layout_projects where id = current_setting('layout_test.id')::uuid;
+select is(
+  public.delete_layout_project('1a300000-0000-4000-8000-000000000003', current_setting('layout_test.id')::uuid),
+  '{"status":"not_found"}'::jsonb,
+  'another account''s layout is not there to delete'
+);
+reset role;
+select is(
+  (select count(*)::int from pg_catalog.pg_locks l,
+     (select pg_catalog.hashtextextended('layout_projects:1a300000-0000-4000-8000-000000000003', 0) as key) k
+   where l.locktype = 'advisory' and l.pid = pg_catalog.pg_backend_pid()
+     and l.classid::bigint = ((k.key >> 32) & 4294967295) and l.objid::bigint = (k.key & 4294967295)),
+  1,
+  'and the delete took its account''s lock'
+);
+select is(
+  (select count(*)::int from public.layout_projects where id = current_setting('layout_test.id')::uuid),
+  1,
+  'the layout is still its owner''s'
+);
+set local role service_role;
+select is(
+  public.delete_layout_project('1a100000-0000-4000-8000-000000000001', current_setting('layout_test.id')::uuid),
+  '{"status":"deleted"}'::jsonb,
+  'its owner''s delete is answered'
+);
 reset role;
 select is(
   (select count(*)::int from public.layout_project_revisions where project_id = current_setting('layout_test.id')::uuid)

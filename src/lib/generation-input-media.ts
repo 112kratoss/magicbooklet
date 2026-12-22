@@ -1419,8 +1419,8 @@ export function findUncapturedInputMediaTypes(
  * be held back, or have no copy in the recipe), and the ones it is handed close up, so a clip's
  * place in the answer is not its place in the run, which a prompt that names "Video 1" goes by
  * (2026-12-22 re-review). `items` are the run's inputs as read, before anything is held back or cut
- * down: matching one to the run's own list reads where it came from. An item the run's settings do
- * not place is left out, never guessed.
+ * down: matching one to the run's own list reads where it came from, and their order is read only
+ * where none can be matched. An item that nothing places is left out, never guessed.
  */
 export function referenceVideoRunPlaces(
   items: readonly GenerationInputMediaItem[],
@@ -1432,24 +1432,29 @@ export function referenceVideoRunPlaces(
   const places = new Map<string, number>();
   const inOrder = () => clips.forEach((clip, place) => places.set(clip.id, place));
 
-  // The video start records the links its clips were sent by, and each kept row the one it was read
-  // from (`collectReferenceMediaCandidates`). Two of the same file take their places in order.
+  // The video start records the link each clip was sent by (for a workflow step's prepared clip, its
+  // asset's id), and a kept row records what it was read from: that says which clip a row is. The
+  // rows' order does not, even where every clip was kept: a workflow's Seedance step keeps the clips
+  // its asset list links to first and the others after them (`collectSeedanceAssetCandidates`).
+  // Two of the same file take their places in order.
   if (Array.isArray(workflowSettings.referenceVideoUrls)) {
     const sent = workflowSettings.referenceVideoUrls.map((url) => (typeof url === 'string' ? mediaSourceKey(url) : null));
-    if (sent.length === clips.length) {
-      inOrder();
-      return places;
-    }
     const taken = new Set<number>();
     for (const clip of clips) {
-      const sources = new Set([clip.metadata?.sourceUrl, clip.metadata?.sourceStoragePath, clip.storagePath]
-        .filter((source): source is string => typeof source === 'string' && Boolean(source.trim()))
-        .map(mediaSourceKey));
+      const sources = new Set([
+        clip.metadata?.sourceUrl,
+        clip.metadata?.sourceStoragePath,
+        clip.storagePath,
+        readSeedanceAssetMetadata(clip.metadata?.seedanceAsset)?.assetId,
+      ].filter((source): source is string => typeof source === 'string' && Boolean(source.trim())).map(mediaSourceKey));
       const place = sent.findIndex((source, index) => source !== null && sources.has(source) && !taken.has(index));
       if (place < 0) continue;
       taken.add(place);
       places.set(clip.id, place);
     }
+    // No row names a clip the run was sent (a finished Seedance 2.5 preview's rows name the
+    // preview's copies): their order is then all there is, and only where every clip was kept.
+    if (places.size === 0 && sent.length === clips.length) inOrder();
     return places;
   }
 

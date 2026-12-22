@@ -37,8 +37,9 @@ export const LAYOUT_STORAGE_LIMITS = {
    * The documents of an account's layouts and of their histories, together, in the same bytes.
    * Fifty ordinary layouts with every revision kept are 70 MB of it, and one layout at the cap
    * with a full history is a third. Over it an account loses its oldest revisions, across its
-   * layouts, never the newest of any; a write is refused (`LAYOUT_STORAGE_FULL`) only when the
-   * documents with one revision each would not fit, which takes twenty layouts at the cap.
+   * layouts, but of each layout never the newest, nor the newest the creator made. A write is
+   * refused (`LAYOUT_STORAGE_FULL`) only when the documents with those would not fit: twenty
+   * layouts at the cap do, or thirteen where somebody else than the creator changed each last.
    */
   accountBytes: 100_000_000,
   /**
