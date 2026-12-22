@@ -67,7 +67,30 @@ export const LAYOUT_STUDIO_WORDS = {
      * its answer.
      */
     price: 'A message is charged by what it uses, usually about 4 credits. More is set aside while it works, and the rest comes back.',
-    examples: ['Put a woman called June at a table, and have a man walk in and sit.', 'Make the camera circle them slowly.', 'Move June two metres to the left.'],
+    /**
+     * Ways to begin, offered in the empty panel. A tap fills the box and a message that is sent is
+     * paid for, so each one can be sent as it stands: it names only who is in the open shot's
+     * scene, and none leans on another having been sent first (layout-assistant-examples.ts
+     * chooses among these and gives the names).
+     */
+    examples: {
+      /** Nobody is in the scene yet: three beginnings, each whole, of things the catalog has. */
+      empty: [
+        'Put a woman called June at a table, and have a man walk in and sit.',
+        'Park a sedan, and have a woman walk up to it.',
+        'Put a man and a woman facing each other, in a medium two-shot.',
+      ],
+      /** People are in the scene, and none has a name an example can repeat. */
+      unnamed: ['Move everyone two metres to the left.', 'Make the camera circle the scene slowly.', 'Add one more person, facing the camera.'],
+      /** One person has a name. */
+      one: (name: string) => [`Move ${name} two metres to the left.`, `Make the camera circle ${name} slowly.`, `Put a woman beside ${name}, facing the camera.`],
+      /** Two or more do: the first two. */
+      two: (first: string, second: string) => [
+        `Move ${first} two metres to the left.`,
+        `Make the camera circle ${first} and ${second} slowly.`,
+        `Have ${first} walk over to ${second} and stop.`,
+      ],
+    },
     field: 'Message the assistant',
     placeholder: 'What should change?',
     send: 'Send',

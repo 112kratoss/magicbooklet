@@ -5,6 +5,7 @@ import { ArrowUp, X } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
+import { layoutAssistantExamples } from '@/lib/layout-assistant-examples';
 import type { LayoutAssistantEntry, LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -128,6 +129,25 @@ function Entry({
 }
 
 /**
+ * The ways to begin, of the layout that is open: who is in the shot's scene, by name. A component
+ * of its own, drawn only while nothing has been said: it reads the document, so it is drawn again
+ * at every step of a drag, and the conversation is not.
+ */
+function Examples({ onPick }: { onPick: (example: string) => void }) {
+  const doc = useLayoutStudio((state) => state.doc);
+  const sceneId = useLayoutStudio((state) => state.sceneId);
+  const shotId = useLayoutStudio((state) => state.shotId);
+  return layoutAssistantExamples({ doc, sceneId, shotId }).map((example) => (
+    // The app's secondary button with a look only this panel has (a sentence over two lines, set
+    // left): an inline style, as the studio's other own looks are, so that no utility is added
+    // to the signed-in sheet for it.
+    <button key={example} type="button" className="ui-button ui-button-secondary ui-focus-ring" style={STUDIO_ASSISTANT_EXAMPLE_STYLE} onClick={() => onPick(example)}>
+      {example}
+    </button>
+  ));
+}
+
+/**
  * The chat with the assistant: a panel over a corner of the 3D view, not a dialog, so the shot can
  * be watched and worked on beside it. What is said is a log a screen reader hears as it grows; the
  * field keeps the focus after a message is sent; Escape closes the panel.
@@ -225,23 +245,12 @@ function Panel({
             <Text variant="caption" className="text-[var(--ui-text-muted)]">
               <span data-layout-assistant-price>{WORDS.price}</span>
             </Text>
-            {WORDS.examples.map((example) => (
-              // The app's secondary button with a look only this panel has (a sentence over two
-              // lines, set left): an inline style, as the studio's other own looks are, so that no
-              // utility is added to the signed-in sheet for it.
-              <button
-                key={example}
-                type="button"
-                className="ui-button ui-button-secondary ui-focus-ring"
-                style={STUDIO_ASSISTANT_EXAMPLE_STYLE}
-                onClick={() => {
-                  setDraft(example);
-                  fieldRef.current?.focus();
-                }}
-              >
-                {example}
-              </button>
-            ))}
+            <Examples
+              onPick={(example) => {
+                setDraft(example);
+                fieldRef.current?.focus();
+              }}
+            />
           </div>
         ) : (
           <ul className="flex flex-col gap-2">

@@ -9,6 +9,7 @@ import {
   SIZE_FILL,
   buildLayoutReport,
   buildLayoutShotReport,
+  layoutProblemSubject,
   projectPoint,
   renderLayoutReport,
   sizeFromFill,
@@ -161,6 +162,70 @@ describe('problems', () => {
     expect(overlap.t).toBeGreaterThan(2.5);
     expect(overlap.t).toBeLessThan(3.5);
     expect(overlap.entityIds).toEqual(['a', 'car']);
+    // The car has no label: it is said by what it is, with the id an edit names it by.
+    expect(overlap.message).toMatch(/^a and Sedan \(car\) overlap at \d+(\.\d)?s$/);
+  });
+
+  // A problem's line is the only place an agent, or the assistant's own model, learns which entity
+  // is meant: the report it is sent keeps the kind, the severity and this line, and the view gives
+  // ids, assets and labels, never a name. So a line says a label, or what the thing is and its id.
+  describe('how a problem says which entity it means', () => {
+    const lines = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message);
+
+    it('tells two of a kind apart by their ids', () => {
+      const man = (entityId: string, x: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z: 0 });
+      const said = lines(build([person('a', 0, 0), man('m1', 0.1), man('m2', -0.1), cameraAt(0, 1.6, 6, { entityId: 'a' })]));
+      expect(said).toContain('a and Man (m1) overlap at 0s');
+      expect(said).toContain('a and Man (m2) overlap at 0s');
+      expect(said).toContain('Man (m1) and Man (m2) overlap at 0s');
+    });
+
+    it('says a labelled entity by its label alone, as it always did', () => {
+      const said = lines(build([person('a', 0, 0, { label: 'AMARA' }), person('b', 0.1, 0, { label: 'KENJI' }), cameraAt(0, 1.6, 6, { entityId: 'a' })]));
+      expect(said).toContain('AMARA and KENJI overlap at 0s');
+    });
+
+    it('says one whose label was cleared by its asset and id, not by the name it was placed under', () => {
+      const doc = build([
+        person('a', 0, 0),
+        person('june', 0.1, 0, { label: 'JUNE', assetId: 'person.woman' }),
+        { op: 'set_label', entityId: 'june', label: null },
+        cameraAt(0, 1.6, 6, { entityId: 'a' }),
+      ]);
+      // The name stays "JUNE". The studio's outline still draws it for the creator; an agent and the model are shown no such word.
+      expect(doc.scenes[0]!.entities[1]).toMatchObject({ id: 'june', name: 'JUNE' });
+      expect(doc.scenes[0]!.entities[1]!.label).toBeUndefined();
+      expect(lines(doc)).toContain('a and Woman (june) overlap at 0s');
+    });
+
+    // The engine words this warning itself, by `label || name`: two unlabelled men both read
+    // "Man: leg 1 …" with no id, and a cleared label read "JUNE".
+    it('says the gait warning by the same rule as every other line', () => {
+      const man = (entityId: string, z: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x: -10, z });
+      const hurry = (entityId: string, z: number) => ({ op: 'add_mark', shotId: 'sh1', entityId, mark: { time: 3, x: 10, z, gait: 'walk' } });
+      const said = lines(
+        build([
+          man('m1', 0),
+          man('m2', 3),
+          person('june', -10, 6, { label: 'JUNE', assetId: 'person.woman' }),
+          { op: 'set_label', entityId: 'june', label: null },
+          person('k', -10, 9, { label: 'KENJI' }),
+          hurry('m1', 0),
+          hurry('m2', 3),
+          hurry('june', 6),
+          hurry('k', 9),
+          cameraAt(0, 1.6, 25, { x: 0, y: 1, z: 0 }),
+        ]),
+      ).filter((line) => line.includes(': leg 1 at '));
+      expect(said.map((line) => line.slice(0, line.indexOf(':')))).toEqual(['Man (m1)', 'Man (m2)', 'Woman (june)', 'KENJI']);
+    });
+
+    it('says the id alone where there is no such entity', () => {
+      expect(layoutProblemSubject(undefined, 'gone')).toBe('gone');
+      const [labelled, plain] = build([person('a', 0, 0, { label: 'AMARA' }), { op: 'add_entity', sceneId: 'sc1', entityId: 'table', assetId: 'furniture.diningTable', x: 4, z: 0 }]).scenes[0]!.entities;
+      expect(layoutProblemSubject(labelled, 'a')).toBe('AMARA');
+      expect(layoutProblemSubject(plain, 'table')).toBe('Dining table (table)');
+    });
   });
 
   it('below the floor: a mark and a camera key under y = 0', () => {
