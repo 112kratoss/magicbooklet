@@ -1,0 +1,252 @@
+// The layout studio's state: one small store per open studio, with no React and no three.js in it.
+// The 3D view reads it through a host (layout-view-host.ts) and React reads it with
+// `useLayoutStudio` (use-layout-studio.ts), each from its own slice.
+//
+// Three kinds of state live here and change at three speeds. The document changes when an edit is
+// committed. The session (mode, selection, tool, which view) changes on a press. The clock (time,
+// playing) changes every frame while a shot plays, which is why nothing drawn by React selects
+// `time`: the playhead and the timecode are written straight to the page by a subscriber.
+import type { LayoutDoc } from './layout-doc-limits';
+import {
+  sceneOf,
+  selectedEntityIds,
+  shotOf,
+  type ViewSelection,
+  type ViewportGesture,
+  type ViewportHost,
+  type ViewportHostState,
+} from './layout-view-host';
+
+/** Where the open layout stands with the server. `local` is a layout not yet stored: the sample. */
+export type LayoutSaveState = 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
+
+/**
+ * Why the layout's last save, or the copy asked for, was not stored. `failed`: nothing is known
+ * (no answer, a server error, too many requests), and the same request may well go through.
+ * `missing`: the layout is gone from the server. `refused`: the server turned it down, with its
+ * code and its sentence.
+ */
+export type LayoutSaveProblem = { kind: 'failed' } | { kind: 'missing' } | { kind: 'refused'; code: string | null; message: string };
+
+/** What the studio last had to say, for its live region and its toast. `n` makes a repeat a change. */
+export interface LayoutStudioNotice {
+  text: string;
+  tone: 'done' | 'refused';
+  n: number;
+}
+
+/** Whether the layout the page was opened on is here yet. The sample is `ready` at once. */
+export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed';
+
+/** Where the making of a layout clip stands. */
+export type LayoutDeliverPhase = 'idle' | 'checking' | 'unsupported' | 'drawing' | 'ready' | 'cancelled' | 'failed';
+
+/** A clip that was made, kept on this page until the next one is. */
+export interface LayoutDeliveredClip {
+  /** Object URLs of the clip and its first and last frames, for the player, the stills and Download. */
+  url: string;
+  firstFrameUrl: string | null;
+  lastFrameUrl: string | null;
+  fileName: string;
+  bytes: number;
+  frames: number;
+  width: number;
+  height: number;
+  fps: number;
+  durationS: number;
+  aspect: string;
+  /** How long the export took, in milliseconds. */
+  ms: number;
+  /** The document it was made from: a layout edited since holds another, and the clip is then old. */
+  doc: LayoutDoc;
+  /** The model it was made for, whose limits it was held to: the one the video creator opens on. Null with no model to hold it to. */
+  modelId: string | null;
+  sceneId: string;
+  shotId: string;
+}
+
+export interface LayoutDeliverState {
+  phase: LayoutDeliverPhase;
+  /** Frames drawn of the frames to draw, while `drawing`. */
+  done: number;
+  total: number;
+  clip: LayoutDeliveredClip | null;
+  /** Where sending the clip to the creator's account stands; `stored` has an `exportId`. */
+  storing: 'idle' | 'storing' | 'stored' | 'failed';
+  /** Why it failed, where there is more to say than that it did: the clip is on record with another layout. */
+  storeProblem: 'clipInUse' | null;
+  /** The export's record on the server: what the video creator opens on. */
+  exportId: string | null;
+}
+
+/**
+ * Whether a clip is being drawn. While it is, the layout stands still and Deliver stays open: a
+ * frame drawn after an edit would be of another document than the frames before it.
+ */
+export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
+  return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
+}
+
+export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
+
+export interface LayoutStudioState extends ViewportHostState {
+  title: string;
+  deliver: LayoutDeliverState;
+  /** The model the clip is being made for, once one is chosen in Deliver. */
+  deliverModelId: string | null;
+  loadState: LayoutLoadState;
+  /** What a drag of the gizmo does: move the selection, or turn it. */
+  gizmo: 'translate' | 'rotate';
+  /** The stored layout's id, or null while the layout lives only on this page. */
+  layoutId: string | null;
+  /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
+  docVersion: number;
+  saveState: LayoutSaveState;
+  /** Set with `failed`, and with `conflict` when the copy asked for could not be made. */
+  saveProblem: LayoutSaveProblem | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  notice: LayoutStudioNotice | null;
+}
+
+export type LayoutStudioListener = (state: LayoutStudioState, previous: LayoutStudioState) => void;
+
+export interface LayoutStudioStore {
+  getState(): LayoutStudioState;
+  /** Merges a patch. A patch that changes nothing tells no listener. */
+  setState(patch: Partial<LayoutStudioState>): void;
+  subscribe(listener: LayoutStudioListener): () => void;
+}
+
+/**
+ * What changing step does besides changing step. Any change puts the tool down: a tool belongs to
+ * the panel that offered it. Deliver also lets the selection go and stops the shot, since its view
+ * is the clip's own picture, which holds no selection.
+ */
+export function enterLayoutMode(mode: LayoutStudioState['mode']): Partial<LayoutStudioState> {
+  return mode === 'deliver' ? { mode, tool: null, selection: null, playing: false } : { mode, tool: null };
+}
+
+/** A studio's state with nothing open, for a caller to fill in what it has. */
+export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> = {}): LayoutStudioState {
+  return {
+    title: '',
+    deliver: IDLE_LAYOUT_DELIVER,
+    deliverModelId: null,
+    loadState: 'ready',
+    gizmo: 'translate',
+    layoutId: null,
+    docVersion: 0,
+    saveState: 'local',
+    saveProblem: null,
+    canUndo: false,
+    canRedo: false,
+    notice: null,
+    mode: 'stage',
+    readOnly: false,
+    doc: null,
+    sceneId: null,
+    shotId: null,
+    selection: null,
+    tool: null,
+    lookThrough: false,
+    pipSize: 'small',
+    showMarks: true,
+    showPaths: true,
+    playing: false,
+    time: 0,
+    loop: true,
+    ...overrides,
+  };
+}
+
+export function createLayoutStudioStore(initial: LayoutStudioState): LayoutStudioStore {
+  let state = initial;
+  const listeners = new Set<LayoutStudioListener>();
+  return {
+    getState: () => state,
+    setState(patch) {
+      const keys = Object.keys(patch) as (keyof LayoutStudioState)[];
+      if (keys.every((key) => Object.is(state[key], patch[key]))) return;
+      const previous = state;
+      state = { ...state, ...patch };
+      // A copy, so a listener that unsubscribes while being told does not skip the next one.
+      for (const listener of [...listeners]) listener(state, previous);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** The length of the open shot in seconds, or 0 with no shot. */
+export function shotDuration(state: LayoutStudioState): number {
+  return shotOf(state)?.duration ?? 0;
+}
+
+/** The open shot's frame rate, or 24 with no shot. */
+export function shotFps(state: LayoutStudioState): number {
+  return shotOf(state)?.fps ?? 24;
+}
+
+/** A time held to the open shot, in seconds. */
+export function clampToShot(state: LayoutStudioState, time: number): number {
+  return Math.min(Math.max(Number.isFinite(time) ? time : 0, 0), shotDuration(state));
+}
+
+/**
+ * What a press in the view makes of the selection. A plain press selects what it landed on, or
+ * nothing. A shift-press on a subject adds it to the selection or takes it out; a shift-press on
+ * nothing keeps the selection.
+ */
+export function selectionAfterPick(
+  selection: ViewSelection,
+  target: Extract<ViewportGesture, { kind: 'picked' }>['target'],
+  additive: boolean,
+): ViewSelection {
+  if (!target) return additive ? selection : null;
+  if (target.kind === 'camera') return { kind: 'camera' };
+  if (!additive) return { kind: 'entity', entityId: target.entityId };
+  const held = selectedEntityIds(selection);
+  const next = held.includes(target.entityId) ? held.filter((id) => id !== target.entityId) : [...held, target.entityId];
+  if (next.length === 0) return null;
+  return next.length === 1 ? { kind: 'entity', entityId: next[0] } : { kind: 'entities', entityIds: next };
+}
+
+/**
+ * The host the 3D view is handed. A press that picks something is a session write and is made here.
+ * Every other gesture would change the document, which only its owner may do, so it goes to
+ * `onGesture`.
+ */
+export function createViewportHost(
+  store: LayoutStudioStore,
+  onGesture: (gesture: Exclude<ViewportGesture, { kind: 'picked' }>) => void = () => {},
+): ViewportHost {
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    setClock(patch) {
+      const state = store.getState();
+      store.setState({
+        ...(patch.time === undefined ? {} : { time: clampToShot(state, patch.time) }),
+        ...(patch.playing === undefined ? {} : { playing: patch.playing }),
+      });
+    },
+    report(gesture) {
+      if (gesture.kind === 'picked') {
+        store.setState({ selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive) });
+        return;
+      }
+      if (store.getState().readOnly) return;
+      onGesture(gesture);
+    },
+  };
+}
+
+/** How many subjects the open scene holds, its set not counted. */
+export function subjectCount(state: LayoutStudioState): number {
+  return (sceneOf(state)?.entities ?? []).filter((entity) => !entity.assetId.startsWith('env.')).length;
+}

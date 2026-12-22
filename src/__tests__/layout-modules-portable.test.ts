@@ -1,0 +1,100 @@
+// @vitest-environment node
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+// The layout modules run in two places. The editor applies an operation in the browser, at once,
+// and the server applies the same operation again before it saves, and reads a shot report it has
+// nothing to draw with. So src/lib/layout-*.ts may import zod, the vendored engine and each other,
+// and nothing that exists only on one side: no `server-only`, no Node module, no Supabase client,
+// no React. And their code may name nothing that only a browser or only Node provides, which is
+// checked the way the engine's purity is: they compile with the language's library alone.
+const ROOT = process.cwd();
+const LIB = path.join(ROOT, 'src/lib');
+// Named one by one, not found by pattern: a module that only the server runs (a service, a route
+// adapter) can be called layout-something too, and does not belong in this list.
+const MODULES = [
+  'layout-camera-framing.ts',
+  'layout-doc-limits.ts',
+  'layout-doc-validator.ts',
+  'layout-doc.ts',
+  'layout-op-schemas.ts',
+  'layout-ops.ts',
+  'layout-projects.ts',
+  'layout-shot-report.ts',
+];
+
+function importsOf(file: string): string[] {
+  const source = ts.createSourceFile(file, readFileSync(path.join(LIB, file), 'utf8'), ts.ScriptTarget.ESNext, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+      found.push((node.moduleSpecifier as ts.StringLiteral).text);
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) {
+        const argument = node.arguments[0];
+        found.push(argument && ts.isStringLiteralLike(argument) ? argument.text : '<not a string literal>');
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return found;
+}
+
+describe('the layout modules run in the browser and on the server', () => {
+  it('are all there', () => {
+    expect(MODULES.filter((file) => !existsSync(path.join(LIB, file)))).toEqual([]);
+  });
+
+  it('import only zod, the vendored engine and each other', () => {
+    const other: string[] = [];
+    for (const file of MODULES) {
+      for (const specifier of importsOf(file)) {
+        const isZod = specifier === 'zod';
+        const isEngine =
+          specifier.startsWith('@/vendor/blockout/engine/') &&
+          existsSync(path.join(ROOT, 'src', `${specifier.slice(2)}.ts`));
+        const isSibling =
+          /^\.\/layout-[a-z-]+$/.test(specifier) && existsSync(path.join(LIB, `${specifier.slice(2)}.ts`));
+        if (!isZod && !isEngine && !isSibling) other.push(`${file} imports '${specifier}'`);
+      }
+    }
+    expect(other).toEqual([]);
+  });
+
+  it('name no browser or Node global in code', () => {
+    const options: ts.CompilerOptions = {
+      noEmit: true,
+      strict: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ['lib.esnext.d.ts'],
+      types: [],
+      skipLibCheck: true,
+      baseUrl: ROOT,
+      paths: { '@/*': ['src/*'] },
+    };
+    const program = ts.createProgram(
+      MODULES.map((file) => path.join(LIB, file)),
+      options,
+    );
+    // Only our own files and the engine: a package's declarations may mention a DOM type it never needs here.
+    const problems = ts
+      .getPreEmitDiagnostics(program)
+      .filter((diagnostic) => diagnostic.file && !diagnostic.file.fileName.includes('/node_modules/'))
+      .map(
+        (diagnostic) =>
+          `${path.relative(ROOT, diagnostic.file!.fileName)}: TS${diagnostic.code} ` +
+          ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '),
+      );
+    expect(problems).toEqual([]);
+    // The compile really did reach the engine and zod through these modules.
+    const compiled = program.getSourceFiles().map((file) => file.fileName);
+    expect(compiled.some((name) => name.endsWith('src/vendor/blockout/engine/evaluate.ts'))).toBe(true);
+    expect(compiled.some((name) => name.includes('/node_modules/zod/'))).toBe(true);
+  });
+});

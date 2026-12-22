@@ -1,0 +1,306 @@
+# Modifications
+
+This distribution is derived from Blockout by Sam Wasserman and retains the
+original `LICENSE`, `NOTICE`, credits, and citation metadata.
+
+Frozen upstream base: `6a85105101a0504e38c330b0caae010c957b2321`.
+
+Portable desktop work added in 2026, contributed by
+**Gumbii Digital** ([github.com/GumbiiDigital](https://github.com/GumbiiDigital)):
+
+- Windows 11 x64 packaging with a per-user NSIS installer and native window chrome.
+- Portable project-relative paths, Windows-safe filenames, and cross-platform UI labels.
+- Shared platform configuration and FFmpeg discovery with deterministic asset checks.
+- Versioned local-control discovery compatible with existing unversioned descriptors.
+- Process-tree-aware export cancellation and cross-platform FFmpeg concat files.
+- Windows/macOS/Linux CI, packaging provenance, third-party notices, and SBOM generation.
+
+Downstream distributors should append their own branding and behavioral changes
+to this file rather than replacing the original attribution.
+
+Every upstream file changed by this port and capable of carrying comments has
+a prominent first-lines notice pointing back to this manifest. The following
+changed structured/generated files cannot accept comments without invalidating
+their format, so this manifest is their file-level change notice:
+
+- `package.json`
+- `package-lock.json`
+- `tsconfig.json`
+- `tsconfig.node.json`
+
+New binary and structured release artifacts are likewise identified here:
+`build/icon.ico` and `ASSET_MANIFEST.json`. Patch inputs retain their exact
+patch syntax and are documented by path under `third_party/ffmpeg/`.
+
+A stable or commercial distribution remains gated on upstream/trademark
+permission, platform code signing/notarization, a final FFmpeg/H.264
+distribution review, and the ordinary complete third-party compliance review.
+
+---
+
+# Magic Booklet's changes
+
+Everything above the line is upstream's `MODIFICATIONS.md`, byte for byte. This
+section is ours, appended as that file asks of downstream distributors.
+
+## Source
+
+- Work: Blockout by Sam Wasserman (wassermanproductions.com), Apache-2.0.
+- Repository: https://github.com/wassermanproductions/blockout
+- Pinned commit: `3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9`, taken on 2026-12-20.
+- `LICENSE` and `NOTICE` in this folder are upstream's files, unchanged.
+
+## Files taken
+
+Twenty-two source files. The engine's twenty are at the paths they have upstream
+under `src/`; the viewport's two are upstream's `src/renderer/viewport/`, here
+`viewport/`:
+
+- `engine/action-presets.ts`, `engine/assets.ts`, `engine/camera-moves.ts`,
+  `engine/camera.ts`, `engine/choreography.ts`, `engine/easing.ts`,
+  `engine/evaluate.ts`, `engine/gaits.ts`, `engine/ids.ts`, `engine/motions.ts`,
+  `engine/path.ts`, `engine/profiles.ts`, `engine/prompt.ts`, `engine/random.ts`,
+  `engine/rigs.ts`, `engine/schema.ts`, `engine/sequences.ts`,
+  `engine/strings.ts`, `engine/types.ts`
+- `shared/portable-paths.ts`, which `engine/schema.ts` imports
+- `viewport/SceneManager.ts` and `viewport/builders.ts`, the three.js viewport:
+  the class that draws a scene and plays a shot, and the code that builds every
+  asset's grey-box geometry
+
+Nothing else of upstream is in this repository: not its panels, styles or
+other interface code, its exporter, its desktop shell, its control server, its
+build scripts or its other `src/shared` files.
+
+## Files changed from the pin
+
+Eighteen of the twenty-two files are byte-identical to the pinned commit. Four
+are changed, and each says so in its first line:
+
+- `engine/choreography.ts`: the sixteen removed presets (below) are no longer
+  named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
+  style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
+  `danceRoutine` and `choreoStyles('dance')`. A routine asked for that style is
+  staged as `mixed`, which is what upstream already does for a style it does
+  not know. Nothing else in the file differs.
+- `engine/motions.ts`: sixteen dance presets removed, whole object literals
+  and nothing else. The 178 presets that remain are unchanged and in
+  upstream's order.
+- `viewport/SceneManager.ts`: the viewport class, rewritten where it met
+  upstream's editor. "The viewport" below says what changed and why.
+- `viewport/builders.ts`: its two engine imports name the engine's files by
+  relative path (`../engine/types`, `../engine/assets`) where upstream used a
+  build alias (`@engine/*`). Nothing else in the file differs.
+
+## The viewport
+
+`viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
+belonged to upstream's desktop editor taken out and four defects fixed. It went
+from 2,505 lines to about 1,530.
+
+How it is driven:
+
+- **A host is handed in.** The constructor is `new SceneManager(canvas, host)`.
+  Upstream imported a module-level store (`../store`) and an event bus
+  (`../bus`); the class now reads `host.getState()`, subscribes with
+  `host.subscribe()` and has no module-level state. The host's types are
+  `src/lib/layout-view-host.ts`. The bus's commands became methods
+  (`focusSelection`, `viewPose`).
+- **It never writes the document.** Upstream edited the whole document from
+  inside the renderer in eleven places. Each is gone or became one
+  `host.report(gesture)`: a press that picks (`picked`), the place tool
+  (`placed`), the mark tool (`markDropped`, `cameraMarkDropped`), the end of a
+  gizmo drag and the drop to the ground (`moved`), a drag of the camera body
+  (`cameraMoved`). `revertToDocument()` puts the visuals back when the owner of
+  the document refuses a move.
+- **It shows no words.** Upstream's toasts are gone: the view reports, and the
+  studio's own module holds every sentence a creator reads.
+
+Removed, because the studio does not have the feature or does it elsewhere:
+
+- 3D scans (Gaussian splats) and the package they need, and loading a custom
+  glTF model from a project folder.
+- Recording a camera flight or a performance by hand, with its wheel and
+  pointer-move listeners.
+- Setting the lens, auto-framing, the framing presets and applying a
+  camera-move preset: each wrote the document, and the studio's operations do
+  that now. Duplicate, delete and select-all went with the key handler.
+- The `window` keydown listener: the studio hears keys on its own root.
+- The top-down diagram render, and the `window.__blockout_scene` global.
+
+Defects fixed:
+
+1. **Nothing could be placed once any entity had a label** (upstream issue 8).
+   Two rays with no camera ran through entity roots that hold label sprites,
+   and three.js throws on a sprite when the ray has no camera. Label sprites,
+   time labels and mark numbers are taken out of ray tests where they are made
+   (`makeUnpickable`), and both rays are given a camera as a second guard.
+2. **Selection boxes reached exported frames.** The boxes around the other
+   members of a multi-selection were added to the scene's root, which
+   `renderFrameAt` did not hide. Every editor aid (grid, marks, paths, camera
+   body, every selection box, the gizmo) now hangs under one group, hidden as
+   one.
+3. **The export renderer's tone mapping differed from the viewport's.** The
+   viewport set ACES at 1.45 and upstream's export renderer set none. Every
+   renderer is now set up by `configureRenderer` in
+   `src/lib/layout-view-looks.ts`, from one table.
+4. **Every edit rebuilt far too much.** An edit hands the view new objects for
+   every entity, and upstream compared them by identity, so every person with
+   parameters was rebuilt, every label's canvas drawn again and every mark and
+   path rebuilt, on every edit anywhere. They are compared by value now
+   (`src/lib/layout-view-diff.ts`): an entity is rebuilt when its asset or
+   parameters change, a label when its words or colour change, the marks and
+   paths when what they are drawn from changes, the lights when the
+   environment changes.
+
+Also changed:
+
+- The shadow type is `PCFShadowMap`, named outright. three 0.187 no longer
+  draws the `PCFSoftShadowMap` upstream asked for and warns on every renderer.
+- three's add-ons are imported from `three/addons/*`.
+- A press picks on the way up and only if it stayed put, so starting an orbit
+  over a subject no longer selects it.
+- A shot that does not loop stops on its last moment.
+- **It draws when something changed, not every frame.** Upstream rendered at
+  the display's rate whether or not anything moved. The loop still runs, but a
+  frame is drawn only when the host's state changed, the view's own camera is
+  moving, a shot is playing, a gizmo is hovered or dragged, or the canvas
+  changed size; `requestRender()` asks for one more. The orbit controls' own
+  `change` event asks too: they apply a wheel zoom inside their event handler,
+  which the loop's own `update()` cannot see. An idle studio draws nothing
+  (`counts.frames` stands still), which `tests/e2e/layout-studio.spec.ts`
+  holds.
+- **The glide after a drag is bounded by the clock.** Upstream stepped the
+  orbit controls once a frame with a fixed damping factor, so a glide lasted
+  by the count of frames: about a second at sixty a second, seven at ten, and
+  through its tail the camera moved by less than the controls call a move for
+  a few frames, then by enough, so frames were drawn at odd moments long after
+  the pointer was let go (CI's software renderer drew four in 400 ms, 1.2 s
+  after a drag). The loop now steps the controls through
+  `src/lib/layout-view-glide.ts`: the damping is taken by the clock, and
+  0.6 s after the controls' `end` event the last of the glide is applied in
+  one undamped step. `atRest` says when no frame was drawn in the loop's last
+  turn, none is asked for, and the camera is neither held nor gliding.
+- **A drag is reported as a distance.** `moved` carries how far each subject
+  was moved and turned (`dx`, `dy`, `dz`, `dRotationY`), not where it ended. A
+  subject with marks is drawn where the shot has it at the playhead, which is
+  not where its transform says, so only the distance is true of both, and the
+  document's owner moves the transform and the marks by it.
+- **The clock runs while the live view stands down.** `suspendLive` stopped
+  the whole loop, the clock with it. Deliver shows the clip's own clean frames
+  in place of the live view and plays the shot from the same clock, so the
+  loop now advances the clock first and stands down after.
+- **A set is picked, never dragged.** The gizmo does not attach to an
+  environment kit, and a kit in a group selection is left where it is.
+- Through the shot camera, the camera's own key marks and the boxes around the
+  other members of a multi-selection are not drawn: a key's mark stands where
+  the camera does, and the nearest one filled a third of the frame.
+- The canvas's size is kept by a `ResizeObserver`; upstream measured layout on
+  every frame.
+- `dispose()` frees the scene's geometries, materials and textures and gives
+  the WebGL context back. Upstream disposed the renderer alone.
+- `counts` totals what was built and drawn, and `onFirstFrame` fires once, for
+  the page and its tests.
+- The boxes around the other members of a multi-selection follow their
+  subjects while a shot plays. Upstream updated only the last-picked one's.
+- The device pixel ratio is read again whenever the canvas is measured, so a
+  window moved to a screen of another density is drawn at that screen's.
+  Upstream read it once.
+
+## Removed motion presets
+
+Magic Booklet ships the motion library without the presets named after
+well-known dances (the owner's decision, 2026-12-20). Upstream has 194 presets,
+40 of them in the `dance` category. A preset was removed when its id or its
+title is the proper name of one particular dance: doing "the X" means one
+recognisable routine or signature move. Sixteen were:
+
+| Preset id | Upstream title | Named after |
+|---|---|---|
+| `macarena` | Macarena | the Macarena, the dance to the song of that name |
+| `moonwalk-lean` | Moonwalk Lean | the Moonwalk, the step Michael Jackson made famous |
+| `floss-dance` | Floss Dance | the Floss, the viral dance of 2017 |
+| `dab` | Dab | the Dab, the pose that spread from hip-hop in 2015 |
+| `twist` | The Twist | the Twist, the dance craze of the early 1960s |
+| `charleston` | Charleston | the Charleston, the dance of the 1920s |
+| `c-walk` | C-Walk | the Crip Walk |
+| `running-man` | Running Man | the Running Man |
+| `robot` | Robot | the Robot |
+| `robot-wave` | Robot Wave | the Robot |
+| `vogue-pose-chain` | Vogue Pose Chain | Vogue, the ballroom dance style and the 1990 song |
+| `vogue-frames` | Vogue Frames | Vogue |
+| `sprinkler` | Sprinkler | the Sprinkler |
+| `swim-dance` | Swim Dance | the Swim, a dance craze of the 1960s |
+| `shopping-cart` | Shopping Cart | the Shopping Cart |
+| `raise-the-roof` | Raise the Roof | Raise the Roof |
+
+The 24 dance presets that stay are named in one of three other ways:
+
+- by description: `groove-loop`, `arms-up-party`, `mosh-jump`, `slow-sway`,
+  `headbang`, `freestyle-dance`, `body-roll`, `chest-pop`, `arm-wave`,
+  `shoulder-bounce`, `hip-sway-groove`, `spin-freeze`, `clap-groove`,
+  `slow-sway-partner`;
+- by a genre and a description: `disco-point`, `hip-hop-bounce`, `salsa-step`,
+  `breakdance-freeze`;
+- by a step that dance classes teach under that name: `grapevine`, `two-step`,
+  `shuffle-step`, `top-rock`, `kick-ball-change`, `jazz-square`.
+
+`src/__tests__/layout-engine-removed-presets.test.ts` keeps the sixteen out by
+id and by title.
+
+## Tests ported
+
+Upstream's twelve engine-only unit test files live in `src/__tests__/`, flat, as
+this repository keeps its tests. Each carries a first-lines notice. They differ
+from upstream in three ways only: that notice, a line selecting the `node` test
+environment upstream ran them under, and the engine import paths (`@engine/*`
+became `@/vendor/blockout/engine/*`).
+
+| Upstream `tests/unit/` | Here, `src/__tests__/` |
+|---|---|
+| `action-presets.test.ts` | `layout-engine-action-presets.test.ts` |
+| `audit-fixes.test.ts` | `layout-engine-audit-fixes.test.ts` |
+| `camera-moves.test.ts` | `layout-engine-camera-moves.test.ts` |
+| `camera.test.ts` | `layout-engine-camera.test.ts` |
+| `choreography.test.ts` | `layout-engine-choreography.test.ts` |
+| `engine.test.ts` | `layout-engine-primitives.test.ts` |
+| `evaluate.test.ts` | `layout-engine-evaluate.test.ts` |
+| `round3.test.ts` | `layout-engine-round3.test.ts` |
+| `round4.test.ts` | `layout-engine-round4.test.ts` |
+| `schema.test.ts` | `layout-engine-schema.test.ts` |
+| `sequences.test.ts` | `layout-engine-sequences.test.ts` |
+| `tracking.test.ts` | `layout-engine-tracking.test.ts` |
+
+Not ported: `platform-portability.test.ts` (desktop paths and FFmpeg) and
+`sbom-utils.test.ts` (a build script), which test code that was not taken.
+
+## Code adapted from upstream outside this folder
+
+Two of Magic Booklet's own modules re-implement logic of upstream's editor,
+which was not taken as files. They are Magic Booklet's code, written against
+this folder's engine, and each says in its header what it follows:
+
+- `src/lib/layout-ops.ts`: applying a camera move, a motion or an action preset
+  and staging a routine follow what `applyCameraMove`
+  (`src/renderer/viewport/SceneManager.ts`) and `spawnChoreography`,
+  `choreographEntities`, `applyMotionToEntities` and `applyActionToEntities`
+  (`src/renderer/store.ts`) do with the engine's generators. Changed: the
+  subject is named by id where the editor took the selection, and ids and
+  seeds are given or derived where the editor drew them at random.
+- `src/lib/layout-camera-framing.ts`: the two-shot, over-the-shoulder and
+  top-down framing rules follow `applyFraming`
+  (`src/renderer/viewport/SceneManager.ts`), as plain maths with no three.js.
+
+## How a change to this folder is made
+
+`PINS.json` records, for every file here, its SHA-256 and git blob id at the
+pinned commit and its SHA-256 now. `src/__tests__/layout-engine-vendor-pins.test.ts`
+fails when a file's bytes stop matching its pin, when a file is added or removed
+without its pin, when a changed file is missing from "Files changed from the
+pin" above or lacks its first-lines notice, and when `LICENSE`, `NOTICE` or
+upstream's part of this file change at all. So a change here has four parts:
+
+1. the edit;
+2. a first-lines notice in the edited file: `Modified by Magic Booklet in <year>; see MODIFICATIONS.md.`
+   (the notices upstream's contributors left stay where they are);
+3. the file's path and what changed, under "Files changed from the pin";
+4. the file's new SHA-256 in `PINS.json`.

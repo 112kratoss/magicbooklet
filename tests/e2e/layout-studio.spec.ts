@@ -1,0 +1,1268 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import ffmpegPath from 'ffmpeg-static';
+
+import { expect, test, type Page } from '@playwright/test';
+
+// Layout Studio (/create-layout): the page behind sign-in, its 3D view playing the sample layout,
+// the four defects of the vendored viewport that only a real WebGL canvas can show fixed, and
+// editing: Stage and Shoot through the panels, undo, and autosave against the layout routes.
+//
+// This spec runs in the `chromium-webgl` project (playwright.config.ts): Playwright's default
+// headless shell has no WebGL. A 3D canvas says nothing through the DOM, so the page attaches a
+// handle for this spec alone (src/lib/layout-studio-test-handle.ts, absent from a production build).
+
+const AUTH_COOKIE = { name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' };
+// In `next dev` a page compiles on its first request, and the studio's chunk holds three.js.
+const COLD_PAGE = { timeout: 90_000 };
+// Where screenshots for a build's record go, when asked for.
+const EVIDENCE_DIR = process.env.LAYOUT_STUDIO_EVIDENCE_DIR;
+
+test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off' });
+
+type Look = 'editor' | 'flat';
+type Handle = {
+  state(): {
+    time: number;
+    playing: boolean;
+    lookThrough: boolean;
+    doc: unknown;
+    selection: unknown;
+    mode: string;
+    saveState: string;
+    layoutId: string | null;
+    docVersion: number;
+    title: string;
+    notice: { text: string; tone: string } | null;
+    deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
+  };
+  setState(patch: Record<string, unknown>): void;
+  counts(): { entities: number; labels: number; overlays: number; environments: number; frames: number };
+  atRest(): boolean;
+  contexts(): number;
+  rendererSettings(): { view: Record<string, unknown>; cleanFrame: Record<string, unknown> | null };
+  cleanFrame(request: { time: number; width: number; height: number; look: Look }): Promise<{
+    sha256: string;
+    colours: number;
+    mean: number;
+    png: string;
+  }>;
+  cleanFrameDifference(a: { time: number; look: Look }, b: { time: number; look: Look }, size: { width: number; height: number }): number;
+  snapSelectionToGround(): void;
+  gestures(): { kind: string }[];
+  gesture(gesture: Record<string, unknown>): void;
+  deliver: { useUploader(upload: (file: File) => Promise<string>): void };
+};
+declare global {
+  interface Window {
+    __layoutStudioTest?: Handle;
+    __layoutShift?: number;
+  }
+}
+
+const FRAME = { width: 640, height: 360 };
+
+/** One request the page made to the layout routes, as the stand-in server saw it. */
+type LayoutCall = { method: string; path: string; body: ({ title?: string; docVersion?: number; doc?: unknown } & Record<string, unknown>) | null };
+
+interface LayoutServer {
+  calls: LayoutCall[];
+  /** What the next PATCH is answered with, once: a newer version on the server. */
+  conflictNext: boolean;
+  /** Stored layouts by id: what a GET answers. */
+  stored: Map<string, { title: string; docVersion: number; doc: unknown }>;
+}
+
+/**
+ * Stands in for `/api/layouts`: the E2E server has no database behind it, and what is checked here
+ * is what the page sends and what it does with an answer. It keeps a layout's version as the real
+ * route does: a create is version 1, a save made from the stored version is the next, and a save
+ * made from any other is refused with the stored one.
+ */
+async function standInLayoutServer(page: Page): Promise<LayoutServer> {
+  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map() };
+  let created = 0;
+  let exported = 0;
+  await page.route(/\/api\/layouts(\/[^/?]+(\/exports)?)?(\?.*)?$/, async (route) => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const exportsRoute = new URL(request.url()).pathname.endsWith('/exports');
+    const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
+    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
+    const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
+
+    if (request.method() === 'POST' && !id) {
+      const newId = `e2e-layout-${++created}`;
+      server.stored.set(newId, { title: body?.title ?? '', docVersion: 1, doc: body?.doc });
+      return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1, doc: body?.doc } });
+    }
+    const layout = id ? server.stored.get(id) : undefined;
+    if (!id || !layout) return json(404, { error: 'This layout was not found.', code: 'LAYOUT_NOT_FOUND' });
+    if (exportsRoute && request.method() === 'POST') {
+      // As the real route: an export is of a version the layout has reached.
+      if (body?.docVersion !== layout.docVersion) {
+        return json(409, { error: 'Save the layout, then export.', code: 'LAYOUT_EXPORT_VERSION_UNKNOWN', docVersion: layout.docVersion });
+      }
+      return json(201, { export: { id: `e2e-export-${++exported}`, projectId: id, ...body, clipAvailable: true } });
+    }
+    if (request.method() === 'GET') return json(200, { layout: { id, ...layout } });
+    if (request.method() === 'PATCH') {
+      if (server.conflictNext) {
+        server.conflictNext = false;
+        layout.docVersion += 3;
+        layout.title = 'Changed elsewhere';
+      }
+      if (body?.docVersion !== layout.docVersion) {
+        return json(409, { error: 'The layout has newer changes. Reload it and try again.', code: 'LAYOUT_VERSION_CONFLICT', docVersion: layout.docVersion });
+      }
+      layout.docVersion += 1;
+      layout.doc = body.doc;
+      // As the real route: a save with no title names the layout after its document.
+      const named = (body.doc as { name?: unknown } | undefined)?.name;
+      if (typeof body.title === 'string') layout.title = body.title;
+      else if (typeof named === 'string') layout.title = named;
+      return json(200, { layout: { id, title: layout.title, docVersion: layout.docVersion } });
+    }
+    return json(400, { error: 'Not handled by the stand-in.', code: 'LAYOUT_REQUEST_INVALID' });
+  });
+  return server;
+}
+
+// The page with no layout named is the list of the creator's layouts (layout-studio-library.spec.ts);
+// the studio opens on a new layout begun from the sample.
+async function openStudio(page: Page, address = '/create-layout?new=sample'): Promise<void> {
+  await page.context().addCookies([AUTH_COOKIE]);
+  await page.goto(address, { timeout: 0 });
+  // Set by the view after its first frame: only the page's script can, so it is also the sign that
+  // the page has hydrated and the studio's chunk has run.
+  await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
+  await page.waitForFunction(() => window.__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+}
+
+/**
+ * How Deliver's column stands, measured and not assumed from one machine's fonts: its cards scroll
+ * as one region over its actions. What a person needs of it: every action whole inside the column
+ * with nothing over it; no card over another and nothing inside a card scrolling by itself; every
+ * card, the first and the last included, able to be brought whole into the region, top edge and
+ * bottom edge (`cardsCut` names any that cannot, with how far short); and every control in a card
+ * able to be brought whole into the region. The numbers are in what is returned, so a failure on a
+ * runner with other fonts says by how much.
+ */
+const deliverStanding = (page: Page) =>
+  page.evaluate(() => {
+    const column = document.querySelector<HTMLElement>('[data-layout-studio-side="deliver"]')!;
+    const cards = column.querySelector<HTMLElement>('[data-layout-studio-deliver-cards]')!;
+    const foot = column.querySelector<HTMLElement>('[data-layout-studio-actions]')!;
+    const inside = (element: Element, box: DOMRect): boolean => {
+      const rect = element.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top >= box.top - 0.5 &&
+        rect.bottom <= Math.min(box.bottom, window.innerHeight) + 0.5 &&
+        rect.left >= box.left - 0.5 &&
+        rect.right <= box.right + 0.5
+      );
+    };
+    const onTop = (element: Element): boolean => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit !== null && (hit === element || element.contains(hit));
+    };
+    const actions = [...foot.querySelectorAll('button, a')].map((element) => ({
+      name: element.textContent ?? '',
+      whole: inside(element, column.getBoundingClientRect()),
+      onTop: onTop(element),
+    }));
+
+    const cardBoxes = [...cards.children].map((card) => card.getBoundingClientRect());
+    const overlaps: number[][] = [];
+    cardBoxes.forEach((a, i) =>
+      cardBoxes.forEach((b, j) => {
+        if (j > i && a.bottom > b.top + 0.5 && b.bottom > a.top + 0.5) overlaps.push([i, j]);
+      }),
+    );
+    const innerScrollers = [...cards.querySelectorAll<HTMLElement>('*')].filter((element) => {
+      const overflow = getComputedStyle(element).overflowY;
+      return (overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight + 1;
+    }).length;
+
+    const before = cards.scrollTop;
+    const region = () => cards.getBoundingClientRect();
+    cards.scrollTop = 0;
+    const firstCardReached = cards.firstElementChild!.getBoundingClientRect().top >= region().top - 0.5;
+    cards.scrollTop = cards.scrollHeight;
+    // Past the region's bottom edge once scrolled to the end: more than half a pixel is a card
+    // whose edge a person cannot reach.
+    const lastCardBelowBy = cards.lastElementChild!.getBoundingClientRect().bottom - region().bottom;
+    const lastCardReached = lastCardBelowBy <= 0.5;
+    // Every card in turn: its top edge and its bottom edge can each be brought inside the region,
+    // to within a pixel (a scroll lands on a whole pixel, and an edge may sit between two).
+    const cardsCut = [...cards.children].flatMap((card, index) => {
+      card.scrollIntoView({ block: 'start' });
+      const above = region().top - card.getBoundingClientRect().top;
+      card.scrollIntoView({ block: 'end' });
+      const below = card.getBoundingClientRect().bottom - region().bottom;
+      return above > 1 || below > 1 ? [{ card: index, above: Math.round(above * 100) / 100, below: Math.round(below * 100) / 100 }] : [];
+    });
+    const unreachable = [...cards.querySelectorAll('button, a, select, input, video')]
+      .filter((control) => {
+        control.scrollIntoView({ block: 'nearest' });
+        return !(inside(control, region()) && onTop(control));
+      })
+      .map((control) => control.getAttribute('aria-label') ?? control.textContent ?? control.tagName);
+    cards.scrollTop = before;
+
+    return {
+      actions,
+      overlaps,
+      innerScrollers,
+      firstCardReached,
+      lastCardReached,
+      lastCardBelowBy: Math.round(lastCardBelowBy * 100) / 100,
+      cardsCut,
+      unreachable,
+      // How far the region scrolls, and its own height: fractional where the text size makes a rem so.
+      scrollRange: cards.scrollHeight - cards.clientHeight,
+      regionHeight: Math.round(region().height * 100) / 100,
+      // The actions are under the cards, not over them, and leave the cards room to be read.
+      footUnderCards: foot.getBoundingClientRect().top >= region().bottom - 0.5,
+      cardsHeight: Math.round(region().height),
+    };
+  });
+
+/** A larger text size, as a reader sets one in their browser: every rem of the page grows with it. */
+async function setTextScale(page: Page, percent: number): Promise<void> {
+  await page.evaluate((size) => {
+    document.documentElement.style.fontSize = size === 100 ? '' : `${size}%`;
+  }, percent);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+
+const TEXT_SCALES = [100, 110, 125];
+const STANDS = { overlaps: [], innerScrollers: 0, firstCardReached: true, lastCardReached: true, cardsCut: [], unreachable: [], footUnderCards: true };
+
+type Mp4Box = { type: string; start: number; end: number };
+
+/** The boxes that lie side by side in a stretch of an MP4: each a size, a four-letter type, then its body. */
+function mp4Boxes(file: Buffer, start: number, end: number): Mp4Box[] {
+  const found: Mp4Box[] = [];
+  let at = start;
+  while (at + 8 <= end) {
+    let size = file.readUInt32BE(at);
+    let header = 8;
+    if (size === 1) {
+      size = Number(file.readBigUInt64BE(at + 8));
+      header = 16;
+    } else if (size === 0) size = end - at;
+    if (size < header || at + size > end) break;
+    found.push({ type: file.toString('latin1', at + 4, at + 8), start: at + header, end: at + size });
+    at += size;
+  }
+  return found;
+}
+
+/**
+ * How many frames an MP4's video track holds, read from the file: `moov` > `trak` (the one whose
+ * handler is `vide`) > `mdia` > `minf` > `stbl` > `stsz`, whose sample count is every frame of a
+ * file that is not fragmented. NaN when the file has no such table.
+ */
+function mp4VideoSampleCount(file: Buffer): number {
+  const child = (parent: Mp4Box | undefined, type: string): Mp4Box | undefined =>
+    parent ? mp4Boxes(file, parent.start, parent.end).find((box) => box.type === type) : undefined;
+  const moov = mp4Boxes(file, 0, file.length).find((box) => box.type === 'moov');
+  if (!moov) return Number.NaN;
+  for (const trak of mp4Boxes(file, moov.start, moov.end).filter((box) => box.type === 'trak')) {
+    const mdia = child(trak, 'mdia');
+    const hdlr = child(mdia, 'hdlr');
+    // A full box: version and flags, four bytes reserved, then the handler's type.
+    if (!hdlr || file.toString('latin1', hdlr.start + 8, hdlr.start + 12) !== 'vide') continue;
+    const stsz = child(child(child(mdia, 'minf'), 'stbl'), 'stsz');
+    // Version and flags, the size all samples share (0 when each has its own), then the count.
+    if (stsz && stsz.end - stsz.start >= 12) return file.readUInt32BE(stsz.start + 8);
+  }
+  return Number.NaN;
+}
+
+const twoFrames = (page: Page) =>
+  page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+async function saveEvidence(page: Page, name: string): Promise<void> {
+  if (!EVIDENCE_DIR) return;
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  // Past the controls' 150 ms colour transitions, so the picture shows the state it is named for.
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`) });
+}
+
+test.describe('Layout Studio', () => {
+  test('the browser this spec runs in has WebGL', async ({ page }) => {
+    // Everything below would pass on a blank canvas's page-level checks and fail in confusing ways,
+    // so the lack of WebGL is named first, as a failure and never as a skip.
+    const webgl = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+      return gl ? String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null;
+    });
+    expect(webgl, 'This browser has no WebGL: the chromium-webgl project must launch one that does.').not.toBeNull();
+    console.log(`[layout-studio] WebGL renderer: ${webgl}`);
+  });
+
+  test('a visitor is sent to sign in and back', async ({ page }) => {
+    await page.request.get('/login', { timeout: 0 });
+    await page.goto('/create-layout', { timeout: 0 });
+    await expect(page).toHaveURL(/\/login\?returnUrl=%2Fcreate-layout/, COLD_PAGE);
+  });
+
+  test('opens on the sample layout, drawn, with nothing moving as the studio arrives', async ({ page }) => {
+    const threeMessages: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (message) => {
+      if (['warning', 'error'].includes(message.type()) && /THREE\./.test(message.text())) threeMessages.push(message.text());
+    });
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.addInitScript(() => {
+      window.__layoutShift = 0;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+          if (!entry.hadRecentInput) window.__layoutShift = (window.__layoutShift ?? 0) + entry.value;
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+
+    await openStudio(page);
+    await expect(page.locator('[data-layout-studio="ready"]')).toBeVisible();
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing');
+    await expect(page.locator('[data-layout-studio-timecode]')).toHaveText('00:00.0 / 00:07.0');
+
+    // The scene is on the canvas: a set, two labelled people and a car, built once each.
+    const counts = await page.evaluate(() => window.__layoutStudioTest!.counts());
+    expect(counts.entities).toBe(4);
+    expect(counts.labels).toBe(2);
+    expect(counts.frames).toBeGreaterThan(0);
+    const editorFrame = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 0, look: 'editor', ...size }), FRAME);
+    expect(editorFrame.colours, 'the clean frame is one colour: nothing was drawn').toBeGreaterThan(8);
+    const flatFrame = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 3.5, look: 'flat', ...size }), FRAME);
+    expect(flatFrame.colours).toBeGreaterThan(4);
+
+    // The studio took the placeholder's place: nothing on the page moved.
+    expect(await page.evaluate(() => window.__layoutShift)).toBeLessThan(0.01);
+    // three.js 0.187 warns about the shadow type upstream asked for; the view names one that exists.
+    expect(threeMessages).toEqual([]);
+    expect(pageErrors).toEqual([]);
+
+    await saveEvidence(page, '01-free-view-t0');
+    if (EVIDENCE_DIR) {
+      fs.writeFileSync(path.join(EVIDENCE_DIR, '02-clean-frame-flat-t3.5.png'), Buffer.from(flatFrame.png.split(',')[1], 'base64'));
+      fs.writeFileSync(path.join(EVIDENCE_DIR, '03-clean-frame-editor-t0.png'), Buffer.from(editorFrame.png.split(',')[1], 'base64'));
+    }
+  });
+
+  test('plays, pauses and scrubs', async ({ page }) => {
+    await openStudio(page);
+    const time = () => page.evaluate(() => window.__layoutStudioTest!.state().time);
+    const timecode = page.locator('[data-layout-studio-timecode]');
+
+    // Before anything in the studio has the focus a key goes to the page's body, and is heard.
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press('k');
+    await expect.poll(time).toBeGreaterThan(0.1);
+    await page.keyboard.press('k');
+    const heldAt = await time();
+    await twoFrames(page);
+    expect(await time()).toBe(heldAt);
+
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(time).toBeGreaterThan(0.3);
+    await expect(timecode).not.toHaveText('00:00.0 / 00:07.0');
+    await saveEvidence(page, '04-playing');
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const paused = await time();
+    await twoFrames(page);
+    expect(await time()).toBe(paused);
+
+    // The scrubber steps a frame at a time, and each step is a frame's time exactly.
+    const scrubber = page.getByRole('slider', { name: 'Time in the shot' });
+    await page.getByRole('button', { name: 'Back to the start' }).click();
+    await scrubber.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    expect(await time()).toBeCloseTo(3 / 24, 6);
+    await expect(scrubber).toHaveAttribute('aria-valuetext', '0.1 seconds of 7');
+    await page.keyboard.press('End');
+    expect(await time()).toBe(7);
+    await expect(timecode).toHaveText('00:07.0 / 00:07.0');
+
+    // The studio's keys, from the view: K plays and pauses, the arrows step, C changes the view.
+    const canvas = page.locator('canvas[data-layout-studio-canvas]');
+    await canvas.focus();
+    await page.keyboard.press('Home');
+    expect(await time()).toBe(0);
+    await page.keyboard.press('ArrowRight');
+    expect(await time()).toBeCloseTo(1 / 24, 6);
+    await page.keyboard.press('Shift+ArrowRight');
+    expect(await time()).toBeCloseTo(1 + 1 / 24, 6);
+    await page.keyboard.press('k');
+    await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing)).toBe(true);
+    await page.keyboard.press('k');
+    await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing)).toBe(false);
+    await page.keyboard.press('c');
+    expect(await page.evaluate(() => window.__layoutStudioTest!.state().lookThrough)).toBe(true);
+    await expect(page.getByRole('radio', { name: 'Camera' })).toBeChecked();
+    await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 3.5 }));
+    await twoFrames(page);
+    await saveEvidence(page, '05-camera-view-t3.5');
+  });
+
+  test('an edit rebuilds only what it changed', async ({ page }) => {
+    await openStudio(page);
+    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    type Change = 'none' | 'move' | 'relabel' | 'params';
+    const edit = (change: Change) =>
+      page.evaluate((kind) => {
+        const handle = window.__layoutStudioTest!;
+        type Subject = { transform: { position: { x: number } }; label?: { text: string }; params?: Record<string, number> };
+        // What every committed edit does: a whole new document, every object in it new.
+        const doc = structuredClone(handle.state().doc) as { scenes: { entities: Subject[] }[] };
+        const entities = doc.scenes[0].entities;
+        if (kind === 'move') entities[1].transform.position.x += 0.5;
+        if (kind === 'relabel') entities[1].label!.text = 'AMARA B';
+        if (kind === 'params') entities[2].params = { height: 1.1 };
+        handle.setState({ doc });
+      }, change);
+    const before = await counts();
+
+    // The same document in new objects: upstream rebuilt every label and the whole overlay here,
+    // and every entity that had parameters.
+    await edit('none');
+    expect(await counts()).toMatchObject({ ...before, frames: expect.any(Number) });
+
+    // One subject moved: no geometry and no label is built again; its path is.
+    await edit('move');
+    expect(await counts()).toMatchObject({
+      entities: before.entities,
+      labels: before.labels,
+      overlays: before.overlays + 1,
+      environments: before.environments,
+    });
+
+    // A label reworded: that one label's canvas is drawn again, and nothing else is built.
+    await edit('relabel');
+    expect(await counts()).toMatchObject({
+      entities: before.entities,
+      labels: before.labels + 1,
+      overlays: before.overlays + 1,
+      environments: before.environments,
+    });
+
+    // A subject's parameters changed: that one subject is built again.
+    await edit('params');
+    expect((await counts()).entities).toBe(before.entities + 1);
+  });
+
+  test('a selection never reaches a clean frame, and a clean frame is drawn as the view is', async ({ page }) => {
+    await openStudio(page);
+    const frame = (look: Look) =>
+      page.evaluate(([chosen, size]) => window.__layoutStudioTest!.cleanFrame({ time: 2.5, look: chosen, ...size }), [look, FRAME] as const);
+
+    const flatAlone = await frame('flat');
+    const editorAlone = await frame('editor');
+    // Three subjects selected: upstream drew a box around all but the last into exported frames.
+    await page.evaluate(() => window.__layoutStudioTest!.setState({ selection: { kind: 'entities', entityIds: ['amara', 'kenji', 'car'] } }));
+    await twoFrames(page);
+    await saveEvidence(page, '06-three-selected');
+    expect((await frame('flat')).sha256).toBe(flatAlone.sha256);
+    expect((await frame('editor')).sha256).toBe(editorAlone.sha256);
+    // The detector sees a difference when there is one: another moment is another frame.
+    const later = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 4, look: 'flat', ...size }), FRAME);
+    expect(later.sha256).not.toBe(flatAlone.sha256);
+
+    // The clean frame's renderer is set up from the same table as the view's: in the editor's look
+    // the two agree on every setting (upstream's export renderer had no tone mapping at all).
+    await frame('editor');
+    const settings = await page.evaluate(() => window.__layoutStudioTest!.rendererSettings());
+    expect(settings.cleanFrame).toEqual(settings.view);
+    // The same frame asked for twice is the same picture.
+    expect(
+      await page.evaluate((size) => window.__layoutStudioTest!.cleanFrameDifference({ time: 2.5, look: 'flat' }, { time: 2.5, look: 'flat' }, size), FRAME),
+    ).toBe(0);
+    // Two WebGL contexts and no more: the view's and the clean frame's.
+    expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
+  });
+
+  test('placing and dropping to the ground work beside a labelled subject', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await openStudio(page);
+
+    // Upstream issue 8: both rays below run through entity roots that hold label sprites, and
+    // three.js throws on a sprite when the ray has no camera. The sample has two labelled people.
+    await standInLayoutServer(page);
+    await page.evaluate(() => {
+      const handle = window.__layoutStudioTest!;
+      // Lifted a metre first, so that there is a way down for the ray to find.
+      handle.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 0, dy: 1, dz: 0, dRotationY: 0 }] });
+      handle.setState({ selection: { kind: 'entity', entityId: 'amara' } });
+      handle.snapSelectionToGround();
+      handle.setState({ selection: null, tool: { kind: 'place', assetId: 'person.child' } });
+    });
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.7);
+    await twoFrames(page);
+
+    const gestures = await page.evaluate(() => window.__layoutStudioTest!.gestures());
+    expect(gestures.map((gesture) => gesture.kind)).toEqual(['moved', 'placed']);
+    expect(pageErrors).toEqual([]);
+    // Both became edits: she is back on the ground she was lifted from, and the child is in the scene.
+    const scene = await page.evaluate(() => {
+      type Subject = { id: string; transform: { position: { y: number } } };
+      const doc = window.__layoutStudioTest!.state().doc as { scenes: { entities: Subject[] }[] };
+      return doc.scenes[0].entities.map((entity) => ({ id: entity.id, y: entity.transform.position.y }));
+    });
+    expect(scene.find((entity) => entity.id === 'amara')!.y).toBeCloseTo(0.2, 2);
+    expect(scene.map((entity) => entity.id)).toContain('child-1');
+  });
+
+  test('a press that drags the view picks nothing, and a click picks what it lands on', async ({ page }) => {
+    await openStudio(page);
+    const selection = () => page.evaluate(() => window.__layoutStudioTest!.state().selection);
+    // Pick from the list: the way in without a pointer.
+    await page.getByRole('button', { name: 'KENJI' }).click();
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+    await saveEvidence(page, '07-kenji-selected');
+
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // An orbit: the press travels, so the selection is left alone.
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 120, from.y + 30, { steps: 6 });
+    await page.mouse.up();
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+  });
+
+  test('draws nothing while nothing changes', async ({ page }) => {
+    await openStudio(page);
+    const frames = () => page.evaluate(() => window.__layoutStudioTest!.counts().frames);
+    // The view says when it has stopped drawing: nothing asked for, its camera neither held nor
+    // gliding. Waited for, never guessed at: how long a frame takes is the machine's.
+    const rest = () => page.waitForFunction(() => window.__layoutStudioTest!.atRest(), null, { timeout: 15_000 });
+    await rest();
+    const atRest = await frames();
+    await page.waitForTimeout(1500);
+    // Upstream drew some ninety frames in this second and a half.
+    expect(await frames()).toBe(atRest);
+
+    // A change is drawn: one step of the clock is one frame, and then it is still again.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ArrowRight');
+    await twoFrames(page);
+    const afterStep = await frames();
+    expect(afterStep).toBeGreaterThan(atRest);
+    expect(afterStep - atRest).toBeLessThanOrEqual(3);
+    await page.waitForTimeout(600);
+    expect(await frames()).toBe(afterStep);
+
+    // And so is looking around: a drag of the view draws while it moves.
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2 + 20, { steps: 12 });
+    await page.mouse.up();
+    await twoFrames(page);
+    expect(await frames()).toBeGreaterThan(afterStep + 5);
+
+    // The glide after the drag ends by the clock, at any frame rate: the view comes to rest, and
+    // then draws nothing. (Stepped by the frame, as upstream had it, a slow runner was still
+    // drawing its tail seconds later.)
+    await rest();
+    const beforeScroll = await frames();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBe(beforeScroll);
+
+    // And a scroll that moves closer: the controls apply a wheel zoom themselves, as the wheel
+    // turns, so the view has to be told the camera moved or the zoom shows only at the next frame
+    // drawn for something else.
+    await page.mouse.wheel(0, -240);
+    await twoFrames(page);
+    const afterScroll = await frames();
+    expect(afterScroll).toBeGreaterThan(beforeScroll);
+    // A scroll leaves nothing to glide: at rest again, with no frame drawn for its end.
+    await rest();
+    await page.waitForTimeout(400);
+    expect(await frames()).toBeLessThanOrEqual(afterScroll + 1);
+  });
+
+  test('Stage and Shoot edit the layout, every edit undoes, and each change is saved from the version before it', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const outline = page.locator('[data-layout-studio-outline]');
+    const saved = page.locator('[data-layout-studio-save]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const before = await counts();
+    await expect(saved).toHaveText('Sample layout');
+    expect(server.calls).toEqual([]);
+
+    // Stage: name a subject from the inspector. One label is drawn again and nothing is rebuilt.
+    await outline.getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await expect(name).toHaveValue('KENJI');
+    await name.fill('DRIVER');
+    await name.press('Enter');
+    await expect(outline.getByRole('button', { name: 'DRIVER' })).toBeVisible();
+    await expect(notice).toHaveText('Named DRIVER');
+    expect(await counts()).toMatchObject({ entities: before.entities, labels: before.labels + 1 });
+    await saveEvidence(page, '10-stage-inspector');
+
+    // The sample becomes a layout of the creator's own at its first change, and the address names it.
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(['POST /api/layouts']);
+    expect(server.calls[0].body).toMatchObject({ title: 'Street crossing' });
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+    expect(await state()).toMatchObject({ layoutId: 'e2e-layout-1', docVersion: 1, saveState: 'saved' });
+
+    // Pick something up from the library and put it down with a click on the ground.
+    await page.locator('[data-layout-studio-library]').getByRole('button', { name: 'Child' }).click();
+    await expect(page.locator('[data-layout-studio-armed]')).toContainText('Click the ground to add Child.');
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.7);
+    await expect(outline.getByRole('button', { name: 'Child' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-armed]')).toHaveCount(0);
+    expect((await counts()).entities).toBe(before.entities + 1);
+    expect((await state()).selection).toEqual({ kind: 'entity', entityId: 'child-1' });
+
+    // A drag in the view arrives as a distance and moves her whole walk.
+    await page.evaluate(() =>
+      window.__layoutStudioTest!.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 1, dy: 0, dz: 0, dRotationY: 0 }] }),
+    );
+    await expect(notice).toHaveText('Moved AMARA');
+
+    // Those two edits are one save, made from the version the create gave.
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.calls.map((call) => call.method)).toEqual(['POST', 'PATCH']);
+    expect(server.calls[1]).toMatchObject({ path: '/api/layouts/e2e-layout-1', body: { docVersion: 1 } });
+    expect((await state()).docVersion).toBe(2);
+
+    // Undo, by the button and by the key, steps back one edit at a time; redo steps forward.
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(notice).toHaveText('Undid: Moved AMARA');
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(outline.getByRole('button', { name: 'Child' })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(outline.getByRole('button', { name: 'KENJI' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    await page.getByRole('button', { name: 'Redo' }).click();
+    await expect(outline.getByRole('button', { name: 'DRIVER' })).toBeVisible();
+
+    // Shoot: the marks of the selected subject are on the timeline's lane at their times.
+    await page.keyboard.press('2');
+    expect((await state()).mode).toBe('shoot');
+    await outline.getByRole('button', { name: 'AMARA' }).click();
+    const lane = page.getByRole('group', { name: 'Marks of AMARA' });
+    await expect(lane.getByRole('button')).toHaveCount(3);
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    expect((await state()).time).toBe(5);
+    const markTime = page.getByLabel('Time (s)');
+    await expect(markTime).toHaveValue('5');
+    await markTime.fill('4.5');
+    await markTime.press('Enter');
+    await expect(lane.getByRole('button', { name: 'Mark at 4.5 s' })).toBeVisible();
+    await saveEvidence(page, '11-shoot-marks');
+
+    // A camera move is chosen, then applied.
+    const camera = page.locator('[data-layout-studio-camera]');
+    await camera.getByLabel('Camera move').selectOption('orbit-180');
+    await camera.getByRole('button', { name: 'Apply' }).nth(1).click();
+    await expect(notice).toContainText('Camera move: ');
+    // What the layout's rules turn down is said, in their words, and nothing changes.
+    const length = page.getByLabel('Length (s)');
+    await length.fill('2');
+    await length.press('Enter');
+    await expect(notice).toContainText("That change can't be made: ");
+    await expect(length).toHaveValue('7');
+
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    // Every save named the version the one before it produced.
+    const patches = server.calls.filter((call) => call.method === 'PATCH');
+    expect(patches.map((call) => call.body?.docVersion)).toEqual(patches.map((_, index) => index + 1));
+    expect((await state()).docVersion).toBe(patches.length + 1);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a save made from an older version waits for a choice: the newer copy, or mine as a copy', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const saved = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      // A press on the selected row lets it go, so it is pressed only to select it.
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      const name = page.getByLabel('Name', { exact: true });
+      await name.fill(to);
+      await name.press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+
+    // Someone else saves the layout: this page's next save is made from a version that is gone.
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toContainText('This layout was changed somewhere else.', { timeout: 10_000 });
+    await expect(saved).toHaveText('Not saved');
+    await saveEvidence(page, '12-changed-elsewhere');
+    // Nothing more is sent over the newer copy while the choice is open.
+    const sent = server.calls.length;
+    await rename('MINE', 'MINE TOO');
+    await page.waitForTimeout(2500);
+    expect(server.calls.length).toBe(sent);
+
+    // Mine as a copy: a new layout, the other left as it is.
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
+    expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
+    await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    // The copy's own next save keeps its name: the server names a layout after its document, and
+    // the copy's document is sent under the copy's name.
+    await rename('MINE TOO', 'MINE STILL');
+    await expect(saved).toHaveText('Saved', { timeout: 10_000 });
+    expect(server.stored.get('e2e-layout-2')).toMatchObject({ title: 'Street crossing (copy)', docVersion: 2 });
+    expect((server.stored.get('e2e-layout-2')!.doc as { name: string }).name).toBe('Street crossing (copy)');
+
+    // The newer copy: what was not stored is dropped for the server's version.
+    server.conflictNext = true;
+    await rename('MINE STILL', 'DROPPED');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Load the newer version' }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed elsewhere');
+    await expect(outline.getByRole('button', { name: 'MINE STILL' })).toBeVisible();
+    await expect(saved).toHaveText('Saved');
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('opens a stored layout by the id in the address, and says when there is none', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // A layout to store: the sample, with one subject renamed so it is not mistaken for the sample.
+    const doc = await page.evaluate(() => {
+      const copy = structuredClone(window.__layoutStudioTest!.state().doc) as { scenes: { entities: { id: string; label?: { text: string } }[] }[] };
+      copy.scenes[0].entities.find((entity) => entity.id === 'kenji')!.label!.text = 'STORED';
+      return copy;
+    });
+    server.stored.set('stored-1', { title: 'A stored layout', docVersion: 4, doc });
+
+    await openStudio(page, '/create-layout?id=stored-1');
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('A stored layout');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'STORED' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
+    expect(await page.evaluate(() => window.__layoutStudioTest!.state())).toMatchObject({ layoutId: 'stored-1', docVersion: 4, saveState: 'saved' });
+    // Opening is not an edit: nothing was sent back.
+    await page.waitForTimeout(2500);
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+
+    await page.goto('/create-layout?id=nobody-has-this', { timeout: 0 });
+    const missing = page.locator('[data-layout-studio="missing"]');
+    await expect(missing).toContainText('This layout is not here', COLD_PAGE);
+    await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
+    test.setTimeout(120_000);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // The spec's browser holds no session to upload under: the upload path is stood in for, and
+    // what was handed to it is kept.
+    await page.evaluate(() => {
+      const kept: { name: string; type: string; size: number }[] = [];
+      (window as unknown as { __uploaded: typeof kept }).__uploaded = kept;
+      window.__layoutStudioTest!.deliver.useUploader(async (file) => {
+        kept.push({ name: file.name, type: file.type, size: file.size });
+        return `uploads/e2e-user/${file.name}`;
+      });
+    });
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+
+    // A shape no clip model offers, set in Shoot.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('2');
+    await page.getByLabel('Shape').selectOption('2.39:1');
+
+    await page.getByRole('radio', { name: 'Deliver' }).click();
+    const clipCanvas = page.locator('canvas[data-layout-studio-clip-canvas]');
+    await expect(clipCanvas).toBeVisible();
+    await expect(page.locator('canvas[data-layout-studio-canvas]')).toBeHidden();
+    // Nothing is selected and nothing can be: the outline is gone and the view is the clip.
+    await expect(page.locator('[data-layout-studio-outline]')).toHaveCount(0);
+
+    // The models a layout clip is for, from the catalog, the documented one first and chosen.
+    const models = page.getByLabel('Make the clip for');
+    await expect(models).toHaveValue('seedance-2-5', { timeout: 30_000 });
+    expect(await models.locator('option').evaluateAll((options) => (options as HTMLOptionElement[]).map((option) => option.value))).toContain('wan-2.7');
+    expect(await models.locator('option').first().getAttribute('value')).toBe('seedance-2-5');
+    expect(await models.locator('option').count()).toBeGreaterThan(3);
+
+    const planLine = page.locator('[data-layout-studio-clip-plan]');
+    await expect(planLine).toContainText('7 s · 1280 × 536 · 2.39:1 · 168 frames');
+    const problem = page.locator('[data-layout-studio-problem="shape"]');
+    await expect(problem).toContainText('has no 2.39:1 shape.');
+    // A shot the model cannot take is not exported: Export waits for the press that makes it fit.
+    const card = page.locator('[data-layout-studio-export]');
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeDisabled();
+    await expect(card).toContainText('Make the shot fit ');
+    await saveEvidence(page, '13-deliver-does-not-fit');
+    await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
+    await expect(problem).toHaveCount(0);
+    await expect(planLine).toContainText('7 s · 1280 × 720 · 16:9 · 168 frames');
+    await expect(planLine).toContainText('It fits ');
+
+    // What is on screen is what is exported: the view's canvas holds the very frame the export draws.
+    await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 3.5 }));
+    await twoFrames(page);
+    const shown = await clipCanvas.evaluate((canvas: HTMLCanvasElement) => ({ width: canvas.width, height: canvas.height, png: canvas.toDataURL('image/png') }));
+    expect(shown).toMatchObject({ width: 1280, height: 720 });
+    const exportFrame = await page.evaluate(() => window.__layoutStudioTest!.cleanFrame({ time: 3.5, look: 'flat', width: 1280, height: 720 }));
+    expect(shown.png).toBe(exportFrame.png);
+    expect(exportFrame.colours).toBeGreaterThan(4);
+    // One context for the live view and one for the clip, whatever draws into it.
+    expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
+    await saveEvidence(page, '14-deliver-fits');
+    // The column holds whatever the text's height (CI's fonts are taller than a Mac's, and a reader
+    // may have set theirs larger): Export is whole and in sight under the cards, which scroll.
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      const standing = await deliverStanding(page);
+      expect(standing, `Deliver's column at ${scale}% text`).toMatchObject(STANDS);
+      expect(standing.actions, `Deliver's actions at ${scale}% text`).toEqual([{ name: 'Export layout clip', whole: true, onTop: true }]);
+      expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
+      if (scale !== 100) await saveEvidence(page, `14b-deliver-fits-${scale}-percent-text`);
+    }
+    await setTextScale(page, 100);
+
+    // Export. Armed before the press: in the first turn of the page that finds the clip being
+    // drawn, Undo, a step key and Redo are pressed, and what they left is read in that same turn.
+    // A turn later the export could be over, and Undo would be an edit like any other.
+    await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeEnabled();
+    const pressedWhileDrawing = page.evaluate(
+      () =>
+        new Promise<{ mode: string; sameDoc: boolean; notice: string | null } | null>((resolve) => {
+          const handle = window.__layoutStudioTest!;
+          const began = Date.now();
+          const look = () => {
+            const phase = handle.state().deliver.phase;
+            if (phase === 'drawing') {
+              const before = handle.state().doc;
+              const press = (key: string, more: KeyboardEventInit = {}) =>
+                document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+              press('z', { ctrlKey: true });
+              press('1');
+              press('z', { ctrlKey: true, shiftKey: true });
+              const after = handle.state();
+              resolve({ mode: after.mode, sameDoc: after.doc === before, notice: after.notice?.text ?? null });
+            } else if (['ready', 'unsupported', 'failed', 'cancelled'].includes(phase) || Date.now() - began > 60_000) {
+              resolve(null);
+            } else {
+              setTimeout(look, 0);
+            }
+          };
+          look();
+        }),
+    );
+    await card.getByRole('button', { name: 'Export layout clip' }).click();
+    const whileDrawing = await pressedWhileDrawing;
+    if (whileDrawing) {
+      // One layout from the first frame to the last: nothing was undone, and Deliver stayed open.
+      expect(whileDrawing).toEqual({ mode: 'deliver', sameDoc: true, notice: 'The clip is being made. Cancel the export to change the layout.' });
+    } else {
+      test.info().annotations.push({ type: 'note', description: 'No turn of the page found the clip being drawn: the keys were not pressed.' });
+    }
+    await expect(card).toHaveAttribute('data-layout-studio-export', /ready|unsupported|failed/, { timeout: 90_000 });
+    const phase = await card.getAttribute('data-layout-studio-export');
+    if (phase === 'unsupported') {
+      // A browser with no H.264 encoder says so in the approved words, and nothing else is offered.
+      await expect(card).toContainText("This browser can't make the clip");
+      test.info().annotations.push({ type: 'note', description: 'This browser has no H.264 encoder: the encode was not exercised.' });
+      return;
+    }
+    expect(phase).toBe('ready');
+    const delivered = (await state()).deliver;
+    expect(delivered.clip).toMatchObject({ frames: 168 });
+    // The bar's notice says the clip was made, and, once it is stored (which here follows at
+    // once), that it is saved too, in the one line: neither fact gives way to the other. Matched
+    // from its start, so this holds whichever of the two the notice shows when it is looked at.
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(/^Exported 168 frames\./);
+    // The clip remembers the model it was held to, which the hand-off below opens.
+    await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for Seedance 2.5.');
+
+    // The clip plays in the page at the size and length that were planned.
+    const player = page.locator('[data-layout-studio-clip] video');
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
+    const played = await player.evaluate((video: HTMLVideoElement) => ({ width: video.videoWidth, height: video.videoHeight, duration: video.duration }));
+    expect(played).toMatchObject({ width: 1280, height: 720 });
+    expect(played.duration).toBeGreaterThan(6.9);
+    expect(played.duration).toBeLessThan(7.1);
+    await expect(page.locator('[data-layout-studio-clip] img')).toHaveCount(2);
+    await expect(page.locator('[data-layout-studio-download]')).toHaveAttribute('download', 'street-crossing-layout.mp4');
+
+    // The file itself: H.264 in an MP4, every frame of the shot and no more.
+    const bytes = Buffer.from(
+      await page.evaluate(async (url) => {
+        const buffer = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        let binary = '';
+        for (let index = 0; index < buffer.length; index += 0x8000) binary += String.fromCharCode(...buffer.subarray(index, index + 0x8000));
+        return btoa(binary);
+      }, delivered.clip!.url),
+      'base64',
+    );
+    expect(bytes.length).toBe(delivered.clip!.bytes);
+    const clipFile = path.join(EVIDENCE_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'layout-clip-')), 'street-crossing-layout.mp4');
+    fs.mkdirSync(path.dirname(clipFile), { recursive: true });
+    fs.writeFileSync(clipFile, bytes);
+    // The frames are counted from the file's own index, the video track's sample table, which reads
+    // the same on every machine. ffmpeg's progress output does not: 6.1 on Linux prints no `frame=`
+    // for a stream copy, on stderr without a terminal or through `-progress`. ffmpeg is still asked
+    // what the stream is, and what it printed is in each failure's message.
+    const probe = spawnSync(ffmpegPath as unknown as string, ['-hide_banner', '-i', clipFile, '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8' });
+    const printed = `ffmpeg exit ${probe.status}\n--- stdout ---\n${probe.stdout}\n--- stderr ---\n${probe.stderr}`;
+    expect(probe.stderr, printed).toMatch(/Video: h264/);
+    expect(probe.stderr, printed).toMatch(/1280x720/);
+    const framesInFile = mp4VideoSampleCount(bytes);
+    expect(framesInFile, `The MP4's video track holds ${framesInFile} samples.\n${printed}`).toBe(168);
+    if (EVIDENCE_DIR) {
+      fs.writeFileSync(
+        path.join(EVIDENCE_DIR, 'export.json'),
+        `${JSON.stringify({ measuredAt: new Date().toISOString(), frames: delivered.clip!.frames, exportMs: delivered.clip!.ms, bytes: delivered.clip!.bytes, framesInFile, ffmpeg: probe.stderr.split(/[\r\n]+/).filter((line) => /Stream #|Duration/.test(line)).map((line) => line.trim()) }, null, 2)}\n`,
+      );
+    }
+
+    // Stored: the layout first (the sample had never been sent), then the clip and its two stills
+    // up the upload path, then the record, against the version the layout was stored at.
+    const handOff = page.getByRole('link', { name: 'Use in the video creator' });
+    await expect(handOff).toBeVisible({ timeout: 20_000 });
+    const notice = page.locator('[data-layout-studio-notice]');
+    await expect(notice).toHaveText('Exported 168 frames. Saved to your account.');
+    // The bar has one line for it, and cuts what does not fit: both facts are in sight, whole.
+    // (At its first length the line was cut before "saved" at 125% text.) Held at 100 and 110%;
+    // at 125% the room is a few letters more than the line on a Mac, and a runner's fonts are
+    // wider, so there it is measured for the record and not held.
+    const noticeCutBy = () => notice.locator('p').evaluate((line) => line.scrollWidth - line.clientWidth);
+    const noticeRoom: Record<string, number> = {};
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      noticeRoom[`${scale}%`] = -(await noticeCutBy());
+      if (scale < 125) expect(await noticeCutBy(), `the notice's line at ${scale}% text`).toBeLessThanOrEqual(0);
+    }
+    await setTextScale(page, 100);
+    if (EVIDENCE_DIR) fs.writeFileSync(path.join(EVIDENCE_DIR, 'notice-line.json'), JSON.stringify({ line: await notice.innerText(), cutByPx: Object.fromEntries(Object.entries(noticeRoom).map(([scale, room]) => [scale, -room])) }, null, 1));
+    await saveEvidence(page, '15a-deliver-finished-and-saved-notice');
+    await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&layoutOf=e2e-layout-1&model=seedance-2-5&aspectRatio=16%3A9');
+    const uploaded = await page.evaluate(() => (window as unknown as { __uploaded: { name: string; type: string; size: number }[] }).__uploaded);
+    expect(uploaded.map((file) => `${file.name} ${file.type}`)).toEqual([
+      'street-crossing-layout.mp4 video/mp4',
+      'street-crossing-layout-first.png image/png',
+      'street-crossing-layout-last.png image/png',
+    ]);
+    expect(uploaded[0].size).toBe(bytes.length);
+    const record = server.calls.find((call) => call.path.endsWith('/exports'))!;
+    expect(record.body).toMatchObject({
+      docVersion: (await state()).docVersion,
+      sceneId: 'scene-1',
+      shotId: 'shot-1',
+      durationS: 7,
+      fps: 24,
+      aspect: '16:9',
+      width: 1280,
+      height: 720,
+      frameCount: 168,
+      clipPath: 'uploads/e2e-user/street-crossing-layout.mp4',
+      clipContentType: 'video/mp4',
+      clipBytes: bytes.length,
+      firstFramePath: 'uploads/e2e-user/street-crossing-layout-first.png',
+      lastFramePath: 'uploads/e2e-user/street-crossing-layout-last.png',
+    });
+    // The finished clip's card was brought into sight, and what to do with it is under the cards:
+    // both next steps whole, at every text size, with the cards still scrolling above them.
+    await expect(player).toBeInViewport({ ratio: 1 });
+    // The pressed button is gone; the focus is still in the studio, with the actions.
+    expect(await card.evaluate((element) => element === document.activeElement)).toBe(true);
+    await saveEvidence(page, '15-deliver-exported');
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      const standing = await deliverStanding(page);
+      expect(standing, `Deliver's column with a clip at ${scale}% text`).toMatchObject(STANDS);
+      expect(standing.actions, `Deliver's actions with a clip at ${scale}% text`).toEqual([
+        { name: 'Use in the video creator', whole: true, onTop: true },
+        { name: 'Download', whole: true, onTop: true },
+      ]);
+      expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
+      if (scale !== 100) await saveEvidence(page, `15b-deliver-exported-${scale}-percent-text`);
+    }
+    await setTextScale(page, 100);
+
+    // An edit makes the clip an old one: the creator is told, and the way to the video creator
+    // goes. The edit here is Undo, which takes back the shape's fix, so the shot no longer fits
+    // the model either: Export again is there and waits, with the line that says for what.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(card).toContainText('The layout has changed since this clip was made.');
+    await expect(handOff).toHaveCount(0);
+    const again = card.getByRole('button', { name: 'Export again' });
+    await expect(again).toBeDisabled();
+    await expect(card).toContainText('Make the shot fit Seedance 2.5 to export it.');
+    await saveEvidence(page, '15c-deliver-changed-and-does-not-fit');
+    // Both actions are whole in the column. (A disabled button takes no pointer, so it is not
+    // what a point at its centre finds: `onTop` is asked of it once it can be pressed.)
+    expect((await deliverStanding(page)).actions.map((action) => ({ name: action.name, whole: action.whole }))).toEqual([
+      { name: 'Export again', whole: true },
+      { name: 'Download', whole: true },
+    ]);
+    await expect(card.getByRole('link', { name: 'Download' })).toBeVisible();
+
+    // The shape fixed once more: a layout changed since the clip was made, which fits its model.
+    // The way on is to export again, and it can be pressed.
+    await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
+    await expect(problem).toHaveCount(0);
+    await expect(card).toContainText('The layout has changed since this clip was made.');
+    await expect(again).toBeEnabled();
+    await expect(handOff).toHaveCount(0);
+    expect((await deliverStanding(page)).actions).toEqual([
+      { name: 'Export again', whole: true, onTop: true },
+      { name: 'Download', whole: true, onTop: true },
+    ]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('an export can be cancelled, and leaves nothing behind', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    await page.getByRole('radio', { name: 'Deliver' }).click();
+    const card = page.locator('[data-layout-studio-export]');
+    await expect(page.getByLabel('Make the clip for')).toBeVisible({ timeout: 30_000 });
+    await card.getByRole('button', { name: 'Export layout clip' }).click();
+    await card.getByRole('button', { name: 'Cancel' }).click();
+    await expect(card).toHaveAttribute('data-layout-studio-export', /cancelled|unsupported/, { timeout: 30_000 });
+    await expect(page.locator('[data-layout-studio-clip]')).toHaveCount(0);
+    // Nothing was stored for a clip that was never finished.
+    expect(server.calls.filter((call) => call.path.endsWith('/exports'))).toEqual([]);
+    // The view is the clip again, at the playhead.
+    await expect(page.locator('canvas[data-layout-studio-clip-canvas]')).toBeVisible();
+  });
+
+  test('help names the keys and carries the credit', async ({ page }) => {
+    await openStudio(page);
+    const help = page.getByRole('button', { name: 'Help' });
+    await help.click();
+    const dialog = page.getByRole('dialog', { name: 'Layout Studio' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Blockout by Sam Wasserman (wassermanproductions.com)');
+    await saveEvidence(page, '08-help');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(help).toBeFocused();
+  });
+
+  test('measures how the view feels, for a build record', async ({ browser }) => {
+    // Numbers for the record, not assertions: frame times depend on the machine and on whether it
+    // has a GPU, so nothing here can fail a run on CI. It runs only when a record is being made.
+    test.skip(!EVIDENCE_DIR, 'runs only with LAYOUT_STUDIO_EVIDENCE_DIR set');
+    test.setTimeout(180_000);
+    // A context of its own with no video: the recorder captures every frame and slows them all.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await openStudio(page);
+
+    const sampleFrames = async (seconds: number, drive: () => Promise<void>) => {
+      await page.evaluate(() => {
+        const store = window as unknown as { __frameTimes: number[]; __longTasks: number[]; __sampling: boolean };
+        store.__frameTimes = [];
+        store.__longTasks = [];
+        store.__sampling = true;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) if (store.__sampling) store.__longTasks.push(entry.duration);
+        }).observe({ type: 'longtask' });
+        let last = performance.now();
+        const tick = (now: number) => {
+          store.__frameTimes.push(now - last);
+          last = now;
+          if (store.__sampling) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const started = Date.now();
+      await drive();
+      const waited = Date.now() - started;
+      if (waited < seconds * 1000) await page.waitForTimeout(seconds * 1000 - waited);
+      return page.evaluate(() => {
+        const store = window as unknown as { __frameTimes: number[]; __longTasks: number[]; __sampling: boolean };
+        store.__sampling = false;
+        const times = store.__frameTimes.slice(1).sort((a, b) => a - b);
+        const at = (fraction: number) => Math.round(times[Math.min(times.length - 1, Math.floor(times.length * fraction))] * 10) / 10;
+        return {
+          frames: times.length,
+          medianMs: at(0.5),
+          p95Ms: at(0.95),
+          p99Ms: at(0.99),
+          maxMs: at(1),
+          over25Ms: times.filter((time) => time > 25).length,
+          longTasks: store.__longTasks.length,
+          longestTaskMs: Math.round(Math.max(0, ...store.__longTasks)),
+        };
+      });
+    };
+
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const orbit = async () => {
+      await page.mouse.move(centre.x, centre.y);
+      await page.mouse.down();
+      for (let step = 0; step < 240; step++) {
+        await page.mouse.move(centre.x + Math.sin(step / 20) * 260, centre.y + Math.cos(step / 30) * 60);
+        await page.waitForTimeout(12);
+      }
+      await page.mouse.up();
+    };
+    // A scrub at the display's rate: one clock write a frame, back and forth across the shot.
+    const scrub = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            const handle = window.__layoutStudioTest!;
+            const began = performance.now();
+            const tick = (now: number) => {
+              const elapsed = (now - began) / 1000;
+              if (elapsed >= 4) return done();
+              handle.setState({ playing: false, time: 3.5 + 3.5 * Math.sin(elapsed * 2) });
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }),
+      );
+    // Plays the shot once from its start and answers how long that took, timed inside the page.
+    const play = () =>
+      page.evaluate(
+        () =>
+          new Promise<number>((done) => {
+            const handle = window.__layoutStudioTest!;
+            handle.setState({ time: 0, loop: false, playing: true });
+            const began = performance.now();
+            const watch = (now: number) => (handle.state().playing ? requestAnimationFrame(watch) : done(Math.round(now - began)));
+            requestAnimationFrame(watch);
+          }),
+      );
+    let playedInMs = 0;
+    const cleanFrameMs = (look: Look) =>
+      page.evaluate(async ([chosen, size]) => {
+        const handle = window.__layoutStudioTest!;
+        await handle.cleanFrame({ time: 0, look: chosen, ...size });
+        const began = performance.now();
+        for (let frame = 0; frame < 48; frame++) handle.cleanFrameDifference({ time: frame / 24, look: chosen }, { time: frame / 24, look: chosen }, size);
+        // Each call draws the frame twice and reads both back.
+        return Math.round(((performance.now() - began) / 96) * 100) / 100;
+      }, [look, { width: 1280, height: 720 }] as const);
+
+    const measure = async () => ({
+      orbit: await sampleFrames(4, orbit),
+      scrub: await sampleFrames(4, scrub),
+      play: await sampleFrames(7, async () => {
+        playedInMs = await play();
+      }),
+      playSevenSecondShotMs: playedInMs,
+      cleanFrame720pMs: { flat: await cleanFrameMs('flat'), editor: await cleanFrameMs('editor') },
+      counts: await page.evaluate(() => window.__layoutStudioTest!.counts()),
+    });
+
+    const renderer = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl2')!;
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      return String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    });
+    const sample = await measure();
+
+    // Thirty subjects: the sample's four and twenty-six more, half of them walking.
+    await page.evaluate(() => {
+      const handle = window.__layoutStudioTest!;
+      type Mark = { id: string; time: number; position: { x: number; y: number; z: number } };
+      type Doc = {
+        scenes: {
+          entities: Record<string, unknown>[];
+          blocking: { tracks: { entityId: string; marks: Mark[] }[] }[];
+        }[];
+      };
+      const doc = structuredClone(handle.state().doc) as Doc;
+      const scene = doc.scenes[0];
+      const walk = scene.blocking[0].tracks[0].marks;
+      const assets = ['person.man', 'person.woman', 'person.child', 'person.elderly', 'vehicle.sedan', 'vehicle.bicycle'];
+      const colours = ['#2fa35a', '#d9a21b', '#8b4fd1', '#1aa6a6', '#e0772b', '#d6409f'];
+      for (let index = 0; index < 26; index++) {
+        const id = `extra-${index + 1}`;
+        const x = -9 + (index % 9) * 2.2;
+        const z = -10 + Math.floor(index / 9) * 7;
+        const assetId = assets[index % assets.length];
+        scene.entities.push({
+          id,
+          assetId,
+          name: id,
+          transform: { position: { x, y: 0, z }, rotationY: (index * Math.PI) / 7, scale: 1 },
+          ...(index < 6 ? { label: { text: `EXTRA ${index + 1}`, color: colours[index] } } : {}),
+        });
+        if (index % 2 === 0 && assetId.startsWith('person.')) {
+          scene.blocking[0].tracks.push({
+            entityId: id,
+            marks: walk.map((mark, step) => ({
+              ...mark,
+              id: `${id}.m${step + 1}`,
+              position: { x, y: 0, z: z + (mark.position.z - walk[0].position.z) * 0.5 },
+            })),
+          });
+        }
+      }
+      handle.setState({ doc, time: 0, playing: false, loop: true, selection: null });
+    });
+    await twoFrames(page);
+    await saveEvidence(page, '09-thirty-subjects');
+    const thirty = await measure();
+
+    fs.mkdirSync(EVIDENCE_DIR!, { recursive: true });
+    fs.writeFileSync(
+      path.join(EVIDENCE_DIR!, 'feel.json'),
+      `${JSON.stringify({ measuredAt: new Date().toISOString(), server: 'next dev (the E2E server)', renderer, viewport: page.viewportSize(), sample, thirty }, null, 2)}\n`,
+    );
+    await context.close();
+  });
+
+  test('no other page fetches the studio or three.js', async ({ page }) => {
+    const scripts: string[] = [];
+    page.on('request', (request) => {
+      if (request.resourceType() === 'script') scripts.push(request.url());
+    });
+    const studioScripts = () => scripts.filter((url) => /LayoutStudioClient|create-layout|blockout|three/i.test(url));
+
+    await page.context().addCookies([AUTH_COOKIE]);
+    await page.goto('/create-video', { timeout: 0 });
+    // Drawn and running: the creator's own script has priced its Generate. (Not `networkidle`: the
+    // dev server's socket and the page's polling never let the network fall idle.)
+    await expect(page.getByRole('textbox').first()).toBeVisible(COLD_PAGE);
+    await expect(page.getByRole('button', { name: /Generate/ }).first()).toBeVisible(COLD_PAGE);
+    await page.waitForTimeout(2000);
+    expect(studioScripts(), 'the video creator fetched a script of the studio').toEqual([]);
+
+    // The detector sees the studio's scripts where they are fetched: on the studio's own page.
+    await openStudio(page);
+    expect(studioScripts().length).toBeGreaterThan(0);
+  });
+});

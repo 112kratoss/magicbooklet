@@ -1,0 +1,572 @@
+// The one writer of a layout's document in Layout Studio.
+//
+// Panels, keys and the 3D view never touch the document. They call an action here, or the view
+// reports a gesture here, and each becomes a batch of the studio's operations (layout-ops.ts):
+// applied whole or refused whole, one undo step, one save. A refusal changes nothing, says why, and
+// tells the view to put back what a drag had moved. No React and no three.js in this file.
+import { assetSpec } from '@/vendor/blockout/engine/assets';
+import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
+
+import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
+import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS } from './layout-doc-limits';
+import type { LayoutOp } from './layout-op-schemas';
+import { applyLayoutOps } from './layout-ops';
+import {
+  amendLayoutEdit,
+  EMPTY_LAYOUT_HISTORY,
+  recordLayoutEdit,
+  redoLayoutEdit,
+  undoLayoutEdit,
+  type LayoutHistory,
+} from './layout-studio-history';
+import { enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
+import { snapToFrame } from './layout-studio-timeline-math';
+import { LAYOUT_STUDIO_EDITS as EDITS, LAYOUT_STUDIO_WORDS } from './layout-studio-words';
+import {
+  CAMERA_LANE_ID,
+  sceneOf,
+  selectedEntityIds,
+  selectionIsCamera,
+  selectionSubjectIds,
+  shotOf,
+  takeOf,
+  type ViewportGesture,
+  type ViewSelection,
+} from './layout-view-host';
+
+/** What the controller asks of the 3D view. The view is absent in a unit test and before it mounts. */
+export interface LayoutStudioViewPort {
+  /** Puts every subject back where the document says, after a drag whose move was refused. */
+  revertToDocument(): void;
+  viewCenterOnGround(): { x: number; z: number; heading: number };
+  viewPose(): { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number };
+  /** Rests the selection on what is under it, reported back as a move. */
+  snapSelectionToGround(): void;
+}
+
+const RAD_TO_DEG = 180 / Math.PI;
+// Six decimals: a value read from the document in radians and sent back in degrees must not gain
+// digits of float noise on the way, or the same edit would give a different document twice.
+const round = (value: number): number => Math.round(value * 1e6) / 1e6;
+/** Radians as the operations take a heading: degrees in (-180, 180]. */
+export const degrees = (radians: number): number => {
+  const turn = round(radians * RAD_TO_DEG) % 360;
+  return turn > 180 ? turn - 360 : turn <= -180 ? turn + 360 : turn;
+};
+
+type Gesture = Exclude<ViewportGesture, { kind: 'picked' }>;
+export type LayoutMarkPatch = { time?: number; x?: number; z?: number; gait?: GaitId; holdS?: number };
+
+export interface LayoutStudioController {
+  /** Applies a batch as one edit. False, with nothing changed, when the layout's rules refuse it. */
+  commit(label: string, ops: LayoutOp[]): boolean;
+  /**
+   * One step of a control that is being dragged through many values. Every step of one `key` is
+   * applied to the document as it was before the first, so the result is always what a single
+   * operation with the newest value gives, and the whole drag is one undo step.
+   */
+  live(key: string, label: string, ops: LayoutOp[]): boolean;
+  endLive(): void;
+  undo(): void;
+  redo(): void;
+  /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
+  enterMode(mode: LayoutStudioState['mode']): boolean;
+  /** Says something in the studio's one live region that is not an edit: an export finished. */
+  announce(text: string, tone?: 'done' | 'refused'): void;
+  gesture(gesture: Gesture): void;
+  attachView(view: LayoutStudioViewPort | null): void;
+  /** Starts over on another document: a layout that was loaded. Its history is empty. */
+  replaceDocument(doc: LayoutDoc, patch: Partial<LayoutStudioState>): void;
+
+  place(assetId: string, at?: { x: number; y?: number; z: number }): void;
+  setSet(kit: string): void;
+  removeSelected(): void;
+  duplicateSelected(): void;
+  setLabel(entityId: string, label: string | null): void;
+  setColour(entityId: string, colour: string): void;
+  moveEntity(entityId: string, to: { x?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
+  snapToGround(): void;
+  addMarkHere(): void;
+  updateMark(entityId: string, markId: string, patch: LayoutMarkPatch, live?: boolean): void;
+  removeMark(entityId: string, markId: string): void;
+  applyMotion(presetId: string, presetName: string): void;
+  applyCameraMove(presetId: string, presetName: string): void;
+  frameSubject(size: ShotSizeId): void;
+  setLens(focalLengthMm: number, live?: boolean): void;
+  setCameraHere(): void;
+  setShot(change: { durationS?: number; aspect?: AspectId }): void;
+}
+
+/** The name a creator knows a subject by: its label, or the name it was placed under. */
+export function subjectName(scene: LayoutScene | null, entityId: string): string {
+  const entity = scene?.entities.find((candidate) => candidate.id === entityId);
+  return entity?.label?.text || entity?.name || entityId;
+}
+
+/** A free id for a new entity of an asset: "woman-1", "sedan-2". Lowercase, as the id rule asks. */
+export function nextEntityId(doc: LayoutDoc, assetId: string): string {
+  const base = (assetId.split('.')[1] ?? 'thing').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'thing';
+  const stem = /^[a-z]/.test(base) ? base : `x${base}`;
+  const taken = new Set<string>();
+  for (const scene of doc.scenes) {
+    taken.add(scene.id);
+    for (const take of scene.blocking) taken.add(take.id);
+    for (const shot of scene.shots) taken.add(shot.id);
+    for (const entity of scene.entities) taken.add(entity.id);
+  }
+  for (let number = 1; ; number++) {
+    const id = `${stem}-${number}`;
+    if (!taken.has(id) && LAYOUT_ID_PATTERN.test(id)) return id;
+  }
+}
+
+/** Whether two pieces of a layout read the same: plain data, compared without building anything. */
+export function sameLayoutData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    if (a.length !== other.length) return false;
+    for (let index = 0; index < a.length; index++) if (!sameLayoutData(a[index], other[index])) return false;
+    return true;
+  }
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one).filter((key) => one[key] !== undefined);
+  if (keys.length !== Object.keys(other).filter((key) => other[key] !== undefined).length) return false;
+  for (const key of keys) if (!sameLayoutData(one[key], other[key])) return false;
+  return true;
+}
+
+/**
+ * The selection held to what a document still has: after an undo or a redo, what was selected may
+ * be gone. A group loses its missing members (one left is one subject selected), a mark that is
+ * gone falls back to its subject, and a subject that is gone leaves nothing selected. The very
+ * selection it was given when nothing is missing.
+ */
+export function selectionIn(state: Pick<LayoutStudioState, 'doc' | 'sceneId' | 'shotId' | 'selection'>): ViewSelection {
+  const selection = state.selection;
+  if (!selection || selection.kind === 'camera') return selection;
+  const scene = sceneOf(state);
+  const has = (entityId: string): boolean => scene?.entities.some((entity) => entity.id === entityId) ?? false;
+  if (selection.kind === 'entity') return has(selection.entityId) ? selection : null;
+  if (selection.kind === 'entities') {
+    const left = selection.entityIds.filter(has);
+    if (left.length === selection.entityIds.length) return selection;
+    return left.length === 0 ? null : left.length === 1 ? { kind: 'entity', entityId: left[0] } : { kind: 'entities', entityIds: left };
+  }
+  if (selection.entityId === CAMERA_LANE_ID) {
+    return shotOf(state)?.camera.marks.some((key) => key.id === selection.markId) ? selection : { kind: 'camera' };
+  }
+  if (!has(selection.entityId)) return null;
+  const marks = takeOf(state)?.tracks.find((track) => track.entityId === selection.entityId)?.marks ?? [];
+  return marks.some((mark) => mark.id === selection.markId) ? selection : { kind: 'entity', entityId: selection.entityId };
+}
+
+export function createLayoutStudioController(store: LayoutStudioStore): LayoutStudioController {
+  let history: LayoutHistory = EMPTY_LAYOUT_HISTORY;
+  let view: LayoutStudioViewPort | null = null;
+  let liveEdit: { key: string; before: LayoutDoc } | null = null;
+  let notices = 0;
+
+  const say = (text: string, tone: 'done' | 'refused'): void => {
+    store.setState({ notice: { text, tone, n: ++notices } });
+  };
+  const historyFlags = () => ({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+  /** A document that differs from the stored one is unsaved, whether or not it has ever been stored. */
+  const changed = (doc: LayoutDoc): Partial<LayoutStudioState> => {
+    // A layout that waits on its creator's answer about a newer copy stays waiting.
+    const state = store.getState();
+    const waiting = state.saveState === 'conflict';
+    return {
+      doc,
+      // An undo or a redo may have taken what was selected out of the layout.
+      selection: selectionIn({ doc, sceneId: state.sceneId, shotId: state.shotId, selection: state.selection }),
+      saveState: waiting ? 'conflict' : 'unsaved',
+      // A change is a new try at storing the layout: what was wrong with the last one is no longer said.
+      ...(waiting ? {} : { saveProblem: null }),
+      ...historyFlags(),
+    };
+  };
+
+  const apply = (from: LayoutDoc, ops: LayoutOp[]): LayoutDoc | null => {
+    const result = applyLayoutOps(from, ops);
+    if (result.ok) return result.doc;
+    say(EDITS.refused(result.errors[0]?.message ?? ''), 'refused');
+    view?.revertToDocument();
+    return null;
+  };
+
+  /**
+   * True, with the reason said, while a clip is being drawn: its frames are drawn from the open
+   * document one at a time, so a change between two of them would put two layouts in one clip.
+   */
+  const heldByExport = (): boolean => {
+    if (!layoutExportIsDrawing(store.getState())) return false;
+    say(LAYOUT_STUDIO_WORDS.deliver.waitForExport, 'refused');
+    return true;
+  };
+
+  const commit = (label: string, ops: LayoutOp[]): boolean => {
+    liveEdit = null;
+    if (heldByExport()) return false;
+    const before = store.getState().doc;
+    if (!before || ops.length === 0) return false;
+    const after = apply(before, ops);
+    if (!after) return false;
+    // An edit that changes nothing (the colour it already has) is no undo step and no save.
+    if (sameLayoutData(before, after)) return true;
+    history = recordLayoutEdit(history, { label, before, after });
+    store.setState(changed(after));
+    say(label, 'done');
+    return true;
+  };
+
+  const live = (key: string, label: string, ops: LayoutOp[]): boolean => {
+    if (heldByExport()) return false;
+    const current = store.getState().doc;
+    if (!current || ops.length === 0) return false;
+    const starting = liveEdit?.key !== key;
+    const before = starting ? current : liveEdit!.before;
+    const after = apply(before, ops);
+    if (!after) return false;
+    // A step that leaves the layout as it is: nothing to record, and nothing to store.
+    if (sameLayoutData(current, after)) return true;
+    history = starting ? recordLayoutEdit(history, { label, before, after }) : amendLayoutEdit(history, after, label);
+    liveEdit = { key, before };
+    store.setState(changed(after));
+    return true;
+  };
+
+  const edit = (isLive: boolean | undefined, key: string, label: string, ops: LayoutOp[]): boolean =>
+    isLive ? live(key, label, ops) : commit(label, ops);
+
+  const scene = () => sceneOf(store.getState());
+  const shot = () => shotOf(store.getState());
+  const entity = (entityId: string) => scene()?.entities.find((candidate) => candidate.id === entityId) ?? null;
+  const isKit = (entityId: string): boolean => LAYOUT_KIT_IDS.has(entity(entityId)?.assetId ?? '');
+  const name = (entityId: string): string => subjectName(scene(), entityId);
+  /** What a camera move or a framing is built around: the selection, else the first labelled subject. */
+  const subject = (): string | null => {
+    const selected = selectionSubjectIds(store.getState().selection).find((id) => !isKit(id));
+    if (selected) return selected;
+    const subjects = (scene()?.entities ?? []).filter((candidate) => !LAYOUT_KIT_IDS.has(candidate.assetId));
+    return (subjects.find((candidate) => candidate.label) ?? subjects[0])?.id ?? null;
+  };
+  /** The camera key in force at a time: the last at or before it, else the first. */
+  const cameraKeyAt = (time: number) => {
+    const keys = [...(shot()?.camera.marks ?? [])].sort((a, b) => a.time - b.time);
+    let active = keys[0] ?? null;
+    for (const key of keys) if (key.time <= time + 1e-6) active = key;
+    return active;
+  };
+  const frameTime = (): number => {
+    const state = store.getState();
+    const open = shot();
+    return open ? snapToFrame(state.time, open.fps, open.duration) : 0;
+  };
+
+  /** Keys the camera where the view is, at the view's own lens or the one given. */
+  const cameraHere = (label: string, focalLengthMm?: number): boolean => {
+    const open = shot();
+    if (!open) return false;
+    // The place comes from the 3D view: where that could not start there is none to take.
+    if (!view) {
+      say(EDITS.needsView, 'refused');
+      return false;
+    }
+    const pose = view.viewPose();
+    return commit(label, [
+      {
+        op: 'add_camera_mark',
+        shotId: open.id,
+        mark: {
+          time: frameTime(),
+          x: round(pose.x),
+          y: Math.max(0.1, round(pose.y)),
+          z: round(pose.z),
+          panDeg: degrees(pose.pan),
+          tiltDeg: degrees(pose.tilt),
+          focalLengthMm: focalLengthMm ?? round(pose.focalLength),
+        },
+      },
+    ]);
+  };
+
+  const controller: LayoutStudioController = {
+    commit,
+    live,
+    endLive() {
+      liveEdit = null;
+    },
+    undo() {
+      liveEdit = null;
+      if (heldByExport()) return;
+      const step = undoLayoutEdit(history);
+      if (!step) return;
+      history = step.history;
+      store.setState(changed(step.entry.before));
+      say(EDITS.undid(step.entry.label), 'done');
+    },
+    redo() {
+      liveEdit = null;
+      if (heldByExport()) return;
+      const step = redoLayoutEdit(history);
+      if (!step) return;
+      history = step.history;
+      store.setState(changed(step.entry.after));
+      say(EDITS.redid(step.entry.label), 'done');
+    },
+    enterMode(mode) {
+      if (heldByExport()) return false;
+      store.setState(enterLayoutMode(mode));
+      return true;
+    },
+    announce(text, tone = 'done') {
+      say(text, tone);
+    },
+    attachView(next) {
+      view = next;
+    },
+    replaceDocument(doc, patch) {
+      history = EMPTY_LAYOUT_HISTORY;
+      liveEdit = null;
+      store.setState({ doc, selection: null, tool: null, time: 0, playing: false, ...historyFlags(), ...patch });
+    },
+
+    gesture(gesture) {
+      const state = store.getState();
+      const open = shot();
+      switch (gesture.kind) {
+        case 'placed':
+          controller.place(gesture.assetId, { x: gesture.x, y: gesture.y, z: gesture.z });
+          if (!gesture.keepTool) store.setState({ tool: null });
+          return;
+        case 'moved': {
+          const ops: LayoutOp[] = [];
+          const turnedOnly = gesture.moves.every((move) => move.dx === 0 && move.dy === 0 && move.dz === 0);
+          for (const move of gesture.moves) {
+            const moved = entity(move.entityId);
+            if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
+            const from = moved.transform;
+            ops.push({
+              op: 'move_entity',
+              entityId: moved.id,
+              ...(move.dx !== 0 ? { x: round(from.position.x + move.dx) } : {}),
+              ...(move.dz !== 0 ? { z: round(from.position.z + move.dz) } : {}),
+              ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
+              ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
+            });
+          }
+          // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
+          const real = ops.filter((op) => Object.keys(op).length > 2);
+          if (real.length === 0) return view?.revertToDocument();
+          const first = (real[0] as { entityId: string }).entityId;
+          commit(real.length > 1 ? EDITS.movedSeveral(real.length) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first)), real);
+          return;
+        }
+        case 'markDropped':
+          if (!open) return;
+          commit(EDITS.markAdded(name(gesture.entityId)), [
+            {
+              op: 'add_mark',
+              shotId: open.id,
+              entityId: gesture.entityId,
+              mark: { time: snapToFrame(gesture.time, open.fps, open.duration), x: round(gesture.x), z: round(gesture.z), gait: 'walk' },
+            },
+          ]);
+          return;
+        case 'cameraMarkDropped':
+          if (!open) return;
+          commit(EDITS.cameraKeyAdded, [
+            {
+              op: 'add_camera_mark',
+              shotId: open.id,
+              mark: {
+                time: snapToFrame(gesture.time, open.fps, open.duration),
+                x: round(gesture.x),
+                y: round(gesture.y),
+                z: round(gesture.z),
+                panDeg: degrees(gesture.pan),
+                tiltDeg: degrees(gesture.tilt),
+                focalLengthMm: round(gesture.focalLength),
+              },
+            },
+          ]);
+          return;
+        case 'cameraMoved': {
+          if (!open) return;
+          const pose = { x: round(gesture.x), y: Math.max(0.1, round(gesture.y)), z: round(gesture.z), panDeg: degrees(gesture.pan), tiltDeg: degrees(gesture.tilt), rollDeg: degrees(gesture.roll) };
+          const key = cameraKeyAt(state.time);
+          commit(
+            EDITS.cameraMoved,
+            key
+              ? [{ op: 'update_camera_mark', shotId: open.id, markId: key.id, ...pose }]
+              : [{ op: 'add_camera_mark', shotId: open.id, mark: { time: frameTime(), ...pose } }],
+          );
+          return;
+        }
+      }
+    },
+
+    place(assetId, at) {
+      const state = store.getState();
+      if (!state.doc || !state.sceneId) return;
+      if (LAYOUT_KIT_IDS.has(assetId)) return controller.setSet(assetId);
+      const spot = at ?? view?.viewCenterOnGround() ?? { x: 0, z: 0 };
+      const entityId = nextEntityId(state.doc, assetId);
+      const placed = commit(EDITS.placed(assetName(assetId)), [
+        { op: 'add_entity', sceneId: state.sceneId, entityId, assetId, x: round(spot.x), z: round(spot.z), ...(at?.y ? { y: round(at.y) } : {}) },
+      ]);
+      if (placed) store.setState({ selection: { kind: 'entity', entityId } });
+    },
+    setSet(kit) {
+      const sceneId = store.getState().sceneId;
+      if (sceneId) commit(EDITS.setChanged, [{ op: 'set_environment', sceneId, kit }]);
+    },
+    removeSelected() {
+      const state = store.getState();
+      const open = shot();
+      if (state.selection?.kind === 'mark' && open) {
+        const { entityId, markId } = state.selection;
+        const removed =
+          entityId === CAMERA_LANE_ID
+            ? commit(EDITS.cameraKeyRemoved, [{ op: 'remove_camera_mark', shotId: open.id, markId }])
+            : commit(EDITS.markRemoved(name(entityId)), [{ op: 'remove_mark', shotId: open.id, entityId, markId }]);
+        if (removed) store.setState({ selection: entityId === CAMERA_LANE_ID ? { kind: 'camera' } : { kind: 'entity', entityId } });
+        return;
+      }
+      const ids = selectedEntityIds(state.selection).filter((id) => !isKit(id));
+      if (ids.length === 0) return say(EDITS.nothingSelected, 'refused');
+      const label = ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0]));
+      if (commit(label, ids.map((entityId) => ({ op: 'remove_entity', entityId })))) store.setState({ selection: null });
+    },
+    duplicateSelected() {
+      const state = store.getState();
+      const source = selectionSubjectIds(state.selection).map(entity).find((candidate) => candidate && !LAYOUT_KIT_IDS.has(candidate.assetId));
+      if (!source || !state.doc || !state.sceneId) return say(EDITS.nothingSelected, 'refused');
+      const entityId = nextEntityId(state.doc, source.assetId);
+      const from = source.transform;
+      const copied = commit(EDITS.duplicated(name(source.id)), [
+        {
+          op: 'add_entity',
+          sceneId: state.sceneId,
+          entityId,
+          assetId: source.assetId,
+          x: round(from.position.x + 0.8),
+          z: round(from.position.z + 0.8),
+          ...(from.position.y > 0 ? { y: round(from.position.y) } : {}),
+          headingDeg: degrees(from.rotationY),
+          ...(from.scale !== 1 ? { scale: from.scale } : {}),
+        },
+      ]);
+      if (copied) store.setState({ selection: { kind: 'entity', entityId } });
+    },
+    setLabel(entityId, label) {
+      const text = label?.trim() ?? '';
+      commit(text ? EDITS.labelled(text) : EDITS.unlabelled(name(entityId)), [{ op: 'set_label', entityId, label: text || null }]);
+    },
+    setColour(entityId, colour) {
+      const current = entity(entityId);
+      if (!current) return;
+      // A colour is the label's: a subject that has none yet is labelled with its own name.
+      commit(EDITS.coloured(name(entityId)), [{ op: 'set_label', entityId, label: current.label?.text || current.name, color: colour }]);
+    },
+    moveEntity(entityId, to, isLive) {
+      const label = to.scale !== undefined ? EDITS.resized(name(entityId)) : to.headingDeg !== undefined ? EDITS.turned(name(entityId)) : EDITS.moved(name(entityId));
+      edit(isLive, `move:${entityId}:${Object.keys(to).sort().join(',')}`, label, [{ op: 'move_entity', entityId, ...to }]);
+    },
+    snapToGround() {
+      if (selectedEntityIds(store.getState().selection).length === 0) return say(EDITS.nothingSelected, 'refused');
+      view?.snapSelectionToGround();
+    },
+    addMarkHere() {
+      const state = store.getState();
+      const open = shot();
+      const current = scene();
+      if (!open || !current) return;
+      if (selectionIsCamera(state.selection)) return controller.setCameraHere();
+      const entityId = selectionSubjectIds(state.selection).find((id) => !isKit(id));
+      if (!entityId) return say(EDITS.nothingSelected, 'refused');
+      const time = frameTime();
+      const at = new ShotEvaluator(current, open).evaluate(time).entities.find((candidate) => candidate.entityId === entityId);
+      const from = at?.position ?? entity(entityId)!.transform.position;
+      commit(EDITS.markAdded(name(entityId)), [
+        { op: 'add_mark', shotId: open.id, entityId, mark: { time, x: round(from.x), z: round(from.z), ...(from.y > 0 ? { y: round(from.y) } : {}), gait: 'walk' } },
+      ]);
+    },
+    updateMark(entityId, markId, patch, isLive) {
+      const open = shot();
+      if (!open) return;
+      const fields = Object.keys(patch).sort().join(',');
+      if (entityId === CAMERA_LANE_ID) {
+        const { time, x, z } = patch;
+        edit(isLive, `key:${markId}:${fields}`, EDITS.cameraKeyChanged, [
+          { op: 'update_camera_mark', shotId: open.id, markId, ...(time !== undefined ? { time } : {}), ...(x !== undefined ? { x } : {}), ...(z !== undefined ? { z } : {}) },
+        ]);
+        return;
+      }
+      edit(isLive, `mark:${markId}:${fields}`, EDITS.markChanged(name(entityId)), [{ op: 'update_mark', shotId: open.id, entityId, markId, ...patch }]);
+    },
+    removeMark(entityId, markId) {
+      store.setState({ selection: { kind: 'mark', entityId, markId } });
+      controller.removeSelected();
+    },
+    applyMotion(presetId, presetName) {
+      const open = shot();
+      const people = selectionSubjectIds(store.getState().selection).filter((id) => entity(id)?.assetId.startsWith('person.'));
+      if (!open || people.length === 0) return say(EDITS.needsPerson, 'refused');
+      commit(EDITS.motionApplied(presetName, people.length > 1 ? EDITS.movedSeveral(people.length) : name(people[0])), [
+        { op: 'apply_motion_preset', shotId: open.id, entityIds: people, presetId },
+      ]);
+    },
+    applyCameraMove(presetId, presetName) {
+      const open = shot();
+      const subjectId = subject();
+      if (!open || !subjectId) return say(EDITS.needsSubject, 'refused');
+      commit(EDITS.cameraMoveApplied(presetName), [{ op: 'apply_camera_move', shotId: open.id, presetId, subjectId }]);
+    },
+    frameSubject(size) {
+      const open = shot();
+      const subjectId = subject();
+      if (!open || !subjectId) return say(EDITS.needsSubject, 'refused');
+      commit(EDITS.framed(SHOT_SIZES[size].name, name(subjectId)), [{ op: 'frame_subject', shotId: open.id, subjectIds: [subjectId], size }]);
+    },
+    setLens(focalLengthMm, isLive) {
+      const open = shot();
+      if (!open) return;
+      const keys = open.camera.marks;
+      // No key yet: the camera is put where the view is, at the lens that was chosen.
+      if (keys.length === 0) return void cameraHere(EDITS.lensChanged(focalLengthMm), focalLengthMm);
+      edit(
+        isLive,
+        'lens',
+        EDITS.lensChanged(focalLengthMm),
+        keys.map((key) => ({ op: 'update_camera_mark', shotId: open.id, markId: key.id, focalLengthMm }) as LayoutOp),
+      );
+    },
+    setCameraHere() {
+      cameraHere(EDITS.cameraKeyAdded);
+    },
+    setShot(change) {
+      const open = shot();
+      if (!open) return;
+      const label = change.durationS !== undefined ? EDITS.shotLength(change.durationS) : EDITS.shotShape(change.aspect ?? open.aspect);
+      if (commit(label, [{ op: 'update_shot', shotId: open.id, ...change }])) {
+        // A shorter shot may end before the playhead.
+        const state = store.getState();
+        const length = shotOf(state)?.duration ?? 0;
+        if (state.time > length) store.setState({ time: length });
+      }
+    },
+  };
+  return controller;
+}
+
+/** An asset's own name, as the engine's catalogue has it: "Woman", "City street". */
+export function assetName(assetId: string): string {
+  return assetSpec(assetId).name;
+}

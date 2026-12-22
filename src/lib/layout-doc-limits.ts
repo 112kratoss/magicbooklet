@@ -1,0 +1,221 @@
+/**
+ * The limits and the fixed vocabularies of a layout document.
+ *
+ * A layout is the scene document of the vendored engine (src/vendor/blockout/). The engine itself
+ * checks almost nothing: an unknown rig or gait throws inside it, an Infinity passes, and no list
+ * has a cap. Every number here is a bound the operations (layout-ops.ts) hold their input to and
+ * the validator (layout-doc-validator.ts) holds a whole document to, so a document that passes can
+ * be evaluated, drawn and stored without surprises.
+ *
+ * This module, like every layout-* module beside it, runs in the browser and on the server: it
+ * imports the engine and nothing of Node or the DOM.
+ */
+
+import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
+import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
+import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
+import { GAITS } from '@/vendor/blockout/engine/gaits';
+import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
+import { RIGS } from '@/vendor/blockout/engine/rigs';
+import type {
+  AspectId,
+  BlockingTake,
+  EntityTrack,
+  GaitId,
+  LightingPresetId,
+  ProjectDoc,
+  RigId,
+  Scene,
+  SensorId,
+  Shot,
+  ShotCamera,
+  ShotSizeId,
+} from '@/vendor/blockout/engine/types';
+
+/**
+ * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
+ * with one field of ours on every list of marks. `markSeq` is the highest number that list has
+ * ever given a mark, so a mark's id is never given to another mark, whatever was removed since
+ * (layout-doc.ts). The engine reads past a field it does not know, so a layout is still a project
+ * to every engine function.
+ */
+export interface LayoutEntityTrack extends EntityTrack {
+  markSeq: number;
+}
+export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
+  tracks: LayoutEntityTrack[];
+}
+export interface LayoutShotCamera extends ShotCamera {
+  markSeq: number;
+}
+export interface LayoutShot extends Omit<Shot, 'camera'> {
+  camera: LayoutShotCamera;
+}
+export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots'> {
+  blocking: LayoutBlockingTake[];
+  shots: LayoutShot[];
+}
+export interface LayoutDoc extends Omit<ProjectDoc, 'scenes'> {
+  scenes: LayoutScene[];
+}
+
+export const LAYOUT_LIMITS = {
+  opsPerBatch: 80,
+  /**
+   * How much of a scene's movement one batch may work out, in marks. Aiming a key at a subject,
+   * following one with a camera move and framing one all need to know where that subject is,
+   * which costs in proportion to the marks the engine prepares for it: one unit a mark of the
+   * subject's track and of what it rides, a unit per entity of the scene, and a little for each
+   * moment looked up. An ordinary batch uses a few hundredths of this. The cap is what the worst
+   * batch the other caps allow may use before it is refused, whole, at the operation that went
+   * over: measured at about a fifth of a second of work on the dev Mac, where the same batch took
+   * minutes without it.
+   */
+  batchWork: 50_000,
+  /** The most characters of its caller's own text a refusal repeats in one place, a path, and a message. */
+  echoLength: 40,
+  issuePathLength: 200,
+  issueMessageLength: 300,
+  scenes: 8,
+  shotsPerScene: 12,
+  /** Not counting the environment kit. */
+  entitiesPerScene: 40,
+  marksPerTrack: 200,
+  marksPerOp: 60,
+  cameraMarksPerShot: 100,
+  cameraMarksPerOp: 40,
+  /** The highest number a mark's id may carry: six digits, the most its id shape holds. */
+  markSeqMax: 999_999,
+  viaPointsPerMark: 8,
+  shotDurationMinS: 0.5,
+  shotDurationMaxS: 60,
+  labelLength: 40,
+  nameLength: 60,
+  notesLength: 300,
+  idLength: 32,
+  /** |x| and |z| an operation may place anything at, metres. */
+  coordM: 500,
+  /** Entities may fly (planes, birds) but not sink. */
+  entityYMinM: 0,
+  entityYMaxM: 300,
+  cameraYMinM: 0.1,
+  cameraYMaxM: 500,
+  /**
+   * |x|, |y| and |z| a stored position may hold, metres. Wider than what an operation may ask
+   * for, because an action path or a chase carries its performer on from where it was placed:
+   * a car at 40 m/s for a 60 s shot ends 2.4 km away.
+   */
+  storedCoordM: 5000,
+  focalMinMm: 8,
+  focalMaxMm: 300,
+  scaleMin: 0.25,
+  scaleMax: 4,
+  /** A heading an operation may give, degrees either way (two full turns). */
+  headingDeg: 720,
+  /** A stored angle, radians either way. Camera moves wind their pan through several turns. */
+  storedAngleRad: 64,
+  /** A stored joint offset, radians either way. The engine's presets stay under 3.2. */
+  jointRad: 6.3,
+  /**
+   * Speed a person or an animal is refused above: this multiple of the engine's top run speed for
+   * its asset. Between the flag factor and this one a move is accepted and the shot report flags
+   * it; above this one the validator refuses the document.
+   */
+  hardSpeedFactor: 1.5,
+  /** The shot report calls a person or an animal impossibly fast above this multiple. */
+  flagSpeedFactor: 1.2,
+  /** Speed anything else is refused above, m/s (a fast plane at take-off). */
+  hardSpeedAbsoluteMs: 120,
+  /**
+   * The shortest time a speed is measured over, seconds. The engine's routines and motion presets
+   * set pose marks a few hundredths of a second apart, and a 14 cm shift of weight in 8 ms is
+   * "19 m/s"; over a quarter of a second it is what it looks like, a shift. So between two marks a
+   * person can jump at most 1.5 x 9 m/s x 0.25 s = 3.4 m, however close the marks are in time.
+   */
+  speedWindowS: 0.25,
+  performers: { dance: 40, fight: 8, chase: 6, car_chase: 12 },
+  /** How many problems the validator lists before it stops reading a document. */
+  issues: 40,
+} as const;
+
+/* ------------------------------ the engine's vocabularies ------------------------------ */
+
+export const LAYOUT_ASSET_IDS: ReadonlySet<string> = new Set(ASSET_CATALOG.map((asset) => asset.id));
+/** Environment kits: a scene has at most one, set with `set_environment`, never placed or moved. */
+export const LAYOUT_KIT_IDS: ReadonlySet<string> = new Set(
+  ASSET_CATALOG.filter((asset) => asset.category === 'environment').map((asset) => asset.id),
+);
+export const LAYOUT_MOTION_PRESET_IDS: ReadonlySet<string> = new Set(MOTION_PRESETS.map((preset) => preset.id));
+export const LAYOUT_ACTION_PRESET_IDS: ReadonlySet<string> = new Set(ACTION_PRESETS.map((preset) => preset.id));
+export const LAYOUT_CAMERA_MOVE_IDS: ReadonlySet<string> = new Set(CAMERA_MOVE_PRESETS.map((preset) => preset.id));
+
+export const LAYOUT_GAIT_IDS = Object.keys(GAITS) as GaitId[];
+export const LAYOUT_RIG_IDS = Object.keys(RIGS) as RigId[];
+export const LAYOUT_SHOT_SIZE_IDS = Object.keys(SHOT_SIZES) as ShotSizeId[];
+export const LAYOUT_SENSOR_IDS: SensorId[] = ['super16', 'super35', 'fullFrame', 'imax65'];
+export const LAYOUT_ASPECT_IDS: AspectId[] = ['16:9', '9:16', '2.39:1', '4:3', '1:1'];
+export const LAYOUT_LIGHTING_IDS: LightingPresetId[] = [
+  'day',
+  'goldenHour',
+  'night',
+  'interiorWarm',
+  'interiorCool',
+  'club',
+  'middaySky',
+  'goldenHourSky',
+  'blueHourSky',
+];
+export const LAYOUT_FPS = [24, 25, 30] as const;
+
+/**
+ * The joint channels a mark's pose may name: the ones the engine's motion presets use, which are
+ * the ones a mannequin can show. A mark's pose comes only from a preset or a routine, never from a
+ * caller, so any other key in a stored document was not written by an operation.
+ */
+export const LAYOUT_JOINT_KEYS: ReadonlySet<string> = new Set(
+  MOTION_PRESETS.flatMap((preset) => preset.keyframes.flatMap((keyframe) => Object.keys(keyframe.joints))),
+);
+
+/* --------------------------------------- ids and text --------------------------------------- */
+
+/** Scene, shot and entity ids: a caller chooses them, so they are held to one plain shape. */
+export const LAYOUT_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Names that would shadow an object's own members, or mean something to the operations. */
+export const LAYOUT_RESERVED_IDS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'camera',
+  'toString',
+  'valueOf',
+]);
+
+export function isLayoutId(value: unknown): value is string {
+  return typeof value === 'string' && LAYOUT_ID_PATTERN.test(value) && !LAYOUT_RESERVED_IDS.has(value);
+}
+
+/** Mark ids are derived, never chosen: `<entity id>.m<n>` for a subject's mark, `<shot id>.c<n>` for the camera's. */
+export const LAYOUT_ACTOR_MARK_ID_PATTERN = /^([a-z][a-z0-9_-]{0,31})\.m([1-9][0-9]{0,5})$/;
+export const LAYOUT_CAMERA_MARK_ID_PATTERN = /^([a-z][a-z0-9_-]{0,31})\.c([1-9][0-9]{0,5})$/;
+
+const CONTROL_OR_MARKUP = /[\u0000-\u001f\u007f<>]/;
+// Half of a surrogate pair: a high one with no low one after it, or a low one with no high one
+// before it. JSON can carry one ("\ud800") and Postgres refuses it in jsonb.
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/;
+
+/**
+ * Names, labels and notes are plain text: no control characters, no angle brackets, and text a
+ * database can store (no half of a surrogate pair).
+ */
+export function isLayoutPlainText(value: unknown, maxLength: number): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= maxLength &&
+    !CONTROL_OR_MARKUP.test(value) &&
+    !LONE_SURROGATE.test(value)
+  );
+}
+
+export const LAYOUT_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;

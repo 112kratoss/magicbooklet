@@ -766,6 +766,30 @@ export const PROFILE_UPDATE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/**
+ * Layout Studio, per account. The studio autosaves 1.5 s after a gesture ends, so an hour of
+ * steady editing is a few hundred saves; 600 in ten minutes is one a second, which no hand makes.
+ */
+export const LAYOUT_SAVE_RATE_LIMIT = {
+  scope: 'layout:save',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Creating, deleting and restoring a layout. */
+export const LAYOUT_PROJECT_MUTATION_RATE_LIMIT = {
+  scope: 'layout:mutate',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Recording an exported clip: each is an upload the account has already paid its byte budget for. */
+export const LAYOUT_EXPORT_RATE_LIMIT = {
+  scope: 'layout:export',
+  limit: 60,
+  windowSeconds: 60 * 60,
+} as const;
+
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {
   scope: 'workflow-assistant',
   limit: 30,

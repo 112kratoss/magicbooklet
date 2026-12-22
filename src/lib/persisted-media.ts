@@ -41,6 +41,11 @@ export interface PersistedMediaRecord {
   handle?: string | null;
   file: File;
   durationSeconds: number | null;
+  /**
+   * A reference clip marked as the run's layout (`ugc-mobile/lib/layout-reference`). The browser's
+   * alone: the server is sent the clip first and keeps no role.
+   */
+  role?: 'layout' | null;
 }
 
 /**
@@ -76,6 +81,7 @@ interface StoredMediaRecord {
   displayName: string;
   handle?: string | null;
   durationSeconds?: number | null;
+  role?: unknown;
   file: StoredMediaFile | File | Blob;
 }
 
@@ -419,6 +425,8 @@ export async function getPersistedMediaRecords(key: string): Promise<PersistedMe
         displayName: item.displayName,
         handle: typeof item.handle === 'string' ? item.handle : null,
         durationSeconds: typeof item.durationSeconds === 'number' ? item.durationSeconds : null,
+        // A record saved before the role existed, or with anything else there, has none.
+        ...(item.role === 'layout' ? { role: 'layout' as const } : {}),
         file: restoredFile,
       } satisfies PersistedMediaRecord;
     })
@@ -441,6 +449,7 @@ export async function setPersistedMediaRecords(
       displayName: record.displayName,
       handle: record.handle ?? null,
       durationSeconds: typeof record.durationSeconds === 'number' ? record.durationSeconds : null,
+      ...(record.role === 'layout' ? { role: 'layout' as const } : {}),
       file: toStoredMediaFile(record.file),
     }))
   );

@@ -23,6 +23,10 @@ const eslintConfig = defineConfig([
     // Agent worktrees are full repo copies (including a nested ugc-mobile that
     // escapes the ignore above); they lint inside their own checkout.
     ".claude/worktrees/**",
+    // Third-party code, kept as its author wrote it so each file can be checked
+    // byte for byte against upstream (src/vendor/blockout/MODIFICATIONS.md).
+    // Its gates are typecheck, its ported unit tests and the pin and purity tests.
+    "src/vendor/**",
     // Local-only, gitignored evidence and tool output. CI never has these, so
     // linting them here only makes a local run disagree with the gate.
     "output/**",

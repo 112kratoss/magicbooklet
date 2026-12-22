@@ -1,0 +1,162 @@
+{
+  "note": "Provenance pins for the vendored engine and viewport. Each file records what it was at the upstream commit (SHA-256 and git blob id) and what it is now. src/__tests__/layout-engine-vendor-pins.test.ts holds the folder to this file and to MODIFICATIONS.md.",
+  "upstream": {
+    "name": "Blockout",
+    "author": "Sam Wasserman (wassermanproductions.com)",
+    "repository": "https://github.com/wassermanproductions/blockout",
+    "commit": "3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9",
+    "license": "Apache-2.0"
+  },
+  "upstreamModifications": {
+    "upstreamPath": "MODIFICATIONS.md",
+    "upstreamBytes": 1839,
+    "upstreamGitBlob": "c9e1b633faf13199c54ff49539412ce0ea8a9bea",
+    "upstreamSha256": "c619a8365d53cfedda439c51ce3b3164328418303aa0069264a3f411caec6933"
+  },
+  "files": {
+    "LICENSE": {
+      "upstreamPath": "LICENSE",
+      "upstreamGitBlob": "43e810b1bbcb3afea14aeaec6779ad892bb57b3b",
+      "upstreamSha256": "d02e5f841020a3ff3675f25fb30c1e2bbb67c62788ee21c00f99f778261a1960",
+      "sha256": "d02e5f841020a3ff3675f25fb30c1e2bbb67c62788ee21c00f99f778261a1960"
+    },
+    "NOTICE": {
+      "upstreamPath": "NOTICE",
+      "upstreamGitBlob": "b0d729c9a9978b4e93ca092cc2085dc634d3b101",
+      "upstreamSha256": "9a56d5fb4beb2f358c5d976ec801cf2847c7e8753058d97f794065fdd13c5d73",
+      "sha256": "9a56d5fb4beb2f358c5d976ec801cf2847c7e8753058d97f794065fdd13c5d73"
+    },
+    "engine/action-presets.ts": {
+      "upstreamPath": "src/engine/action-presets.ts",
+      "upstreamGitBlob": "95107bd1d24343d0acf6f8fc5930ad66d9bd4f41",
+      "upstreamSha256": "3c45fca1d53ecea8d7cd80cbe9d20aceb864b172b735734336015052bf9bacfa",
+      "sha256": "3c45fca1d53ecea8d7cd80cbe9d20aceb864b172b735734336015052bf9bacfa"
+    },
+    "engine/assets.ts": {
+      "upstreamPath": "src/engine/assets.ts",
+      "upstreamGitBlob": "e0ba5867288d7f3e319f7eaf5f94223ba8fca513",
+      "upstreamSha256": "74bef85d8c02ddf7146b0750d794e6b63f51ad1d5a90351e0028713c2880a732",
+      "sha256": "74bef85d8c02ddf7146b0750d794e6b63f51ad1d5a90351e0028713c2880a732"
+    },
+    "engine/camera-moves.ts": {
+      "upstreamPath": "src/engine/camera-moves.ts",
+      "upstreamGitBlob": "1f1055ba17dbe3be0e45fb0b32561de4a971b063",
+      "upstreamSha256": "45840dd155da9ca28f37e0ce96397f590ba1455393707e3897d44cbe67823f45",
+      "sha256": "45840dd155da9ca28f37e0ce96397f590ba1455393707e3897d44cbe67823f45"
+    },
+    "engine/camera.ts": {
+      "upstreamPath": "src/engine/camera.ts",
+      "upstreamGitBlob": "018f5daa6d358bb48d546ad0e41145cef30d12cf",
+      "upstreamSha256": "799e27be682a982f3678aca10c581b1bf6d900cdc2dd800771dd8723578fb453",
+      "sha256": "799e27be682a982f3678aca10c581b1bf6d900cdc2dd800771dd8723578fb453"
+    },
+    "engine/choreography.ts": {
+      "upstreamPath": "src/engine/choreography.ts",
+      "upstreamGitBlob": "41663d11de5ae5224e2dbd6e796531c63db3086d",
+      "upstreamSha256": "68625e22522fa4c58117f3dad466db427f3707a193a32e4728f064c62e5b57b5",
+      "sha256": "73fc89b6a18aa5b828280df9623ed9195c97ef42ced5dca452c354ccd9eb5167"
+    },
+    "engine/easing.ts": {
+      "upstreamPath": "src/engine/easing.ts",
+      "upstreamGitBlob": "edc6e28387882710d9c2fd7aa02dcaac3e1fa765",
+      "upstreamSha256": "556950adf629a2a6d207c1f21bf235d07cf72589857eff5bbe5ae28d46e5b4ee",
+      "sha256": "556950adf629a2a6d207c1f21bf235d07cf72589857eff5bbe5ae28d46e5b4ee"
+    },
+    "engine/evaluate.ts": {
+      "upstreamPath": "src/engine/evaluate.ts",
+      "upstreamGitBlob": "4a39a3d93d5522a02af3a31d395354a95d5fe397",
+      "upstreamSha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b",
+      "sha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b"
+    },
+    "engine/gaits.ts": {
+      "upstreamPath": "src/engine/gaits.ts",
+      "upstreamGitBlob": "8418a01f86e249a74422572e61e5f74090805f61",
+      "upstreamSha256": "0c2ef04da09127bb0be26a8f2fa53eca31ad55d309df885462de01a9d0c42d2f",
+      "sha256": "0c2ef04da09127bb0be26a8f2fa53eca31ad55d309df885462de01a9d0c42d2f"
+    },
+    "engine/ids.ts": {
+      "upstreamPath": "src/engine/ids.ts",
+      "upstreamGitBlob": "2dff35b5a4d5ebbfb43f4564e3604e680214ebc5",
+      "upstreamSha256": "b5704427e906d0ce2ea23536b6360d99465351a17ee3f9963589d61d5848416b",
+      "sha256": "b5704427e906d0ce2ea23536b6360d99465351a17ee3f9963589d61d5848416b"
+    },
+    "engine/motions.ts": {
+      "upstreamPath": "src/engine/motions.ts",
+      "upstreamGitBlob": "f75f85cbb6e79f8a999d03f702d7e5a8710e04b5",
+      "upstreamSha256": "7d2849e3eaa230bec83722531a5c26d9570cffd9fb4d92913e5e73fc237bae13",
+      "sha256": "180fda65d6185a160713bc8e0af6260a3720f5583769ad6890270e5a95edb00f"
+    },
+    "engine/path.ts": {
+      "upstreamPath": "src/engine/path.ts",
+      "upstreamGitBlob": "bc5dc812a506d0457e8fcfbec7eb0df83f6a440f",
+      "upstreamSha256": "526cd4f9ef1746545bd90cc0d61d2002b70994dd115967ce873fec81b22f64fe",
+      "sha256": "526cd4f9ef1746545bd90cc0d61d2002b70994dd115967ce873fec81b22f64fe"
+    },
+    "engine/profiles.ts": {
+      "upstreamPath": "src/engine/profiles.ts",
+      "upstreamGitBlob": "5c73d873690106c420bd936b485e270753b78fd2",
+      "upstreamSha256": "d28bc682d2d4729f1ced00a6fe1fcded666ae5eb292c43a53fcc3da4a899d448",
+      "sha256": "d28bc682d2d4729f1ced00a6fe1fcded666ae5eb292c43a53fcc3da4a899d448"
+    },
+    "engine/prompt.ts": {
+      "upstreamPath": "src/engine/prompt.ts",
+      "upstreamGitBlob": "94be7e251766f7d25b5acc42c378153a1a66cfd1",
+      "upstreamSha256": "750434483b17fdf63964b4754343c56d46a78cf143fd91c2b9b2103128641742",
+      "sha256": "750434483b17fdf63964b4754343c56d46a78cf143fd91c2b9b2103128641742"
+    },
+    "engine/random.ts": {
+      "upstreamPath": "src/engine/random.ts",
+      "upstreamGitBlob": "77f8ef99f455767d1c4a9f134a552d7312502dee",
+      "upstreamSha256": "d6b4a51d190bc21e4ac6d3dc83d7fdd6ec6ac3cdbe7f2af4122ae7f39ae18704",
+      "sha256": "d6b4a51d190bc21e4ac6d3dc83d7fdd6ec6ac3cdbe7f2af4122ae7f39ae18704"
+    },
+    "engine/rigs.ts": {
+      "upstreamPath": "src/engine/rigs.ts",
+      "upstreamGitBlob": "059c8b8dcc55bcbb5930895d8a2bd1bf9d197b80",
+      "upstreamSha256": "53f970e59cbba035ce24e47ff9a683b972be774cf31f5288f2b8c4e77c8f42ea",
+      "sha256": "53f970e59cbba035ce24e47ff9a683b972be774cf31f5288f2b8c4e77c8f42ea"
+    },
+    "engine/schema.ts": {
+      "upstreamPath": "src/engine/schema.ts",
+      "upstreamGitBlob": "bc24ba45a2ab2b6691cfadb062e61de0d9509395",
+      "upstreamSha256": "fd082fe0d0db82aec84e6661c776b09bab90ade08f74bcab2e72328c75e03adc",
+      "sha256": "fd082fe0d0db82aec84e6661c776b09bab90ade08f74bcab2e72328c75e03adc"
+    },
+    "engine/sequences.ts": {
+      "upstreamPath": "src/engine/sequences.ts",
+      "upstreamGitBlob": "fad2d6db56142c07081fee8e419fe50cef8f4b90",
+      "upstreamSha256": "bbfc878359ea286c11168c73acf721e83984556a3af10559e476b290a3d328b8",
+      "sha256": "bbfc878359ea286c11168c73acf721e83984556a3af10559e476b290a3d328b8"
+    },
+    "engine/strings.ts": {
+      "upstreamPath": "src/engine/strings.ts",
+      "upstreamGitBlob": "2aa36f20c0414eb62eaa3995d4a6de2590c79093",
+      "upstreamSha256": "68352900b3f34189d43b2c70af27fb26f78512edbf0a84ad2104b823879bfd2f",
+      "sha256": "68352900b3f34189d43b2c70af27fb26f78512edbf0a84ad2104b823879bfd2f"
+    },
+    "engine/types.ts": {
+      "upstreamPath": "src/engine/types.ts",
+      "upstreamGitBlob": "f4349c6442c9dd49448240882f788e29102540c0",
+      "upstreamSha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742",
+      "sha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742"
+    },
+    "shared/portable-paths.ts": {
+      "upstreamPath": "src/shared/portable-paths.ts",
+      "upstreamGitBlob": "439d5136c11784b76079c7b7b3765c0f3adc741e",
+      "upstreamSha256": "d1aec6e5e32c3d0eef3c2885b306a4f3c1bb58b47015966532b4de27dd5848d7",
+      "sha256": "d1aec6e5e32c3d0eef3c2885b306a4f3c1bb58b47015966532b4de27dd5848d7"
+    },
+    "viewport/SceneManager.ts": {
+      "upstreamPath": "src/renderer/viewport/SceneManager.ts",
+      "upstreamGitBlob": "feed350268286f610691badf3dbcaa141447fa23",
+      "upstreamSha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76",
+      "sha256": "ad6e0a11cb0067af9f51c777886390ac52a25da0dd18d37f57c17a6d987b4981"
+    },
+    "viewport/builders.ts": {
+      "upstreamPath": "src/renderer/viewport/builders.ts",
+      "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
+      "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
+      "sha256": "e60ffecaede766f1835c7702fa87b36c1633796eea039f51ad91ab0dfcebe17b"
+    }
+  }
+}

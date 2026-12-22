@@ -1,0 +1,210 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+import { LAYOUT_LIMITS, isLayoutPlainText } from '@/lib/layout-doc-limits';
+import {
+  checkLayoutTitle,
+  LAYOUT_TITLE_MAX_LENGTH,
+  layoutAge,
+  layoutListIsFull,
+  layoutStudioAddress,
+  layoutStudioInstanceFor,
+  layoutStudioInstanceStored,
+  readLayoutListPage,
+  readLayoutStudioOpen,
+  withLayoutRenamed,
+  withoutLayout,
+  type LayoutListPage,
+} from '@/lib/layout-list';
+
+const row = (id: string, more: Record<string, unknown> = {}) => ({
+  id,
+  title: `Layout ${id}`,
+  docVersion: 3,
+  summary: { scenes: 1, shots: 1, subjects: 2 },
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-20T10:00:00.000Z',
+  ...more,
+});
+
+const page = (...ids: string[]): LayoutListPage => readLayoutListPage({ layouts: ids.map((id) => row(id)), limit: 50 })!;
+
+describe('the list of layouts, as the server answers it', () => {
+  it('reads each layout with what its row says', () => {
+    expect(readLayoutListPage({ layouts: [row('a')], limit: 50 })).toEqual({
+      layouts: [{ id: 'a', title: 'Layout a', docVersion: 3, scenes: 1, shots: 1, subjects: 2, updatedAt: '2026-12-20T10:00:00.000Z' }],
+      limit: 50,
+    });
+  });
+
+  it('leaves out a row that is no layout, and counts what a summary does not say as none', () => {
+    const read = readLayoutListPage({
+      layouts: [null, 'a', { id: '' }, { id: 'b' }, row('c', { summary: null, title: 7, updatedAt: null })],
+      limit: 'many',
+    })!;
+    expect(read.layouts).toEqual([{ id: 'c', title: '', docVersion: 3, scenes: 0, shots: 0, subjects: 0, updatedAt: '' }]);
+    expect(read.limit).toBe(0);
+  });
+
+  it('is no list when the answer is not one', () => {
+    for (const body of [null, 'x', {}, { layouts: 'none' }]) expect(readLayoutListPage(body)).toBeNull();
+  });
+
+  it('is full at the account’s limit, and never when no limit was stated', () => {
+    expect(layoutListIsFull({ ...page('a', 'b'), limit: 2 })).toBe(true);
+    expect(layoutListIsFull({ ...page('a'), limit: 2 })).toBe(false);
+    expect(layoutListIsFull({ ...page('a', 'b'), limit: 0 })).toBe(false);
+  });
+});
+
+describe('how long ago a layout was changed', () => {
+  const at = '2026-12-20T10:00:00.000Z';
+  const after = (ms: number) => Date.parse(at) + ms;
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const DAY = 24 * HOUR;
+
+  it('is said in the largest unit that fits, and as a date after a week', () => {
+    expect(layoutAge(at, after(59_000))).toEqual({ unit: 'now' });
+    expect(layoutAge(at, after(MIN))).toEqual({ unit: 'minutes', n: 1 });
+    expect(layoutAge(at, after(59 * MIN + 59_000))).toEqual({ unit: 'minutes', n: 59 });
+    expect(layoutAge(at, after(HOUR))).toEqual({ unit: 'hours', n: 1 });
+    expect(layoutAge(at, after(23 * HOUR + 59 * MIN))).toEqual({ unit: 'hours', n: 23 });
+    expect(layoutAge(at, after(DAY))).toEqual({ unit: 'days', n: 1 });
+    expect(layoutAge(at, after(7 * DAY - 1))).toEqual({ unit: 'days', n: 6 });
+    expect(layoutAge(at, after(7 * DAY))).toEqual({ unit: 'date', at: new Date(at) });
+  });
+
+  it('is now for a clock a little behind the server’s, and unknown for no time at all', () => {
+    expect(layoutAge(at, after(-5_000))).toEqual({ unit: 'now' });
+    expect(layoutAge('', after(0))).toEqual({ unit: 'unknown' });
+    expect(layoutAge('yesterday', after(0))).toEqual({ unit: 'unknown' });
+  });
+});
+
+describe('a name typed for a layout', () => {
+  it('is taken trimmed', () => {
+    expect(checkLayoutTitle('  Rooftop chase  ')).toEqual({ ok: true, title: 'Rooftop chase' });
+  });
+
+  it('is refused empty, too long, or with what a name cannot hold', () => {
+    expect(checkLayoutTitle('   ')).toEqual({ ok: false, why: 'empty' });
+    expect(checkLayoutTitle('x'.repeat(LAYOUT_TITLE_MAX_LENGTH + 1))).toEqual({ ok: false, why: 'tooLong' });
+    expect(checkLayoutTitle('x'.repeat(LAYOUT_TITLE_MAX_LENGTH))).toMatchObject({ ok: true });
+    expect(checkLayoutTitle('<b>Chase</b>')).toEqual({ ok: false, why: 'notPlain' });
+    expect(checkLayoutTitle('Two\nlines')).toEqual({ ok: false, why: 'notPlain' });
+  });
+
+  it('follows the engine’s own rule for a name, which the list does not import', () => {
+    // The list is drawn before the studio's code is fetched, so it restates the rule. This holds
+    // the two equal: a name the list takes is one the server's validator takes, and the reverse.
+    expect(LAYOUT_TITLE_MAX_LENGTH).toBe(LAYOUT_LIMITS.nameLength);
+    const samples = ['Chase', 'a', 'x'.repeat(60), 'x'.repeat(61), '<', '>', 'tab\there', 'bell\u0007', 'del\u007f', 'é “quoted” & more', '日本語のレイアウト'];
+    for (const sample of samples) {
+      expect([sample, checkLayoutTitle(sample).ok]).toEqual([sample, isLayoutPlainText(sample.trim(), LAYOUT_LIMITS.nameLength)]);
+    }
+  });
+});
+
+describe('the list after a change the server took', () => {
+  it('puts a renamed layout first, at its new version, as the server would list it', () => {
+    const renamed = withLayoutRenamed(page('a', 'b', 'c'), { id: 'c', title: 'Finale', docVersion: 4, updatedAt: '2026-12-20T11:00:00.000Z' });
+    expect(renamed.layouts.map((layout) => [layout.id, layout.title, layout.docVersion])).toEqual([
+      ['c', 'Finale', 4],
+      ['a', 'Layout a', 3],
+      ['b', 'Layout b', 3],
+    ]);
+    expect(renamed.layouts[0]).toMatchObject({ subjects: 2, updatedAt: '2026-12-20T11:00:00.000Z' });
+  });
+
+  it('is unchanged by a rename of a layout it does not hold', () => {
+    const before = page('a');
+    expect(withLayoutRenamed(before, { id: 'z', title: 'Z', docVersion: 2, updatedAt: '' })).toBe(before);
+  });
+
+  it('drops a deleted layout and keeps the rest in order', () => {
+    expect(withoutLayout(page('a', 'b', 'c'), 'b').layouts.map((layout) => layout.id)).toEqual(['a', 'c']);
+  });
+});
+
+describe('what an address of the page asks for', () => {
+  const read = (search: string) => readLayoutStudioOpen(new URLSearchParams(search));
+
+  it('is the list when it names no layout and asks for no new one', () => {
+    expect(read('')).toBeNull();
+    expect(read('new=')).toBeNull();
+    expect(read('new=copy')).toBeNull();
+    expect(read('id=')).toBeNull();
+  });
+
+  it('is a stored layout, a blank one or the sample', () => {
+    expect(read('id=abc')).toEqual({ kind: 'layout', id: 'abc' });
+    expect(read('new=blank')).toEqual({ kind: 'new', from: 'blank' });
+    expect(read('new=sample')).toEqual({ kind: 'new', from: 'sample' });
+    // The studio puts the id in the address when a new layout is first stored.
+    expect(read('new=sample&id=abc')).toEqual({ kind: 'layout', id: 'abc' });
+  });
+
+  it('is written the way it is read', () => {
+    expect(layoutStudioAddress(null)).toBe('/create-layout');
+    expect(layoutStudioAddress({ kind: 'new', from: 'blank' })).toBe('/create-layout?new=blank');
+    expect(layoutStudioAddress({ kind: 'layout', id: 'a b/c' })).toBe('/create-layout?id=a%20b%2Fc');
+    for (const open of [{ kind: 'layout', id: 'a b/c' }, { kind: 'new', from: 'sample' }] as const) {
+      expect(read(layoutStudioAddress(open).split('?')[1])).toEqual(open);
+    }
+  });
+});
+
+describe('which studio an address belongs to', () => {
+  // The page keeps one studio mounted while its address changes only in ways that studio made.
+  const layout = (id: string) => ({ kind: 'layout', id }) as const;
+  const blank = { kind: 'new', from: 'blank' } as const;
+  const sample = { kind: 'new', from: 'sample' } as const;
+  const first = (open: Parameters<typeof layoutStudioInstanceFor>[1]) => layoutStudioInstanceFor(null, open);
+
+  it('is a studio of its own for the first address, and the same one while the address stays', () => {
+    const opened = first(layout('a'));
+    expect(opened).toMatchObject({ shows: layout('a'), was: null });
+    expect(layoutStudioInstanceFor(opened, layout('a'))).toBe(opened);
+  });
+
+  it('is another studio when history goes from one layout straight to another', () => {
+    // Back held down, then an entry two back chosen: the list between them is never drawn.
+    const onB = first(layout('b'));
+    const onA = layoutStudioInstanceFor(onB, layout('a'));
+    expect(onA.key).not.toBe(onB.key);
+    expect(onA).toMatchObject({ shows: layout('a'), was: null });
+    // And between a layout and a new one, either way, and between the two kinds of new.
+    expect(layoutStudioInstanceFor(onA, blank).key).not.toBe(onA.key);
+    expect(layoutStudioInstanceFor(first(blank), layout('a')).key).not.toBe(first(blank).key);
+    expect(layoutStudioInstanceFor(first(blank), sample).key).not.toBe(first(blank).key);
+  });
+
+  it('stays the same studio when a new layout is first stored and its address comes to name it', () => {
+    const fresh = first(blank);
+    // Stored as x: the studio now shows layout x, and the address still says new until the router hears.
+    const stored = layoutStudioInstanceStored(fresh, 'x');
+    expect(stored).toEqual({ key: fresh.key, shows: layout('x'), was: blank });
+    expect(layoutStudioInstanceFor(stored, blank)).toBe(stored);
+    // The address has caught up: what it was is forgotten.
+    const caughtUp = layoutStudioInstanceFor(stored, layout('x'));
+    expect(caughtUp).toEqual({ key: fresh.key, shows: layout('x'), was: null });
+    // So another new layout's address, met in history with no list drawn between, is another studio.
+    expect(layoutStudioInstanceFor(caughtUp, blank).key).not.toBe(fresh.key);
+    expect(layoutStudioInstanceFor(caughtUp, layout('a')).key).not.toBe(fresh.key);
+  });
+
+  it('gives every studio a key of its own, and takes a stored id only from the studio that is showing', () => {
+    const keys = new Set<string>();
+    let current = first(layout('a'));
+    keys.add(current.key);
+    for (const open of [layout('b'), blank, sample, layout('a'), blank]) {
+      current = layoutStudioInstanceFor(current, open);
+      keys.add(current.key);
+    }
+    expect(keys.size).toBe(6);
+    // A layout that is already stored has nothing to be told.
+    const onA = first(layout('a'));
+    expect(layoutStudioInstanceStored(onA, 'a')).toBe(onA);
+  });
+});

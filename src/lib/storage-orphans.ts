@@ -101,6 +101,8 @@ export const ORPHAN_SCANNED_TABLES: ReadonlyArray<{ table: string; key: readonly
   { table: 'generation_spend_audits', key: ['id'] },
   { table: 'generation_start_requests', key: ['user_id', 'key_hash'] },
   { table: 'generations', key: ['id'] },
+  // A clip exported from a layout: the staged upload it names, and its first and last frames.
+  { table: 'layout_exports', key: ['id'] },
   { table: 'marketplace_asset_content', key: ['asset_id'] },
   { table: 'marketplace_assets', key: ['id'] },
   { table: 'marketplace_bundle_listings', key: ['bundle_id'] },
@@ -187,6 +189,7 @@ const SUPPORT_HUB_REACTIONS = 'one of six quick reactions, held to that by a che
 const SUPPORT_ROADMAP = 'the operator\'s roadmap: short titles and lines typed in the console, never a stored path';
 const SUPPORT_UPDATE_BROADCASTS = 'an announced update\'s alert words and how far its alerts have gone: never a stored path';
 const QUEUED_PROVIDER_REQUEST = 'a queued start: signed links to inputs that are recorded elsewhere, kept only while the start waits';
+const LAYOUT_DOCUMENT = 'a 3D layout document held to a validator with no path or link field (layout-doc-validator.ts), megabytes each: too large to read whole';
 const UPLOAD_BOOKKEEPING = 'upload bookkeeping: read for the exclusions, never a reference';
 const RECIPE_SWEEP = "the recipe-copy sweep's own bookkeeping: its folders are excluded";
 const RECIPE_COPY_SOURCES = 'where passed-on recipe copies came from: it names only copies, whose folders are excluded';
@@ -224,6 +227,9 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   // and with its generation leaving `pending` by any other road (a trigger).
   generation_queued_submissions: QUEUED_PROVIDER_REQUEST,
   generation_share_events: TELEMETRY,
+  // Layout Studio: a layout and its history. Their clips are named by layout_exports, which is read.
+  layout_project_revisions: LAYOUT_DOCUMENT,
+  layout_projects: LAYOUT_DOCUMENT,
   media_upload_intents: UPLOAD_BOOKKEEPING,
   mobile_client_errors: TELEMETRY,
   mobile_notification_preferences: NO_TEXT,

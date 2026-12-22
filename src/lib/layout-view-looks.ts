@@ -1,0 +1,196 @@
+// How the layout studio's 3D view is drawn: the renderer's settings and the two looks. Imports
+// three.js, so only the studio's lazy chunk may import this (layout-studio-lazy-boundary.test.ts).
+//
+// Every renderer the studio makes is set up here and nowhere else. Upstream set tone mapping on its
+// viewport (ACES at 1.45) and none on its export renderer, so an exported frame never matched what
+// the editor showed. One function with one table cannot drift that way.
+import * as THREE from 'three';
+
+/**
+ * `editor`: lit, with shadows, for placing and moving things. `flat`: the layout clip's look, which
+ * a video model reads as layout and takes no look from: no shadows, neutral tone mapping, even
+ * light, a grey set, one solid colour per labelled subject.
+ */
+export type LayoutLook = 'editor' | 'flat';
+
+export interface LayoutRendererSettings {
+  shadows: boolean;
+  shadowMapType: THREE.ShadowMapType;
+  toneMapping: THREE.ToneMapping;
+  toneMappingExposure: number;
+  outputColorSpace: THREE.ColorSpace;
+}
+
+// PCFShadowMap, by name: three 0.187 no longer draws PCFSoftShadowMap (upstream's choice). It warns
+// and substitutes this one, so asking for it outright is the same picture without the warning.
+const RENDERER_SETTINGS: Record<LayoutLook, LayoutRendererSettings> = {
+  editor: {
+    shadows: true,
+    shadowMapType: THREE.PCFShadowMap,
+    toneMapping: THREE.ACESFilmicToneMapping,
+    toneMappingExposure: 1.45,
+    outputColorSpace: THREE.SRGBColorSpace,
+  },
+  flat: {
+    shadows: false,
+    shadowMapType: THREE.PCFShadowMap,
+    toneMapping: THREE.NeutralToneMapping,
+    toneMappingExposure: 1,
+    outputColorSpace: THREE.SRGBColorSpace,
+  },
+};
+
+export function rendererSettings(look: LayoutLook): LayoutRendererSettings {
+  return RENDERER_SETTINGS[look];
+}
+
+/** Sets a renderer up for a look. The only code that sets these five properties. */
+export function configureRenderer(renderer: THREE.WebGLRenderer, look: LayoutLook): void {
+  const settings = RENDERER_SETTINGS[look];
+  renderer.shadowMap.enabled = settings.shadows;
+  renderer.shadowMap.type = settings.shadowMapType;
+  renderer.toneMapping = settings.toneMapping;
+  renderer.toneMappingExposure = settings.toneMappingExposure;
+  renderer.outputColorSpace = settings.outputColorSpace;
+}
+
+/** Names the view gives the few things at the scene's root that are part of the picture. */
+export const SCENE_GROUND_NAME = '__ground';
+export const SCENE_SKY_NAME = '__sky';
+export const SCENE_SUN_TARGET_NAME = '__sunTarget';
+/** The one group that holds every editor aid: grid, marks, paths, camera body, selection, gizmo. */
+export const SCENE_AIDS_NAME = '__aids';
+
+const PICTURE_ROOT_NAMES = new Set([SCENE_GROUND_NAME, SCENE_SKY_NAME, SCENE_SUN_TARGET_NAME]);
+
+/** Whether a child of the scene's root belongs in an exported frame. */
+export function isPictureRoot(child: THREE.Object3D): boolean {
+  return (
+    child.userData?.entityId !== undefined || PICTURE_ROOT_NAMES.has(child.name) || (child as THREE.Light).isLight === true
+  );
+}
+
+/**
+ * Hides, for one clean frame, every child of the scene's root that is not part of the picture, and
+ * returns the undo. An allow-list on purpose: the view already hides its aids group, and this is
+ * what keeps an aid someone adds to the root next year out of a creator's clip too. (Upstream's
+ * extra selection boxes were at the root and reached exported frames.)
+ */
+export function guardCleanPass(scene: THREE.Scene): () => void {
+  const hidden: THREE.Object3D[] = [];
+  for (const child of scene.children) {
+    if (child.visible && !isPictureRoot(child)) {
+      child.visible = false;
+      hidden.push(child);
+    }
+  }
+  return () => {
+    for (const child of hidden) child.visible = true;
+  };
+}
+
+export const FLAT_BACKGROUND = 0xc9ccd2;
+/** A subject with no label: present in the layout, and not one the prompt will name. */
+export const FLAT_UNLABELLED_SUBJECT = 0x7d8188;
+
+export interface FlatLookSubject {
+  root: THREE.Object3D;
+  assetId: string;
+  /** The subject's label colour, or null when it has no label. */
+  labelColor: string | null;
+}
+
+export interface FlatLookTarget {
+  scene: THREE.Scene;
+  subjects(): Iterable<FlatLookSubject>;
+}
+
+/**
+ * Puts the scene in the flat look and returns the undo. The renderer is set up separately, with
+ * `configureRenderer(renderer, 'flat')`.
+ *
+ * - The set (an `env.*` entity) keeps each surface's own lightness as a grey.
+ * - A labelled subject is its label's colour, all of it.
+ * - An unlabelled subject is one mid grey.
+ * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
+ * - No sky, no fog, no shadow-catching ground.
+ */
+export function applyFlatLook(target: FlatLookTarget): () => void {
+  const { scene } = target;
+  const undo: (() => void)[] = [];
+
+  const background = scene.background;
+  const fog = scene.fog;
+  scene.background = new THREE.Color(FLAT_BACKGROUND);
+  scene.fog = null;
+  undo.push(() => {
+    scene.background = background;
+    scene.fog = fog;
+  });
+
+  const lights: THREE.Light[] = [];
+  scene.traverse((object) => {
+    if ((object as THREE.Light).isLight) lights.push(object as THREE.Light);
+  });
+  const lightsWere = lights.map((light) => light.visible);
+  for (const light of lights) light.visible = false;
+  const hemisphere = new THREE.HemisphereLight(0xffffff, 0xffffff, 2.2);
+  const key = new THREE.DirectionalLight(0xffffff, 0.9);
+  key.position.set(0.4, 1, 0.6);
+  scene.add(hemisphere, key);
+  undo.push(() => {
+    scene.remove(hemisphere, key);
+    hemisphere.dispose();
+    key.dispose();
+    lights.forEach((light, index) => {
+      light.visible = lightsWere[index];
+    });
+  });
+
+  for (const name of [SCENE_GROUND_NAME, SCENE_SKY_NAME]) {
+    const object = scene.getObjectByName(name);
+    if (!object) continue;
+    const was = object.visible;
+    object.visible = false;
+    undo.push(() => {
+      object.visible = was;
+    });
+  }
+
+  const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
+  const made: THREE.Material[] = [];
+  for (const subject of target.subjects()) {
+    const isSet = subject.assetId.startsWith('env.');
+    const solid = isSet
+      ? null
+      : new THREE.MeshLambertMaterial({ color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT });
+    if (solid) made.push(solid);
+    subject.root.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      swapped.push({ mesh, material: mesh.material });
+      if (solid) {
+        mesh.material = solid;
+        return;
+      }
+      const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshLambertMaterial;
+      const hsl = { h: 0, s: 0, l: 0 };
+      (source.color ?? new THREE.Color(0x999999)).getHSL(hsl);
+      const grey = new THREE.MeshLambertMaterial({
+        color: new THREE.Color().setHSL(0, 0, Math.min(0.85, hsl.l * 1.05)),
+        transparent: source.transparent,
+        opacity: source.opacity,
+      });
+      made.push(grey);
+      mesh.material = grey;
+    });
+  }
+  undo.push(() => {
+    for (const { mesh, material } of swapped) mesh.material = material;
+    for (const material of made) material.dispose();
+  });
+
+  return () => {
+    for (const step of undo.reverse()) step();
+  };
+}

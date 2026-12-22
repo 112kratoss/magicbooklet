@@ -1,0 +1,191 @@
+'use client';
+
+import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
+import { degrees } from '@/lib/layout-studio-controller';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
+import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
+import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
+import { isKitAsset, sceneOf, selectionSubjectIds } from '@/lib/layout-view-host';
+
+import {
+  STUDIO_FIELD_STYLE,
+  STUDIO_PAIR_STYLE,
+  STUDIO_SECTION_STYLE,
+  STUDIO_SWATCH_GRID_STYLE,
+  STUDIO_SWATCH_ON_STYLE,
+  STUDIO_SWATCH_STYLE,
+} from './layout-studio-styles';
+import { StudioField, StudioNumberField, StudioSectionTitle } from './LayoutStudioFields';
+
+type Gizmo = 'translate' | 'rotate';
+
+const GIZMO_OPTIONS: readonly SegmentedControlOption<Gizmo>[] = [
+  { value: 'translate', label: LAYOUT_STUDIO_WORDS.inspector.move },
+  { value: 'rotate', label: LAYOUT_STUDIO_WORDS.inspector.turn },
+];
+
+const SLIDER_STYLE = { accentColor: 'var(--ui-primary)', width: '100%' } as const;
+
+/**
+ * The one selected subject, as fields: every change a drag in the view can make, and the name and
+ * colour a drag cannot, made without aiming a pointer at a 3D canvas.
+ */
+export default function LayoutInspector() {
+  const store = useLayoutStudioStore();
+  const { controller } = useLayoutStudioActions();
+  const count = useLayoutStudio((state) => selectionSubjectIds(state.selection).length);
+  const entity = useLayoutStudio((state) => {
+    const ids = selectionSubjectIds(state.selection);
+    return ids.length === 1 ? (sceneOf(state)?.entities.find((candidate) => candidate.id === ids[0]) ?? null) : null;
+  });
+  const gizmo = useLayoutStudio((state) => state.gizmo);
+  const words = LAYOUT_STUDIO_WORDS.inspector;
+
+  let body: React.ReactNode;
+  if (!entity) {
+    body = <Text variant="bodySm">{count > 1 ? words.several(count) : words.nothing}</Text>;
+  } else if (isKitAsset(entity.assetId)) {
+    body = <Text variant="bodySm">{words.set}</Text>;
+  } else {
+    const id = entity.id;
+    const labelText = entity.label?.text ?? '';
+    const facing = Math.round(degrees(entity.transform.rotationY));
+    body = (
+      <>
+        <StudioField label={words.name}>
+          {(fieldId) => (
+            <input
+              // Keyed by what it shows: an undo, or a name given elsewhere, puts the new words in it.
+              key={`${id}:${labelText}`}
+              id={fieldId}
+              type="text"
+              defaultValue={labelText}
+              placeholder={words.namePlaceholder}
+              maxLength={40}
+              className="ui-focus-ring"
+              style={STUDIO_FIELD_STYLE}
+              data-layout-studio-field="name"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                const field = event.currentTarget;
+                const typed = field.value.trim();
+                if (typed !== labelText) controller.setLabel(id, typed || null);
+                // As a number field does: back to what the layout holds, in case it was turned down.
+                field.value = labelText;
+              }}
+            />
+          )}
+        </StudioField>
+        <div role="radiogroup" aria-label={words.colour} style={STUDIO_SWATCH_GRID_STYLE} data-layout-studio-colours>
+          {LAYOUT_SUBJECT_COLOURS.map((colour) => {
+            const on = entity.label?.color?.toLowerCase() === colour.hex.toLowerCase();
+            return (
+              <button
+                key={colour.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                aria-label={words.colours[colour.id] ?? colour.id}
+                title={words.colours[colour.id] ?? colour.id}
+                className="ui-focus-ring flex items-center justify-center"
+                style={on ? STUDIO_SWATCH_ON_STYLE : STUDIO_SWATCH_STYLE}
+                data-colour={colour.id}
+                onClick={() => controller.setColour(id, colour.hex)}
+              >
+                <span className="h-5 w-5 rounded-full" style={{ backgroundColor: colour.hex }} aria-hidden />
+              </button>
+            );
+          })}
+        </div>
+        {/* One under the other: side by side their labels wrap in a column this narrow. */}
+        <>
+          <StudioNumberField
+            label={words.x}
+            value={entity.transform.position.x}
+            step={0.1}
+            onCommit={(x) => controller.moveEntity(id, { x })}
+            dataName="x"
+          />
+          <StudioNumberField
+            label={words.z}
+            value={entity.transform.position.z}
+            step={0.1}
+            onCommit={(z) => controller.moveEntity(id, { z })}
+            dataName="z"
+          />
+        </>
+        <StudioField label={words.facing}>
+          {(fieldId) => (
+            <input
+              id={fieldId}
+              type="range"
+              min={-180}
+              max={180}
+              // One degree a step, so a heading set by a drag in the view is shown as it is.
+              step={1}
+              value={facing}
+              aria-valuetext={words.facingValue(facing)}
+              className="ui-focus-ring h-12 cursor-pointer rounded-full"
+              style={SLIDER_STYLE}
+              data-layout-studio-field="facing"
+              // Every step of a drag is drawn, and the whole drag is one undo.
+              onChange={(event) => controller.moveEntity(id, { headingDeg: Number(event.currentTarget.value) }, true)}
+              // A drag let go outside the slider sends the slider no pointerup, so its end is heard
+              // on the window: the next drag is then a step of its own, not more of this one.
+              onPointerDown={() => {
+                const end = () => {
+                  controller.endLive();
+                  window.removeEventListener('pointerup', end);
+                  window.removeEventListener('pointercancel', end);
+                };
+                window.addEventListener('pointerup', end);
+                window.addEventListener('pointercancel', end);
+              }}
+              onPointerUp={() => controller.endLive()}
+              onKeyUp={() => controller.endLive()}
+              onBlur={() => controller.endLive()}
+            />
+          )}
+        </StudioField>
+        <StudioNumberField
+          label={words.size}
+          value={entity.transform.scale}
+          min={0.1}
+          max={10}
+          step={0.1}
+          onCommit={(scale) => controller.moveEntity(id, { scale })}
+          dataName="size"
+        />
+        <SegmentedControl<Gizmo>
+          options={GIZMO_OPTIONS}
+          value={gizmo}
+          onChange={(value) => store.setState({ gizmo: value })}
+          ariaLabel={words.gizmo}
+          size="compact"
+        />
+        <Button variant="secondary" onClick={() => controller.snapToGround()}>
+          {words.toGround}
+        </Button>
+        <div style={STUDIO_PAIR_STYLE}>
+          <Button variant="secondary" onClick={() => controller.duplicateSelected()}>
+            {words.duplicate}
+          </Button>
+          <Button variant="ghost" onClick={() => controller.removeSelected()}>
+            {words.remove}
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <Surface variant="panel" padding="sm" className="rounded-3xl">
+      <StudioSectionTitle>{words.title}</StudioSectionTitle>
+      <div style={STUDIO_SECTION_STYLE} data-layout-studio-inspector>
+        {body}
+      </div>
+    </Surface>
+  );
+}

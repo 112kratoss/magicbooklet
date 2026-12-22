@@ -1,0 +1,503 @@
+// Every word Layout Studio shows or says to a creator, in one place, so a change of wording is one
+// edit and a reviewer reads them together. No other studio file holds a sentence of its own.
+import { formatTimecode } from './layout-studio-timeline-math';
+
+export const LAYOUT_STUDIO_NAME = 'Layout Studio';
+
+/** `LAYOUT_LIMITS.nameLength`, restated: this module holds words and imports no engine. */
+const LAYOUT_NAME_LENGTH = 60;
+
+export const LAYOUT_STUDIO_WORDS = {
+  pageTitle: LAYOUT_STUDIO_NAME,
+  pageDescription: 'Block a shot in 3D and export a layout clip a video model follows.',
+
+  /** While the studio's code is on its way. Read by a screen reader; the placeholder draws no words. */
+  loading: 'Loading Layout Studio',
+
+  loadFailed: {
+    title: 'Layout Studio did not load',
+    body: 'Check your connection, then try again.',
+    retry: 'Try again',
+  },
+
+  viewFailed: {
+    title: 'The 3D view could not start',
+    body: 'This browser did not give the page a 3D canvas. Close other tabs that draw 3D, or open Layout Studio in Chrome or Edge on a computer.',
+    retry: 'Reload the 3D view',
+  },
+
+  /** Approved 2026-12-20. */
+  smallScreen: {
+    title: 'Layout Studio needs a larger screen',
+    body: 'Open it on a laptop or desktop.',
+  },
+
+  /** Approved 2026-12-20, for the export step. */
+  noEncoder: {
+    title: "This browser can't make the clip",
+    body: 'Open Layout Studio in Chrome or Edge on a computer.',
+  },
+
+  /** Approved 2026-12-20, for a save that found a newer copy. */
+  changedElsewhere: {
+    title: 'This layout was changed somewhere else.',
+    loadNewer: 'Load the newer version',
+    keepMine: 'Keep mine as a copy',
+  },
+
+  outline: {
+    title: 'In this scene',
+    camera: 'Camera',
+  },
+
+  view: {
+    label: '3D view',
+    description: 'Drag to look around the scene. Scroll to move closer. Use the timeline to play the shot.',
+    whichView: 'View',
+    freeView: 'Free view',
+    cameraView: 'Camera',
+  },
+
+  transport: {
+    region: 'Timeline',
+    play: 'Play',
+    pause: 'Pause',
+    toStart: 'Back to the start',
+    toEnd: 'To the end',
+    previousFrame: 'Back one frame',
+    nextFrame: 'Forward one frame',
+    loop: 'Loop',
+    scrubber: 'Time in the shot',
+  },
+
+  /** Drafts of 2026-12-20 for the editing pass: not yet read by the owner. */
+  modes: {
+    label: 'Step',
+    stage: 'Stage',
+    shoot: 'Shoot',
+    deliver: 'Deliver',
+  },
+
+  /** Drafts of 2026-12-20 for the export pass: not yet read by the owner. */
+  deliver: {
+    viewLabel: 'The layout clip, as it will be exported',
+    modelTitle: 'Make the clip for',
+    modelsLoading: 'Loading the models',
+    noModels: 'No model takes a layout clip right now.',
+    /** The catalog could not be read: no list is offered in its place, and the clip is held to no model. */
+    modelsFailed: 'The models could not be loaded, so the clip is not checked against one.',
+    modelsRetry: 'Try again',
+    /** One model's limits, on its row: "Runs 4 to 15 s. Clips up to 15 s." */
+    modelRuns: (lengths: string) => `Runs ${lengths}.`,
+    modelClipUpTo: (seconds: number) => `Clips up to ${seconds} s.`,
+    clipTitle: 'The clip',
+    /** "7 s · 1280 × 720 · 16:9 · 168 frames" */
+    clipLine: (clip: { seconds: number; width: number; height: number; aspect: string; frames: number }) =>
+      `${Math.round(clip.seconds * 100) / 100} s · ${clip.width} × ${clip.height} · ${clip.aspect} · ${clip.frames} frames`,
+    clipLook: 'Grey shapes, evenly lit, a colour for each named subject. No grid, marks or labels.',
+    fits: (model: string) => `It fits ${model}.`,
+    /** Beside an Export that waits: what does not fit, and the press that fixes it, are in the card above. */
+    exportNeedsFit: (model: string) => `Make the shot fit ${model} to export it.`,
+    /** On a clip: the model whose limits it was held to, which the video creator opens on. */
+    madeFor: (model: string) => `Made for ${model}.`,
+    problems: {
+      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths}. This shot is ${seconds} s.`,
+      clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
+      clipTooShort: (model: string, seconds: number, least: number) => `${model} takes a clip of ${least} s or more. This shot is ${seconds} s.`,
+      shape: (model: string, aspect: string) => `${model} has no ${aspect} shape.`,
+      shapeNone: (model: string) => `${model} has none of the studio's shapes.`,
+    },
+    setLength: (seconds: number) => `Set the shot to ${seconds} s`,
+    setShape: (aspect: string) => `Set the shape to ${aspect}`,
+    exportTitle: 'Layout clip',
+    export: 'Export layout clip',
+    exportAgain: 'Export again',
+    /** Beside a clip that stands, once another model is chosen: the same shot, made for that one. */
+    exportFor: (model: string) => `Export for ${model}`,
+    checking: 'Getting the encoder ready',
+    progress: (done: number, total: number) => `${done} of ${total} frames`,
+    cancel: 'Cancel',
+    cancelled: 'The export was cancelled.',
+    /** Said when something tries to change the layout, or leave Deliver, while a clip is drawn. */
+    waitForExport: 'The clip is being made. Cancel the export to change the layout.',
+    failed: 'The clip could not be made. Try again.',
+    /**
+     * The bar's notice is one line, about fifty characters wide at 125% text, and is cut past
+     * that: each line said there of a clip fits it (`layout-deliver-panel.test.tsx` holds them
+     * to fifty). The whole sentences, with what to do, are with Deliver's actions.
+     */
+    finished: (frames: number) => `Exported ${frames} frames.`,
+    /** Storing mostly ends a moment after the clip is made, and its line takes the first one's place: it says both. */
+    finishedStored: (frames: number) => `Exported ${frames} frames. Saved to your account.`,
+    finishedNotStored: (frames: number) => `Exported ${frames} frames. Not saved to your account.`,
+    stale: 'The layout has changed since this clip was made.',
+    player: 'The exported layout clip',
+    firstFrame: 'First frame',
+    lastFrame: 'Last frame',
+    madeIn: (clip: { megabytes: string; seconds: string }) => `${clip.megabytes} MB, made in ${clip.seconds} s`,
+    download: 'Download',
+    storing: 'Saving the clip to your account',
+    /** Said in the studio's live region as storing ends: the button that appears is not announced by itself. */
+    stored: 'The clip is saved to your account.',
+    notStored: 'The clip was not saved to your account.',
+    clipInUseNotice: 'Not saved: the clip is stored with another layout.',
+    /** Under the clip, with "Try again", where there is room to say why. */
+    storeFailed: 'The clip was not saved to your account, so the video creator cannot open it yet.',
+    /** The staged clip is on record with another layout (this one became a copy): the same press sends it afresh. */
+    storeClipInUse: 'This clip is stored with another layout. Try again to store it with this one.',
+    storeAgain: 'Try again',
+    useInCreator: 'Use in the video creator',
+  },
+
+  bar: {
+    undo: 'Undo',
+    redo: 'Redo',
+    save: {
+      local: 'Sample layout',
+      unsaved: 'Unsaved changes',
+      saving: 'Saving',
+      saved: 'Saved',
+      failed: 'Not saved',
+      conflict: 'Not saved',
+    },
+    saveAgain: 'Save again',
+    /** A copy's name: the layout's, cut between characters where it would pass a name's length. */
+    copyTitle: (title: string) => {
+      const mark = ' (copy)';
+      const characters = Array.from(title);
+      while (characters.join('').length > LAYOUT_NAME_LENGTH - mark.length) characters.pop();
+      return `${characters.join('').trimEnd()}${mark}`;
+    },
+  },
+
+  /** Why a layout is not stored, said over the view. Drafts: not yet read by the owner. */
+  saveProblems: {
+    deleted: {
+      title: 'This layout was deleted somewhere else.',
+      body: 'What is open here is the only copy of it. Keep it as a new layout, or it is gone when you leave.',
+    },
+    storageFull: {
+      title: 'Your layouts have filled their storage.',
+      body: 'Delete a layout you no longer need, then save again.',
+    },
+    layoutLimit: {
+      title: 'You have as many layouts as one account keeps.',
+      body: 'Delete one you no longer need, then save again.',
+    },
+    tooLarge: {
+      title: 'This layout is too large to save.',
+      body: 'Take some of it out. It is saved at the next change that makes it fit.',
+    },
+    /** Any other refusal: the server's own sentence is the body. */
+    refused: { title: 'This layout could not be saved.' },
+    newerFailed: 'The newer version did not load. Check your connection, then try again.',
+    copyFailed: 'The copy was not made. Check your connection, then try again.',
+    copyAtLimit: 'The copy was not made: you have as many layouts as one account keeps. Delete one you no longer need, then try again.',
+    copyStorageFull: 'The copy was not made: your layouts have filled their storage. Delete a layout you no longer need, then try again.',
+    copyRefused: (reason: string) => (reason ? `The copy was not made: ${reason}` : 'The copy was not made.'),
+    /** What the browser is asked to confirm when leaving would lose work. Browsers show their own words. */
+    leave: 'This layout has changes that are not saved.',
+  },
+
+  /** Asked before the studio is left with work that leaving would lose. Drafts: not yet read by the owner. */
+  leave: {
+    unsaved: {
+      title: 'Leave without saving?',
+      message: 'The last changes to this layout are not stored. If you leave, they are lost.',
+      confirmLabel: 'Leave without saving',
+      cancelLabel: 'Stay',
+      tone: 'danger',
+    },
+    duringExport: {
+      title: 'Leave while the clip is being made?',
+      message: 'The export stops and no clip is kept.',
+      confirmLabel: 'Leave',
+      cancelLabel: 'Stay',
+      tone: 'danger',
+    },
+  },
+
+  notFound: {
+    title: 'This layout is not here',
+    body: 'It may have been deleted, or it belongs to another account.',
+    toLayouts: 'Your layouts',
+  },
+
+  /** The list of a creator's layouts: the page before a layout is open. */
+  layouts: {
+    title: 'Your layouts',
+    intro: 'Block a shot in 3D, then export a grey layout clip a video model follows.',
+    /** In the studio's bar: the way back to the list. */
+    back: 'Your layouts',
+    newTitle: 'New layout',
+    newSample: 'Start from the sample',
+    newBlank: 'Blank layout',
+    /** A new layout's name until its creator gives it one. */
+    untitled: 'Untitled layout',
+    /** In the studio's bar, for a blank layout nothing has been added to. */
+    blankNotStored: 'New layout',
+    loading: 'Loading your layouts',
+    loadFailed: {
+      title: 'Your layouts did not load',
+      body: 'Check your connection, then try again.',
+      retry: 'Try again',
+    },
+    empty: {
+      title: 'No layouts yet',
+      body: 'The sample is a finished shot to take apart. A layout is kept from the first change you make to it.',
+    },
+    count: (held: number, limit: number) => `${held} of ${limit}`,
+    full: (limit: number) => `You have ${limit} layouts, the most one account keeps. Delete one to start another.`,
+    facts: ({ subjects, shots }: { subjects: number; shots: number }) =>
+      `${subjects} ${subjects === 1 ? 'subject' : 'subjects'} · ${shots} ${shots === 1 ? 'shot' : 'shots'}`,
+    edited: {
+      now: 'Edited just now',
+      minutes: (n: number) => `Edited ${n} ${n === 1 ? 'minute' : 'minutes'} ago`,
+      hours: (n: number) => `Edited ${n} ${n === 1 ? 'hour' : 'hours'} ago`,
+      days: (n: number) => `Edited ${n} ${n === 1 ? 'day' : 'days'} ago`,
+      date: (date: string) => `Edited ${date}`,
+    },
+    rename: (title: string) => `Rename ${title}`,
+    nameLabel: 'Name',
+    save: 'Save',
+    cancel: 'Cancel',
+    nameProblems: {
+      empty: 'Give the layout a name.',
+      tooLong: (max: number) => `A name is ${max} characters at most.`,
+      notPlain: 'A name is plain text, without < or >.',
+    },
+    renamed: (title: string) => `Renamed to ${title}`,
+    renameFailed: 'The name was not saved. Try again.',
+    /** The server turned the name itself down: said in the list's words, not the route's. */
+    renameRefused: (max: number) => `That name was not accepted. Use plain text, ${max} characters at most.`,
+    /** Turned down for something that is not the name: trying again would not help. */
+    renameNotPossible: 'This layout could not be renamed.',
+    gone: 'This layout is no longer here.',
+    remove: (title: string) => `Delete ${title}`,
+    removeConfirm: {
+      title: (title: string) => `Delete “${title}”?`,
+      message: 'The layout and its saved versions are deleted. This can’t be undone. Clips you have downloaded are yours to keep.',
+      confirm: 'Delete layout',
+      cancel: 'Keep it',
+    },
+    removed: (title: string) => `Deleted ${title}`,
+    removeFailed: 'The layout was not deleted. Try again.',
+  },
+
+  openFailed: {
+    title: 'The layout did not open',
+    body: 'Check your connection, then try again.',
+    retry: 'Try again',
+  },
+
+  library: {
+    title: 'Add to the scene',
+    group: 'Kind',
+    groups: {
+      people: 'People',
+      animals: 'Animals',
+      vehicles: 'Vehicles',
+      furniture: 'Furniture',
+      props: 'Props',
+      shapes: 'Shapes',
+      sets: 'Sets',
+    },
+    search: 'Search',
+    none: 'Nothing by that name.',
+    noSet: 'No set',
+    armed: (name: string) => `Click the ground to add ${name}.`,
+    placeInView: 'Add it in the middle of the view',
+    cancel: 'Cancel',
+  },
+
+  inspector: {
+    title: 'Selected',
+    nothing: 'Select something in the scene to change it.',
+    several: (count: number) => `${count} things selected`,
+    name: 'Name',
+    namePlaceholder: 'A name the video prompt can use',
+    colour: 'Colour',
+    x: 'Left / right (m)',
+    z: 'Forward / back (m)',
+    facing: 'Facing',
+    facingValue: (degrees: number) => `${degrees} degrees`,
+    size: 'Size',
+    move: 'Move',
+    turn: 'Turn',
+    gizmo: 'Dragging in the view',
+    colours: {
+      red: 'Red',
+      blue: 'Blue',
+      green: 'Green',
+      yellow: 'Yellow',
+      purple: 'Purple',
+      teal: 'Teal',
+      orange: 'Orange',
+      pink: 'Pink',
+    } as Record<string, string>,
+    toGround: 'Rest on the ground',
+    duplicate: 'Duplicate',
+    remove: 'Remove',
+    set: 'The set is changed under Sets.',
+  },
+
+  shoot: {
+    shotTitle: 'Shot',
+    length: 'Length (s)',
+    shape: 'Shape',
+    cameraTitle: 'Camera',
+    lens: 'Lens',
+    lensValue: (mm: number) => `${mm} mm`,
+    lensNone: 'No lens set',
+    lensSetsAll: 'The camera changes lens during this shot. Choosing a lens here sets it for the whole shot.',
+    frame: 'Frame',
+    frameOf: (name: string) => `Framing ${name}`,
+    cameraMove: 'Camera move',
+    choose: 'Choose',
+    apply: 'Apply',
+    cameraHere: 'Put the camera where this view is',
+    subjectTitle: 'Movement',
+    motion: 'Action',
+    addMark: 'Add a mark here',
+    addKey: 'Add a camera key here',
+    markTool: 'Place marks by clicking the ground',
+    markTitle: 'Selected mark',
+    keyTitle: 'Selected camera key',
+    markTime: 'Time (s)',
+    markGait: 'How they get there',
+    removeMark: 'Remove this mark',
+    removeKey: 'Remove this key',
+    needsSubject: 'Select a person or a thing to give it marks.',
+  },
+
+  lane: {
+    label: (name: string) => `Marks of ${name}`,
+    camera: 'Camera keys',
+    empty: 'Select a person, a thing or the camera to see its marks here.',
+    none: 'No marks yet.',
+    mark: (seconds: string) => `Mark at ${seconds} s`,
+    key: (seconds: string) => `Camera key at ${seconds} s`,
+  },
+
+  help: {
+    open: 'Help',
+    title: 'Layout Studio',
+    close: 'Close',
+    intro:
+      'Block a shot in grey: where people and things stand, how they move, and how the camera moves. A video model follows the layout clip for camera, positions and timing, and takes the look from your prompt and pictures.',
+    shortcutsTitle: 'Keys',
+    shortcuts: [
+      { keys: 'Space or K', does: 'Play or pause' },
+      { keys: '← →', does: 'Back or forward one frame' },
+      { keys: 'Shift ← →', does: 'Back or forward one second' },
+      { keys: 'Home, End', does: 'Start or end of the shot' },
+      { keys: 'C', does: 'Camera or free view' },
+      { keys: '1, 2, 3', does: 'Stage, Shoot or Deliver' },
+      { keys: 'G, R', does: 'Drag to move, or to turn' },
+      { keys: 'M', does: 'Place marks by clicking the ground' },
+      { keys: 'Delete', does: 'Remove what is selected' },
+      { keys: 'Ctrl or ⌘ + D', does: 'Duplicate' },
+      { keys: 'Ctrl or ⌘ + Z', does: 'Undo. With Shift, redo' },
+      { keys: 'Esc', does: 'Put down the tool, then the selection' },
+      { keys: '?', does: 'Help' },
+    ],
+    creditTitle: 'Credits',
+    /** The credit the vendored engine's licence asks for. The only place its name is shown. */
+    credit: 'The 3D engine is based on Blockout by Sam Wasserman (wassermanproductions.com), used under the Apache License 2.0.',
+  },
+} as const;
+
+/** What an edit is called, in the live region, in a toast and after "Undid" and "Redid". */
+export const LAYOUT_STUDIO_EDITS = {
+  placed: (name: string) => `Added ${name}`,
+  moved: (name: string) => `Moved ${name}`,
+  movedSeveral: (count: number) => `Moved ${count} things`,
+  turned: (name: string) => `Turned ${name}`,
+  resized: (name: string) => `Resized ${name}`,
+  removed: (name: string) => `Removed ${name}`,
+  removedSeveral: (count: number) => `Removed ${count} things`,
+  duplicated: (name: string) => `Duplicated ${name}`,
+  labelled: (name: string) => `Named ${name}`,
+  unlabelled: (name: string) => `Removed the label of ${name}`,
+  coloured: (name: string) => `Changed the colour of ${name}`,
+  setChanged: 'Changed the set',
+  markAdded: (name: string) => `Added a mark for ${name}`,
+  markChanged: (name: string) => `Changed a mark of ${name}`,
+  markRemoved: (name: string) => `Removed a mark of ${name}`,
+  motionApplied: (motion: string, name: string) => `${name}: ${motion}`,
+  cameraMoved: 'Moved the camera',
+  cameraKeyAdded: 'Added a camera key',
+  cameraKeyChanged: 'Changed a camera key',
+  cameraKeyRemoved: 'Removed a camera key',
+  cameraMoveApplied: (move: string) => `Camera move: ${move}`,
+  framed: (size: string, name: string) => `Framed ${name}: ${size}`,
+  lensChanged: (mm: number) => `Lens ${mm} mm`,
+  shotLength: (seconds: number) => `Shot length ${seconds} s`,
+  shotShape: (aspect: string) => `Shot shape ${aspect}`,
+  undid: (label: string) => `Undid: ${label}`,
+  redid: (label: string) => `Redid: ${label}`,
+  /** A change the layout's rules turned down. `reason` is the rule's own sentence. */
+  refused: (reason: string) => `That change can't be made: ${reason}`,
+  nothingSelected: 'Select something first.',
+  needsPerson: 'Select a person first.',
+  needsView: 'The 3D view is not running, so the camera has no place to be put.',
+  needsSubject: 'Add someone or something to the scene first.',
+  camera: 'the camera',
+} as const;
+
+/** What a screen reader hears for the scrubber's position: "2.4 seconds of 7". */
+export function scrubberValueText(time: number, duration: number): string {
+  const round = (value: number): string => String(Math.round(value * 10) / 10);
+  return `${round(time)} seconds of ${round(duration)}`;
+}
+
+/** The timeline's readout: "00:02.4 / 00:07.0". */
+export function timecodeReadout(time: number, duration: number): string {
+  return `${formatTimecode(time)} / ${formatTimecode(duration)}`;
+}
+
+/** What a creator can do about a layout that is not stored. */
+export type LayoutSaveNoticeAction = 'loadNewer' | 'keepMine' | 'saveAgain';
+
+export interface LayoutSaveNoticeWords {
+  tone: 'warning' | 'danger';
+  title: string;
+  body: string | undefined;
+  actions: LayoutSaveNoticeAction[];
+}
+
+type SaveStanding = {
+  saveState: 'local' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'conflict';
+  saveProblem: { kind: 'failed' } | { kind: 'missing' } | { kind: 'refused'; code: string | null; message: string } | null;
+};
+
+/**
+ * What is said over the view of a layout that is not stored, and what is offered: null while
+ * there is nothing to say (a save that only failed is the bar's "Not saved" and "Save again").
+ * A save is offered again only where the same save could go through: the server refused it for
+ * room, which deleting another layout makes, not for the document itself.
+ */
+export function layoutSaveNotice(standing: SaveStanding, newer: 'idle' | 'loading' | 'failed'): LayoutSaveNoticeWords | null {
+  const words = LAYOUT_STUDIO_WORDS.saveProblems;
+  const problem = standing.saveProblem;
+  if (standing.saveState === 'conflict') {
+    // What went wrong with the choice last made, if anything: the copy, or loading the newer version.
+    let body: string | undefined;
+    if (problem?.kind === 'refused') {
+      body =
+        problem.code === 'LAYOUT_LIMIT_REACHED'
+          ? words.copyAtLimit
+          : problem.code === 'LAYOUT_STORAGE_FULL'
+            ? words.copyStorageFull
+            : words.copyRefused(problem.message);
+    } else if (problem) body = words.copyFailed;
+    else if (newer === 'failed') body = words.newerFailed;
+    return { tone: 'warning', title: LAYOUT_STUDIO_WORDS.changedElsewhere.title, body, actions: ['loadNewer', 'keepMine'] };
+  }
+  if (standing.saveState !== 'failed' || !problem || problem.kind === 'failed') return null;
+  if (problem.kind === 'missing') return { tone: 'warning', ...words.deleted, actions: ['keepMine'] };
+  if (problem.code === 'LAYOUT_STORAGE_FULL') return { tone: 'danger', ...words.storageFull, actions: ['saveAgain'] };
+  if (problem.code === 'LAYOUT_LIMIT_REACHED') return { tone: 'danger', ...words.layoutLimit, actions: ['saveAgain'] };
+  if (problem.code === 'LAYOUT_TOO_LARGE') return { tone: 'danger', ...words.tooLarge, actions: [] };
+  return { tone: 'danger', title: words.refused.title, body: problem.message || undefined, actions: [] };
+}

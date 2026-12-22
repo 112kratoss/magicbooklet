@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { ComponentPropsWithoutRef, ComponentPropsWithRef, CSSProperties, DragEvent, FocusEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { Children, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { ChevronDown, CircleAlert, Images, Info, LayoutTemplate, Loader2, Pencil, Play, Plus, RefreshCw, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
+import { Box, ChevronDown, CircleAlert, Images, Info, LayoutTemplate, Loader2, Pencil, Play, Plus, RefreshCw, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import clsx from 'clsx';
 
@@ -1539,7 +1539,9 @@ const CREATOR_REFERENCE_DETAILS_LABEL_CLASS = 'text-[11px] font-extrabold upperc
  * (which opens it) with Remove on it, or for a track its name with Remove beside it and its
  * player under; its name, the line under it (its length, red where the run holds it back, or
  * what the run makes of it), and Replace on one a remix brought back. A clip or a track has no
- * @handle, so the tile has no name field and no Insert.
+ * @handle, so the tile has no name field and no Insert. A clip a run can take as its layout
+ * (`layout`, the video creator's) has a chip that marks it; marked, the tile is drawn in its
+ * tool's accent with the role's name on its frame, and the chip takes the mark off.
  */
 export function CreatorMediaReferenceTile({
   preview,
@@ -1549,6 +1551,7 @@ export function CreatorMediaReferenceTile({
   lineHeld = false,
   onRemove,
   replace,
+  layout,
 }: {
   /** A clip's frame, as wide as the tile. */
   preview?: ReactNode;
@@ -1560,12 +1563,21 @@ export function CreatorMediaReferenceTile({
   lineHeld?: boolean;
   onRemove: () => void;
   replace?: { label: string; accept: string; onFile: (file: File) => void };
+  /** The layout role, where the run can take this clip as its layout. */
+  layout?: CreatorTileLayoutRole;
 }) {
   return (
-    <li className="flex min-w-0 snap-start flex-col gap-1.5 rounded-ui-lg border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-inset)] p-1.5">
+    <li
+      data-layout-clip={layout?.marked ? 'true' : undefined}
+      className={clsx(
+        'flex min-w-0 snap-start flex-col gap-1.5 rounded-ui-lg border p-1.5',
+        layout?.marked ? getAccentClasses(layout.accent).selected : 'border-[var(--ui-border-subtle)] bg-[var(--ui-surface-inset)]',
+      )}
+    >
       {preview ? (
         <div className="relative">
           {preview}
+          {layout?.marked ? <CreatorLayoutBadge>{layout.badge}</CreatorLayoutBadge> : null}
           <TileRemoveButton label={`Remove ${displayName}`} onRemove={onRemove} />
         </div>
       ) : null}
@@ -1578,12 +1590,82 @@ export function CreatorMediaReferenceTile({
         {preview ? null : <IconButton label={`Remove ${displayName}`} icon={X} onClick={onRemove} className="shrink-0" />}
       </div>
       {player}
-      {replace ? (
+      {replace || layout ? (
         <div className="flex flex-wrap gap-1.5">
-          <CreatorReplaceButton {...replace} />
+          {layout ? (
+            <button type="button" onClick={layout.onToggle} aria-label={layout.label} className={CREATOR_REFERENCE_CHIP_CLASS}>
+              {layout.words}
+            </button>
+          ) : null}
+          {replace ? <CreatorReplaceButton {...replace} /> : null}
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** A clip's layout role on its tile: the chip's words for what a press does now, and the mark. */
+export type CreatorTileLayoutRole = {
+  accent: UiAccent;
+  marked: boolean;
+  /** The chip: "Use as layout", or "Unmark layout" on the marked tile. */
+  words: string;
+  /** The chip for a reader, who hears no tile around it: its words, then the clip ("Use as layout: Video reference 2"). */
+  label: string;
+  /** The role's name on the marked tile's frame: "Layout". */
+  badge: string;
+  onToggle: () => void;
+};
+
+/**
+ * The role's name on a marked clip: over its frame, opposite Remove, or `inline` in a line of
+ * its own, as the clip's preview says it under the clip.
+ */
+export function CreatorLayoutBadge({ inline = false, children }: { inline?: boolean; children: ReactNode }) {
+  return (
+    <span
+      className={clsx(
+        'inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-bold text-white',
+        inline ? 'self-start' : 'pointer-events-none absolute left-1 top-1',
+      )}
+    >
+      <Box aria-hidden className="h-3 w-3" />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * Under the reference clips: what a marked layout does on this model and to the run's length
+ * (`lines`, drawn while a clip is marked), and what a layout clip is, a disclosure in place so
+ * nothing covers the form.
+ */
+export function CreatorLayoutNote({ lines, help }: {
+  lines: readonly string[];
+  help: { button: string; body: string; points: readonly string[] };
+}) {
+  return (
+    <div className="px-1 text-xs leading-5 text-[var(--ui-text-faint)]">
+      {/* Said when a mark changes them, as the length under a tile is not. The region is here
+          before any line is: a screen reader says what changes inside a live region it already
+          knows, and often not one that arrives with its words in it (2026-12-20 review). Empty,
+          it takes no room: each line carries its own gap. */}
+      <div role="status">
+        {lines.map((line) => <p key={line} className="mb-1">{line}</p>)}
+      </div>
+      <details className="group">
+        <summary className="ui-focus-ring inline-flex min-h-9 cursor-pointer list-none items-center gap-1 rounded-ui-md font-semibold text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)] [&::-webkit-details-marker]:hidden">
+          {help.button}
+          <ChevronDown aria-hidden className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="space-y-1.5 pb-1 text-[var(--ui-text-muted)]">
+          <p>{help.body}</p>
+          <ul className="list-disc space-y-1 pl-4">
+            {help.points.map((point) => <li key={point}>{point}</li>)}
+          </ul>
+        </div>
+      </details>
+    </div>
   );
 }
 

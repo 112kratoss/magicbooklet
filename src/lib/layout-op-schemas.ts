@@ -1,0 +1,426 @@
+/**
+ * The one fixed list of changes a layout accepts, as schemas (plan decision 1).
+ *
+ * The editor's gestures, the in-app assistant and an agent's MCP calls all send these and nothing
+ * else. An operation names the scene, shot, entity and mark it acts on by id, so none depends on
+ * what happens to be selected, and every object is closed: an unknown key is an error, not a
+ * guess. Parsing is the first of the three steps of `applyLayoutOps` (layout-ops.ts).
+ *
+ * What a caller writes in:
+ * - Metres. Y is up and the ground is y = 0. For a camera at +Z looking at the origin, +X is
+ *   screen-right.
+ * - Degrees. Heading 0 faces -Z, and a positive heading turns COUNTER-CLOCKWISE seen from above:
+ *   +90 faces -X and -90 faces +X. That is the engine's own rule, `headingOf(dir) = atan2(-x, -z)`.
+ *   Upstream's notes to agents state it the other way round; the code and these operations do
+ *   not. Camera pan follows the same rule, and tilt above 0 looks up.
+ * - Seconds from the start of the shot.
+ * The document stores radians; the operations convert.
+ */
+
+import { z } from 'zod';
+
+import type { AspectId, GaitId, LightingPresetId, RigId, SensorId, ShotSizeId } from '@/vendor/blockout/engine/types';
+
+import {
+  LAYOUT_ACTION_PRESET_IDS,
+  LAYOUT_ACTOR_MARK_ID_PATTERN,
+  LAYOUT_ASPECT_IDS,
+  LAYOUT_ASSET_IDS,
+  LAYOUT_CAMERA_MARK_ID_PATTERN,
+  LAYOUT_CAMERA_MOVE_IDS,
+  LAYOUT_COLOR_PATTERN,
+  LAYOUT_GAIT_IDS,
+  LAYOUT_ID_PATTERN,
+  LAYOUT_KIT_IDS,
+  LAYOUT_LIGHTING_IDS,
+  LAYOUT_LIMITS as LIMITS,
+  LAYOUT_MOTION_PRESET_IDS,
+  LAYOUT_RESERVED_IDS,
+  LAYOUT_RIG_IDS,
+  LAYOUT_SENSOR_IDS,
+  LAYOUT_SHOT_SIZE_IDS,
+  isLayoutPlainText,
+} from './layout-doc-limits';
+
+/* ------------------------------------- building blocks ------------------------------------- */
+
+const id = z
+  .string()
+  .regex(LAYOUT_ID_PATTERN, 'ids are 1-32 characters: lowercase letters, digits, "-" or "_", starting with a letter')
+  .refine((value) => !LAYOUT_RESERVED_IDS.has(value), 'that id is reserved');
+
+const num = (min: number, max: number) => z.number().min(min).max(max);
+const coord = num(-LIMITS.coordM, LIMITS.coordM);
+const entityY = num(LIMITS.entityYMinM, LIMITS.entityYMaxM);
+const cameraY = num(LIMITS.cameraYMinM, LIMITS.cameraYMaxM);
+const heading = num(-LIMITS.headingDeg, LIMITS.headingDeg);
+const time = num(0, LIMITS.shotDurationMaxS);
+const ease = num(0, 1);
+const hold = num(0, LIMITS.shotDurationMaxS);
+const focal = num(LIMITS.focalMinMm, LIMITS.focalMaxMm);
+const scale = num(LIMITS.scaleMin, LIMITS.scaleMax);
+const seed = z
+  .number()
+  .int()
+  .min(0)
+  .max(2 ** 31 - 1);
+const plainText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((value) => isLayoutPlainText(value, max), 'plain text only (no control characters or angle brackets)');
+const color = z.string().regex(LAYOUT_COLOR_PATTERN, 'a colour is "#rrggbb"');
+
+const knownAsset = z
+  .string()
+  .refine((value) => LAYOUT_ASSET_IDS.has(value), 'unknown asset id (use one from the catalogue)');
+const placeableAsset = knownAsset.refine(
+  (value) => !LAYOUT_KIT_IDS.has(value),
+  'environment kits are set with set_environment',
+);
+const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), 'unknown environment kit id');
+const gait = z.enum(LAYOUT_GAIT_IDS as [GaitId, ...GaitId[]]);
+const shotSize = z.enum(LAYOUT_SHOT_SIZE_IDS as [ShotSizeId, ...ShotSizeId[]]);
+const actorMarkId = z.string().regex(LAYOUT_ACTOR_MARK_ID_PATTERN, 'a mark id is "<entity id>.m<number>"');
+const cameraMarkId = z.string().regex(LAYOUT_CAMERA_MARK_ID_PATTERN, 'a camera mark id is "<shot id>.c<number>"');
+
+const point = z.strictObject({ x: coord, y: entityY.optional(), z: coord });
+const via = z.array(point).max(LIMITS.viaPointsPerMark);
+
+const actorMark = z.strictObject({
+  time,
+  x: coord,
+  z: coord,
+  y: entityY.optional(),
+  gait,
+  holdS: hold.optional(),
+  faceHeadingDeg: heading.optional(),
+  easeIn: ease.optional(),
+  easeOut: ease.optional(),
+  via: via.optional(),
+});
+
+const lookAt = z.union([
+  z.strictObject({ entityId: id }),
+  z.strictObject({ x: coord, y: num(0, LIMITS.cameraYMaxM), z: coord }),
+]);
+
+const cameraFields = {
+  x: coord,
+  y: cameraY,
+  z: coord,
+  panDeg: heading.optional(),
+  tiltDeg: num(-90, 90).optional(),
+  lookAt: lookAt.optional(),
+  rollDeg: num(-90, 90).optional(),
+  focalLengthMm: focal.optional(),
+  holdS: hold.optional(),
+  easeIn: ease.optional(),
+  easeOut: ease.optional(),
+};
+
+type AimFields = { lookAt?: unknown; panDeg?: number; tiltDeg?: number };
+const aimGiven = (mark: AimFields) =>
+  mark.lookAt !== undefined || (mark.panDeg !== undefined && mark.tiltDeg !== undefined);
+const aimNotBoth = (mark: AimFields) =>
+  !(mark.lookAt !== undefined && (mark.panDeg !== undefined || mark.tiltDeg !== undefined));
+const AIM_GIVEN = { message: 'give either lookAt or both panDeg and tiltDeg' };
+const AIM_NOT_BOTH = { message: 'give lookAt or panDeg/tiltDeg, not both' };
+
+const cameraMark = z
+  .strictObject({ time, ...cameraFields })
+  .refine(aimGiven, AIM_GIVEN)
+  .refine(aimNotBoth, AIM_NOT_BOTH);
+
+/** A static camera: a key without a time, because it is the whole shot. */
+const staticCamera = z.strictObject(cameraFields).refine(aimGiven, AIM_GIVEN).refine(aimNotBoth, AIM_NOT_BOTH);
+
+const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
+
+/** True when an update names at least one thing to change. */
+const changesSomething = (op: Record<string, unknown>, fields: readonly string[]) =>
+  fields.some((field) => op[field] !== undefined);
+const NOTHING_TO_CHANGE = 'nothing to change';
+
+const MOVE_FIELDS = ['x', 'y', 'z', 'headingDeg', 'scale'] as const;
+const MARK_FIELDS = ['time', 'x', 'z', 'y', 'gait', 'holdS', 'faceHeadingDeg', 'easeIn', 'easeOut', 'via'] as const;
+const CAMERA_MARK_FIELDS = [
+  'time',
+  'x',
+  'y',
+  'z',
+  'panDeg',
+  'tiltDeg',
+  'lookAt',
+  'rollDeg',
+  'focalLengthMm',
+  'holdS',
+  'easeIn',
+  'easeOut',
+] as const;
+const SHOT_FIELDS = ['name', 'durationS', 'fps', 'aspect', 'notes'] as const;
+const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId'] as const;
+
+/* ---------------------------------------- operations ---------------------------------------- */
+
+export const LAYOUT_OPS = {
+  create_scene: z.strictObject({
+    op: z.literal('create_scene'),
+    sceneId: id,
+    shotId: id,
+    name: plainText(LIMITS.nameLength).optional(),
+  }),
+  reset_scene: z.strictObject({ op: z.literal('reset_scene'), sceneId: id }),
+  set_environment: z.strictObject({
+    op: z.literal('set_environment'),
+    sceneId: id,
+    kit: z.union([kitAsset, z.literal('none')]).optional(),
+    lighting: z.enum(LAYOUT_LIGHTING_IDS as [LightingPresetId, ...LightingPresetId[]]).optional(),
+    sunAzimuthDeg: num(-360, 360).optional(),
+    sunElevationDeg: num(-10, 90).optional(),
+    fog: num(0, 1).optional(),
+  }),
+  add_entity: z.strictObject({
+    op: z.literal('add_entity'),
+    sceneId: id,
+    entityId: id,
+    assetId: placeableAsset,
+    x: coord,
+    z: coord,
+    y: entityY.optional(),
+    headingDeg: heading.optional(),
+    scale: scale.optional(),
+    label: plainText(LIMITS.labelLength).optional(),
+    color: color.optional(),
+  }),
+  move_entity: z
+    .strictObject({
+      op: z.literal('move_entity'),
+      entityId: id,
+      x: coord.optional(),
+      z: coord.optional(),
+      y: entityY.optional(),
+      headingDeg: heading.optional(),
+      scale: scale.optional(),
+    })
+    .refine((op) => changesSomething(op, MOVE_FIELDS), NOTHING_TO_CHANGE),
+  set_label: z.strictObject({
+    op: z.literal('set_label'),
+    entityId: id,
+    label: z.union([plainText(LIMITS.labelLength), z.null()]),
+    color: color.optional(),
+  }),
+  remove_entity: z.strictObject({ op: z.literal('remove_entity'), entityId: id }),
+  attach_entity: z.strictObject({ op: z.literal('attach_entity'), entityId: id, parentId: z.union([id, z.null()]) }),
+  add_mark: z.strictObject({ op: z.literal('add_mark'), shotId: id, entityId: id, mark: actorMark }),
+  update_mark: z
+    .strictObject({
+      op: z.literal('update_mark'),
+      shotId: id,
+      entityId: id,
+      markId: actorMarkId,
+      time: time.optional(),
+      x: coord.optional(),
+      z: coord.optional(),
+      y: entityY.optional(),
+      gait: gait.optional(),
+      holdS: hold.optional(),
+      /** null lets the entity keep the heading it arrived with. */
+      faceHeadingDeg: z.union([heading, z.null()]).optional(),
+      easeIn: ease.optional(),
+      easeOut: ease.optional(),
+      /** null or [] makes the path to this mark straight again. */
+      via: z.union([via, z.null()]).optional(),
+    })
+    .refine((op) => changesSomething(op, MARK_FIELDS), NOTHING_TO_CHANGE),
+  remove_mark: z.strictObject({ op: z.literal('remove_mark'), shotId: id, entityId: id, markId: actorMarkId }),
+  set_marks: z.strictObject({
+    op: z.literal('set_marks'),
+    shotId: id,
+    entityId: id,
+    marks: z.array(actorMark).max(LIMITS.marksPerOp),
+  }),
+  shift_marks: z.strictObject({
+    op: z.literal('shift_marks'),
+    shotId: id,
+    entityId: id,
+    byS: num(-LIMITS.shotDurationMaxS, LIMITS.shotDurationMaxS),
+    fromS: time.optional(),
+  }),
+  apply_motion_preset: z.strictObject({
+    op: z.literal('apply_motion_preset'),
+    shotId: id,
+    entityIds: z.array(id).min(1).max(LIMITS.entitiesPerScene),
+    presetId: z.string().refine((value) => LAYOUT_MOTION_PRESET_IDS.has(value), 'unknown motion preset id'),
+    startS: time.optional(),
+  }),
+  apply_action_preset: z.strictObject({
+    op: z.literal('apply_action_preset'),
+    shotId: id,
+    entityId: id,
+    presetId: z.string().refine((value) => LAYOUT_ACTION_PRESET_IDS.has(value), 'unknown action preset id'),
+  }),
+  stage_routine: z.strictObject({
+    op: z.literal('stage_routine'),
+    shotId: id,
+    kind: routineKind,
+    performers: z.number().int().min(1).max(LIMITS.entitiesPerScene),
+    idPrefix: id,
+    x: coord,
+    z: coord,
+    headingDeg: heading.optional(),
+    style: z.string().max(32).optional(),
+    formation: z.enum(['line', 'twoRows', 'vShape', 'circle', 'diamond']).optional(),
+    ending: z.string().max(32).optional(),
+    bpm: num(60, 200).optional(),
+    canon: z.boolean().optional(),
+    mirror: z.boolean().optional(),
+    formationChange: z.boolean().optional(),
+    seed: seed.optional(),
+    labels: z.array(plainText(LIMITS.labelLength)).max(LIMITS.entitiesPerScene).optional(),
+  }),
+  choreograph_entities: z.strictObject({
+    op: z.literal('choreograph_entities'),
+    shotId: id,
+    entityIds: z.array(id).min(1).max(LIMITS.performers.dance),
+    kind: z.enum(['dance', 'fight', 'chase']),
+    style: z.string().max(32).optional(),
+    ending: z.string().max(32).optional(),
+    bpm: num(60, 200).optional(),
+    seed: seed.optional(),
+  }),
+  create_shot: z.strictObject({
+    op: z.literal('create_shot'),
+    sceneId: id,
+    shotId: id,
+    name: plainText(LIMITS.nameLength).optional(),
+    durationS: num(LIMITS.shotDurationMinS, LIMITS.shotDurationMaxS).optional(),
+    copyCameraFrom: id.optional(),
+  }),
+  update_shot: z
+    .strictObject({
+      op: z.literal('update_shot'),
+      shotId: id,
+      name: plainText(LIMITS.nameLength).optional(),
+      durationS: num(LIMITS.shotDurationMinS, LIMITS.shotDurationMaxS).optional(),
+      fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
+      aspect: z.enum(LAYOUT_ASPECT_IDS as [AspectId, ...AspectId[]]).optional(),
+      notes: plainText(LIMITS.notesLength).optional(),
+    })
+    .refine((op) => changesSomething(op, SHOT_FIELDS), NOTHING_TO_CHANGE),
+  delete_shot: z.strictObject({ op: z.literal('delete_shot'), shotId: id }),
+  set_camera: z.strictObject({ op: z.literal('set_camera'), shotId: id, mark: staticCamera }),
+  add_camera_mark: z.strictObject({ op: z.literal('add_camera_mark'), shotId: id, mark: cameraMark }),
+  update_camera_mark: z
+    .strictObject({
+      op: z.literal('update_camera_mark'),
+      shotId: id,
+      markId: cameraMarkId,
+      time: time.optional(),
+      x: coord.optional(),
+      y: cameraY.optional(),
+      z: coord.optional(),
+      panDeg: heading.optional(),
+      tiltDeg: num(-90, 90).optional(),
+      lookAt: lookAt.optional(),
+      rollDeg: num(-90, 90).optional(),
+      focalLengthMm: focal.optional(),
+      holdS: hold.optional(),
+      easeIn: ease.optional(),
+      easeOut: ease.optional(),
+    })
+    .refine((op) => changesSomething(op, CAMERA_MARK_FIELDS), NOTHING_TO_CHANGE)
+    .refine(aimNotBoth, AIM_NOT_BOTH),
+  remove_camera_mark: z.strictObject({ op: z.literal('remove_camera_mark'), shotId: id, markId: cameraMarkId }),
+  set_camera_marks: z.strictObject({
+    op: z.literal('set_camera_marks'),
+    shotId: id,
+    marks: z.array(cameraMark).max(LIMITS.cameraMarksPerOp),
+  }),
+  set_camera_options: z
+    .strictObject({
+      op: z.literal('set_camera_options'),
+      shotId: id,
+      sensor: z.enum(LAYOUT_SENSOR_IDS as [SensorId, ...SensorId[]]).optional(),
+      rig: z.enum(LAYOUT_RIG_IDS as [RigId, ...RigId[]]).optional(),
+      rigIntensity: num(0, 1).optional(),
+      mountEntityId: z.union([id, z.null()]).optional(),
+    })
+    .refine((op) => changesSomething(op, CAMERA_OPTION_FIELDS), NOTHING_TO_CHANGE),
+  apply_camera_move: z.strictObject({
+    op: z.literal('apply_camera_move'),
+    shotId: id,
+    presetId: z.string().refine((value) => LAYOUT_CAMERA_MOVE_IDS.has(value), 'unknown camera move id'),
+    subjectId: id,
+  }),
+  aim_lock: z.strictObject({ op: z.literal('aim_lock'), shotId: id, subjectId: z.union([id, z.null()]) }),
+  frame_subject: z.strictObject({
+    op: z.literal('frame_subject'),
+    shotId: id,
+    subjectIds: z.array(id).min(1).max(6),
+    size: shotSize.optional(),
+    angle: z
+      .enum([
+        'front',
+        'three_quarter_left',
+        'three_quarter_right',
+        'left',
+        'right',
+        'back',
+        'over_shoulder',
+        'top_down',
+      ])
+      .optional(),
+    height: z.enum(['eye', 'low', 'high']).optional(),
+    atS: time.optional(),
+    focalLengthMm: focal.optional(),
+    mode: z.enum(['replace', 'add_mark']).optional(),
+  }),
+} as const;
+
+export type LayoutOpName = keyof typeof LAYOUT_OPS;
+export const LAYOUT_OP_NAMES = Object.keys(LAYOUT_OPS) as LayoutOpName[];
+export type LayoutOpOf<K extends LayoutOpName> = z.output<(typeof LAYOUT_OPS)[K]>;
+export type LayoutOp = { [K in LayoutOpName]: LayoutOpOf<K> }[LayoutOpName];
+export type LayoutActorMarkInput = z.output<typeof actorMark>;
+export type LayoutCameraMarkInput = z.output<typeof cameraMark>;
+
+/** One line per operation: what it does. The assistant's prompt and an agent's tool list are built from these. */
+export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
+  create_scene: 'new scene with one empty master take and one 8 s shot (24 fps, 16:9)',
+  reset_scene: 'remove every entity and mark from the scene; shots stay, their cameras are cleared',
+  set_environment: 'set the environment kit (an env.* asset, or "none"), lighting, sun and fog',
+  add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
+  move_entity: 'move or turn an entity; its marks move with it by the same offset, and a rider moves on what it rides',
+  set_label: "set or clear an entity's label",
+  remove_entity: 'delete an entity, its marks and any camera aim on it; a camera that rode it stays where it was, on sticks',
+  attach_entity: 'make an entity ride another (driver in a car); null detaches',
+  add_mark:
+    'add one blocking mark (be at x,z at time, arriving with gait); replaces a mark at the same time. Shots of a scene share their marks, so the time must be inside every shot of the scene',
+  update_mark: 'change one mark by its id: its time, place, gait, hold, facing, easing or path; the id stays',
+  remove_mark:
+    "delete one mark by its id; the mark at 0 s is the entity's start, and removing it puts the start back where the entity stands",
+  set_marks: "replace an entity's whole list of marks ([] clears it)",
+  shift_marks: "move an entity's marks later (+) or earlier (-) by byS seconds, those at or after fromS",
+  apply_motion_preset: 'people perform a motion preset in place (replaces their marks)',
+  apply_action_preset: 'an entity follows an action path from where it stands (replaces its marks)',
+  stage_routine: 'spawn performers that dance, fight or chase (or cars in a car chase) for the whole shot',
+  choreograph_entities:
+    'give existing people a dance, fight or chase routine; someone standing too far from it to be there at once runs to it first',
+  create_shot: "new shot in a scene (shares the scene's blocking; its own camera)",
+  update_shot: "set the shot's duration, fps, aspect, name or notes; a shot is not cut shorter than the marks it films",
+  delete_shot: 'delete a shot (not the last one of a scene)',
+  set_camera: 'one static camera for the whole shot (replaces camera marks)',
+  add_camera_mark: 'add one camera key (position, aim, lens at a time); replaces a key at the same time',
+  update_camera_mark:
+    'change one camera key by its id: its time, position, aim, roll, lens, hold or easing; the id stays',
+  remove_camera_mark: 'delete one camera key by its id',
+  set_camera_marks: "replace the shot's camera keys ([] clears)",
+  set_camera_options:
+    'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle',
+  apply_camera_move: 'a camera-move preset built around a subject over the whole shot (replaces camera keys)',
+  aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
+  frame_subject:
+    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS)',
+};

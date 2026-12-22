@@ -1,0 +1,242 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
+import {
+  forgetLayoutCreateKey,
+  keepLayoutCreateKey,
+  readLayoutCreateKey,
+  readLayoutCreateMark,
+  storedLayoutEntryState,
+  withLayoutCreateMark,
+  type LayoutEntryPlace,
+} from '@/lib/layout-studio-entry-state';
+import type { LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
+import { createLayoutStudioController } from '@/lib/layout-studio-controller';
+import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS, layoutLeavingNeedsAnAnswer } from '@/lib/layout-studio-save-coordinator';
+import { buildSampleLayout, SAMPLE_LAYOUT_SCENE_ID, SAMPLE_LAYOUT_SHOT_ID } from '@/lib/layout-studio-sample-scene';
+import { createLayoutStudioStore, initialLayoutStudioState, type LayoutStudioState } from '@/lib/layout-studio-store';
+
+import { sampleStudioStore } from './layout-studio-test-support';
+
+// What the review of pull request 1132 found in the ways out of the studio and back into it.
+
+afterEach(() => vi.useRealTimers());
+
+function studio(more: Partial<LayoutStudioState> = {}, store = sampleStudioStore(more)) {
+  vi.useFakeTimers();
+  const controller = createLayoutStudioController(store);
+  const api = {
+    create: vi.fn<LayoutStudioApi['create']>(async () => ({ ok: true, id: 'layout-1', docVersion: 1, replayed: false })),
+    save: vi.fn<LayoutStudioApi['save']>(async (_id, input) => ({ ok: true, id: 'layout-1', docVersion: input.docVersion + 1, replayed: false })),
+    load: vi.fn<LayoutStudioApi['load']>(async () => ({ ok: false, reason: 'missing' })),
+  };
+  const onStored = vi.fn();
+  const onCreateKey = vi.fn();
+  let keys = 0;
+  const saves = createLayoutSaveCoordinator({
+    store,
+    api,
+    onStored,
+    onCreateKey,
+    replaceDocument: controller.replaceDocument,
+    copyTitle: (title) => `${title} (copy)`,
+    newKey: () => `key-${++keys}`,
+  });
+  const stop = saves.start();
+  const wait = () => vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS);
+  return { store, controller, api, saves, onStored, onCreateKey, stop, wait };
+}
+
+const failed: LayoutSaveAnswer = { ok: false, reason: 'failed', code: null, message: '' };
+
+describe('whether leaving the studio has to be asked about', () => {
+  const state = (more: Partial<LayoutStudioState>) => sampleStudioStore(more).getState();
+
+  it('is asked where what is open is not stored and leaving would not store it', () => {
+    expect(layoutLeavingNeedsAnAnswer(state({ saveState: 'conflict' }))).toBe(true);
+    expect(layoutLeavingNeedsAnAnswer(state({ saveState: 'failed', saveProblem: { kind: 'failed' } }))).toBe(true);
+    expect(layoutLeavingNeedsAnAnswer(state({ saveState: 'failed', saveProblem: { kind: 'missing' } }))).toBe(true);
+    expect(layoutLeavingNeedsAnAnswer(state({ saveState: 'failed', saveProblem: { kind: 'refused', code: 'LAYOUT_STORAGE_FULL', message: '' } }))).toBe(true);
+  });
+
+  it('is not asked where leaving sends what is unsaved, or there is nothing to lose', () => {
+    // Another page of the app does not end a request: what is unsaved is sent as the studio goes.
+    for (const saveState of ['local', 'saved', 'unsaved', 'saving'] as const) {
+      expect(layoutLeavingNeedsAnAnswer(state({ saveState })), saveState).toBe(false);
+    }
+    expect(layoutLeavingNeedsAnAnswer(state({ saveState: 'failed', readOnly: true }))).toBe(false);
+    expect(layoutLeavingNeedsAnAnswer({ ...state({ saveState: 'conflict' }), doc: null })).toBe(false);
+  });
+});
+
+describe('a new layout that the page is opened on again before its first save was answered', () => {
+  const start = () => ({ title: 'Untitled layout', doc: buildSampleLayout(), sceneId: SAMPLE_LAYOUT_SCENE_ID, shotId: SAMPLE_LAYOUT_SHOT_ID });
+  const opening = () => studio({}, createLayoutStudioStore(initialLayoutStudioState({ loadState: 'loading' })));
+
+  it('tells the page the key of a new layout at its first change, before anything is sent, once', async () => {
+    const { controller, api, onCreateKey, saves, wait } = studio();
+    api.create.mockResolvedValueOnce(failed);
+    expect(onCreateKey).not.toHaveBeenCalled();
+    // At the change, not at the send: a creator who leaves within the save's pause has left by
+    // the time the create goes, and the entry they left could no longer be written on.
+    controller.setLabel('kenji', 'K');
+    expect(onCreateKey).toHaveBeenCalledTimes(1);
+    expect(onCreateKey).toHaveBeenCalledWith('key-1');
+    expect(api.create).not.toHaveBeenCalled();
+    await wait();
+    expect(api.create.mock.calls[0][1]).toMatchObject({ idempotencyKey: 'key-1' });
+    await saves.retry();
+    expect(api.create.mock.calls[1][1]).toMatchObject({ idempotencyKey: 'key-1' });
+    expect(onCreateKey).toHaveBeenCalledTimes(1);
+
+    // A stored layout has no create, and so no key.
+    const kept = studio({ layoutId: 'layout-1', docVersion: 2, saveState: 'saved' });
+    kept.controller.setLabel('kenji', 'K');
+    await kept.wait();
+    expect(kept.onCreateKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps the key with the history entry, and lets it go when the entry names the stored layout', () => {
+    const next = { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: ['', {}], layoutStudioLeaveGuardPage: 'g1' };
+    expect(readLayoutCreateMark(null)).toBeNull();
+    expect(readLayoutCreateMark(next)).toBeNull();
+    expect(readLayoutCreateMark({ layoutStudioCreate: '' })).toBeNull();
+    const marked = withLayoutCreateMark(next, 'key-1');
+    // Everything of the entry stays, Next's fields included: the write is not a navigation.
+    expect(marked).toEqual({ ...next, layoutStudioCreate: 'key-1' });
+    expect(readLayoutCreateMark(marked)).toBe('key-1');
+    expect(withLayoutCreateMark(null, 'key-1')).toEqual({ layoutStudioCreate: 'key-1' });
+    // Stored: no key, and without Next's fields, so Next writes them back and its router hears the address.
+    expect(storedLayoutEntryState(marked)).toEqual({ layoutStudioLeaveGuardPage: 'g1' });
+    expect(storedLayoutEntryState(null)).toEqual({});
+  });
+
+  it('keeps the key by the entry itself too, which outlasts a rewrite of the entry\'s state', () => {
+    // Next writes an entry's state again after a navigation onto it or a refresh, without what
+    // others put there: on a slow runner the key written on the state was gone by the reload.
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+    const place = (state: unknown, entryKey: string | null = 'entry-7'): LayoutEntryPlace => ({ state, entryKey, storage });
+    expect(readLayoutCreateKey(place(null))).toBeNull();
+
+    keepLayoutCreateKey(place({ __NA: true }), 'key-1');
+    // The state was rewritten without the mark: the entry still has its key.
+    expect(readLayoutCreateKey(place({ __NA: true }))).toBe('key-1');
+    // Another entry of the same address, a later "Blank layout", has none.
+    expect(readLayoutCreateKey(place({ __NA: true }, 'entry-8'))).toBeNull();
+    // Stored: forgotten, for this entry alone.
+    keepLayoutCreateKey(place(null, 'entry-9'), 'key-9');
+    forgetLayoutCreateKey(place({ __NA: true }));
+    expect(readLayoutCreateKey(place({ __NA: true }))).toBeNull();
+    expect(readLayoutCreateKey(place(null, 'entry-9'))).toBe('key-9');
+
+    // A browser with no key for its entries, or no storage, has the mark on the state and no more.
+    const bare: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-2'), entryKey: null, storage: null };
+    keepLayoutCreateKey(bare, 'key-2');
+    expect(readLayoutCreateKey(bare)).toBe('key-2');
+    expect(readLayoutCreateKey({ state: null, entryKey: null, storage })).toBeNull();
+    // Storage that throws (a tab that forbids it) is no storage.
+    const broken = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    const denied: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-3'), entryKey: 'entry-7', storage: broken };
+    expect(() => keepLayoutCreateKey(denied, 'key-3')).not.toThrow();
+    expect(() => forgetLayoutCreateKey(denied)).not.toThrow();
+    expect(readLayoutCreateKey(denied)).toBe('key-3');
+  });
+
+  it('opens the layout the first create made, which holds the work, in place of starting another', async () => {
+    // A reload while it said Saving, or Back and then Forward: the create landed, and the page is
+    // on the new layout's address again with that create's key.
+    const { store, api, saves, onStored } = opening();
+    const stored = { ...buildSampleLayout(), name: 'Untitled layout' } as LayoutDoc;
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-7', docVersion: 3, replayed: true });
+    api.load.mockResolvedValueOnce({ ok: true, id: 'layout-7', title: 'Untitled layout', docVersion: 3, doc: stored });
+    await saves.resumeCreate('key-from-the-entry', start());
+
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.create.mock.calls[0][1]).toMatchObject({ idempotencyKey: 'key-from-the-entry' });
+    expect(api.load).toHaveBeenCalledWith('layout-7');
+    expect(onStored).toHaveBeenCalledWith('layout-7');
+    expect(store.getState()).toMatchObject({ loadState: 'ready', layoutId: 'layout-7', docVersion: 3, saveState: 'saved', doc: stored });
+  });
+
+  it('keeps the layout its question made, when the first create had not landed', async () => {
+    const { store, api, saves, onStored } = opening();
+    const begin = start();
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-8', docVersion: 1, replayed: false });
+    await saves.resumeCreate('key-from-the-entry', begin);
+    expect(api.load).not.toHaveBeenCalled();
+    expect(onStored).toHaveBeenCalledWith('layout-8');
+    expect(store.getState()).toMatchObject({ loadState: 'ready', title: 'Untitled layout', layoutId: 'layout-8', docVersion: 1, saveState: 'saved', doc: begin.doc });
+  });
+
+  it('opens as new when it cannot ask, and never writes over the earlier layout if that turns out to exist', async () => {
+    const { store, controller, api, saves, onStored, wait } = opening();
+    api.create.mockResolvedValueOnce(failed);
+    await saves.resumeCreate('key-from-the-entry', start());
+    expect(store.getState()).toMatchObject({ loadState: 'ready', layoutId: null, saveState: 'local' });
+    expect(onStored).not.toHaveBeenCalled();
+
+    // The next change is a create under the same key. It is answered with the layout the first
+    // create made, which holds other work than what is open: a choice, not an overwrite.
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-7', docVersion: 3, replayed: true });
+    controller.setLabel('kenji', 'LATER');
+    await wait();
+    expect(api.create.mock.calls[1][1]).toMatchObject({ idempotencyKey: 'key-from-the-entry' });
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-7', docVersion: 3, saveState: 'conflict' });
+    expect(onStored).toHaveBeenCalledWith('layout-7');
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('saves still on their way as the studio is left', () => {
+  it('are waited for by whoever reads the list next, for a while and no longer', async () => {
+    vi.useFakeTimers();
+    // Nothing on its way: no wait.
+    expect(await layoutSavesSettled(4000)).toBe(true);
+
+    let land!: () => void;
+    trackLayoutSave(new Promise<void>((resolve) => (land = resolve)));
+    let answered: boolean | null = null;
+    void layoutSavesSettled(4000).then((settled) => (answered = settled));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(answered).toBeNull();
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered).toBe(true);
+
+    // A save that hangs does not hold the list: it is read, and read again when the save lands.
+    let late!: () => void;
+    trackLayoutSave(new Promise<void>((resolve) => (late = resolve)));
+    let first: boolean | null = null;
+    void layoutSavesSettled(4000).then((settled) => (first = settled));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(first).toBe(false);
+    let second: boolean | null = null;
+    void layoutSavesSettled().then((settled) => (second = settled));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(second).toBeNull();
+    late();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second).toBe(true);
+    // A save that fails has settled too.
+    trackLayoutSave(Promise.reject(new Error('offline')));
+    expect(await layoutSavesSettled(4000)).toBe(true);
+  });
+});

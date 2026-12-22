@@ -1,0 +1,257 @@
+'use client';
+
+import { useEffect, useId, useRef, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
+
+import { Button, SegmentedControl, StatusCallout, type SegmentedControlOption } from '@/components/DesignSystem';
+import { createViewportHost } from '@/lib/layout-studio-store';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
+import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
+import { layoutClipSize } from '@/lib/layout-export-plan';
+import { shotOf, type LayoutCleanFrameSource, type ViewportGesture } from '@/lib/layout-view-host';
+import { createCleanFrameTarget, renderCleanFrame, type CleanFrameTarget } from '@/lib/layout-view-stills';
+import { SceneManager } from '@/vendor/blockout/viewport/SceneManager';
+
+import { LAYOUT_STUDIO_VIEW_CLASS } from './layout-studio-frame';
+
+type WhichView = 'free' | 'camera';
+
+const CANVAS_FOCUS_RING = { outline: '2px solid var(--ui-focus)', outlineOffset: '-2px' } as const;
+
+const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
+  { value: 'free', label: LAYOUT_STUDIO_WORDS.view.freeView },
+  { value: 'camera', label: LAYOUT_STUDIO_WORDS.view.cameraView },
+];
+
+/**
+ * The 3D view's place on the page. It makes one canvas and one SceneManager for as long as it is
+ * mounted, and nothing about the studio's modes or panels ever remounts it: the manager is a plain
+ * class that reads the store itself, so React has nothing to re-render here when the scene changes.
+ *
+ * The canvas is made here rather than drawn by React, one per manager, because a manager gives its
+ * WebGL context back when it is disposed and a canvas whose context is gone cannot be given another.
+ */
+export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode }) {
+  const store = useLayoutStudioStore();
+  const { controller, deliver } = useLayoutStudioActions();
+  const wellRef = useRef<HTMLDivElement | null>(null);
+  const descriptionId = useId();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [canvasFocused, setCanvasFocused] = useState(false);
+  const lookThrough = useLayoutStudio((state) => state.lookThrough);
+  const delivering = useLayoutStudio((state) => state.mode === 'deliver');
+
+  useEffect(() => {
+    const well = wellRef.current;
+    if (!well) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'absolute inset-0 block h-full w-full touch-none outline-none';
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'application');
+    canvas.setAttribute('aria-label', LAYOUT_STUDIO_WORDS.view.label);
+    canvas.setAttribute('aria-describedby', descriptionId);
+    canvas.dataset.layoutStudioCanvas = '';
+    // Only a focus that came from the keyboard draws a ring, as everywhere else in the app.
+    const onFocus = () => setCanvasFocused(canvas.matches(':focus-visible'));
+    const onBlur = () => setCanvasFocused(false);
+    canvas.addEventListener('focus', onFocus);
+    canvas.addEventListener('blur', onBlur);
+    well.prepend(canvas);
+
+    // What the view reported, kept only for the E2E spec's handle (below).
+    const reported: ViewportGesture[] = [];
+    let view: SceneManager;
+    try {
+      view = new SceneManager(
+        canvas,
+        createViewportHost(store, (gesture) => {
+          if (reported.length < 100) reported.push(gesture);
+          // The view says what the hand did; the controller decides what it does to the layout.
+          controller.gesture(gesture);
+        }),
+      );
+    } catch (error) {
+      // No WebGL here: the browser refused the canvas a 3D context.
+      canvas.remove();
+      setFailed(true);
+      window.reportError?.(error);
+      return;
+    }
+
+    controller.attachView(view);
+    view.setGizmoMode(store.getState().gizmo);
+    const unsubscribeGizmo = store.subscribe((state, previous) => {
+      if (state.gizmo !== previous.gizmo) view.setGizmoMode(state.gizmo);
+    });
+
+    // The clip's own picture. One target for as long as the view lives, made when first asked for:
+    // Deliver shows its canvas, the export encodes it, and the spec's handle reads it.
+    let cleanTarget: CleanFrameTarget | null = null;
+    const targets = { get: (): CleanFrameTarget => (cleanTarget ??= createCleanFrameTarget()), made: () => cleanTarget !== null };
+    const frames: LayoutCleanFrameSource = {
+      get canvas() {
+        return targets.get().canvas;
+      },
+      draw(time, width, height) {
+        renderCleanFrame(view, targets.get(), { time, width, height, look: 'flat' });
+      },
+    };
+    deliver.attachFrames(frames);
+
+    // Deliver: the live view stands down and the clip's canvas takes its place, drawn again
+    // whenever the playhead or the layout changes. What is on screen is what is exported.
+    const showClip = (on: boolean) => {
+      view.suspendLive = on;
+      canvas.style.display = on ? 'none' : '';
+      if (on) {
+        const clip = frames.canvas;
+        clip.className = 'absolute inset-0 block h-full w-full';
+        clip.style.objectFit = 'contain';
+        clip.setAttribute('role', 'img');
+        clip.setAttribute('aria-label', LAYOUT_STUDIO_WORDS.deliver.viewLabel);
+        clip.dataset.layoutStudioClipCanvas = '';
+        well.prepend(clip);
+      } else {
+        cleanTarget?.canvas.remove();
+        view.requestRender();
+      }
+    };
+    const drawClip = () => {
+      const state = store.getState();
+      const shot = shotOf(state);
+      if (!shot) return;
+      const { width, height } = layoutClipSize(shot.aspect);
+      frames.draw(state.time, width, height);
+    };
+    if (store.getState().mode === 'deliver') {
+      showClip(true);
+      drawClip();
+    }
+    const unsubscribeDeliver = store.subscribe((state, previous) => {
+      const on = state.mode === 'deliver';
+      const was = previous.mode === 'deliver';
+      if (on !== was) showClip(on);
+      // While an export draws, the canvas is the export's.
+      if (!on || state.deliver.phase === 'drawing') return;
+      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || previous.deliver.phase === 'drawing') {
+        drawClip();
+      }
+    });
+
+    // The sign that the page's script has run and the scene is on screen; the E2E spec waits for it.
+    const markReady = () => {
+      canvas.dataset.ready = 'true';
+    };
+    if (view.counts.frames > 0) markReady();
+    else view.onFirstFrame = markReady;
+
+    // A handle for the E2E spec, set further down.
+    let removeTestHandle: (() => void) | null = null;
+    let unmounted = false;
+    let takenDown = false;
+    /** Takes the view off the page, once: by the cleanup, or at once when its context is lost. */
+    const takeDown = () => {
+      if (takenDown) return;
+      takenDown = true;
+      // Before the manager gives its context back, or that would read as a lost context.
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('focus', onFocus);
+      canvas.removeEventListener('blur', onBlur);
+      setCanvasFocused(false);
+      removeTestHandle?.();
+      removeTestHandle = null;
+      unsubscribeGizmo();
+      unsubscribeDeliver();
+      // The export draws its frames with this view: with the view gone it has none to draw.
+      deliver.attachFrames(null);
+      // The controller asks the view where it is looking: a view that is gone is no longer its view.
+      controller.attachView(null);
+      cleanTarget?.canvas.remove();
+      cleanTarget?.dispose();
+      view.dispose();
+      canvas.remove();
+    };
+
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      // A view that says it failed must not go on running under its own message: the clock stops,
+      // and the dead canvas leaves the page, so nothing draws, nothing ticks, and a keyboard or a
+      // screen reader finds no "application" behind the card. Reload makes a new one.
+      store.setState({ playing: false });
+      takeDown();
+      setFailed(true);
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+
+    // The handle for the E2E spec. The first test is one a production build settles to false, so
+    // the branch, the import in it and the module it names are all left out of that build.
+    if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1') {
+      void import('@/lib/layout-studio-test-handle').then(({ createLayoutStudioTestHandle, LAYOUT_STUDIO_TEST_GLOBAL }) => {
+        if (unmounted || takenDown) return;
+        const handle = { ...createLayoutStudioTestHandle(view, store, reported, controller, targets), deliver };
+        const globals = window as unknown as Record<string, unknown>;
+        globals[LAYOUT_STUDIO_TEST_GLOBAL] = handle;
+        removeTestHandle = () => {
+          if (globals[LAYOUT_STUDIO_TEST_GLOBAL] === handle) delete globals[LAYOUT_STUDIO_TEST_GLOBAL];
+        };
+      });
+    }
+
+    return () => {
+      unmounted = true;
+      takeDown();
+    };
+  }, [store, controller, deliver, descriptionId, attempt]);
+
+  return (
+    <div
+      ref={wellRef}
+      className={`${LAYOUT_STUDIO_VIEW_CLASS} bg-[var(--ui-surface-inset)]`}
+      // The canvas's focus ring, drawn on the well inside its rounded corners: the canvas fills
+      // the well, so a ring of its own would be cut off by it.
+      style={canvasFocused ? CANVAS_FOCUS_RING : undefined}
+      data-layout-studio-view
+    >
+      <p id={descriptionId} className="sr-only">
+        {LAYOUT_STUDIO_WORDS.view.description}
+      </p>
+      {failed ? (
+        <div className="absolute inset-0 flex items-center justify-center p-6">
+          <StatusCallout
+            tone="danger"
+            icon={TriangleAlert}
+            title={LAYOUT_STUDIO_WORDS.viewFailed.title}
+            body={LAYOUT_STUDIO_WORDS.viewFailed.body}
+            action={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setFailed(false);
+                  setAttempt((count) => count + 1);
+                }}
+              >
+                {LAYOUT_STUDIO_WORDS.viewFailed.retry}
+              </Button>
+            }
+            className="max-w-xl"
+          />
+        </div>
+      ) : delivering ? null : (
+        <div className="absolute left-3 top-3">
+          <SegmentedControl<WhichView>
+            options={VIEW_OPTIONS}
+            value={lookThrough ? 'camera' : 'free'}
+            onChange={(value) => store.setState({ lookThrough: value === 'camera' })}
+            ariaLabel={LAYOUT_STUDIO_WORDS.view.whichView}
+            size="compact"
+            fill={false}
+          />
+        </div>
+      )}
+      {/* What the studio has to say over the view: a save that waits on a choice. */}
+      {overlay}
+    </div>
+  );
+}

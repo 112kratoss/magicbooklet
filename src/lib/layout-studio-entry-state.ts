@@ -1,0 +1,89 @@
+// What the studio writes on its history entry: the key of a new layout's create, kept with the
+// entry the new layout was opened on, and the entry's state once the layout is stored. Pure: the
+// page hands in `history.state` and writes back what these answer.
+//
+// The key lives with the history entry, not with the address. Every new blank layout has the same
+// address, so the address cannot tell this entry's layout from the next one's; an entry's state
+// survives a reload and comes back with Back and Forward, and a fresh "Blank layout" is a fresh
+// entry with no key.
+//
+// It is kept in two places. On the entry's state, which every browser has; and, where the browser
+// names its entries (the Navigation API's `currentEntry.key`, the same through a reload and through
+// Back and Forward, another for every new entry), in the tab's session storage under that name.
+// The second is the one that holds: Next writes an entry's state again after a navigation onto it
+// or a refresh, and leaves out what others had put there, so a key kept on the state alone can be
+// gone by the time the page is reloaded (a slow CI runner met exactly that).
+
+export const LAYOUT_CREATE_MARK = 'layoutStudioCreate';
+
+const fields = (state: unknown): Record<string, unknown> => (typeof state === 'object' && state !== null ? { ...(state as Record<string, unknown>) } : {});
+
+/** The create key the entry carries, if a new layout opened on it has been changed. */
+export function readLayoutCreateMark(state: unknown): string | null {
+  const key = fields(state)[LAYOUT_CREATE_MARK];
+  return typeof key === 'string' && key !== '' ? key : null;
+}
+
+/** The entry's state with the create key on it, everything else as it was (Next's own fields too). */
+export function withLayoutCreateMark(state: unknown, key: string): Record<string, unknown> {
+  return { ...fields(state), [LAYOUT_CREATE_MARK]: key };
+}
+
+/**
+ * The entry's state once its new layout is stored and the address names it: the key is done with,
+ * and Next's two fields are left out so that Next's own `replaceState` writes them back and tells
+ * its router the new address (a state that carries `__NA` is passed straight through, and the
+ * router would go on holding the old one). Anything else on the entry stays.
+ */
+export function storedLayoutEntryState(state: unknown): Record<string, unknown> {
+  const kept = fields(state);
+  delete kept[LAYOUT_CREATE_MARK];
+  delete kept.__NA;
+  delete kept.__PRIVATE_NEXTJS_INTERNALS_TREE;
+  return kept;
+}
+
+/** Where a new layout's create key is kept: the entry's state, and storage under the entry's own key. */
+export interface LayoutEntryPlace {
+  /** `history.state` of the entry the page is on. */
+  state: unknown;
+  /** The entry's own key (`navigation.currentEntry.key`), or null where the browser gives none. */
+  entryKey: string | null;
+  /** The tab's session storage, or null where there is none. */
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+}
+
+const storedUnder = (entryKey: string): string => `${LAYOUT_CREATE_MARK}:${entryKey}`;
+
+/** The create key of the new layout this entry was opened on, from wherever it still is. */
+export function readLayoutCreateKey(place: LayoutEntryPlace): string | null {
+  if (place.entryKey && place.storage) {
+    try {
+      const kept = place.storage.getItem(storedUnder(place.entryKey));
+      if (kept) return kept;
+    } catch {
+      // Storage the tab may not use is no storage.
+    }
+  }
+  return readLayoutCreateMark(place.state);
+}
+
+/** Keeps the key under the entry's own key. The mark on the entry's state is the page's to write (`withLayoutCreateMark`). */
+export function keepLayoutCreateKey(place: LayoutEntryPlace, key: string): void {
+  if (!place.entryKey || !place.storage) return;
+  try {
+    place.storage.setItem(storedUnder(place.entryKey), key);
+  } catch {
+    // As above: the mark on the state still stands.
+  }
+}
+
+/** The entry's new layout is stored and the address names it: the key is done with. */
+export function forgetLayoutCreateKey(place: LayoutEntryPlace): void {
+  if (!place.entryKey || !place.storage) return;
+  try {
+    place.storage.removeItem(storedUnder(place.entryKey));
+  } catch {
+    // Nothing was kept there.
+  }
+}

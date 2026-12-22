@@ -1,0 +1,288 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+import { createLayoutDoc } from '@/lib/layout-doc';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { applyLayoutOps, type LayoutApplyResult } from '@/lib/layout-ops';
+import {
+  LAYOUT_REPORT_RENDER_LIMIT,
+  SIZE_FILL,
+  buildLayoutReport,
+  buildLayoutShotReport,
+  projectPoint,
+  renderLayoutReport,
+  sizeFromFill,
+  type LayoutProblemKind,
+} from '@/lib/layout-shot-report';
+import { verticalFov } from '@/vendor/blockout/engine/camera';
+
+// The shot report says what the camera sees without drawing anything (plan decision 4): who is in
+// frame, where and how large, how fast things move, and what is wrong. The engine has no
+// projection, so the report's own is checked against arithmetic done by hand, and its shot sizes
+// against the engine's framing: a subject framed at a size has to read back as that size.
+
+const ok = (result: LayoutApplyResult): LayoutDoc => {
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+};
+const build = (ops: unknown[], doc = createLayoutDoc()): LayoutDoc => ok(applyLayoutOps(doc, ops));
+const deg = Math.PI / 180;
+const person = (entityId: string, x: number, z: number, extra: Record<string, unknown> = {}) => ({
+  op: 'add_entity',
+  sceneId: 'sc1',
+  entityId,
+  assetId: 'person.man',
+  x,
+  z,
+  label: entityId,
+  ...extra,
+});
+const walkTo = (entityId: string, time: number, x: number, gait = 'walk') => ({
+  op: 'add_mark',
+  shotId: 'sh1',
+  entityId,
+  mark: { time, x, z: 0, gait },
+});
+const cameraAt = (x: number, y: number, z: number, lookAt: Record<string, unknown>) => ({
+  op: 'set_camera',
+  shotId: 'sh1',
+  mark: { x, y, z, lookAt },
+});
+const kinds = (doc: LayoutDoc, options = {}): LayoutProblemKind[] =>
+  buildLayoutShotReport(doc, 'sh1', options).problems.map((problem) => problem.kind);
+
+describe('projection, against cases computed by hand (Super 35, 35 mm)', () => {
+  // 16:9 crops the 24.89 x 18.66 mm gate to 24.89 x 14.0006 mm:
+  // tan(vfov / 2) = 14.0006 / 70 and tan(hfov / 2) = 24.89 / 70.
+  const vfov169 = verticalFov('super35', 35, '16:9');
+  const tanV = 24.89 / (16 / 9) / 70;
+  const tanH = 24.89 / 70;
+  const camera = (x: number, y: number, z: number, panDeg: number, tiltDeg: number, rollDeg = 0, vfov = vfov169) => ({
+    position: { x, y, z },
+    pan: panDeg * deg,
+    tilt: tiltDeg * deg,
+    roll: rollDeg * deg,
+    vfov,
+  });
+
+  it("starts from the engine's field of view, which is the gate arithmetic", () => {
+    expect(Math.tan(vfov169 / 2)).toBeCloseTo(tanV, 12);
+  });
+
+  it('puts a point straight ahead in the centre, at its depth', () => {
+    const p = projectPoint(camera(0, 1.6, 5, 0, 0), 16 / 9, { x: 0, y: 1.6, z: 0 });
+    expect(p.x).toBeCloseTo(0.5, 4);
+    expect(p.y).toBeCloseTo(0.5, 4);
+    expect(p.depth).toBeCloseTo(5, 4);
+  });
+
+  it('puts the frame edges at depth times the tangent of the half angle', () => {
+    expect(projectPoint(camera(0, 1.6, 5, 0, 0), 16 / 9, { x: 5 * tanH, y: 1.6, z: 0 }).x).toBeCloseTo(1, 4);
+    expect(projectPoint(camera(0, 1.6, 5, 0, 0), 16 / 9, { x: 0, y: 1.6 + 5 * tanV, z: 0 }).y).toBeCloseTo(0, 4);
+    // 1 m right at 5 m: ndc = 1 / (5 x 0.355571) = 0.562437, so x = 0.781219.
+    expect(projectPoint(camera(0, 1.6, 5, 0, 0), 16 / 9, { x: 1, y: 1.6, z: 0 }).x).toBeCloseTo(0.781219, 4);
+  });
+
+  it('pan +90 looks toward -X, with -Z on the right of frame', () => {
+    const p = projectPoint(camera(5, 1.6, 0, 90, 0), 16 / 9, { x: 0, y: 1.6, z: -1 });
+    expect(p.depth).toBeCloseTo(5, 4);
+    expect(p.x).toBeCloseTo(0.781219, 4);
+    expect(p.y).toBeCloseTo(0.5, 4);
+  });
+
+  it('tilt -45 from (0, 5, 5) centres the origin, and a point a metre further sits higher', () => {
+    const tilted = camera(0, 5, 5, 0, -45);
+    const origin = projectPoint(tilted, 16 / 9, { x: 0, y: 0, z: 0 });
+    expect(origin.x).toBeCloseTo(0.5, 4);
+    expect(origin.y).toBeCloseTo(0.5, 4);
+    expect(origin.depth).toBeCloseTo(Math.SQRT2 * 5, 4);
+    // d = (0, -5, -6): along up (0, .7071, -.7071) it is 0.70711, along forward (0, -.7071, -.7071) 7.77817.
+    const further = projectPoint(tilted, 16 / 9, { x: 0, y: 0, z: -1 });
+    expect(further.y).toBeCloseTo((1 - 0.707107 / (7.778175 * tanV)) / 2, 4);
+    expect(further.y).toBeLessThan(0.5);
+  });
+
+  it('roll +90 turns screen-right toward world up', () => {
+    const p = projectPoint(camera(0, 1.6, 5, 0, 0, 90), 16 / 9, { x: 0, y: 2.1, z: 0 });
+    expect(p.x).toBeCloseTo((0.5 / (5 * tanH) + 1) / 2, 4);
+    expect(p.y).toBeCloseTo(0.5, 4);
+  });
+
+  it('9:16 keeps the whole gate height and narrows the width', () => {
+    const vfov = verticalFov('super35', 35, '9:16');
+    expect(Math.tan(vfov / 2)).toBeCloseTo(18.66 / 70, 12);
+    const edge = { x: 5 * (18.66 / 70) * (9 / 16), y: 1.6, z: 0 };
+    expect(projectPoint(camera(0, 1.6, 5, 0, 0, 0, vfov), 9 / 16, edge).x).toBeCloseTo(1, 4);
+  });
+
+  it('gives a point behind the camera a negative depth', () => {
+    expect(projectPoint(camera(0, 1.6, 5, 0, 0), 16 / 9, { x: 0, y: 1.6, z: 10 }).depth).toBeLessThan(0);
+  });
+});
+
+describe('shot sizes', () => {
+  it("takes its thresholds from the engine's table", () => {
+    expect(SIZE_FILL.FS).toBeCloseTo(0.92, 9);
+    expect(SIZE_FILL.MS).toBeCloseTo(0.92 / 0.45, 9);
+    expect(sizeFromFill(0.1)).toBe('EWS');
+    expect(sizeFromFill(0.9)).toBe('FS');
+    expect(sizeFromFill(2)).toBe('MS');
+    expect(sizeFromFill(20)).toBe('ECU');
+  });
+
+  const cases = ['EWS', 'WS', 'FS', 'MS', 'MCU', 'CU', 'ECU'].flatMap((size) =>
+    [24, 35, 85].map((focal) => [size, focal] as const),
+  );
+  it.each(cases)('a subject framed at %s on a %i mm lens reads back as that size, facing the camera', (size, focal) => {
+    const doc = build([
+      person('ana', 0, 0),
+      { op: 'frame_subject', shotId: 'sh1', subjectIds: ['ana'], size, focalLengthMm: focal },
+    ]);
+    const sample = buildLayoutShotReport(doc, 'sh1').subjects[0]!.samples[0]!;
+    expect(sample).toMatchObject({ inFrame: true, size, facing: 'front' });
+  });
+});
+
+describe('problems', () => {
+  it('overlap: two people on one spot, but not a metre apart', () => {
+    const lookAtA = cameraAt(0, 1.6, 6, { entityId: 'a' });
+    expect(kinds(build([person('a', 0, 0), person('b', 0.2, 0), lookAtA]))).toContain('overlap');
+    expect(kinds(build([person('a', 0, 0), person('b', 1, 0), lookAtA]))).not.toContain('overlap');
+  });
+
+  it('overlap: a car driving through a person, at the moment it does', () => {
+    const doc = build([
+      person('a', 0, 0),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'car', assetId: 'vehicle.sedan', x: -30, z: 0, headingDeg: -90 },
+      walkTo('car', 6, 30, 'run'),
+      cameraAt(0, 1.6, 12, { entityId: 'a' }),
+    ]);
+    const overlap = buildLayoutShotReport(doc, 'sh1').problems.find((problem) => problem.kind === 'overlap')!;
+    expect(overlap.t).toBeGreaterThan(2.5);
+    expect(overlap.t).toBeLessThan(3.5);
+    expect(overlap.entityIds).toEqual(['a', 'car']);
+  });
+
+  it('below the floor: a mark and a camera key under y = 0', () => {
+    const doc = build([person('a', 0, 0), walkTo('a', 4, 1), cameraAt(0, 1.6, 6, { entityId: 'a' })]);
+    // The operations and the validator refuse both, so the bad values are written straight in:
+    // the report has to stand on its own when it is handed a document that was not checked.
+    doc.scenes[0]!.blocking[0]!.tracks[0]!.marks[1]!.position.y = -1;
+    doc.scenes[0]!.shots[0]!.camera.marks[0]!.position.y = -0.5;
+    expect(kinds(doc).filter((kind) => kind === 'below_floor')).toHaveLength(2);
+  });
+
+  it('the camera inside an object', () => {
+    const doc = build([
+      person('a', 0, -6),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'van', assetId: 'vehicle.van', x: 0, z: 0 },
+      cameraAt(0, 1.2, 0.5, { entityId: 'a' }),
+    ]);
+    expect(kinds(doc)).toContain('camera_inside_object');
+  });
+
+  it('impossible speed: the operations take a hard sprint (under 1.5 times a run), the report flags it (over 1.2)', () => {
+    const wide = cameraAt(0, 1.6, 25, { x: 0, y: 1, z: 0 });
+    // 30 m in 3 s is 10 m/s on average and more at the peak of the easing: between 10.8 and 13.5.
+    expect(kinds(build([person('a', -15, 0), walkTo('a', 3, 15, 'run'), wide]))).toContain('impossible_speed');
+    expect(kinds(build([person('a', -15, 0), walkTo('a', 7, 15, 'run'), wide]))).not.toContain('impossible_speed');
+  });
+
+  it('gait warning: a walk at running pace', () => {
+    const doc = build([person('a', -10, 0), walkTo('a', 3, 10), cameraAt(0, 1.6, 20, { x: 0, y: 1, z: 0 })]);
+    const warning = buildLayoutShotReport(doc, 'sh1').problems.find((problem) => problem.kind === 'gait_speed');
+    expect(warning).toMatchObject({ severity: 'warning', entityIds: ['a'] });
+  });
+
+  it('never in frame: a labelled subject behind the camera', () => {
+    const doc = build([person('a', 0, 10), person('b', 0, -3), cameraAt(0, 1.6, 4, { entityId: 'b' })]);
+    const never = buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'never_in_frame');
+    expect(never.map((problem) => problem.entityIds)).toEqual([['a']]);
+  });
+
+  it('a still camera, only when a move was asked for', () => {
+    const still = build([person('a', 0, 0), cameraAt(0, 1.6, 5, { entityId: 'a' })]);
+    expect(kinds(still, { cameraMoveRequested: true })).toContain('static_camera');
+    expect(kinds(still)).not.toContain('static_camera');
+    const moving = build([{ op: 'apply_camera_move', shotId: 'sh1', presetId: 'slow-push-in', subjectId: 'a' }], still);
+    expect(kinds(moving, { cameraMoveRequested: true })).not.toContain('static_camera');
+  });
+
+  it('none, for two people facing each other in a clean two-shot', () => {
+    const doc = build([
+      person('a', -1, 0, { headingDeg: -90 }),
+      person('b', 1, 0, { headingDeg: 90 }),
+      { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a', 'b'], size: 'MS' },
+    ]);
+    expect(buildLayoutShotReport(doc, 'sh1').problems).toEqual([]);
+  });
+});
+
+describe('the report as a whole', () => {
+  it('reports every shot of a scene, each from its own camera over the same blocking', () => {
+    const doc = build([
+      person('a', -3, 0),
+      walkTo('a', 6, 3),
+      cameraAt(0, 1.6, 9, { x: 0, y: 1, z: 0 }),
+      { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2' },
+      { op: 'set_camera', shotId: 'sh2', mark: { x: 0, y: 1.6, z: -9, lookAt: { x: 0, y: 1, z: 0 } } },
+    ]);
+    const [front, back] = buildLayoutReport(doc);
+    expect([front!.shotId, back!.shotId]).toEqual(['sh1', 'sh2']);
+    expect(front!.subjects[0]!.travelledM).toBeCloseTo(back!.subjects[0]!.travelledM, 6);
+    // The same walk crosses frame left to right from the front and right to left from behind.
+    const across = (report: typeof front) =>
+      report!.subjects[0]!.samples.at(-1)!.screen!.x - report!.subjects[0]!.samples[0]!.screen!.x;
+    expect(across(front)).toBeGreaterThan(0);
+    expect(across(back)).toBeLessThan(0);
+  });
+
+  it('holds only finite numbers, whatever the shot', () => {
+    const doc = build([
+      person('a', 0, 0),
+      {
+        op: 'stage_routine',
+        shotId: 'sh1',
+        kind: 'chase',
+        performers: 3,
+        idPrefix: 'r',
+        x: 0,
+        z: -6,
+        labels: ['One', 'Two', 'Three'],
+      },
+      { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-360', subjectId: 'a' },
+    ]);
+    const report = buildLayoutShotReport(doc, 'sh1');
+    const bad: string[] = [];
+    JSON.stringify(report, (key, value) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) bad.push(key);
+      return value;
+    });
+    expect(bad).toEqual([]);
+    expect(report.subjects).toHaveLength(4);
+  });
+
+  it('throws for a shot the document does not have', () => {
+    expect(() => buildLayoutShotReport(createLayoutDoc(), 'nope')).toThrow('no shot "nope"');
+  });
+
+  it('as text stays under the limit even for a crowd, and says what it left out', () => {
+    const doc = build([
+      {
+        op: 'stage_routine',
+        shotId: 'sh1',
+        kind: 'dance',
+        performers: 30,
+        idPrefix: 'd',
+        x: 0,
+        z: 0,
+        labels: Array.from({ length: 30 }, (_, i) => `Dancer number ${i + 1}`),
+      },
+      cameraAt(0, 3, 18, { x: 0, y: 1, z: 0 }),
+    ]);
+    const text = renderLayoutReport(buildLayoutShotReport(doc, 'sh1'));
+    expect(text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
+    expect(text).toMatch(/more labelled subjects/);
+    expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks entities:30');
+  });
+});
