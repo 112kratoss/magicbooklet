@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  type AiUsageLedgerStartInput,
+  type AiUsageLedger,
   type HeldAiUsageLedger,
+  type HeldAiUsageLedgerStartInput,
   buildAiUsageReplayResponse,
   hashAiUsageLedgerIdempotencyKey,
   markAiUsageSucceeded,
@@ -10,11 +11,11 @@ import {
   settleHeldAiUsageLedger,
   startHeldAiUsageLedger,
 } from '@/lib/ai-usage-ledger';
-import { logBackendInfo } from '@/lib/backend-logger';
+import { logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 
-vi.mock('@/lib/backend-logger', () => ({ logBackendInfo: vi.fn() }));
+vi.mock('@/lib/backend-logger', () => ({ logBackendInfo: vi.fn(), logBackendWarning: vi.fn() }));
 
-const message: Omit<AiUsageLedgerStartInput, 'cost'> & { maxCost: number } = {
+const message: HeldAiUsageLedgerStartInput = {
   userId: 'user-1',
   maxCost: 400,
   feature: 'layout_assistant',
@@ -25,13 +26,14 @@ const message: Omit<AiUsageLedgerStartInput, 'cost'> & { maxCost: number } = {
   idempotencyKey: 'message-1',
 };
 const held: HeldAiUsageLedger = { eventId: 'usage-1', userId: 'user-1', heldCredits: 250, remainingCredits: 0 };
+const fixed: AiUsageLedger = { eventId: 'usage-1', userId: 'user-1', cost: 6, remainingCredits: 0 };
 
 function database(answer: unknown, error: { message: string } | null = null) {
-  const rpc = vi.fn(async () => ({ data: answer, error }));
+  const rpc = vi.fn<(fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>>(async () => ({ data: answer, error }));
   return { rpc, client: { rpc } as never };
 }
 
-beforeEach(() => { vi.mocked(logBackendInfo).mockClear(); });
+beforeEach(() => { vi.clearAllMocks(); });
 
 describe('starting a held AI charge', () => {
   it('asks the database to hold the worst case, under the message\'s hashed key', async () => {
@@ -72,6 +74,25 @@ describe('starting a held AI charge', () => {
     });
   });
 
+  it('says that something else is running, and the balance, where a short hold is refused beside it', async () => {
+    const { client } = database({ status: 'pending_elsewhere', remaining_credits: 1 });
+
+    await expect(startHeldAiUsageLedger(client, message)).rejects.toMatchObject({
+      name: 'AiUsageLedgerError',
+      status: 409,
+      code: 'AI_USAGE_PENDING_ELSEWHERE',
+      requiredCredits: undefined,
+      remainingCredits: 1,
+      message: 'Something else of yours is still running. Try again when it finishes.',
+    });
+  });
+
+  it('cannot be started without a key, since a repeat of a lost start would hold twice', () => {
+    // @ts-expect-error a held start names its key
+    const keyless: HeldAiUsageLedgerStartInput = { ...message, idempotencyKey: null };
+    expect(keyless.idempotencyKey).toBeNull();
+  });
+
   it('answers a repeat of a settled message with its charge and its reply', async () => {
     const { client } = database({
       status: 'succeeded_replay', event_id: 'usage-1', remaining_credits: 990, cost: 3, response_payload: { reply: 'Lowered.', remainingCredits: 997 },
@@ -101,7 +122,7 @@ describe('starting a held AI charge', () => {
 
 describe('settling a held AI charge', () => {
   const settledAnswer = {
-    status: 'succeeded', settled: true, event_id: 'usage-1', held_credits: 250, charged_credits: 3, returned_credits: 247, remaining_credits: 247,
+    status: 'succeeded', settled: true, event_id: 'usage-1', max_credits: 400, held_credits: 250, charged_credits: 3, returned_credits: 247, remaining_credits: 247,
   };
 
   it('sends what was used, and answers what was held, charged and returned', async () => {
@@ -116,6 +137,7 @@ describe('settling a held AI charge', () => {
       p_event_id: 'usage-1', p_actual_cost: 3, p_output_text: 'x'.repeat(5000), p_response_payload: { reply: 'Lowered.' },
     }]]);
     expect(logBackendInfo).not.toHaveBeenCalled();
+    expect(logBackendWarning).not.toHaveBeenCalled();
   });
 
   it('charges nothing for a message that used nothing', async () => {
@@ -134,24 +156,57 @@ describe('settling a held AI charge', () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
-  it('logs a message that used more than its hold, once', async () => {
-    const capped = { ...settledAnswer, charged_credits: 250, returned_credits: 0, remaining_credits: 0 };
+  it('tells a person with no more credits from a worst case that was too low, and notes what neither paid', async () => {
+    const short = { ...settledAnswer, held_credits: 1, charged_credits: 51, returned_credits: 0, remaining_credits: 0 };
+    await settleHeldAiUsageLedger(database(short).client, held, { actualCost: 300, outputText: 'done' });
 
-    await settleHeldAiUsageLedger(database(capped).client, held, { actualCost: 260, outputText: 'done' });
-    await settleHeldAiUsageLedger(database({ ...capped, status: 'already_succeeded', settled: false }).client, held, { actualCost: 260, outputText: 'done' });
-    await settleHeldAiUsageLedger(database(capped).client, held, { actualCost: 250, outputText: 'done' });
+    expect(vi.mocked(logBackendInfo).mock.calls).toEqual([['ai_usage_short_of_credits', {
+      eventId: 'usage-1', actualCost: 300, maxCredits: 400, heldCredits: 1, chargedCredits: 51,
+    }]]);
+    expect(logBackendWarning).not.toHaveBeenCalled();
 
-    expect(vi.mocked(logBackendInfo).mock.calls).toEqual([['ai_usage_above_hold', { eventId: 'usage-1', heldCredits: 250, actualCost: 260 }]]);
+    vi.clearAllMocks();
+    const capped = { ...settledAnswer, held_credits: 400, charged_credits: 400, returned_credits: 0 };
+    await settleHeldAiUsageLedger(database(capped).client, held, { actualCost: 410, outputText: 'done' });
+
+    expect(vi.mocked(logBackendWarning).mock.calls).toEqual([['ai_usage_above_maximum', {
+      eventId: 'usage-1', actualCost: 410, maxCredits: 400, heldCredits: 400, chargedCredits: 400,
+    }]]);
+    expect(logBackendInfo).not.toHaveBeenCalled();
+  });
+
+  it('notes nothing for a message paid in full above its hold, nor for a repeat', async () => {
+    const madeUp = { ...settledAnswer, held_credits: 1, charged_credits: 300, returned_credits: 0, remaining_credits: 100 };
+
+    await expect(settleHeldAiUsageLedger(database(madeUp).client, held, { actualCost: 300, outputText: 'done' })).resolves.toMatchObject({
+      heldCredits: 1, chargedCredits: 300, returnedCredits: 0, remainingCredits: 100,
+    });
+    await settleHeldAiUsageLedger(database({ ...madeUp, status: 'already_succeeded', settled: false }).client, held, { actualCost: 350, outputText: 'done' });
+
+    expect(logBackendInfo).not.toHaveBeenCalled();
+    expect(logBackendWarning).not.toHaveBeenCalled();
+  });
+
+  it('gives a hold that was refunded first a code of its own, which nothing is sent again for', async () => {
+    const refunded = { status: 'transition_conflict', settled: false, event_id: 'usage-1', current_status: 'refunded', refunded: true };
+
+    await expect(settleHeldAiUsageLedger(database(refunded).client, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
+      name: 'AiUsageLedgerError', status: 409, code: 'AI_USAGE_ALREADY_REFUNDED',
+    });
+    // A fixed charge's callers refund it after any failure, and still read the one code they know.
+    await expect(markAiUsageSucceeded(database(refunded).client, fixed, 'done')).rejects.toMatchObject({ status: 500, code: 'USAGE_EVENT_FAILED' });
   });
 
   it.each([
-    ['the sweep refunded it first', { status: 'transition_conflict', settled: false, event_id: 'usage-1', current_status: 'refunded' }],
-    ['the charge is a fixed one', { status: 'not_held', settled: false, event_id: 'usage-1', current_status: 'pending' }],
-    ['the answer is another charge\'s', { ...settledAnswer, event_id: 'usage-2' }],
-    ['the database gives no answer', null],
-  ])('throws where %s', async (_name, answer) => {
-    await expect(settleHeldAiUsageLedger(database(answer).client, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
-      status: 500, code: 'USAGE_EVENT_FAILED',
+    ['the call is cut off', async () => { throw new Error('fetch failed'); }],
+    ['the database fails it', async () => ({ data: null, error: { message: 'deadlock detected' } })],
+    ['the database gives no answer', async () => ({ data: null, error: null })],
+    ['the answer is another charge\'s', async () => ({ data: { ...settledAnswer, event_id: 'usage-2' }, error: null })],
+    ['another charge was refunded', async () => ({ data: { status: 'transition_conflict', event_id: 'usage-2' }, error: null })],
+    ['the charge is a fixed one', async () => ({ data: { status: 'not_held', settled: false, event_id: 'usage-1', current_status: 'pending' }, error: null })],
+  ])('says it is not known to be settled where %s', async (_name, rpc) => {
+    await expect(settleHeldAiUsageLedger({ rpc } as never, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
+      name: 'AiUsageLedgerError', status: 500, code: 'USAGE_EVENT_FAILED',
     });
   });
 
@@ -169,5 +224,53 @@ describe('settling a held AI charge', () => {
     // @ts-expect-error a held charge has no cost to keep
     const keepTheHold = () => markAiUsageSucceeded(database(null).client, held, 'done');
     expect(keepTheHold).toBeTypeOf('function');
+  });
+});
+
+/** What each settle is asked with a reply, and the parameters it sends. */
+const settles: Array<[string, (client: never, outputText: string, responsePayload?: Record<string, unknown>) => Promise<unknown>]> = [
+  ['held', (client, outputText, responsePayload) => settleHeldAiUsageLedger(client, held, { actualCost: 3, outputText, responsePayload })],
+  ['fixed', (client, outputText, responsePayload) => markAiUsageSucceeded(client, fixed, outputText, responsePayload)],
+];
+
+describe('a reply Postgres would refuse', () => {
+  const settled = { status: 'succeeded', settled: true, event_id: 'usage-1', max_credits: 400, held_credits: 250, charged_credits: 3, returned_credits: 247, remaining_credits: 247 };
+
+  it.each(settles)('goes to the %s settle without its NULs and half characters', async (_name, settle) => {
+    const { client, rpc } = database(settled);
+
+    await settle(client, 'a\0b\ud83dc\ude00d😀', { 're\0ply': ['x\ud83d', { 'k\ude00': 'y\0' }], kept: ['😀', '\\u0000 \\ud83d', '\n"\u001f', null, 1.5] });
+
+    expect(rpc.mock.calls[0][1]).toMatchObject({
+      p_event_id: 'usage-1',
+      p_output_text: 'abcd😀',
+      p_response_payload: { reply: ['x', { k: 'y' }], kept: ['😀', '\\u0000 \\ud83d', '\n"\u001f', null, 1.5] },
+    });
+  });
+
+  it.each(settles)('is cut before a character that does not fit, for the %s settle', async (_name, settle) => {
+    const { client, rpc } = database(settled);
+
+    await settle(client, `a${'😀'.repeat(2600)}`);
+
+    expect(rpc.mock.calls[0][1].p_output_text).toBe(`a${'😀'.repeat(2499)}`);
+  });
+
+  it.each(settles)('changes nothing the %s settle sends where there is nothing to drop', async (_name, settle) => {
+    const { client, rpc } = database(settled);
+    const payload = { reply: 'Lowered 😀', at: new Date('2026-12-22T00:00:00.000Z'), missing: undefined };
+
+    await settle(client, `${'x'.repeat(4998)}😀😀`, payload);
+
+    expect(rpc.mock.calls[0][1].p_output_text).toBe(`${'x'.repeat(4998)}😀`);
+    expect(rpc.mock.calls[0][1].p_response_payload).toBe(payload);
+  });
+
+  it('does not stop a refund either, whose reason can hold the same', async () => {
+    const { client, rpc } = database({ status: 'refunded', settled: true, event_id: 'usage-1', remaining_credits: 250 });
+
+    await refundAiUsageLedger(client, held, new Error(`${'x'.repeat(998)}\0😀`));
+
+    expect(rpc.mock.calls[0][1].p_error_message).toBe('x'.repeat(998));
   });
 });

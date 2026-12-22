@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { logBackendInfo } from '@/lib/backend-logger';
+import { logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 
 export class AiUsageLedgerError extends Error {
   status: number;
@@ -15,11 +15,13 @@ export class AiUsageLedgerError extends Error {
     | 'IDEMPOTENCY_KEY_MISMATCH'
     | 'AI_USAGE_IN_PROGRESS'
     | 'AI_USAGE_REPLAY_UNAVAILABLE'
-    | 'AI_USAGE_KEY_ALREADY_USED';
+    | 'AI_USAGE_KEY_ALREADY_USED'
+    | 'AI_USAGE_PENDING_ELSEWHERE'
+    | 'AI_USAGE_ALREADY_REFUNDED';
   requiredCredits?: number;
   /**
    * The balance the ledger read, where its answer gave one: after a refund, the refunded balance;
-   * where a held charge found nothing to hold, what there was.
+   * where a held charge was refused, what there was.
    */
   remainingCredits?: number;
 
@@ -64,9 +66,11 @@ export type AiUsageSettlementResult = {
   remainingCredits: number | null;
 };
 
-export type HeldAiUsageLedgerStartInput = Omit<AiUsageLedgerStartInput, 'cost'> & {
+export type HeldAiUsageLedgerStartInput = Omit<AiUsageLedgerStartInput, 'cost' | 'idempotencyKey'> & {
   /** The most the request can cost, in whole credits: what it uses above this is never charged. */
   maxCost: number;
+  /** Always sent: a start whose answer was lost, asked again without one, would hold twice. */
+  idempotencyKey: string;
 };
 
 /**
@@ -98,7 +102,9 @@ export type HeldAiUsageSettlementResult = {
   eventId: string;
   settled: boolean;
   heldCredits: number;
+  /** What was used, up to `maxCost`: from the hold and, above a short one, from the balance. */
   chargedCredits: number;
+  /** What came back of the hold, 0 where all of it was charged. */
   returnedCredits: number;
   remainingCredits: number | null;
 };
@@ -253,10 +259,16 @@ export async function startAiUsageLedger(
 
 /**
  * Starts a charge that is settled for what was used: holds `maxCost`, or the whole balance where
- * that is smaller, and is refused with nothing to hold. The hold is out of the balance until
- * `settleHeldAiUsageLedger` charges it or `refundAiUsageLedger` gives it all back, and the sweep of
- * charges left pending gives it back after ten minutes (`stale-ai-usage-refunds.ts`), so a request
- * settles well inside that. Neither a refusal nor a repeat says how much was held.
+ * that is smaller, and is refused with nothing to hold. It is refused as well where the balance is
+ * smaller and something else of the account's is pending, another charge or a render
+ * (`AI_USAGE_PENDING_ELSEWHERE`): those credits may come back, and the same request goes through
+ * once it has finished. Neither a refusal nor a repeat says how much was held.
+ *
+ * The hold is out of the balance until `settleHeldAiUsageLedger` charges it or
+ * `refundAiUsageLedger` gives it all back. A request settles inside ten minutes: from then on the
+ * sweep of charges left pending (`stale-ai-usage-refunds.ts`) may give it back, and by minute 35 it
+ * has. A start whose answer was lost holds until then as well: asked again it reads
+ * `AI_USAGE_IN_PROGRESS`, which one still at work reads too, so it is never refunded on that word.
  */
 export async function startHeldAiUsageLedger(
   client: SupabaseClient,
@@ -267,6 +279,15 @@ export async function startHeldAiUsageLedger(
     p_max_cost: input.maxCost,
     ...startRequestParams(input),
   });
+  if (!error && isRecord(data) && data.status === 'pending_elsewhere') {
+    const refusal = new AiUsageLedgerError(
+      'Something else of yours is still running. Try again when it finishes.',
+      409,
+      'AI_USAGE_PENDING_ELSEWHERE',
+    );
+    if (typeof data.remaining_credits === 'number') refusal.remainingCredits = data.remaining_credits;
+    throw refusal;
+  }
 
   const { cost, eventId, remainingCredits, responsePayload, userId } = readAiUsageStart(data, error, {
     userId: input.userId,
@@ -294,7 +315,7 @@ function startRequestParams(input: Omit<AiUsageLedgerStartInput, 'cost'>) {
   };
 }
 
-/** Reads either start's answer. They are the same answers: a held start is a fixed one that sized its own cost. */
+/** Reads the answers the two starts share: a held start is a fixed one that sized its own cost. */
 function readAiUsageStart(
   data: unknown,
   error: unknown,
@@ -429,9 +450,13 @@ export async function refundAiUsageLedger(
 }
 
 /**
- * Charges a held request for what it used and gives the rest of the hold back, in one step. More
- * than was held is charged as the hold. A repeat answers the figures the first one settled, and
- * moves nothing.
+ * Charges a held request for what it used, and gives the rest of the hold back, in one step. What a
+ * short hold does not cover is charged to the balance, never below zero, and what was used above the
+ * start's `maxCost` never is. A repeat answers the figures the first one settled, and moves nothing.
+ *
+ * So a settle that throws is sent again, with the same event, and never answered with a refund,
+ * which would give the work away: `USAGE_EVENT_FAILED` does not say whether it was applied.
+ * `AI_USAGE_ALREADY_REFUNDED` does, and is final: the hold was given back whole before this came.
  */
 export async function settleHeldAiUsageLedger(
   client: SupabaseClient,
@@ -459,6 +484,7 @@ export async function settleHeldAiUsageLedger(
     p_response_payload: used.responsePayload ?? null,
   });
 
+  const maxCredits = data.max_credits as number;
   const result: HeldAiUsageSettlementResult = {
     status: data.status as HeldAiUsageSettlementResult['status'],
     eventId: ledger.eventId,
@@ -469,13 +495,13 @@ export async function settleHeldAiUsageLedger(
     remainingCredits: typeof data.remaining_credits === 'number' ? data.remaining_credits : null,
   };
 
-  // The difference is ours to bear, so a hold that was too small is worth knowing of.
-  if (result.settled && used.actualCost > result.heldCredits) {
-    logBackendInfo('ai_usage_above_hold', {
-      eventId: ledger.eventId,
-      heldCredits: result.heldCredits,
-      actualCost: used.actualCost,
-    });
+  // The difference is ours to bear, and the row does not say what was used. Above the maximum, the
+  // worst case the caller works out is wrong; within it, the person had no more.
+  if (result.settled && used.actualCost > result.chargedCredits) {
+    const { heldCredits, chargedCredits } = result;
+    const unpaid = { eventId: ledger.eventId, actualCost: used.actualCost, maxCredits, heldCredits, chargedCredits };
+    if (used.actualCost > maxCredits) logBackendWarning('ai_usage_above_maximum', unpaid);
+    else logBackendInfo('ai_usage_short_of_credits', unpaid);
   }
 
   return result;
@@ -513,6 +539,19 @@ async function settleAiUsageLedger(
   };
 }
 
+/**
+ * The same parameters without what Postgres cannot store. It refuses a call that holds a NUL or half
+ * of a surrogate pair, in text and in jsonb alike, and would refuse a retry the same way, so that a
+ * reply with one in it could never be charged for. Both are dropped, from keys as from values, and
+ * with them the half of a character that a cut to length can leave. In JSON they are these escapes,
+ * and the first alternative steps over every other one. Anything without them is sent as it is.
+ */
+function withoutUnstorable(params: Record<string, unknown>): Record<string, unknown> {
+  const json = JSON.stringify(params);
+  const storable = json.replace(/(\\[^u])|\\u(?:0000|d[89a-f][0-9a-f]{2})/g, '$1');
+  return storable === json ? params : JSON.parse(storable);
+}
+
 /** Sends a settlement and returns the database's answer, or throws where it was not applied. */
 async function sendSettlement(
   client: SupabaseClient,
@@ -524,7 +563,7 @@ async function sendSettlement(
   let rpcResult: Awaited<ReturnType<SupabaseClient['rpc']>>;
 
   try {
-    rpcResult = await client.rpc(fn, params);
+    rpcResult = await client.rpc(fn, withoutUnstorable(params));
   } catch (error) {
     throw new AiUsageLedgerError(
       errorMessage(error, 'Failed to settle AI usage.'),
@@ -543,6 +582,15 @@ async function sendSettlement(
   }
 
   const status = typeof data.status === 'string' ? data.status : '';
+  // Of a held charge alone: the callers of a fixed one refund it after any failure.
+  if (fn === 'settle_held_ai_usage_event' && status === 'transition_conflict' && data.event_id === eventId) {
+    throw new AiUsageLedgerError(
+      'This AI charge was refunded before it settled.',
+      409,
+      'AI_USAGE_ALREADY_REFUNDED',
+    );
+  }
+
   if (!acceptedStatuses.includes(status) || data.event_id !== eventId) {
     const currentStatus = typeof data.current_status === 'string'
       ? ` Current state: ${data.current_status}.`

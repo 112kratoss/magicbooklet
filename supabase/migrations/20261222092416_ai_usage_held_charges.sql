@@ -6,12 +6,23 @@
 -- kind: a start that holds an amount, and a settle that charges what was used and gives the rest
 -- back in the same transaction.
 --
--- THE ROW. held_credits is what the start took, null on a fixed charge. cost is the money the row
--- has out: the hold while it is pending, the charge once it has settled. returned_credits is what
--- the settle gave back, so held = charged + returned, which a CHECK keeps. Because cost is the
--- money out, a whole refund needs nothing new: settle_ai_usage_event gives cost back, on a held row
--- the whole hold, whether the message failed or the sweep of charges left pending finds it
--- (src/lib/stale-ai-usage-refunds.ts).
+-- THE ROW. max_credits is the most the request may be charged, as its start was told. held_credits is
+-- what the start took: that much, or the whole balance where the balance was smaller. Both are null
+-- on a fixed charge. cost is the money the row has out: the hold while it is pending, the charge once
+-- it has settled. returned_credits is what the settle gave back, 0 where it charged the hold or more.
+-- A CHECK keeps them in step. Because cost is the money out, a whole refund needs nothing new:
+-- settle_ai_usage_event gives cost back, on a held row the whole hold, whether the message failed or
+-- the sweep of charges left pending finds it (src/lib/stale-ai-usage-refunds.ts).
+--
+-- A SHORT HOLD is for someone who has no more: "pay what you have, never below zero" is the one
+-- shortfall the owner accepted. Credits that are out on something that may still be refunded are not
+-- spent, and parked there they made a message all but free. Two rules close that, and each reaches
+-- what the other cannot:
+--   * The start gives no hold below the maximum while another charge or a render of the account's is
+--     pending (pending_elsewhere). That refund could land after the message had settled.
+--   * The settle charges what a short hold does not cover from what the balance has by then, for
+--     credits that came while the message ran.
+-- What is left: credits that come after a short hold and are out again when it settles.
 --
 -- WHAT DOES NOT CHANGE. start_ai_usage_event, settle_ai_usage_event, refund_ai_usage_event and the
 -- promotional triggers are not touched, so a fixed charge (the prompt enhancer, the workflow
@@ -20,25 +31,30 @@
 -- PROMOTIONAL CREDITS are a subset of the balance that cannot buy a creator's recipe. A charge
 -- spends them first, and the trigger that gives them back fires only on a whole refund. A part
 -- refund of the balance alone would give promotional credits back as purchased ones, so the settle
--- moves both: the row keeps the smaller of the charge and what it used of them, and the rest goes
--- back. The account ends where charging the used amount at the start would have left it.
+-- moves both. The balance always ends where charging that amount at the start would have left it. Its
+-- promotional share does too, unless something else was spent or came in while the message ran: the
+-- hold had the promotional credits, so another charge took purchased ones, and what the settle gives
+-- back is promotional again. The whole refund of a fixed charge does the same.
 --
 -- WHAT A CALLER MUST KNOW.
 --   * The hold leaves the balance while the message runs. Until it settles, every reader of the
---     balance sees the hold as spent, and a second message or a render the rest does not cover is
---     refused as short of credits.
+--     balance sees the hold as spent: a render the rest does not cover is refused as short of
+--     credits, and a second message whose maximum it does not cover as pending_elsewhere.
 --   * A message settles within its route's own time limit, far inside the ten minutes after which
 --     the sweep refunds a pending charge whole. Settled after that, it is a transition_conflict
 --     and charges nothing.
---   * What the provider used above the hold is the house's to bear: the charge is never more than
---     the hold, so p_max_cost must be a true worst case.
+--   * What the provider used above p_max_cost is the house's to bear, so that must be a true worst
+--     case. No figure the provider names can charge more.
 -- The ledger takes whole credits. Turning the provider's figure into them (adding up a message's
 -- calls, the markup, rounding up once, at least 1) is the caller's, and so is what a message costs
 -- when the provider names no figure: a settle with no amount is refused.
 --
 -- READERS. A hold is not a price. The credit history (and the lifetime spend an operator reads,
 -- which sums it) and the 24-hour cost report count a held charge once it has settled, at what it
--- charged. Both functions are otherwise the ones of 20261220184521 and 20260809200000.
+-- charged. Both functions are otherwise the ones of 20261220184521 and 20260809200000. Two others
+-- still count a running hold as cost: get_user_ai_usage_cost_total, which nothing calls, and the
+-- credit figures of the backend health report (src/lib/backend-health.ts), which no alert reads and
+-- which count one refunded whole as well.
 
 BEGIN;
 
@@ -47,35 +63,39 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.ai_usage_events
+  ADD COLUMN max_credits integer,
   ADD COLUMN held_credits integer,
   ADD COLUMN returned_credits integer,
   -- It also stops settle_ai_usage_event from marking a held row succeeded, which would keep the
   -- whole hold as the charge: that leaves returned_credits null, which a settled hold may not.
+  -- NOT VALID: validate_ai_usage_held_charges.sql checks the rows already here, outside this lock.
   ADD CONSTRAINT ai_usage_events_held_credits_check CHECK (
     CASE
-      WHEN held_credits IS NULL THEN returned_credits IS NULL
-      WHEN held_credits < 1 THEN false
+      WHEN held_credits IS NULL THEN max_credits IS NULL AND returned_credits IS NULL
+      WHEN max_credits IS NULL OR held_credits NOT BETWEEN 1 AND max_credits THEN false
       WHEN status = 'succeeded' THEN
         returned_credits IS NOT NULL
-        AND returned_credits >= 0
-        AND cost >= 0
-        AND cost + returned_credits = held_credits
+        AND returned_credits = greatest(held_credits - cost, 0)
+        AND cost BETWEEN 0 AND max_credits
       ELSE returned_credits IS NULL AND cost = held_credits
     END
-  );
+  ) NOT VALID;
 
 COMMENT ON COLUMN public.ai_usage_events.cost IS
   'The credits this row has out: what a fixed charge took; on a held one, the hold while it is pending and the charge once it has settled.';
+COMMENT ON COLUMN public.ai_usage_events.max_credits IS
+  'The most a held charge may cost, as its start was told (start_held_ai_usage_event). Null on a fixed charge.';
 COMMENT ON COLUMN public.ai_usage_events.held_credits IS
-  'What the start of a held charge took from the balance (start_held_ai_usage_event). Null on a fixed charge.';
+  'What the start of a held charge took from the balance: max_credits, or the whole balance where that was smaller. Null on a fixed charge.';
 COMMENT ON COLUMN public.ai_usage_events.returned_credits IS
-  'What the settle of a held charge gave back (settle_held_ai_usage_event): held_credits less cost. Null until it settles, and on one refunded whole.';
+  'What the settle of a held charge gave back (settle_held_ai_usage_event): held_credits less cost, or 0 where it charged more than was held. Null until it settles, and on one refunded whole.';
 
 -- ─── The start ───────────────────────────────────────────────────────────────
 --
 -- Sizes the hold and leaves the rest to start_ai_usage_event: the request's checks, a repeat of its
--- key, the refusal, the deduction and the row. Its answer is that function's: cost is the hold when
--- it started one, and what the message was charged on a repeat of one that has settled.
+-- key, the refusal of an empty balance, the deduction and the row. Its answer is that function's:
+-- cost is the hold when it started one, and what the message was charged on a repeat of one that has
+-- settled. The one answer of its own is pending_elsewhere (A SHORT HOLD, above).
 CREATE OR REPLACE FUNCTION public.start_held_ai_usage_event(
   p_user_id uuid,
   p_max_cost integer,
@@ -107,6 +127,35 @@ BEGIN
   WHERE id = p_user_id
   FOR UPDATE;
 
+  -- A repeat of a key is not a new hold: it goes on to the answer its first request has.
+  IF v_credits < p_max_cost
+     AND NOT EXISTS (
+       SELECT 1
+       FROM public.ai_usage_events
+       WHERE user_id = p_user_id
+         AND feature = p_feature
+         AND client_request_key_hash = p_client_request_key_hash
+     )
+     AND (
+       EXISTS (
+         SELECT 1
+         FROM public.ai_usage_events
+         WHERE user_id IN (SELECT public.linked_account_ids(p_user_id))
+           AND status = 'pending'
+           AND cost > 0
+       )
+       OR EXISTS (
+         SELECT 1
+         FROM public.generations
+         WHERE user_id IN (SELECT public.linked_account_ids(p_user_id))
+           AND status IN ('pending', 'waiting', 'processing')
+           AND NOT coalesce(refunded, false)
+           AND cost > 0
+       )
+     ) THEN
+    RETURN jsonb_build_object('status', 'pending_elsewhere', 'remaining_credits', v_credits);
+  END IF;
+
   -- With nothing to hold it asks for 1, which is refused as any price above the balance is.
   v_result := public.start_ai_usage_event(
     p_user_id,
@@ -121,7 +170,8 @@ BEGIN
 
   IF v_result ->> 'status' = 'started' THEN
     UPDATE public.ai_usage_events
-    SET held_credits = cost
+    SET held_credits = cost,
+        max_credits = p_max_cost
     WHERE id = (v_result ->> 'event_id')::uuid;
   END IF;
 
@@ -130,7 +180,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) IS
-  'Starts a charge that holds the smaller of p_max_cost and the balance, never less than 1, for settle_held_ai_usage_event to settle. Service role only.';
+  'Starts a charge that holds the smaller of p_max_cost and the balance, never less than 1, for settle_held_ai_usage_event to settle. Refused as pending_elsewhere where the balance is below p_max_cost while another charge or a render of the account''s is pending. Service role only.';
 
 REVOKE ALL ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) FROM anon;
@@ -154,11 +204,15 @@ SET search_path = public, pg_temp
 AS $function$
 DECLARE
   v_event public.ai_usage_events%ROWTYPE;
+  v_user_id uuid;
   v_account_id uuid;
-  v_charged integer;
-  v_returned integer;
-  v_promotional_kept integer;
-  v_remaining_credits integer;
+  v_credits integer;
+  v_promotional_credits integer;
+  v_wanted integer;
+  v_from_hold integer;
+  v_from_balance integer;
+  v_promotional_from_hold integer;
+  v_promotional_from_balance integer;
 BEGIN
   -- An amount that is missing is never read as 0, nor as the whole hold.
   IF p_event_id IS NULL OR p_actual_cost IS NULL OR p_actual_cost < 0 THEN
@@ -168,15 +222,30 @@ BEGIN
   -- The account, then the event: the order the start locks them in, so a repeat of the message's
   -- key waits for this instead of deadlocking with it. The event is read first without a lock, for
   -- whose account it is.
-  SELECT public.canonical_account_id(user_id)
-  INTO v_account_id
+  SELECT user_id
+  INTO v_user_id
   FROM public.ai_usage_events
   WHERE id = p_event_id;
 
-  PERFORM 1
+  v_account_id := public.canonical_account_id(v_user_id);
+
+  SELECT credits, promotional_credits
+  INTO v_credits, v_promotional_credits
   FROM public.profiles
   WHERE id = v_account_id
   FOR UPDATE;
+
+  -- A guest may have been linked to an account while this waited, and a link is never undone: the
+  -- balance that pays is then the account's.
+  IF public.canonical_account_id(v_user_id) <> v_account_id THEN
+    v_account_id := public.canonical_account_id(v_user_id);
+
+    SELECT credits, promotional_credits
+    INTO v_credits, v_promotional_credits
+    FROM public.profiles
+    WHERE id = v_account_id
+    FOR UPDATE;
+  END IF;
 
   SELECT *
   INTO v_event
@@ -192,9 +261,6 @@ BEGIN
     );
   END IF;
 
-  -- Read again: a guest may have been linked to an account while this waited for the lock.
-  v_account_id := public.canonical_account_id(v_event.user_id);
-
   IF v_event.held_credits IS NULL THEN
     RETURN jsonb_build_object(
       'status', 'not_held',
@@ -205,19 +271,15 @@ BEGIN
   END IF;
 
   IF v_event.status = 'succeeded' THEN
-    SELECT credits
-    INTO v_remaining_credits
-    FROM public.profiles
-    WHERE id = v_account_id;
-
     RETURN jsonb_build_object(
       'status', 'already_succeeded',
       'settled', false,
       'event_id', v_event.id,
+      'max_credits', v_event.max_credits,
       'held_credits', v_event.held_credits,
       'charged_credits', v_event.cost,
       'returned_credits', v_event.returned_credits,
-      'remaining_credits', v_remaining_credits,
+      'remaining_credits', v_credits,
       'response_payload', v_event.response_payload
     );
   END IF;
@@ -232,15 +294,19 @@ BEGIN
     );
   END IF;
 
-  v_charged := least(p_actual_cost, v_event.held_credits);
-  v_returned := v_event.held_credits - v_charged;
-  v_promotional_kept := least(v_event.promotional_credits_used, v_charged);
+  -- From the hold first, and what a short one does not cover from the balance, down to 0. Each part
+  -- spends its promotional credits first, as every charge does.
+  v_wanted := least(p_actual_cost, v_event.max_credits);
+  v_from_hold := least(v_wanted, v_event.held_credits);
+  v_from_balance := greatest(least(v_wanted - v_event.held_credits, v_credits), 0);
+  v_promotional_from_hold := least(v_event.promotional_credits_used, v_from_hold);
+  v_promotional_from_balance := least(v_from_balance, greatest(v_promotional_credits, 0));
 
   UPDATE public.ai_usage_events
   SET status = 'succeeded',
-      cost = v_charged,
-      returned_credits = v_returned,
-      promotional_credits_used = v_promotional_kept,
+      cost = v_from_hold + v_from_balance,
+      returned_credits = held_credits - v_from_hold,
+      promotional_credits_used = v_promotional_from_hold + v_promotional_from_balance,
       output_text = left(coalesce(p_output_text, ''), 5000),
       response_payload = p_response_payload,
       error_message = NULL,
@@ -248,10 +314,14 @@ BEGIN
   WHERE id = v_event.id;
 
   UPDATE public.profiles
-  SET credits = credits + v_returned,
-      promotional_credits = promotional_credits + (v_event.promotional_credits_used - v_promotional_kept)
+  SET credits = credits
+        + (v_event.held_credits - v_from_hold)
+        - v_from_balance,
+      promotional_credits = promotional_credits
+        + (v_event.promotional_credits_used - v_promotional_from_hold)
+        - v_promotional_from_balance
   WHERE id = v_account_id
-  RETURNING credits INTO v_remaining_credits;
+  RETURNING credits INTO v_credits;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'profile not found for AI usage event %', v_event.id;
@@ -261,17 +331,18 @@ BEGIN
     'status', 'succeeded',
     'settled', true,
     'event_id', v_event.id,
+    'max_credits', v_event.max_credits,
     'held_credits', v_event.held_credits,
-    'charged_credits', v_charged,
-    'returned_credits', v_returned,
-    'remaining_credits', v_remaining_credits,
+    'charged_credits', v_from_hold + v_from_balance,
+    'returned_credits', v_event.held_credits - v_from_hold,
+    'remaining_credits', v_credits,
     'response_payload', p_response_payload
   );
 END;
 $function$;
 
 COMMENT ON FUNCTION public.settle_held_ai_usage_event(uuid, integer, text, jsonb) IS
-  'Settles a held charge for the credits used, never more than the hold, and gives the rest back. A repeat answers the same figures and moves nothing. Service role only.';
+  'Settles a held charge for the credits used: from the hold, giving its rest back, and above a short hold from the balance, never below zero and never more than the start''s maximum. A repeat answers the same figures and moves nothing. Service role only.';
 
 REVOKE ALL ON FUNCTION public.settle_held_ai_usage_event(uuid, integer, text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.settle_held_ai_usage_event(uuid, integer, text, jsonb) FROM anon;

@@ -59,14 +59,14 @@ values
    'prompt-assist', 'kie', 'gpt', 9, 'refunded', now() - interval '2 hours');
 
 -- A held charge counts once it has settled, at what it charged: of 2,100 held here, 12.
-insert into public.ai_usage_events (id, user_id, feature, provider, model, cost, held_credits, returned_credits, status, created_at)
+insert into public.ai_usage_events (id, user_id, feature, provider, model, cost, max_credits, held_credits, returned_credits, status, created_at)
 values
   ('0000f15a-0000-4000-9002-000000000007'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
-   'held-chat', 'kie', 'gpt', 900, 900, null, 'pending', now() - interval '1 hour'),
+   'held-chat', 'kie', 'gpt', 900, 900, 900, null, 'pending', now() - interval '1 hour'),
   ('0000f15a-0000-4000-9002-000000000008'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
-   'held-chat', 'kie', 'gpt', 700, 700, null, 'refunded', now() - interval '2 hours'),
+   'held-chat', 'kie', 'gpt', 700, 700, 700, null, 'refunded', now() - interval '2 hours'),
   ('0000f15a-0000-4000-9002-000000000009'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
-   'held-chat', 'kie', 'gpt', 12, 500, 488, 'succeeded', now() - interval '3 hours');
+   'held-chat', 'kie', 'gpt', 12, 500, 500, 488, 'succeeded', now() - interval '3 hours');
 
 insert into public.provider_dependency_events (id, service_name, outcome, method, timeout_ms, duration_ms, model_id, created_at)
 values
