@@ -89,12 +89,14 @@ import { buildCatalogInputMediaCandidates } from '@/lib/catalog-input-media-cand
 import {
   collectImageInputCandidates,
   collectReferenceMediaCandidates,
+  collectSeedanceAssetCandidates,
   collectSubjectImageCandidates,
 } from '@/lib/generation-input-media';
 import { loadRemixSourceBundle, RemixSourceError } from '@/lib/remix-source-server';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { USER_SCOPED_STORAGE_BUCKETS } from '@/lib/storage-ownership';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import { createSeedanceAssetMetadata } from '../../ugc-mobile/lib/model-catalog/seedance-assets';
 import { WITHHELD_INPUTS_RESTORE_ISSUE } from '../../ugc-mobile/lib/remix-input-slots/remix-input-slots';
 
 const LOCKED_PROMPT = 'The prompt a buyer pays for';
@@ -1333,9 +1335,69 @@ describe('the place each reference clip had in its run', () => {
     expect(await places()).toEqual([['style', 1]]);
   });
 
+  // A Seedance step of the workflow builder hands its start a list of prepared assets, and the start
+  // keeps the clips that list names by an http link first, the rest after them: the rows can stand
+  // in another order than the clips were sent in (PR 1142's review).
+  describe('in a workflow step’s run, whose rows can stand in another order', () => {
+    type StepClip = { file: string; link: string; assetId?: string };
+    const TRIMMED: StepClip = { file: 'generated_videos/creator-1/run-1/trim.mp4', link: 'generated_videos/creator-1/run-1/trim.mp4' };
+    const UPLOADED: StepClip = { file: 'uploads/creator-1/own.mp4', link: 'https://project.supabase.co/storage/v1/object/sign/uploads/creator-1/own.mp4?token=canvas' };
+    const PREPARED: StepClip = { file: 'uploads/creator-1/face.mp4', link: 'https://project.supabase.co/storage/v1/object/sign/uploads/creator-1/face.mp4?token=canvas', assetId: 'asset-20261222-face' };
+
+    /** The step's run and its rows, made by the start's own collectors in the start's order. Each is labelled by the clip's place. */
+    function stepRun(clips: StepClip[]) {
+      const sent = clips.map((clip) => clip.assetId ?? `https://project.supabase.co/storage/v1/object/sign/${clip.file}?token=provider`);
+      const fromAssets = collectSeedanceAssetCandidates({
+        assets: { videos: clips.map((clip) => createSeedanceAssetMetadata({
+          assetType: 'Video', sourceUrl: clip.link, ...(clip.assetId ? { assetId: clip.assetId, status: 'active' as const } : {}),
+        })) },
+      });
+      const plain = collectReferenceMediaCandidates({
+        mediaType: 'video', sources: clips.map((clip) => clip.assetId ?? clip.link), resolvedUrls: sent, alreadyKept: fromAssets,
+      });
+      const rows = [...fromAssets, ...plain]
+        // What `persistGenerationInputMedia` keeps: a stored path, or a link it can fetch.
+        .filter((candidate) => candidate.sourceStoragePath || /^https?:/.test(candidate.sourceUrl ?? ''))
+        .map((candidate, index) => ({
+          ...LAYOUT,
+          id: `row-${index}`,
+          label: candidate.label ?? '',
+          sortOrder: index,
+          metadata: { ...candidate.metadata, sourceStoragePath: candidate.sourceStoragePath ?? null, sourceUrl: candidate.sourceUrl ?? null } as Record<string, unknown>,
+        }));
+      mocks.generation = { ...mocks.generation, workflow_settings: { model: 'seedance-2-5', referenceMode: 'elements', referenceVideoUrls: sent } };
+      return rows;
+    }
+
+    it('is where each clip was sent, not where its row stands', async () => {
+      keep(...stepRun([TRIMMED, UPLOADED]));
+      expect(await places()).toEqual([['Video reference 2', 1], ['Video reference 1', 0]]);
+    });
+
+    it('is known for a prepared clip, which the run was sent by its asset’s id', async () => {
+      keep(...stepRun([TRIMMED, UPLOADED, PREPARED]));
+      expect(await places()).toEqual([['Video reference 2', 1], ['Video reference 3', 2], ['Video reference 1', 0]]);
+    });
+  });
+
+  it('is the rows’ own order where none of them names a clip the run was sent, and all were kept', async () => {
+    // A finished Seedance 2.5 preview keeps the preview's settings, and its rows name the preview's copies.
+    const finished = [LAYOUT, STYLE, THIRD].map((clip, index) => ({
+      ...clip, metadata: { durationSeconds: 5, sourceStoragePath: `generation_inputs/creator-1/preview-1/0${index}-reference_video.mp4`, sourceUrl: null },
+    }));
+    keep(...finished);
+    expect(await places()).toEqual([['layout', 0], ['style', 1], ['third', 2]]);
+    // One of them lost, the order says nothing of which.
+    keep(...finished.slice(1));
+    expect(await places()).toEqual([['style', undefined], ['third', undefined]]);
+  });
+
   it('is left out where the run does not say, rather than guessed', async () => {
     keep({ ...STYLE, metadata: {} }, THIRD);
     expect(await places()).toEqual([['style', undefined], ['third', 2]]);
+    // As many kept as sent does not place the one that names nothing: the others may stand in another order.
+    keep(LAYOUT, { ...STYLE, metadata: {} }, THIRD);
+    expect(await places()).toEqual([['layout', 0], ['style', undefined], ['third', 2]]);
     mocks.generation = { ...mocks.generation, workflow_settings: { model: 'seedance-2-5' } };
     keep(STYLE);
     expect(await places()).toEqual([['style', undefined]]);
