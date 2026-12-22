@@ -19,6 +19,9 @@ import {
   type AnimeStudioFailureReason,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
+/** How long the cron's pass over the studio's due runs may take: one write, and what is quick beside it. */
+export const STUDIO_CRON_PASS_MS = 200_000;
+
 export type StudioRecipe = Readonly<{
   /** The template's name in requests, in its page's address and in a run's row: words joined by hyphens. */
   id: string;
@@ -51,6 +54,12 @@ export type StudioRecipe = Readonly<{
    * `StudioPicturesRefusedError` for pictures it will not work from; any other error is tried again.
    */
   write: (input: AnimeStudioWriteInput) => Promise<AnimeStudioScene>;
+  /**
+   * How long one write may take, in ms, where the usual 110 s are too few (many pictures to read);
+   * `answerBy` comes five seconds sooner. A write is begun only in a pass with this much time left,
+   * so it must fit well inside the shortest, the cron's (`STUDIO_CRON_PASS_MS`).
+   */
+  writeBudgetMs?: number;
   words: Readonly<{
     /** Said to a start with too little to write from. */
     nothingGiven: string;

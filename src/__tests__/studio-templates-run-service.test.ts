@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -524,6 +524,67 @@ describe('what a run of another template says', () => {
     expect(await failed('test-drawn', 'provider')).toBe(ANIME_STUDIO_FAILURE_WORDS.provider);
     expect(await failed('test-direct', 'refused')).toBe(ANIME_STUDIO_FAILURE_WORDS.refused);
     expect(await failed('test-direct', 'input:something-new')).toMatch(/could not work from this picture/);
+  });
+});
+
+describe('a template that needs longer to write', () => {
+  const LONG = 170_000;
+  const USUAL = 110_000;
+  // A clock that stands still, so what a pass has left is what each test says.
+  const at = Date.now();
+  const still = (db: Database) => ({ ...passDeps(db), now: () => at });
+  /** When each write of a run was to be answered by, in a pass with this much time left. */
+  const answersBy = async (template: 'test-drawn' | 'test-direct', left: number) => {
+    const db = fakeStudioDatabase();
+    const write = vi.mocked((template === 'test-drawn' ? recipes.drawn : recipes.direct).write);
+    write.mockClear();
+    await create(db, template, { pictures: [PICTURE] });
+    const runId = db.tables.anime_studio_runs[0].id as string;
+    await driveAnimeStudioRun({ client: db.client, runId, lockedBy: 'test-pass', passEndsAt: at + left, force: true }, still(db) as never);
+    return write.mock.calls.map(([{ answerBy }]) => answerBy - at);
+  };
+  beforeEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: LONG }); });
+  afterEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: undefined }); });
+
+  it('is given the time it names, and any other the usual time', async () => {
+    expect(await answersBy('test-drawn', LONG)).toEqual([LONG - 5_000]);
+    expect(await answersBy('test-direct', LONG)).toEqual([USUAL - 5_000]);
+  });
+
+  it('is not begun in a pass that would end before the write does', async () => {
+    expect(await answersBy('test-drawn', LONG - 1)).toEqual([]);
+    expect(await answersBy('test-direct', USUAL)).toEqual([USUAL - 5_000]);
+    expect(await answersBy('test-direct', USUAL - 1)).toEqual([]);
+  });
+
+  it('keeps its place in line when a batch has too little time left for it, and goes first in the next', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    await create(db, 'test-direct', { pictures: [PICTURE], idempotencyKey: '22222222-2222-4222-8222-222222222222' });
+    const [long, quick] = db.tables.anime_studio_runs;
+    const first = '2026-01-01T00:00:00.000Z';
+    Object.assign(long, { next_attempt_at: first });
+    Object.assign(quick, { next_attempt_at: '2026-01-02T00:00:00.000Z' });
+    const batch = (left: number) => processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + left }, still(db) as never);
+
+    expect(await batch(LONG - 1)).toEqual({ driven: 1 });
+    expect(quick.status).toBe('filming');
+    expect(long).toMatchObject({ status: 'writing', next_attempt_at: first, locked_at: null, writer_charge: null });
+
+    expect(await batch(LONG)).toEqual({ driven: 1 });
+    expect(long.status).toBe('drawing');
+  });
+
+  it('waits for a longer pass only to write: its frame is filmed in any', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    const deps = still(db);
+    await drive(db, deps as never);
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x.supabase.co/frame.png' });
+    const [run] = db.tables.anime_studio_runs;
+    Object.assign(run, { next_attempt_at: '2026-01-01T00:00:00.000Z' });
+    expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + USUAL }, deps as never)).toEqual({ driven: 1 });
+    expect(run.status).toBe('filming');
   });
 });
 

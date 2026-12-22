@@ -84,7 +84,7 @@ const TABLE = 'anime_studio_runs';
 const ACTIVE_STATUSES = ['writing', 'drawing', 'filming'] as const;
 /** A lease older than this is taken over: a pass that died leaves its run to the next one. */
 export const ANIME_STUDIO_LOCK_TTL_MS = 5 * 60_000;
-/** The writer's room in a pass; a pass with less left hands the write to the next. */
+/** The writer's room in a pass where its recipe names none; a pass with less left hands the write to the next. */
 const WRITE_BUDGET_MS = 110_000;
 const MAX_WRITE_TRIES = 3;
 const WRITER_RETRY_MS = 60_000;
@@ -178,6 +178,10 @@ function settingsOf(row: Pick<AnimeStudioRunRow, 'duration_seconds' | 'quality'>
  */
 function recipeOf(row: Pick<AnimeStudioRunRow, 'template'>): StudioRecipe {
   return findStudioRecipe(row.template) ?? ANIME_STUDIO_RECIPE;
+}
+
+function writeBudgetOf(recipe: Pick<StudioRecipe, 'writeBudgetMs'>): number {
+  return recipe.writeBudgetMs ?? WRITE_BUDGET_MS;
 }
 
 function frameSettings(frame: NonNullable<StudioRecipe['frame']>, aspectRatio: string) {
@@ -536,7 +540,9 @@ async function settleWriterCharge(context: PassContext, row: AnimeStudioRunRow, 
 
 async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Outcome> {
   const now = context.deps.now();
-  if (context.passEndsAt - now < WRITE_BUDGET_MS) return { patch: {}, continue: false, waitMs: 0 };
+  const recipe = recipeOf(row);
+  const budgetMs = writeBudgetOf(recipe);
+  if (context.passEndsAt - now < budgetMs) return { patch: {}, continue: false, waitMs: 0 };
   const firstWrite = !row.scene;
 
   let current = row;
@@ -572,7 +578,6 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     }
   }
 
-  const recipe = recipeOf(current);
   const settings = settingsOf(current);
   const rewrite = current.pending_rewrite && current.scene
     ? { ...current.pending_rewrite, previous: current.scene }
@@ -604,7 +609,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       rewrite,
       // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
       ...(rewrite ? { runHasFrame: Boolean(current.given_frame) || current.draws_frame === true } : {}),
-      answerBy: now + WRITE_BUDGET_MS - 5_000,
+      answerBy: now + budgetMs - 5_000,
     });
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) {
@@ -983,7 +988,7 @@ export async function processAnimeStudioRuns(input: {
   const now = (dependencies.now ?? Date.now)();
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await input.client.from(TABLE)
-    .select('id')
+    .select('id, template, status')
     .in('template', studioTemplateIds())
     .in('status', [...(input.statuses ?? ACTIVE_STATUSES)])
     .lte('next_attempt_at', new Date(now).toISOString())
@@ -992,8 +997,12 @@ export async function processAnimeStudioRuns(input: {
     .limit(input.limit ?? ANIME_STUDIO_BATCH_LIMIT);
   if (error) throw error;
   let driven = 0;
-  for (const { id } of (data ?? []) as Array<{ id: string }>) {
-    if ((dependencies.now ?? Date.now)() > input.passEndsAt - WRITE_BUDGET_MS) break;
+  for (const { id, template, status } of (data ?? []) as Array<Pick<AnimeStudioRunRow, 'id' | 'template' | 'status'>>) {
+    const leftMs = input.passEndsAt - (dependencies.now ?? Date.now)();
+    if (leftMs < WRITE_BUDGET_MS) break;
+    // Taken now, a longer write than this pass has left would be handed back behind every run due
+    // since. Left alone it keeps its place, and is the next pass's first.
+    if (status === 'writing' && leftMs < writeBudgetOf(recipeOf({ template }))) continue;
     const result = await driveAnimeStudioRun({
       client: input.client,
       lockedBy: input.lockedBy,

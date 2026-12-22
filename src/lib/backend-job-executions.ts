@@ -98,6 +98,7 @@ import {
   hasDueAnimeStudioRuns,
   processAnimeStudioRuns,
 } from '@/lib/anime-studio-run-service';
+import { STUDIO_CRON_PASS_MS } from '@/lib/studio-recipe';
 import {
   findStrandedTemplateRuns,
   hasDueTemplateRunJobs,
@@ -116,9 +117,6 @@ import {
   WORKFLOW_RUN_STEP_BATCH_LIMIT,
   processWorkflowRunStepJobs,
 } from '@/lib/workflow-run-jobs-processor';
-
-/** How long the cron's Anime Studio pass may take runs for: a write needs about two minutes. */
-const ANIME_STUDIO_CRON_PASS_MS = 200_000;
 
 const GENERATION_COMPLETION_BATCH_LIMIT = 25;
 
@@ -1065,7 +1063,7 @@ export function runWorkflowRunStepsBackendJob(options: {
         lockedBy: `${context.lockOwner}:anime-studio`,
         // A write can take most of two minutes: the pass stops taking runs well inside the
         // function's 300 s, counted from the invocation's start, after the work above.
-        passEndsAt: Math.min(Date.now() + ANIME_STUDIO_CRON_PASS_MS, context.startedAtMs + 270_000),
+        passEndsAt: Math.min(Date.now() + STUDIO_CRON_PASS_MS, context.startedAtMs + 270_000),
       });
       const pruned = await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs });
       const templatePruned = await pruneTemplateRunJobs(client);

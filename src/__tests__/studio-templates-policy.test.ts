@@ -6,7 +6,7 @@ vi.mock('server-only', () => ({}));
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { STUDIO_TEMPLATE_CARDS } from '@/components/templates/studio-template-cards';
 import { NameCorpus, isObjectNamed } from '@/lib/storage-orphans';
-import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
+import { STUDIO_CRON_PASS_MS, StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import { STUDIO_RECIPES, findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
 import {
@@ -36,6 +36,13 @@ describe('the templates the engine makes', () => {
     expect(STUDIO_TEMPLATE_PAGES).toEqual(STUDIO_RECIPES.map(({ id, name }) => ({ slug: id, name })));
     for (const { slug } of STUDIO_TEMPLATE_PAGES) expect(existsSync(`src/app/templates/${slug}/page.tsx`), slug).toBe(true);
     expect(STUDIO_TEMPLATE_CARDS.map(({ template }) => template)).toEqual(studioTemplateIds());
+  });
+
+  it('each writes in less time than the cron\'s pass has, or a run nobody watches would never be written', () => {
+    for (const { id, writeBudgetMs = 110_000 } of STUDIO_RECIPES) {
+      expect(writeBudgetMs, id).toBeGreaterThanOrEqual(110_000);
+      expect(writeBudgetMs, id).toBeLessThanOrEqual(STUDIO_CRON_PASS_MS - 20_000);
+    }
   });
 
   it('knows no other', () => {
