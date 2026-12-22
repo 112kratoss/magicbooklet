@@ -45,28 +45,48 @@ function storage(version = 4, doc: LayoutDoc = buildSampleLayout()) {
   return { state, readLayoutProject, editLayoutWithOps };
 }
 
-/** The ledger as layout-assistant-usage.ts assumes it: holds the worst case or the balance, keeps what was used. */
+/**
+ * The ledger as pull request 1149 has it: holds the ceiling or the whole balance, charges what was
+ * used up to that ceiling, from the hold and, where a short hold does not cover it, from the
+ * balance of that moment; says itself what it charged, to the settle and to a repeat.
+ */
 function ledger(balance = 500) {
-  const state = { balance, held: 0, kept: [] as number[], released: [] as string[], stored: new Map<string, Record<string, unknown>>(), running: new Set<string>(), used: new Set<string>() };
+  const state = {
+    balance,
+    held: 0,
+    ceiling: 0,
+    kept: [] as number[],
+    released: [] as string[],
+    stored: new Map<string, { answer: Record<string, unknown>; charged: number }>(),
+    running: new Set<string>(),
+    used: new Set<string>(),
+  };
   let key = '';
   const usage: LayoutAssistantUsage = {
     hold: vi.fn(async (_client, input) => {
-      if (state.stored.has(input.idempotencyKey)) return { ok: true as const, replay: state.stored.get(input.idempotencyKey)!, remainingCredits: state.balance };
+      const before = state.stored.get(input.idempotencyKey);
+      if (before) return { ok: true as const, replay: before.answer, chargedCredits: before.charged, remainingCredits: state.balance };
       if (state.running.has(input.idempotencyKey)) return { ok: false as const, reason: 'in_progress' as const };
       if (state.used.has(input.idempotencyKey)) return { ok: false as const, reason: 'key_used' as const };
       if (state.balance < 1) return { ok: false as const, reason: 'insufficient_credits' as const, remainingCredits: state.balance };
       key = input.idempotencyKey;
+      state.ceiling = input.credits;
       state.held = Math.min(input.credits, state.balance);
       state.balance -= state.held;
       return { ok: true as const, hold: { id: 'hold-1', heldCredits: state.held } };
     }),
     settle: vi.fn(async (_client, hold: LayoutAssistantHold, input) => {
-      const charged = Math.min(input.credits, hold.heldCredits);
-      state.balance += hold.heldCredits - charged;
+      // A repeat of a settle that landed answers its figures and moves nothing.
+      const before = state.stored.get(key);
+      if (before) return { ok: true as const, chargedCredits: before.charged, remainingCredits: state.balance };
+      const wanted = Math.min(input.credits, state.ceiling);
+      const fromBalance = Math.min(Math.max(0, wanted - hold.heldCredits), state.balance);
+      const charged = Math.min(wanted, hold.heldCredits) + fromBalance;
+      state.balance += hold.heldCredits - Math.min(wanted, hold.heldCredits) - fromBalance;
       state.held = 0;
       state.kept.push(charged);
-      state.stored.set(key, input.answer);
-      return { chargedCredits: charged, remainingCredits: state.balance };
+      state.stored.set(key, { answer: input.answer, charged });
+      return { ok: true as const, chargedCredits: charged, remainingCredits: state.balance };
     }),
     release: vi.fn(async (_client, hold: LayoutAssistantHold, reason: string) => {
       state.balance += hold.heldCredits;
@@ -249,9 +269,11 @@ describe('a message that changes the layout', () => {
   it('stores an answer to replay without the document', async () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     await message({ dependencies });
-    const stored = credits.state.stored.get(KEY)!;
-    expect(stored).toMatchObject({ outcome: 'applied', reply: 'Done.', docVersion: 5, charge: { credits: 3 } });
+    const stored = credits.state.stored.get(KEY)!.answer;
+    expect(stored).toMatchObject({ outcome: 'applied', reply: 'Done.', docVersion: 5 });
     expect(stored).not.toHaveProperty('layout');
+    // Nor its price: the ledger knows that only once this is settled, and says it itself.
+    expect(stored).not.toHaveProperty('charge');
     expect(JSON.stringify(stored).length).toBeLessThan(2_000);
   });
 
@@ -266,18 +288,46 @@ describe('a message that changes the layout', () => {
     expect(credits.state.kept).toEqual([3]);
   });
 
-  it('never keeps more than was held: a balance smaller than the price is all that is taken', async () => {
+  it('tells the ledger what the message cost, and says what the ledger charged: a balance smaller than the price is all that is taken', async () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] }, 2.4)], { balance: 2 });
     const result = await message({ dependencies });
     if (!result.ok) throw new Error('refused');
     // 2.4 Kie credits at 3 is 8; the account had 2.
     expect(result.body.charge).toEqual({ credits: 2, remainingCredits: 0 });
     expect(credits.state.kept).toEqual([2]);
-    // The ledger is told what the message cost, not what could be kept of it: it caps by itself,
-    // and it is the one that records what a short balance left unpaid.
+    // The ledger is told what the message cost, not what could be kept of it: it is the one that
+    // caps, and that records what a short balance left unpaid.
     expect(credits.usage.settle).toHaveBeenCalledWith(clients.serviceClient, { id: 'hold-1', heldCredits: 2 }, expect.objectContaining({ credits: 8 }));
-    // What is stored for a repeat is what the creator was charged.
-    expect(credits.state.stored.get(KEY)).toMatchObject({ charge: { credits: 2 } });
+    // A repeat is told what the ledger charged, by the ledger.
+    const again = await message({ body: { message: 'Move Kenji next to Amara.', docVersion: 5, shotId: 'shot-1' }, dependencies });
+    if (!again.ok) throw new Error('refused');
+    expect(again.body).toMatchObject({ replayed: true, charge: { credits: 2, remainingCredits: 0 } });
+  });
+
+  it('charges a short hold in full when the balance has grown by the time it settles', async () => {
+    const { credits, dependencies } = world(
+      [
+        () => {
+          // Credits bought while the model was writing.
+          credits.state.balance += 10;
+          return says(TERRA, { reply: 'Done.', ops: [moveKenji] }, 2.4);
+        },
+      ],
+      { balance: 2 },
+    );
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    // Held 2 of a price of 8: the other 6 come from the balance of that moment, and the answer says 8.
+    expect(result.body.charge).toEqual({ credits: 8, remainingCredits: 4 });
+    expect(credits.state.kept).toEqual([8]);
+  });
+
+  it('asks the ledger for its worst case as the ceiling no settle of the message goes above', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] }, 90_000)]);
+    await message({ dependencies });
+    expect(vi.mocked(credits.usage.hold).mock.calls[0][1].credits).toBe(layoutAssistantHoldCredits(PRICING));
+    // A figure no call can have used is counted at the call's worst case, which is under the ceiling.
+    expect(credits.state.kept[0]).toBeLessThanOrEqual(layoutAssistantHoldCredits(PRICING));
   });
 
   it('charges a figure no call can have used as the call\'s worst case, not as given', async () => {
@@ -302,7 +352,7 @@ describe('a message that changes the layout', () => {
     expect(credits.state.kept).toEqual([2]);
   });
 
-  it('sends a settle that failed once more, which the ledger answers without charging twice', async () => {
+  it('sends a settle that failed again, which the ledger answers without charging twice', async () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     const settle = credits.usage.settle;
     let tries = 0;
@@ -319,7 +369,7 @@ describe('a message that changes the layout', () => {
     expect(credits.state.kept).toEqual([3]);
   });
 
-  it('answers the change with no price when the ledger did not confirm one, either time', async () => {
+  it('answers the change with no price when the ledger never confirmed one', async () => {
     const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     credits.usage.settle = vi.fn(async () => {
       throw new Error('the ledger is away');
@@ -329,7 +379,21 @@ describe('a message that changes the layout', () => {
     // The change is saved and is answered as saved.
     expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5, charge: null });
     expect(layouts.state.version).toBe(5);
-    expect(credits.usage.settle).toHaveBeenCalledTimes(2);
+    // A few tries, and an end: then the message is answered, and the log says it may be unpaid.
+    expect(credits.usage.settle).toHaveBeenCalledTimes(3);
+    expect(credits.usage.release).not.toHaveBeenCalled();
+    const { logBackendError } = await import('@/lib/backend-logger');
+    expect(logBackendError).toHaveBeenCalledWith('layout_assistant_settle_gave_up', expect.objectContaining({ holdId: 'hold-1', credits: 3, tries: 3 }));
+  });
+
+  it('takes "already refunded" as final: one settle, no release, and the answer says the message was free', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    credits.usage.settle = vi.fn(async () => ({ ok: false as const, reason: 'already_refunded' as const }));
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5, charge: { credits: 0, remainingCredits: null } });
+    expect(layouts.state.version).toBe(5);
+    expect(credits.usage.settle).toHaveBeenCalledTimes(1);
     expect(credits.usage.release).not.toHaveBeenCalled();
   });
 });

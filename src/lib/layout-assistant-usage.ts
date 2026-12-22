@@ -13,11 +13,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  *
  * 1. `hold`: set aside the most the message can cost, or the whole balance where that is less,
  *    and say how much was set aside. Refused only for an account with nothing (402).
- * 2. `settle`: told what the message cost, uncapped; keep that, from the hold and, where more
- *    was used than held, from what the balance has grown by since; give the rest back, and say
- *    what was kept and the balance after it. The answer stored with it replays under the same
- *    key. A settle that fails is sent again, never answered with a release: the change is saved
- *    by then, and giving the hold back would give the message away.
+ * 2. `settle`: told what the message cost, uncapped; keep that, from the hold and, where a short
+ *    hold does not cover it, from the balance of that moment, never above the ceiling the hold
+ *    was asked with; give the rest back, and say what was kept and the balance after it. The
+ *    answer stored with it replays under the same key. A settle that fails is sent again, never
+ *    answered with a release: the change is saved by then, and giving the hold back would give
+ *    the message away. Only "already refunded" is final.
  * 3. `release`: give all of it back.
  *
  * Assumed of that work, and to be checked against it when it lands:
@@ -30,6 +31,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  *   (stale-ai-usage-refunds.ts), so a request that died mid-way keeps nothing;
  * - the credit history names the feature ("Layout assistant"), which its SQL does by a list.
  *
+ * It is pull request 1149 (`startHeldAiUsageLedger`, `settleHeldAiUsageLedger`), read at
+ * `02bd21534`: the shapes below are its. Its adapter is a few lines (the ledger session's note has
+ * them) and is placed when that branch is under this one.
+ *
  * Until it lands there is no implementation: `LAYOUT_ASSISTANT_USAGE` is null, and the route
  * answers `LAYOUT_ASSISTANT_NOT_READY` before it asks a model. Nothing is charged by an
  * approximation in the meantime.
@@ -38,36 +43,46 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export interface LayoutAssistantHold {
   /** The ledger's own handle for the hold. */
   id: string;
-  /** What was set aside: the amount asked for, or the whole balance where that was less. */
+  /** What was set aside: the ceiling asked for, or the whole balance where that was less. */
   heldCredits: number;
 }
 
 export type LayoutAssistantHoldResult =
   | { ok: true; hold: LayoutAssistantHold }
-  /** This key's message was answered before: here is that answer, as it was stored. */
-  | { ok: true; replay: Record<string, unknown>; remainingCredits: number | null }
+  /**
+   * This key's message was answered before: here is that answer as it was stored, and what the
+   * ledger charged for it, which the stored answer does not say (it was stored before the ledger
+   * had charged).
+   */
+  | { ok: true; replay: Record<string, unknown>; chargedCredits: number; remainingCredits: number | null }
   | { ok: false; reason: 'insufficient_credits'; remainingCredits: number | null }
   /**
    * The balance does not cover the whole hold and something else of the account's is still
    * pending (another charge, a render): a short hold is not given beside it, since both could
    * then be kept from the same credits. Nothing is wrong with the balance: the same message goes
-   * through once the other thing has finished.
+   * through once the other thing has finished. The ledger's `AI_USAGE_PENDING_ELSEWHERE`.
    */
   | { ok: false; reason: 'pending_elsewhere' }
   | { ok: false; reason: 'in_progress' | 'key_used' | 'invalid_key' };
 
-export interface LayoutAssistantSettlement {
-  /** What was kept: what was asked, or the held amount where that was less. */
-  chargedCredits: number;
-  remainingCredits: number | null;
-}
+export type LayoutAssistantSettlement =
+  /** What was kept, which can be more than was held (made up from the balance) and never more than the ceiling. */
+  | { ok: true; chargedCredits: number; remainingCredits: number | null }
+  /**
+   * The hold was given back whole before this settle came (the ledger's `AI_USAGE_ALREADY_REFUNDED`):
+   * final. The message was free, and no later settle changes that.
+   */
+  | { ok: false; reason: 'already_refunded' };
 
 export interface LayoutAssistantUsage {
   hold(
     client: SupabaseClient,
     input: {
       userId: string;
-      /** The most the message can cost (`layoutAssistantHoldCredits`). */
+      /**
+       * The most the message can cost (`layoutAssistantHoldCredits`): what is held, where the
+       * balance has it, and the ceiling no settle of this message goes above.
+       */
       credits: number;
       idempotencyKey: string;
       /** The creator's message, for the ledger's record. */
@@ -76,14 +91,19 @@ export interface LayoutAssistantUsage {
       model: string;
     },
   ): Promise<LayoutAssistantHoldResult>;
+  /**
+   * Charges what the message cost. It throws where the ledger did not say what became of it: the
+   * same settle is then sent again, and never answered with a release.
+   */
   settle(
     client: SupabaseClient,
     hold: LayoutAssistantHold,
     input: {
+      /** What the message cost, in whole credits, uncapped: the ledger holds it to the ceiling. */
       credits: number;
       /** A line for the ledger's record of what was answered. */
       summary: string;
-      /** The answer to replay under the same key, with what it cost and without the document. */
+      /** The answer to replay under the same key, without the document and without its price. */
       answer: Record<string, unknown>;
     },
   ): Promise<LayoutAssistantSettlement>;

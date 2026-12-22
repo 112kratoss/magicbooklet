@@ -81,7 +81,7 @@ export interface LayoutAssistantServiceDependencies {
 /** How long one message may take, every call included; the route's own limit is above it. */
 export const LAYOUT_ASSISTANT_BUDGET_MS = 90_000;
 /** How often a settle is sent before the answer goes without a price. */
-const SETTLE_TRIES = 2;
+const SETTLE_TRIES = 3;
 /** No call is begun with less than this left: it could not answer. */
 const MIN_CALL_MS = 5_000;
 
@@ -120,9 +120,8 @@ function problemsOf(doc: LayoutDoc, shotId: string): LayoutAssistantProblem[] {
 }
 
 /** A stored answer as it is replayed: only what an answer holds, whatever the row holds. */
-function replayedAnswer(stored: Record<string, unknown>, docVersion: number, remainingCredits: number | null): LayoutAssistantAnswer {
+function replayedAnswer(stored: Record<string, unknown>, docVersion: number, charge: { credits: number; remainingCredits: number | null }): LayoutAssistantAnswer {
   const outcome: LayoutAssistantOutcome = stored.outcome === 'applied' || stored.outcome === 'not_applied' ? stored.outcome : 'answered';
-  const charge = typeof stored.charge === 'object' && stored.charge !== null ? (stored.charge as { credits?: unknown }).credits : null;
   return {
     outcome,
     reply: layoutAssistantReplyText(stored.reply),
@@ -131,7 +130,8 @@ function replayedAnswer(stored: Record<string, unknown>, docVersion: number, rem
     // The page reads the layout itself: a stored answer does not carry a document.
     layout: null,
     problems: [],
-    charge: typeof charge === 'number' ? { credits: charge, remainingCredits } : null,
+    // What the ledger charged, by the ledger's own word: the stored answer was written before it had.
+    charge,
     replayed: true,
   };
 }
@@ -215,7 +215,9 @@ export async function answerLayoutAssistantMessage({
     if (held.reason === 'key_used') return refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was not answered and was not charged. Send it again.');
     return refuse(400, 'LAYOUT_ASSISTANT_REQUEST_INVALID', 'An Idempotency-Key header holding a UUID is required.');
   }
-  if ('replay' in held) return { ok: true, status: 200, body: replayedAnswer(held.replay, layout.docVersion, held.remainingCredits) };
+  if ('replay' in held) {
+    return { ok: true, status: 200, body: replayedAnswer(held.replay, layout.docVersion, { credits: held.chargedCredits, remainingCredits: held.remainingCredits }) };
+  }
   const { hold } = held;
 
   const uses: Array<LayoutAssistantCallUse & { writer: LayoutAssistantWriterId }> = [];
@@ -312,11 +314,10 @@ export async function answerLayoutAssistantMessage({
     }
 
     const changed = result.kind === 'applied' ? result.layout : null;
-    // What the message cost. The ledger is told this, and keeps no more than it held: where the
-    // balance was short it is the ledger that records what went unpaid.
+    // What the message cost. The ledger is told this as it is: it charges the hold, makes a short
+    // one up from the balance of that moment, never goes above the ceiling the hold was asked
+    // with, and records what went unpaid. What was charged is the ledger's to say.
     const cost = layoutAssistantCredits(uses.reduce((sum, use) => sum + use.kieCredits, 0), pricing);
-    /** What the creator is charged, as it is stored for a repeat of the message. */
-    const credits = Math.min(cost, hold.heldCredits);
     const answer = {
       outcome: (changed ? 'applied' : 'answered') as LayoutAssistantOutcome,
       reply: result.reply,
@@ -325,21 +326,32 @@ export async function answerLayoutAssistantMessage({
       problems: changed ? problemsOf(changed.doc, view.shotId) : [],
     };
     let charge: LayoutAssistantAnswer['charge'] = null;
-    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer: { ...answer, charge: { credits } } };
-    // Sent once more when it fails: the change is already saved, and a settle the ledger never
-    // heard would make it free. A repeat of one it did hear answers the first one's figures and
-    // moves nothing.
+    // The answer is stored without its price: the ledger knows that only once this has settled,
+    // and says it itself to a repeat of the message.
+    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer };
+    // Sent again when it fails, a few times and no more: the change is already saved, a settle the
+    // ledger never heard would make it free, and a repeat of one it did hear answers the first
+    // one's figures and moves nothing. It is never answered with a release, which would give the
+    // message away.
     for (let attempt = 1; attempt <= SETTLE_TRIES && charge === null; attempt++) {
       try {
         const settled = await usage.settle(serviceClient, hold, settlement);
-        charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
+        if (settled.ok) {
+          charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
+        } else {
+          // Final: the hold was given back before this came, so the message was free.
+          logBackendError('layout_assistant_settled_after_refund', { holdId: hold.id, credits: cost });
+          charge = { credits: 0, remainingCredits: null };
+        }
       } catch (error) {
-        // After the last try what was kept of the hold is not known here: the page says no price,
-        // and the stale-charge job gives a hold that is still pending back.
         logBackendError('layout_assistant_settle_failed', { error, holdId: hold.id, credits: cost, attempt });
       }
     }
-    record(answer.outcome, credits);
+    // What was kept of the hold is not known here: the page says no price, the sweep of pending
+    // charges gives a hold that is still pending back, and this line is what says a message may
+    // have gone unpaid.
+    if (charge === null) logBackendError('layout_assistant_settle_gave_up', { holdId: hold.id, credits: cost, tries: SETTLE_TRIES });
+    record(answer.outcome, charge?.credits ?? cost);
     return { ok: true, status: 200, body: { ...answer, layout: changed, charge } };
   } catch (error) {
     logBackendError('layout_assistant_message_failed', { error });
