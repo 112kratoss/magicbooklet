@@ -38,10 +38,15 @@ export type AnimeStudioCastMember = Readonly<{
   sourceNames: readonly string[];
   /** The descriptive name they are filmed under, in capitals: "THE RUBBER PIRATE". */
   screenName: string;
+  /** What the writer called them where that held a name of theirs (`hideNames`): taken out of every text. */
+  droppedScreenName?: string;
   look: string;
   /** A real human named in the idea: filmed as an original character with an original face. */
   realPerson: boolean;
 }>;
+
+/** What keeps a character's names out of the texts. */
+type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName'>;
 
 export type AnimeStudioScene = Readonly<{
   title: string;
@@ -56,7 +61,7 @@ export type AnimeStudioScene = Readonly<{
    * Every character of an earlier write, kept so a rewrite whose cast drops one of their names
    * still keeps it out of the text (PR 1135's review): names stay banned for the whole run.
    */
-  formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
+  formerCast?: readonly NamedMember[];
   /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
   filmWithoutFrame?: boolean;
   /**
@@ -296,21 +301,22 @@ function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = fals
       const member = entry as Record<string, unknown>;
       const screenName = stringOr(member.screenName).toUpperCase();
       if (!screenName) return [];
+      const sourceNames = stringList(member.sourceNames);
+      const look = stringOr(member.look);
       return [{
-        sourceNames: stringList(member.sourceNames),
+        sourceNames: sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look })),
         screenName,
-        look: stringOr(member.look),
+        look,
         realPerson: member.realPerson === true,
       }];
     })
     : [];
   const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
-  const sourceWorks = stringList(record.sourceWorks);
   return {
     title: stringOr(record.title).slice(0, 60),
-    cast: hideNamesInScreenNames(cast, sourceWorks),
-    sourceWorks,
+    cast,
+    sourceWorks: stringList(record.sourceWorks),
     scene,
     // A frame with no prompt cannot be drawn: the run films without one.
     drawsFrame: drawsFrame && framePrompt.length > 0,
@@ -322,31 +328,49 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Who a character is filmed as when the writer gave them nothing but their own name. */
-const UNNAMED = ['THE MAIN CHARACTER', 'THE SECOND CHARACTER', 'THE THIRD CHARACTER'];
-/** What a name taken out of a screen name leaves at either end: "THE BAKER OF", "'S RIVAL". */
-const LOOSE_START = /^(?:(?:['’]S|OF|AND|IN|FROM|WITH)\s+)+/;
-const LOOSE_END = /(?:\s+(?:THE|AN?|OF|AND|IN|FROM|WITH))+$/;
-const LOOSE_HYPHEN = /(?<![\p{L}\p{N}])-|-(?![\p{L}\p{N}])/gu;
+/** A name or a word as it stands alone, with no letter of another word on either side. */
+function standingAlone(name: string): string {
+  return `(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`;
+}
 
 /**
- * Keeps every name of the cast and their works out of the names they are filmed under. The writer is
- * told to, and now and then does not: a real model called the Monkey King THE MONKEY KING
- * (2026-12-23), and a name replaced by itself reaches the video model. What is left of the screen name
- * stays; where that is only an article, or what somebody else is called, a plain name takes its
- * place. The one the writer used joins the character's own names, so it is taken out of every text
- * as they are.
+ * Whether a name the writer listed is only a plain word for what the character is. Asked for "the
+ * name as typed", it may list "cat" for a cat, and with that word taken out neither the picture nor
+ * the film would be told what to show. Prose spells a name with a capital, so a word in small
+ * letters that the character's look uses in small letters is none, unless a name listed with
+ * capitals has it too ("joker" beside "The Joker").
  */
-function hideNamesInScreenNames(cast: readonly AnimeStudioCastMember[], sourceWorks: readonly string[]): AnimeStudioCastMember[] {
-  const names = bannedNameReplacements({ cast: cast.map(({ sourceNames }) => ({ sourceNames, screenName: '' })), sourceWorks });
+function isPlainWord(name: string, { sourceNames, look }: Pick<AnimeStudioCastMember, 'sourceNames' | 'look'>): boolean {
+  const small = name.toLowerCase();
+  return name === small && name !== name.toUpperCase()
+    && new RegExp(standingAlone(name), 'u').test(look)
+    && !sourceNames.some((other) => other !== other.toLowerCase() && new RegExp(standingAlone(small), 'iu').test(other));
+}
+
+/** Who a character is filmed as when their screen name was nothing but a name of theirs. */
+const PLAIN_NAMES = ['THE MAIN CHARACTER', 'THE SECOND CHARACTER', 'THE THIRD CHARACTER'];
+/** What a name taken out of a screen name leaves behind: "THE -HAIRED GENIUS", "THE BAKER OF". */
+const LOOSE_HYPHEN = /(?<![\p{L}\p{N}])-|-(?![\p{L}\p{N}])/gu;
+const LOOSE_END = /(?:\s+(?:THE|AN?|OF|AND|IN|FROM|WITH))+$/;
+/** Nobody's name: "THE", "AND", "THE OF THE NORTH". */
+const NAMES_NOBODY = /^(?:(?:THE|AN?)\b)?[^\p{L}\p{N}]*(?:(?:OF|AND|IN|FROM|WITH)\b.*)?$/u;
+
+/**
+ * Keeps the names of a run's characters and their works out of what its cast is filmed under. The
+ * writer is told to, and now and then does not: a real model called the Monkey King THE MONKEY KING
+ * (2026-12-23), and a name replaced by itself reaches the video model. What is left of the screen
+ * name stays; where that names nobody, or somebody else, a plain name takes its place.
+ */
+function hideNames<Member extends NamedMember>(cast: readonly Member[], run: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>): Member[] {
+  const names = bannedNameReplacements({ cast: run.cast.map(({ sourceNames }) => ({ sourceNames, screenName: '' })), sourceWorks: run.sourceWorks });
   const taken = new Set(cast.map(({ screenName }) => screenName));
   return cast.map((member, index) => {
     if (findBannedNames(member.screenName, names).length === 0) return member;
-    const left = stripBannedNames(member.screenName, names).replace(LOOSE_HYPHEN, '').replace(LOOSE_START, '').replace(LOOSE_END, '');
-    const nothingLeft = /^(?:(?:THE|AN?)\b)?[^\p{L}\p{N}]*$/u.test(left);
-    const screenName = nothingLeft || taken.has(left) ? UNNAMED[index] ?? `CHARACTER ${index + 1}` : left;
+    const left = stripBannedNames(member.screenName, names).replace(LOOSE_HYPHEN, '').replace(LOOSE_END, '');
+    const screenName = [...(NAMES_NOBODY.test(left) ? [] : [left]), ...PLAIN_NAMES.slice(index), ...PLAIN_NAMES]
+      .find((name) => !taken.has(name)) ?? `CHARACTER ${index + 1}`;
     taken.add(screenName);
-    return { ...member, screenName, sourceNames: [...member.sourceNames, member.screenName] };
+    return { ...member, screenName, droppedScreenName: member.screenName };
   });
 }
 
@@ -362,20 +386,21 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
  * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
  * character called "Light" never takes the word "light" out of a brief. A name of several words
- * is matched in any case, so a franchise's name never slips through in lower case.
+ * is matched in any case, so a franchise's name never slips through in lower case. A screen name
+ * that was dropped is matched only as it stood, in capitals: THE STORM is a name, the storm is not.
  */
 export function bannedNameReplacements(
-  answer: Readonly<{ cast: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[]; sourceWorks: readonly string[] }>,
+  answer: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>,
 ): BannedName[] {
   const replacements = new Map<string, BannedName>();
-  const add = (name: string, replacement: string) => {
+  const add = (name: string, replacement: string, caseSensitive = !/\s/.test(name.trim())) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
-    const caseSensitive = !/\s/.test(trimmed);
     const key = caseSensitive ? trimmed : trimmed.toLowerCase();
     if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive });
   };
   for (const member of answer.cast) {
+    if (member.droppedScreenName) add(member.droppedScreenName, member.screenName, true);
     for (const name of member.sourceNames) add(name, member.screenName);
   }
   for (const work of answer.sourceWorks) add(work, '');
@@ -388,7 +413,7 @@ function bannedNamePattern({ name, caseSensitive }: Pick<BannedName, 'name' | 'c
   const variants = [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
   const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
   // Letters around the name end the match, so "Ace" never matches inside "space".
-  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:'s|’s)?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:['’][sS])?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
 }
 
 /** Replaces every banned name in a text, then tidies the spaces and punctuation a removal leaves. */
@@ -533,23 +558,25 @@ export async function writeStudioScene(
   // Every earlier write's names stay banned: a rewrite whose cast drops a sourceName, or a second
   // rewrite after the first, must not let one back in.
   const previous = input.rewrite?.previous;
-  const formerCast = previous
-    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName }) => ({ sourceNames, screenName }))]
+  const former: NamedMember[] = previous
+    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName, droppedScreenName }) => (
+      { sourceNames, screenName, ...(droppedScreenName ? { droppedScreenName } : {}) }))]
     : [];
-  const previousWorks = previous?.sourceWorks ?? [];
+  const sourceWorks = [...new Set([...casting.sourceWorks, ...(previous?.sourceWorks ?? [])])];
+  // A run stored before `hideNames` may still hold a screen name that is a name.
+  const run = { cast: [...casting.cast, ...former], sourceWorks };
+  const formerCast = hideNames(former, run);
+  const named = hideNames(casting.cast, run);
   // The first write picks the shape: a frame drawn since has it, and the film takes the frame's.
   const { aspectRatio: picked, photographed: photographedNow, withoutPictures: leftOut, ...notes } = own;
   const aspectRatio = studioAspectRatio(ask, previous ?? { aspectRatio: picked });
-  const replacements = bannedNameReplacements({
-    cast: [...casting.cast, ...formerCast],
-    sourceWorks: [...casting.sourceWorks, ...previousWorks],
-  });
+  const replacements = bannedNameReplacements({ cast: [...named, ...formerCast], sourceWorks });
   const scene = stripBannedNames(casting.scene, replacements);
   const framePrompt = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
     ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
     : '';
   const title = stripBannedNames(casting.title, replacements);
-  const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+  const cast = named.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
 
   // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them.
   // Pictures a frame was drawn from, and refused as a real person's, are not sent again.
@@ -600,7 +627,7 @@ export async function writeStudioScene(
     ...notes,
     title: title || ask.fallbackTitle,
     cast,
-    sourceWorks: [...new Set([...casting.sourceWorks, ...previousWorks])],
+    sourceWorks,
     scene,
     drawsFrame: drawsOwnFrame,
     framePrompt,
