@@ -376,7 +376,9 @@ function subjectView(camera: CameraState, aspect: number, entity: Entity, positi
  * label drawn over it, as a creator reads it; with no label, what it is (its asset's name in the
  * catalog) and its id, which tells two chairs apart and is what an edit names it by; and the id
  * alone where there is no such entity. Not its `name`: that is the label it was placed under,
- * which stays when the label is cleared and is shown nowhere.
+ * which stays when the label is cleared. The studio still draws it for the creator (the outline
+ * and its notices say `label || name`), but an agent and the model are never shown it. Every
+ * line that names an entity goes through this, the engine's gait warning included.
  */
 export function layoutProblemSubject(entity: Pick<Entity, 'assetId' | 'label'> | undefined, id: string): string {
   if (!entity) return id;
@@ -557,7 +559,7 @@ export function buildLayoutShotReport(
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',
-      message: `${w.entityName}: leg ${w.legIndex + 1} at ${round1(w.verdict.impliedSpeed)} m/s is ${w.verdict.kind === 'tooFast' ? 'too fast' : 'too slow'} for "${w.gait}" (try ${w.verdict.suggestion})`,
+      message: `${name(w.entityId)}: leg ${w.legIndex + 1} at ${round1(w.verdict.impliedSpeed)} m/s is ${w.verdict.kind === 'tooFast' ? 'too fast' : 'too slow'} for "${w.gait}" (try ${w.verdict.suggestion})`,
       entityIds: [w.entityId],
     });
   }

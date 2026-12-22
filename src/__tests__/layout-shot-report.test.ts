@@ -192,10 +192,32 @@ describe('problems', () => {
         { op: 'set_label', entityId: 'june', label: null },
         cameraAt(0, 1.6, 6, { entityId: 'a' }),
       ]);
-      // The name stays "JUNE", and nothing an agent or a model is shown says so.
+      // The name stays "JUNE". The studio's outline still draws it for the creator; an agent and the model are shown no such word.
       expect(doc.scenes[0]!.entities[1]).toMatchObject({ id: 'june', name: 'JUNE' });
       expect(doc.scenes[0]!.entities[1]!.label).toBeUndefined();
       expect(lines(doc)).toContain('a and Woman (june) overlap at 0s');
+    });
+
+    // The engine words this warning itself, by `label || name`: two unlabelled men both read
+    // "Man: leg 1 …" with no id, and a cleared label read "JUNE".
+    it('says the gait warning by the same rule as every other line', () => {
+      const man = (entityId: string, z: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x: -10, z });
+      const hurry = (entityId: string, z: number) => ({ op: 'add_mark', shotId: 'sh1', entityId, mark: { time: 3, x: 10, z, gait: 'walk' } });
+      const said = lines(
+        build([
+          man('m1', 0),
+          man('m2', 3),
+          person('june', -10, 6, { label: 'JUNE', assetId: 'person.woman' }),
+          { op: 'set_label', entityId: 'june', label: null },
+          person('k', -10, 9, { label: 'KENJI' }),
+          hurry('m1', 0),
+          hurry('m2', 3),
+          hurry('june', 6),
+          hurry('k', 9),
+          cameraAt(0, 1.6, 25, { x: 0, y: 1, z: 0 }),
+        ]),
+      ).filter((line) => line.includes(': leg 1 at '));
+      expect(said.map((line) => line.slice(0, line.indexOf(':')))).toEqual(['Man (m1)', 'Man (m2)', 'Woman (june)', 'KENJI']);
     });
 
     it('says the id alone where there is no such entity', () => {
