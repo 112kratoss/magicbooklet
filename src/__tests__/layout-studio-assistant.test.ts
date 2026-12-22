@@ -469,6 +469,38 @@ describe('a message that is not answered', () => {
     expect(assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Done.']);
   });
 
+  // Round three of the reviews of 1153: the catch around a whole message also covers what comes
+  // after an applied and charged answer. It said that nothing was changed or charged, and the key
+  // was already let go, so "Try again" was a new message, applied and charged a second time.
+  it('claims nothing, and keeps the key, when showing an applied change fails', async () => {
+    const { assistant, saves, sent } = studio({}, [
+      answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null, charge: { credits: 4, remainingCredits: 96 } }),
+      answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null, charge: { credits: 4, remainingCredits: 96 } }),
+    ]);
+    saves.takeAssistantChange.mockRejectedValueOnce(new Error('the view failed on the new document'));
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(assistant.getState().entries.at(-1)).toMatchObject({
+      tone: 'refused',
+      text: 'We could not tell whether that went through. Try again: it will not be charged twice.',
+      retry: true,
+    });
+    // The same key: the server answers it from the ledger, and nothing is applied or charged again.
+    expect(assistant.retry()).toBe(true);
+    await settled();
+    expect(sent.map((ask) => ask.key)).toEqual([KEYS[0], KEYS[0]]);
+    expect(assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Moved.']);
+  });
+
+  it('says of a failure before anything was sent that nothing was changed or charged', async () => {
+    const { assistant, saves, sent } = studio({}, []);
+    saves.ensureSaved.mockRejectedValueOnce(new Error('the save threw'));
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(sent).toHaveLength(0);
+    expect(assistant.getState().entries.at(-1)?.text).toBe('The assistant could not answer. Nothing was changed and no credits were charged.');
+  });
+
   it('can be sent again: under the same key when it was refused or nothing came back', async () => {
     const { assistant, sent } = studio({}, [{ ok: false, reason: 'failed' }, { ok: false, reason: 'unreachable' }, answer({ reply: 'Done at last.' })]);
     assistant.send('Move Kenji.');
@@ -508,7 +540,8 @@ describe('a message that is not answered', () => {
       [{ ok: false, reason: 'tooLarge' }, 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.', false],
       [{ ok: false, reason: 'signedOut' }, 'You are signed out. Sign in again to use the assistant.', false],
       [{ ok: false, reason: 'unreachable' }, 'The assistant could not be reached. Check the connection and try again.', true],
-      [{ ok: false, reason: 'refused' }, 'The assistant could not answer. Nothing was changed and no credits were charged.', false],
+      // A 4xx: this request did nothing, which is all that is said. (A repeat whose layout was deleted meanwhile did do something once.)
+      [{ ok: false, reason: 'refused' }, 'That message could not be taken as it is.', false],
     ];
     for (const [result, text, retry] of cases) {
       const { assistant } = studio({}, [result]);

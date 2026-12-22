@@ -9,8 +9,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 // database and asks no model): what is checked is what the page draws and what it sends.
 //
 // In the `chromium-webgl` project with the studio's other specs (playwright.config.ts). The
-// studio offers the assistant to this server's pages only: in production it is not drawn until
-// its price is set (`layoutAssistantIsOffered`).
+// studio offers the assistant wherever its price is set (`layoutAssistantIsOffered`), which it is;
+// this server's pages are offered it in any case, so the spec also holds with the price taken away.
 
 const AUTH_COOKIE = { name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' };
 const COLD_PAGE = { timeout: 90_000 };

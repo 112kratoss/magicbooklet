@@ -10,6 +10,7 @@
 // studio is left.
 import { isLayoutAssistantPricing, LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_PRICING, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutAssistantSend, LayoutAssistantSendAnswer } from './layout-assistant-client';
+import { layoutStudioAddress } from './layout-list';
 import type { LayoutAssistantChange, LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import { layoutExportIsUnfinished, type LayoutStudioStore } from './layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
@@ -43,6 +44,8 @@ export interface LayoutAssistantEntry {
   retry?: boolean;
   /** More credits would let the message through: the page offers its top-up. */
   topUp?: boolean;
+  /** A way to another layout, from an answer that names one. */
+  link?: { href: string; label: string };
   /** The studio's own word beside the conversation (a change still to be shown): no turn of it, and not sent to a model. */
   aside?: boolean;
 }
@@ -101,8 +104,13 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
    * whatever the refusal was: the server knows what a key did (it answers a message it already
    * applied and charged with that answer), and a new key would be a new message, applied and
    * charged again. It is let go only when an answer came, or when the server says it is spent.
+   *
+   * A key is one layout's: the one the message was first sent to (`layoutId`, with its title). Once
+   * another layout is open (a copy the creator kept), the message is not sent under it again, and
+   * not under a new key by itself either: the server would refuse the old key as spent, which there
+   * does not mean that nothing was charged.
    */
-  let last: { text: string; key: string | null; resent: boolean } | null = null;
+  let last: { text: string; key: string | null; resent: boolean; layoutId: string | null; title: string } | null = null;
   /** The server said the message's key is spent and nothing was charged: it goes again under a new one, once, by itself. */
   let resend = false;
   /** A waiting change is offered to the studio again this often without a change of its state, this many times (a minute). */
@@ -261,18 +269,18 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
         case 'signedOut':
           return refuse(result.reason, { retry: false });
         case 'refused':
-          return refuse('failed', { retry: false });
+          return refuse('refused', { retry: false });
         case 'keyUsed':
           return refuse('failed');
         default:
           return refuse(result.reason);
       }
     }
-    if (last) last.key = null;
     const { answer } = result;
     if (answer.charge?.remainingCredits != null) tellBalance?.(answer.charge.remainingCredits);
     const credits = answer.charge && answer.charge.credits > 0 ? { credits: answer.charge.credits } : {};
     if (answer.outcome !== 'applied') {
+      if (last) last.key = null;
       add({ role: 'assistant', text: answer.reply, ...(answer.outcome === 'not_applied' ? { tone: 'refused' as const, retry: true } : {}), ...credits });
       return;
     }
@@ -295,6 +303,9 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       if (undoable) watchUndo();
       if (how === 'elsewhere') refuse('waitingElsewhere', { retry: false });
     });
+    // The key is the message's until its change is here or waits to be: should taking it fail,
+    // "Try again" is the same message, which the server answers without a second charge.
+    if (last) last.key = null;
     if (disposed) return;
     const shown = took === 'shown';
     answerId = add({
@@ -315,6 +326,8 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
   };
 
   const run = async (text: string, key: string): Promise<void> => {
+    /** The message has left the page: from here on the server may have applied and charged it. */
+    let asked = false;
     try {
       const before = store.getState();
       if (before.loadState !== 'ready' || before.doc === null || before.readOnly) return refuse('readOnly', { retry: false });
@@ -328,7 +341,25 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       const saved = store.getState();
       if (saved.layoutId === null) return refuse('notStored');
       const turns = history();
+      if (last && last.layoutId !== null && last.layoutId !== saved.layoutId) {
+        // "Try again" in another layout than the message went to. It may have been applied and
+        // charged there, so nothing is sent here in its name: said, with the way to that layout.
+        const first = { id: last.layoutId, title: last.title };
+        last = null;
+        add({
+          role: 'assistant',
+          tone: 'refused',
+          text: WORDS.sentElsewhere(first.title),
+          link: { href: layoutStudioAddress({ kind: 'layout', id: first.id }), label: WORDS.openLayout(first.title) },
+        });
+        return;
+      }
+      if (last && last.layoutId === null) {
+        last.layoutId = saved.layoutId;
+        last.title = saved.title;
+      }
       const sent = { layoutId: saved.layoutId, docVersion: saved.docVersion };
+      asked = true;
       await answered(
         await options.send(
           sent.layoutId,
@@ -339,7 +370,9 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
         sent,
       );
     } catch {
-      if (!disposed) refuse('failed');
+      // Before anything was sent, nothing was changed or charged. After that it is not known here:
+      // an applied and charged answer may be what failed to show.
+      if (!disposed) refuse(asked ? 'unknown' : 'failed');
     } finally {
       if (!disposed) {
         store.setState({ assistantBusy: false });
@@ -354,7 +387,8 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
 
   const begin = (text: string, key: string, show: boolean, resent = false): boolean => {
     if (state.pending || disposed) return false;
-    last = { text, key, resent };
+    // The same key again is the same message: it stays the layout's it was first sent to.
+    last = { text, key, resent, layoutId: last?.key === key ? last.layoutId : null, title: last?.key === key ? last.title : '' };
     if (show) add({ role: 'user', text });
     set({ pending: true });
     store.setState({ assistantBusy: true });

@@ -5,6 +5,7 @@ import { ArrowUp, X } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
+import { layoutAssistantExamples } from '@/lib/layout-assistant-examples';
 import type { LayoutAssistantEntry, LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -81,7 +82,7 @@ function Entry({
           </ul>
         </div>
       ) : null}
-      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp ? (
+      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp || entry.link ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {entry.credits !== undefined ? (
             <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]">
@@ -116,10 +117,34 @@ function Entry({
               {WORDS.topUp}
             </Button>
           ) : null}
+          {entry.link ? (
+            <Button variant="secondary" href={entry.link.href}>
+              {entry.link.label}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </li>
   );
+}
+
+/**
+ * The ways to begin, of the layout that is open: who is in the shot's scene, by name. A component
+ * of its own, drawn only while nothing has been said: it reads the document, so it is drawn again
+ * at every step of a drag, and the conversation is not.
+ */
+function Examples({ onPick }: { onPick: (example: string) => void }) {
+  const doc = useLayoutStudio((state) => state.doc);
+  const sceneId = useLayoutStudio((state) => state.sceneId);
+  const shotId = useLayoutStudio((state) => state.shotId);
+  return layoutAssistantExamples({ doc, sceneId, shotId }).map((example) => (
+    // The app's secondary button with a look only this panel has (a sentence over two lines, set
+    // left): an inline style, as the studio's other own looks are, so that no utility is added
+    // to the signed-in sheet for it.
+    <button key={example} type="button" className="ui-button ui-button-secondary ui-focus-ring" style={STUDIO_ASSISTANT_EXAMPLE_STYLE} onClick={() => onPick(example)}>
+      {example}
+    </button>
+  ));
 }
 
 /**
@@ -217,23 +242,15 @@ function Panel({
             <Text variant="bodySm" className="text-[var(--ui-text-secondary)]">
               {WORDS.intro}
             </Text>
-            {WORDS.examples.map((example) => (
-              // The app's secondary button with a look only this panel has (a sentence over two
-              // lines, set left): an inline style, as the studio's other own looks are, so that no
-              // utility is added to the signed-in sheet for it.
-              <button
-                key={example}
-                type="button"
-                className="ui-button ui-button-secondary ui-focus-ring"
-                style={STUDIO_ASSISTANT_EXAMPLE_STYLE}
-                onClick={() => {
-                  setDraft(example);
-                  fieldRef.current?.focus();
-                }}
-              >
-                {example}
-              </button>
-            ))}
+            <Text variant="caption" className="text-[var(--ui-text-muted)]">
+              <span data-layout-assistant-price>{WORDS.price}</span>
+            </Text>
+            <Examples
+              onPick={(example) => {
+                setDraft(example);
+                fieldRef.current?.focus();
+              }}
+            />
           </div>
         ) : (
           <ul className="flex flex-col gap-2">

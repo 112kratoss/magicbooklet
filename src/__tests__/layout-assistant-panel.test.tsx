@@ -57,16 +57,26 @@ afterEach(cleanup);
 
 describe("the assistant's panel", () => {
   it('is a named region, not a dialog, with its field focused and ways to begin', () => {
-    const { show, onClose } = studio();
+    const { show, controller, onClose } = studio();
     render(show(<LayoutAssistantPanel onClose={onClose} />));
     const panel = screen.getByRole('region', { name: 'Assistant' });
     expect(screen.queryByRole('dialog')).toBeNull();
     const field = within(panel).getByRole('textbox', { name: 'Message the assistant' });
     expect(document.activeElement).toBe(field);
     expect(within(panel).getByText('Say what should happen in the shot, or what to change. Every change can be undone.')).toBeTruthy();
+    // Before the first message: what one costs, in the owner's figure.
+    expect(panel.querySelector('[data-layout-assistant-price]')?.textContent).toBe('A message is charged by what it uses, usually about 4 credits. More is set aside while it works, and the rest comes back.');
+    // The ways to begin are of the layout that is open: the sample has Amara and Kenji in it.
+    expect(within(panel).queryByRole('button', { name: /June|them/ })).toBeNull();
+    expect(within(panel).getByRole('button', { name: 'Move Amara two metres to the left.' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Have Amara walk over to Kenji and stop.' })).toBeTruthy();
+    // They follow the layout while nothing has been said: a new label is a new name.
+    act(() => controller.setLabel('kenji', 'RAVI'));
+    expect(within(panel).getByRole('button', { name: 'Have Amara walk over to Ravi and stop.' })).toBeTruthy();
+    act(() => controller.setLabel('kenji', 'KENJI'));
     // An example fills the field, for the creator to send or to change.
-    fireEvent.click(within(panel).getByRole('button', { name: 'Make the camera circle them slowly.' }));
-    expect((field as HTMLTextAreaElement).value).toBe('Make the camera circle them slowly.');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Make the camera circle Amara and Kenji slowly.' }));
+    expect((field as HTMLTextAreaElement).value).toBe('Make the camera circle Amara and Kenji slowly.');
     expect(document.activeElement).toBe(field);
   });
 
@@ -112,6 +122,17 @@ describe("the assistant's panel", () => {
     fireEvent.change(field, { target: { value: 'x'.repeat(2_001) } });
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
     expect(field.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('draws the way to another layout an answer names, as a link', () => {
+    const { show, onClose } = studio([
+      { id: 1, role: 'user', text: 'Move Kenji.' },
+      { id: 2, role: 'assistant', tone: 'refused', text: 'That message was sent to “Street crossing”.', link: { href: '/create-layout?id=layout-1', label: 'Open “Street crossing”' } },
+    ]);
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const link = screen.getByRole('link', { name: 'Open “Street crossing”' });
+    expect(link.getAttribute('href')).toBe('/create-layout?id=layout-1');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('takes no typing while an agent\'s clip is drawn, keeps what was typed, and says why', () => {
