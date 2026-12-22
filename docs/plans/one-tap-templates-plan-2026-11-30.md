@@ -171,7 +171,7 @@ the guest list). Signed-out visitors see the page and the price, and Generate as
 - The upload goes through `ugc-mobile/lib/upload-file.ts`, the pickers the creators use
   (expo-image-picker, which is Apple's `PHPickerViewController` and Android's photo picker), and
   expo-video for the demo and the result.
-- An entry on the Create tab appears when a preset is live for mobile.
+- The Create menu always has a Templates row (it waited for a live preset until 2026-12-22).
 - Native APIs checked (`.claude/rules/mobile-ui.md`): the pickers and the player above are the platform's
   own and already in the 0.1.9 and 0.1.10 binaries, so nothing here needs a native build.
 
