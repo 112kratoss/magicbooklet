@@ -143,6 +143,7 @@ export function useRemixSourceRead<Field extends string>({
   pageToken,
   formAccount,
   promptRef,
+  creatorWordsOf,
   onSource,
 }: {
   remixId: string | null;
@@ -153,6 +154,11 @@ export function useRemixSourceRead<Field extends string>({
   formAccount: string | null;
   /** The live prompt, which the first read takes as the prompt it began with. */
   promptRef: RefObject<string>;
+  /**
+   * The creator's own words in a prompt the page writes in as well: the video creator puts a layout
+   * clip's lines there, which are no words of theirs (2026-12-22 re-review). The whole prompt unless given.
+   */
+  creatorWordsOf?: (prompt: string) => string;
   onSource: (bundle: RemixSourceBundle, edits: RemixEditsBeforeAnswer<Field>) => void;
 }): RemixSourceRead<Field> {
   const [read, setRead] = useState<ReadState>(() => ({ attempt: 0, status: remixId ? 'loading' : 'done' }));
@@ -166,7 +172,7 @@ export function useRemixSourceRead<Field extends string>({
   const takeSource = useEffectEvent((bundle: RemixSourceBundle, promptAtFirstRead: string) => {
     const edits = editsRef.current;
     onSource(bundle, {
-      prompt: hasCreatorEditedPromptDuringRemix(promptRef.current, promptAtFirstRead),
+      prompt: hasCreatorEditedPromptDuringRemix(promptRef.current, promptAtFirstRead, creatorWordsOf),
       byHand: (field) => edits.has(field),
     });
   });

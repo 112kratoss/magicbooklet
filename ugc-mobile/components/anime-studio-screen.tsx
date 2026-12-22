@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowRight, ChevronDown, Clapperboard, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react-native';
+import { ArrowRight, ChevronDown, Clapperboard, ImagePlus, Plus, RefreshCw, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -52,14 +52,17 @@ import {
   keepAnimeStudioRunMedia,
   normalizeAnimeStudioIdea,
   readAnimeStudioRunView,
+  type AnimeStudioFrame,
   type AnimeStudioRunView,
   type AnimeStudioSettings,
-  type AnimeStudioStartFrame,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
 
 const RETURN_TO = '/templates/anime-studio';
 
 type PickedFrame = { uri: string; mimeType: string | null; fileName: string | null; sizeBytes: number | null };
+type FrameSlot = 'start' | 'end';
+type PickedFrames = Readonly<Record<FrameSlot, PickedFrame | null>>;
+const NO_FRAMES: PickedFrames = { start: null, end: null };
 
 type StartState =
   | { phase: 'idle' }
@@ -75,6 +78,11 @@ const NO_ANSWER_WORDS = 'No answer came back. Press Try again: the same scene is
 const ONE_PRICE_WORDS = 'One price. If a try is refused, we film it again free.';
 /** Room for three lines before the box grows with the words. */
 const IDEA_MIN_HEIGHT = 96;
+/**
+ * A frame in the box: as tall as the button it takes the place of, so the box keeps its height, and
+ * narrow enough for two and the settings chip to share a line on a phone 360 points wide.
+ */
+const FRAME_SIZE = { width: 64, height: appTheme.touch.default } as const;
 
 /** A figure a refused start names in its answer, when the refusal is `code` and it names one. */
 function refusedFigure(error: unknown, code: string, figure: 'costCredits' | 'remainingCredits'): number | null {
@@ -85,8 +93,9 @@ function refusedFigure(error: unknown, code: string, figure: 'costCredits' | 're
 
 /**
  * Anime Studio in the app (docs/plans/anime-studio-plan-2026-12-21.md): an idea, an optional start
- * frame and one price. The server writes, draws, films and refilms after a refusal on its own; the
- * screen starts the run and follows it. The web's page is `src/components/templates/AnimeStudioClient.tsx`.
+ * frame, an end frame beside it, and one price. The server writes, draws, films and refilms after a
+ * refusal on its own; the screen starts the run and follows it. The web's page is
+ * `src/components/templates/AnimeStudioClient.tsx`.
  *
  * One box, one button and one line under it (owner, 2026-12-22: "can we make this layout simpler").
  * The header names the screen, the box holds everything a scene is made from, the button is whatever
@@ -104,7 +113,9 @@ export function AnimeStudioScreen() {
 
   const [idea, setIdea] = useState('');
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
-  const [frame, setFrame] = useState<PickedFrame | null>(null);
+  // The end frame is offered, and sent, only while there is a start frame: the model takes none alone.
+  const [frames, setFrames] = useState<PickedFrames>(NO_FRAMES);
+  const hasStartFrame = frames.start !== null;
   const [price, setPrice] = useState<number | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -117,16 +128,28 @@ export function AnimeStudioScreen() {
   const [resumeError, setResumeError] = useState<string | null>(null);
   // One key per scene composed: a retry after a lost answer starts it, and charges it, once.
   const keyRef = useRef<string | null>(null);
-  // The picked frame's upload, kept for a retry of the same picture.
-  const uploadRef = useRef<{ uri: string; startFrame: AnimeStudioStartFrame } | null>(null);
+  // The picked frames' uploads, by their place on the phone, kept for a retry of the same pictures.
+  const uploadsRef = useRef(new Map<string, AnimeStudioFrame>());
+  // Who is signed in, for an answer still on its way when that changes under it: a new object each
+  // time someone signs in or out, since the same person coming back finds the box emptied too.
+  const accountRef = useRef({ userId });
 
-  // Another account signed in (or out): nothing of the last one's scene stays on screen.
+  // Another account signed in (or out): nothing of the last one's scene stays on screen. An idea
+  // typed before signing in stays.
   useEffect(() => {
+    const left = accountRef.current.userId;
+    if (left === userId) return;
+    accountRef.current = { userId };
     keyRef.current = null;
-    uploadRef.current = null;
+    uploadsRef.current = new Map();
     setRun(null);
+    setResumeError(null);
     setPending(false);
     setStart({ phase: 'idle' });
+    if (left !== null) {
+      setIdea('');
+      setFrames(NO_FRAMES);
+    }
   }, [userId]);
 
   const afterCharge = useCallback(() => {
@@ -139,7 +162,7 @@ export function AnimeStudioScreen() {
     const controller = new AbortController();
     setPrice(null);
     setQuoteError(null);
-    api.quoteAnimeStudio({ settings, hasStartFrame: Boolean(frame) }, controller.signal)
+    api.quoteAnimeStudio({ settings, hasStartFrame }, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
         if (typeof answer.quote?.total === 'number') setPrice(answer.quote.total);
@@ -150,7 +173,7 @@ export function AnimeStudioScreen() {
         setQuoteError(errorCode(error) === ANIME_STUDIO_PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
       });
     return () => controller.abort();
-  }, [api, frame, settings, signedIn, quoteAttempt]);
+  }, [api, hasStartFrame, settings, signedIn, quoteAttempt]);
 
   // A scene still being made, or waiting on credits, picked up again when the screen opens.
   useEffect(() => {
@@ -214,48 +237,60 @@ export function AnimeStudioScreen() {
     });
   }, []);
 
-  const chooseFrame = useCallback(async () => {
+  const setFrame = useCallback((slot: FrameSlot, picked: PickedFrame | null) => {
+    setFrames((current) => ({ ...current, [slot]: picked }));
+  }, []);
+
+  const chooseFrame = useCallback(async (slot: FrameSlot) => {
     const asset = await pickMedia('image');
     if (!asset) return;
-    setFrame({ uri: asset.uri, mimeType: asset.mimeType ?? null, fileName: asset.fileName ?? null, sizeBytes: asset.fileSize ?? null });
-  }, []);
+    setFrame(slot, { uri: asset.uri, mimeType: asset.mimeType ?? null, fileName: asset.fileName ?? null, sizeBytes: asset.fileSize ?? null });
+  }, [setFrame]);
 
   const make = useCallback(async () => {
     if (!canMake || price === null) return;
     Keyboard.dismiss();
     keyRef.current ??= createPostCreateKey();
     const idempotencyKey = keyRef.current;
-    let startFrame: AnimeStudioStartFrame | null = null;
-    if (frame) {
-      const kept = uploadRef.current;
-      if (kept && kept.uri === frame.uri) {
-        startFrame = kept.startFrame;
-      } else {
-        setStart({ phase: 'uploading' });
-        try {
-          const uploaded = await uploadPickedMedia(frame.uri, {
-            api,
-            mimeType: frame.mimeType,
-            fileName: frame.fileName,
-            sizeBytes: frame.sizeBytes,
-            kind: 'image',
-          });
-          startFrame = { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
-          uploadRef.current = { uri: frame.uri, startFrame };
-        } catch (error) {
-          setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
-          return;
-        }
+    const uploads = uploadsRef.current;
+    // Someone has signed in or out since the press: the scene is not theirs to pay for, or to see.
+    const account = accountRef.current;
+    const accountLeft = () => accountRef.current !== account;
+    const upload = async (picked: PickedFrame): Promise<AnimeStudioFrame> => {
+      const kept = uploads.get(picked.uri);
+      if (kept) return kept;
+      setStart({ phase: 'uploading' });
+      const uploaded = await uploadPickedMedia(picked.uri, {
+        api,
+        mimeType: picked.mimeType,
+        fileName: picked.fileName,
+        sizeBytes: picked.sizeBytes,
+        kind: 'image',
+      });
+      const sent = { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
+      uploads.set(picked.uri, sent);
+      return sent;
+    };
+    let startFrame: AnimeStudioFrame | null = null;
+    let endFrame: AnimeStudioFrame | null = null;
+    if (frames.start) {
+      try {
+        [startFrame, endFrame] = await Promise.all([upload(frames.start), frames.end ? upload(frames.end) : null]);
+      } catch (error) {
+        if (!accountLeft()) setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
+        return;
       }
+      if (accountLeft()) return;
     }
     setStart({ phase: 'starting' });
     let answer: { run?: unknown };
     try {
       answer = await api.startAnimeStudioRun(
-        animeStudioStartBody({ idempotencyKey, idea: cleanIdea, settings, startFrame, expectedCostCredits: price }),
+        animeStudioStartBody({ idempotencyKey, idea: cleanIdea, settings, startFrame, endFrame, expectedCostCredits: price }),
         idempotencyKey,
       );
     } catch (error) {
+      if (accountLeft()) return;
       const code = errorCode(error);
       const failure = animeStudioStartFailure(error instanceof ApiError ? error.status : 0, code);
       if (failure === 'unknown') {
@@ -292,6 +327,7 @@ export function AnimeStudioScreen() {
       });
       return;
     }
+    if (accountLeft()) return;
     const started = readAnimeStudioRunView(answer.run);
     if (!started) {
       // An answer the phone cannot read is no answer: the key is kept for Try again.
@@ -300,32 +336,34 @@ export function AnimeStudioScreen() {
       return;
     }
     keyRef.current = null;
-    uploadRef.current = null;
+    uploadsRef.current = new Map();
     setPending(false);
     haptic.light();
     setStart({ phase: 'idle' });
     setRun(started);
     setIdea('');
-    setFrame(null);
+    setFrames(NO_FRAMES);
     // The button that was pressed has gone with its box: say what took its place.
     announceQueued(started.stageLabel);
     afterCharge();
-  }, [afterCharge, api, canMake, cleanIdea, frame, price, refreshProfile, settings, updateCredits]);
+  }, [afterCharge, api, canMake, cleanIdea, frames, price, refreshProfile, settings, updateCredits]);
 
   const resume = useCallback(() => {
     if (!run || resuming) return;
     setResuming(true);
     setResumeError(null);
+    const account = accountRef.current;
     api.resumeAnimeStudioRun(run.id)
       .then((answer) => {
         const next = readAnimeStudioRunView(answer.run);
-        if (!next) return;
+        if (!next || accountRef.current !== account) return;
         setRun((current) => keepAnimeStudioRunMedia(current, next));
         // It takes the box's place again, and what a refused start had said goes with the box. A start
         // whose answer was lost keeps it, for its Try again.
         if (!pending) setStart((current) => (current.phase === 'error' ? { phase: 'idle' } : current));
       })
       .catch((error: unknown) => {
+        if (accountRef.current !== account) return;
         if (errorCode(error) === 'INSUFFICIENT_CREDITS') {
           router.push('/(tabs)/pricing');
           return;
@@ -358,9 +396,9 @@ export function AnimeStudioScreen() {
           <IdeaBox
             idea={idea}
             onChangeIdea={setIdea}
-            frame={frame}
-            onAddFrame={() => void chooseFrame()}
-            onRemoveFrame={() => setFrame(null)}
+            frames={frames}
+            onAddFrame={(slot) => void chooseFrame(slot)}
+            onRemoveFrame={(slot) => setFrame(slot, null)}
             settings={settings}
             onChangeSettings={changeSettings}
             locked={locked}
@@ -397,15 +435,16 @@ export function AnimeStudioScreen() {
 }
 
 /**
- * Everything a scene is made from, in one box: the idea, and under it the start frame and a chip
- * with the length and quality, which opens their menu (`lib/anime-studio-settings-menu.ts`).
+ * Everything a scene is made from, in one box: the idea, and under it the start frame, the end
+ * frame once there is one to start from, and a chip with the length and quality, which opens their
+ * menu (`lib/anime-studio-settings-menu.ts`).
  */
-function IdeaBox({ idea, onChangeIdea, frame, onAddFrame, onRemoveFrame, settings, onChangeSettings, locked }: {
+function IdeaBox({ idea, onChangeIdea, frames, onAddFrame, onRemoveFrame, settings, onChangeSettings, locked }: {
   idea: string;
   onChangeIdea: (idea: string) => void;
-  frame: PickedFrame | null;
-  onAddFrame: () => void;
-  onRemoveFrame: () => void;
+  frames: PickedFrames;
+  onAddFrame: (slot: FrameSlot) => void;
+  onRemoveFrame: (slot: FrameSlot) => void;
   settings: AnimeStudioSettings;
   onChangeSettings: (change: Partial<AnimeStudioSettings>) => void;
   /** A start is on its way, or its answer was lost: what it was started from stays as it is. */
@@ -461,10 +500,17 @@ function IdeaBox({ idea, onChangeIdea, frame, onAddFrame, onRemoveFrame, setting
           paddingTop: 0,
         }}
       >
-        {frame ? (
-          <StartFrame uri={frame.uri} locked={locked} onRemove={onRemoveFrame} />
+        {frames.start ? (
+          <View style={{ flexDirection: 'row', gap: appTheme.spacing.compact }}>
+            <Frame slot="start" uri={frames.start.uri} locked={locked} onRemove={onRemoveFrame} />
+            {frames.end ? (
+              <Frame slot="end" uri={frames.end.uri} locked={locked} onRemove={onRemoveFrame} />
+            ) : (
+              <EndFramePlace locked={locked} onPress={() => onAddFrame('end')} />
+            )}
+          </View>
         ) : (
-          <SecondaryButton label="Start frame" accessibilityLabel="Add a start frame" icon={ImagePlus} disabled={locked} onPress={onAddFrame} />
+          <SecondaryButton label="Start frame" accessibilityLabel="Add a start frame" icon={ImagePlus} disabled={locked} onPress={() => onAddFrame('start')} />
         )}
         <NativeMenu
           model={menu}
@@ -489,13 +535,41 @@ function IdeaBox({ idea, onChangeIdea, frame, onAddFrame, onRemoveFrame, setting
   );
 }
 
-/** The picked frame, as tall as the button it replaces, so the box keeps its height. */
-function StartFrame({ uri, locked, onRemove }: { uri: string; locked: boolean; onRemove: () => void }) {
+/** Where the end frame goes, beside the start frame: the size of its picture, so picking one moves nothing. */
+function EndFramePlace({ locked, onPress }: { locked: boolean; onPress: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Add an end frame"
+      accessibilityHint="The clip finishes on this picture"
+      accessibilityState={{ disabled: locked }}
+      disabled={locked}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        ...FRAME_SIZE,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: theme.colors.borderStrong,
+        borderRadius: appTheme.radii.sm,
+        borderCurve: 'continuous',
+        opacity: locked ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      <Plus color={theme.colors.muted} size={appTheme.icon.xs} />
+      <AppText variant="caption" color="muted" numberOfLines={1} maxFontSizeMultiplier={appTheme.typeScale.title}>End</AppText>
+    </Pressable>
+  );
+}
+
+/** A picked frame, in the place of the button that picked it. */
+function Frame({ slot, uri, locked, onRemove }: { slot: FrameSlot; uri: string; locked: boolean; onRemove: (slot: FrameSlot) => void }) {
   return (
     <View
       style={{
-        height: appTheme.touch.default,
-        aspectRatio: 16 / 9,
+        ...FRAME_SIZE,
         borderRadius: appTheme.radii.sm,
         borderCurve: 'continuous',
         overflow: 'hidden',
@@ -505,10 +579,10 @@ function StartFrame({ uri, locked, onRemove }: { uri: string; locked: boolean; o
       <Image source={{ uri }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Remove the start frame"
+        accessibilityLabel={slot === 'start' ? 'Remove the start frame' : 'Remove the end frame'}
         accessibilityState={{ disabled: locked }}
         disabled={locked}
-        onPress={onRemove}
+        onPress={() => onRemove(slot)}
         style={{ position: 'absolute', top: 0, right: 0, width: MIN_HIT_TARGET_PT, height: MIN_HIT_TARGET_PT, alignItems: 'flex-end', padding: appTheme.spacing.unit }}
       >
         <View style={{ borderRadius: appTheme.radii.pill, padding: appTheme.spacing.unit, backgroundColor: mediaColors.mediaChip }}>

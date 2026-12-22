@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import type { RemixSourceBundle } from '@/lib/remix-source';
 import { REMIX_RESTORE_WARNING } from '@/lib/remix-source-client';
+import { remixLayoutOutcome, type LayoutRoleClip } from '@/lib/creator-layout-reference';
 import { readRemixSource, useRemixSourceRead } from '@/lib/use-remix-source-read';
+import { layoutRoleLines, withLayoutBlock, withoutLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 
 type BrowserSession = { access_token: string; user: { id: string } } | null;
 
@@ -65,9 +67,10 @@ type Props = { pageToken: string | null; formAccount: string | null };
 type Taken = { bundle: RemixSourceBundle; prompt: boolean; model: boolean; aspectRatio: boolean };
 
 /** The hook as a creator form holds it: its prompt, and what each answer put on it. */
-function renderRead({ props = {}, prompt = '', strict = false, onSource }: {
+function renderRead({ props = {}, prompt = '', creatorWordsOf, strict = false, onSource }: {
   props?: Partial<Props>;
   prompt?: string;
+  creatorWordsOf?: (prompt: string) => string;
   strict?: boolean;
   onSource?: () => void;
 } = {}) {
@@ -80,6 +83,7 @@ function renderRead({ props = {}, prompt = '', strict = false, onSource }: {
       pageToken,
       formAccount,
       promptRef,
+      creatorWordsOf,
       onSource: (bundle, edits) => {
         taken.push({ bundle, prompt: edits.prompt, model: edits.byHand('model'), aspectRatio: edits.byHand('aspectRatio') });
         onSource?.();
@@ -358,6 +362,49 @@ describe('useRemixSourceRead', () => {
   });
 
   describe('what the creator set by hand before the answer', () => {
+    // Marking a clip as the layout writes the app's lines into the prompt box, which the page read as
+    // words of the creator's: the original's prompt never arrived (2026-12-22 re-review).
+    describe('with a clip marked as the layout while it loads, on the video creator', () => {
+      const LINES = layoutRoleLines('numbered');
+      /** The form after the answer: the prompt it began with, the one it held as the answer landed. */
+      const answered = async (begunWith: string, asItLands: string) => {
+        const { hold, release } = held();
+        stubSource({ hold });
+        const { result, promptRef, taken } = renderRead({ prompt: begunWith, creatorWordsOf: withoutLayoutBlock });
+        await settle();
+        promptRef.current = asItLands;
+        await release();
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        return taken[0].prompt;
+      };
+
+      it('takes the original’s prompt under the lines when they typed nothing', async () => {
+        // What the mark leaves in an empty box.
+        const editedPrompt = await answered('', withLayoutBlock('', 'numbered'));
+        expect(editedPrompt).toBe(false);
+        const own: LayoutRoleClip = { id: 'own', role: 'layout' };
+        const form = remixLayoutOutcome<LayoutRoleClip>({
+          prompt: BUNDLE.generation.prompt,
+          restoredClips: [{ id: 'original' }],
+          ownClips: [own],
+          formTakesPrompt: !editedPrompt,
+          modelId: 'seedance-2-5',
+          carriesClips: true,
+        });
+        expect(form.prompt).toBe(`${LINES}\n\n${BUNDLE.generation.prompt}`);
+        expect(form.clips.map((clip) => clip.id)).toEqual(['own', 'original']);
+      });
+
+      it('keeps words they typed under the lines, and lines they changed', async () => {
+        expect(await answered('', withLayoutBlock('A rooftop chase.', 'numbered'))).toBe(true);
+        expect(await answered('', LINES.replace('Follow', 'Loosely follow'))).toBe(true);
+      });
+
+      it('reads a prompt the form began with as unchanged under the lines', async () => {
+        expect(await answered('A rooftop chase.', withLayoutBlock('A rooftop chase.', 'numbered'))).toBe(false);
+      });
+    });
+
     it('is told to the form, field by field', async () => {
       const { hold, release } = held();
       stubSource({ hold });

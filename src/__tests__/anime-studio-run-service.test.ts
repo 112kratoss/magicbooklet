@@ -28,13 +28,19 @@ import {
   createAnimeStudioRun,
   driveAnimeStudioRun,
   processAnimeStudioRuns,
+  quoteAnimeStudioRun,
   toAnimeStudioRunDto,
   type AnimeStudioQuote,
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
 import type { AnimeStudioScene } from '@/lib/anime-studio-writer';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
-import { readAnimeStudioRunView } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import {
+  ANIME_STUDIO_DURATIONS,
+  ANIME_STUDIO_QUALITIES,
+  readAnimeStudioRunView,
+} from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 
@@ -120,6 +126,10 @@ const SCENE: AnimeStudioScene = {
   brief: 'SCENE: rooftop at sunset. SHOT 1: ...',
 };
 
+/** The person's own pictures, as a client sends them once they are uploaded. */
+const START_FRAME = { url: 'https://x.supabase.co/start.png', storagePath: 'user/start.png' };
+const END_FRAME = { url: 'https://x.supabase.co/end.png', storagePath: 'user/end.png' };
+
 async function newRun(db: ReturnType<typeof fakeDatabase>, extra: Record<string, unknown> = {}) {
   const { run } = await createAnimeStudioRun({
     client: db.client,
@@ -201,6 +211,44 @@ describe('createAnimeStudioRun', () => {
   });
 });
 
+describe('an end frame', () => {
+  it('is kept beside the start frame', async () => {
+    const db = fakeDatabase();
+    expect(await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME })).toMatchObject({ given_frame: START_FRAME, given_end_frame: END_FRAME });
+    expect(await newRun(fakeDatabase(), { startFrame: START_FRAME })).toMatchObject({ given_frame: START_FRAME, given_end_frame: null });
+  });
+
+  it('is refused without a start frame, before anything is made', async () => {
+    const db = fakeDatabase();
+    await expect(newRun(db, { endFrame: END_FRAME })).rejects.toMatchObject({ status: 400, code: 'START_FRAME_REQUIRED' });
+    expect(db.tables.anime_studio_runs).toHaveLength(0);
+  });
+});
+
+describe('quoteAnimeStudioRun', () => {
+  // The model's real rates: 8.8 and 35.4 credits a second.
+  const quote = (settings: { durationSeconds: 5 | 10 | 15 | 30 | 45; quality: '480p' | '1080p' }, hasGivenFrame: boolean) => (
+    quoteAnimeStudioRun({ settings, hasGivenFrame, platform: 'web' }, { quote: (async (input: never) => quoteGenerationModel(input)) as never })
+  );
+
+  it('prices every length offered by its seconds', async () => {
+    const totals = await Promise.all(ANIME_STUDIO_QUALITIES.map(async (quality) => Promise.all(
+      ANIME_STUDIO_DURATIONS.map(async (durationSeconds) => (await quote({ durationSeconds, quality }, false)).total),
+    )));
+    expect(totals).toEqual([[56, 100, 144, 276, 408], [189, 366, 543, 1074, 1605]]);
+    expect((await quote({ durationSeconds: 45, quality: '480p' }, true)).total).toBe(398);
+  });
+
+  it('asks nothing more for an end frame: the film costs the same with one picture or two', () => {
+    for (const durationSeconds of ANIME_STUDIO_DURATIONS) {
+      const [one, two] = [1, 2].map((images) => quoteGenerationModel({
+        kind: 'video', modelId: 'kling-4.5-preview', settings: { aspectRatio: '16:9', resolution: '480p', duration: durationSeconds }, inputCounts: { images },
+      }).costCredits);
+      expect(two).toBe(one);
+    }
+  });
+});
+
 describe('the mobile contract (contracts/mobile-api-v1.json)', () => {
   const endpoints = mobileApiContract.endpoints;
   /** A refusal as the route sends it (anime-studio-route-service.ts `refused`). */
@@ -218,6 +266,8 @@ describe('the mobile contract (contracts/mobile-api-v1.json)', () => {
       .toEqual(errors.keyRequired);
     expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: ' ' }, surface: 'app' }, { quote: async () => QUOTE })))
       .toEqual(errors.ideaRequired);
+    expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'a duel', endFrame: END_FRAME }, surface: 'app' }, { quote: async () => QUOTE })))
+      .toEqual(errors.startFrameRequired);
     expect(await refusalOf(createAnimeStudioRun(
       { client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'a duel', expectedCostCredits: 100 }, surface: 'app' },
       { quote: async () => ({ ...QUOTE, total: 120 }), readBalance: async () => 1000 },
@@ -410,6 +460,136 @@ describe('driveAnimeStudioRun', () => {
     expect(kinds).toEqual(['image', 'video', 'video', 'video']);
     expect((deps.start.mock.calls[3][0] as { body: { inputs: unknown[] } }).body.inputs).toEqual([]);
     expect(row).toMatchObject({ status: 'filming', rewrites_used: 2, frame_generation_id: 'gen-image', changes: { frameDropped: true } });
+  });
+
+  it('films from the start frame to the end frame, and shows the writer both', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    const deps = passDeps(db, { write: vi.fn(async () => ({ ...SCENE, drawsFrame: false })) });
+    const row = await drive(db, run.id, deps);
+
+    expect(deps.write).toHaveBeenCalledWith(expect.objectContaining({
+      givenFrameUrl: 'user/start.png?signed', givenEndFrameUrl: 'user/end.png?signed',
+    }));
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect((deps.start.mock.calls[0][0] as { body: Record<string, unknown> }).body).toMatchObject({
+      kind: 'video',
+      inputs: [{ slot: 'startFrame', kind: 'image', ...START_FRAME }, { slot: 'endFrame', kind: 'image', ...END_FRAME }],
+    });
+    expect(row).toMatchObject({ status: 'filming', draws_frame: false });
+  });
+
+  it('keeps both pictures through the first rewrite, drops both at the second and says so', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        { ...SCENE, drawsFrame: false, ...(input.rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      )),
+    });
+    await drive(db, run.id, deps);
+    for (const [refused, next] of [['gen-video', 'gen-video-2'], ['gen-video-2', 'gen-video-3']]) {
+      settle(db, refused, { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+      deps.start.mockImplementationOnce(async () => started(db, next));
+      await drive(db, run.id, deps);
+    }
+    const slots = deps.start.mock.calls.map((call) => (call[0] as { body: { inputs: Array<{ slot: string }> } }).body.inputs.map(({ slot }) => slot));
+    expect(slots).toEqual([['startFrame', 'endFrame'], ['startFrame', 'endFrame'], []]);
+    settle(db, 'gen-video-3', { status: 'succeeded', output_url: 'https://x/clip.mp4', cost: 88 });
+    const row = await drive(db, run.id, deps);
+    const dto = await toAnimeStudioRunDto(db.client, row!, { signMedia: deps.signMedia as never });
+    expect(dto.changeNote).toContain('without the start and end frames');
+  });
+
+  it('says only the start frame was left out when that was the only picture', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME });
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        { ...SCENE, drawsFrame: false, ...(input.rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      )),
+    });
+    await drive(db, run.id, deps);
+    for (const [refused, next] of [['gen-video', 'gen-video-2'], ['gen-video-2', 'gen-video-3']]) {
+      settle(db, refused, { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+      deps.start.mockImplementationOnce(async () => started(db, next));
+      await drive(db, run.id, deps);
+    }
+    settle(db, 'gen-video-3', { status: 'succeeded', output_url: 'https://x/clip.mp4', cost: 88 });
+    const row = await drive(db, run.id, deps);
+    const dto = await toAnimeStudioRunDto(db.client, row!, { signMedia: deps.signMedia as never });
+    expect(dto.changeNote).toContain('without the start frame,');
+  });
+
+  it.each(['user/start.png', 'user/end.png'])('writes and films nothing while %s cannot be read, then goes on with both (PR 1141 review)', async (unread) => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = false;
+    const deps = passDeps(db, {
+      write: vi.fn(async () => ({ ...SCENE, drawsFrame: false })),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable || url !== unread ? `${url}?signed` : null)),
+    });
+    expect(await drive(db, run.id, deps)).toMatchObject({ status: 'writing', write_try: 1 });
+    expect(deps.write).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+
+    readable = true;
+    expect(await drive(db, run.id, deps)).toMatchObject({ status: 'filming', write_try: 0 });
+    expect(deps.write).toHaveBeenCalledWith(expect.objectContaining({
+      givenFrameUrl: 'user/start.png?signed', givenEndFrameUrl: 'user/end.png?signed',
+    }));
+  });
+
+  it('ends a run whose picture can never be read with the writer refunded and nothing filmed (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME });
+    const deps = passDeps(db, { signMedia: vi.fn(async () => null) });
+    for (let pass = 0; pass < 3; pass += 1) await drive(db, run.id, deps);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+    expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
+    expect(deps.write).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it('waits for the pictures on a rewrite that films from them as well, and ends the run if they never come (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = true;
+    const deps = passDeps(db, {
+      write: vi.fn(async () => ({ ...SCENE, drawsFrame: false })),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable ? `${url}?signed` : null)),
+    });
+    await drive(db, run.id, deps);
+    readable = false;
+    settle(db, 'gen-video', { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+    for (let pass = 0; pass < 3; pass += 1) await drive(db, run.id, deps);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+    // The first scene was written, so its two credits stay; the refused film was refunded by its own start.
+    expect(ledger.refundAiUsageLedger).not.toHaveBeenCalled();
+  });
+
+  it('films the last rewrite from words alone even when the pictures can no longer be read (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = true;
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        { ...SCENE, drawsFrame: false, ...(input.rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      )),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable ? `${url}?signed` : null)),
+    });
+    await drive(db, run.id, deps);
+    for (const [refused, next] of [['gen-video', 'gen-video-2'], ['gen-video-2', 'gen-video-3']]) {
+      readable = refused === 'gen-video';
+      settle(db, refused, { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+      deps.start.mockImplementationOnce(async () => started(db, next));
+      await drive(db, run.id, deps);
+    }
+    expect(deps.write).toHaveBeenLastCalledWith(expect.objectContaining({ givenFrameUrl: null, givenEndFrameUrl: null }));
+    expect((deps.start.mock.calls[2][0] as { body: { inputs: unknown[] } }).body.inputs).toEqual([]);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'filming', rewrites_used: 2 });
   });
 
   it('stops for credits with its busy wait cleared, and leaves a start too near the deadline to the next pass', async () => {
