@@ -1406,6 +1406,8 @@ function VideoCreator({
     // frame replaced since does not match, and is uploaded.
     const [startFrameStaged, setStartFrameStaged] = useState<{ file: File; staged: StagedUpload } | null>(null);
     const [endFrameStaged, setEndFrameStaged] = useState<{ file: File; staged: StagedUpload } | null>(null);
+    // The frames set or taken off on this page, which the saved ones read back as it opens leave as they are.
+    const framesSetHereRef = useRef<Record<VideoFrame, boolean>>({ start: false, end: false });
     const [mode, setMode] = useState<string>(drawnForm.mode);
     const [aspectRatio, setAspectRatio] = useState<string>(drawnForm.aspectRatio);
     const [sound, setSound] = useState<boolean>(drawnForm.sound);
@@ -3162,12 +3164,15 @@ function VideoCreator({
                     return;
                 }
 
-                if (savedStartImage) {
+                // A frame the creator set while these were read holds its slot, as it does over a remix's.
+                // A browser slow to open the store hands back even that same picture, saved by then: drawn
+                // again under a new address, it took down the question asked about it.
+                if (savedStartImage && !framesSetHereRef.current.start) {
                     setStartImageFile(savedStartImage);
                     setStartImageUrl(URL.createObjectURL(savedStartImage));
                 }
 
-                if (savedEndImage) {
+                if (savedEndImage && !framesSetHereRef.current.end) {
                     setEndImageFile(savedEndImage);
                     setEndImageUrl(URL.createObjectURL(savedEndImage));
                 }
@@ -3829,6 +3834,7 @@ function VideoCreator({
         descriptor: RemixMediaAssetDescriptor | null;
         staged: { file: File; staged: StagedUpload } | null;
     } | null) => {
+        framesSetHereRef.current[frame] = true;
         const previous = frame === 'start' ? startImageUrl : endImageUrl;
         if (previous !== next?.url) revokeObjectUrl(previous);
         if (frame === 'start') {

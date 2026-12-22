@@ -1114,6 +1114,69 @@ describe('CreateVideoClient Kling video elements', () => {
       await waitFor(() => expect(screen.getByRole('radio', { name: 'Frames' })).toHaveFocus());
     });
 
+    // The page reads its saved files as it opens, and a browser slow to open their store answers after
+    // the first pick: with the picture saved before it, or, since the pick is saved at once, with the
+    // pick itself. Either took the pick's place, and the new preview's address took down the question
+    // asked about it (`creator-inputs.spec.ts` on CI, 2026-12-22).
+    describe('while the saved files are still being read', () => {
+      /** Holds the read of the saved start image; the answer is given by calling what it returns. */
+      function holdSavedStart() {
+        let answer: (file: File) => void = () => undefined;
+        const read = new Promise<File>((resolve) => { answer = resolve; });
+        getPersistedFileMock.mockImplementation((key: string) => (
+          key === 'create-video:start-image:user-1' ? read : Promise.resolve(null)
+        ));
+        return (file: File) => act(async () => {
+          answer(file);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      }
+
+      it.each([
+        ['the picture saved before it', 'earlier'],
+        ['the pick itself, saved by then', 'start'],
+      ])('keeps the start image picked, and its question up, when they bring %s', async (_, saved) => {
+        const answerSavedStart = holdSavedStart();
+        const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+        await attachStart(view.container, picture('start'));
+        const preview = screen.getByAltText('Start image').getAttribute('src');
+        await chooseInputs('References');
+        const dialog = await question('Switch to references?');
+
+        await answerSavedStart(picture(saved));
+
+        expect(dialog).toBeInTheDocument();
+        expect(screen.getByAltText('Start image')).toHaveAttribute('src', preview);
+        expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(preview);
+      });
+
+      it('leaves the start image off when it was picked and taken off meanwhile', async () => {
+        const answerSavedStart = holdSavedStart();
+        const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+        await attachStart(view.container, picture('start'));
+        fireEvent.click(screen.getByRole('button', { name: 'Remove Start image' }));
+        await waitFor(() => expect(screen.queryByAltText('Start image')).toBeNull());
+
+        await answerSavedStart(picture('earlier'));
+
+        expect(screen.queryByAltText('Start image')).toBeNull();
+      });
+
+      it('still brings back the frame the creator has not touched', async () => {
+        const answerSavedStart = holdSavedStart();
+        const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+        fireEvent.change(await waitFor(() => view.container.querySelector<HTMLInputElement>('#video-end-frame-input')!), {
+          target: { files: [picture('end')] },
+        });
+        await screen.findByAltText('End image');
+
+        await answerSavedStart(picture('earlier'));
+
+        expect(screen.getByAltText('Start image').getAttribute('src')).toMatch(/^blob:earlier\.png:/);
+        expect(screen.getByAltText('End image').getAttribute('src')).toMatch(/^blob:end\.png:/);
+      });
+    });
+
     it('keeps frames on Escape, as on Keep frames', async () => {
       const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
       await attachStart(view.container, picture('start'));
