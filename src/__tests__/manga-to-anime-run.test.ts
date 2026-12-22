@@ -42,13 +42,13 @@ const FLAGGED = describeProviderFailure('The input or output was flagged as sens
 // An invented page of two square panels and a wide one, read right to left.
 const box = (top: number, left: number, bottom: number, right: number) => ({ top, left, bottom, right });
 const READING = {
-  problem: 'none', direction: 'right-to-left', language: 'English',
+  blockingProblem: 'none', direction: 'right-to-left', language: 'English',
   pages: [{ shape: 'portrait', layout: 'rows', panelCount: 3 }, { shape: 'portrait', layout: 'rows', panelCount: 1 }],
   cast: [{ sourceNames: ['Ren'], screenName: 'THE RAIN SWORDSWOMAN', look: 'A tall woman in a straw hat and an indigo coat.', realPerson: false }],
   sourceWorks: [], otherNames: [],
   panels: [
     { page: 1, box: box(0, 500, 400, 1000), moment: 'Ren stands on a wooden bridge in the rain.', camera: 'low wide shot', lines: [], sounds: [], weight: 5, leaveOut: false },
-    { page: 1, box: box(0, 0, 400, 480), moment: 'One eye narrows under the hat.', camera: 'extreme close-up', lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', words: 'You are late.', spoken: 'You are late.' }], sounds: [], weight: 3, leaveOut: false },
+    { page: 1, box: box(0, 0, 400, 480), moment: 'One eye narrows under the hat.', camera: 'extreme close-up', lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'You are late.', spoken: 'You are late.' }], sounds: [], weight: 3, leaveOut: false },
     { page: 2, box: box(0, 0, 1000, 1000), moment: 'She leaps, and one slash of light opens the storm.', camera: 'wide shot from below', lines: [], sounds: [], weight: 5, leaveOut: false },
   ],
   place: 'An old wooden bridge over a grey river.', light: 'Cold storm light.', colours: 'Slate blue, then gold.', title: 'Ren and the storm',
@@ -133,7 +133,7 @@ describe('a run of Manga to anime', () => {
   });
 
   it('ends at once on pages it will not film, with its own words, and gives the writer back', async () => {
-    const run = await open({ pictures: [page(1)] }, { ...READING, problem: 'sexual', panels: [] });
+    const run = await open({ pictures: [page(1)] }, { ...READING, blockingProblem: 'sexual', panels: [] });
     await run.drive();
     expect(run.sent()).toEqual([]);
     expect(await run.view()).toMatchObject({ status: 'failed', failureMessage: MANGA_PAGE_REFUSALS['sexual-pages'] });

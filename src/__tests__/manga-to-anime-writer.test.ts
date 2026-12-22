@@ -27,9 +27,9 @@ import {
 // An invented page: two on a top row, one across the middle, a big last panel. It is listed left to
 // right, as a model that misreads a manga page would list it.
 const box = (top: number, left: number, bottom: number, right: number) => ({ top, left, bottom, right });
-const line = (speaker: string, words: string, spoken = words, kind = 'speech') => ({ kind, speaker, words, spoken });
+const line = (speaker: string, words: string, spoken = words, kind = 'speech') => ({ kind, speaker, lettering: words, spoken });
 const PAGE = {
-  problem: 'none',
+  blockingProblem: 'none',
   direction: 'right-to-left',
   language: 'English',
   pages: [{ shape: 'portrait', layout: 'rows', panelCount: 4 }],
@@ -102,8 +102,8 @@ describe('reading the pages', () => {
       }
       return 'read';
     };
-    expect(refusal(answer({ problem: 'sexual', panels: [] }))).toBe('sexual-pages');
-    expect(refusal(answer({ problem: 'not_a_comic', panels: [] }))).toBe('not-a-comic');
+    expect(refusal(answer({ blockingProblem: 'sexual', panels: [] }))).toBe('sexual-pages');
+    expect(refusal(answer({ blockingProblem: 'not_a_comic', panels: [] }))).toBe('not-a-comic');
     // The model saw nothing wrong, but what it read off the page fails the check every prompt passes.
     const [panel] = PAGE.panels;
     expect(refusal(answer({ panels: [panel, { ...panel, moment: 'THE RAIN SWORDSWOMAN stands naked in the river.' }] }))).toBe('sexual-pages');
@@ -112,8 +112,8 @@ describe('reading the pages', () => {
 
   it('ends a paid run on pages read again only for what must never be made', () => {
     const reread = (text: string) => () => parseMangaReading(text, 1, { reread: true });
-    expect(reread(answer({ problem: 'not_a_comic', panels: [] }))).toThrow(AnimeStudioWriterError);
-    expect(reread(answer({ problem: 'sexual', panels: [] }))).toThrow(StudioPicturesRefusedError);
+    expect(reread(answer({ blockingProblem: 'not_a_comic', panels: [] }))).toThrow(AnimeStudioWriterError);
+    expect(reread(answer({ blockingProblem: 'sexual', panels: [] }))).toThrow(StudioPicturesRefusedError);
   });
 
   it('asks again, and does not refuse the pages, when the answer is unusable', () => {
@@ -133,6 +133,16 @@ describe('reading the pages', () => {
     const prompt = buildMangaReadingPrompt(3);
     expect(prompt).toContain('3 pictures of comic pages, in story order');
     for (const field of MANGA_READING_SCHEMA.required as string[]) expect(prompt).toMatch(new RegExp(`^${field}:`, 'm'));
+  });
+
+  it('names a field that decides others to sort before them, the order the models fill an answer in', () => {
+    // Every raw answer kept from the writing models (2026-12-23) had its fields sorted by name.
+    type Shape = { properties: Record<string, Shape>; items: Shape };
+    const sorted = (shape: Shape) => Object.keys(shape.properties).sort();
+    const reading = MANGA_READING_SCHEMA as unknown as Shape;
+    expect(sorted(reading)[0]).toBe('blockingProblem');
+    const line = sorted(reading.properties.panels.items.properties.lines.items);
+    expect(line.indexOf('lettering')).toBeLessThan(line.indexOf('spoken'));
   });
 });
 
@@ -267,7 +277,7 @@ describe('writing the film', () => {
   });
 
   it('lets the refusal of the pages through as it is, so the run can end on it', async () => {
-    await expect(write({}, answer({ problem: 'sexual' }))).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    await expect(write({}, answer({ blockingProblem: 'sexual' }))).rejects.toBeInstanceOf(StudioPicturesRefusedError);
     await expect(write({}, 'not json')).rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 
