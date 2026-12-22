@@ -37,8 +37,9 @@ export const LAYOUT_STORAGE_LIMITS = {
    * The documents of an account's layouts and of their histories, together, in the same bytes.
    * Fifty ordinary layouts with every revision kept are 70 MB of it, and one layout at the cap
    * with a full history is a third. Over it an account loses its oldest revisions, across its
-   * layouts, never the newest of any; a write is refused (`LAYOUT_STORAGE_FULL`) only when the
-   * documents with one revision each would not fit, which takes twenty layouts at the cap.
+   * layouts, but of each layout never the newest, nor the newest the creator made. A write is
+   * refused (`LAYOUT_STORAGE_FULL`) only when the documents with those would not fit: twenty
+   * layouts at the cap do, or thirteen where somebody else than the creator changed each last.
    */
   accountBytes: 100_000_000,
   /**
@@ -49,10 +50,10 @@ export const LAYOUT_STORAGE_LIMITS = {
   revisionCoalesceSeconds: 300,
   /**
    * The same for one agent's edits, which come a few a minute: joined to each other, and not to
-   * another agent's where the audit shows one at work (mcp-layout-tools.ts). It slows how fast an
-   * agent fills the history to a revision a minute and protects nothing in it: the pruning keeps
-   * the newest 50 whoever wrote them, so an agent that edits for fifty minutes leaves none of the
-   * creator's. The assistant's change is always a revision of its own.
+   * another agent's where the audit shows one at work (mcp-layout-tools.ts). It slows an agent to
+   * a revision a minute. The creator's newest own revision is kept however many follow it (the
+   * pruning's rule, 20261222082658); their older ones are not, and an agent that edits for fifty
+   * minutes leaves only that one. The assistant's change is always a revision of its own.
    */
   agentCoalesceSeconds: 60,
   /** Exports kept for a layout. */
