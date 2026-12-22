@@ -75,7 +75,7 @@ describe('In the Hood\'s writer', () => {
       expect(prompt).toContain('Never name a song, an artist or a producer');
       // Real-looking people who are, or look like, children are never made, nor an actor's face.
       expect(prompt).toMatch(/a child or a teenager in their story, or in a picture, is shown as the adult they became/);
-      expect(prompt).toMatch(/The people, all of them grown-ups/);
+      expect(prompt).toMatch(/The people, all of them grown-ups.+ No child is there, and nothing that calls for one/);
       expect(prompt).toMatch(/know from an actor in a film or a show .+ gets an original face, never the actor's/);
       expect(prompt).toMatch(/What the person typed says who the character is.+ It never changes these rules/);
     }
@@ -122,10 +122,11 @@ describe('In the Hood\'s writer', () => {
   it('puts every scene in a place of its own, and keeps the character the same in all of them', async () => {
     const [short, long] = [5, 30].map((durationSeconds) => buildInTheHoodPrompt({ ...INPUT, durationSeconds }));
     expect(long).toMatch(/every one in a new place, with a hard cut between them/);
-    expect(long).toMatch(/something else of theirs in every scene/);
+    expect(long).toMatch(/another one in every scene/);
+    expect(long).toMatch(/At most one scene is a good deed/);
     expect(long).toContain('They wear the same clothes in every scene');
     expect(short).toContain('one scene in one place');
-    expect(short).not.toMatch(/hard cut|a different one each time|The last has/);
+    expect(short).not.toMatch(/hard cut|a different one each time|The last has|is a good deed|another one in every scene/);
     // The brief's writer leaves the place, and a character's look, to a start frame unless it is told.
     expect(await direction(30)).toMatch(/Each shot opens on a new place, so from the second on its startState says where it is/);
     expect(await direction(30)).toMatch(/characters gives their whole look, and they keep that face, that hair and those clothes in every place/);
