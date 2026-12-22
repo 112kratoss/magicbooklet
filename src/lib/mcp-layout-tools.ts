@@ -119,8 +119,12 @@ async function joinSecondsFor(context: McpToolContext): Promise<number> {
 
 type ServiceFailure = Extract<LayoutServiceResult<never>, { ok: false }>;
 
+/** What to do about an answer that says storage failed, where the write behind it may have landed. */
+const REPEAT_IS_SAFE = 'Try again in a moment; a repeat of the same call is safe.';
+const LOOK_BEFORE_REPEATING = 'The layout may have been made and only this answer lost: call list_layouts first and look for it, and make it again only if it is not there.';
+
 /** The layout services' refusals in this server's codes, with the next step an agent can take. */
-function serviceRefusal({ status, body }: ServiceFailure, layoutId?: string): CallToolResult {
+function serviceRefusal({ status, body }: ServiceFailure, layoutId?: string, again: string = REPEAT_IS_SAFE): CallToolResult {
   const id = layoutId ? { layout_id: layoutId } : {};
   switch (body.code) {
     case 'LAYOUT_NOT_FOUND':
@@ -134,7 +138,7 @@ function serviceRefusal({ status, body }: ServiceFailure, layoutId?: string): Ca
       return toolFailure(body.code, `${body.error} Nothing was written.`, { ...id, issues: body.issues });
     default:
       return status >= 500
-        ? toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The layout could not be read or saved right now. Try again in a moment; a repeat of the same call is safe.', id)
+        ? toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `The layout could not be read or saved right now. ${again}`, id)
         : toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, body.error, id);
   }
 }
@@ -156,6 +160,7 @@ function operationsRefusal(errors: Extract<LayoutOpsResult, { kind: 'operations'
     {
       ...(layoutId ? { layout_id: layoutId } : {}),
       errors: errors.map(({ index, op, path, message, inDocument }) => ({ index, op, path, message, ...(inDocument ? { in_document: true } : {}) })),
+      untrusted_fields: ['message'],
     },
   );
 }
@@ -311,14 +316,14 @@ function writtenLayout(
       applied: result.applied,
       idempotent_replay: result.replayed,
       reports,
-      untrusted_fields: ['title', 'applied', 'report'],
+      untrusted_fields: ['title', 'applied', 'report', 'message'],
     },
   );
 }
 
-function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], layoutId?: string): CallToolResult {
+function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], layoutId?: string, again?: string): CallToolResult {
   if (result.kind === 'operations') return operationsRefusal(result.errors, layoutId);
-  if (result.kind === 'service') return serviceRefusal(result.failure, layoutId);
+  if (result.kind === 'service') return serviceRefusal(result.failure, layoutId, again);
   return versionConflict(result, shotsTouchedBy(ops, result.layout.doc));
 }
 
@@ -350,7 +355,7 @@ const createLayoutTool = defineTool({
       ops,
       actor: 'agent',
     });
-    if (!result.ok) return refusalOf(result, []);
+    if (!result.ok) return refusalOf(result, [], undefined, createKey ? REPEAT_IS_SAFE : LOOK_BEFORE_REPEATING);
     const { layout } = result;
     return writtenLayout(
       result,

@@ -31,8 +31,10 @@ import {
  *
  * Both writes can be sent twice. A create carries the key its client made for the new layout, and
  * a repeat is answered with the layout the first one made (`replayed`). A save whose answer was
- * lost is sent again from the version before, and the function answers its own save as saved
- * (`replayed`) rather than as a conflict. Neither repeat writes anything.
+ * lost is sent again from the version before, with its document, and the function answers its own
+ * save as saved (`replayed`) rather than as a conflict. Neither of these repeats writes anything.
+ * A rename alone carries no document to know it by: sent again it is a conflict, and sent once
+ * more at the version the conflict names it is saved again, a second version that changes nothing.
  *
  * Rate limits are the caller's to apply: the route adapter counts a browser's saves, and the
  * assistant and an agent have limits of their own.

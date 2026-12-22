@@ -454,6 +454,17 @@ describe('saving', () => {
     });
   });
 
+  // A title and a document together are a save of that document under that name: from a version
+  // behind, the function judges it, and can only call it a repeat if the layout holds exactly both.
+  it('sends a title with a document from a version behind to the function, which answers a repeat or a conflict', async () => {
+    const sent = { docVersion: 3, doc: staged('Old name'), title: 'New name' };
+    const landed = clients(() => ({ data: { ...saved(4), replayed: true } }));
+    expect(await save(landed, sent)).toMatchObject({ ok: true, body: { replayed: true, layout: { title: 'New name', docVersion: 4 } } });
+    expect(landed.service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 3, p_title: 'New name', p_doc: { ...staged(), name: 'New name' } });
+    const moved = clients(() => ({ data: { status: 'conflict', doc_version: 4, updated_at: '2026-12-20T09:10:00+00:00' } }));
+    expect(await save(moved, sent)).toMatchObject({ ok: false, status: 409, body: { docVersion: 4 } });
+  });
+
   it('gives a document the title sent with it', async () => {
     const both = clients(() => ({ data: saved(5) }));
     await save(both, { docVersion: 4, doc: staged('Old name'), title: 'New name' });

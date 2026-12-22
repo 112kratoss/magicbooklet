@@ -16,8 +16,11 @@ import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { buildLayoutShotReport, renderLayoutReport, type LayoutProblem } from './layout-shot-report';
 
-/** The fields of an agent's view that hold a person's words, by the names the view gives them. */
-export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report'] as const;
+/**
+ * The fields of an agent's view that hold a person's words, by the names the view gives them. A
+ * problem's `message` is a sentence of ours with people's labels in it.
+ */
+export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report', 'message'] as const;
 
 /** A layout with this many marks or fewer, camera keys included, is given with all of them. */
 export const LAYOUT_VIEW_MARKS_INLINE = 120;

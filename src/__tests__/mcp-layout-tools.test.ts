@@ -177,7 +177,7 @@ describe('list_layouts and get_layout', () => {
     const read = await call('get_layout', { layout_id: LAYOUT });
     expect(read.data).toMatchObject({ layout_id: LAYOUT, doc_version: 4, reports: [{ shot_id: 'sh1' }], conventions: LAYOUT_AXES_WORDS });
     expect(read.data.scenes[0].entities[0]).toMatchObject({ entity_id: 'ana', label: 'Ana', marks: [{ mark_id: 'ana.m1' }, { mark_id: 'ana.m2' }] });
-    expect(read.data.untrusted_fields).toEqual(['title', 'name', 'label', 'notes', 'report']);
+    expect(read.data.untrusted_fields).toEqual(['title', 'name', 'label', 'notes', 'report', 'message']);
     // The ids are in the words too, for a client that reads no data, and the title is not.
     expect(read.text).toContain('ana person.woman at (0, 0)');
     expect(read.text).toContain('SHOT sh1');
@@ -252,13 +252,52 @@ describe('create_layout', () => {
   });
 });
 
+describe('a write whose answer says storage failed', () => {
+  // The write may have landed and only its answer been lost. An edit names its version, so a repeat
+  // cannot land twice; a create without a key can.
+  const broken = { create_layout_project: () => ({ error: { message: 'boom' } }), save_layout_project: () => ({ error: { message: 'boom' } }) };
+
+  it('sends an agent that made a layout without a key to look for it before it makes another', async () => {
+    const refused = await harness({ rpc: broken }).call('create_layout', { title: 'Jetty' });
+    expect(refused.data.error.code).toBe('UNAVAILABLE');
+    expect(refused.text).toMatch(/may have been made/u);
+    expect(refused.text).toMatch(/call list_layouts first/iu);
+    expect(refused.text).not.toMatch(/repeat of the same call is safe/u);
+  });
+
+  it('says a repeat is safe where it is: a create with its key, and an edit', async () => {
+    for (const [name, args] of [
+      ['create_layout', { idempotency_key: KEY }],
+      ['edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [walk] }],
+    ] as const) {
+      const refused = await harness({ rpc: broken }).call(name, args);
+      expect(refused.data.error.code, name).toBe('UNAVAILABLE');
+      expect(refused.text, name).toMatch(/a repeat of the same call is safe/u);
+    }
+  });
+});
+
+describe('the words of a report’s problems', () => {
+  it('hold the creator’s labels, and every answer that carries them names them', async () => {
+    // Two people in one place: the report calls it a problem and names both by their labels.
+    const doc = staged({ ...place, label: HOSTILE.slice(0, 40) }, { ...place, entityId: 'ben', label: 'Ben' }, camera);
+    const read = await harness({ doc }).call('get_layout', { layout_id: LAYOUT });
+    expect(JSON.stringify(read.data.reports[0].problems)).toContain(HOSTILE.slice(0, 40));
+    expect(read.data.untrusted_fields).toContain('message');
+    const edited = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'update_shot', shotId: 'sh1', durationS: 9 }] });
+    expect(edited.data.untrusted_fields).toContain('message');
+    const refused = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'remove_entity', entityId: 'zed' }] });
+    expect(refused.data.error.untrusted_fields).toEqual(['message']);
+  });
+});
+
 describe('edit_layout', () => {
   const move = { op: 'move_entity', entityId: 'ana', x: 1 };
 
   it('applies a batch from the version named and answers the new one with the report', async () => {
     const { call, service, records } = harness();
     const edited = await call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
-    expect(edited.data).toMatchObject({ doc_version: 5, applied: ['Moved ana'], idempotent_replay: false, reports: [{ shot_id: 'sh1' }], untrusted_fields: ['title', 'applied', 'report'] });
+    expect(edited.data).toMatchObject({ doc_version: 5, applied: ['Moved ana'], idempotent_replay: false, reports: [{ shot_id: 'sh1' }], untrusted_fields: ['title', 'applied', 'report', 'message'] });
     expect(edited.text).toContain('SHOT sh1');
     expect(service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 4, p_actor: 'agent', p_kind: 'save' });
     expect(records[0]).toMatchObject({ tool: 'edit_layout', outcome: 'ok', costCredits: null });
