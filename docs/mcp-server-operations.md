@@ -887,15 +887,21 @@ order by created_at desc;
 - **An open studio follows the agent** (`layout-studio-agent-follower.ts`). It asks where the
   layout is, who wrote last and whether a clip is waited for (`GET /api/layouts/<id>?view=version`,
   one row of the history and at most one request), only for an account with a usable grant on the full
-  server (`hasUsableFullAgentGrant`, read as the page opens and again when its tab comes back to the
-  front). In front it asks every 3 seconds, and every 15 once two minutes were quiet. Behind another
-  tab it asks every 30 (a browser may stretch that to a minute), and only until ten minutes after an
-  agent's last change to that very layout: a studio put behind before any agent had changed its layout
-  hears nothing until it is in front again. An account with no agent asks nothing; one connected in the
-  same browser while a studio is open is noticed by a note the consent page leaves in
-  `localStorage` (`agent-connected-mark.ts`), one connected anywhere else when the page is next
-  loaded. With nothing unsaved the change is taken in place, as one step of Undo; with something
-  unsaved the choice between the newer version and a copy comes up at once.
+  server (`hasUsableFullAgentGrant`, read as the page opens, again when its tab comes back to the
+  front, and every ten minutes, so a grant taken back ends the questions). In front it asks every 3
+  seconds, and every 15 once two minutes were quiet. Behind another tab it asks every 30 (a browser
+  may stretch that to a minute), and only until ten minutes after an agent's last change to that very
+  layout: a studio put behind before any agent had changed its layout hears nothing until it is in
+  front again. A 401 ends the questions until the tab is come back to. An account with no agent asks
+  nothing; one
+  connected in the same browser while a studio is open is noticed by a note the consent page leaves
+  in `localStorage` (`agent-connected-mark.ts`), one connected anywhere else when the page is next
+  loaded. The note is written when Allow is answered and the grant when the client exchanges its
+  code, so for ten minutes after a note the studio asks again every 15 seconds though the answer is
+  no. With nothing unsaved the change is taken in place, as one step of Undo, which also gives back
+  the shot and the title; with something unsaved the choice between the newer version and a copy
+  comes up at once. It waits while the creator drags, has typed something a field has not written
+  yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 29 operations and
   passes their fields through; the server's own parser judges them.

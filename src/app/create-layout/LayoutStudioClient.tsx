@@ -5,7 +5,7 @@ import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
-import { agentConnectedAfter } from '@/lib/agent-connected-mark';
+import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-mark';
 import { createLayoutAgentExport, type LayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
@@ -113,14 +113,16 @@ function newLayoutState(from: LayoutStart) {
 let pointerIsDown = false;
 
 /**
- * Whether the creator is holding something (a drag in the view, a slider) or has typed a number
- * that is not in the layout yet: neither is an edit so far, and a new document would undo it
- * under their hand.
+ * Whether the creator is holding something (a drag in the view, a slider) or has typed something
+ * that is not in the layout yet: neither is an edit so far, and a new document would undo it under
+ * their hand. The studio's fields write to the layout when they are left, so what is typed and not
+ * written differs from what the field was given. The library's search (`type="search"`) is no part
+ * of the layout, and words left in it hold nothing back.
  */
 function creatorIsMidGesture(): boolean {
   if (pointerIsDown) return true;
   const field = document.activeElement;
-  return field instanceof HTMLInputElement && field.type === 'number' && field.value !== field.defaultValue;
+  return field instanceof HTMLInputElement && (field.type === 'number' || field.type === 'text') && field.value !== field.defaultValue;
 }
 
 /**
@@ -190,7 +192,8 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     offerExport: (request) => void agentExport.offer(request),
     connected: agentConnected,
     connectedAfter: agentConnectedAfter,
-    isVisible: () => document.visibilityState === 'visible',
+    // On a screen too small for the studio the page shows a notice in its place.
+    isVisible: () => document.visibilityState === 'visible' && screenIsRoomy(),
   });
   return { store, controller, saves, deliver, follower, agentExport, openId, start, resume };
 }
@@ -288,6 +291,11 @@ export default function LayoutStudioClient({
   useEffect(() => {
     const stop = follower.start();
     const onVisibility = () => follower.visibilityChanged();
+    const stopScreen = subscribeToScreen(onVisibility);
+    // Fired by a write of another page of this browser: the consent page, in a window beside this one.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AGENT_CONNECTED_KEY) follower.agentAllowed();
+    };
     const onDown = () => {
       pointerIsDown = true;
     };
@@ -295,6 +303,7 @@ export default function LayoutStudioClient({
       pointerIsDown = false;
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
     // Captured: the view stops some of its own presses on their way up.
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointerup', onUp, true);
@@ -302,8 +311,10 @@ export default function LayoutStudioClient({
     window.addEventListener('blur', onUp);
     return () => {
       stop();
+      stopScreen();
       pointerIsDown = false;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onUp, true);

@@ -12,6 +12,7 @@ import {
   findUncapturedInputMediaTypes,
   loadGenerationInputMediaMap,
   preparedSeedanceAssetIdsFor,
+  referenceVideoRunPlaces,
   sanitizeWorkflowSettingsForRemix,
   toRemixAssetDescriptor,
   toRemixerInputMedia,
@@ -510,6 +511,10 @@ export async function loadRemixSourceBundle(
   const keptInputMedia = handOver.handedOn;
   // Never with a link: a held-back input only names its slot.
   const heldBackRecipeFiles = handOver.heldBack.map((item) => ({ ...item, url: null }));
+  // Each reference clip's place in the run, read off the rows as kept, the held-back ones among them:
+  // the clips a remix is handed close up, and a prompt can name the run's first.
+  const referenceVideoPlaces = withheldInputs?.referenceVideoPlaces
+    ?? referenceVideoRunPlaces([...handOver.handedOn, ...handOver.heldBack], workflowSettings);
   const inputSlots = withheldInputs?.inputSlots ?? remixInputSlotsOf(heldBackRecipeFiles, { tool: slotTool, words: slotWords });
   if (!isOwner && (readsRunInputs || access.recipeEntitled)) {
     // A remix the inputs are handed to is given the prepared assets of the inputs it is handed, each
@@ -729,7 +734,10 @@ export async function loadRemixSourceBundle(
         elements: referenceImages.map((item, index) => toRemixImageElement(item, index)),
         referenceVideos: restoredInputMedia
           .filter((item) => item.mediaType === 'video' && item.role === 'reference_video')
-          .map((item) => toRemixAssetDescriptor(item)),
+          .map((item) => {
+            const runPlace = referenceVideoPlaces.get(item.id);
+            return { ...toRemixAssetDescriptor(item), ...(runPlace === undefined ? {} : { runPlace }) };
+          }),
         referenceAudios: restoredInputMedia
           .filter((item) => item.mediaType === 'audio' && item.role === 'reference_audio')
           .map((item) => toRemixAssetDescriptor(item)),

@@ -90,7 +90,7 @@ describe('the operations, as an agent reads them', () => {
     expect(notes.update_camera_mark).toMatch(/not both/);
     // A list read and sent back would drop what the operation has no field for, or was not sent.
     expect(notes.set_marks).toMatch(/replaces the whole list.*goes back to its default.*a pose is lost.*update_mark, shift_marks .*move_entity/u);
-    expect(notes.set_camera_marks).toMatch(/replaces the whole list.*goes back to its default.*update_camera_mark/u);
+    expect(notes.set_camera_marks).toMatch(/replaces the whole list.*goes back to its default.*without focalLengthMm keeps the lens of the key before it.*update_camera_mark/u);
   });
 });
 

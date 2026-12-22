@@ -318,6 +318,18 @@ describe('edit_layout', () => {
     expect(records[0]).toMatchObject({ tool: 'edit_layout', outcome: 'ok', costCredits: null });
   });
 
+  it('names the shots it touched and did not report on, in words and as data', async () => {
+    const doc = staged(place, camera, ...Array.from({ length: 5 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })));
+    const { data, text } = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
+    // At most four reports, and fewer on a slow machine: together with the words, every shot once.
+    const [words] = data.left_out as string[];
+    expect(words).toMatch(/^Not reported here: .*x3, x4\. get_layout with shot_id reports on one\.$/u);
+    expect([...data.reports.map((report: { shot_id: string }) => report.shot_id), ...words!.slice('Not reported here: '.length).split('.')[0]!.split(', ')]).toEqual(['sh1', 'x0', 'x1', 'x2', 'x3', 'x4']);
+    expect(text).toContain(words);
+    const one = await harness().call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
+    expect(one.data).not.toHaveProperty('left_out');
+  });
+
   it('refuses a batch whole and says which operation and why, in words and as data', async () => {
     const { call, service, records } = harness();
     const refused = await call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move, { op: 'add_mark', shotId: 'sh1', entityId: 'bob', mark: { time: 1, x: 0, z: 0, gait: 'walk' } }] });

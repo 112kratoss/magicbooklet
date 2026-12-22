@@ -185,7 +185,7 @@ describe('the reports of an edit', () => {
 
   it('are at most four, in text, with the problems beside them', () => {
     const doc = ok(Array.from({ length: 6 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })), small());
-    const reports = reportShots(doc, ['sh1', 'x0', 'x1', 'x2', 'x3', 'x4']);
+    const reports = reportShots(doc, ['sh1', 'x0', 'x1', 'x2', 'x3', 'x4'], () => 0);
     expect(reports.map((report) => report.shot_id)).toEqual(['sh1', 'x0', 'x1', 'x2']);
     expect(reports).toHaveLength(LAYOUT_REPORTS_PER_ANSWER);
     expect(reports[0]!.report).toMatch(/^SHOT sh1 "1A" 8s/);

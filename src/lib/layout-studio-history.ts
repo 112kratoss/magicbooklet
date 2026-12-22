@@ -6,11 +6,34 @@
 // but each other. Undo hands back `before`; redo hands back `after`.
 import type { LayoutDoc } from './layout-doc-limits';
 
+/** Which shot of a layout is open. */
+export interface LayoutPlace {
+  sceneId: string | null;
+  shotId: string | null;
+}
+
+/** What a studio shows of a layout beside its document. */
+export interface LayoutOpened extends LayoutPlace {
+  title: string;
+}
+
 export interface LayoutHistoryEntry {
   /** What the batch did, as a creator would say it: "Moved AMARA". */
   label: string;
   before: LayoutDoc;
   after: LayoutDoc;
+  /**
+   * Set where the step may have changed more than the document: one an agent made can take the
+   * open shot away or give the layout another title. No edit made in the studio does either.
+   */
+  opened?: { before: LayoutOpened; after: LayoutOpened };
+}
+
+/** The place asked for, where a document has it: else the same scene's first shot, else the first scene's. */
+export function layoutPlaceIn(doc: LayoutDoc, place: LayoutPlace): LayoutPlace {
+  const scene = doc.scenes.find((candidate) => candidate.id === place.sceneId) ?? doc.scenes[0];
+  const shot = scene?.shots.find((candidate) => candidate.id === place.shotId) ?? scene?.shots[0];
+  return { sceneId: scene?.id ?? null, shotId: shot?.id ?? null };
 }
 
 export interface LayoutHistory {

@@ -1,8 +1,8 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
-import { markAgentConnected } from '@/lib/agent-connected-mark';
+import { AGENT_CONNECTED_KEY, markAgentConnected } from '@/lib/agent-connected-mark';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_FOLLOW_MS } from '@/lib/layout-studio-agent-follower';
@@ -103,24 +103,81 @@ describe('the studio while an agent works on its layout', () => {
     expect(said()).toBe('Updated by your agent');
   });
 
-  it('waits while a number is typed that is not in the layout yet', async () => {
+  it('hears of an agent allowed in a window beside it, with no return to its tab', async () => {
+    const { asked } = server();
+    await open(false);
+    await pass(1000);
+    markAgentConnected();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }));
+    await pass(0);
+    expect(asked()).toEqual([]);
+    window.dispatchEvent(new StorageEvent('storage', { key: AGENT_CONNECTED_KEY }));
+    await pass(0);
+    expect(asked()).toEqual(['/api/layouts/layout-7?view=version&agent=1']);
+  });
+
+  // The studio's own fields: each writes to the layout when it is left, so until then what is typed
+  // is nowhere but in the field, which a new document can draw afresh.
+  it.each([
+    ['name', 'Half a na'],
+    ['x', '12'],
+  ])('waits while the %s field holds something typed that is not in the layout yet', async (name, typed) => {
     const { agentRenames } = server();
     await open(true);
-    const field = document.createElement('input');
-    field.type = 'number';
-    field.defaultValue = '4';
-    document.body.append(field);
-    try {
+    act(() => screen.getAllByRole('button', { name: 'KENJI' })[0]!.click());
+    const field = document.querySelector<HTMLInputElement>(`[data-layout-studio-field="${name}"]`)!;
+    const given = field.value;
+    act(() => {
       field.focus();
-      field.value = '12';
-      agentRenames('Named by the agent');
-      await pass(LAYOUT_FOLLOW_MS * 2);
-      expect(said()).toBe('');
-      field.value = '4';
+      field.value = typed;
+    });
+    agentRenames('Named by the agent');
+    await pass(LAYOUT_FOLLOW_MS * 2);
+    expect(said()).toBe('');
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe(typed);
+    field.value = given;
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(said()).toBe('Updated by your agent');
+  });
+
+  it('does not wait for words left in the library’s search, which are no part of the layout', async () => {
+    const { agentRenames } = server();
+    await open(true);
+    const search = document.querySelector<HTMLInputElement>('[data-layout-studio-field="library-search"]')!;
+    act(() => search.focus());
+    fireEvent.change(search, { target: { value: 'sofa' } });
+    agentRenames('Named by the agent');
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(said()).toBe('Updated by your agent');
+  });
+
+  it('asks nothing on a screen too small to show the studio, and goes on when it is wide enough', async () => {
+    const screens = { roomy: false, changed: () => {} };
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return screens.roomy;
+      },
+      addEventListener: (_: string, run: () => void) => {
+        const before = screens.changed;
+        screens.changed = () => {
+          before();
+          run();
+        };
+      },
+      removeEventListener: () => {},
+    }));
+    try {
+      const { asked } = server();
+      render(<LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} agentConnected />);
+      await pass(60_000);
+      expect(asked()).toEqual([]);
+      screens.roomy = true;
+      act(() => screens.changed());
       await pass(LAYOUT_FOLLOW_MS);
-      expect(said()).toBe('Updated by your agent');
+      expect(asked().length).toBeGreaterThan(0);
     } finally {
-      field.remove();
+      vi.unstubAllGlobals();
     }
   });
 });

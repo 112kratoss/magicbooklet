@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
+import { SAMPLE_LAYOUT_SCENE_ID } from '@/lib/layout-studio-sample-scene';
+import { shotOf } from '@/lib/layout-view-host';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import type { LayoutLoadAnswer, LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
@@ -400,6 +402,65 @@ describe("an agent's change to the open layout", () => {
     api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'T', docVersion: 6, doc });
     await saves.takeAgentChange(6);
     expect(store.getState()).toMatchObject({ sceneId: 'elsewhere', shotId: 'other', selection: null, time: 8 });
+  });
+
+  it('gives Undo the shot, the time and the title that were open before it, and Redo the ones it opened', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const before = store.getState();
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    store.setState({ time: 7.9 });
+    controller.undo();
+    expect(store.getState()).toMatchObject({ doc: before.doc, sceneId: before.sceneId, shotId: before.shotId, title: before.title, time: 7 });
+    expect(shotOf(store.getState())).not.toBeNull();
+    // The layout can be worked on again.
+    controller.setShot({ durationS: 9 });
+    expect(shotOf(store.getState())!.duration).toBe(9);
+    controller.undo();
+    controller.redo();
+    expect(store.getState()).toMatchObject({ sceneId: before.sceneId, shotId: before.shotId });
+    controller.undo();
+    controller.undo();
+    expect(store.getState().doc).toBe(before.doc);
+  });
+
+  it('gives Redo the shot it opened, after Undo went back to the one before', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    controller.undo();
+    controller.redo();
+    expect(store.getState()).toMatchObject({ doc, sceneId: 'elsewhere', shotId: 'other', title: 'Named by the agent' });
+  });
+
+  it('leaves the name of a copy kept since when Undo crosses it', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    store.setState({ title: 'Named by the agent (copy)' });
+    controller.undo();
+    expect(store.getState()).toMatchObject({ title: 'Named by the agent (copy)', sceneId: SAMPLE_LAYOUT_SCENE_ID });
+  });
+
+  it('waits while a clip is being stored, so that the clip is still of the layout that is open', async () => {
+    const { store, api, saves } = studio({ ...stored, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'storing' } });
+    api.load.mockResolvedValue(newer(store.getState().doc!));
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    expect(api.load).not.toHaveBeenCalled();
+    store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'stored' } });
+    expect(await saves.takeAgentChange(6)).toBe('taken');
+  });
+
+  it('does not bring the choice up in the middle of a drag', async () => {
+    const { controller, saves, busy } = studio(stored);
+    controller.setLabel('kenji', 'Mine');
+    busy.now = true;
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    busy.now = false;
+    expect(await saves.takeAgentChange(6)).toBe('asked');
   });
 
   it('is asked for again when it could not be loaded, and not loaded when it is here already', async () => {

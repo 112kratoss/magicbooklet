@@ -3,18 +3,21 @@
 // Each question is a request to the server, so it is asked only when the answer could matter: for
 // an account an agent can act for (the page is told as it opens), about a layout that is stored,
 // and not while the studio could do nothing with the answer (a newer version already waits for its
-// creator, a clip is being drawn). In front it asks every 3 s at first and after each change, every
-// 15 s once two minutes have been quiet. Behind another tab it asks only while an agent is at work
-// on this very layout, every 30 s until ten minutes after its last change: the person is then with
-// their agent, which may ask for a clip that only an open studio can draw. A tab coming back to the
-// front asks at once, and asks as well whether the agent still can. An account with no agent asks
-// nothing, ever: a studio opened before one was connected learns of it from a note the consent page
-// leaves in this browser. What to do with a newer version is the save coordinator's, and a clip an
-// agent waits for is layout-studio-agent-export.ts's. No React, no DOM.
+// creator, a clip is being drawn or stored). In front it asks every 3 s at first and after each
+// change, every 15 s once two minutes have been quiet. Behind another tab it asks only while an
+// agent is at work on this very layout, every 30 s until ten minutes after its last change: the
+// person is then with their agent, which may ask for a clip that only an open studio can draw. A tab
+// coming back to the front asks at once, and asks as well whether the agent still can, as one
+// question every ten minutes does. An ended session stops the questions until the tab is come back
+// to. An account with no agent asks nothing, ever: a studio opened before one was connected learns
+// of it from a note the consent page leaves in this browser. That note comes before the grant does,
+// so for the ten minutes after it a "no" is asked about again, at the slow pace. What to do with a
+// newer version is the save coordinator's, and a clip an agent waits for is
+// layout-studio-agent-export.ts's. No React, no DOM.
 import type { LayoutExportRequestNotice } from './layout-projects';
 import type { LayoutStudioApi } from './layout-studio-api';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
-import { layoutExportIsDrawing, type LayoutStudioStore } from './layout-studio-store';
+import { layoutExportIsUnfinished, type LayoutStudioStore } from './layout-studio-store';
 
 export const LAYOUT_FOLLOW_MS = 3_000;
 export const LAYOUT_FOLLOW_QUIET_MS = 15_000;
@@ -23,6 +26,13 @@ export const LAYOUT_FOLLOW_QUIET_AFTER_MS = 120_000;
 /** Behind another tab: how often, and for how long after an agent's last change to this layout. */
 export const LAYOUT_FOLLOW_HIDDEN_MS = 30_000;
 export const LAYOUT_FOLLOW_HIDDEN_FOR_MS = 600_000;
+/** How often a question asks as well whether an agent still can: a grant can be taken back while the tab stays in front. */
+export const LAYOUT_FOLLOW_RECHECK_MS = 600_000;
+/**
+ * How long after an agent was allowed the server may still say that none can. The grant is made
+ * when the agent exchanges its code, after the person is back from the page that wrote the note.
+ */
+export const LAYOUT_FOLLOW_CONNECTING_FOR_MS = 600_000;
 
 export interface LayoutAgentFollowerOptions {
   store: LayoutStudioStore;
@@ -45,6 +55,8 @@ export interface LayoutAgentFollower {
   start(): () => void;
   /** The tab came to the front or went behind. */
   visibilityChanged(): void;
+  /** A page beside this one left the note that an agent was allowed. */
+  agentAllowed(): void;
 }
 
 export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): LayoutAgentFollower {
@@ -62,23 +74,34 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
   let seen = 0;
   /** The last change an agent made to the layout that is open, as far as an answer said so. */
   let agentWork: { layoutId: string; docVersion: number; at: number } | null = null;
-  // Since when a new connection would be news: this studio, or the last answer that said no agent can.
+  // Since when a new connection would be news: this studio, or the last question answered that no agent can.
   let unconnectedSince = now();
   // The next question asks as well whether an agent can still act: after the tab was away.
   let askWhetherConnected = false;
+  /** When the server last said that an agent can act. */
+  let confirmedAt = now();
+  /** The session has ended: nothing is asked until the tab is come back to. */
+  let signedOut = false;
+  /** A layout that is gone, or no longer this account's: the next save says so. */
+  let gone: string | null = null;
 
   const cancel = (): void => {
     if (timer !== null) clearTimer(timer);
     timer = null;
   };
-  /** Whether an answer is worth asking for here: in front, or behind while an agent is at work on this layout. */
-  const watching = (): boolean =>
-    options.isVisible() ||
-    (agentWork !== null && agentWork.layoutId === store.getState().layoutId && now() - agentWork.at < LAYOUT_FOLLOW_HIDDEN_FOR_MS);
+  /** An agent was allowed in this browser that the server has not spoken of yet, or did not know a moment ago. */
+  const connecting = (): boolean =>
+    !connected &&
+    options.connectedAfter !== undefined &&
+    (options.connectedAfter(unconnectedSince) || options.connectedAfter(now() - LAYOUT_FOLLOW_CONNECTING_FOR_MS));
+  /** Behind another tab, an answer is worth asking for only while an agent is at work on this layout. */
+  const agentAtWork = (): boolean =>
+    agentWork !== null && agentWork.layoutId === store.getState().layoutId && now() - agentWork.at < LAYOUT_FOLLOW_HIDDEN_FOR_MS;
+  const watching = (): boolean => running && !signedOut && (options.isVisible() || agentAtWork()) && (connected || connecting());
   const schedule = (): void => {
     cancel();
-    if (!running || !connected || !watching()) return;
-    const quiet = now() - lastNews >= LAYOUT_FOLLOW_QUIET_AFTER_MS;
+    if (!watching()) return;
+    const quiet = !connected || now() - lastNews >= LAYOUT_FOLLOW_QUIET_AFTER_MS;
     timer = setTimer(() => {
       timer = null;
       void ask();
@@ -88,25 +111,28 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
   /** The layout to ask about, or null while no answer could be used. */
   const subject = (): string | null => {
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.readOnly || state.layoutId === null) return null;
+    if (state.loadState !== 'ready' || state.readOnly || state.layoutId === null || state.layoutId === gone) return null;
     if (state.saveState === 'conflict' || state.saveState === 'saving' || state.saveProblem?.kind === 'missing') return null;
-    return layoutExportIsDrawing(state) ? null : state.layoutId;
+    return layoutExportIsUnfinished(state) ? null : state.layoutId;
   };
 
   const ask = async (): Promise<void> => {
-    if (!running || !connected || asking || !watching()) return;
+    if (asking || !watching()) return;
     const id = subject();
     if (id === null) return schedule();
     asking = true;
-    const withConnection = askWhetherConnected;
+    const askedAt = now();
+    const withConnection = askWhetherConnected || !connected || askedAt - confirmedAt >= LAYOUT_FOLLOW_RECHECK_MS;
     try {
       const answer = await api.version(id, { agent: withConnection });
       if (!running) return;
       if (answer.ok) {
-        if (withConnection) askWhetherConnected = false;
-        if (answer.agentConnected === false) {
-          connected = false;
-          unconnectedSince = now();
+        // Left out where the server could not read it: it is asked for again.
+        if (answer.agentConnected !== undefined) {
+          askWhetherConnected = false;
+          connected = answer.agentConnected;
+          if (connected) confirmedAt = askedAt;
+          else unconnectedSince = askedAt;
         }
         if (answer.changedBy === 'agent' && (agentWork?.layoutId !== id || agentWork.docVersion !== answer.docVersion)) {
           // The server's time, and never later than now: a clock that runs behind it would make the change look new for hours.
@@ -124,9 +150,9 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
         // After the change it was asked for is taken: a clip is drawn of the version it names.
         if (running && answer.exportRequest && store.getState().layoutId === id) options.offerExport?.(answer.exportRequest);
       } else if (answer.reason === 'missing') {
-        // Gone, or no longer this account's: the next save says so.
-        connected = false;
-        unconnectedSince = now();
+        gone = id;
+      } else if (answer.reason === 'signedOut') {
+        signedOut = true;
       } else {
         // The server or the network is having trouble: the slow pace until something is heard.
         lastNews = Math.min(lastNews, now() - LAYOUT_FOLLOW_QUIET_AFTER_MS);
@@ -135,6 +161,17 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
       asking = false;
       schedule();
     }
+  };
+
+  /** Asks now, for a reason to think that something has changed. */
+  const look = (): void => {
+    if (!options.isVisible()) return schedule();
+    signedOut = false;
+    if (!watching()) return;
+    askWhetherConnected = true;
+    lastNews = now();
+    cancel();
+    void ask();
   };
 
   return {
@@ -147,15 +184,7 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
         cancel();
       };
     },
-    visibilityChanged() {
-      if (!options.isVisible()) return schedule();
-      if (!running) return;
-      if (!connected && !options.connectedAfter?.(unconnectedSince)) return;
-      connected = true;
-      askWhetherConnected = true;
-      lastNews = now();
-      cancel();
-      void ask();
-    },
+    visibilityChanged: look,
+    agentAllowed: look,
   };
 }

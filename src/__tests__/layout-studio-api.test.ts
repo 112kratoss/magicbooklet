@@ -33,7 +33,8 @@ describe("the layout studio's calls to the layout routes", () => {
       .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 5, changedBy: 'user' }, agentConnected: false }))
       .mockResolvedValueOnce(json(404, { error: 'Layout not found.' }))
       .mockResolvedValueOnce(json(200, { layout: { docVersion: 5, changedBy: 'nobody' } }))
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(json(401, { error: 'Unauthorized' }));
     const api = createLayoutStudioApi(fetchImpl);
     expect(await api.version('layout-1')).toEqual({ ok: true, docVersion: 5, changedBy: 'agent' });
     expect(await api.version('layout-1', { agent: true })).toEqual({ ok: true, docVersion: 5, changedBy: 'user', agentConnected: false });
@@ -41,6 +42,7 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.version('gone')).toEqual({ ok: false, reason: 'missing' });
     expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
     expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'signedOut' });
   });
 
   it('reads when it changed and which clip an agent waits for, and nothing of a request it cannot use', async () => {

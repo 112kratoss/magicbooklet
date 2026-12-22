@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   layoutClipOf,
+  layoutLengthFollowed,
   layoutLengthOnSwitch,
   layoutLengthOutcome,
   layoutPromptOnModel,
@@ -104,12 +105,12 @@ describe('the prompt, as the form changes', () => {
 
 describe('a remix of a layout run', () => {
   /**
-   * The page's restore, in its order: the run's clips in the places it sent them (null where one
-   * cannot come back), none of them while a frame the creator added holds the Frames side, then
+   * The page's restore, in its order: the clips the answer holds, each with its place in the run
+   * (its place in the list unless said, and no seed where one cannot come back), none of them while a frame the creator added holds the Frames side, then
    * as many as the creator's own clips leave room for, the creator's own after them.
    */
   const remix = (input: {
-    places: Array<LayoutRoleClip | null>;
+    places: Array<LayoutRoleClip | null | { place: number | null; seed: LayoutRoleClip | null }>;
     prompt: string;
     own?: LayoutRoleClip[];
     room?: number;
@@ -119,7 +120,10 @@ describe('a remix of a layout run', () => {
     carriesClips?: boolean;
   }) => {
     const own = input.own ?? [];
-    const originals = remixOriginalClips(input.places, input.prompt);
+    const originals = remixOriginalClips(
+      input.places.map((entry, place) => (entry && 'seed' in entry ? entry : { place, seed: entry })),
+      input.prompt,
+    );
     const besideFrames = input.framesHold ? [] : originals;
     const restoredClips = own.length === 0 ? besideFrames : besideFrames.slice(0, Math.max(0, (input.room ?? 9) - own.length));
     return remixLayoutOutcome({
@@ -146,6 +150,19 @@ describe('a remix of a layout run', () => {
     const restored = remix({ places: [null, R], prompt: onSeedance });
     expect(ids(restored.clips)).toBe('R');
     expect(restored.prompt).toBe(BODY);
+  });
+
+  it('marks no other clip when the answer leaves the run’s first clip out altogether, and takes the lines off', () => {
+    // Never kept, held back, or no copy in the recipe: the second clip is first in the answer.
+    const restored = remix({ places: [{ place: 1, seed: R }], prompt: onSeedance });
+    expect(ids(restored.clips)).toBe('R');
+    expect(restored.prompt).toBe(BODY);
+    // An answer that cannot say which clip was first marks none.
+    const unknown = remix({ places: [{ place: null, seed: R }], prompt: onSeedance });
+    expect(ids(unknown.clips)).toBe('R');
+    expect(unknown.prompt).toBe(BODY);
+    // A later clip left out changes nothing for the first.
+    expect(ids(remix({ places: [{ place: 0, seed: L }, { place: 2, seed: R }], prompt: onSeedance }).clips)).toBe('L* R');
   });
 
   it('takes the lines off when the creator’s own clips leave the run’s no room', () => {
@@ -255,6 +272,20 @@ describe('the run’s length', () => {
 
     it('is the form’s once the creator set another length, and says nothing', () => {
       expect(layoutLengthOnSwitch({ ...marked, followed: false, lengths: [6, 10], formDuration: 6 })).toBeNull();
+    });
+
+    it('still follows a marked clip a draft or a remix brought back, while it is the length the clip gives', () => {
+      const back = { said: null, clip: clip('L', { role: 'layout', durationSeconds: 7.6 }), lengths };
+      expect(layoutLengthFollowed({ ...back, duration: 8 })).toBe(true);
+      expect(layoutLengthFollowed({ ...back, duration: 5 })).toBe(false);
+      expect(layoutLengthFollowed({ ...back, clip: clip('L', { role: 'layout', durationSeconds: null }), duration: 8 })).toBe(false);
+    });
+
+    it('is the creator’s own from the switch they changed it before, even where it meets the clip’s', () => {
+      const L = clip('L', { role: 'layout', durationSeconds: 7.6 });
+      expect(layoutLengthFollowed({ said: { clipId: 'L', duration: 8 }, clip: L, duration: 8, lengths })).toBe(true);
+      expect(layoutLengthFollowed({ said: { clipId: 'L', duration: 8 }, clip: L, duration: 6, lengths })).toBe(false);
+      expect(layoutLengthFollowed({ said: { clipId: 'L', duration: null }, clip: L, duration: 8, lengths })).toBe(false);
     });
 
     it('is the form’s for a clip whose length was not read, and says so', () => {

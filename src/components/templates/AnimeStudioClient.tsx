@@ -2,13 +2,14 @@
 
 /**
  * Anime Studio on the web (docs/plans/anime-studio-plan-2026-12-21.md): an idea, an optional
- * start frame and one price. The server writes the scene, draws the frame when it needs one,
- * films it, and rewrites and films again after a refusal; this page only starts the run and
- * follows it.
+ * start frame, an end frame beside it, and one price. The server writes the scene, draws the
+ * frame when it needs one, films it, and rewrites and films again after a refusal; this page only
+ * starts the run and follows it.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import clsx from 'clsx';
 import { Clapperboard, ImagePlus, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -37,6 +38,7 @@ import {
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
   type AnimeStudioDuration,
+  type AnimeStudioFrame,
   type AnimeStudioQuality,
   type AnimeStudioRunView,
   type AnimeStudioSettings,
@@ -54,17 +56,46 @@ type StartState =
   | { phase: 'uploading' | 'starting' }
   | { phase: 'error'; message: string };
 
+/** A picture chosen on this page, with the address it is drawn from. */
+type ChosenPicture = Readonly<{ file: File; preview: string }>;
+
+/** One of the person's own pictures. Its address is let go of once another is chosen, or none. */
+function useChosenPicture() {
+  const [picture, setPicture] = useState<ChosenPicture | null>(null);
+  useEffect(() => (picture ? () => URL.revokeObjectURL(picture.preview) : undefined), [picture]);
+  const choose = useCallback((file: File | null) => {
+    setPicture(file ? { file, preview: URL.createObjectURL(file) } : null);
+  }, []);
+  return [picture, choose] as const;
+}
+
+/**
+ * The page of whoever is signed in: when an account leaves, its scene and all its box held go with
+ * it. An idea typed before signing in stays.
+ */
 export default function AnimeStudioClient() {
+  const userId = useAuth().session?.user?.id ?? null;
+  const [page, setPage] = useState({ userId, count: 0 });
+  if (page.userId !== userId) setPage({ userId, count: page.userId === null ? page.count : page.count + 1 });
+  return <AnimeStudioPage key={page.count} />;
+}
+
+function AnimeStudioPage() {
   const router = useRouter();
   const { session, credits } = useAuth();
   const signedIn = Boolean(session?.user);
 
   const [idea, setIdea] = useState('');
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
-  const [frameFile, setFrameFile] = useState<File | null>(null);
-  const [framePreview, setFramePreview] = useState<string | null>(null);
+  const [startPicture, chooseStartPicture] = useChosenPicture();
+  // Offered, and sent, only while there is a start frame: the model takes no end frame alone.
+  const [endPicture, chooseEndPicture] = useChosenPicture();
+  const hasStartFrame = startPicture !== null;
   const [price, setPrice] = useState<number | null>(null);
   const [start, setStart] = useState<StartState>({ phase: 'idle' });
+  // A start whose answer never came (or could not be read) holds the box as it was sent until it is
+  // sent again, as the app does: the scene that comes back is that one, at the price it was sent at.
+  const [pending, setPending] = useState(false);
   const [run, setRun] = useState<AnimeStudioRunView | null>(null);
   const [recent, setRecent] = useState<AnimeStudioRunView[]>([]);
   // One key per scene the person composes: a retry after a lost answer starts it, and charges it, once.
@@ -72,16 +103,6 @@ export default function AnimeStudioClient() {
   // The server draws the idea field, so text typed before the page's script ran is handed over.
   const ideaRef = useRef<HTMLTextAreaElement>(null);
   useTypedBeforeHydration(ideaRef, { drawn: '', enabled: true, onTyped: setIdea });
-
-  useEffect(() => {
-    if (!frameFile) {
-      setFramePreview(null);
-      return;
-    }
-    const url = URL.createObjectURL(frameFile);
-    setFramePreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [frameFile]);
 
   // The price for these settings, read from the published catalog.
   useEffect(() => {
@@ -95,7 +116,7 @@ export default function AnimeStudioClient() {
           method: 'POST',
           signal: controller.signal,
           headers: await authHeaders(),
-          body: JSON.stringify({ settings, hasStartFrame: Boolean(frameFile) }),
+          body: JSON.stringify({ settings, hasStartFrame }),
         });
         const body = await readJsonResponse<{ quote?: { total?: number } }>(response);
         if (!controller.signal.aborted && response.ok && typeof body.quote?.total === 'number') setPrice(body.quote.total);
@@ -104,7 +125,7 @@ export default function AnimeStudioClient() {
       }
     })();
     return () => controller.abort();
-  }, [settings, frameFile, signedIn]);
+  }, [settings, hasStartFrame, signedIn]);
 
   // A signed-in person's recent scenes, and the one still being made, if any, picked up again.
   useEffect(() => {
@@ -159,8 +180,10 @@ export default function AnimeStudioClient() {
 
   const cleanIdea = normalizeAnimeStudioIdea(idea);
   const busy = start.phase === 'uploading' || start.phase === 'starting' || runActive;
-  const short = price !== null && credits !== null && credits < price;
+  // The first press may have been charged already, so sending it again is never sold credits first.
+  const short = !pending && price !== null && credits !== null && credits < price;
   const canMake = cleanIdea.length > 0 && price !== null && !busy;
+  const locked = busy || pending;
 
   const make = useCallback(async () => {
     if (!signedIn || !session?.user) {
@@ -174,12 +197,17 @@ export default function AnimeStudioClient() {
     }
     keyRef.current ??= crypto.randomUUID();
     const idempotencyKey = keyRef.current;
-    let startFrame: { url: string; storagePath: string | null } | null = null;
-    if (frameFile) {
+    const userId = session.user.id;
+    const upload = async (file: File): Promise<AnimeStudioFrame> => {
+      const uploaded = await uploadMediaToTemporaryStorage(file, { userId });
+      return { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
+    };
+    let startFrame: AnimeStudioFrame | null = null;
+    let endFrame: AnimeStudioFrame | null = null;
+    if (startPicture) {
       setStart({ phase: 'uploading' });
       try {
-        const uploaded = await uploadMediaToTemporaryStorage(frameFile, { userId: session.user.id });
-        startFrame = { url: uploaded.signedUrl, storagePath: uploaded.storagePath };
+        [startFrame, endFrame] = await Promise.all([upload(startPicture.file), endPicture ? upload(endPicture.file) : null]);
       } catch (error) {
         setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
         return;
@@ -188,12 +216,20 @@ export default function AnimeStudioClient() {
     setStart({ phase: 'starting' });
     let response: Response;
     try {
+      // Someone else has signed in, and another window's sign-in may not have reached this page yet:
+      // this scene is not theirs to pay for.
+      const signedInNow = (await supabase.auth.getSession()).data.session?.user.id;
+      if (signedInNow && signedInNow !== userId) {
+        setStart({ phase: 'error', message: 'Another account has signed in on this browser. Reload the page to go on.' });
+        return;
+      }
       response = await fetch('/api/anime-studio/runs', {
         method: 'POST',
         headers: await authHeaders({ 'Idempotency-Key': idempotencyKey }),
-        body: JSON.stringify(animeStudioStartBody({ idempotencyKey, idea: cleanIdea, settings, startFrame, expectedCostCredits: price })),
+        body: JSON.stringify(animeStudioStartBody({ idempotencyKey, idea: cleanIdea, settings, startFrame, endFrame, expectedCostCredits: price })),
       });
     } catch {
+      setPending(true);
       setStart({ phase: 'error', message: 'No answer came back. Press Make it again: the same scene is never started twice.' });
       return;
     }
@@ -201,24 +237,26 @@ export default function AnimeStudioClient() {
     const started = response.ok ? readAnimeStudioRunView(body.run) : null;
     if (started) {
       keyRef.current = null;
+      setPending(false);
       setStart({ phase: 'idle' });
       setRun(started);
-      // A start whose answer was lost comes back here under its key, whatever was typed since: only
-      // the scene that started leaves the box.
-      if (started.idea === cleanIdea) {
-        setIdea('');
-        setFrameFile(null);
-      }
+      setIdea('');
+      chooseStartPicture(null);
+      chooseEndPicture(null);
       return;
     }
     const failure = animeStudioStartFailure(response.status, typeof body.code === 'string' ? body.code : null);
     if (failure === 'unknown') {
+      setPending(true);
       setStart({ phase: 'error', message: 'We could not confirm the start. Press Make it again: the same scene is never started twice.' });
       return;
     }
     // A refusal ends this key: the next press is a new scene. An answer given before the key was
-    // looked at says nothing of a start sent before, so the key stays.
-    if (failure === 'refused') keyRef.current = null;
+    // looked at says nothing of a start sent before, so its key and its lock stay as they are.
+    if (failure === 'refused') {
+      keyRef.current = null;
+      setPending(false);
+    }
     if (body.code === 'INSUFFICIENT_CREDITS') {
       setStart({ phase: 'idle' });
       openCreditTopUp({ cost: price, balance: typeof body.remainingCredits === 'number' ? body.remainingCredits : credits ?? 0 });
@@ -226,7 +264,7 @@ export default function AnimeStudioClient() {
     }
     if (body.code === 'cost_changed' && typeof body.costCredits === 'number') setPrice(body.costCredits);
     setStart({ phase: 'error', message: body.error || 'This scene could not be started. Try again in a moment.' });
-  }, [canMake, cleanIdea, credits, frameFile, price, router, session?.user, settings, short, signedIn]);
+  }, [canMake, chooseEndPicture, chooseStartPicture, cleanIdea, credits, endPicture, price, router, session?.user, settings, short, signedIn, startPicture]);
 
   const resume = useCallback(async () => {
     if (!run) return;
@@ -242,7 +280,7 @@ export default function AnimeStudioClient() {
   }, [credits, run]);
 
   const durationOptions = useMemo(
-    () => ANIME_STUDIO_DURATIONS.map((value) => ({ value: String(value), label: `${value} s` })),
+    () => ANIME_STUDIO_DURATIONS.map((value) => ({ value: String(value), label: String(value), ariaLabel: `${value} seconds` })),
     [],
   );
   const qualityOptions = useMemo(() => ANIME_STUDIO_QUALITIES.map((value) => ({ value, label: value })), []);
@@ -258,58 +296,56 @@ export default function AnimeStudioClient() {
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <Surface as="section" variant="panel" className="flex flex-col gap-5">
-          <div>
-            <label htmlFor="anime-studio-idea" className="text-sm font-bold text-white">Your idea</label>
-            <textarea
-              id="anime-studio-idea"
-              ref={ideaRef}
-              value={idea}
-              maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
-              onChange={(event) => setIdea(event.target.value)}
-              placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER}
-              rows={3}
-              disabled={busy}
-              className="ui-focus-ring mt-2 w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-base text-white"
-            />
-          </div>
-
-          <div>
-            <Text variant="bodySm" className="font-bold text-white">Start frame (optional)</Text>
-            <Text variant="bodySm" className="mt-1">Leave it empty and the studio draws one when the scene needs it.</Text>
-            {framePreview ? (
-              <div className="relative mt-3 w-48">
-                <MediaFrame aspectRatio="16 / 9">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={framePreview} alt="Your start frame" className="h-full w-full object-cover" />
-                </MediaFrame>
-                <button
-                  type="button"
-                  onClick={() => setFrameFile(null)}
-                  disabled={busy}
-                  className="ui-focus-ring absolute right-2 top-2 rounded-full bg-black/70 p-2 text-white"
-                  aria-label="Remove the start frame"
-                >
-                  <X className="h-4 w-4" aria-hidden />
-                </button>
-              </div>
-            ) : (
-              <label className="ui-focus-ring mt-3 inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm font-bold text-white">
-                <ImagePlus className="h-4 w-4" aria-hidden />
-                Add a picture
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="sr-only"
-                  disabled={busy}
-                  onChange={(event) => setFrameFile(event.target.files?.[0] ?? null)}
-                />
-              </label>
-            )}
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
+          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-5 disabled:opacity-55">
             <div>
-              <Text variant="bodySm" className="mb-2 font-bold text-white">Length</Text>
+              <label htmlFor="anime-studio-idea" className="text-sm font-bold text-white">Your idea</label>
+              <textarea
+                id="anime-studio-idea"
+                ref={ideaRef}
+                value={idea}
+                maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
+                onChange={(event) => setIdea(event.target.value)}
+                placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER}
+                rows={3}
+                className="ui-focus-ring mt-2 w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-base text-white"
+              />
+            </div>
+
+            <div>
+              <Text variant="bodySm" className="font-bold text-white">Start frame (optional)</Text>
+              {/* Three lines of one length, so a picture chosen or taken out moves nothing below. */}
+              <Text variant="bodySm" className="mt-1">
+                {!startPicture
+                  ? 'Leave it empty and the studio draws one when the scene needs it.'
+                  : endPicture
+                    ? 'Your clip opens on the first picture and ends on the second.'
+                    : 'Your clip opens on this picture. Add another for it to end on.'}
+              </Text>
+              {startPicture ? (
+                <div className="mt-3 grid max-w-md grid-cols-2 items-start gap-3">
+                  <FramePicture name="start frame" caption="Start" src={startPicture.preview} onRemove={() => chooseStartPicture(null)} />
+                  {endPicture ? (
+                    <FramePicture name="end frame" caption="End" src={endPicture.preview} onRemove={() => chooseEndPicture(null)} />
+                  ) : (
+                    <AddFrame
+                      label="Add an end frame"
+                      onPick={chooseEndPicture}
+                      className="flex aspect-video flex-col justify-center rounded-ui-xl border-dashed border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 text-center text-xs text-[var(--ui-text-muted)] hover:text-[var(--ui-text-secondary)]"
+                    />
+                  )}
+                </div>
+              ) : (
+                <AddFrame
+                  label="Add a picture"
+                  onPick={chooseStartPicture}
+                  className="mt-3 inline-flex rounded-full border-white/15 px-4 py-2 text-sm text-white"
+                />
+              )}
+            </div>
+
+            {/* A row each, and the unit said once: five lengths in half a column were cut to "1…". */}
+            <div>
+              <Text variant="bodySm" className="mb-2 font-bold text-white">Length (seconds)</Text>
               <SegmentedControl
                 ariaLabel="Length"
                 options={durationOptions}
@@ -326,7 +362,7 @@ export default function AnimeStudioClient() {
                 onChange={(value) => setSettings((current) => ({ ...current, quality: value as AnimeStudioQuality }))}
               />
             </div>
-          </div>
+          </fieldset>
 
           <Button
             variant="primary"
@@ -371,6 +407,58 @@ export default function AnimeStudioClient() {
         </section>
       ) : null}
     </TemplatePageShell>
+  );
+}
+
+/** Where one of the person's own frames is chosen, until its picture takes the place. */
+function AddFrame({ label, onPick, className }: {
+  label: string;
+  onPick: (file: File | null) => void;
+  className: string;
+}) {
+  return (
+    <label
+      className={clsx(
+        'cursor-pointer items-center gap-2 border font-bold transition-colors duration-150',
+        'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ui-focus)]/55',
+        className,
+      )}
+    >
+      <ImagePlus className="h-4 w-4" aria-hidden />
+      {label}
+      <input
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        onChange={(event) => onPick(event.target.files?.[0] ?? null)}
+      />
+    </label>
+  );
+}
+
+/** One of the person's own frames, with its place in the clip under it. */
+function FramePicture({ name, caption, src, onRemove }: {
+  name: 'start frame' | 'end frame';
+  caption: string;
+  src: string;
+  onRemove: () => void;
+}) {
+  return (
+    <figure className="relative">
+      <MediaFrame aspectRatio="16 / 9">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`Your ${name}`} className="h-full w-full object-cover" />
+      </MediaFrame>
+      <figcaption className="mt-1 text-xs font-semibold text-[var(--ui-text-muted)]">{caption}</figcaption>
+      <button
+        type="button"
+        onClick={onRemove}
+        className="ui-focus-ring absolute right-2 top-2 rounded-full bg-black/70 p-2 text-white"
+        aria-label={`Remove the ${name}`}
+      >
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+    </figure>
   );
 }
 
