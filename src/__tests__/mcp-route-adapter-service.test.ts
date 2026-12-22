@@ -558,8 +558,8 @@ describe('the posting-only MCP route', () => {
     const { handlers, log, insert, settled, listOwnerGenerationsForRoute } = harness({ surface: 'posts', admission: POSTING_GRANT });
     // Every tool the full server has and this one has not is unknown here: refused by name, and nothing of it runs.
     const absentNames = MCP_TOOLS.map((tool) => tool.name).filter((name) => !mcpToolsFor('posts').some((tool) => tool.name === name));
-    // Six for making media, and Layout Studio's five.
-    expect(absentNames).toHaveLength(11);
+    // Six for making media, and Layout Studio's seven.
+    expect(absentNames).toHaveLength(13);
     for (const name of absentNames) {
       const absent = await handlers.POST(rpc('tools/call', { name, arguments: {} }, { path: POSTS }));
       const absentBody = await absent.json();

@@ -341,6 +341,9 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
+    requestLayoutExport: vi.fn() as unknown as McpToolServices['requestLayoutExport'],
+    readLayoutExportRequest: vi.fn() as unknown as McpToolServices['readLayoutExportRequest'],
+    readRequestedLayoutClip: vi.fn() as unknown as McpToolServices['readRequestedLayoutClip'],
     isOwnOrLinkedAccountId: vi.fn(async (_admin: unknown, userId: string, ownerUserId: string | null | undefined) => ownerUserId === userId) as unknown as McpToolServices['isOwnOrLinkedAccountId'],
     promptEnhancementCost: () => 1,
     sleep: time.sleep,
@@ -382,10 +385,10 @@ describe('MCP tool registry', () => {
     expect(MCP_TOOLS.map((entry) => entry.name)).toEqual([
       'list_models', 'get_model', 'quote_generation', 'upload_input', 'request_upload', 'create_media', 'get_generation', 'list_creations',
       'publish_post', 'get_post', 'delete_post', 'enhance_prompt',
-      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout',
+      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
     ]);
-    expect(MCP_TOOLS).toHaveLength(17);
-    expect(MCP_SERVER_VERSION).toBe('1.3.0');
+    expect(MCP_TOOLS).toHaveLength(19);
+    expect(MCP_SERVER_VERSION).toBe('1.4.0');
     for (const entry of MCP_TOOLS) {
       expect(entry.title.length, entry.name).toBeGreaterThan(3);
       // A description says when to call the tool and what to do with the answer, so it names
@@ -399,7 +402,7 @@ describe('MCP tool registry', () => {
     const readOnly = MCP_TOOLS.filter((entry) => entry.annotations.readOnlyHint).map((entry) => entry.name);
     expect(readOnly).toEqual([
       'list_models', 'get_model', 'quote_generation', 'get_generation', 'list_creations', 'get_post',
-      'list_layout_assets', 'list_layouts', 'get_layout',
+      'list_layout_assets', 'list_layouts', 'get_layout', 'get_layout_export',
     ]);
     // Open world: a publish is seen by everyone, and an upload by URL reaches hosts outside Magicbooklet.
     const openWorld = MCP_TOOLS.filter((entry) => entry.annotations.openWorldHint).map((entry) => entry.name);
@@ -3590,7 +3593,7 @@ describe('the posting-only server', () => {
     expect([...MCP_POSTS_TOOL_NAMES].sort()).toEqual(tools.map((entry) => entry.name).sort());
     expect(ABSENT).toEqual([
       'list_models', 'get_model', 'quote_generation', 'create_media', 'get_generation', 'enhance_prompt',
-      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout',
+      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
     ]);
     for (const name of ABSENT) expect(tools.map((entry) => entry.name)).not.toContain(name);
     // The full server is every tool, in the registry's order; no surface is the full one.

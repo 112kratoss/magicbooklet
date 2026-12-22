@@ -66,6 +66,47 @@ export const LAYOUT_STORAGE_LIMITS = {
   frameSizeMax: 4096,
 } as const;
 
+/**
+ * Clips an agent asks for (`layout_export_requests`), which an open studio draws. The times are the
+ * migration's own (`layout-export-requests-migration.test.ts` holds them together).
+ */
+export const LAYOUT_EXPORT_REQUEST_LIMITS = {
+  /** Requests an account's agents may make in a UTC day, all together. */
+  perDay: 20,
+  /** Requests kept for an account. No fewer than a day's: what is pruned is not counted. */
+  kept: 50,
+  /** How long a request waits for a studio to take it. */
+  openSeconds: 600,
+  /** How long a studio holds one without saying it is still at it, and how often it says so. */
+  leaseSeconds: 120,
+  renewSeconds: 45,
+} as const;
+
+/** Why a studio made no clip, in the words it may send. `stopped`: the person stopped it. */
+export const LAYOUT_EXPORT_FAILURES = ['stopped', 'unsupported', 'export_failed', 'store_failed'] as const;
+export type LayoutExportFailure = (typeof LAYOUT_EXPORT_FAILURES)[number];
+
+export type LayoutExportRequestStatus = 'pending' | 'claimed' | 'done' | 'failed' | 'expired';
+
+/** What a studio needs of a request to draw it: which shot, of which version. */
+export interface LayoutExportRequestNotice {
+  id: string;
+  docVersion: number;
+  sceneId: string;
+  shotId: string;
+}
+
+export interface LayoutExportRequestRecord extends LayoutExportRequestNotice {
+  projectId: string;
+  status: LayoutExportRequestStatus;
+  /** Set when it failed or expired: a studio's word, or `layout_changed`, `no_editor`, `editor_gone`. */
+  errorCode: string | null;
+  /** The clip's record, once done; null again when that record was pruned. */
+  exportId: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export const LAYOUT_EXPORT_CLIP_TYPES = ['video/mp4', 'video/webm'] as const;
 export type LayoutExportClipType = (typeof LAYOUT_EXPORT_CLIP_TYPES)[number];
 
@@ -175,6 +216,11 @@ export const LAYOUT_API_ERROR_CODES = [
   'LAYOUT_EXPORT_CLIP_GONE',
   /** The clip is already recorded as an export of another layout. A clip has one record. */
   'LAYOUT_EXPORT_CLIP_IN_USE',
+  'LAYOUT_EXPORT_REQUEST_NOT_FOUND',
+  /** Another open studio is drawing it. */
+  'LAYOUT_EXPORT_REQUEST_TAKEN',
+  /** It is over: done, failed, or past its time. */
+  'LAYOUT_EXPORT_REQUEST_SETTLED',
   'RATE_LIMITED',
 ] as const;
 export type LayoutApiErrorCode = (typeof LAYOUT_API_ERROR_CODES)[number];
