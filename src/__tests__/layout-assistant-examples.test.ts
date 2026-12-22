@@ -95,15 +95,39 @@ describe("the examples the assistant's empty panel offers", () => {
     expect(examples(layout([person('k')]))).toEqual(unnamed);
     // One who has a name is still named beside one who has none.
     expect(examples(layout([person('x', 'K-9'), person('k', 'Kenji')]))[0]).toBe('Move Kenji two metres to the left.');
-    // Two under one name cannot be told apart by it, however each is written: it is used once.
-    for (const second of ['Kenji', 'kenji', 'KENJI']) {
-      expect(examples(layout([person('k1', 'KENJI'), person('k2', second)])), second).toEqual([
-        'Move Kenji two metres to the left.',
-        'Make the camera circle Kenji slowly.',
-        'Put a woman beside Kenji, facing the camera.',
-      ]);
+  });
+
+  // Second review: two people labelled GUARD gave "Move Guard two metres to the left.". The model
+  // is sent two entities with that label and has to guess or ask, and a question is charged.
+  it('uses a name only where one thing in the scene carries it, however each is written', () => {
+    const unnamed = ['Move everyone two metres to the left.', 'Make the camera circle the scene slowly.', 'Add one more person, facing the camera.'];
+    for (const second of ['GUARD', 'Guard', 'guard', ' guard ']) {
+      expect(examples(layout([person('g1', 'GUARD'), person('g2', second)])), second).toEqual(unnamed);
     }
-    expect(examples(layout([person('k1', 'kenji'), person('k2', 'KENJI'), person('a', 'Amara')]))[2]).toBe('Have kenji walk over to Amara and stop.');
+    // The one whose name is theirs alone is still named.
+    expect(examples(layout([person('g1', 'GUARD'), person('g2', 'GUARD'), person('a', 'AMARA', 'person.woman')]))).toEqual([
+      'Move Amara two metres to the left.',
+      'Make the camera circle Amara slowly.',
+      'Put a woman beside Amara, facing the camera.',
+    ]);
+    // A composed and a decomposed spelling are one name, and it is written composed.
+    expect(examples(layout([person('j1', 'Jos\u00e9'), person('j2', 'Jose\u0301')]))).toEqual(unnamed);
+    expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: 'Jose\u0301', color: '#ffffff' } })).toBe('Jos\u00e9');
+    // A thing under a person's name makes the name two things' as well.
+    const dog = (entityId: string, label: string): LayoutOp => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'animal.dog', x: 2, z: 2, label });
+    expect(examples(layout([person('k', 'KENJI'), dog('d', 'Kenji')]))).toEqual(unnamed);
+  });
+
+  it('names people only: a labelled dog is nobody to move or circle by name', () => {
+    const dog: LayoutOp = { op: 'add_entity', sceneId: 'sc1', entityId: 'rex', assetId: 'animal.dog', x: 2, z: 2, label: 'REX' };
+    // Alone it is a scene with no people in it.
+    expect(examples(layout([dog]))[0]).toBe('Put a woman called June at a table, and have a man walk in and sit.');
+    // Beside one person it does not make two names.
+    expect(examples(layout([person('k', 'KENJI'), dog]))).toEqual([
+      'Move Kenji two metres to the left.',
+      'Make the camera circle Kenji slowly.',
+      'Put a woman beside Kenji, facing the camera.',
+    ]);
   });
 
   // Review of the pull request: in the studio a creator names someone by labelling them, and the
@@ -113,7 +137,7 @@ describe("the examples the assistant's empty panel offers", () => {
     const doc = layout([person('k'), { op: 'set_label', entityId: 'k', label: 'KENJI' }]);
     expect(doc.scenes[0]!.entities[0]).toMatchObject({ name: 'Man', label: { text: 'KENJI' } });
     expect(layoutAssistantExampleName(doc.scenes[0]!.entities[0]!)).toBe('Kenji');
-    // A label cleared afterwards leaves the name it was placed under, which nothing shows.
+    // A label cleared afterwards leaves the name it was placed under, which an agent and the model are never shown.
     const cleared = layout([person('j', 'JUNE', 'person.woman'), { op: 'set_label', entityId: 'j', label: null }]);
     expect(cleared.scenes[0]!.entities[0]).toMatchObject({ name: 'JUNE' });
     expect(layoutAssistantExampleName(cleared.scenes[0]!.entities[0]!)).toBeNull();
@@ -137,8 +161,16 @@ describe("the examples the assistant's empty panel offers", () => {
   it('takes names in scripts that write with combining marks, and needs a letter in a name', () => {
     expect(examples(layout([person('p', 'प्रिया', 'person.woman')]))[0]).toBe('Move प्रिया two metres to the left.');
     expect(examples(layout([person('p', 'പ്രിയ', 'person.woman'), person('a', 'അനിൽ കുമാർ')]))[1]).toBe('Make the camera circle പ്രിയ and അനിൽ കുമാർ slowly.');
-    for (const name of ['தமிழ்', 'প্রিয়া', 'สมชาย', 'Jose\u0301']) {
-      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: name, color: '#ffffff' } }), name).toBe(name);
+    for (const name of ['தமிழ்', 'প্রিয়া', 'สมชาย']) {
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: name, color: '#ffffff' } }), name).toBe(name.normalize('NFC'));
+    }
+    // Joiners inside a word: an older Malayalam spelling of a chillu, a Sinhala conjunct, a Persian name.
+    for (const name of ['അനില\u0D4D\u200D', 'ශ\u0DCA\u200Dරී', 'علی\u200Cرضا']) {
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: name, color: '#ffffff' } }), JSON.stringify(name)).toBe(name);
+    }
+    // One at the start of a name, or of a word, joins nothing.
+    for (const odd of ['\u200DKenji', '\u200CKenji', 'Kenji \u200DSato']) {
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: odd, color: '#ffffff' } }), JSON.stringify(odd)).toBeNull();
     }
     // A mark with nothing to sit on, and a name of digits alone, are not names.
     for (const odd of ['\u0301Jose', '1', '007', '4 2']) {
@@ -158,13 +190,13 @@ describe("the examples the assistant's empty panel offers", () => {
 
   it('offers no more than three, whatever the words hold', () => {
     expect(LAYOUT_ASSISTANT_EXAMPLES_MOST).toBe(3);
-    const docs = [null, createLayoutDoc(), layout([person('k')]), layout([person('k', 'Kenji')]), layout([person('a', 'Amara'), person('k', 'Kenji'), person('j', 'June')])];
-    for (const doc of docs) {
-      const offered = examples(doc);
-      expect(offered.length).toBeGreaterThan(0);
-      expect(offered.length).toBeLessThanOrEqual(LAYOUT_ASSISTANT_EXAMPLES_MOST);
-      expect(new Set(offered).size).toBe(offered.length);
+    const five = ['One.', 'Two.', 'Three.', 'Four.', 'Five.'];
+    const long = { empty: five, unnamed: five, one: () => five, two: () => five };
+    for (const doc of [null, layout([person('k')]), layout([person('k', 'Kenji')]), layout([person('a', 'Amara'), person('k', 'Kenji')])]) {
+      expect(layoutAssistantExamples({ doc, ...BLANK }, long)).toEqual(['One.', 'Two.', 'Three.']);
     }
+    // And fewer where the words hold fewer.
+    expect(layoutAssistantExamples({ doc: null, ...BLANK }, { ...long, empty: ['One.'] })).toEqual(['One.']);
   });
 
   it('speaks of the scene that holds the open shot, not of another', () => {

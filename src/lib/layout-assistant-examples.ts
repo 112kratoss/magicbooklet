@@ -9,7 +9,13 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 
-const WORDS = LAYOUT_STUDIO_WORDS.assistant.examples;
+/** The sentences to choose among, as the studio's words hold them. */
+export interface LayoutAssistantExampleWords {
+  empty: readonly string[];
+  unnamed: readonly string[];
+  one: (name: string) => readonly string[];
+  two: (first: string, second: string) => readonly string[];
+}
 
 /** How many examples the panel offers at most. */
 export const LAYOUT_ASSISTANT_EXAMPLES_MOST = 3;
@@ -25,12 +31,20 @@ type Named = Pick<LayoutScene['entities'][number], 'assetId' | 'label'>;
 /**
  * A name an example can repeat: words of letters and digits with single spaces between them,
  * nothing a sentence could trip on. Letters of any script, with the marks that scripts such as
- * Devanagari, Malayalam, Tamil, Bengali and Thai write their vowels and conjuncts in, each after
- * a letter or digit of its word.
+ * Devanagari, Malayalam, Tamil, Bengali and Thai write their vowels and conjuncts in, and the
+ * two joiners (U+200C, U+200D) that older Malayalam spellings, Sinhala conjuncts and Persian
+ * names are written with: each after a letter or digit of its word, never at its start.
  */
-const PLAIN_NAME = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?: [\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*$/u;
+const PLAIN_NAME = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}\u200C\u200D]*(?: [\p{L}\p{N}][\p{L}\p{N}\p{M}\u200C\u200D]*)*$/u;
 /** A name has a letter in it: a label of "1" is a number over someone, not what they are called. */
 const A_LETTER = /\p{L}/u;
+
+/**
+ * A label as it is compared and repeated: composed (a decomposed "José" and a composed one are
+ * one name, and the example carries the composed form), trimmed, runs of spaces as one space. A
+ * line break or a tab inside a name is not a space, and fails the rule for a plain name.
+ */
+const asWritten = (label: string | undefined): string => (label ?? '').normalize('NFC').trim().replace(/ +/g, ' ');
 
 const isPerson = (entity: Pick<Named, 'assetId'>): boolean => assetSpec(entity.assetId).category === 'people';
 
@@ -56,8 +70,7 @@ function inSentenceCase(name: string): string {
  * let in.
  */
 export function layoutAssistantExampleName(entity: Named): string | null {
-  // Runs of spaces are one space. A line break or a tab inside a name is not a space, and fails the rule below.
-  const label = entity.label?.text.trim().replace(/ +/g, ' ') ?? '';
+  const label = asWritten(entity.label?.text);
   if (label === '' || label.toLowerCase() === assetSpec(entity.assetId).name.toLowerCase()) return null;
   // Counted in characters, not code units: a letter outside the basic plane is one.
   if ([...label].length > LAYOUT_ASSISTANT_EXAMPLE_NAME_LENGTH || !PLAIN_NAME.test(label) || !A_LETTER.test(label)) return null;
@@ -68,19 +81,30 @@ export function layoutAssistantExampleName(entity: Named): string | null {
  * The examples for the shot the panel is on: at most three, each one a message that can be sent
  * as it stands. They speak of the scene that holds the shot (the open scene where the shot is
  * not found), and of the people in it by the labels a creator gave them.
+ *
+ * A name is used only where one thing in the scene carries it, however each is written: two
+ * people labelled GUARD (or KENJI and kenji, or a man and his dog under one name) are two
+ * entities with that label to the assistant's model, which would have to guess or ask, and a
+ * question is charged like any message.
  */
-export function layoutAssistantExamples(open: { doc: LayoutDoc | null; sceneId: string | null; shotId: string | null }): string[] {
+export function layoutAssistantExamples(
+  open: { doc: LayoutDoc | null; sceneId: string | null; shotId: string | null },
+  words: LayoutAssistantExampleWords = LAYOUT_STUDIO_WORDS.assistant.examples,
+): string[] {
   const scenes = open.doc?.scenes ?? [];
   const scene = scenes.find((candidate) => candidate.shots.some((shot) => shot.id === open.shotId)) ?? scenes.find((candidate) => candidate.id === open.sceneId) ?? null;
-  const people = (scene?.entities ?? []).filter(isPerson);
+  const entities = scene?.entities ?? [];
+  const people = entities.filter(isPerson);
+  const carriers = new Map<string, number>();
+  for (const entity of entities) {
+    const label = asWritten(entity.label?.text).toLowerCase();
+    if (label !== '') carriers.set(label, (carriers.get(label) ?? 0) + 1);
+  }
   const names: string[] = [];
   for (const person of people) {
     const name = layoutAssistantExampleName(person);
-    // Two people under one name cannot be told apart by it, however each is written (KENJI and
-    // kenji): the first keeps it.
-    if (name !== null && !names.some((taken) => taken.toLowerCase() === name.toLowerCase())) names.push(name);
+    if (name !== null && carriers.get(asWritten(person.label?.text).toLowerCase()) === 1) names.push(name);
   }
-  const examples =
-    people.length === 0 ? WORDS.empty : names.length === 0 ? WORDS.unnamed : names.length === 1 ? WORDS.one(names[0]!) : WORDS.two(names[0]!, names[1]!);
+  const examples = people.length === 0 ? words.empty : names.length === 0 ? words.unnamed : names.length === 1 ? words.one(names[0]!) : words.two(names[0]!, names[1]!);
   return examples.slice(0, LAYOUT_ASSISTANT_EXAMPLES_MOST);
 }
