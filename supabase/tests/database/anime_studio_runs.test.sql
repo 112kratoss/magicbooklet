@@ -1,12 +1,13 @@
 -- Anime Studio runs are the service role's alone, a start replays by its key, a lease is whole,
--- and a run stopped for credits always knows where it picks up again.
+-- a run stopped for credits always knows where it picks up again, and an end frame never stands
+-- without a start frame.
 
 begin;
 
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(8);
+select plan(11);
 
 select ok(
   not has_table_privilege('anon', 'public.anime_studio_runs', 'SELECT'),
@@ -47,6 +48,28 @@ select throws_ok(
   '23514',
   null,
   'a length the policy does not offer is refused'
+);
+
+select lives_ok(
+  $$insert into public.anime_studio_runs (user_id, idempotency_key, idea, duration_seconds, quality, surface, quoted_credits)
+    values ('00000000-0000-4000-8000-00000000a501', gen_random_uuid(), 'half a minute', 30, '480p', 'web', 276),
+           ('00000000-0000-4000-8000-00000000a501', gen_random_uuid(), 'the longest', 45, '1080p', 'app', 1605)$$,
+  'scenes of 30 and 45 seconds are kept'
+);
+
+select throws_ok(
+  $$insert into public.anime_studio_runs (user_id, idempotency_key, idea, duration_seconds, quality, surface, quoted_credits, given_end_frame)
+    values ('00000000-0000-4000-8000-00000000a501', gen_random_uuid(), 'an ending alone', 10, '480p', 'web', 90, '{"url":"https://example.test/end.png"}')$$,
+  '23514',
+  null,
+  'an end frame without a start frame is refused'
+);
+
+select lives_ok(
+  $$insert into public.anime_studio_runs (user_id, idempotency_key, idea, duration_seconds, quality, surface, quoted_credits, given_frame, given_end_frame)
+    values ('00000000-0000-4000-8000-00000000a501', gen_random_uuid(), 'from one picture to another', 10, '480p', 'web', 90,
+            '{"url":"https://example.test/start.png"}', '{"url":"https://example.test/end.png"}')$$,
+  'an end frame beside a start frame is kept'
 );
 
 select throws_ok(

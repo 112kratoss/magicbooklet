@@ -36,6 +36,7 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'ios', select: (choices: Record<string, unknown>) => choices.ios ?? choices.default },
   Pressable: ({ children, ...props }: MockProps) => React.createElement('pressable', props, children),
   TextInput: (props: MockProps) => React.createElement('text-input', props),
+  StyleSheet: { flatten: (style: unknown) => Object.assign({}, ...[style].flat(Infinity)) },
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
 }));
 vi.mock('expo-image', () => ({ Image: (props: MockProps) => React.createElement('image', props) }));
@@ -47,6 +48,7 @@ vi.mock('lucide-react-native', () => {
     ChevronDown: icon('chevron-down'),
     Clapperboard: icon('clapperboard'),
     ImagePlus: icon('image-plus'),
+    Plus: icon('plus'),
     RefreshCw: icon('refresh-cw'),
     Sparkles: icon('sparkles'),
     X: icon('x'),
@@ -84,6 +86,8 @@ vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => `key-${++ke
 vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => value.toLocaleString('en-US') }));
 vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number) => ({ paddingHorizontal: base }) }));
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 120 }) }));
+
+import { StyleSheet } from 'react-native';
 
 import { AnimeStudioScreen } from '../components/anime-studio-screen';
 import {
@@ -135,6 +139,8 @@ function button(tree: renderer.ReactTestRenderer) {
   return buttons[0].props as MockProps & { label: string; disabled?: boolean; loading?: boolean; onPress: () => void };
 }
 const secondary = (tree: renderer.ReactTestRenderer, label: string) => hosts(tree, 'secondary-button').find((node) => node.props.label === label);
+/** What a screen reader calls it: the pictures' own buttons have no words drawn on them. */
+const named = (tree: renderer.ReactTestRenderer, label: string) => hosts(tree, 'pressable').find((node) => node.props.accessibilityLabel === label);
 const words = (tree: renderer.ReactTestRenderer) => hosts(tree, 'text').map((node) => node.props.children).filter((value) => typeof value === 'string');
 const errors = (tree: renderer.ReactTestRenderer) => hosts(tree, 'status-block').filter((node) => node.props.tone === 'danger').map((node) => node.props.title);
 
@@ -219,11 +225,82 @@ describe('Anime Studio', () => {
     expect(secondary(tree, 'Start frame')).toBeUndefined();
     expect(hosts(tree, 'image')[0].props.source).toEqual({ uri: 'file:///frame.jpg' });
     expect(api.quoteAnimeStudio).toHaveBeenLastCalledWith(expect.objectContaining({ hasStartFrame: true }), expect.anything());
-    const remove = hosts(tree, 'pressable').find((node) => node.props.accessibilityLabel === 'Remove the start frame')!;
+    const remove = named(tree, 'Remove the start frame')!;
     expect(remove.props.style).toMatchObject({ width: 44, height: 44 });
     await press(remove.props.onPress);
     expect(hosts(tree, 'image')).toHaveLength(0);
     expect(secondary(tree, 'Start frame')).toBeTruthy();
+  });
+
+  /** Picks a picture for the frame whose button is pressed. */
+  async function pickFrame(add: () => void, uri: string) {
+    media.pickMedia.mockResolvedValueOnce({ uri });
+    await press(add);
+  }
+  const addEnd = (tree: renderer.ReactTestRenderer) => named(tree, 'Add an end frame');
+  const pictures = (tree: renderer.ReactTestRenderer) => hosts(tree, 'image').map((node) => (node.props.source as { uri: string }).uri);
+
+  it('offers an end frame once there is a start frame, and films from one to the other (owner, 2026-12-22)', async () => {
+    media.uploadPickedMedia.mockImplementation(async (uri: string) => ({ signedUrl: `https://cdn.test/${uri}`, storagePath: `user-1/${uri}` }));
+    const tree = await open();
+    expect(addEnd(tree)).toBeUndefined();
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    // Its place is the size of the picture that takes it, so nothing in the box moves.
+    const place = StyleSheet.flatten(addEnd(tree)!.props.style({ pressed: false }));
+    await pickFrame(addEnd(tree)!.props.onPress, 'end.jpg');
+    expect(pictures(tree)).toEqual(['start.jpg', 'end.jpg']);
+    expect(addEnd(tree)).toBeUndefined();
+    const frame = named(tree, 'Remove the end frame')!.parent!.parent!.props.style;
+    expect([frame.width, frame.height]).toEqual([place.width, place.height]);
+
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    expect(api.startAnimeStudioRun).toHaveBeenCalledWith(expect.objectContaining({
+      startFrame: { url: 'https://cdn.test/start.jpg', storagePath: 'user-1/start.jpg' },
+      endFrame: { url: 'https://cdn.test/end.jpg', storagePath: 'user-1/end.jpg' },
+    }), 'key-1');
+
+    // The next scene starts with neither.
+    api.getAnimeStudioRun.mockResolvedValue({ run: runAnswer({ status: 'succeeded', stageLabel: 'Ready' }) });
+    await renderer.act(async () => { await vi.advanceTimersByTimeAsync(ANIME_STUDIO_POLL_MS); });
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'next.jpg');
+    expect(pictures(tree)).toEqual(['next.jpg']);
+  });
+
+  it('holds the end frame back without a start frame, and sends each picture up once', async () => {
+    media.uploadPickedMedia.mockImplementation(async (uri: string) => ({ signedUrl: `https://cdn.test/${uri}`, storagePath: `user-1/${uri}` }));
+    const uploaded = () => media.uploadPickedMedia.mock.calls.map((call) => call[0]);
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await pickFrame(addEnd(tree)!.props.onPress, 'end.jpg');
+    await press(named(tree, 'Remove the start frame')!.props.onPress);
+    expect(pictures(tree)).toEqual([]);
+    expect(addEnd(tree)).toBeUndefined();
+
+    // Another start frame in its place: the end frame is where it was.
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'other.jpg');
+    expect(pictures(tree)).toEqual(['other.jpg', 'end.jpg']);
+    api.startAnimeStudioRun.mockRejectedValueOnce(new ApiError('Network request failed', 0));
+    await press(button(tree).onPress);
+    expect(uploaded()).toEqual(['other.jpg', 'end.jpg']);
+    // While that start's answer is unknown, what it was made from stays as it is.
+    expect(named(tree, 'Remove the end frame')!.props.disabled).toBe(true);
+    await press(button(tree).onPress);
+    expect(uploaded()).toEqual(['other.jpg', 'end.jpg']);
+    expect(api.startAnimeStudioRun.mock.calls.map((call) => call[0].endFrame.storagePath)).toEqual(['user-1/end.jpg', 'user-1/end.jpg']);
+  });
+
+  it('sends no end frame that is out of sight', async () => {
+    media.uploadPickedMedia.mockImplementation(async (uri: string) => ({ signedUrl: `https://cdn.test/${uri}`, storagePath: `user-1/${uri}` }));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await pickFrame(addEnd(tree)!.props.onPress, 'end.jpg');
+    await press(named(tree, 'Remove the start frame')!.props.onPress);
+    await press(button(tree).onPress);
+    expect(media.uploadPickedMedia).not.toHaveBeenCalled();
+    expect(api.startAnimeStudioRun.mock.calls[0][0]).not.toHaveProperty('endFrame');
   });
 
   it('puts the scene in the place of its box while it is made, and brings the box back after', async () => {
@@ -424,7 +501,8 @@ describe('Anime Studio', () => {
     await press(button(tree).onPress);
     expect(button(tree)).toMatchObject({ loading: true, loadingLabel: 'Uploading…' });
     expect(field(tree).props.editable).toBe(false);
-    expect(hosts(tree, 'pressable').find((node) => node.props.accessibilityLabel === 'Remove the start frame')!.props.disabled).toBe(true);
+    expect(named(tree, 'Remove the start frame')!.props.disabled).toBe(true);
+    expect(addEnd(tree)!.props.disabled).toBe(true);
     await press(() => uploaded({ signedUrl: 'https://cdn.test/frame.jpg', storagePath: 'user-1/frame.jpg' }));
     expect(button(tree)).toMatchObject({ loading: true, loadingLabel: 'Starting…' });
     await press(() => started({ run: runAnswer() }));

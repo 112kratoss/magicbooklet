@@ -115,6 +115,8 @@ export type AnimeStudioRunRow = {
   quality: string;
   surface: GenerationSafetySurface;
   given_frame: GivenFrame | null;
+  /** Only ever beside a start frame: the table holds the model's own rule. */
+  given_end_frame: GivenFrame | null;
   idea_refused: boolean;
   status: AnimeStudioStatus;
   resume_status: AnimeStudioStatus | null;
@@ -171,8 +173,9 @@ function videoSettings(settings: AnimeStudioSettings) {
 
 /**
  * The price of a run, from the published catalog: the writer's fixed charge, a frame unless the
- * person gave one, and the film. The frame is quoted even when the writer may decide against
- * drawing one: the person is shown the most the run can cost and charged only what it made.
+ * person gave one, and the film, which costs the same with an end frame as without. The frame is
+ * quoted even when the writer may decide against drawing one: the person is shown the most the run
+ * can cost and charged only what it made.
  */
 export async function quoteAnimeStudioRun(input: {
   settings: AnimeStudioSettings;
@@ -240,6 +243,10 @@ export async function createAnimeStudioRun(input: {
   if (!idea) throw new AnimeStudioRunError('Type an idea for the scene.', 400, 'IDEA_REQUIRED');
   const settings = readAnimeStudioSettings(body.settings);
   const givenFrame = readGivenFrame(body.startFrame);
+  const givenEndFrame = readGivenFrame(body.endFrame);
+  if (givenEndFrame && !givenFrame) {
+    throw new AnimeStudioRunError('Add a start frame to use an end frame.', 400, 'START_FRAME_REQUIRED');
+  }
 
   const quote = await (dependencies.quote ?? quoteAnimeStudioRun)({
     settings,
@@ -274,6 +281,7 @@ export async function createAnimeStudioRun(input: {
     quality: settings.quality,
     surface,
     given_frame: givenFrame,
+    given_end_frame: givenEndFrame,
     idea_refused: ideaRefused,
     status: 'writing',
     quoted_credits: quote.total,
@@ -422,12 +430,14 @@ function needsCreditsPatch(resume: AnimeStudioStatus): Partial<AnimeStudioRunRow
 function changesAfterWrite(row: AnimeStudioRunRow, scene: AnimeStudioScene): AnimeStudioChanges {
   const previous = row.changes ?? {};
   const rewrite = row.pending_rewrite;
+  const frameDropped = Boolean(previous.frameDropped) || scene.filmWithoutFrame === true;
   return {
     renamed: scene.cast.filter((member) => member.sourceNames.length > 0).map((member) => member.screenName),
     realPeopleReplaced: Boolean(previous.realPeopleReplaced) || scene.cast.some((member) => member.realPerson),
     softened: Boolean(previous.softened) || (rewrite?.level === 2),
     madeNonSexual: Boolean(previous.madeNonSexual) || row.idea_refused || rewrite?.refusal === 'prompt_gate',
-    frameDropped: Boolean(previous.frameDropped) || scene.filmWithoutFrame === true,
+    frameDropped,
+    endFrameDropped: frameDropped && Boolean(row.given_end_frame),
   };
 }
 
@@ -482,9 +492,10 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     }
   }
 
-  const givenFrameUrl = current.given_frame
-    ? await context.deps.signMedia(context.client, current.given_frame.storagePath ?? current.given_frame.url, current.user_id)
-    : null;
+  const signFrame = async (frame: GivenFrame | null) => (
+    frame ? context.deps.signMedia(context.client, frame.storagePath ?? frame.url, current.user_id) : null
+  );
+  const [givenFrameUrl, givenEndFrameUrl] = await Promise.all([signFrame(current.given_frame), signFrame(current.given_end_frame)]);
   const settings = settingsOf(current);
   const rewrite = current.pending_rewrite && current.scene
     ? { ...current.pending_rewrite, previous: current.scene }
@@ -497,6 +508,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       durationSeconds: settings.durationSeconds,
       quality: settings.quality,
       givenFrameUrl,
+      givenEndFrameUrl,
       ideaRefused: current.idea_refused,
       rewrite,
       // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
@@ -542,10 +554,29 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
   };
 }
 
+/** A picture the film starts from or ends on. */
+type FilmFrame = GivenFrame & Readonly<{ slot: 'startFrame' | 'endFrame'; sourceGenerationId: string | null }>;
+
+/**
+ * The pictures a film is made from: the person's own, or the frame the run drew; none once a
+ * rewrite has dropped them.
+ */
+function filmFrames(row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): FilmFrame[] {
+  if (row.scene?.filmWithoutFrame) return [];
+  if (row.given_frame) {
+    return [
+      { slot: 'startFrame', ...row.given_frame, sourceGenerationId: null },
+      ...(row.given_end_frame ? [{ slot: 'endFrame' as const, ...row.given_end_frame, sourceGenerationId: null }] : []),
+    ];
+  }
+  const drawn = row.draws_frame && row.frame_generation_id ? generations.get(row.frame_generation_id) : undefined;
+  return drawn?.output_url ? [{ slot: 'startFrame', url: drawn.output_url, storagePath: null, sourceGenerationId: drawn.id }] : [];
+}
+
 function startBody(
   row: AnimeStudioRunRow,
   step: AnimeStudioStep,
-  frameInput: { url: string; storagePath: string | null; sourceGenerationId: string | null } | null,
+  frames: readonly FilmFrame[],
   catalogRevision: string,
 ) {
   const scene = row.scene!;
@@ -567,15 +598,13 @@ function startBody(
     catalogRevision,
     prompt: scene.brief,
     settings: videoSettings(settings),
-    inputs: frameInput
-      ? [{
-        slot: 'startFrame',
-        kind: 'image',
-        url: frameInput.url,
-        ...(frameInput.storagePath ? { storagePath: frameInput.storagePath } : {}),
-        ...(frameInput.sourceGenerationId ? { sourceGenerationId: frameInput.sourceGenerationId } : {}),
-      }]
-      : [],
+    inputs: frames.map((frame) => ({
+      slot: frame.slot,
+      kind: 'image',
+      url: frame.url,
+      ...(frame.storagePath ? { storagePath: frame.storagePath } : {}),
+      ...(frame.sourceGenerationId ? { sourceGenerationId: frame.sourceGenerationId } : {}),
+    })),
     expectedCostCredits: row.quote?.video,
   };
 }
@@ -611,16 +640,6 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
   const tryNumber = Math.max(1, current[tryField]);
   if (current[tryField] !== tryNumber) current = await savePatch(context, current, { [tryField]: tryNumber });
 
-  let frameInput: { url: string; storagePath: string | null; sourceGenerationId: string | null } | null = null;
-  if (step === 'video' && !current.scene?.filmWithoutFrame) {
-    if (current.given_frame) {
-      frameInput = { url: current.given_frame.url, storagePath: current.given_frame.storagePath, sourceGenerationId: null };
-    } else if (current.draws_frame && current.frame_generation_id) {
-      const frame = generations.get(current.frame_generation_id);
-      if (frame?.output_url) frameInput = { url: frame.output_url, storagePath: null, sourceGenerationId: frame.id };
-    }
-  }
-
   const busySinceMs = current.busy_since ? Date.parse(current.busy_since) : null;
   // The price is read again at the catalog's current release: a release published while the run
   // wrote, waited or stopped for credits must not end it (PR 1135's review). A part dearer than
@@ -646,7 +665,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
   }
 
   const key = animeStudioStartKey(current.id, step, tryNumber);
-  const body = { ...startBody(current, step, frameInput, catalogRevision), idempotencyKey: key };
+  const body = { ...startBody(current, step, filmFrames(current, generations), catalogRevision), idempotencyKey: key };
   try {
     const payload = await withGenerationSafetySurface(current.surface, () => withProviderAdmissionTurn(busySinceMs, () => context.deps.start({
       request: runStartRequest(current.surface, key),
@@ -913,6 +932,7 @@ export async function toAnimeStudioRunDto(
     realPeopleReplaced: row.changes?.realPeopleReplaced ?? false,
     softened: row.changes?.softened ?? false,
     frameDropped: row.changes?.frameDropped ?? false,
+    endFrameDropped: row.changes?.endFrameDropped ?? false,
     madeNonSexual: row.changes?.madeNonSexual ?? row.idea_refused,
   };
   return {

@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}));
 
 import {
   ANIME_STUDIO_CASTING_SCHEMA,
+  animeStudioEnhancerContext,
   bannedNameReplacements,
   buildCastingSystemPrompt,
   findBannedNames,
@@ -108,6 +109,76 @@ describe('buildCastingSystemPrompt', () => {
     const refusedVersion = prompt.slice(prompt.indexOf('The refused version, as JSON:'));
     expect(refusedVersion).not.toContain('sourceNames');
     expect(refusedVersion).not.toContain('One-Punch Man');
+  });
+});
+
+describe('a scene between the person\'s two pictures', () => {
+  const START = 'https://example.supabase.co/storage/v1/object/sign/start.png?token=t';
+  const END = 'https://example.supabase.co/storage/v1/object/sign/end.png?token=t';
+  const ask = { durationSeconds: 10, ideaRefused: false, rewrite: null } as const;
+
+  it('tells the casting which picture opens the scene and which one closes it', () => {
+    const both = buildCastingSystemPrompt({ ...ask, givenFrameUrl: START, givenEndFrameUrl: END });
+    expect(both).toContain('The first is the start frame');
+    expect(both).toContain('The second is the end frame');
+    expect(both).toContain('drawsFrame to false');
+    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: START })).not.toContain('end frame');
+    // The model takes no end frame alone, so without a start frame there is none to speak of.
+    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null, givenEndFrameUrl: END })).not.toContain('end frame');
+  });
+
+  it('writes the brief between the two, the start first', () => {
+    const settings = { durationSeconds: 10, quality: '480p' } as const;
+    expect(animeStudioEnhancerContext({ ...settings, givenFrameUrl: START, givenEndFrameUrl: END }, true))
+      .toMatchObject({ hasStartImage: true, hasEndImage: true, frameImageUrls: [START, END] });
+    expect(animeStudioEnhancerContext({ ...settings, givenFrameUrl: START }, true)).not.toHaveProperty('hasEndImage');
+  });
+
+  /** One write, answering what each ask was sent: its instructions and its pictures. */
+  async function write(input: Partial<Parameters<typeof writeAnimeStudioScene>[0]>) {
+    const asks: Array<{ system: string; imageUrls?: string[] }> = [];
+    const call = vi.fn(async (system: string, _user: string, options: { imageUrls?: string[] }) => {
+      asks.push({ system, imageUrls: options.imageUrls });
+      return { enhancedPrompt: asks.length === 1 ? JSON.stringify(CASTING) : 'The heroes clash and land as in the last frame.' };
+    });
+    const scene = await writeAnimeStudioScene({
+      idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p', givenFrameUrl: START, givenEndFrameUrl: END,
+      ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000, ...input,
+    }, { call: call as never });
+    return { scene, asks };
+  }
+
+  it('shows both pictures to both asks, and draws no frame of its own', async () => {
+    const { scene, asks } = await write({});
+    expect(asks.map(({ imageUrls }) => imageUrls)).toEqual([[START, END], [START, END]]);
+    expect(asks[1].system).toContain('Ending frame is attached');
+    expect(scene.drawsFrame).toBe(false);
+  });
+
+  it('puts what the pictures show into words when the film is made without them', async () => {
+    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
+    const { scene, asks } = await write({
+      runHasFrame: true,
+      rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmWithoutFrame: true, previous },
+    });
+    // The casting still sees them, to describe them; the brief is for a film that will not.
+    expect(asks[0].imageUrls).toEqual([START, END]);
+    expect(asks[0].system).toContain('made from words alone');
+    expect(asks[0].system).toContain('the ending the second one shows');
+    expect(asks[1].imageUrls).toBeUndefined();
+    expect(asks[1].system).not.toMatch(/frame is attached|frame or reference image is attached|actual frames for this generation/);
+    expect(scene.filmWithoutFrame).toBe(true);
+  });
+});
+
+describe('the scene\'s length', () => {
+  it('asks for more of a longer clip, so 45 seconds are not filled by one exchange', () => {
+    const sentences = (durationSeconds: number) => /scene: ([a-z ]+) sentences/.exec(
+      buildCastingSystemPrompt({ durationSeconds, givenFrameUrl: null, ideaRefused: false, rewrite: null }),
+    )?.[1];
+    expect([5, 10, 15, 30, 45].map(sentences)).toEqual([
+      'four to seven', 'four to seven', 'four to seven', 'eight to twelve', 'twelve to sixteen',
+    ]);
   });
 });
 
