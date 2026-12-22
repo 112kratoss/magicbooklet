@@ -77,7 +77,7 @@ describe('Manga to anime on the web', () => {
     addPages('1.png', '2.png', '3.png');
     addPages('4.png', '5.png', '6.png');
     expect(shown()).toEqual(['blob:1.png', 'blob:2.png', 'blob:3.png', 'blob:4.png']);
-    expect(screen.getByRole('status')).toHaveTextContent('A clip takes 4 pages. The last 2 were left out.');
+    expect(screen.getByText('A clip takes 4 pages. The last 2 were left out.')).toHaveAttribute('role', 'status');
     expect(screen.queryByLabelText('Add pages')).not.toBeInTheDocument();
   });
 

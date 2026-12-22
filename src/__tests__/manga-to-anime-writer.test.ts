@@ -343,8 +343,11 @@ describe('the recipe\'s write', () => {
     const { written, asks } = run({ rewrite: { ...refusal, previous: first }, runHasFrame: true }, JSON.stringify({ moments: [{ moment: 'She leaps.', spoken: [], sounds: [] }] }));
     expect(await written).toMatchObject({ opening: 'panel', drawsFrame: false });
     expect(asks[0].imageUrls).toBeUndefined();
+    // A scene without its reading, as only another build's row could be, has the pages read again.
     const { title, cast, sourceWorks, scene, drawsFrame, framePrompt, brief } = first;
-    await expect(run({ rewrite: { ...refusal, previous: { title, cast, sourceWorks, scene, drawsFrame, framePrompt, brief } } }).written)
-      .rejects.toBeInstanceOf(AnimeStudioWriterError);
+    const reread = run({ rewrite: { ...refusal, previous: { title, cast, sourceWorks, scene, drawsFrame, framePrompt, brief } }, runHasFrame: true });
+    expect(await reread.written).toMatchObject({ opening: 'panel', drawsFrame: false });
+    expect(reread.asks[0].imageUrls).toEqual(['https://s/1.png', 'https://s/2.png']);
+    expect(reread.asks[0].system).toContain('The video service refused the last version of this scene');
   });
 });

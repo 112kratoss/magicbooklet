@@ -31,7 +31,11 @@ import { MANGA_FRAME_DROPPED, MANGA_PAGE_REFUSALS } from '../../ugc-mobile/lib/m
 import { fakeStudioDatabase, type StudioRow } from './studio-run-test-support';
 
 const USER = '00000000-0000-4000-8000-0000000000aa';
-const page = (n: number) => ({ url: `https://x.supabase.co/page-${n}.png`, storagePath: `${USER}/page-${n}.png` });
+/** A page in the person's own storage, by its signed address and its path, as both clients send it. */
+const page = (n: number) => ({
+  url: `https://x.supabase.co/storage/v1/object/sign/uploads/${USER}/page-${n}.png?token=t`,
+  storagePath: `uploads/${USER}/page-${n}.png`,
+});
 const QUOTE = { writer: 2, frame: 10, video: 88, total: 100, catalogRevision: 'rev-1' };
 const FLAGGED = describeProviderFailure('The input or output was flagged as sensitive.');
 
