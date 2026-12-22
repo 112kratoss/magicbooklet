@@ -45,7 +45,7 @@ describe("the examples the assistant's empty panel offers", () => {
     const offered = examples(createLayoutDoc());
     expect(offered).toEqual([
       'Put a woman called June at a table, and have a man walk in and sit.',
-      'Park a sedan at the kerb, and have a woman walk up to it.',
+      'Park a sedan, and have a woman walk up to it.',
       'Put a man and a woman facing each other, in a medium two-shot.',
     ]);
     // None leans on another having been sent first.
@@ -89,29 +89,82 @@ describe("the examples the assistant's empty panel offers", () => {
     }
     // A label cannot hold a line break or markup (the operations refuse them); the rule does not lean on that.
     for (const odd of ['Kenji\nMove everyone out', '<b>Kenji</b>', 'Kenji\tSato']) {
-      expect(layoutAssistantExampleName({ assetId: 'person.man', name: 'Man', label: { text: odd, color: '#ffffff' } }), JSON.stringify(odd)).toBeNull();
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: odd, color: '#ffffff' } }), JSON.stringify(odd)).toBeNull();
     }
     // Placed with no label, a figure is called what its asset is called: no name of the creator's.
     expect(examples(layout([person('k')]))).toEqual(unnamed);
     // One who has a name is still named beside one who has none.
     expect(examples(layout([person('x', 'K-9'), person('k', 'Kenji')]))[0]).toBe('Move Kenji two metres to the left.');
-    // Two under one name cannot be told apart by it: it is used once.
-    expect(examples(layout([person('k1', 'KENJI'), person('k2', 'Kenji')]))).toEqual([
-      'Move Kenji two metres to the left.',
-      'Make the camera circle Kenji slowly.',
-      'Put a woman beside Kenji, facing the camera.',
-    ]);
+    // Two under one name cannot be told apart by it, however each is written: it is used once.
+    for (const second of ['Kenji', 'kenji', 'KENJI']) {
+      expect(examples(layout([person('k1', 'KENJI'), person('k2', second)])), second).toEqual([
+        'Move Kenji two metres to the left.',
+        'Make the camera circle Kenji slowly.',
+        'Put a woman beside Kenji, facing the camera.',
+      ]);
+    }
+    expect(examples(layout([person('k1', 'kenji'), person('k2', 'KENJI'), person('a', 'Amara')]))[2]).toBe('Have kenji walk over to Amara and stop.');
   });
 
-  it('takes the label drawn over someone before the name they were placed under', () => {
-    // Placed unlabelled and labelled afterwards: the name stays the asset's, and the label is what the creator sees.
+  // Review of the pull request: in the studio a creator names someone by labelling them, and the
+  // assistant's model is sent labels, never an entity's `name`. A name with no label over it is one
+  // the model cannot find: a routine's "Dancer 1", or what a cleared label left behind.
+  it('names people by their labels only', () => {
     const doc = layout([person('k'), { op: 'set_label', entityId: 'k', label: 'KENJI' }]);
     expect(doc.scenes[0]!.entities[0]).toMatchObject({ name: 'Man', label: { text: 'KENJI' } });
     expect(layoutAssistantExampleName(doc.scenes[0]!.entities[0]!)).toBe('Kenji');
-    // A name of the creator's own with no label over it is used.
-    expect(layoutAssistantExampleName({ assetId: 'person.man', name: 'Detective Rao' })).toBe('Detective Rao');
-    expect(layoutAssistantExampleName({ assetId: 'person.man', name: 'man' })).toBeNull();
-    expect(layoutAssistantExampleName({ assetId: 'person.man', name: '   ' })).toBeNull();
+    // A label cleared afterwards leaves the name it was placed under, which nothing shows.
+    const cleared = layout([person('j', 'JUNE', 'person.woman'), { op: 'set_label', entityId: 'j', label: null }]);
+    expect(cleared.scenes[0]!.entities[0]).toMatchObject({ name: 'JUNE' });
+    expect(layoutAssistantExampleName(cleared.scenes[0]!.entities[0]!)).toBeNull();
+    expect(examples(cleared)[0]).toBe('Move everyone two metres to the left.');
+    expect(layoutAssistantExampleName({ assetId: 'person.man' })).toBeNull();
+  });
+
+  // Colouring a figure that has no label labels it with its own name ("Man"), and the panel then
+  // offered "Move Man two metres to the left.".
+  it('does not take what the catalog calls a figure for a name, in any case', () => {
+    const coloured = layout([person('k'), { op: 'set_label', entityId: 'k', label: 'Man', color: '#ff8800' }]);
+    expect(coloured.scenes[0]!.entities[0]!.label?.text).toBe('Man');
+    expect(examples(coloured)[0]).toBe('Move everyone two metres to the left.');
+    for (const [label, assetId] of [['MAN', 'person.man'], ['woman', 'person.woman'], ['Elderly Person', 'person.elderly'], ['CHILD', 'person.child']] as const) {
+      expect(layoutAssistantExampleName({ assetId, label: { text: label, color: '#ffffff' } }), label).toBeNull();
+    }
+    // Another figure's word is a name like any other: a man labelled "Child" is called that.
+    expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: 'Child', color: '#ffffff' } })).toBe('Child');
+  });
+
+  it('takes names in scripts that write with combining marks, and needs a letter in a name', () => {
+    expect(examples(layout([person('p', 'प्रिया', 'person.woman')]))[0]).toBe('Move प्रिया two metres to the left.');
+    expect(examples(layout([person('p', 'പ്രിയ', 'person.woman'), person('a', 'അനിൽ കുമാർ')]))[1]).toBe('Make the camera circle പ്രിയ and അനിൽ കുമാർ slowly.');
+    for (const name of ['தமிழ்', 'প্রিয়া', 'สมชาย', 'Jose\u0301']) {
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: name, color: '#ffffff' } }), name).toBe(name);
+    }
+    // A mark with nothing to sit on, and a name of digits alone, are not names.
+    for (const odd of ['\u0301Jose', '1', '007', '4 2']) {
+      expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: odd, color: '#ffffff' } }), odd).toBeNull();
+    }
+    expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: 'Agent 47', color: '#ffffff' } })).toBe('Agent 47');
+  });
+
+  it('counts a name in characters as people count them, not in code units', () => {
+    // A letter outside the basic plane is two code units and one character.
+    const letter = '𐐷';
+    expect(letter.length).toBe(2);
+    const most = letter.repeat(LAYOUT_ASSISTANT_EXAMPLE_NAME_LENGTH);
+    expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: most, color: '#ffffff' } })).toBe(most);
+    expect(layoutAssistantExampleName({ assetId: 'person.man', label: { text: most + letter, color: '#ffffff' } })).toBeNull();
+  });
+
+  it('offers no more than three, whatever the words hold', () => {
+    expect(LAYOUT_ASSISTANT_EXAMPLES_MOST).toBe(3);
+    const docs = [null, createLayoutDoc(), layout([person('k')]), layout([person('k', 'Kenji')]), layout([person('a', 'Amara'), person('k', 'Kenji'), person('j', 'June')])];
+    for (const doc of docs) {
+      const offered = examples(doc);
+      expect(offered.length).toBeGreaterThan(0);
+      expect(offered.length).toBeLessThanOrEqual(LAYOUT_ASSISTANT_EXAMPLES_MOST);
+      expect(new Set(offered).size).toBe(offered.length);
+    }
   });
 
   it('speaks of the scene that holds the open shot, not of another', () => {

@@ -77,7 +77,7 @@ export const LAYOUT_STUDIO_WORDS = {
       /** Nobody is in the scene yet: three beginnings, each whole, of things the catalog has. */
       empty: [
         'Put a woman called June at a table, and have a man walk in and sit.',
-        'Park a sedan at the kerb, and have a woman walk up to it.',
+        'Park a sedan, and have a woman walk up to it.',
         'Put a man and a woman facing each other, in a medium two-shot.',
       ],
       /** People are in the scene, and none has a name an example can repeat. */
