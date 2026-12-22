@@ -20,7 +20,8 @@ import { usePlaceOnReturn } from '@/lib/use-place-on-return';
 import { useLoadMoreOnScroll } from '@/lib/use-load-more-on-scroll';
 
 import { listTemplatePage, listTemplates } from './api';
-import { AnimeStudioCard, PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
+import { STUDIO_TEMPLATE_CARDS } from './studio-template-cards';
+import { PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
 import type { MediaTemplate } from './types';
 import type { PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 import { useTemplatePosterRecovery } from './useTemplatePosterRecovery';
@@ -242,7 +243,7 @@ export default function TemplateCatalogClient({
   return (
     <TemplatePageShell>
       <Surface as="section" variant="panel" padding="none" className="ui-enter overflow-hidden p-6 sm:p-8">
-        <div className="relative z-10 flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
+        <div className="relative z-10 flex flex-col gap-7 xl:flex-row xl:justify-between">
           <div className="max-w-3xl">
             <Kicker icon={isOwnerMode ? LayoutTemplate : Sparkles}>
               {isOwnerMode ? 'Creator studio' : 'Templates'}
@@ -256,7 +257,7 @@ export default function TemplateCatalogClient({
                 : 'Pick a template, type your idea or add your photo or clip, see the price, and get the result.'}
             </Text>
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex shrink-0 flex-wrap items-end gap-3">
             {isOwnerMode ? (
               <Button href="/templates" variant="secondary" icon={ArrowRight}>Browse templates</Button>
             ) : session?.user ? (
@@ -272,8 +273,8 @@ export default function TemplateCatalogClient({
         <section aria-labelledby="one-tap-templates" className="mt-8">
           <Text as="h2" variant="sectionTitle" id="one-tap-templates">One-tap templates</Text>
           <div className="ui-stagger mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {/* Anime Studio (anime-studio-plan-2026-12-21.md): an idea in, a finished clip out. */}
-            <AnimeStudioCard />
+            {/* Anime Studio (anime-studio-plan-2026-12-21.md) and the templates its engine makes. */}
+            {STUDIO_TEMPLATE_CARDS.map(({ template, Card }) => <Card key={template} />)}
             {shownPresets.map((preset) => (
               <PresetCard key={preset.slug} preset={preset} />
             ))}

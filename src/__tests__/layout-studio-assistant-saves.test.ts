@@ -176,6 +176,55 @@ describe("a change of the assistant's that waits to be shown", () => {
   });
 });
 
+describe('"Try again" after the creator kept their work as a copy', () => {
+  // The opening's review: a message was applied to the first layout and charged, and its answer
+  // lost. The panel said "Try again: it will not be charged twice". An edit, the refused save and
+  // "Keep mine as a copy" later, that press sent the old key to the copy, the server said the key
+  // was spent, and the page sent the message again under a new key by itself: a second charge.
+  it('sends nothing by itself: it says where the message went, with a way there, and leaves the copy to a message sent knowingly', async () => {
+    const { store, controller, api, saves, assistant, sent, settled, autosave } = studio({}, [
+      { ok: false, reason: 'unknown' },
+      // Before the fix two more were asked for here by the press alone: the copy refusing the first
+      // layout's key, and then a second, charged, answer under a new one.
+      said,
+    ]);
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(assistant.getState().entries.at(-1)).toMatchObject({ text: 'We could not tell whether that went through. Try again: it will not be charged twice.', retry: true });
+
+    // The server did apply it: the creator's next edit is refused, and they keep theirs as a copy.
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 5 });
+    controller.setLabel('kenji', 'MINE');
+    await autosave();
+    expect(await saves.keepMineAsCopy()).toBe(true);
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-2', title: 'Street crossing (copy)' });
+
+    expect(assistant.retry()).toBe(true);
+    await settled();
+    await settled();
+    // Nothing went to the copy, under the old key or a new one.
+    expect(sent).toHaveLength(1);
+    expect(assistant.getState().pending).toBe(false);
+    const told = assistant.getState().entries.at(-1)!;
+    expect(told).toMatchObject({
+      tone: 'refused',
+      text: 'That message was sent to “Street crossing”, the layout that was open then, and may already have gone through there. Nothing was sent to this layout. To make the change here too, send the message again: it is then a new message, charged as one.',
+      link: { href: '/create-layout?id=layout-1', label: 'Open “Street crossing”' },
+    });
+    expect(told.text).not.toContain('twice');
+    expect(told.retry).toBeFalsy();
+    expect(assistant.retry()).toBe(false);
+
+    // Sent again by the creator's own hand, it is a new message to the copy, under a key of its own.
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(sent.map((ask) => [ask.layoutId, ask.key])).toEqual([
+      ['layout-1', KEYS[0]],
+      ['layout-2', KEYS[1]],
+    ]);
+  });
+});
+
 describe('a message the server refused because the layout had moved on', () => {
   // An agent edited while the message was answered, and the studio followed it as one step of
   // Undo. The refusal then loaded that same version again and emptied Undo.

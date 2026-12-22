@@ -21,7 +21,6 @@ vi.mock('@/components/templates/api', () => ({
 
 vi.mock('@/components/templates/TemplatePrimitives', () => ({
   TemplatePageShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
-  AnimeStudioCard: () => <article>Anime Studio</article>,
   TemplateCard: ({
     template,
     mode,
@@ -29,6 +28,9 @@ vi.mock('@/components/templates/TemplatePrimitives', () => ({
     template: MediaTemplate;
     mode: 'public' | 'owner';
   }) => <article data-mode={mode}>{template.name}</article>,
+}));
+vi.mock('@/components/templates/studio-template-cards', () => ({
+  STUDIO_TEMPLATE_CARDS: [{ template: 'anime-studio', Card: () => <article>Anime Studio</article> }],
 }));
 
 function template(overrides: Partial<MediaTemplate> = {}): MediaTemplate {

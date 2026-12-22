@@ -5,10 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 
-import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
-import animeStudioLoop from '../assets/video/anime-studio-loop.mp4';
-
-import { BundledClipLoop } from '@/components/bundled-clip-loop';
 import { MediaPreview } from '@/components/media-preview';
 import { SideInsetArea } from '@/components/side-inset-area';
 import { AppText, Card, Kicker, Pill, PrimaryButton, SecondaryButton, StatusBlock } from '@/components/ui';
@@ -62,7 +58,6 @@ import {
   type PresetRunPhase,
 } from '@/lib/preset-run-view-model';
 import { appTheme } from '@/lib/theme';
-import { ANIME_STUDIO_NAME, ANIME_STUDIO_TAGLINE } from '@/lib/anime-studio-policy/anime-studio-policy';
 import { useAppTheme } from '@/lib/theme-context';
 import type { GenerationStatusResponse } from '@/lib/types';
 
@@ -732,47 +727,6 @@ export function PresetCatalogCard({ preset }: { preset: PresetSummary }) {
               <ArrowRight color={theme.colors.text} size={appTheme.icon.sm} />
             </View>
           </View>
-        </View>
-      </Card>
-    </Pressable>
-  );
-}
-
-/**
- * The shape of the preview on Anime Studio's card: a strip, about 140pt tall on a phone, so the card
- * stays short. A shape and not a height, so a wider card never cuts the clip down to its middle.
- */
-const ANIME_STUDIO_PREVIEW_ASPECT_RATIO = 2.5;
-
-/**
- * Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. Its preview
- * plays by itself and ships with the app: a few seconds of a clip of ours with characters of its
- * own (owner, 2026-12-22). Shorter than a one-tap template's card, by the owner's word the same day:
- * a lower preview, and the name, "New" and the way in on one line, which wraps for larger text.
- */
-export function AnimeStudioCatalogCard() {
-  const theme = useAppTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${ANIME_STUDIO_NAME}. ${ANIME_STUDIO_TAGLINE} Make a scene`}
-      onPress={() => router.push('/templates/anime-studio' as never)}
-      style={({ pressed }) => ({ opacity: pressed ? appTheme.opacity.pressed : 1 })}
-    >
-      <Card padding="sm" style={{ gap: 10 }}>
-        <View style={{ aspectRatio: ANIME_STUDIO_PREVIEW_ASPECT_RATIO, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong }}>
-          <BundledClipLoop clip={animeStudioLoop} firstFrame={animeStudioPoster} />
-        </View>
-        <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
-            <AppText variant="cardTitle" heading>{ANIME_STUDIO_NAME}</AppText>
-            <Pill label="New" />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
-              <AppText variant="label">Make a scene</AppText>
-              <ArrowRight color={theme.colors.text} size={appTheme.icon.sm} />
-            </View>
-          </View>
-          <AppText variant="bodySm" color="muted" numberOfLines={2}>{ANIME_STUDIO_TAGLINE}</AppText>
         </View>
       </Card>
     </Pressable>

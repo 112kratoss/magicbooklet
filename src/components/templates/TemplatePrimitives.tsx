@@ -210,24 +210,34 @@ export function PresetCard({ preset }: { preset: PresetSummary }) {
 }
 
 /**
- * The Anime Studio template's card: it has no catalog row, so it is drawn on its own. Its poster
- * is a frame of a clip of ours with characters of its own (owner, 2026-12-22), as in the app.
+ * The card of a template Anime Studio's engine makes: it has no catalog row, so it is drawn on its
+ * own, from what its template's file gives it. Each is listed in `studio-template-cards.ts`.
  */
-export function AnimeStudioCard() {
+export function StudioTemplateCard({ href, name, tagline, action, poster, posterClassName }: {
+  href: string;
+  name: string;
+  tagline: string;
+  /** What pressing it does, in the card's corner. */
+  action: string;
+  /** A frame of a clip the template made. */
+  poster: string;
+  /** Where the poster is held when the card cuts it to its own shape. */
+  posterClassName?: string;
+}) {
   return (
     <Link
-      href="/templates/anime-studio"
+      href={href}
       className="ui-card ui-card-interactive ui-focus-ring group flex h-full flex-col overflow-hidden rounded-3xl"
     >
       <MediaFrame aspectRatio="4 / 5" className="relative rounded-none border-0 border-b border-white/8">
         <div className="relative h-full w-full bg-[radial-gradient(circle_at_70%_10%,rgba(244,63,94,0.26),transparent_36%),linear-gradient(145deg,#211318,#08090c)]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={animeStudioPoster.src}
-            alt={`${ANIME_STUDIO_NAME} example`}
+            src={poster}
+            alt={`${name} example`}
             loading="lazy"
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover object-[65%_50%]"
+            className={clsx('absolute inset-0 h-full w-full object-cover', posterClassName)}
           />
         </div>
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
@@ -236,16 +246,30 @@ export function AnimeStudioCard() {
         </div>
       </MediaFrame>
       <div className="flex flex-1 flex-col p-5">
-        <Text as="h2" variant="cardTitle" className="line-clamp-2">{ANIME_STUDIO_NAME}</Text>
-        <Text variant="bodySm" className="mt-2 line-clamp-2">{ANIME_STUDIO_TAGLINE}</Text>
+        <Text as="h2" variant="cardTitle" className="line-clamp-2">{name}</Text>
+        <Text variant="bodySm" className="mt-2 line-clamp-2">{tagline}</Text>
         <div className="mt-auto flex items-center gap-3 border-t border-white/8 pt-4">
           <span className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-white">
-            Make a scene
+            {action}
             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
           </span>
         </div>
       </div>
     </Link>
+  );
+}
+
+/** Its poster is a frame of a clip of ours with characters of its own (owner, 2026-12-22), as in the app. */
+export function AnimeStudioCard() {
+  return (
+    <StudioTemplateCard
+      href="/templates/anime-studio"
+      name={ANIME_STUDIO_NAME}
+      tagline={ANIME_STUDIO_TAGLINE}
+      action="Make a scene"
+      poster={animeStudioPoster.src}
+      posterClassName="object-[65%_50%]"
+    />
   );
 }
 
