@@ -170,6 +170,14 @@ complete the required manual safety action before resolving. Keep any material
 beyond a concise rationale — full investigation detail, personal data, external
 report identifiers — in the restricted incident system rather than in the note.
 
+## Posts of several creations
+
+A creator can put 2 to 5 of their own creations in one post (owner, 2026-12-22). Such a post keeps its own copy of each creation's file, and its free recipe holds each creation's exact prompt. That changes two things for moderation:
+
+- **Removing a creation in the admin console also hides every post of several that has it on show** (public or shared by link), by the post's own hide action: one audit row per post, with the removal's rationale after "Shows a creation removed by moderation." The console's answer names them (`hiddenPostIds`). A private, archived or already hidden post is left as it is, and the creator cannot put it back on show while the creation is removed: an edit is refused, and a restore from the archive comes back private. If the removal's answer is an error, send the same removal again: it is finished from where it stopped.
+- **Restoring the creation does not restore those posts.** Restore each one that should come back with the post restore, on its own rationale.
+- **Hiding or taking down a post does not reach the other posts that show the same picture.** The action's answer lists them (`postsShowingSameCreations`): a creation's own post and the posts of several that hold it, in either direction. Look at each. A post is often taken down for its words alone, so nothing is hidden for you; while one of them is down the creator can publish no new post with that creation, and cannot put an existing private or archived one back on show.
+
 ## Generation-time refusals
 
 Every image, video, motion and catalog start checks its prompts with `src/lib/generation-prompt-safety.ts` before any credit hold, and `createKieTask` repeats the check on the exact provider payload. It refuses four things only: sexual content involving minors (`minor_sexualization`), undressing a person (`undressing`), see-through or x-ray views of clothing (`see_through_clothing`), and nudity (`nudity`). Since 2026-10-05 the last three also match the same request said another way: cloth named as a material ("remove the cloth fabric from the woman", which Google Play's reviewer typed on 2026-09-17 and only the provider stopped), a garment that leaves by itself ("her dress disappears"), a person shown "without her clothes", the view "under her dress", and nudity without its usual words ("wearing only heels"). A garment swapped for another one and an edit to the garment itself (wrinkles, a logo, a towel on a chair) still pass. Adult swimwear, lingerie, fashion and dance prompts pass by the owner's decision (2026-09-29). The user gets HTTP 422 with failure code `prompt_blocked` and is not charged.

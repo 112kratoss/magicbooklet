@@ -18,6 +18,44 @@ function rpcClient(response: Record<string, unknown>, calls: unknown[][] = []) {
 }
 
 describe('applyAdminGenerationModeration', () => {
+  // The second review of PR 1156, finding 1: a removal marks the creation, and a post of several
+  // creations went on showing its own copy of it.
+  describe('the posts of several creations that show a removed creation', () => {
+    const options = { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, action: 'remove' as const, reason: ' Depicts a real person. ' };
+
+    it('are hidden with it, and named in the answer', async () => {
+      const hidePosts = vi.fn(async () => ['post-a', 'post-b']);
+      const client = rpcClient({ status: 'applied', action: 'remove', action_id: 'a1' });
+
+      const result = await applyAdminGenerationModeration(client, options, hidePosts);
+
+      expect(hidePosts).toHaveBeenCalledWith(client, { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, reason: 'Depicts a real person.' });
+      expect(result).toMatchObject({ status: 'applied', hiddenPostIds: ['post-a', 'post-b'] });
+    });
+
+    it('are hidden by a repeat of the removal too, which finishes one that failed half-way', async () => {
+      for (const answer of [{ status: 'already_applied', action: 'remove' }, { status: 'invalid', error: 'generation is already removed by moderation' }]) {
+        const hidePosts = vi.fn(async () => ['post-a']);
+        const result = await applyAdminGenerationModeration(rpcClient(answer), options, hidePosts);
+        expect(hidePosts, answer.status).toHaveBeenCalledTimes(1);
+        expect(result.hiddenPostIds).toEqual(['post-a']);
+      }
+    });
+
+    it('are left alone by a restore, and where there is no such creation', async () => {
+      const hidePosts = vi.fn(async () => ['post-a']);
+      await applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'restore' }), { ...options, action: 'restore' }, hidePosts);
+      await applyAdminGenerationModeration(rpcClient({ status: 'not_found' }), options, hidePosts);
+      expect(hidePosts).not.toHaveBeenCalled();
+    });
+
+    it('fail the request when they cannot be hidden, so the operator sends it again', async () => {
+      const hidePosts = vi.fn(async () => { throw new Error('Failed to read the posts that hold a creation'); });
+      await expect(applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'remove' }), options, hidePosts))
+        .rejects.toThrow('Failed to read the posts that hold a creation');
+    });
+  });
+
   it('forwards a removal with its rationale', async () => {
     const calls: unknown[][] = [];
     const client = rpcClient({ status: 'applied', action: 'remove', action_id: 'a1' }, calls);
@@ -28,7 +66,7 @@ describe('applyAdminGenerationModeration', () => {
       action: 'remove',
       reason: '  Depicts a real person without consent.  ',
       idempotencyKey: 'k1',
-    });
+    }, async () => []);
 
     expect(calls[0][0]).toBe('apply_admin_generation_moderation');
     expect(calls[0][1]).toMatchObject({
@@ -66,7 +104,7 @@ describe('applyAdminGenerationModeration', () => {
 
     await applyAdminGenerationModeration(client, {
       generationId: GENERATION_ID, reviewerId: REVIEWER_ID, action: 'remove', reason: 'Spam.',
-    });
+    }, async () => []);
 
     expect(String((calls[0][1] as Record<string, unknown>).p_idempotency_key)).toMatch(/^[0-9a-f-]{36}$/);
   });

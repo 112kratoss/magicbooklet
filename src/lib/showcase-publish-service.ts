@@ -978,15 +978,17 @@ export async function publishGenerationToShowcaseForRoute({
   // A creation may also be in a post of several creations (owner, 2026-12-22), whose recipe is
   // free and holds this creation's exact prompt. So its own post sells no recipe while such a
   // post holds it, and is not shown while moderation has one of them down
-  // (`refuseOwnPostOverPostsOfSeveral`). Asked of the recipe this publish leaves on the post,
-  // sent or stored, whatever the visibility: a paid draft is on sale the moment it is shown.
+  // (`refuseOwnPostOverPostsOfSeveral`). A paid recipe this publish sends is refused whatever the
+  // visibility: a paid draft is on sale the moment the post is shown. One it only leaves in place
+  // is asked about where the post stays on show, and read from its row there, since a recipe
+  // taken down after a sale keeps its row and sells nothing (second review, finding 3: such a
+  // post could not even be made private).
   {
-    const recipeOnSave = effectiveHasResourceBundlePayload
-      ? effectiveResourceBundle
-      : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
+    const storedRecipe = existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
     const elsewhereRefusal = await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
       generationId,
-      sellsRecipe: recipeOnSave?.accessMode === 'paid',
+      sellsRecipe: effectiveHasResourceBundlePayload && effectiveResourceBundle?.accessMode === 'paid',
+      keepsStoredPaidRecipe: !effectiveHasResourceBundlePayload && storedRecipe?.accessMode === 'paid',
       goesOnShow: effectiveVisibility === 'public' || effectiveVisibility === 'unlisted',
     });
     if (elsewhereRefusal) return elsewhereRefusal;

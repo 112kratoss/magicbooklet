@@ -829,12 +829,12 @@ describe('updateOwnerPostForRoute', () => {
       { id: 'gen-2', prompt: 'the second creation’s prompt' },
     ];
 
-    async function save(body: Record<string, unknown>) {
+    async function save(body: Record<string, unknown>, creations: Array<Record<string, unknown>> = creationRows) {
       const { client } = createSupabaseMock({
         post: groupPost,
         bundle: { id: 'bundle-1', access_mode: 'free', status: 'draft' },
         postMedia,
-        creationRows,
+        creationRows: creations,
         profiles: [{ id: 'user-1', username: 'maker', display_name: 'Maker' }],
       });
       const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
@@ -875,6 +875,19 @@ describe('updateOwnerPostForRoute', () => {
       expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         patch: expect.objectContaining({ title: 'Two takes, renamed', body: 'How they were made.' }),
       }));
+    });
+
+    // The second review, finding 2: the take-down question was asked of a creation's own post
+    // going on show and never of the post of several itself.
+    it('is not put on show while an operator has one of its creations removed', async () => {
+      const removed = [creationRows[0], { ...creationRows[1], moderation_removed_at: '2026-12-20T00:00:00Z' }];
+      const { result, updatePostWithResourceBundleAtomically } = await save({ visibility: 'public' }, removed);
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      // Its words can still be changed while it stays private. The save says so: one that names
+      // no visibility is held as a public save (`checkedAsShown`), and both composers name one.
+      const renamed = await save({ title: 'Two takes, renamed', visibility: 'private' }, removed);
+      expect(renamed.result, JSON.stringify(renamed.result)).toMatchObject({ ok: true });
     });
 
     it('is read with each creation’s prompt when it is put on show', async () => {

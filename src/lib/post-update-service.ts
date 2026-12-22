@@ -1,5 +1,10 @@
 import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { loadPostCreationPrompts, postHasCreationItems, refuseOwnPostOverPostsOfSeveral } from '@/lib/post-creation-items';
+import {
+  loadPostCreationPrompts,
+  postHasCreationItems,
+  refuseOwnPostOverPostsOfSeveral,
+  refuseShowingPostOfSeveral,
+} from '@/lib/post-creation-items';
 import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
@@ -1824,6 +1829,12 @@ export async function updateOwnerPostForRoute({
       goesOnShow: putsOnShow,
     });
     if (elsewhereRefusal) return elsewhereRefusal;
+    // The post of several itself going on show: asked of each creation it holds, as its create
+    // asked (second review, finding 2). A private one made before a take-down went on show after.
+    if (putsOnShow && holdsCreationItems) {
+      const showingRefusal = await refuseShowingPostOfSeveral(adminSupabase, postId);
+      if (showingRefusal) return showingRefusal;
+    }
     if (termsHeldAsPublic || termsHeldByLink) {
       const remixTermsRefusal = getRemixRecipeTermsRefusalBody(
         { mode: isRemixRecipeMode(post.remix_recipe_mode) ? post.remix_recipe_mode : null },

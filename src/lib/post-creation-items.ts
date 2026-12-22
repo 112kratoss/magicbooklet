@@ -238,17 +238,31 @@ export type OwnPostRefusal = {
  *   order of showing the two can put the prompt on sale and on offer free at once;
  * - going on show, while moderation has taken one of them down.
  *
+ * `sellsRecipe` is a paid recipe the save itself sends. `keepsStoredPaidRecipe` is a save that sends
+ * none over a stored row that says paid: that one is on sale only where the save leaves the post
+ * on show, and only while its creator has not taken it down. A recipe taken down after someone
+ * bought it keeps its row for its buyers (`retired_at`) and sells nothing, and a post being made
+ * private sells nothing either (second review of PR 1156, finding 3: both were refused).
+ *
  * Null where nothing is refused, and where the save does neither. A read that fails refuses the
  * save: a guess would sell a prompt that is free elsewhere.
  */
 export async function refuseOwnPostOverPostsOfSeveral(
   adminSupabase: SupabaseClient,
-  { generationId, sellsRecipe, goesOnShow }: { generationId: string | null | undefined; sellsRecipe: boolean; goesOnShow: boolean },
+  { generationId, sellsRecipe, keepsStoredPaidRecipe = false, goesOnShow }: {
+    generationId: string | null | undefined;
+    sellsRecipe: boolean;
+    keepsStoredPaidRecipe?: boolean;
+    goesOnShow: boolean;
+  },
 ): Promise<OwnPostRefusal | null> {
   if (!generationId || (!sellsRecipe && !goesOnShow)) return null;
   let holding: PostHoldingCreation[];
   try {
     holding = await loadPostsHoldingCreations(adminSupabase, [generationId]);
+    if (!sellsRecipe && keepsStoredPaidRecipe && goesOnShow && holding.length > 0) {
+      sellsRecipe = (await loadCreationStandingElsewhere(adminSupabase, [generationId])).sold.has(generationId);
+    }
   } catch (error) {
     logBackendError('failed_to_read_posts_holding_creation', { error });
     return { ok: false, status: 500, body: { error: 'Could not check where else this creation is posted. Try again.' } };
@@ -264,6 +278,42 @@ export async function refuseOwnPostOverPostsOfSeveral(
     };
   }
   return null;
+}
+
+/**
+ * What a post of several creations is refused when it goes on show, by an edit from private or
+ * back from the archive (second review of PR 1156, finding 2). The create asks this of every
+ * creation; a post made before a take-down was shown after it with the taken-down creation's
+ * copy in it. Refused while:
+ *
+ * - an operator has one of its creations removed (`moderation_removed_at`);
+ * - moderation has a post down that shows one of them: the creation's own, or another post of
+ *   several (`loadCreationStandingElsewhere`).
+ *
+ * A creation its creator archived is no take-down: the post keeps its copy, unnamed. Null for a
+ * post that holds no creation. A read that fails refuses.
+ */
+export async function refuseShowingPostOfSeveral(adminSupabase: SupabaseClient, postId: string): Promise<OwnPostRefusal | null> {
+  if (!UUID_PATTERN.test(postId)) return null;
+  try {
+    const held = await adminSupabase.from('post_media').select('generation_id').eq('post_id', postId).not('generation_id', 'is', null);
+    if (held.error) {
+      if (isMissingColumn(held.error)) return null;
+      throw held.error;
+    }
+    const ids = [...new Set(((held.data ?? []) as Array<{ generation_id: string | null }>).flatMap((row) => (row.generation_id ? [row.generation_id] : [])))];
+    if (ids.length === 0) return null;
+    const creations = await adminSupabase.from('generations').select('id, moderation_removed_at').in('id', ids);
+    if (creations.error) throw creations.error;
+    const removed = ((creations.data ?? []) as Array<{ moderation_removed_at: string | null }>).some((creation) => creation.moderation_removed_at);
+    if (removed || (await loadCreationStandingElsewhere(adminSupabase, ids)).takenDown.size > 0) {
+      return { ok: false, status: 400, body: { error: CREATION_TAKEN_DOWN_ELSEWHERE, code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } };
+    }
+    return null;
+  } catch (error) {
+    logBackendError('failed_to_read_post_creations_before_showing', { error, postId });
+    return { ok: false, status: 500, body: { error: 'Could not check this post’s creations. Try again.' } };
+  }
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   loadPostsHoldingCreations,
   mayHoldCreationItems,
   refuseOwnPostOverPostsOfSeveral,
+  refuseShowingPostOfSeveral,
 } from '@/lib/post-creation-items';
 import {
   CREATION_FREE_ELSEWHERE_CODE,
@@ -251,6 +252,101 @@ describe('refuseOwnPostOverPostsOfSeveral', () => {
   });
 });
 
+// The second review of PR 1156, finding 3: the single publish read the stored recipe row with no
+// look at `retired_at`, so a paid recipe its creator had taken down (kept for its buyers) read as
+// on sale, and every later visibility change of that post, making it private included, was
+// refused with "Delete that post before you sell this recipe".
+describe('refuseOwnPostOverPostsOfSeveral, for a save that sends no recipe', () => {
+  const stored = (retiredAt: string | null) => createStoredRows({
+    posts: [
+      { id: OWN_POST, generation_id: FIRST, is_nsfw: false, review_status: 'visible' },
+      { id: GROUP_POST, generation_id: null, is_nsfw: false, review_status: 'visible' },
+    ],
+    post_resource_bundles: [{ post_id: OWN_POST, access_mode: 'paid', status: retiredAt ? 'retired' : 'draft', retired_at: retiredAt }],
+    post_media: [{ id: 'row-1', post_id: GROUP_POST, generation_id: FIRST }],
+  });
+  const ask = (rows: ReturnType<typeof createStoredRows>, goesOnShow: boolean) => (
+    refuseOwnPostOverPostsOfSeveral(rows.client as unknown as SupabaseClient, {
+      generationId: FIRST, sellsRecipe: false, keepsStoredPaidRecipe: true, goesOnShow,
+    })
+  );
+
+  it('refuses putting the post on show with a paid recipe that is still its creator’s to sell', async () => {
+    expect(await ask(stored(null), true)).toMatchObject({ ok: false, status: 400, body: { code: CREATION_FREE_ELSEWHERE_CODE } });
+  });
+
+  it('lets a post whose paid recipe was taken down go on show: nothing is on sale', async () => {
+    expect(await ask(stored('2026-12-01T00:00:00Z'), true)).toBeNull();
+  });
+
+  it('never refuses making the post private, and reads nothing for it', async () => {
+    const rows = stored(null);
+    expect(await ask(rows, false)).toBeNull();
+    expect(rows.reads).toEqual([]);
+  });
+});
+
+// The second review, finding 2: the take-down question was asked of a creation's own post going
+// on show, and never of the post of several itself (an edit from private, a restore from archive).
+describe('refuseShowingPostOfSeveral', () => {
+  const rows = (overrides: Record<string, unknown> = {}) => createStoredRows({
+    posts: [{ id: GROUP_POST, generation_id: null, is_nsfw: false, review_status: 'visible' }],
+    post_resource_bundles: [],
+    post_media: [
+      { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
+      { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
+    ],
+    generations: [creation(FIRST), creation(SECOND)],
+    ...overrides,
+  });
+  const ask = (stored: ReturnType<typeof createStoredRows>) => refuseShowingPostOfSeveral(stored.client as unknown as SupabaseClient, GROUP_POST);
+
+  it('lets a post whose creations stand clean go on show', async () => {
+    expect(await ask(rows())).toBeNull();
+  });
+
+  it('refuses while an operator has one of its creations removed', async () => {
+    const stored = rows({ generations: [creation(FIRST), creation(SECOND, { moderation_removed_at: '2026-12-20T00:00:00Z', archived_at: '2026-12-20T00:00:00Z' })] });
+    expect(await ask(stored)).toMatchObject({ ok: false, status: 400, body: { code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } });
+  });
+
+  it('refuses while moderation has a creation’s own post, or another post that holds it, down', async () => {
+    const ownHidden = rows({
+      posts: [
+        { id: GROUP_POST, generation_id: null, is_nsfw: false, review_status: 'visible' },
+        { id: OWN_POST, generation_id: SECOND, is_nsfw: false, review_status: 'hidden' },
+      ],
+    });
+    expect(await ask(ownHidden)).toMatchObject({ ok: false, status: 400, body: { code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } });
+    const otherHidden = rows({
+      posts: [
+        { id: GROUP_POST, generation_id: null, is_nsfw: false, review_status: 'visible' },
+        { id: UPLOADED_POST, generation_id: null, is_nsfw: false, review_status: 'hidden' },
+      ],
+      post_media: [
+        { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
+        { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
+        { id: 'row-3', post_id: UPLOADED_POST, generation_id: FIRST },
+      ],
+    });
+    expect(await ask(otherHidden)).toMatchObject({ ok: false, body: { code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } });
+  });
+
+  it('lets a creation its creator archived stay in the post: that is no take-down', async () => {
+    expect(await ask(rows({ generations: [creation(FIRST, { archived_at: '2026-12-20T00:00:00Z' }), creation(SECOND)] }))).toBeNull();
+  });
+
+  it('asks nothing of a post that holds no creation', async () => {
+    const stored = rows({ post_media: [{ id: 'row-1', post_id: GROUP_POST, generation_id: null }] });
+    expect(await ask(stored)).toBeNull();
+  });
+
+  it('refuses when the read fails: a guess would put back what moderation took down', async () => {
+    expect(await ask(rows({ generations: databaseError('57014', 'canceling statement due to statement timeout') })))
+      .toMatchObject({ ok: false, status: 500 });
+  });
+});
+
 describe('loadPostCreationPrompts', () => {
   it('answers the prompts of the creations a post shows, for its content check', async () => {
     const stored = createStoredRows({
@@ -285,8 +381,18 @@ describe('the single publish and the post edit', () => {
   const edit = readFileSync('src/lib/post-update-service.ts', 'utf8');
 
   it('ask before a creation\u2019s own recipe is sold or its post shown', () => {
-    expect(publish).toMatch(/await refuseOwnPostOverPostsOfSeveral\(adminSupabase, \{\s+generationId,\s+sellsRecipe: recipeOnSave\?\.accessMode === 'paid',/);
+    expect(publish).toMatch(/await refuseOwnPostOverPostsOfSeveral\(adminSupabase, \{\s+generationId,\s+sellsRecipe: effectiveHasResourceBundlePayload && effectiveResourceBundle\?\.accessMode === 'paid',\s+keepsStoredPaidRecipe: !effectiveHasResourceBundlePayload && storedRecipe\?\.accessMode === 'paid',/);
     expect(edit).toMatch(/await refuseOwnPostOverPostsOfSeveral\(adminSupabase, \{\s+generationId: post\.generation_id,\s+sellsRecipe: recipeAccessOnSave === 'paid'/);
+  });
+
+  it('ask before a post of several goes on show, by an edit or back from the archive, and before a creation\u2019s own post comes back', () => {
+    expect(edit).toContain('if (putsOnShow && holdsCreationItems) {');
+    expect(edit).toContain('const showingRefusal = await refuseShowingPostOfSeveral(adminSupabase, postId);');
+    const lifecycle = readFileSync('src/lib/post-lifecycle-service.ts', 'utf8');
+    expect(lifecycle).toContain('refuseOnShow = refuseRestoringOnShow,');
+    expect(lifecycle).toContain('await refuseOnShow(adminSupabase, ownerUserId, postId)');
+    expect(lifecycle).toContain('await refuseOwnPostOverPostsOfSeveral(adminSupabase, {');
+    expect(lifecycle).toContain('await refuseShowingPostOfSeveral(adminSupabase, postId)');
   });
 
   it('read a post of several with its creations\u2019 prompts, and take no recipe but a free one for it', () => {

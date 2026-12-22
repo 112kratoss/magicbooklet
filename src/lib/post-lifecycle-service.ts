@@ -11,6 +11,11 @@ import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { removeQueuedPostMediaPublicCopies, syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
 import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import {
+  refuseOwnPostOverPostsOfSeveral,
+  refuseShowingPostOfSeveral,
+  type OwnPostRefusal,
+} from '@/lib/post-creation-items';
+import {
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
 } from '@/lib/showcase-feed-cache';
@@ -248,12 +253,53 @@ async function restoredPostNeedsCover(
   return !minorsOnly && postNeedsCover(verdict);
 }
 
+/**
+ * What a post coming back from the archive onto show is refused for the other posts its creations
+ * are on (multi-creation posts; second review of PR 1156, finding 2). A restore is a way on show
+ * like a publish or an edit, and was the one that did not ask:
+ *
+ * - a creation's own post, while moderation has a post of several that holds the creation down
+ *   (`refuseOwnPostOverPostsOfSeveral`, which also keeps a paid recipe from coming back on sale
+ *   beside a free one);
+ * - a post of several, while one of its creations is removed or on a post moderation has down
+ *   (`refuseShowingPostOfSeveral`).
+ *
+ * Null for a private post, which shows nobody, and where nothing is refused.
+ */
+export async function refuseRestoringOnShow(
+  adminSupabase: SupabaseClient,
+  ownerUserId: string,
+  postId: string,
+): Promise<OwnPostRefusal | null> {
+  const { data, error } = await adminSupabase
+    .from('posts')
+    .select('generation_id, visibility')
+    .eq('id', postId)
+    .eq('user_id', ownerUserId)
+    .maybeSingle();
+  if (error) {
+    logBackendError('failed_to_read_post_before_restore', { error, postId });
+    return { ok: false, status: 500, body: { error: 'Failed to restore post.' } };
+  }
+  const post = data as { generation_id: string | null; visibility: string | null } | null;
+  if (!post || (post.visibility !== 'public' && post.visibility !== 'unlisted')) return null;
+  return post.generation_id
+    ? await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
+      generationId: post.generation_id,
+      sellsRecipe: false,
+      keepsStoredPaidRecipe: true,
+      goesOnShow: true,
+    })
+    : await refuseShowingPostOfSeveral(adminSupabase, postId);
+}
+
 export async function restoreOwnerPostForRoute({
   adminSupabase,
   ownerUserId,
   postId,
   publicCopies = defaultPublicCopies,
   checkContent = checkPostContent,
+  refuseOnShow = refuseRestoringOnShow,
 }: {
   adminSupabase: SupabaseClient;
   ownerUserId: string;
@@ -261,6 +307,8 @@ export async function restoreOwnerPostForRoute({
   publicCopies?: PostLifecyclePublicCopies;
   /** Whether a post coming back on show is sexual (`post-content-moderation`). */
   checkContent?: typeof checkPostContent;
+  /** What keeps a post from coming back on show for its creations' other posts. */
+  refuseOnShow?: typeof refuseRestoringOnShow;
 }): Promise<PostLifecycleResult> {
   const rateLimitError = await enforcePostLifecycleRateLimit(adminSupabase, ownerUserId);
   if (rateLimitError) {
@@ -281,10 +329,18 @@ export async function restoreOwnerPostForRoute({
   // or that could not be read, comes back private, for its creator to mark
   // mature before sharing it again (marking it here would need its public copies
   // secured first, which the edit does).
-  const restoreAsPrivate = await restoredPostNeedsCover(adminSupabase, ownerUserId, postId, checkContent);
-  if (restoreAsPrivate === 'refuse') {
+  const needsCover = await restoredPostNeedsCover(adminSupabase, ownerUserId, postId, checkContent);
+  if (needsCover === 'refuse') {
     return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
   }
+  // A post that may not go back on show for its creations' other posts comes back private too,
+  // for its creator to keep or delete: the archive is theirs to undo, the showing is not. A read
+  // that fails refuses the restore, since a guess would put back what moderation took down.
+  const showingRefusal = needsCover ? null : await refuseOnShow(adminSupabase, ownerUserId, postId);
+  if (showingRefusal?.status === 500) {
+    return { ok: false, status: 500, body: { error: 'Failed to restore post.' } };
+  }
+  const restoreAsPrivate = needsCover || Boolean(showingRefusal);
 
   // The tombstone guard sits in the update itself, so a delete committing while
   // this request waits can never be undone by it.

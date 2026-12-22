@@ -334,6 +334,46 @@ describe('restoreOwnerPostForRoute', () => {
     });
   });
 
+  // The second review of PR 1156, finding 2: a restore is a way back on show, and was the one
+  // that did not ask whether moderation has a post down that shows the same creation.
+  describe('a post whose creation is on a post moderation took down', () => {
+    const restored = { data: { id: 'post-1', generation_id: null, visibility: 'private', showcase_asset_path: null }, error: null };
+
+    it('comes back private, for its creator to keep or delete', async () => {
+      const client = createClient({ postResult: restored });
+      const refuseOnShow = vi.fn(async () => ({ ok: false as const, status: 400 as const, body: { error: 'Taken down elsewhere.', code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } }));
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', refuseOnShow });
+
+      expect(refuseOnShow).toHaveBeenCalledWith(client.client, 'user-1', 'post-1');
+      expect(result).toEqual({ ok: true, body: { success: true, restored: true, visibility: 'private' } });
+      expect(client.updateCalls[0]?.values).toEqual({ archived_at: null, archived_by_user_id: null, visibility: 'private' });
+    });
+
+    it('is not restored at all when the question cannot be answered', async () => {
+      const client = createClient({ postResult: restored });
+      const refuseOnShow = vi.fn(async () => ({ ok: false as const, status: 500 as const, body: { error: 'Could not check.' } }));
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', refuseOnShow });
+
+      expect(result).toEqual({ ok: false, status: 500, body: { error: 'Failed to restore post.' } });
+      expect(client.updateCalls).toEqual([]);
+    });
+
+    it('asks nothing of a private post, which shows nobody', async () => {
+      const client = createClient({
+        postResult: restored,
+        postReadResult: { data: { generation_id: 'gen-1', visibility: 'private' }, error: null },
+      });
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1' });
+
+      expect(result).toEqual({ ok: true, body: { success: true, restored: true } });
+      // Only the post itself was read: no other post, no media row, no recipe.
+      expect(client.readCalls.map((call) => call.table)).toEqual(['posts']);
+    });
+  });
+
   it('restores only archived posts owned by the caller', async () => {
     const client = createClient({
       postResult: { data: { id: 'post-1', generation_id: null, visibility: 'public', showcase_asset_path: null }, error: null },
@@ -360,7 +400,16 @@ describe('restoreOwnerPostForRoute', () => {
       ],
       selectColumns: 'id, generation_id, visibility, showcase_asset_path',
     }]);
-    expect(client.readCalls).toEqual([]);
+    // One read before the write: what the post is, for the question a post going back on show
+    // is asked about its creations' other posts (`refuseRestoringOnShow`).
+    expect(client.readCalls).toEqual([{
+      table: 'posts',
+      columns: 'generation_id, visibility',
+      filters: [
+        ['eq', 'id', 'post-1'],
+        ['eq', 'user_id', 'user-1'],
+      ],
+    }]);
     // Nothing is removed: the post's pages in the background, and the
     // not-found its page may hold since the archive at once.
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages.mock.calls).toEqual([[client.client, {
@@ -412,14 +461,24 @@ describe('restoreOwnerPostForRoute', () => {
     });
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).not.toHaveBeenCalled();
     expect(client.updateCalls[0]?.filters).toContainEqual(['is', 'tombstoned_at', null]);
-    expect(client.readCalls).toEqual([{
-      table: 'posts',
-      columns: 'tombstoned_at',
-      filters: [
-        ['eq', 'id', 'post-1'],
-        ['eq', 'user_id', 'user-1'],
-      ],
-    }]);
+    expect(client.readCalls).toEqual([
+      {
+        table: 'posts',
+        columns: 'generation_id, visibility',
+        filters: [
+          ['eq', 'id', 'post-1'],
+          ['eq', 'user_id', 'user-1'],
+        ],
+      },
+      {
+        table: 'posts',
+        columns: 'tombstoned_at',
+        filters: [
+          ['eq', 'id', 'post-1'],
+          ['eq', 'user_id', 'user-1'],
+        ],
+      },
+    ]);
     expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
   });
 
