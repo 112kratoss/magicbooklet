@@ -12,12 +12,14 @@ import { createLayoutStudioApi, type LayoutExportReport, type LayoutStudioApi } 
 const json = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const doc = { id: 'd', name: 'T' } as unknown as LayoutDoc;
 
-function session(token: string | null, { fresh = null as string | null } = {}) {
+const sessionOf = (token: string | null, user = 'user-1') => (token ? { access_token: token, user: { id: user } } : null);
+
+function session(token: string | null, { fresh = null as string | null, freshUser = 'user-1' } = {}) {
   const send = vi.fn<LayoutFetch>(async (_url, init) => (new Headers(init?.headers).has('Authorization') ? json(200) : json(401)));
-  const readToken = vi.fn(async () => fresh);
-  const made = createLayoutSessionFetch(token, { send, readToken });
+  const readSession = vi.fn(async () => sessionOf(fresh, freshUser));
+  const made = createLayoutSessionFetch(sessionOf(token), { send, readSession });
   const bearers = () => send.mock.calls.map(([, init]) => new Headers(init?.headers).get('Authorization'));
-  return { ...made, send, readToken, bearers };
+  return { ...made, send, readSession, bearers };
 }
 
 // One entry for each request a client makes. A method added to a client is missing here until it
@@ -37,11 +39,11 @@ const LIST: { [Name in keyof LayoutListApi]: (api: LayoutListApi) => Promise<unk
 
 describe('every request to the layout routes', () => {
   it.each(Object.entries(STUDIO))('carries the session from the studio: %s', async (_name, call) => {
-    const { fetch, send, bearers, readToken } = session('token-1');
+    const { fetch, send, bearers, readSession } = session('token-1');
     await call(createLayoutStudioApi(fetch));
     expect(send).toHaveBeenCalledTimes(1);
     expect(bearers()).toEqual(['Bearer token-1']);
-    expect(readToken).not.toHaveBeenCalled();
+    expect(readSession).not.toHaveBeenCalled();
   });
 
   it.each(Object.entries(LIST))('carries the session from the list: %s', async (_name, call) => {
@@ -68,17 +70,17 @@ describe('the token', () => {
 
   it('is the page’s newest', async () => {
     const { fetch, hold, bearers } = session('token-1');
-    hold('token-2');
+    hold(sessionOf('token-2'));
     await fetch('/api/layouts');
     expect(bearers()).toEqual(['Bearer token-2']);
   });
 
   it('is read where the page holds none yet, and held from then on', async () => {
-    const { fetch, bearers, readToken } = session(null, { fresh: 'token-1' });
+    const { fetch, bearers, readSession } = session(null, { fresh: 'token-1' });
     await fetch('/api/layouts');
     await fetch('/api/layouts');
     expect(bearers()).toEqual(['Bearer token-1', 'Bearer token-1']);
-    expect(readToken).toHaveBeenCalledTimes(1);
+    expect(readSession).toHaveBeenCalledTimes(1);
   });
 
   it('is read again after a 401, and the same request is sent once more: a tab that slept past its hour', async () => {
@@ -113,5 +115,39 @@ describe('the token', () => {
     const { fetch, bearers } = session(null);
     expect((await fetch('/api/layouts')).status).toBe(401);
     expect(bearers()).toEqual([null]);
+  });
+});
+
+describe('the account', () => {
+  const created = (api: LayoutStudioApi) => api.create({ title: 'T', doc }, { idempotencyKey: 'key' });
+
+  it('stays the one the page was opened by: another account’s session, once the page hears of it, sends nothing as theirs', async () => {
+    const { fetch, hold, bearers } = session('a-1', { fresh: 'b-1', freshUser: 'user-2' });
+    hold(sessionOf('b-1', 'user-2'));
+    expect(await created(createLayoutStudioApi(fetch))).toMatchObject({ ok: false });
+    expect(bearers()).toEqual([null]);
+  });
+
+  it('stays so when the page has not heard: a 401 is not answered with another account’s session', async () => {
+    const { fetch, send, bearers } = session('a-1', { fresh: 'b-1', freshUser: 'user-2' });
+    send.mockResolvedValue(json(401));
+    expect(await created(createLayoutStudioApi(fetch))).toMatchObject({ ok: false });
+    expect(bearers()).toEqual(['Bearer a-1']);
+  });
+
+  it('is taken up again when it signs back in', async () => {
+    const { fetch, hold, bearers } = session('a-1');
+    hold(sessionOf('b-1', 'user-2'));
+    hold(sessionOf('a-2'));
+    await fetch('/api/layouts');
+    expect(bearers()).toEqual(['Bearer a-2']);
+  });
+
+  it('is the first one seen where the page had no session yet', async () => {
+    const { fetch, hold, bearers } = session(null, { fresh: 'a-1' });
+    await fetch('/api/layouts');
+    hold(sessionOf('b-1', 'user-2'));
+    await fetch('/api/layouts');
+    expect(bearers()).toEqual(['Bearer a-1', 'Bearer a-1']);
   });
 });

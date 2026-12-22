@@ -10,6 +10,9 @@ import {
   readLayoutHandOff,
 } from '@/lib/layout-handoff-client';
 
+const uploads = vi.hoisted(() => ({ refreshTemporaryMediaUrl: vi.fn(async () => 'https://storage.test/clip') }));
+vi.mock('@/lib/temporary-media-upload', () => uploads);
+
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const record = {
   id: 'export-1',
@@ -26,7 +29,7 @@ const record = {
   clipBytes: 9,
   clipAvailable: true,
 };
-const ids = { exportId: 'export-1', layoutId: 'layout-1', accessToken: 'session-token' };
+const ids = { exportId: 'export-1', layoutId: 'layout-1', session: { access_token: 'session-token', user: { id: 'user-1' } } };
 
 describe("the video creator's read of a layout hand-off", () => {
   it('reads the export of its layout, then the clip through a fresh link, as a file', async () => {
@@ -86,6 +89,12 @@ describe("the video creator's read of a layout hand-off", () => {
     }
     const empty = vi.fn().mockResolvedValueOnce(json(200, { export: record })).mockResolvedValueOnce(new Response('', { status: 200 }));
     expect(await readLayoutHandOff(ids, { fetchImpl: empty, readUrl })).toEqual({ ok: false, reason: 'failed' });
+  });
+
+  it('asks for the clip’s link as the account that opened the hand-off', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json(200, { export: record })).mockResolvedValueOnce(new Response('clip', { status: 200 }));
+    expect(await readLayoutHandOff(ids, { fetchImpl })).toMatchObject({ ok: true });
+    expect(uploads.refreshTemporaryMediaUrl).toHaveBeenCalledWith(record.clipPath, { userId: 'user-1' });
   });
 
   it('names a WebM clip as one', async () => {

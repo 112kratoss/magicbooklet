@@ -49,7 +49,7 @@ describe('the calls, as the routes now answer them', () => {
     expect(await api.save('layout-1', { docVersion: 3, doc })).toEqual({ ok: true, id: 'layout-1', docVersion: 4, replayed: true });
   });
 
-  it('keeps a refusal’s code, and takes too many requests for a failure to try again', async () => {
+  it('keeps a refusal’s code, and takes too many requests, or a session that ended, for a failure to try again', async () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(json(413, { error: 'Your layouts have filled their storage.', code: 'LAYOUT_STORAGE_FULL', limit: 100_000_000 }))
@@ -57,6 +57,7 @@ describe('the calls, as the routes now answer them', () => {
       .mockResolvedValueOnce(json(413, { error: 'The layout is too large to save.', code: 'LAYOUT_TOO_LARGE', limit: 2_500_000 }))
       .mockResolvedValueOnce(json(404, { error: 'Layout not found.', code: 'LAYOUT_NOT_FOUND' }))
       .mockResolvedValueOnce(json(429, { error: 'Too many requests.', code: 'RATE_LIMITED' }))
+      .mockResolvedValueOnce(json(401, { error: 'Unauthorized', code: 'UNAUTHORIZED' }))
       .mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }));
     const api = createLayoutStudioApi(fetchImpl);
     const save = () => api.save('layout-1', { docVersion: 1, doc });
@@ -66,6 +67,7 @@ describe('the calls, as the routes now answer them', () => {
     expect(await save()).toEqual({ ok: false, reason: 'refused', code: 'LAYOUT_TOO_LARGE', message: 'The layout is too large to save.' });
     expect(await save()).toEqual({ ok: false, reason: 'missing', code: 'LAYOUT_NOT_FOUND', message: 'Layout not found.' });
     expect(await save()).toEqual({ ok: false, reason: 'failed', code: 'RATE_LIMITED', message: 'Too many requests.' });
+    expect(await save()).toEqual({ ok: false, reason: 'failed', code: 'UNAUTHORIZED', message: 'Unauthorized' });
     expect(await save()).toEqual({ ok: false, reason: 'failed', code: null, message: '' });
   });
 

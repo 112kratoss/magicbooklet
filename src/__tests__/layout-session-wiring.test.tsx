@@ -13,7 +13,7 @@ vi.mock('@/components/AuthProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/app/create-layout/LayoutViewport', () => ({ default: () => null }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-const sessionOf = (token: string) => ({ access_token: token, user: { id: 'user-1' } }) as Session;
+const sessionOf = (token: string, user = 'user-1') => ({ access_token: token, user: { id: user } }) as Session;
 const layout = { id: 'layout-7', title: 'Rooftop chase', docVersion: 4, doc: buildSampleLayout(), summary: { scenes: 1, shots: 1, subjects: 2 }, createdAt: '2026-12-22T08:00:00Z', updatedAt: '2026-12-22T08:00:00Z' };
 const sent: Array<{ request: string; bearer: string | null }> = [];
 
@@ -32,11 +32,40 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('the list is read with the page’s session', async () => {
-  render(<LayoutList />);
+/** The delete of the one row, asked for and confirmed. */
+async function deleteTheRow() {
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Rooftop chase' }));
+  await waitFor(() => expect(sent.length).toBeGreaterThan(1));
+}
+
+it('the list is read with the page’s session, and a delete is sent with the newest token it was given', async () => {
+  const { rerender } = render(<LayoutList />);
   await screen.findByText('Rooftop chase');
   expect(sent).toEqual([{ request: 'GET /api/layouts', bearer: 'Bearer token-1' }]);
+  auth.session = sessionOf('token-2');
+  rerender(<LayoutList />);
+  await deleteTheRow();
+  expect(sent[1]).toEqual({ request: 'DELETE /api/layouts/layout-7', bearer: 'Bearer token-2' });
 });
+
+it('the list sends nothing as another account that signed in since', async () => {
+  const { rerender } = render(<LayoutList />);
+  await screen.findByText('Rooftop chase');
+  auth.session = sessionOf('token-b', 'user-2');
+  rerender(<LayoutList />);
+  await deleteTheRow();
+  expect(sent[1]).toEqual({ request: 'DELETE /api/layouts/layout-7', bearer: null });
+  expect(screen.getByText('Rooftop chase')).toBeTruthy();
+});
+
+function renameKenji() {
+  act(() => screen.getAllByRole('button', { name: 'KENJI' })[0]!.click());
+  const name = document.querySelector<HTMLInputElement>('[data-layout-studio-field="name"]')!;
+  name.focus();
+  name.value = 'K';
+  fireEvent.blur(name);
+}
 
 it('the studio opens a layout with the page’s session, and saves as it is left with the newest token it was given', async () => {
   const page = <LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} />;
@@ -46,12 +75,21 @@ it('the studio opens a layout with the page’s session, and saves as it is left
 
   auth.session = sessionOf('token-2');
   rerender(<LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} />);
-  act(() => screen.getAllByRole('button', { name: 'KENJI' })[0]!.click());
-  const name = document.querySelector<HTMLInputElement>('[data-layout-studio-field="name"]')!;
-  name.focus();
-  name.value = 'K';
-  fireEvent.blur(name);
+  renameKenji();
   window.dispatchEvent(new Event('pagehide'));
   // In the event itself: a page being left runs nothing after it.
   expect(sent[1]).toEqual({ request: 'PATCH /api/layouts/layout-7', bearer: 'Bearer token-2' });
+});
+
+it('a new layout left unsaved is not stored in the account that signed in from another tab', async () => {
+  const { rerender } = render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+  await waitFor(() => expect(document.querySelector('[data-layout-studio="ready"]')).toBeTruthy());
+  auth.session = sessionOf('token-b', 'user-2');
+  rerender(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+  renameKenji();
+  window.dispatchEvent(new Event('pagehide'));
+  await waitFor(() => expect(sent.length).toBeGreaterThan(0));
+  expect(sent[0]).toEqual({ request: 'POST /api/layouts', bearer: null });
+  await screen.findByText('Not saved');
+  expect(sent.filter(({ bearer }) => bearer !== null)).toEqual([]);
 });

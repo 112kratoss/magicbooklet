@@ -18,8 +18,8 @@ export type LayoutSaveAnswer =
   | { ok: false; reason: 'conflict'; docVersion: number }
   /**
    * `missing`: the layout is gone. `refused`: the server turned this request down, and `code` says
-   * which rule did. `failed`: nothing is known, or the server asked for fewer requests; the same
-   * request may go through later.
+   * which rule did. `failed`: nothing is known, the session has ended, or the server asked for
+   * fewer requests; the same request may go through later.
    */
   | { ok: false; reason: 'missing' | 'refused' | 'failed'; code: string | null; message: string };
 
@@ -141,8 +141,10 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
       return { ok: false, reason: 'conflict', docVersion: typeof answer.docVersion === 'number' ? answer.docVersion : 0 };
     }
     if (response.status === 404) return { ok: false, reason: 'missing', code, message };
-    // Too many requests is no judgement of the layout: it is the same request, later.
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) return { ok: false, reason: 'refused', code, message };
+    // A session that ended, or too many requests, is no judgement of the layout: it is the same
+    // request, later.
+    const unjudged = response.status === 401 || response.status === 429;
+    if (response.status >= 400 && response.status < 500 && !unjudged) return { ok: false, reason: 'refused', code, message };
     return { ok: false, reason: 'failed', code, message };
   };
 

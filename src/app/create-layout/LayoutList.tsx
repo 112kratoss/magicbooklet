@@ -201,10 +201,10 @@ function RenameForm({
  * page's frame at once and the rows arrive in it.
  */
 export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
-  const accessToken = useAuth().session?.access_token ?? null;
-  const [session] = useState(() => createLayoutSessionFetch(accessToken));
-  useEffect(() => session.hold(accessToken), [session, accessToken]);
-  const [api] = useState(() => givenApi ?? createLayoutListApi(session.fetch));
+  const { session } = useAuth();
+  const [requests] = useState(() => createLayoutSessionFetch(session));
+  useEffect(() => requests.hold(session), [requests, session]);
+  const [api] = useState(() => givenApi ?? createLayoutListApi(requests.fetch));
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // Each row keeps its own: a second rename or delete does not take the first one's place.
