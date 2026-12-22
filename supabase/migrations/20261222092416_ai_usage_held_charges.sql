@@ -18,11 +18,19 @@
 -- shortfall the owner accepted. Credits that are out on something that may still be refunded are not
 -- spent, and parked there they made a message all but free. Two rules close that, and each reaches
 -- what the other cannot:
---   * The start gives no hold below the maximum while another charge or a render of the account's is
---     pending (pending_elsewhere). That refund could land after the message had settled.
+--   * The start gives no hold below the maximum while another charge or a render of the account's,
+--     begun in the last 60 minutes, is pending (pending_elsewhere). That refund could land after the
+--     message had settled. The answer says how many more credits would let the message through now.
+--     A balance under 1 is short of credits whatever else is running, and is told so instead.
 --   * The settle charges what a short hold does not cover from what the balance has by then, for
 --     credits that came while the message ran.
--- What is left: credits that come after a short hold and are out again when it settles.
+-- What is left:
+--   * Credits that come after a short hold and are out again when it settles.
+--   * The refund of something that hung for longer than those 60 minutes. A render the provider never
+--     finishes is refunded only after 24 hours, and one whose file cannot be stored later still. For
+--     all that time a person with a short balance would have every message refused, for a fault of
+--     ours that nobody can plan. What it can cost is bounded: the settle takes what the balance has,
+--     and the caller limits how often a message is sent.
 --
 -- WHAT DOES NOT CHANGE. start_ai_usage_event, settle_ai_usage_event, refund_ai_usage_event and the
 -- promotional triggers are not touched, so a fixed charge (the prompt enhancer, the workflow
@@ -39,7 +47,8 @@
 -- WHAT A CALLER MUST KNOW.
 --   * The hold leaves the balance while the message runs. Until it settles, every reader of the
 --     balance sees the hold as spent: a render the rest does not cover is refused as short of
---     credits, and a second message whose maximum it does not cover as pending_elsewhere.
+--     credits, and a second message whose maximum it does not cover as pending_elsewhere, or as
+--     short of credits where nothing is left.
 --   * A message settles within its route's own time limit, far inside the ten minutes after which
 --     the sweep refunds a pending charge whole. Settled after that, it is a transition_conflict
 --     and charges nothing.
@@ -127,8 +136,9 @@ BEGIN
   WHERE id = p_user_id
   FOR UPDATE;
 
-  -- A repeat of a key is not a new hold: it goes on to the answer its first request has.
-  IF v_credits < p_max_cost
+  -- A repeat of a key is not a new hold: it goes on to the answer its first request has. An empty
+  -- balance goes on as well, to be refused as short of credits.
+  IF v_credits BETWEEN 1 AND p_max_cost - 1
      AND NOT EXISTS (
        SELECT 1
        FROM public.ai_usage_events
@@ -143,6 +153,7 @@ BEGIN
          WHERE user_id IN (SELECT public.linked_account_ids(p_user_id))
            AND status = 'pending'
            AND cost > 0
+           AND created_at > now() - interval '60 minutes'
        )
        OR EXISTS (
          SELECT 1
@@ -151,9 +162,14 @@ BEGIN
            AND status IN ('pending', 'waiting', 'processing')
            AND NOT coalesce(refunded, false)
            AND cost > 0
+           AND created_at > now() - interval '60 minutes'
        )
      ) THEN
-    RETURN jsonb_build_object('status', 'pending_elsewhere', 'remaining_credits', v_credits);
+    RETURN jsonb_build_object(
+      'status', 'pending_elsewhere',
+      'remaining_credits', v_credits,
+      'credit_shortfall', p_max_cost - v_credits
+    );
   END IF;
 
   -- With nothing to hold it asks for 1, which is refused as any price above the balance is.
@@ -180,7 +196,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) IS
-  'Starts a charge that holds the smaller of p_max_cost and the balance, never less than 1, for settle_held_ai_usage_event to settle. Refused as pending_elsewhere where the balance is below p_max_cost while another charge or a render of the account''s is pending. Service role only.';
+  'Starts a charge that holds the smaller of p_max_cost and the balance, never less than 1, for settle_held_ai_usage_event to settle. Refused as pending_elsewhere where a balance of 1 or more is below p_max_cost while another charge or a render of the account''s, begun in the last 60 minutes, is pending. Service role only.';
 
 REVOKE ALL ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text) FROM anon;

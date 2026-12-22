@@ -15,7 +15,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(86);
+select plan(92);
 
 -- ─── Closed to clients ───────────────────────────────────────────────────────
 
@@ -131,8 +131,8 @@ select is(pg_temp.answer('short', 'status', 'cost', 'remaining_credits'), 'start
   'a balance below the worst case is held whole');
 select is(pg_temp.usage_row('short'), 'pending cost 40 held 40 of 500 returned -', 'and the row says of how much');
 select pg_temp.hold('short again', 'e1d00002-0000-4000-8000-000000000002', 500);
-select is(pg_temp.answer('short again', 'status', 'remaining_credits', 'event_id'), 'pending_elsewhere 0 -',
-  'a second message beside it is told that something is still running, not that credits ran out');
+select is(pg_temp.answer('short again', 'status', 'remaining_credits', 'required_credits', 'event_id'), 'insufficient_credits 0 1 -',
+  'a second message beside it, with nothing left to hold, is told that credits ran out');
 select pg_temp.hold('short repeated', 'e1d00002-0000-4000-8000-000000000002', 500, repeat('b', 64));
 select is(pg_temp.answer('short repeated', 'status'), 'in_progress',
   'a repeat of the first one, with the whole balance on hold, is told it is running, not that credits ran out');
@@ -215,8 +215,8 @@ select is(
 select pg_temp.fund('e1d00009-0000-4000-8000-000000000009', 400, 40);
 select pg_temp.render('render', 'e1d00009-0000-4000-8000-000000000009', 399);
 select pg_temp.hold('beside a render', 'e1d00009-0000-4000-8000-000000000009', 400);
-select is(pg_temp.answer('beside a render', 'status', 'remaining_credits', 'event_id'), 'pending_elsewhere 1 -',
-  'no short hold beside a render, whose credits may come back');
+select is(pg_temp.answer('beside a render', 'status', 'remaining_credits', 'credit_shortfall', 'event_id'), 'pending_elsewhere 1 399 -',
+  'no short hold beside a render, whose credits may come back, but how many more would let it through');
 select is(pg_temp.balance('e1d00009-0000-4000-8000-000000000009'), '1 / 0', 'and the refusal takes nothing');
 select is(pg_temp.render_refused('render'), 'true', 'fixture: the provider refuses the render, and its 399 are back');
 select pg_temp.hold('after the render', 'e1d00009-0000-4000-8000-000000000009', 400);
@@ -231,15 +231,15 @@ select pg_temp.settle('tab a settled', 'tab a', 3);
 select pg_temp.hold('tab b', 'e1d00009-0000-4000-8000-000000000009', 400, repeat('c', 64));
 select pg_temp.settle('tab b settled', 'tab b', 300);
 select is(
-  array[pg_temp.answer('tab b too soon', 'status'), pg_temp.answer('tab a settled', 'charged_credits'), pg_temp.answer('tab b settled', 'charged_credits', 'remaining_credits')],
-  array['pending_elsewhere', '3', '300 98'],
+  array[pg_temp.answer('tab b too soon', 'status', 'credit_shortfall'), pg_temp.answer('tab a settled', 'charged_credits'), pg_temp.answer('tab b settled', 'charged_credits', 'remaining_credits')],
+  array['pending_elsewhere 399', '3', '300 98'],
   'the two-tab case: the second message waits for the first, and both pay all they used');
 
--- What is pending is told by the render's status and cost, and by whose it is.
-create function pg_temp.beside(p_render text, p_status text, p_cost integer, p_refunded boolean default false) returns text language plpgsql as $$
+-- What is pending is told by the render's status, cost and age, and by whose it is.
+create function pg_temp.beside(p_render text, p_status text, p_cost integer, p_refunded boolean default false, p_age interval default '0') returns text language plpgsql as $$
 declare v_answer text;
 begin
-  update public.generations set status = p_status, cost = p_cost, refunded = p_refunded, promotional_credits_used = 0
+  update public.generations set status = p_status, cost = p_cost, refunded = p_refunded, promotional_credits_used = 0, created_at = now() - p_age
   where id = (select (result ->> 'generation_id')::uuid from calls where label = p_render);
   v_answer := public.start_held_ai_usage_event('e1d00009-0000-4000-8000-000000000009', 400, 'layout_assistant', 'kie', 'model-a', 'text', 'p', null) ->> 'status';
   delete from public.ai_usage_events where user_id = 'e1d00009-0000-4000-8000-000000000009' and status = 'pending';
@@ -257,6 +257,10 @@ select is(
   array[pg_temp.beside('second render', 'succeeded', 30), pg_temp.beside('second render', 'failed', 30), pg_temp.beside('second render', 'processing', 0), pg_temp.beside('second render', 'processing', 30, true)],
   array['started', 'started', 'started', 'started'],
   'one that is over, that cost nothing or that is refunded already has nothing to give back');
+select is(
+  array[pg_temp.beside('second render', 'processing', 30, false, '59 minutes 59 seconds'), pg_temp.beside('second render', 'processing', 30, false, '60 minutes')],
+  array['pending_elsewhere', 'started'],
+  'one that began an hour ago or more is hung, and keeps nobody waiting');
 
 insert into calls select 'free charge', public.start_ai_usage_event(
   'e1d00009-0000-4000-8000-000000000009', 0, 'prompt_enhancement', 'kie', 'model-a', 'text', 'p', null);
@@ -266,7 +270,15 @@ insert into calls select 'beside a free charge refunded', public.settle_ai_usage
 insert into calls select 'charge of 4', public.start_ai_usage_event(
   'e1d00009-0000-4000-8000-000000000009', 4, 'prompt_enhancement', 'kie', 'model-a', 'text', 'p', null);
 select pg_temp.hold('beside a charge of 4', 'e1d00009-0000-4000-8000-000000000009', 400);
-select is(pg_temp.answer('beside a charge of 4', 'status', 'remaining_credits'), 'pending_elsewhere 26', 'a fixed charge that is running has');
+select is(pg_temp.answer('beside a charge of 4', 'status', 'remaining_credits', 'credit_shortfall'), 'pending_elsewhere 26 374', 'a fixed charge that is running has');
+update public.ai_usage_events set created_at = now() - interval '59 minutes 59 seconds' where id = pg_temp.event('charge of 4');
+select pg_temp.hold('beside a charge nearly an hour old', 'e1d00009-0000-4000-8000-000000000009', 400);
+update public.ai_usage_events set created_at = now() - interval '60 minutes' where id = pg_temp.event('charge of 4');
+select pg_temp.hold('beside a charge an hour old', 'e1d00009-0000-4000-8000-000000000009', 400);
+select is(
+  array[pg_temp.answer('beside a charge nearly an hour old', 'status'), pg_temp.answer('beside a charge an hour old', 'status', 'cost')],
+  array['pending_elsewhere', 'started 26'], 'for as long as a render does');
+insert into calls select 'beside a charge an hour old refunded', public.settle_ai_usage_event(pg_temp.event('beside a charge an hour old'), 'refunded', null, null, 'x');
 insert into calls select 'charge of 4 refunded', public.settle_ai_usage_event(pg_temp.event('charge of 4'), 'refunded', null, null, 'x');
 
 select pg_temp.hold('replayed beside a render', 'e1d00009-0000-4000-8000-000000000009', 400, repeat('c', 64));
@@ -304,6 +316,32 @@ select is(
   array[pg_temp.answer('beside a stranger', 'status'), pg_temp.answer('beside a guest''s charge', 'status', 'remaining_credits'), pg_temp.answer('beside a guest''s render', 'status', 'remaining_credits')],
   array['started', 'pending_elsewhere 45', 'pending_elsewhere 45'],
   'what another person has running does not count, and what a guest started before linking does');
+
+-- One render of 5 stuck at the provider since this morning, 300 credits and a maximum of 400.
+update public.generations set status = 'succeeded' where user_id = 'e1d00010-0000-4000-8000-000000000010';
+select pg_temp.fund('e1d00009-0000-4000-8000-000000000009', 305);
+select pg_temp.render('stuck render', 'e1d00009-0000-4000-8000-000000000009', 5);
+update public.generations set status = 'processing', created_at = now() - interval '8 hours'
+where id = (select (result ->> 'generation_id')::uuid from calls where label = 'stuck render');
+select pg_temp.hold('beside a stuck render', 'e1d00009-0000-4000-8000-000000000009', 400);
+select pg_temp.settle('beside a stuck render settled', 'beside a stuck render', 350);
+select is(
+  array[pg_temp.answer('beside a stuck render', 'status', 'cost'), pg_temp.answer('beside a stuck render settled', 'charged_credits', 'remaining_credits')],
+  array['started 300', '300 0'],
+  'a render stuck for hours locks nobody out: the message goes through, and pays all there is');
+select is(pg_temp.render_refused('stuck render'), 'true', 'fixture: the render is given up on');
+
+-- An empty balance beside a render of a minute ago.
+select pg_temp.fund('e1d00009-0000-4000-8000-000000000009', 5);
+select pg_temp.render('render of all there is', 'e1d00009-0000-4000-8000-000000000009', 5);
+select pg_temp.hold('empty beside a render', 'e1d00009-0000-4000-8000-000000000009', 400);
+select pg_temp.fund('e1d00009-0000-4000-8000-000000000009', -20);
+select pg_temp.hold('in debt beside a render', 'e1d00009-0000-4000-8000-000000000009', 400);
+select is(
+  array[pg_temp.answer('empty beside a render', 'status', 'remaining_credits', 'required_credits'), pg_temp.answer('in debt beside a render', 'status', 'remaining_credits', 'required_credits')],
+  array['insufficient_credits 0 1', 'insufficient_credits -20 1'],
+  'an empty balance, or one in debt, is short of credits whatever else is running');
+select is(pg_temp.render_refused('render of all there is'), 'true', 'fixture: nothing is pending again');
 
 -- ─── A short hold is made up from what the balance has by then ───────────────
 

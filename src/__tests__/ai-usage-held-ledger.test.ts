@@ -74,8 +74,8 @@ describe('starting a held AI charge', () => {
     });
   });
 
-  it('says that something else is running, and the balance, where a short hold is refused beside it', async () => {
-    const { client } = database({ status: 'pending_elsewhere', remaining_credits: 1 });
+  it('says that something else is running, the balance and what it is short of, where a short hold is refused beside it', async () => {
+    const { client } = database({ status: 'pending_elsewhere', remaining_credits: 1, credit_shortfall: 399 });
 
     await expect(startHeldAiUsageLedger(client, message)).rejects.toMatchObject({
       name: 'AiUsageLedgerError',
@@ -83,6 +83,7 @@ describe('starting a held AI charge', () => {
       code: 'AI_USAGE_PENDING_ELSEWHERE',
       requiredCredits: undefined,
       remainingCredits: 1,
+      creditShortfall: 399,
       message: 'Something else of yours is still running. Try again when it finishes.',
     });
   });
@@ -147,13 +148,20 @@ describe('settling a held AI charge', () => {
     expect(rpc).toHaveBeenCalledWith('settle_held_ai_usage_event', expect.objectContaining({ p_actual_cost: 0, p_response_payload: null }));
   });
 
-  it.each([undefined, null, Number.NaN, 2.5, -1])('sends nothing for an amount that is not whole credits: %s', async (actualCost) => {
+  it.each([undefined, null, Number.NaN, 2.5, -1, 2_147_483_648, Infinity])('sends nothing for an amount the ledger cannot charge, and says so for good: %s', async (actualCost) => {
     const { client, rpc } = database(settledAnswer);
 
     await expect(settleHeldAiUsageLedger(client, held, { actualCost: actualCost as number, outputText: 'done' })).rejects.toMatchObject({
-      name: 'AiUsageLedgerError', status: 500, code: 'USAGE_EVENT_FAILED',
+      name: 'AiUsageLedgerError', status: 500, code: 'INVALID_AI_USAGE_REQUEST',
     });
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('sends the largest amount the ledger can count, for the maximum to be charged', async () => {
+    const { client, rpc } = database({ ...settledAnswer, held_credits: 400, charged_credits: 400, returned_credits: 0 });
+
+    await expect(settleHeldAiUsageLedger(client, held, { actualCost: 2_147_483_647, outputText: 'done' })).resolves.toMatchObject({ chargedCredits: 400 });
+    expect(rpc.mock.calls[0][1].p_actual_cost).toBe(2_147_483_647);
   });
 
   it('tells a person with no more credits from a worst case that was too low, and notes what neither paid', async () => {
@@ -187,14 +195,18 @@ describe('settling a held AI charge', () => {
     expect(logBackendWarning).not.toHaveBeenCalled();
   });
 
-  it('gives a hold that was refunded first a code of its own, which nothing is sent again for', async () => {
-    const refunded = { status: 'transition_conflict', settled: false, event_id: 'usage-1', current_status: 'refunded', refunded: true };
+  it.each([
+    ['the hold was refunded first', { status: 'transition_conflict', current_status: 'refunded', refunded: true }, 409, 'AI_USAGE_ALREADY_REFUNDED'],
+    ['the charge was deleted with its account', { status: 'not_found' }, 500, 'INVALID_AI_USAGE_REQUEST'],
+    ['the charge is a fixed one', { status: 'not_held', current_status: 'pending' }, 500, 'INVALID_AI_USAGE_REQUEST'],
+  ])('has a code that ends the asking where %s', async (_name, refusal, status, code) => {
+    const answer = { settled: false, event_id: 'usage-1', ...refusal };
 
-    await expect(settleHeldAiUsageLedger(database(refunded).client, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
-      name: 'AiUsageLedgerError', status: 409, code: 'AI_USAGE_ALREADY_REFUNDED',
+    await expect(settleHeldAiUsageLedger(database(answer).client, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
+      name: 'AiUsageLedgerError', status, code,
     });
     // A fixed charge's callers refund it after any failure, and still read the one code they know.
-    await expect(markAiUsageSucceeded(database(refunded).client, fixed, 'done')).rejects.toMatchObject({ status: 500, code: 'USAGE_EVENT_FAILED' });
+    await expect(markAiUsageSucceeded(database(answer).client, fixed, 'done')).rejects.toMatchObject({ status: 500, code: 'USAGE_EVENT_FAILED' });
   });
 
   it.each([
@@ -203,7 +215,7 @@ describe('settling a held AI charge', () => {
     ['the database gives no answer', async () => ({ data: null, error: null })],
     ['the answer is another charge\'s', async () => ({ data: { ...settledAnswer, event_id: 'usage-2' }, error: null })],
     ['another charge was refunded', async () => ({ data: { status: 'transition_conflict', event_id: 'usage-2' }, error: null })],
-    ['the charge is a fixed one', async () => ({ data: { status: 'not_held', settled: false, event_id: 'usage-1', current_status: 'pending' }, error: null })],
+    ['another charge is not found', async () => ({ data: { status: 'not_found', event_id: 'usage-2' }, error: null })],
   ])('says it is not known to be settled where %s', async (_name, rpc) => {
     await expect(settleHeldAiUsageLedger({ rpc } as never, held, { actualCost: 3, outputText: 'done' })).rejects.toMatchObject({
       name: 'AiUsageLedgerError', status: 500, code: 'USAGE_EVENT_FAILED',

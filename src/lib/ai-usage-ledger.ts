@@ -24,6 +24,8 @@ export class AiUsageLedgerError extends Error {
    * where a held charge was refused, what there was.
    */
   remainingCredits?: number;
+  /** With `AI_USAGE_PENDING_ELSEWHERE`: how many more credits would let the same request start now. */
+  creditShortfall?: number;
 
   constructor(
     message: string,
@@ -109,6 +111,8 @@ export type HeldAiUsageSettlementResult = {
   remainingCredits: number | null;
 };
 
+/** The most credits a figure can name: the ledger counts them in Postgres's `integer`. */
+const MAX_CREDITS = 2_147_483_647;
 const HEADER_NAME = 'idempotency-key';
 const MAX_KEY_LENGTH = 256;
 
@@ -259,10 +263,11 @@ export async function startAiUsageLedger(
 
 /**
  * Starts a charge that is settled for what was used: holds `maxCost`, or the whole balance where
- * that is smaller, and is refused with nothing to hold. It is refused as well where the balance is
- * smaller and something else of the account's is pending, another charge or a render
- * (`AI_USAGE_PENDING_ELSEWHERE`): those credits may come back, and the same request goes through
- * once it has finished. Neither a refusal nor a repeat says how much was held.
+ * that is smaller, and is refused with nothing to hold. A smaller balance is refused as well while
+ * something else of the account's that began in the last hour is pending, another charge or a render
+ * (`AI_USAGE_PENDING_ELSEWHERE`): those credits may come back. The same request goes through once
+ * that has finished, or at once with `creditShortfall` more. Neither a refusal nor a repeat says how
+ * much was held.
  *
  * The hold is out of the balance until `settleHeldAiUsageLedger` charges it or
  * `refundAiUsageLedger` gives it all back. A request settles inside ten minutes: from then on the
@@ -286,6 +291,7 @@ export async function startHeldAiUsageLedger(
       'AI_USAGE_PENDING_ELSEWHERE',
     );
     if (typeof data.remaining_credits === 'number') refusal.remainingCredits = data.remaining_credits;
+    if (typeof data.credit_shortfall === 'number') refusal.creditShortfall = data.credit_shortfall;
     throw refusal;
   }
 
@@ -454,9 +460,11 @@ export async function refundAiUsageLedger(
  * short hold does not cover is charged to the balance, never below zero, and what was used above the
  * start's `maxCost` never is. A repeat answers the figures the first one settled, and moves nothing.
  *
- * So a settle that throws is sent again, with the same event, and never answered with a refund,
- * which would give the work away: `USAGE_EVENT_FAILED` does not say whether it was applied.
- * `AI_USAGE_ALREADY_REFUNDED` does, and is final: the hold was given back whole before this came.
+ * So a settle that throws `USAGE_EVENT_FAILED`, which does not say whether it was applied, is sent
+ * again a few times with the same event, and never answered with a refund, which would give the work
+ * away. The other codes are final, whatever is sent again. `AI_USAGE_ALREADY_REFUNDED`: the hold was
+ * given back whole before this came. `INVALID_AI_USAGE_REQUEST`: the amount is not one the ledger can
+ * charge, or no held charge has that id (its account was deleted, or the charge is a fixed one).
  */
 export async function settleHeldAiUsageLedger(
   client: SupabaseClient,
@@ -468,21 +476,39 @@ export async function settleHeldAiUsageLedger(
     responsePayload?: Record<string, unknown>;
   },
 ): Promise<HeldAiUsageSettlementResult> {
-  // A figure that is missing or a fraction is a fault of the caller's, never a price to guess at.
-  if (!Number.isInteger(used.actualCost) || used.actualCost < 0) {
+  // A figure that is missing, a fraction or past counting is a fault of the caller's, never a price
+  // to guess at.
+  if (!Number.isInteger(used.actualCost) || used.actualCost < 0 || used.actualCost > MAX_CREDITS) {
     throw new AiUsageLedgerError(
       'AI usage can only be settled for a whole number of credits.',
       500,
-      'USAGE_EVENT_FAILED',
+      'INVALID_AI_USAGE_REQUEST',
     );
   }
 
-  const data = await sendSettlement(client, ledger.eventId, ['succeeded', 'already_succeeded'], 'settle_held_ai_usage_event', {
+  // Settled, or never to be: asked again, the last three answer the same.
+  const answers = ['succeeded', 'already_succeeded', 'transition_conflict', 'not_found', 'not_held'];
+  const data = await sendSettlement(client, ledger.eventId, answers, 'settle_held_ai_usage_event', {
     p_event_id: ledger.eventId,
     p_actual_cost: used.actualCost,
     p_output_text: used.outputText.slice(0, 5000),
     p_response_payload: used.responsePayload ?? null,
   });
+
+  if (data.status === 'transition_conflict') {
+    throw new AiUsageLedgerError(
+      'This AI charge was refunded before it settled.',
+      409,
+      'AI_USAGE_ALREADY_REFUNDED',
+    );
+  }
+  if (data.status === 'not_found' || data.status === 'not_held') {
+    throw new AiUsageLedgerError(
+      'There is no held AI charge to settle.',
+      500,
+      'INVALID_AI_USAGE_REQUEST',
+    );
+  }
 
   const maxCredits = data.max_credits as number;
   const result: HeldAiUsageSettlementResult = {
@@ -552,7 +578,7 @@ function withoutUnstorable(params: Record<string, unknown>): Record<string, unkn
   return storable === json ? params : JSON.parse(storable);
 }
 
-/** Sends a settlement and returns the database's answer, or throws where it was not applied. */
+/** Sends a settlement and returns the database's answer where it is one of `acceptedStatuses`. */
 async function sendSettlement(
   client: SupabaseClient,
   eventId: string,
@@ -582,15 +608,6 @@ async function sendSettlement(
   }
 
   const status = typeof data.status === 'string' ? data.status : '';
-  // Of a held charge alone: the callers of a fixed one refund it after any failure.
-  if (fn === 'settle_held_ai_usage_event' && status === 'transition_conflict' && data.event_id === eventId) {
-    throw new AiUsageLedgerError(
-      'This AI charge was refunded before it settled.',
-      409,
-      'AI_USAGE_ALREADY_REFUNDED',
-    );
-  }
-
   if (!acceptedStatuses.includes(status) || data.event_id !== eventId) {
     const currentStatus = typeof data.current_status === 'string'
       ? ` Current state: ${data.current_status}.`

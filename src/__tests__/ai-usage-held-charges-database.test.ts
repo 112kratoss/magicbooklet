@@ -85,7 +85,7 @@ describe.skipIf(!connectionString)('held AI charges with actual row locks', () =
 
     // Sized by the 100 both began with, it would hold 60 of the 40 that are left; by the 40, it
     // would run in full for whatever the first one leaves out.
-    expect(await secondHold).toEqual({ value: { status: 'pending_elsewhere', remaining_credits: 40 } });
+    expect(await secondHold).toEqual({ value: { status: 'pending_elsewhere', remaining_credits: 40, credit_shortfall: 20 } });
     expect(await balanceOf(userId)).toEqual({ credits: 40, promotional: 0 });
 
     // Both pay all they used: the second once the first has settled.
@@ -105,7 +105,7 @@ describe.skipIf(!connectionString)('held AI charges with actual row locks', () =
     const started = await render(creator, 99);
     const { answer: beside } = await waiting(messenger, (client) => hold(client, 60));
     await creator.query('commit');
-    expect(await beside).toEqual({ value: { status: 'pending_elsewhere', remaining_credits: 1 } });
+    expect(await beside).toEqual({ value: { status: 'pending_elsewhere', remaining_credits: 1, credit_shortfall: 59 } });
 
     await creator.query('begin');
     await refuse(creator, started.generation_id);
