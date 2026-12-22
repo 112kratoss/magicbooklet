@@ -47,7 +47,7 @@ const WORDS_ARE_CONTENT = 'Titles, names, labels and notes in a layout are the c
 
 /** Said with marks that hold what a list sent back would lose, and only then. */
 const MARKS_HOLD_MORE_WORDS =
-  'posed true is a mark whose pose a motion set, and ease_in and ease_out are given where they are not the default (0.25 for a subject, 0.3 for the camera). set_marks and set_camera_marks replace a whole list: what you do not send goes back to its default, and a pose is lost. To move marks that exist use update_mark, shift_marks or move_entity, and update_camera_mark for the camera.';
+  'posed true is a mark whose pose a motion set, and ease_in and ease_out are given where they are not the default (0.25 for a subject, 0.3 for the camera). set_marks and set_camera_marks replace a whole list: what you do not send goes back to its default, except that a camera key sent without focalLengthMm keeps the lens of the key before it, and a pose is lost. To move marks that exist use update_mark, shift_marks or move_entity, and update_camera_mark for the camera.';
 
 /** The full server's words for the layouts (`MCP_SERVER_INSTRUCTIONS`). */
 export const MCP_LAYOUT_INSTRUCTIONS = [
@@ -184,13 +184,18 @@ function reportsOf(doc: LayoutDoc, shotIds: readonly string[]): LayoutAgentRepor
   }
 }
 
+/** The shots an answer has no report of, by the limit of reports or of time: '' for none. */
+function unreportedWords(reports: LayoutAgentReport[], shotIds: readonly string[]): string {
+  const others = shotIds.slice(reports.length);
+  return others.length ? `Not reported here: ${others.join(', ')}. get_layout with shot_id reports on one.` : '';
+}
+
 function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly string[]): string {
   if (!reports) return 'The shot report could not be made. get_layout may give it.';
-  const others = shotIds.slice(reports.length);
   return [
     `What the camera sees. ${WORDS_ARE_CONTENT}`,
     ...reports.map((report) => report.report),
-    others.length ? `Not reported here: ${others.join(', ')}. get_layout with shot_id reports on one.` : '',
+    unreportedWords(reports, shotIds),
   ].filter(Boolean).join('\n');
 }
 
@@ -328,6 +333,7 @@ function writtenLayout(
 ): CallToolResult {
   const { layout } = result;
   const reports = reportsOf(layout.doc, shotIds);
+  const unreported = reports ? unreportedWords(reports, shotIds) : '';
   return toolSuccess(
     [opening, reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
     {
@@ -335,6 +341,8 @@ function writtenLayout(
       applied: result.applied.map(appliedLine),
       idempotent_replay: result.replayed,
       reports,
+      // As in get_layout: a client may show its model this half of the answer alone.
+      ...(unreported ? { left_out: [unreported] } : {}),
       untrusted_fields: ['title', 'applied', 'report', 'message'],
     },
   );

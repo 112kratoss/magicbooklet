@@ -30,6 +30,8 @@ interface LayoutServer {
   limit: number;
   /** How long a save's answer is held back, to keep one in flight. */
   holdSaveMs: number;
+  /** A create is stored at once and answered only when this settles, to keep one in flight. */
+  holdCreate: Promise<void> | null;
   /** Saves the server refused as made from an old version. */
   conflicts: number;
 }
@@ -38,7 +40,7 @@ const MINUTE = 60_000;
 
 /** `/api/layouts` as the real routes answer it: the list newest first, a rename, a delete, a create and a save. */
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
-  const server: LayoutServer = { calls: [], stored: new Map(), limit: 50, holdSaveMs: 0, conflicts: 0 };
+  const server: LayoutServer = { calls: [], stored: new Map(), limit: 50, holdSaveMs: 0, holdCreate: null, conflicts: 0 };
   let created = 0;
   // The layout each create key made: a create sent again under its key answers that layout, as
   // the real route does (200, `replayed`), and makes no second one.
@@ -66,7 +68,7 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       // Stored before the answer is held back: a page that goes away meanwhile has still made it.
       server.stored.set(newId, { title: String(body?.title ?? ''), docVersion: 1, doc: body?.doc, updatedAt: now(), summary: { scenes: 1, shots: 1, subjects: 0 } });
       if (key) madeByKey.set(key, newId);
-      if (server.holdSaveMs > 0) await new Promise((resolve) => setTimeout(resolve, server.holdSaveMs));
+      if (server.holdCreate) await server.holdCreate;
       // The page that asked may be gone by now (a reload): there is nobody to answer.
       return json(201, { layout: { id: newId, title: body?.title ?? '', docVersion: 1 } }).catch(() => undefined);
     }
@@ -350,7 +352,11 @@ test.describe("Layout Studio's list of layouts", () => {
     await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
 
     // The first change, and its create held on the server: the page says Saving, and is reloaded.
-    server.holdSaveMs = 8_000;
+    // Held until the page is back and not for a time: a slow runner once took longer over the
+    // refresh below than the 8 s this had, and a create that lands before the reload leaves the
+    // page on the layout's own address, with nothing to ask for again.
+    let answerCreate!: () => void;
+    server.holdCreate = new Promise<void>((resolve) => { answerCreate = resolve; });
     const create = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/layouts'));
     await page.locator('[data-layout-studio-library] [data-asset]').first().click();
     await page.locator('[data-layout-studio-armed]').getByRole('button', { name: 'Add it in the middle of the view' }).click();
@@ -358,7 +364,6 @@ test.describe("Layout Studio's list of layouts", () => {
     const key = sent.headers()['idempotency-key'];
     expect(key).toBeTruthy();
     await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
-    server.holdSaveMs = 0;
     // The key is on the entry's state. Next writes an entry's state again, without what others
     // put there, after a refresh (and at other moments of its own: a CI run lost the key before
     // this reload with no refresh asked for). Asked for here, so the test meets that every time:
@@ -366,8 +371,10 @@ test.describe("Layout Studio's list of layouts", () => {
     const keyOnState = () => page.evaluate(() => typeof (history.state as { layoutStudioCreate?: unknown } | null)?.layoutStudioCreate === 'string');
     expect(await keyOnState()).toBe(true);
     await page.evaluate(() => (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh());
-    await expect.poll(keyOnState, { timeout: 15_000 }).toBe(false);
+    await expect.poll(keyOnState, { timeout: 45_000 }).toBe(false);
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
     await page.reload({ timeout: 0 });
+    answerCreate();
 
     // The same entry, opened again: the studio asks by the create's key and opens what it made.
     await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/, COLD_PAGE);

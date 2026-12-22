@@ -14,7 +14,7 @@ const actions = (menu: ReturnType<typeof buildAnimeStudioSettingsMenu>) => nativ
 describe("the Anime Studio chip's menu", () => {
   it('says the settings short on the chip and in full to a screen reader', () => {
     expect(animeStudioSettingsLabel(ANIME_STUDIO_DEFAULT_SETTINGS)).toBe('10 s · 480p');
-    expect(animeStudioSettingsSpoken({ durationSeconds: 15, quality: '1080p' })).toBe('15 seconds, 1080p');
+    expect(animeStudioSettingsSpoken({ durationSeconds: 45, quality: '1080p' })).toBe('45 seconds, 1080p');
   });
 
   it('lists every length, then every quality, with the ones in use marked', () => {
@@ -24,6 +24,8 @@ describe("the Anime Studio chip's menu", () => {
       ['5 seconds', false],
       ['10 seconds', true],
       ['15 seconds', false],
+      ['30 seconds', false],
+      ['45 seconds', false],
       ['480p', true],
       ['1080p', false],
     ]);

@@ -19,6 +19,11 @@ export interface RemixResolvedAsset extends RemixMediaAssetDescriptor {
   durationSeconds?: number;
   /** The handle the prompt mentions a clip by (Kling 3.0's video elements), when the generation kept it. */
   handle?: string;
+  /**
+   * A reference clip's place among the clips the run was sent, counted from 0, whichever of them
+   * this remix is handed (`referenceVideoRunPlaces`). Absent where the run does not say.
+   */
+  runPlace?: number;
 }
 
 interface RemixImageElementDescriptor extends ImageElementDescriptor {
@@ -203,9 +208,12 @@ export function klingSubjectDescriptors(workflowSettings: Record<string, unknown
 
 export function hasCreatorEditedPromptDuringRemix(
   currentPrompt: string,
-  promptWhenRemixStarted: string
+  promptWhenRemixStarted: string,
+  /** The creator's part of a prompt the page writes in too (a layout clip's lines): all of it unless given. */
+  creatorWordsOf: (prompt: string) => string = (prompt) => prompt,
 ): boolean {
-  return currentPrompt.trim().length > 0 && currentPrompt !== promptWhenRemixStarted;
+  const words = creatorWordsOf(currentPrompt);
+  return words.trim().length > 0 && words !== creatorWordsOf(promptWhenRemixStarted);
 }
 
 export function normalizeRemixMediaAssetDescriptor(

@@ -72,6 +72,9 @@ const storageFull = (): Refusal =>
     { limit: LAYOUT_STORAGE_LIMITS.accountBytes },
   );
 
+const movedOn = (docVersion: unknown, updatedAt: unknown): Refusal =>
+  refuse(409, 'LAYOUT_VERSION_CONFLICT', 'The layout has newer changes. Reload it and try again.', { docVersion, updatedAt });
+
 /**
  * The tables' own size check refusing a document. The server counts the bytes the tables count
  * (`layoutDocBytes`) and refuses first, so this should not happen; if the two ever disagree the
@@ -447,12 +450,7 @@ async function writeSave({
   }
   if (answer.status === 'not_found') return NOT_FOUND;
   if (answer.status === 'budget') return storageFull();
-  if (answer.status === 'conflict') {
-    return refuse(409, 'LAYOUT_VERSION_CONFLICT', 'The layout has newer changes. Reload it and try again.', {
-      docVersion: answer.doc_version,
-      updatedAt: answer.updated_at,
-    });
-  }
+  if (answer.status === 'conflict') return movedOn(answer.doc_version, answer.updated_at);
   if (answer.status !== 'saved') {
     logBackendError('unexpected_save_layout_project_answer', { status: answer.status });
     return failed('save the layout');
@@ -523,6 +521,13 @@ export async function saveLayoutProject({
     return failed('save the layout');
   }
   if (!row) return NOT_FOUND;
+
+  // A rename carries no document: it keeps the one just read, which the caller has seen only if
+  // the layout is still at the version they name. From any other version it is a conflict, said
+  // here because the function cannot tell: it answers a save as a repeat when the layout already
+  // holds exactly that document, and a document read from the layout always is. (A rename that
+  // landed and lost its answer is a conflict too; sent again at the version named, it is saved.)
+  if (input.doc === undefined && row.doc_version !== input.docVersion) return movedOn(row.doc_version, row.updated_at);
 
   const checked = checkDoc(input.doc === undefined ? row.doc : input.doc, title.title);
   if (!checked.ok) return checked.refusal;

@@ -87,6 +87,15 @@ export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState,
   return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
 }
 
+/**
+ * Whether a clip is being drawn or is on its way to the creator's account. The creator may edit
+ * while it is sent, but nothing else puts another document under it: what is stored is recorded as
+ * a clip of the document that is open.
+ */
+export function layoutExportIsUnfinished(state: { deliver: Pick<LayoutDeliverState, 'phase' | 'storing'> }): boolean {
+  return layoutExportIsDrawing(state) || state.deliver.storing === 'storing';
+}
+
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
 
 export interface LayoutStudioState extends ViewportHostState {
