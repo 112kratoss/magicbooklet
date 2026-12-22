@@ -20,6 +20,7 @@
   "scripts": {
     "eval:enhancer": "tsx --env-file-if-exists=.env.local --tsconfig tsconfig.scripts.json scripts/ops/enhancer-eval.ts",
     "eval:enhancer:scorecard": "tsx --env-file-if-exists=.env.local --tsconfig tsconfig.scripts.json scripts/ops/enhancer-scorecard.ts",
+    "eval:manga-reader": "tsx --env-file-if-exists=.env.local --tsconfig tsconfig.scripts.json scripts/ops/manga-reader-eval.ts",
     "backfill:legacy-media": "node scripts/backfills/backfill-legacy-temp-media.mjs",
     "backfill:media-previews": "tsx scripts/backfills/backfill-media-previews.ts",
     "audit:media-previews": "tsx --env-file-if-exists=.env.local scripts/audits/audit-media-previews.ts",
