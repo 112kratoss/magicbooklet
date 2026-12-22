@@ -16,7 +16,7 @@ vi.mock('@/lib/prompt-enhancer', async (original) => ({
   ...await original<typeof import('@/lib/prompt-enhancer')>(),
   callPromptEnhancer: vi.fn(async (system: string) => {
     models.asked.push(system);
-    return { enhancedPrompt: system.includes('pictureShows') || system.includes('In the Hood') ? JSON.stringify(models.casting) : 'THE NEW FACE nods to the beat.' };
+    return { enhancedPrompt: system.includes('attachedPictureShows') || system.includes('In the Hood') ? JSON.stringify(models.casting) : 'THE NEW FACE nods to the beat.' };
   }),
 }));
 
@@ -40,7 +40,7 @@ const REFUSED_BY = {
 async function open(body: StudioRow, casting: Record<string, unknown> = {}) {
   models.asked = [];
   models.casting = {
-    title: 'On the block', sourceWorks: [], scene1: 'THE NEW FACE strolls down a busy street at sunset.', scene2: 'THE NEW FACE gets a haircut.', scene3: 'THE NEW FACE loses at chess.', drawsFrame: true,
+    title: 'On the block', sourceWorks: [], scene01: 'THE NEW FACE strolls down a busy street at sunset.', scene02: 'THE NEW FACE gets a haircut.', scene03: 'THE NEW FACE loses at chess.', drawsFrame: true,
     framePrompt: 'THE NEW FACE on a busy street.', cast: [{ sourceNames: [], screenName: 'THE NEW FACE', look: 'Short hair, chains.', realPerson: false }],
     ...casting,
   };
@@ -96,22 +96,22 @@ describe('a run of In the Hood', () => {
     await named.drive();
     await named.drive('image-1', drew);
     expect(named.sent()).toEqual([
-      { kind: 'image', prompt: expect.stringMatching(/^THE NEW FACE on a busy street\. Everybody here is a grown-up/), inputs: [] },
+      { kind: 'image', prompt: expect.stringMatching(/^THE NEW FACE on a busy street\. Everybody here is full-grown\. Every person/), inputs: [] },
       { kind: 'video', prompt: expect.any(String), inputs: ['startFrame https://x.supabase.co/frame.png'] },
     ]);
-    const pictured = await open({ pictures: [PHOTO] }, { pictureShows: 'character' });
+    const pictured = await open({ pictures: [PHOTO] }, { attachedPictureShows: 'character' });
     await pictured.drive();
     expect(pictured.sent()[0].inputs).toEqual([`imageReferences ${PHOTO.url}`]);
   });
 
   it('sends somebody\'s photo to each model once, and stops when one refuses it', async () => {
     const stopped = { status: 'failed', words: expect.stringMatching(/^The model refused to make this one.+charged only for the writing, and for the first frame if one was drawn\.$/) };
-    const undrawn = await open({ pictures: [PHOTO] }, { pictureShows: 'adult' });
+    const undrawn = await open({ pictures: [PHOTO] }, { attachedPictureShows: 'adult' });
     await undrawn.drive();
     expect(await undrawn.said(await undrawn.drive('image-1', refusedAs(REFUSED_BY.image)))).toEqual(stopped);
     expect(undrawn.sent().map(({ kind }) => kind)).toEqual(['image']);
 
-    const unfilmed = await open({ pictures: [PHOTO] }, { pictureShows: 'adult' });
+    const unfilmed = await open({ pictures: [PHOTO] }, { attachedPictureShows: 'adult' });
     await unfilmed.drive();
     await unfilmed.drive('image-1', drew);
     expect(await unfilmed.said(await unfilmed.drive('video-1', refusedAs(REFUSED_BY.video)))).toEqual(stopped);
@@ -119,7 +119,7 @@ describe('a run of In the Hood', () => {
   });
 
   it('never draws from an actor\'s picture in a role, and says so', async () => {
-    const run = await open({ idea: 'a film villain', pictures: [PHOTO] }, { pictureShows: 'role' });
+    const run = await open({ idea: 'a film villain', pictures: [PHOTO] }, { attachedPictureShows: 'role' });
     await run.drive();
     expect(run.sent()[0].inputs).toEqual([]);
     await run.drive('image-1', drew);
@@ -127,7 +127,7 @@ describe('a run of In the Hood', () => {
   });
 
   it('makes nothing from a picture its writer turns down or cannot sort, and gives the charge back', async () => {
-    const child = await open({ pictures: [PHOTO] }, { pictureShows: 'child' });
+    const child = await open({ pictures: [PHOTO] }, { attachedPictureShows: 'child' });
     expect(await child.said(await child.drive())).toEqual({ status: 'failed', words: expect.stringMatching(/under 18.+Nothing was charged/) });
     expect(refundAiUsageLedger).toHaveBeenCalledTimes(1);
 
@@ -141,7 +141,7 @@ describe('a run of In the Hood', () => {
   });
 
   it('films a character\'s frame a second time after a refusal, and the third time from words, saying so', async () => {
-    const run = await open({ pictures: [PHOTO] }, { pictureShows: 'character' });
+    const run = await open({ pictures: [PHOTO] }, { attachedPictureShows: 'character' });
     await run.drive();
     await run.drive('image-1', drew);
     await run.drive('video-1', refusedAs(REFUSED_BY.video));

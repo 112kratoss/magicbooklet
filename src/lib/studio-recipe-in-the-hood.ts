@@ -33,6 +33,8 @@ export const IN_THE_HOOD_RECIPE: StudioRecipe = {
   film: { modelId: ANIME_STUDIO_VIDEO_MODEL_ID },
   aspectRatios: IN_THE_HOOD_ASPECT_RATIOS,
   write: (input) => writeInTheHoodScene(input),
+  // Looking at a picture took the writer up to 54 seconds, and it gets two fifths of this.
+  writeBudgetMs: 150_000,
   words: {
     nothingGiven: IN_THE_HOOD_NOTHING_GIVEN,
     frameDropped: 'filmed it from a description alone, so the character may look a little different',

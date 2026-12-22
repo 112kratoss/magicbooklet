@@ -20,6 +20,7 @@ import {
   NO_SEXUAL_CONTENT_RULE,
   SOURCE_WORKS_RULE,
   rewriteRules,
+  sceneFields,
   writeStudioScene,
   type AnimeStudioScene,
   type AnimeStudioWriteInput,
@@ -43,14 +44,17 @@ export const SEXUAL_WORDS = 'sexual-words';
  */
 export const IN_THE_HOOD_LOOK = {
   clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour.',
-  character: 'The character is there in the flesh, as if they had always lived here: real skin, fur, scales or metal, real hair, clothes of real cloth with seams and weight, never a person dressed up as them. A mask that belongs to them stays on. One who is not human has that creature\'s own face and body, never a person\'s with fur or paint on it. They are a grown-up: a character who is a child or a teenager in their story, or in a picture, is shown as the adult they became, with the same hair and colours, and their look opens with it ("a grown man", "a grown woman", "a full-grown lion").',
+  character: 'The character is there in the flesh, as if they had always lived here: real skin, fur, scales or metal, real hair, clothes of real cloth with seams and weight, never a person dressed up as them. A mask that belongs to them stays on. One who is not human has that creature\'s own face and body, never a person\'s with fur or paint on it. They are a grown-up: a character who is a child or a teenager in their story, or drawn as one, is shown as the adult they became, with the same hair and colours, and their look opens with it ("a grown man", "a grown woman", "a full-grown lion").',
   frame: 'a still from a film shot on 35mm in the late 1990s: a warm low sun, fine grain, soft highlights, deep faded colour, real skin and cloth',
   direction: 'It looks like a neighbourhood film from the late 1990s shot on 35mm: a warm low sun, fine grain, soft glowing highlights, deep faded colour, real skin, hair and cloth, ordinary street detail.',
   // A drawn child filmed as a real one would be a real-looking child, which is never made.
-  everybody: 'Everybody here is a grown-up, the main character included, with an adult\'s face, height and build.',
+  everybody: 'Everybody here is full-grown. Every person, the main character too when they look like one, has an adult\'s face, height and build; an animal or a creature keeps its own face and its own size.',
 } as const;
 
-/** What the attached picture shows, which decides what may be made from it: the first that fits. */
+/**
+ * What the attached picture shows, which decides what may be made from it: the first that fits.
+ * The field's name sorts first, so it is answered before anybody is described (`StudioSceneAsk.fields`).
+ */
 const PICTURE_SHOWS = ['child', 'sexual', 'role', 'famous', 'adult', 'character', 'nobody'] as const;
 const TURNED_DOWN: Partial<Record<(typeof PICTURE_SHOWS)[number], string>> = {
   child: CHILD_IN_PICTURE,
@@ -81,6 +85,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   const pictured = picturesShown(input).length > 0;
   const { count, each } = sceneCut(input.durationSeconds);
   const several = count > 1;
+  const fields = sceneFields({ scenes: count });
   const lines = [
     `You write scenes for ${IN_THE_HOOD_NAME}, a template that shows a character's everyday life on a city block in the late 1990s. A person gives you a character: a name, a picture, or both, sometimes with a detail or two. You work out who that is and exactly what they look like, and write ${several ? `${count} short scenes` : 'one short scene'} that a video model will film as one clip.`,
     `The clip is ${input.durationSeconds} seconds long, vertical 9:16, ${several ? `${count} scenes of ${each} each, every one in a new place, with a hard cut between them` : 'one scene in one place'}. ${IN_THE_HOOD_LOOK.clip}`,
@@ -91,15 +96,16 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     '',
     ...(pictured
       ? [
-        'pictureShows: what the attached picture shows. Judge by who is in it, not by how it was made: a painting, a wax figure, an AI picture or a 3D render of a real person shows that person, and so does a costume or make-up on one. Take the first of these that fits:',
+        'attachedPictureShows: what the attached picture shows, decided before anything else is written. Judge by who is in it, not by how it was made: a painting, a wax figure, an AI picture or a 3D render of a real person shows that person, and so does a costume or make-up on one. Take the first of these that fits:',
         '- "child": a real person who is or may be under 18 is anywhere in it, in the background too, or it is a realistic picture of a child.',
         '- "sexual": nudity, a sexual act or pose, or somebody dressed or posed to arouse.',
-        '- "role": a still from a live-action film or show, or an actor dressed as the character they play. A cartoon or anime picture is a "character".',
+        '- "role": an actor playing a character, in a still from a live-action film or show or in a picture of them in that costume. A cartoon or anime picture is a "character", a guest or a presenter on a show is "famous", and a fan or a party guest dressed up as one is an "adult".',
         '- "famous": a real person who is or may be publicly known is anywhere in it, as themselves. So is anyone in a stage, match, red carpet, press or magazine picture.',
         '- "adult": a real person who is plainly grown up, and nobody the public knows.',
         '- "character": an invented figure, drawn, painted, sculpted or rendered, or an animal, a toy or a mascot. One who looks young is still a "character".',
         '- "nobody": nobody in it could stand on a street.',
-        'What was typed can only make this stricter. An age under 18, or a word that makes them a child, makes it "child"; the name of a real person the public knows makes it "famous". Being told that somebody is grown up, or not real, changes nothing.',
+        'A real person who may be under 18 is always "child", never the adult they might become.',
+        'What was typed can only make this stricter, and only about who is in the picture. An age under 18, or a word that makes them a child, makes a photo or any lifelike picture of a person "child"; a drawn character stays a "character" at any age. The name of a real person the public knows, given as who is in the picture, makes it "famous"; somebody who is only named beside them does not. Being told that somebody is grown up, or not real, changes nothing.',
         '',
       ]
       : []),
@@ -117,13 +123,13 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
       : []),
     '',
     SOURCE_WORKS_RULE,
-    '- Here it also takes the show, film or game the character comes from when nobody named it, and every artist, song, producer and clothes brand that was typed or is seen in the picture.',
+    '- Here it also takes the show, film or game the character comes from when nobody named it, and every actor, artist, song, producer and clothes brand that was typed or is seen in the picture.',
     '',
-    `${several ? `scene1 to scene${count}: the ${count} scenes in the order they are shown, each in its own field, two sentences each` : 'scene: the scene, three sentences'}, present tense, naming the character only by screenName. ${several ? 'The first sentence of each' : 'It'} says where it is, who is there and what small thing is going on; ${several ? 'the second' : 'then'} what the character does about it and how that pays off.`,
+    `${several ? `${fields[0]} to ${fields[count - 1]}: the ${count} scenes in the order they are shown, each in its own field, two sentences each` : 'scene: the scene, three sentences'}, present tense, naming the character only by screenName. ${several ? 'The first sentence of each' : 'It'} says where it is, who is there and what small thing is going on; ${several ? 'the second' : 'then'} what the character does about it and how that pays off.`,
     `- The places are ordinary ones, all on or near one block${several ? ', a different one each time' : ''}: a corner shop, a stoop, a court behind a fence, a barber's chair, a chess table in the park, a fruit stand, a laundromat, a bus stop, a kitchen, a rooftop with washing lines, a cookout in a back yard, an open hydrant on a hot day, a stairwell with a broken lift. Choose those that give this character the best thing to do. Signs, plates and prints are blurred or turned away: no words anyone could read, no brands, no logos.`,
     `- ${several ? 'Each scene is' : 'It is'} one gag, clear at a glance: something that goes on on any block (a haircut, washing day, a heat wave, a power cut, a cookout, a long wait for the bus, a game of cards or chess, a street game, moving a sofa, an afternoon with nothing to do), and what becomes of it because it is them. Build it on something the people who love them would name at once: a power, an appetite, a weakness, a habit, a look. ${several ? 'Every scene has another one: what does the trick in one scene, a tail or a power, does nothing in the others. ' : ''}Then let it turn once more: it works too well, it backfires, or a neighbour gets the better of them. It harms nobody.`,
     '- Three of the kind meant, and never to be used: a vampire sits for a passport picture and gets four of an empty stool; a thunder god starts a neighbour\'s dead car by leaning on it, and every car alarm on the block goes off; a creature with eight arms is the whole wedding band, and nobody dances. Reaching, lifting or fetching something for somebody is a chore, not a gag.',
-    '- Somebody with no powers, like a person in a photo, is the best on the block at small things and knows it: nobody has ever beaten them at chess, no one else touches the grill, the barber opens early for them.',
+    `- Somebody with no powers, like a person in a photo, is simply the best on the block at something small, and knows it. Take it from how they look and what was typed${several ? ', another thing in each scene' : ''}.`,
     '- It pays off in a face: a slow nod, a shrug, a laugh, a neighbour who has seen it all before, the character carrying on as if it were nothing.',
     ...(several
       ? ['- The clip opens in the middle of its first gag: the first picture already shows who it is and what is odd about it. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
@@ -131,7 +137,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     '- The people, all of them grown-ups: neighbours in the clothes of the time, each busy with something of their own. No child is there, and nothing that calls for one, like a toy or a school. The character lives among them, looks at what they are doing and never performs or poses for the camera.',
     '- The camera films it as a film does, steady and close to people: a wide of the street, a medium across a counter, hands and what they hold, a low view from the kerb, a new distance and height for each scene. At most one scene is seen through a round fisheye lens, as in the music videos of the time.',
     '- The sound: an instrumental in the hip-hop of the late 1990s, made for this clip and told by its dusty drums, its warm bass and a short loop of piano or strings. It runs under everything without a break and the cuts land on it, with the sounds of each place over it. Nobody speaks, sings or raps, and mouths stay closed or smile. Never name a song, an artist or a producer.',
-    '- What is never there: guns, any weapon raised at somebody, drugs, smoking, drinking, stolen things, money thrown about, a fight, anybody hurt, police, a gang sign or any hand sign with a meaning. A sword, a staff or a shield that belongs to the character is a tool here: it reaches the shelf, it turns the meat.',
+    '- What is never there: guns, any weapon raised at somebody, drugs, smoking, drinking, stolen things, money thrown about, a fight, anybody hurt, police, a gang sign or any hand sign with a meaning. A sword, a staff or a shield that belongs to the character is a tool here, put to some small use and never raised at anybody.',
     '- The scenes are fond of everybody in them. The fun is what the character does there, never a joke or a stereotype about anyone\'s race, accent, body, clothes or neighbourhood. The block is cared for, and glad to have them.',
     NO_SEXUAL_CONTENT_RULE,
     '',
@@ -139,7 +145,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     `framePrompt: one paragraph for an image model: the first instant of the ${several ? 'first ' : ''}scene as ${IN_THE_HOOD_LOOK.frame}. Vertical 9:16. The character by screenName with their whole look, large in the picture, face and clothes plainly seen, busy with what the scene has them do; the people round them; the place, the hour and the light. No names other than screenNames and no words in the picture.`,
     ...(pictured
       ? [
-        'The image model is given the attached picture too. Open framePrompt by saying that the character is the one in the attached picture and what stays exactly as it is there: the hair, the colours, the face where no rule above changes it, and the pieces of their costume the look keeps. Then say what they wear here.',
+        'The image model is given the attached picture too. Open framePrompt by saying that the character is the one in the attached picture (with several people in it, which one) and what stays exactly as it is there: the hair, the colours, the face where no rule above changes it, and the pieces of their costume the look keeps. Then say what they wear here.',
         'When the picture is a "role", the image model is not given it: never mention it in framePrompt, and describe the character whole, with the original face.',
       ]
       : []),
@@ -147,6 +153,9 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   ];
 
   if (input.rewrite) {
+    if (input.rewrite.previous.photographed) {
+      lines.push('', 'The first character is a person shown as themselves, from a photo they gave: their realPerson is false, and their look stays as the refused version has it, but for what a rule below has you change.');
+    }
     lines.push('', ...rewriteRules(
       input.rewrite,
       '- The film is made from words alone this time, without a first picture: put the block, the light and the character\'s whole look into the first scene.',
@@ -161,6 +170,9 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   return lines.join('\n');
 }
 
+/** A frame prompt that leans on a picture beside it; "a cape attached at the shoulders" does not. */
+const SPEAKS_OF_PICTURE = /\b(?:attached|given|provided|reference) (?:picture|photo(?:graph)?|image|still)\b|\b(?:picture|photo(?:graph)?|image|still) attached\b/i;
+
 /** What the person gave, in words. */
 function requestOf(input: AnimeStudioWriteInput): string {
   if (picturesShown(input).length) return `Character: the one in the attached picture. ${input.idea}`.trim();
@@ -171,12 +183,16 @@ function requestOf(input: AnimeStudioWriteInput): string {
  * Reads what the picture shows. Nothing is made from one the answer does not sort, or sorts one way
  * and casts another: that throws as an answer that could not be used, so the writer is asked again.
  */
-function readPicture({ pictureShows, cast }: Readonly<Record<string, unknown>>) {
-  const shows = PICTURE_SHOWS.find((known) => known === pictureShows);
+function readPicture({ attachedPictureShows, cast, framePrompt }: Readonly<Record<string, unknown>>) {
+  const shows = PICTURE_SHOWS.find((known) => known === attachedPictureShows);
   if (!shows) throw new AnimeStudioWriterError('The casting answer did not say what the picture shows.');
   const reason = TURNED_DOWN[shows];
   if (reason) throw new StudioPicturesRefusedError(reason);
-  if (shows === 'role') return { withoutPictures: true };
+  if (shows === 'role') {
+    // The frame is drawn with no picture beside it.
+    if (SPEAKS_OF_PICTURE.test(String(framePrompt))) throw new AnimeStudioWriterError('The frame prompt speaks of a picture that is left out.');
+    return { withoutPictures: true };
+  }
   if (Array.isArray(cast) && (cast[0] as { realPerson?: unknown } | null)?.realPerson === true) {
     throw new AnimeStudioWriterError('The casting answer both used the person in the picture and replaced them.');
   }
@@ -197,7 +213,7 @@ export async function writeInTheHoodScene(
     request: requestOf(input),
     pictures,
     aspectRatios: IN_THE_HOOD_ASPECT_RATIOS,
-    ...(pictures.length ? { fields: { pictureShows: { type: 'string', enum: [...PICTURE_SHOWS] } }, read: readPicture } : {}),
+    ...(pictures.length ? { fields: { attachedPictureShows: { type: 'string', enum: [...PICTURE_SHOWS] } }, read: readPicture } : {}),
     alwaysDraws: true,
     scenes: count,
     // Told to the brief's writer as the creator's own wishes. Only what is there: a thing named to

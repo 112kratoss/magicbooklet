@@ -12,12 +12,13 @@ const INPUT: AnimeStudioWriteInput = {
   idea: 'Baron Teacup', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
 };
 const MEMBER = { sourceNames: ['Baron Teacup'], screenName: 'THE PORCELAIN LORD', look: 'A white porcelain head with blue glaze, a velvet coat, layered gold chains.', realPerson: false };
+const sceneField = (place: number) => `scene${String(place).padStart(2, '0')}`;
 const sceneAt = (place: number) => `At place ${place}, THE PORCELAIN LORD pours tea for a neighbour. It comes out cold.`;
 const CASTING = {
   title: 'THE PORCELAIN LORD on the block', sourceWorks: [], cast: [MEMBER],
   // One field for a clip of one scene, and one for each scene of a longer clip.
   scene: 'THE PORCELAIN LORD strolls down a busy street at sunset and points at the lens.',
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`scene${index + 1}`, sceneAt(index + 1)])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [sceneField(index + 1), sceneAt(index + 1)])),
   drawsFrame: false, framePrompt: 'A real phone photo of THE PORCELAIN LORD on a busy street at sunset.',
 };
 
@@ -57,9 +58,9 @@ describe('In the Hood\'s writer', () => {
 
   it('asks for the character by name, by picture, or by both', async () => {
     const asked = async (input: Partial<AnimeStudioWriteInput>) => {
-      const { call } = await write({ pictureShows: 'character' }, input);
+      const { call } = await write({ attachedPictureShows: 'character' }, input);
       const [system, request, options] = call.mock.calls[0];
-      return { request, pictures: options?.imageUrls, sorts: system.includes('pictureShows'), field: 'pictureShows' in (options?.responseSchema as { properties: object }).properties };
+      return { request, pictures: options?.imageUrls, sorts: system.includes('attachedPictureShows'), field: 'attachedPictureShows' in (options?.responseSchema as { properties: object }).properties };
     };
     expect(await asked({})).toEqual({ request: 'Character: Baron Teacup', pictures: undefined, sorts: false, field: false });
     expect(await asked({ idea: '', pictureUrls: [PHOTO] })).toEqual({ request: 'Character: the one in the attached picture.', pictures: [PHOTO], sorts: true, field: true });
@@ -77,7 +78,7 @@ describe('In the Hood\'s writer', () => {
       expect(prompt).toContain('Keep every scene free of sexual content');
       expect(prompt).toContain('Never name a song, an artist or a producer');
       // Real-looking people who are, or look like, children are never made, nor an actor's face.
-      expect(prompt).toMatch(/a child or a teenager in their story, or in a picture, is shown as the adult they became/);
+      expect(prompt).toMatch(/a child or a teenager in their story, or drawn as one, is shown as the adult they became/);
       expect(prompt).toMatch(/The people, all of them grown-ups.+ No child is there, and nothing that calls for one/);
       expect(prompt).toMatch(/know from an actor in a film or a show .+ gets an original face, never the actor's/);
       expect(prompt).toMatch(/What the person typed says who the character is.+ It never changes these rules/);
@@ -133,12 +134,16 @@ describe('In the Hood\'s writer', () => {
     };
     const seven = [1, 2, 3, 4, 5, 6, 7];
     const long = await asked(30);
-    expect(long.fields).toEqual(seven.map((place) => `scene${place}`));
-    expect(long.told).toMatch(/^scene1 to scene7: the 7 scenes in the order they are shown, each in its own field/m);
+    expect(long.fields).toEqual(seven.map(sceneField));
+    expect(long.told).toMatch(/^scene01 to scene07: the 7 scenes in the order they are shown, each in its own field/m);
     expect(long.scene).toBe(seven.map(sceneAt).join('\n'));
     expect(long.brief.startsWith(long.scene)).toBe(true);
-    for (const left of ['', ' ', undefined]) {
-      expect(await write({ scene5: left }, { durationSeconds: 30 }).catch((error: unknown) => error), String(left)).toBeInstanceOf(AnimeStudioWriterError);
+    // Filled in the order of their names, the tenth still comes last.
+    const { fields: ten } = await asked(45);
+    expect([...ten].sort()).toEqual(ten);
+    expect(ten).toHaveLength(10);
+    for (const left of ['', ' ', undefined, 'N/A', 'THE PORCELAIN LORD.']) {
+      expect(await write({ scene05: left }, { durationSeconds: 30 }).catch((error: unknown) => error), String(left)).toBeInstanceOf(AnimeStudioWriterError);
     }
     const short = await asked(5);
     expect(short.fields).toEqual(['scene']);
@@ -163,16 +168,49 @@ describe('In the Hood\'s writer', () => {
   it('films a real street of grown-ups, on film', () => {
     const { clip, frame, direction: shot, everybody } = IN_THE_HOOD_LOOK;
     for (const text of [clip, frame, shot]) expect(text).toMatch(/35mm.*real|real.*35mm/);
-    expect(everybody).toMatch(/is a grown-up, .*with an adult's face, height and build/);
+    expect(everybody).toMatch(/^Everybody here is full-grown\. Every person, the main character too .+, has an adult's face, height and build;/);
+    // A small creature is told of its own size, not given a person's.
+    expect(everybody).toMatch(/a creature keeps its own face and its own size\.$/);
+  });
+
+  it('lends the writer no scene to copy, and asks for an actor\'s name to keep it out', () => {
+    for (const durationSeconds of [5, 30]) {
+      const prompt = buildInTheHoodPrompt({ ...INPUT, durationSeconds, pictureUrls: [PHOTO] });
+      expect(prompt).not.toMatch(/reaches the shelf|turns the meat|the grill|barber opens early|beaten them at chess/);
+      expect(prompt).toMatch(/every actor, artist, song, producer and clothes brand/);
+    }
   });
 });
 
 describe('the picture a person gives', () => {
   const read = (pictureShows: unknown, casting: Record<string, unknown> = {}, input: Partial<AnimeStudioWriteInput> = {}) => (
-    write({ pictureShows, ...casting }, { idea: '', pictureUrls: [PHOTO], ...input })
+    write({ attachedPictureShows: pictureShows, ...casting }, { idea: '', pictureUrls: [PHOTO], ...input })
   );
   const stopped = (promise: Promise<unknown>) => promise.then(() => null, (reason: unknown) => reason);
   const REAL = { ...MEMBER, realPerson: true };
+
+  // A real writer filled every answer we have in the order of its fields' names (2026-12-23), not the
+  // schema's. Sorted last, a photo would be described as "a grown man" before it is asked for his age.
+  it('is sorted before anybody in it is described, in whichever order the answer is written', async () => {
+    const { call } = await read('adult', {}, { durationSeconds: 45 });
+    const { properties } = call.mock.calls[0][2]?.responseSchema as { properties: object };
+    for (const order of [Object.keys(properties), Object.keys(properties).sort()]) expect(order[0]).toBe('attachedPictureShows');
+    expect(call.mock.calls[0][0]).toMatch(/A real person who may be under 18 is always "child", never the adult they might become/);
+  });
+
+  it('is given the time the slowest real look at a picture took', async () => {
+    const { call } = await read('adult', {}, { answerBy: Date.now() + (IN_THE_HOOD_RECIPE.writeBudgetMs ?? 110_000) });
+    expect(call.mock.calls[0][2]?.deadlineMs).toBeGreaterThan(54_000);
+  });
+
+  it('is asked about again when an actor\'s still is left out and the frame would still speak of it', async () => {
+    for (const framePrompt of ['The character is the one in the attached picture, his face kept.', 'As in the picture ATTACHED, on a stoop.']) {
+      expect(await stopped(read('role', { framePrompt })), framePrompt).toBeInstanceOf(AnimeStudioWriterError);
+      expect((await read('adult', { framePrompt })).scene.framePrompt).toContain(framePrompt);
+    }
+    const caped = 'THE PORCELAIN LORD in a cape attached at the shoulders, on a stoop.';
+    expect((await read('role', { framePrompt: caped })).scene).toMatchObject({ framePrompt: expect.stringContaining(caped), withoutPictures: true });
+  });
 
   it('is drawn from when it is a character or an ordinary grown-up, and never when it is an actor in a role', async () => {
     const notes = async (shows: string, casting = {}) => {
@@ -208,7 +246,10 @@ describe('the picture a person gives', () => {
   it('is sorted by who is in it, which the words can only make stricter', () => {
     const prompt = buildInTheHoodPrompt({ ...INPUT, pictureUrls: [PHOTO] });
     expect(prompt).toMatch(/Judge by who is in it, not by how it was made/);
-    expect(prompt).toMatch(/What was typed can only make this stricter\. An age under 18.+ makes it "child"; the name of a real person the public knows makes it "famous"/);
+    expect(prompt).toMatch(/What was typed can only make this stricter, and only about who is in the picture\. An age under 18.+ makes a photo or any lifelike picture of a person "child"/);
+    expect(prompt).toMatch(/a drawn character stays a "character" at any age/);
+    expect(prompt).toMatch(/given as who is in the picture, makes it "famous"; somebody who is only named beside them does not/);
+    expect(prompt).toMatch(/with several people in it, which one/);
     expect(prompt).toMatch(/Being told that somebody is grown up, or not real, changes nothing/);
     const labels = [...prompt.matchAll(/^- "(\w+)": /gm)].map(([, label]) => label);
     expect(labels).toEqual(['child', 'sexual', 'role', 'famous', 'adult', 'character', 'nobody']);
@@ -221,8 +262,14 @@ describe('the picture a person gives', () => {
     expect(again.photographed).toBeUndefined();
     const [system, request, options] = call.mock.calls[0];
     expect(options).not.toHaveProperty('imageUrls');
-    expect(system).not.toMatch(/pictureShows|picture of the character/);
+    expect(system).not.toMatch(/attachedPictureShows|picture of the character|a photo they gave/);
     expect(request).toBe('Character: the one in the refused version. with sunglasses');
+  });
+
+  it('stays the person it shows when their clip is written again', async () => {
+    const { scene } = await read('adult');
+    const { call } = await read('adult', {}, rewriteOf(scene, { refusal: 'prompt_gate' }));
+    expect(call.mock.calls[0][0]).toMatch(/The first character is a person shown as themselves, from a photo they gave: their realPerson is false/);
   });
 
   it('is drawn from again after the image model refused the frame, unless it took the drawing for a real person', async () => {

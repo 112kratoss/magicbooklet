@@ -114,6 +114,8 @@ const DEFAULT_DEPENDENCIES: AnimeStudioWriterDependencies = {
 /** The casting ask's share of the time left; the brief, the longer write, gets the rest. */
 const CASTING_SHARE = 0.4;
 const MIN_ASK_MS = 15_000;
+/** A shorter text is no scene: "N/A", or a name alone. */
+const MIN_SCENE_LENGTH = 20;
 
 export class AnimeStudioWriterError extends Error {
   constructor(message: string, readonly cause?: unknown) {
@@ -317,7 +319,7 @@ export function readCast(cast: unknown): AnimeStudioCastMember[] {
  */
 function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = false): CastingAnswer {
   const scene = stringOr(record.scene);
-  if (scene.length < 20) throw new AnimeStudioWriterError('The casting answer had no scene.');
+  if (scene.length < MIN_SCENE_LENGTH) throw new AnimeStudioWriterError('The casting answer had no scene.');
   const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
   return {
@@ -516,7 +518,11 @@ export type StudioSceneAsk = Readonly<{
   pictures: readonly string[];
   /** The template's shapes, the usual one first. */
   aspectRatios: StudioRecipe['aspectRatios'];
-  /** What the template asks for before the scene, as further properties of the answer's schema. */
+  /**
+   * What the template asks for before the scene, as further properties of the answer's schema. One
+   * that decides what the rest may be needs a name that sorts before `cast`: every answer kept from
+   * the real writers (2026-12-23) was filled in the order of its fields' names, not the schema's.
+   */
   fields?: Readonly<Record<string, unknown>>;
   /**
    * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
@@ -534,7 +540,7 @@ export type StudioSceneAsk = Readonly<{
   >;
   /**
    * How many scenes the clip is cut into, where that is more than one. The answer then gives each in
-   * a field of its own (`scene1`, `scene2`) in place of `scene`, and one that leaves a field empty is
+   * a field of its own (`scene01`, `scene02`) in place of `scene`, and one that leaves a scene out is
    * asked for again. Asked for seven scenes in one text, a real model wrote one (2026-12-23), and the
    * brief filmed that moment from seven angles.
    */
@@ -547,9 +553,12 @@ export type StudioSceneAsk = Readonly<{
   fallbackTitle: string;
 }>;
 
-/** The fields an answer gives its scenes in: one each, or `scene` alone for a clip of one. */
-function sceneFields({ scenes = 1 }: Pick<StudioSceneAsk, 'scenes'>): string[] {
-  return scenes > 1 ? Array.from({ length: scenes }, (_, index) => `scene${index + 1}`) : ['scene'];
+/**
+ * The fields an answer gives its scenes in: one each, or `scene` alone for a clip of one. Numbered
+ * in two digits, so that sorted by name the tenth is still written last.
+ */
+export function sceneFields({ scenes = 1 }: Pick<StudioSceneAsk, 'scenes'>): string[] {
+  return scenes > 1 ? Array.from({ length: scenes }, (_, index) => `scene${String(index + 1).padStart(2, '0')}`) : ['scene'];
 }
 
 /** The answer's schema with a template's own fields first, so the scene is written after them. */
@@ -569,7 +578,7 @@ function joinScenes(answer: Record<string, unknown>, ask: Pick<StudioSceneAsk, '
   const fields = sceneFields(ask);
   if (fields.length === 1) return answer;
   const scenes = fields.map((field) => stringOr(answer[field]));
-  if (scenes.includes('')) throw new AnimeStudioWriterError('The casting answer left a scene out.');
+  if (scenes.some((scene) => scene.length < MIN_SCENE_LENGTH)) throw new AnimeStudioWriterError('The casting answer left a scene out.');
   return { ...answer, scene: scenes.join('\n') };
 }
 
