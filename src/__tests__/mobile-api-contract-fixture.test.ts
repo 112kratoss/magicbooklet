@@ -2,6 +2,11 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { POST_VISIBILITY_CHOICES } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import {
+  MULTI_CREATION_CODES,
+  MULTI_CREATION_FORM_FIELD,
+  multiCreationCreateFields,
+} from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 import { getAppVersionRouteResponse } from '@/lib/app-version-route-adapter-service';
 import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
@@ -1897,5 +1902,28 @@ describe('credit history contract', () => {
     await expect(badLimit.json()).resolves.toEqual(endpoint.errors.invalidLimit.response);
 
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  // Max review of PR 1156: neither fixture suite read these two entries, so the server's codes
+  // and what the composers send could drift from the contract unseen.
+  it('names a post of several creations as the server and the composers do', () => {
+    const several = mobileApiContract.endpoints.createPost.severalCreations;
+    expect(multiCreationCreateFields({
+      generationIds: JSON.parse(several.request.generationIds) as string[],
+      title: several.request.title,
+      story: '',
+      visibility: 'public',
+      isNsfw: false,
+    })).toEqual(several.request);
+    expect(several.request).toHaveProperty(MULTI_CREATION_FORM_FIELD);
+    expect(several.codes).toEqual(Object.values(MULTI_CREATION_CODES));
+    // A read's media items say which creation each holds; one whose creation is gone says none.
+    expect(several.mediaItems.map((item) => ('creation' in item ? item.creation?.generationId : null)))
+      .toEqual(['gen-1', 'gen-2', null]);
+
+    const inView = mobileApiContract.endpoints.remixShowcasePost.creationInView;
+    const answer = new URL(inView.response.redirectTo, 'https://magicbooklet.test');
+    expect(answer.searchParams.get('remix')).toBe(inView.request.generationId);
+    expect(answer.searchParams.get('remixPost')).toBe(inView.request.postId);
   });
 });

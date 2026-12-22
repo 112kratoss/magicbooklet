@@ -3874,8 +3874,34 @@
           "generationIds": "[\"gen-1\",\"gen-2\"]",
           "title": "Kling 4.0 and Nano Banana 2.0",
           "visibility": "public",
+          "isNsfw": "false",
           "postFormat": "media"
         },
+        "mediaItems": [
+          {
+            "id": "media-row-1",
+            "mediaKind": "video",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "costCredits": 143
+            }
+          },
+          {
+            "id": "media-row-2",
+            "mediaKind": "image",
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          },
+          {
+            "id": "media-row-3",
+            "mediaKind": "image"
+          }
+        ],
         "codes": [
           "CREATION_ITEMS_COUNT",
           "CREATION_ITEM_NOT_FOUND",

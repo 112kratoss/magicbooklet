@@ -7,14 +7,14 @@ import { keepAvailablePicks, type PostTogetherPicks } from '@/lib/post-together-
  * 1156: a pick archived or deleted while choosing stayed counted, so the bar said four where three
  * tiles carried a number, the fifth could not be chosen, and the composer opened on a refusal.
  */
-function picks(ids: string[]): PostTogetherPicks & { replace: ReturnType<typeof vi.fn> } {
+function picks(ids: string[]) {
   return {
     ids,
-    toggle: vi.fn(),
-    replace: vi.fn(),
-    positionOf: (id) => (ids.includes(id) ? ids.indexOf(id) + 1 : null),
+    toggle: vi.fn<PostTogetherPicks['toggle']>(),
+    replace: vi.fn<PostTogetherPicks['replace']>(),
+    positionOf: (id: string) => (ids.includes(id) ? ids.indexOf(id) + 1 : null),
     canAdd: ids.length < 5,
-  };
+  } satisfies PostTogetherPicks;
 }
 
 describe('picks held to the library', () => {

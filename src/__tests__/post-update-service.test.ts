@@ -1,3 +1,4 @@
+import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -68,6 +69,7 @@ function createSupabaseMock({
   generation = null as Record<string, unknown> | null,
   profiles = [] as Array<Record<string, unknown>>,
   profilesError = null as { message: string } | null,
+  creationRows = [] as Array<Record<string, unknown>>,
 }: {
   post?: Record<string, unknown> | null;
   bundle?: Record<string, unknown> | null;
@@ -82,6 +84,8 @@ function createSupabaseMock({
   /** Guest identities and the account each was linked to (`merged_into_user_id`). */
   profiles?: Array<Record<string, unknown>>;
   profilesError?: { message: string } | null;
+  /** The creations a post of several holds, as `generations` rows read by id. */
+  creationRows?: Array<Record<string, unknown>>;
 } = {}) {
   const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const generationUpdates: Array<Record<string, unknown>> = [];
@@ -94,6 +98,7 @@ function createSupabaseMock({
       const filters: Record<string, unknown> = {};
       let selected: string[] | null = null;
       let generationUpdate: Record<string, unknown> | null = null;
+      let creationIds: unknown[] | null = null;
       // As in Postgres, a generation read or write filtered on an owner the
       // row does not have finds nothing.
       const matchesGenerationOwner = () => !('user_id' in filters)
@@ -131,10 +136,25 @@ function createSupabaseMock({
               error: profilesError,
             }).then(resolve);
           }
+          // A post of several creations: its media rows that name a creation, and those
+          // creations read by id (`post-creation-items.ts`). Empty for every other post.
+          if (table === 'post_media') {
+            return Promise.resolve({ data: postMedia.filter((row) => row.generation_id), error: null }).then(resolve);
+          }
+          if (table === 'generations' && creationIds) {
+            return Promise.resolve({ data: creationRows.filter((row) => creationIds?.includes(row.id)), error: null }).then(resolve);
+          }
           return Promise.resolve({ error: null }).then(resolve);
         },
-        in() {
+        in(column?: string, values?: unknown[]) {
+          if (table === 'generations' && column === 'id') creationIds = values ?? [];
           return query;
+        },
+        limit() {
+          return Promise.resolve({
+            data: table === 'post_media' ? postMedia.filter((row) => row.generation_id).slice(0, 1) : [],
+            error: null,
+          });
         },
         not() {
           return query;
@@ -772,6 +792,97 @@ describe('updateOwnerPostForRoute', () => {
 
         expect(result.ok).toBe(true);
       });
+    });
+  });
+
+  // A post of several creations (its media rows name them; the post links none itself). Max
+  // review of PR 1156: no test reached these guards, and `resourceBundle: null` passed the
+  // "stays free" one and was stored as no recipe.
+  describe('a post of several creations', () => {
+    const POST = '5a5a5a5a-0000-4000-8000-000000000001';
+    const groupPost = {
+      id: POST,
+      user_id: 'user-1',
+      generation_id: null,
+      visibility: 'private',
+      title: 'Two takes',
+      description: null,
+      prompt: null,
+      body: null,
+      category: 'image',
+      post_format: 'media',
+      source_tool: 'magicbooklet',
+      source_tool_slug: 'magicbooklet',
+      source_kind: 'magicbooklet',
+      archived_at: null,
+      showcase_asset_path: `private-posts/${POST}/0/a.png`,
+      output_url: null,
+      review_status: 'visible',
+      is_nsfw: false,
+    };
+    const postMedia = [
+      { id: 'media-row-1', post_id: POST, generation_id: 'gen-1', media_key: 'media-1', sort_order: 0 },
+      { id: 'media-row-2', post_id: POST, generation_id: 'gen-2', media_key: 'media-2', sort_order: 1 },
+    ];
+    const creationRows = [
+      { id: 'gen-1', prompt: ' the first creation’s prompt ' },
+      { id: 'gen-2', prompt: 'the second creation’s prompt' },
+    ];
+
+    async function save(body: Record<string, unknown>) {
+      const { client } = createSupabaseMock({
+        post: groupPost,
+        bundle: { id: 'bundle-1', access_mode: 'free', status: 'draft' },
+        postMedia,
+        creationRows,
+        profiles: [{ id: 'user-1', username: 'maker', display_name: 'Maker' }],
+      });
+      const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: POST, visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'published' as const,
+      }));
+      const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+      const result = await updateOwnerPostForRoute({
+        adminSupabase: client,
+        ownerUserId: 'user-1',
+        postId: POST,
+        body,
+        dependencies: {
+          listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          updatePostWithResourceBundleAtomically,
+          replacePostSourceTools: vi.fn(async () => undefined),
+          replacePostMediaItems: vi.fn(async () => undefined),
+          createPostMediaPreview: vi.fn(async () => null),
+          checkPostContent,
+        },
+      });
+      return { result, checkPostContent, updatePostWithResourceBundleAtomically };
+    }
+
+    it.each([
+      ['a paid recipe', { accessMode: 'paid', priceUsdCents: 500, resources: { items: [] } }],
+      ['no recipe', { accessMode: 'none' }],
+      ['a null recipe, which is read as none', null],
+    ])('refuses %s: its recipe stays free', async (_name, resourceBundle) => {
+      const { result, updatePostWithResourceBundleAtomically } = await save({ title: 'Two takes', resourceBundle });
+      expect(result).toMatchObject({ ok: false, status: 400, body: { error: MULTI_CREATION_RECIPE_STAYS_FREE, field: 'resourceBundle' } });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('saves its words alone, with the recipe left as it is', async () => {
+      const { result, updatePostWithResourceBundleAtomically } = await save({ title: 'Two takes, renamed', body: 'How they were made.' });
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ title: 'Two takes, renamed', body: 'How they were made.' }),
+      }));
+    });
+
+    it('is read with each creation’s prompt when it is put on show', async () => {
+      const { result, checkPostContent } = await save({ visibility: 'public' });
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        texts: expect.arrayContaining(['the first creation’s prompt', 'the second creation’s prompt']),
+      }));
     });
   });
 

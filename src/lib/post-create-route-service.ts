@@ -474,6 +474,10 @@ async function prepareAndPublish(
             items: creationPost.items,
             sourceTools: creationPost.sourceTools,
             resourceBundle: creationPost.resourceBundle,
+            // What the content check reads beside the post's own words, and the mark a
+            // creation's own mature post puts on this one (max review of PR 1156, finding 1).
+            moderationTexts: creationPost.moderationTexts,
+            isNsfw: creationPost.isNsfw,
           },
         }
       : {}),

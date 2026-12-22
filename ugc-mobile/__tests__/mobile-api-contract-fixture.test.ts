@@ -10,6 +10,10 @@ import {
   type SaveShowcasePostOptions,
 } from '../lib/api-client';
 import { isCreationLibraryMember } from '../lib/creation-library';
+import type { ShowcaseMediaItem } from '../lib/types';
+import { creationItemLabel } from '../lib/multi-creation-post-policy/multi-creation-post-policy';
+import { creationInView, holdsCreations } from '../lib/post-creations';
+import { buildPostTogetherFormData } from '../lib/post-together-composer';
 import { shareCreationByLink } from '../lib/creation-share-link';
 import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
 import {
@@ -1898,5 +1902,44 @@ describe('the shared answers the pricing and invite screens read', () => {
       body: '1 purchase was added to your balance. 1 purchase (Starter) is already on file for another '
         + 'Magic Booklet account, so it was not added here.',
     });
+  });
+
+  // Max review of PR 1156: neither fixture suite read the entries for a post of several
+  // creations, and no read example carried `mediaItems[n].creation`.
+  it('reads and sends a post of several creations as the contract has it', async () => {
+    const several = mobileApiContract.endpoints.createPost.severalCreations;
+    const form = buildPostTogetherFormData({
+      generationIds: JSON.parse(several.request.generationIds) as string[],
+      title: several.request.title,
+      story: '',
+      visibility: 'public',
+      isNsfw: false,
+    });
+    expect(Object.fromEntries((form as unknown as { entries(): Iterable<[string, string]> }).entries())).toEqual(several.request);
+
+    // A read: each media item names its creation, and one whose creation is gone names none.
+    const media = several.mediaItems as unknown as ShowcaseMediaItem[];
+    expect(holdsCreations(media)).toBe(true);
+    expect(creationInView(media, 1)).toEqual(several.mediaItems[1].creation);
+    expect(creationInView(media, 2)).toBeNull();
+
+    // The composer's read of the chosen creations.
+    const draft = mobileApiContract.endpoints.getPostCreationDraft.response;
+    expect(draft.items.map((item) => creationItemLabel(item.creation).name)).toEqual(['Kling 4.0', 'Nano Banana 2.0']);
+    expect(draft.isNsfw).toBe(false);
+
+    // Remix names the post and the creation in view.
+    const inView = mobileApiContract.endpoints.remixShowcasePost.creationInView;
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual(inView.request);
+      return jsonResponse(inView.response, 200);
+    });
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    await expect(api.remixShowcasePost(inView.request.postId, inView.request.generationId)).resolves.toMatchObject(inView.response);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
