@@ -156,6 +156,6 @@ describe('MyTemplatesPage', () => {
 
     render(MyTemplatesPage());
     expect(screen.getByTestId('require-auth')).toHaveAttribute('data-return-to', '/templates/mine');
-    expect(mocks.catalogProps).toHaveBeenLastCalledWith({ mode: 'owner', templatesLive: true });
+    expect(mocks.catalogProps).toHaveBeenLastCalledWith({ mode: 'owner' });
   });
 });

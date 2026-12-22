@@ -117,16 +117,21 @@ describe('TemplateCatalogClient initial data', () => {
   it('renders server-provided public templates immediately without a duplicate API fetch', async () => {
     render(<TemplateCatalogClient initialTemplates={[template()]} />);
 
+    expect(screen.getByRole('heading', { name: 'Community formats' })).toBeInTheDocument();
     expect(screen.getByText('Server Template')).toBeInTheDocument();
     expect(screen.queryByLabelText('Loading templates')).not.toBeInTheDocument();
     await act(async () => Promise.resolve());
     expect(mocks.listTemplates).not.toHaveBeenCalled();
   });
 
-  it('treats a server-provided empty catalog as loaded without refetching', async () => {
+  // With no community format it said "No templates are live yet" under Anime Studio (2026-12-22).
+  it('leaves an empty list of community formats out, under Anime Studio, without refetching', async () => {
     render(<TemplateCatalogClient initialTemplates={[]} />);
 
-    expect(screen.getByText('No templates are live yet')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Make it yours in one tap' })).toBeInTheDocument();
+    expect(screen.getByText('Anime Studio')).toBeInTheDocument();
+    expect(screen.queryByText(/No templates|Community formats/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     await act(async () => Promise.resolve());
     expect(mocks.listTemplates).not.toHaveBeenCalled();
   });
@@ -184,23 +189,17 @@ describe('TemplateCatalogClient initial data', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  // The owner's "Browse templates" opened "No templates are live yet" (review of #840), as the
-  // creators' ways in did: it is drawn while the catalog lists a template; Create template always.
-  it('offers the owner the catalog only while a template is live', async () => {
+  it('offers the owner the public catalog and a new template before they have one', async () => {
     mocks.useAuth.mockReturnValue({
       session: { access_token: 'owner-token', user: { id: 'owner-1' } },
       isLoading: false,
     });
     mocks.listTemplates.mockResolvedValue([]);
 
-    const view = render(<TemplateCatalogClient mode="owner" templatesLive={false} />);
-    await waitFor(() => expect(mocks.listTemplates).toHaveBeenCalled());
-    expect(screen.queryByRole('link', { name: 'Browse templates' })).not.toBeInTheDocument();
+    render(<TemplateCatalogClient mode="owner" />);
+    expect(await screen.findByText('Create your first template')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse templates' })).toHaveAttribute('href', '/templates');
     expect(screen.getAllByRole('link', { name: 'Create template' })[0]).toHaveAttribute('href', '/templates/new');
-    view.unmount();
-
-    render(<TemplateCatalogClient mode="owner" templatesLive />);
-    expect(await screen.findByRole('link', { name: 'Browse templates' })).toHaveAttribute('href', '/templates');
   });
 
   it('keeps owner mode authenticated and API-backed even if initial data is passed', async () => {

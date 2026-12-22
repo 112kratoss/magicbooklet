@@ -7,11 +7,11 @@ export const metadata: Metadata = {
   title: 'My Templates',
 };
 
-/** The owner's templates. The public catalog always lists one, Anime Studio, so "Browse templates" is offered. */
+/** The owner's templates. */
 export default function MyTemplatesPage() {
   return (
     <RequireAuth returnTo="/templates/mine">
-      <TemplateCatalogClient mode="owner" templatesLive />
+      <TemplateCatalogClient mode="owner" />
     </RequireAuth>
   );
 }

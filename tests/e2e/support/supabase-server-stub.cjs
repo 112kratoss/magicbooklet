@@ -901,43 +901,6 @@ const READS = [
     },
   },
   {
-    // hasLiveMediaTemplates (src/lib/live-media-templates.ts): whether /templates lists a template,
-    // which every creator page waits for before it draws its ways into the catalog. None, which
-    // leaves them out as the failed read did, the same on every run and without a failed read's
-    // log line on every creator a spec draws (the read itself gives up after one try and at most
-    // two seconds; 2026-11-17). Matched by its one-column select,
-    // its limit of one and every one of the catalog's filters, so the catalog's own read, the
-    // sitemap's and the poster repair's (hasRepairableTemplateDemoPosters, the same select and
-    // limit) still fail offline as before.
-    methods: ['GET'],
-    path: '/rest/v1/templates',
-    filters: {
-      select: 'id',
-      status: 'eq.active',
-      is_active: 'eq.true',
-      active_version_id: 'not.is.null',
-      creator_user_id: 'not.is.null',
-      limit: '1',
-    },
-    answer: () => json([], { 'content-range': '*/0' }),
-  },
-  {
-    // hasLiveWebPresets (src/lib/live-media-templates.ts): whether /templates lists a one-tap
-    // template, asked beside the read above. None, for the same reasons, matched by its
-    // one-column select, its filters and its limit of one, so the catalog's own read of the live
-    // presets still fails offline as before.
-    methods: ['GET'],
-    path: '/rest/v1/generation_presets',
-    filters: {
-      select: 'id',
-      status: 'eq.live',
-      available_web: 'eq.true',
-      live_version_id: 'not.is.null',
-      limit: '1',
-    },
-    answer: () => json([], { 'content-range': '*/0' }),
-  },
-  {
     // listLivePresetVersions (src/lib/generation-preset-store.ts): the one-tap templates /templates
     // lists above the community formats. None, so the catalog the specs draw is the one it was,
     // without the offline read's retries; matched by its filters and its limit of fifty.
