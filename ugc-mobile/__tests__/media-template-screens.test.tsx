@@ -68,13 +68,15 @@ vi.mock('expo-router', () => ({
   Stack: { Screen: () => null },
 }));
 
+vi.mock('../components/bundled-clip-loop', () => ({
+  BundledClipLoop: (props: MockProps) => React.createElement('bundled-clip-loop', props),
+}));
+
 vi.mock('lucide-react-native', () => {
   const icon = (name: string) => (props: MockProps) => React.createElement(name, props);
   return {
     ArrowRight: icon('arrow-right'),
     Check: icon('check'),
-    // The catalog's Anime Studio card.
-    Clapperboard: icon('clapperboard'),
     CircleDollarSign: icon('circle-dollar-sign'),
     CircleUserRound: icon('circle-user-round'),
     Download: icon('download'),
@@ -169,8 +171,12 @@ vi.mock('@/lib/env', () => ({
 }));
 vi.mock('@/lib/media', () => ({ pickMedia: vi.fn(), uploadTemplateRunInput: vi.fn() }));
 vi.mock('@/lib/template-run-resume', () => resumeState);
+// A tablet's window: 120pt of margin on each side of the readable column.
+vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 120 }) }));
 
 import { MediaTemplateCatalogScreen, MediaTemplateDetailScreen, MediaTemplateRunScreen } from '../components/media-template-screens';
+import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
+import animeStudioLoop from '../assets/video/anime-studio-loop.mp4';
 import { ApiError } from '../lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import {
@@ -806,6 +812,24 @@ describe('the catalog (01-5)', () => {
       && node.props.accessibilityLabel.startsWith('Anime Studio.'));
     expect(card.length).toBeGreaterThan(0);
     expect(tree.root.findAll((node) => node.props.title === 'No templates yet')).toHaveLength(0);
+  });
+
+  it('plays a clip shipped with the app on the Anime Studio card (owner, 2026-12-22)', async () => {
+    authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    const tree = await mountCatalog();
+    const [loop, ...rest] = hosts(tree, 'bundled-clip-loop');
+    expect(rest).toHaveLength(0);
+    expect(loop.props).toMatchObject({ clip: animeStudioLoop, firstFrame: animeStudioPoster });
+  });
+
+  it('keeps to the readable column on a wide window, where the preview is a shape and not a height', async () => {
+    authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    const tree = await mountCatalog();
+    expect(list(tree).props.contentContainerStyle).toMatchObject({ paddingHorizontal: 16 + 120 });
+    // The clip fills the view it sits in, so that view's style is the preview's shape.
+    const strip = hosts(tree, 'bundled-clip-loop')[0].parent?.parent;
+    expect(strip?.props.style).toMatchObject({ aspectRatio: 2.5, overflow: 'hidden' });
+    expect(strip?.props.style).not.toHaveProperty('height');
   });
 
   it('keeps every card and its poster when a read signs the posters again', async () => {

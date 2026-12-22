@@ -1,51 +1,57 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowRight, Clapperboard, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react-native';
+import { ArrowRight, ChevronDown, Clapperboard, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { MediaPreview } from '@/components/media-preview';
+import { NativeMenu } from '@/components/native-menu';
 import {
   AppText,
-  AppTextInput,
   Card,
-  Kicker,
   Pill,
   PrimaryButton,
   SecondaryButton,
-  SegmentedControl,
   StatusBlock,
 } from '@/components/ui';
+import { announceQueued } from '@/lib/accessibility-announcement';
+import { showActionSheet } from '@/lib/action-sheet';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { withAiDataConsent } from '@/lib/ai-data-consent';
+import {
+  animeStudioSettingsLabel,
+  animeStudioSettingsSpoken,
+  buildAnimeStudioSettingsMenu,
+} from '@/lib/anime-studio-settings-menu';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
+import { withCreditCost } from '@/lib/generation-action-label';
 import { haptic } from '@/lib/haptics';
+import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { pickMedia, uploadPickedMedia } from '@/lib/media';
+import { actionSheetFromMenu } from '@/lib/native-menu';
 import { createPostCreateKey } from '@/lib/post-create-key';
 import { formatCreditAmount } from '@/lib/pricing';
-import { appTheme, mediaColors } from '@/lib/theme';
+import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
-  ANIME_STUDIO_DURATIONS,
   ANIME_STUDIO_IDEA_MAX_CHARS,
   ANIME_STUDIO_IDEA_PLACEHOLDER,
-  ANIME_STUDIO_NAME,
+  ANIME_STUDIO_PAUSED_CODE,
   ANIME_STUDIO_POLL_MS,
-  ANIME_STUDIO_QUALITIES,
   ANIME_STUDIO_TAGLINE,
   animeStudioRunToResume,
   animeStudioStartBody,
+  animeStudioStartFailure,
   isAnimeStudioRunActive,
   keepAnimeStudioRunMedia,
   normalizeAnimeStudioIdea,
   readAnimeStudioRunView,
-  type AnimeStudioDuration,
-  type AnimeStudioQuality,
   type AnimeStudioRunView,
   type AnimeStudioSettings,
   type AnimeStudioStartFrame,
@@ -58,21 +64,22 @@ type PickedFrame = { uri: string; mimeType: string | null; fileName: string | nu
 type StartState =
   | { phase: 'idle' }
   | { phase: 'uploading' | 'starting' }
-  | { phase: 'short'; cost: number | null }
   | { phase: 'error'; message: string };
 
 function errorCode(error: unknown): string | null {
   return error instanceof ApiError && typeof error.code === 'string' ? error.code : null;
 }
 
-const PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
 const PAUSED_WORDS = 'Anime Studio is paused for now.';
 const NO_ANSWER_WORDS = 'No answer came back. Press Try again: the same scene is never started twice.';
+const ONE_PRICE_WORDS = 'One price. If a try is refused, we film it again free.';
+/** Room for three lines before the box grows with the words. */
+const IDEA_MIN_HEIGHT = 96;
 
-/** The new price a refused start names (409 `cost_changed`), when it names one. */
-function changedCost(error: unknown): number | null {
-  if (!(error instanceof ApiError) || error.code !== 'cost_changed') return null;
-  const value = (error.details as { costCredits?: unknown } | undefined)?.costCredits;
+/** A figure a refused start names in its answer, when the refusal is `code` and it names one. */
+function refusedFigure(error: unknown, code: string, figure: 'costCredits' | 'remainingCredits'): number | null {
+  if (!(error instanceof ApiError) || error.code !== code) return null;
+  const value = (error.details as Record<string, unknown> | undefined)?.[figure];
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
@@ -80,11 +87,17 @@ function changedCost(error: unknown): number | null {
  * Anime Studio in the app (docs/plans/anime-studio-plan-2026-12-21.md): an idea, an optional start
  * frame and one price. The server writes, draws, films and refilms after a refusal on its own; the
  * screen starts the run and follows it. The web's page is `src/components/templates/AnimeStudioClient.tsx`.
+ *
+ * One box, one button and one line under it (owner, 2026-12-22: "can we make this layout simpler").
+ * The header names the screen, the box holds everything a scene is made from, the button is whatever
+ * can be done next, and the line under it says why. While a scene is being made, nothing in the box
+ * could be used, so the scene's card stands in its place.
  */
 export function AnimeStudioScreen() {
   const theme = useAppTheme();
-  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
-  const { api, user, identityUserId, credits, refreshProfile } = useAuth();
+  const column = useReadableColumn();
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen + column.inset);
+  const { api, user, identityUserId, credits, refreshProfile, updateCredits } = useAuth();
   const queryClient = useQueryClient();
   const signedIn = Boolean(user);
   const userId = user?.id ?? null;
@@ -134,7 +147,7 @@ export function AnimeStudioScreen() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setQuoteError(errorCode(error) === PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
+        setQuoteError(errorCode(error) === ANIME_STUDIO_PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
       });
     return () => controller.abort();
   }, [api, frame, settings, signedIn, quoteAttempt]);
@@ -183,6 +196,23 @@ export function AnimeStudioScreen() {
   const canMake = cleanIdea.length > 0 && price !== null && !busy;
   // Owner, 2026-11-02: a balance known to be short of the scene is sold credits in Make it's place.
   const short = signedIn && !pending && credits !== null && price !== null && credits < price;
+  // A scene being made stands in the box's place, but never over a start of this screen's own that
+  // is on its way or has failed: what became of that one is said in the box.
+  const showsBox = !runActive || start.phase !== 'idle';
+  // Under the button: why it is not Make it, else what the price covers, which gives way to an error.
+  const line = signedIn && quoteError
+    ? quoteError
+    : short && price !== null && credits !== null
+      ? `This scene costs ${formatCreditAmount(price)} credits, and your balance is ${formatCreditAmount(credits)}.`
+      : start.phase === 'error' ? null : ONE_PRICE_WORDS;
+
+  const changeSettings = useCallback((change: Partial<AnimeStudioSettings>) => {
+    // The value in use picked again changes nothing, so the price is not asked for again.
+    setSettings((current) => {
+      const next = { ...current, ...change };
+      return next.durationSeconds === current.durationSeconds && next.quality === current.quality ? current : next;
+    });
+  }, []);
 
   const chooseFrame = useCallback(async () => {
     const asset = await pickMedia('image');
@@ -192,6 +222,7 @@ export function AnimeStudioScreen() {
 
   const make = useCallback(async () => {
     if (!canMake || price === null) return;
+    Keyboard.dismiss();
     keyRef.current ??= createPostCreateKey();
     const idempotencyKey = keyRef.current;
     let startFrame: AnimeStudioStartFrame | null = null;
@@ -226,25 +257,36 @@ export function AnimeStudioScreen() {
       );
     } catch (error) {
       const code = errorCode(error);
-      const status = error instanceof ApiError ? error.status : 0;
-      // No answer, or a fault before one: the scene may have started, so the key is kept.
-      if (status === 0 || (status >= 500 && code !== PAUSED_CODE)) {
+      const failure = animeStudioStartFailure(error instanceof ApiError ? error.status : 0, code);
+      if (failure === 'unknown') {
         setPending(true);
         setStart({ phase: 'error', message: NO_ANSWER_WORDS });
         return;
       }
-      // A refusal started nothing: the next press is a new scene.
-      keyRef.current = null;
-      setPending(false);
+      // A refusal started nothing: the next press is a new scene. An answer given before the key was
+      // looked at says nothing of a start sent before, so its key and its lock stay as they are.
+      if (failure === 'refused') {
+        keyRef.current = null;
+        setPending(false);
+      }
       if (code === 'INSUFFICIENT_CREDITS') {
-        setStart({ phase: 'short', cost: price });
+        // The server's count becomes the balance, as an unlock's does (`lib/use-bundle-unlock.ts`):
+        // credits are sold here for as long as it is short of the price, and no longer.
+        const counted = refusedFigure(error, code, 'remainingCredits');
+        if (counted === null) {
+          setStart({ phase: 'error', message: 'You need more credits for this scene. Nothing was charged.' });
+          void refreshProfile();
+        } else {
+          updateCredits(counted);
+          setStart({ phase: 'idle' });
+        }
         return;
       }
-      const newPrice = changedCost(error);
+      const newPrice = refusedFigure(error, 'cost_changed', 'costCredits');
       if (newPrice !== null) setPrice(newPrice);
       setStart({
         phase: 'error',
-        message: code === PAUSED_CODE
+        message: code === ANIME_STUDIO_PAUSED_CODE
           ? PAUSED_WORDS
           : error instanceof ApiError ? error.message : 'This scene could not be started. Try again in a moment.',
       });
@@ -265,8 +307,10 @@ export function AnimeStudioScreen() {
     setRun(started);
     setIdea('');
     setFrame(null);
+    // The button that was pressed has gone with its box: say what took its place.
+    announceQueued(started.stageLabel);
     afterCharge();
-  }, [afterCharge, api, canMake, cleanIdea, frame, price, settings]);
+  }, [afterCharge, api, canMake, cleanIdea, frame, price, refreshProfile, settings, updateCredits]);
 
   const resume = useCallback(() => {
     if (!run || resuming) return;
@@ -275,7 +319,11 @@ export function AnimeStudioScreen() {
     api.resumeAnimeStudioRun(run.id)
       .then((answer) => {
         const next = readAnimeStudioRunView(answer.run);
-        if (next) setRun((current) => keepAnimeStudioRunMedia(current, next));
+        if (!next) return;
+        setRun((current) => keepAnimeStudioRunMedia(current, next));
+        // It takes the box's place again, and what a refused start had said goes with the box. A start
+        // whose answer was lost keeps it, for its Try again.
+        if (!pending) setStart((current) => (current.phase === 'error' ? { phase: 'idle' } : current));
       })
       .catch((error: unknown) => {
         if (errorCode(error) === 'INSUFFICIENT_CREDITS') {
@@ -283,7 +331,7 @@ export function AnimeStudioScreen() {
           return;
         }
         setResumeError(
-          errorCode(error) === PAUSED_CODE
+          errorCode(error) === ANIME_STUDIO_PAUSED_CODE
             ? PAUSED_WORDS
             : error instanceof ApiError && error.status > 0 && error.status < 500
               ? error.message
@@ -291,7 +339,7 @@ export function AnimeStudioScreen() {
         );
       })
       .finally(() => setResuming(false));
-  }, [api, resuming, run]);
+  }, [api, pending, resuming, run]);
 
   return (
     <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
@@ -302,114 +350,172 @@ export function AnimeStudioScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: appTheme.spacing.screen, ...sidePadding, gap: appTheme.spacing.section, paddingBottom: 48 }}
     >
-      <View style={{ gap: 8 }}>
-        <Kicker>Template</Kicker>
-        <AppText variant="pageTitle" heading>{ANIME_STUDIO_NAME}</AppText>
-        <AppText variant="body" color="muted">{ANIME_STUDIO_TAGLINE}</AppText>
-      </View>
-
       {run ? <RunCard run={run} onResume={resume} resuming={resuming} resumeError={resumeError} /> : null}
 
-      <View style={{ gap: 16 }}>
-        <AppTextInput
-          label="Your idea"
-          value={idea}
-          onChangeText={setIdea}
-          placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER}
-          maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
-          multiline
-          editable={!locked}
-        />
-
-        <View style={{ gap: 8 }}>
-          <AppText variant="label">Start frame (optional)</AppText>
-          <AppText variant="caption" color="muted">Leave it empty and the studio draws one when the scene needs it.</AppText>
-          {frame ? (
-            <View style={{ width: 200, aspectRatio: 16 / 9, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden' }}>
-              <Image source={{ uri: frame.uri }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Remove the start frame"
-                hitSlop={8}
-                disabled={locked}
-                onPress={() => setFrame(null)}
-                style={{ position: 'absolute', top: 4, right: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <View style={{ borderRadius: appTheme.radii.pill, padding: 6, backgroundColor: mediaColors.mediaChip }}>
-                  <X color={mediaColors.onMedia} size={appTheme.icon.sm} />
-                </View>
-              </Pressable>
-            </View>
-          ) : (
-            <SecondaryButton label="Add a picture" icon={ImagePlus} disabled={locked} onPress={() => void chooseFrame()} />
-          )}
-        </View>
-
-        <View style={{ gap: 8 }}>
-          <AppText variant="label">Length</AppText>
-          <SegmentedControl
-            accessibilityLabel="Length"
-            options={ANIME_STUDIO_DURATIONS.map((value) => ({ value: String(value), label: `${value} s` }))}
-            value={String(settings.durationSeconds)}
-            disabled={locked}
-            onChange={(value) => setSettings((current) => ({ ...current, durationSeconds: Number(value) as AnimeStudioDuration }))}
+      {showsBox ? (
+        <View style={{ gap: appTheme.spacing.card }}>
+          <AppText variant="body" color="muted">{ANIME_STUDIO_TAGLINE}</AppText>
+          <IdeaBox
+            idea={idea}
+            onChangeIdea={setIdea}
+            frame={frame}
+            onAddFrame={() => void chooseFrame()}
+            onRemoveFrame={() => setFrame(null)}
+            settings={settings}
+            onChangeSettings={changeSettings}
+            locked={locked}
           />
-        </View>
-        <View style={{ gap: 8 }}>
-          <AppText variant="label">Quality</AppText>
-          <SegmentedControl
-            accessibilityLabel="Quality"
-            options={ANIME_STUDIO_QUALITIES.map((value) => ({ value, label: value }))}
-            value={settings.quality}
-            disabled={locked}
-            onChange={(value) => setSettings((current) => ({ ...current, quality: value as AnimeStudioQuality }))}
-          />
-        </View>
-
-        {signedIn && quoteError ? (
-          <View style={{ gap: 10 }}>
-            <AppText variant="caption" color="muted">{quoteError}</AppText>
-            <SecondaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
-          </View>
-        ) : null}
-        {short && price !== null && credits !== null ? (
-          <View style={{ gap: 10 }}>
-            <StatusBlock
-              tone="neutral"
-              title="More credits needed"
-              body={`This scene costs ${formatCreditAmount(price)} credits, and your balance is ${formatCreditAmount(credits)}.`}
+          {!signedIn ? (
+            <PrimaryButton
+              label="Sign in to make it"
+              trailingIcon={ArrowRight}
+              onPress={() => router.push({ pathname: '/auth', params: { returnTo: RETURN_TO } } as never)}
             />
+          ) : quoteError ? (
+            <PrimaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
+          ) : short ? (
             <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
-          </View>
-        ) : signedIn ? (
-          <PrimaryButton
-            label={price === null ? 'Make it' : pending ? `Try again · ${price} credits` : `Make it · ${price} credits`}
-            loadingLabel={start.phase === 'uploading' ? 'Uploading…' : 'Starting…'}
-            loading={start.phase === 'uploading' || start.phase === 'starting'}
-            disabled={!canMake}
-            icon={Sparkles}
-            onPress={() => void withAiDataConsent(() => void make())}
-          />
-        ) : (
-          <PrimaryButton
-            label="Sign in to make it"
-            trailingIcon={ArrowRight}
-            onPress={() => router.push({ pathname: '/auth', params: { returnTo: RETURN_TO } } as never)}
-          />
-        )}
-        <AppText variant="caption" color="muted">
-          One price for the whole scene. If a try is refused, the studio adjusts the scene and films it again at no extra cost.
-        </AppText>
-        {start.phase === 'error' ? <StatusBlock tone="danger" title={start.message} /> : null}
-        {start.phase === 'short' ? (
-          <View style={{ gap: 10 }}>
-            <StatusBlock tone="warning" title="Not enough credits for this scene" body={start.cost !== null ? `It costs ${start.cost} credits. Nothing was charged.` : 'Nothing was charged.'} />
-            <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
-          </View>
-        ) : null}
-      </View>
+          ) : (
+            <PrimaryButton
+              label={withCreditCost(pending ? 'Try again' : 'Make it', price)}
+              loadingLabel={start.phase === 'uploading' ? 'Uploading…' : 'Starting…'}
+              loading={start.phase === 'uploading' || start.phase === 'starting'}
+              disabled={!canMake}
+              icon={Sparkles}
+              onPress={() => void withAiDataConsent(() => void make())}
+            />
+          )}
+          {line ? (
+            <AppText variant="caption" color="muted" accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>{line}</AppText>
+          ) : null}
+          {start.phase === 'error' ? <StatusBlock tone="danger" title={start.message} /> : null}
+        </View>
+      ) : null}
     </KeyboardInsetScrollView>
     </KeyboardAvoidingArea>
+  );
+}
+
+/**
+ * Everything a scene is made from, in one box: the idea, and under it the start frame and a chip
+ * with the length and quality, which opens their menu (`lib/anime-studio-settings-menu.ts`).
+ */
+function IdeaBox({ idea, onChangeIdea, frame, onAddFrame, onRemoveFrame, settings, onChangeSettings, locked }: {
+  idea: string;
+  onChangeIdea: (idea: string) => void;
+  frame: PickedFrame | null;
+  onAddFrame: () => void;
+  onRemoveFrame: () => void;
+  settings: AnimeStudioSettings;
+  onChangeSettings: (change: Partial<AnimeStudioSettings>) => void;
+  /** A start is on its way, or its answer was lost: what it was started from stays as it is. */
+  locked: boolean;
+}) {
+  const theme = useAppTheme();
+  const [focused, setFocused] = useState(false);
+  const menu = buildAnimeStudioSettingsMenu(settings, onChangeSettings);
+  const settingsSpoken = `Length and quality, ${animeStudioSettingsSpoken(settings)}`;
+  return (
+    <View
+      style={{
+        borderRadius: appTheme.radii.xl,
+        borderCurve: 'continuous',
+        // A field's full ring, drawn round a box this size, outweighed the button under it.
+        borderWidth: 1,
+        borderColor: focused ? theme.state.focus.color : theme.colors.border,
+        backgroundColor: theme.colors.panel,
+      }}
+    >
+      <TextInput
+        accessibilityLabel="Your idea"
+        accessibilityState={{ disabled: locked }}
+        value={idea}
+        onChangeText={onChangeIdea}
+        placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER}
+        placeholderTextColor={theme.colors.faint}
+        selectionColor={theme.colors.primary}
+        maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
+        maxFontSizeMultiplier={appTheme.typeScale.control}
+        multiline
+        textAlignVertical="top"
+        editable={!locked}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={{
+          minHeight: IDEA_MIN_HEIGHT,
+          color: locked ? theme.colors.muted : theme.colors.text,
+          ...fieldTypeStyle('body', true),
+          paddingHorizontal: appTheme.spacing.card,
+          paddingTop: appTheme.spacing.card,
+          paddingBottom: appTheme.spacing.gap,
+        }}
+      />
+      <View
+        style={{
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: appTheme.spacing.compact,
+          padding: appTheme.spacing.gap,
+          paddingTop: 0,
+        }}
+      >
+        {frame ? (
+          <StartFrame uri={frame.uri} locked={locked} onRemove={onRemoveFrame} />
+        ) : (
+          <SecondaryButton label="Start frame" accessibilityLabel="Add a start frame" icon={ImagePlus} disabled={locked} onPress={onAddFrame} />
+        )}
+        <NativeMenu
+          model={menu}
+          trigger="button"
+          disabled={locked}
+          accessibilityLabel={settingsSpoken}
+          accessibilityHint="Chooses the length and quality"
+          renderButton={(open) => (
+            <SecondaryButton
+              label={animeStudioSettingsLabel(settings)}
+              trailingIcon={ChevronDown}
+              accessibilityLabel={settingsSpoken}
+              accessibilityHint="Chooses the length and quality"
+              disabled={locked}
+              onPress={open}
+            />
+          )}
+          onFallbackPress={() => showActionSheet(actionSheetFromMenu('Length and quality', menu))}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** The picked frame, as tall as the button it replaces, so the box keeps its height. */
+function StartFrame({ uri, locked, onRemove }: { uri: string; locked: boolean; onRemove: () => void }) {
+  return (
+    <View
+      style={{
+        height: appTheme.touch.default,
+        aspectRatio: 16 / 9,
+        borderRadius: appTheme.radii.sm,
+        borderCurve: 'continuous',
+        overflow: 'hidden',
+        opacity: locked ? appTheme.opacity.disabled : 1,
+      }}
+    >
+      <Image source={{ uri }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Remove the start frame"
+        accessibilityState={{ disabled: locked }}
+        disabled={locked}
+        onPress={onRemove}
+        style={{ position: 'absolute', top: 0, right: 0, width: MIN_HIT_TARGET_PT, height: MIN_HIT_TARGET_PT, alignItems: 'flex-end', padding: appTheme.spacing.unit }}
+      >
+        <View style={{ borderRadius: appTheme.radii.pill, padding: appTheme.spacing.unit, backgroundColor: mediaColors.mediaChip }}>
+          <X color={mediaColors.onMedia} size={appTheme.icon.xs} />
+        </View>
+      </Pressable>
+    </View>
   );
 }
 
@@ -436,7 +542,7 @@ function RunCard({ run, onResume, resuming, resumeError }: {
           <AppText variant="cardTitle" heading numberOfLines={2}>{run.title ?? run.idea}</AppText>
           <AppText variant="bodySm" color="muted" accessibilityLiveRegion="polite">{run.stageLabel}</AppText>
         </View>
-        <Pill label={`${run.settings.durationSeconds} s · ${run.settings.quality}`} />
+        <Pill label={animeStudioSettingsLabel(run.settings)} />
       </View>
       {run.video?.url ? (
         <MediaPreview url={run.video.url} kind="video" height={200} />

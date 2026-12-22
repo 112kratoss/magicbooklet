@@ -1,4 +1,4 @@
-import { FilePlus2, Sparkles } from 'lucide-react-native';
+import { ChevronRight, FilePlus2, LayoutTemplate, Sparkles } from 'lucide-react-native';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import {
@@ -7,6 +7,7 @@ import {
   Modal,
   type ModalProps,
   Pressable,
+  ScrollView,
   Text,
   useWindowDimensions,
   View,
@@ -18,6 +19,7 @@ import { IconButton } from '@/components/ui';
 import { placeMenuBeside, type MenuRect } from '@/lib/anchored-menu-layout';
 import {
   CREATE_MENU_ACTIONS,
+  CREATE_MENU_TEMPLATES,
   createMenuSheetFrame,
   type CreateMenuAction,
   type CreateMenuActionId,
@@ -298,7 +300,10 @@ function CreateMenuHeading({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Generate and Post, side by side, the same in both forms. */
+/**
+ * Generate and Post, side by side, then Templates as a row as wide as the
+ * two: the same in both forms.
+ */
 function CreateMenuChoices({
   chosen,
   tileWidth,
@@ -309,17 +314,96 @@ function CreateMenuChoices({
   onAction: (id: CreateMenuActionId) => void;
 }) {
   return (
-    <View style={{ marginTop: 20, flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
-      {CREATE_MENU_ACTIONS.map((action) => (
-        <MenuActionButton
-          key={action.id}
-          action={action}
-          chosen={chosen === action.id}
-          width={tileWidth}
-          onPress={() => onAction(action.id)}
-        />
-      ))}
+    <View style={{ marginTop: 20, gap: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+        {CREATE_MENU_ACTIONS.map((action) => (
+          <MenuActionButton
+            key={action.id}
+            action={action}
+            chosen={chosen === action.id}
+            width={tileWidth}
+            onPress={() => onAction(action.id)}
+          />
+        ))}
+      </View>
+      <MenuToolRow
+        action={CREATE_MENU_TEMPLATES}
+        chosen={chosen === CREATE_MENU_TEMPLATES.id}
+        width={tileWidth * 2 + 12}
+        onPress={() => onAction(CREATE_MENU_TEMPLATES.id)}
+      />
     </View>
+  );
+}
+
+/** A place opened by its name: its icon, its name and what it holds, and the way in. */
+function MenuToolRow({
+  action,
+  chosen,
+  width,
+  onPress,
+}: {
+  action: CreateMenuAction;
+  chosen: boolean;
+  width: number;
+  onPress: () => void;
+}) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={action.label}
+      accessibilityHint={action.body}
+      onPress={onPress}
+      style={({ pressed }) => {
+        // Held as pressed while the screen it opens is built under the menu, as the tiles are.
+        const held = pressed || chosen;
+        return {
+          width,
+          alignSelf: 'center',
+          minHeight: 72,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          borderRadius: appTheme.radii.lg,
+          borderCurve: 'continuous',
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          backgroundColor: held ? theme.colors.surfaceStrong : theme.colors.panelSoft,
+          opacity: held ? appTheme.opacity.pressed : 1,
+        };
+      }}
+    >
+      <View
+        style={{
+          width: 48,
+          height: 48,
+          borderRadius: appTheme.radii.pill,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.colors.surfaceStrong,
+        }}
+      >
+        <LayoutTemplate size={appTheme.icon.feature} color={theme.colors.text} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.7}
+          maxFontSizeMultiplier={appTheme.typeScale.control}
+          style={{ color: theme.colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800' }}
+        >
+          {action.label}
+        </Text>
+        <Text numberOfLines={2} style={{ color: theme.colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '600' }}>
+          {action.body}
+        </Text>
+      </View>
+      <ChevronRight size={appTheme.icon.sm} color={theme.colors.muted} />
+    </Pressable>
   );
 }
 
@@ -372,6 +456,11 @@ function CreateMenuPopover({
     bottom: area.height - insets.bottom - POPOVER_MARGIN,
   };
   const width = Math.max(0, Math.min(POPOVER_WIDTH, bounds.right - bounds.left));
+  // Held to the room between the window's bars: on a phone held sideways (a
+  // Galaxy S24 is 360pt tall) the menu with Templates under its two tiles is
+  // taller than that, so its choices scroll under the heading rather than
+  // running off the window.
+  const room = Math.max(0, bounds.bottom - bounds.top);
   const placement = frame && panelSize
     ? placeMenuBeside({
       // The control was measured in the window and the panel is placed in this
@@ -494,6 +583,7 @@ function CreateMenuPopover({
           {
             position: 'absolute',
             width,
+            maxHeight: room,
             overflow: 'hidden',
             borderRadius: appTheme.radii.xl,
             borderCurve: 'continuous',
@@ -516,7 +606,9 @@ function CreateMenuPopover({
         ]}
       >
         <CreateMenuHeading onClose={onClose} />
-        <CreateMenuChoices chosen={chosen} tileWidth={Math.max(116, (width - 52) / 2)} onAction={onAction} />
+        <ScrollView testID="create-menu-popover-choices" style={{ flexShrink: 1 }} bounces={false} keyboardShouldPersistTaps="handled">
+          <CreateMenuChoices chosen={chosen} tileWidth={Math.max(116, (width - 52) / 2)} onAction={onAction} />
+        </ScrollView>
       </AnimatedView>
     </View>
   );

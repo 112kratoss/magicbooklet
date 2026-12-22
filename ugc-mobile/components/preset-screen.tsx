@@ -1,10 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { ArrowRight, Clapperboard, Image as ImageIcon, RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react-native';
+import { ArrowRight, Image as ImageIcon, RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 
+import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
+import animeStudioLoop from '../assets/video/anime-studio-loop.mp4';
+
+import { BundledClipLoop } from '@/components/bundled-clip-loop';
 import { MediaPreview } from '@/components/media-preview';
 import { SideInsetArea } from '@/components/side-inset-area';
 import { AppText, Card, Kicker, Pill, PrimaryButton, SecondaryButton, StatusBlock } from '@/components/ui';
@@ -734,7 +738,18 @@ export function PresetCatalogCard({ preset }: { preset: PresetSummary }) {
   );
 }
 
-/** Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. */
+/**
+ * The shape of the preview on Anime Studio's card: a strip, about 140pt tall on a phone, so the card
+ * stays short. A shape and not a height, so a wider card never cuts the clip down to its middle.
+ */
+const ANIME_STUDIO_PREVIEW_ASPECT_RATIO = 2.5;
+
+/**
+ * Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. Its preview
+ * plays by itself and ships with the app: a few seconds of a clip of ours with characters of its
+ * own (owner, 2026-12-22). Shorter than a one-tap template's card, by the owner's word the same day:
+ * a lower preview, and the name, "New" and the way in on one line, which wraps for larger text.
+ */
 export function AnimeStudioCatalogCard() {
   const theme = useAppTheme();
   return (
@@ -745,19 +760,19 @@ export function AnimeStudioCatalogCard() {
       style={({ pressed }) => ({ opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
       <Card padding="sm" style={{ gap: 10 }}>
-        <View style={{ height: 160, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
-          <Clapperboard color={theme.colors.textSecondary} size={appTheme.icon.feature} />
+        <View style={{ aspectRatio: ANIME_STUDIO_PREVIEW_ASPECT_RATIO, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong }}>
+          <BundledClipLoop clip={animeStudioLoop} firstFrame={animeStudioPoster} />
         </View>
         <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <AppText variant="cardTitle" heading numberOfLines={2}>{ANIME_STUDIO_NAME}</AppText>
-          <AppText variant="bodySm" color="muted" numberOfLines={2}>{ANIME_STUDIO_TAGLINE}</AppText>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
+            <AppText variant="cardTitle" heading>{ANIME_STUDIO_NAME}</AppText>
             <Pill label="New" />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
               <AppText variant="label">Make a scene</AppText>
               <ArrowRight color={theme.colors.text} size={appTheme.icon.sm} />
             </View>
           </View>
+          <AppText variant="bodySm" color="muted" numberOfLines={2}>{ANIME_STUDIO_TAGLINE}</AppText>
         </View>
       </Card>
     </Pressable>

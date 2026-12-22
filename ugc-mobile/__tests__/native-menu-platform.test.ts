@@ -54,6 +54,23 @@ describe('the iOS menu', () => {
     expect(ios).toMatch(/<Host\b[^>]*ignoreSafeArea="all"/);
   });
 
+  // A chip that shows the value its menu picks (Anime Studio's "10 s · 480p"):
+  // its width follows its words and the text size, so React Native draws it.
+  it('lies clear over a button with words of its own, and is all of it that answers', () => {
+    const covered = ios.slice(ios.indexOf("if (trigger === 'button')"), ios.indexOf('const slop ='));
+    expect(covered).toMatch(/<View style=\{style\} \{\.\.\.nativeMenuTriggerTouchProps\}>/);
+    // One button to a finger and to VoiceOver: the app's own is only seen.
+    expect(covered).toMatch(/<View pointerEvents="none" accessibilityElementsHidden>\s*\{renderButton\(pressedByTheMenu\)\}/);
+    expect(covered).toMatch(/<Host\b[^>]*ignoreSafeArea="all" style=\{StyleSheet\.absoluteFill\}/);
+    // A clear shape takes no touch in SwiftUI unless its shape is given to it.
+    expect(covered).toContain("modifiers.foregroundStyle('transparent')");
+    expect(covered).toContain('modifiers.contentShape(modifiers.shapes.rectangle())');
+  });
+
+  it('opens nothing from a button its screen has disabled', () => {
+    expect(ios).toMatch(/if \(props\.disabled\) return <View style=\{props\.style\}>\{props\.renderButton\(pressedByTheMenu\)\}<\/View>;/);
+  });
+
   it('never evaluates Expo UI in a binary without it', () => {
     expect(ios).toMatch(/if \(!isNativeMenuAvailable\(\) \|\| !hasNativeMenuItems\(props\.model\)\)/);
     expect(ios).not.toMatch(/^import .*'@expo\/ui/m);
