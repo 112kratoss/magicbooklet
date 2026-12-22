@@ -46,6 +46,8 @@ describe('credit mutation security boundary', () => {
     const signatures = [
       'start_ai_usage_event(uuid, integer, text, text, text, text, text, text)',
       'settle_ai_usage_event(uuid, text, text, jsonb, text)',
+      'start_held_ai_usage_event(uuid, integer, text, text, text, text, text, text)',
+      'settle_held_ai_usage_event(uuid, integer, text, jsonb)',
       'start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text)',
       // The one-tap templates' version of the start (20261130190651), which replaced the one above.
       'start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text, uuid)',
