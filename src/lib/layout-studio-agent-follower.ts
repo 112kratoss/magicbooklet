@@ -6,7 +6,7 @@
 // version already waits for its creator, a clip is being drawn or stored). Every 3 s at first and
 // after each change, every 15 s once two minutes have been quiet. A tab coming back to the front
 // asks at once, and asks as well whether the agent still can, as one question every ten minutes
-// does. An ended session stops the questions until the tab is come back to. An account with no
+// does. An ended session stops the questions until the page has another or the tab is come back to. An account with no
 // agent asks nothing, ever: a studio opened before one was connected learns of it from a note the
 // consent page leaves in this browser. That note comes before the grant does, so for the ten
 // minutes after it a "no" is asked about again, at the slow pace. What to do with a newer version is the save coordinator's. No React, no DOM.
@@ -45,6 +45,8 @@ export interface LayoutAgentFollower {
   start(): () => void;
   /** The tab came to the front or went behind. */
   visibilityChanged(): void;
+  /** The page was handed a session: questions an ended one had stopped begin again. */
+  sessionChanged(): void;
   /** A page beside this one left the note that an agent was allowed. */
   agentAllowed(): void;
 }
@@ -68,7 +70,9 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
   let askWhetherConnected = false;
   /** When the server last said that an agent can act. */
   let confirmedAt = now();
-  /** The session has ended: nothing is asked until the tab is come back to. */
+  /** Since when no answer has said whether an agent can act, though it was asked. */
+  let unreadSince: number | null = null;
+  /** The session has ended: nothing is asked until the page has another or the tab is come back to. */
   let signedOut = false;
   /** A layout that is gone, or no longer this account's: the next save says so. */
   let gone: string | null = null;
@@ -77,11 +81,15 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
     if (timer !== null) clearTimer(timer);
     timer = null;
   };
-  /** An agent was allowed in this browser that the server has not spoken of yet, or did not know a moment ago. */
-  const connecting = (): boolean =>
-    !connected &&
-    options.connectedAfter !== undefined &&
-    (options.connectedAfter(unconnectedSince) || options.connectedAfter(now() - LAYOUT_FOLLOW_CONNECTING_FOR_MS));
+  /**
+   * An agent was allowed in this browser that the server has not spoken of yet, or did not know a
+   * moment ago. A server that cannot say is asked for ten minutes, and again when the tab is come back to.
+   */
+  const connecting = (): boolean => {
+    if (connected || !options.connectedAfter) return false;
+    const recently = now() - LAYOUT_FOLLOW_CONNECTING_FOR_MS;
+    return options.connectedAfter(recently) || (options.connectedAfter(unconnectedSince) && (unreadSince === null || unreadSince > recently));
+  };
   const watching = (): boolean => running && !signedOut && options.isVisible() && (connected || connecting());
   const schedule = (): void => {
     cancel();
@@ -111,6 +119,8 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
     try {
       const answer = await api.version(id, { agent: withConnection });
       if (!running) return;
+      if (answer.ok && answer.agentConnected !== undefined) unreadSince = null;
+      else if (withConnection) unreadSince ??= askedAt;
       if (answer.ok) {
         // Left out where the server could not read it: it is asked for again.
         if (answer.agentConnected !== undefined) {
@@ -146,6 +156,7 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
   const look = (): void => {
     if (!options.isVisible()) return cancel();
     signedOut = false;
+    unreadSince = null;
     if (!watching()) return;
     askWhetherConnected = true;
     lastNews = now();
@@ -164,6 +175,9 @@ export function createLayoutAgentFollower(options: LayoutAgentFollowerOptions): 
       };
     },
     visibilityChanged: look,
+    sessionChanged() {
+      if (signedOut) look();
+    },
     agentAllowed: look,
   };
 }

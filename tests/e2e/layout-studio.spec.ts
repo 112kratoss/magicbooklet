@@ -770,8 +770,8 @@ test.describe('Layout Studio', () => {
   test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
     const server = await standInLayoutServer(page);
     await openStudio(page);
-    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
-    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const state = () => askStudio(page, (studio) => studio.state());
+    const counts = () => askStudio(page, (studio) => studio.counts());
     // Stored by a first change, so there is a layout an agent could reach.
     await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
     const name = page.getByLabel('Name', { exact: true });

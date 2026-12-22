@@ -197,7 +197,10 @@ export default function LayoutStudioClient({
   // nothing about it lives at module level. The page gives each layout a studio of its own (a key).
   const { session } = useAuth();
   const [studio] = useState(() => createStudio(open, session, agentConnected, onStored));
-  useEffect(() => studio.requests.hold(session), [studio, session]);
+  useEffect(() => {
+    studio.requests.hold(session);
+    if (session) studio.follower.sessionChanged();
+  }, [studio, session]);
   const { store, saves, follower, openId } = studio;
 
   // Leaving for another page of the app, by a link or by Back, asks first where it would lose

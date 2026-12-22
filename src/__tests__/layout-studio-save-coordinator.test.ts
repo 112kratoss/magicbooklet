@@ -454,6 +454,16 @@ describe("an agent's change to the open layout", () => {
     expect(await saves.takeAgentChange(6)).toBe('taken');
   });
 
+  it('waits while a clip that was not stored can be sent again from Deliver, and no longer once the creator is elsewhere', async () => {
+    const { store, api, saves } = studio({ ...stored, mode: 'deliver' });
+    const doc = store.getState().doc!;
+    store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'failed', clip: { doc } as LayoutStudioState['deliver']['clip'] } });
+    api.load.mockResolvedValue(newer(doc));
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    store.setState({ mode: 'stage' });
+    expect(await saves.takeAgentChange(6)).toBe('taken');
+  });
+
   it('does not bring the choice up in the middle of a drag', async () => {
     const { controller, saves, busy } = studio(stored);
     controller.setLabel('kenji', 'Mine');
