@@ -23,6 +23,7 @@ const DRAFT = {
     { generationId: B, mediaKind: 'image' as const, previewUrl: null, creation: { generationId: B, model: 'nano-banana-2', modelLabel: 'Nano Banana 2.0' } },
   ],
   suggestedTitle: 'Kling 4.0 and Nano Banana 2.0',
+  isNsfw: false,
 };
 
 function handlers(loadCreationPostDraft = vi.fn(async () => DRAFT)) {
@@ -52,7 +53,12 @@ describe('GET /api/posts/creation-draft', () => {
     const response = await route.GET(request(`?generationIds=${B},${A}`));
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
-    await expect(response.json()).resolves.toEqual({ success: true, items: DRAFT.items, suggestedTitle: DRAFT.suggestedTitle });
+    await expect(response.json()).resolves.toEqual({ success: true, items: DRAFT.items, suggestedTitle: DRAFT.suggestedTitle, isNsfw: false });
+
+    // Max review of PR 1156, finding 1: a creation marked mature on its own post marks the post
+    // that holds it, and the composer is told so it can say so before the publish.
+    const mature = handlers(vi.fn(async () => ({ ...DRAFT, isNsfw: true })));
+    await expect((await mature.GET(request(`?generationIds=${A},${B}`))).json()).resolves.toMatchObject({ isNsfw: true });
     expect(route.loadCreationPostDraft).toHaveBeenCalledWith({
       adminSupabase: route.serviceClient,
       ownerUserId: 'user-1',

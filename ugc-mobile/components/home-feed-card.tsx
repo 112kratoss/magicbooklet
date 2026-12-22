@@ -28,7 +28,7 @@ import { showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems } from '@/lib/immersive-preview-view-model';
 import type { NativeMenuModel } from '@/lib/native-menu';
 import { remixWithModelLabel } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { creationInView, holdsCreations } from '@/lib/post-creations';
+import { creationInView, feedCardMediaIndex, holdsCreations } from '@/lib/post-creations';
 import { readRemixCredit } from '@/lib/remix-credit/remix-credit';
 import { getShowcasePreviewMediaItems } from '@/lib/showcase-media';
 import type { ShowcaseMediaItem } from '@/lib/types';
@@ -124,7 +124,12 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   const mediaItems = getShowcasePreviewMediaItems(card.item);
   // A post of several creations: Remix starts from the one in view, which the chip over the
   // media names. A place whose creation was deleted has nothing to start from.
-  const [mediaIndex, setMediaIndex] = useState(0);
+  // The place is kept with the post it was reported for: the list reuses this card for another
+  // post without mounting it again (FlashList), and a place left over from the last post made
+  // Remix start a creation the chip did not name (max review of PR 1156, finding 7).
+  const [placeInPost, setPlaceInPost] = useState({ postId: card.id, index: 0 });
+  const mediaIndex = feedCardMediaIndex(placeInPost, card.id);
+  const setMediaIndex = (index: number) => setPlaceInPost({ postId: card.id, index });
   const severalCreations = holdsCreations(mediaItems);
   const creationShown = creationInView(mediaItems, mediaIndex);
   // Home's speaker (lib/feed-sound.ts): over a clip that is playing and has

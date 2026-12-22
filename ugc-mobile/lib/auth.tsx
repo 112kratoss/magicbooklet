@@ -83,6 +83,7 @@ import {
 } from './persisted-account-state';
 import { clearPersistedHomeFeed } from './persisted-home-feed';
 import { clearPersistedHomeShelf } from './persisted-home-shelf';
+import { clearPostTogetherSelection } from './post-together-selection';
 import { clearComposerDraftsForUser } from './post-composer-draft-resume';
 import { devicePushQueryKey } from './push-registration';
 import { clearSearchHistory } from './search-history';
@@ -1627,6 +1628,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const draftOwners = deleted && endedUserId
       ? [endedUserId, ...(linkedGuestUserIdsRef.current.get(endedUserId) ?? [])]
       : [];
+    // The creations chosen for one post are this person's library, kept in memory.
+    clearPostTogetherSelection();
     await Promise.all([
       clearPersistedSupabaseAuthSession().catch((error) => {
         console.warn('Could not clear the stored session from this device', error);
@@ -2077,6 +2080,7 @@ async function recoverInvalidAuthSession(error: unknown) {
   await clearSearchHistory();
   await clearPersistedAccountState();
   clearVideoStills();
+  clearPostTogetherSelection();
   return true;
 }
 

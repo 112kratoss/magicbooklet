@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 // @vitest-environment node
 (global as typeof globalThis & { __DEV__: boolean }).__DEV__ = true;
 
@@ -65,5 +68,16 @@ describe('the library’s choosing', () => {
     act(() => library.seen.current!.cancel());
     expect(library.seen.current).toMatchObject({ active: false, ids: [], canAdd: true });
     act(() => library.tree.unmount());
+  });
+});
+
+// Max review of PR 1156: the picks are kept in the module so a Back from the composer finds them,
+// which also kept them past a sign-out, for the next person on the phone to post from.
+describe('the picks of a session that ended', () => {
+  it('are dropped wherever the stored session is', () => {
+    const auth = readFileSync(resolve(__dirname, '..', 'lib/auth.tsx'), 'utf8');
+    const count = (needle: string) => auth.split(needle).length - 1;
+    expect(count('clearPersistedSupabaseAuthSession()')).toBeGreaterThan(0);
+    expect(count('clearPostTogetherSelection()')).toBe(count('clearPersistedSupabaseAuthSession()'));
   });
 });

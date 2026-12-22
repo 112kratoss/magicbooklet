@@ -33,8 +33,8 @@ type PostCreationDraftRouteDependencies = {
 };
 
 export type PostCreationDraftResponseBody =
-  | { success: true; items: CreationPostDraftItem[]; suggestedTitle: string }
-  | { error: string };
+  | { success: true; items: CreationPostDraftItem[]; suggestedTitle: string; isNsfw: boolean }
+  | { error: string; code?: string };
 
 function resolveDependencies(dependencies: PostCreationDraftRouteDependencies | undefined) {
   return {
@@ -72,7 +72,7 @@ async function handleGET(request: Request, dependencies: ReturnType<typeof resol
     // A refusal keeps its own status and code, so a composer tells a creation it cannot take
     // (400, 404: choose again) from a read that failed (500: try again).
     if (!draft.ok) return answer({ error: draft.error, ...(draft.code ? { code: draft.code } : {}) }, draft.status);
-    return answer({ success: true, items: draft.items, suggestedTitle: draft.suggestedTitle });
+    return answer({ success: true, items: draft.items, suggestedTitle: draft.suggestedTitle, isNsfw: draft.isNsfw });
   } catch (error) {
     dependencies.logError('Post creation draft GET', error);
     return answer({ error: 'These creations could not be read. Try again.' }, 500);

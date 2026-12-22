@@ -5,13 +5,16 @@ import {
   buildPostTogetherFormData,
   buildPostTogetherUpdate,
   movePostTogetherItem,
+  postTogetherDraftState,
   postTogetherItemsFromPost,
+  postTogetherStory,
   readPostTogetherIds,
   suggestPostTogetherTitle,
   type PostTogetherItem,
 } from '@/lib/post-together-composer';
 import { postTogetherHref, postTogetherPosition, togglePostTogetherId } from '@/lib/post-together-selection';
-import type { ShowcaseMediaItem } from '@/lib/types';
+import { generationToProfileMediaCard } from '@/lib/profile-view-model';
+import type { GenerationListItem, ShowcaseMediaItem } from '@/lib/types';
 
 /** The library's "Post together" and the composer it opens (owner, 2026-12-22). */
 
@@ -73,21 +76,54 @@ describe('the composer', () => {
   });
 
   it('sends a create the ids in order, the words and who sees it, and no media', () => {
-    const form = buildPostTogetherFormData({ generationIds: [B, A], title: '  Two models  ', description: '  ', visibility: 'unlisted' });
+    const form = buildPostTogetherFormData({ generationIds: [B, A], title: '  Two models  ', story: '  ', visibility: 'unlisted', isNsfw: false });
     const sent = Object.fromEntries((form as unknown as { entries(): Iterable<[string, string]> }).entries());
     expect(sent).toEqual({
       generationIds: JSON.stringify([B, A]),
       title: 'Two models',
       visibility: 'unlisted',
+      isNsfw: 'false',
       postFormat: 'media',
     });
   });
 
-  it('sends an edit the words and who sees it alone, so the media and the recipe stay', () => {
-    expect(buildPostTogetherUpdate({ title: ' New title ', description: ' ', visibility: 'private' }))
-      .toEqual({ title: 'New title', description: null, visibility: 'private' });
-    expect(Object.keys(buildPostTogetherUpdate({ title: 't', description: 'c', visibility: 'public' })).sort())
-      .toEqual(['description', 'title', 'visibility']);
+  // Max review of PR 1156: the Story went out as the post's description, which the server holds
+  // to 1,000 characters where the field takes 2,000, and which Home and the reel do not draw.
+  it('sends the Story as the post’s text, as the post composer does, and the mature mark', () => {
+    const form = buildPostTogetherFormData({ generationIds: [A, B], title: 'Two models', story: '  How these were made.  ', visibility: 'public', isNsfw: true });
+    const sent = Object.fromEntries((form as unknown as { entries(): Iterable<[string, string]> }).entries());
+    expect(sent.body).toBe('How these were made.');
+    expect(sent.description).toBeUndefined();
+    expect(sent.postFormat).toBe('mixed');
+    expect(sent.isNsfw).toBe('true');
+  });
+
+  it('sends an edit the words, the mature mark and who sees it alone, so the media and the recipe stay', () => {
+    expect(buildPostTogetherUpdate({ title: ' New title ', story: ' ', visibility: 'private', isNsfw: false }))
+      .toEqual({ title: 'New title', body: null, description: null, visibility: 'private', isNsfw: false });
+    expect(buildPostTogetherUpdate({ title: 't', story: ' The story ', visibility: 'public', isNsfw: true }))
+      .toEqual({ title: 't', body: 'The story', description: null, visibility: 'public', isNsfw: true });
+  });
+
+  it('opens an edit on the post’s text, or on the caption of a post from before the text was sent', () => {
+    expect(postTogetherStory({ body: ' The story ', description: 'An older caption' })).toBe('The story');
+    expect(postTogetherStory({ body: null, description: 'An older caption' })).toBe('An older caption');
+    expect(postTogetherStory({ body: '', description: null })).toBe('');
+  });
+
+  // Finding 14: the draft is read again when the app comes back to the front, and one failed
+  // re-read replaced the composer, its order, title and story, with an error page.
+  it('keeps the composer on the creations it read, whatever a later read answers', () => {
+    expect(postTogetherDraftState({ hasData: true, isError: true, errorStatus: null })).toBe('ready');
+    expect(postTogetherDraftState({ hasData: true, isError: false, errorStatus: null })).toBe('ready');
+    expect(postTogetherDraftState({ hasData: false, isError: false, errorStatus: null })).toBe('loading');
+  });
+
+  it('tells a refusal, which has no retry, from a read that failed, which has', () => {
+    expect(postTogetherDraftState({ hasData: false, isError: true, errorStatus: 400 })).toBe('refused');
+    expect(postTogetherDraftState({ hasData: false, isError: true, errorStatus: 404 })).toBe('refused');
+    expect(postTogetherDraftState({ hasData: false, isError: true, errorStatus: 500 })).toBe('failed');
+    expect(postTogetherDraftState({ hasData: false, isError: true, errorStatus: null })).toBe('failed');
   });
 
   it('draws a published post’s places as they stand, a deleted creation’s named as that', () => {
@@ -102,5 +138,34 @@ describe('the composer', () => {
       // A clip is never drawn from the clip itself.
       { generationId: 'm3', mediaKind: 'video', previewUrl: null, creation: { generationId: 'm3', model: '', modelLabel: MULTI_CREATION_WORDS.removedCreation } },
     ]);
+  });
+});
+
+// Max review of PR 1156, finding 9: a motion run's output is a clip, which the server takes in
+// such a post. The library named its kind "motion" where the rule takes picture and clip, so
+// every motion creation was refused as "This kind of creation cannot go in a post yet".
+describe('which library tiles can be chosen', () => {
+  const creation = (overrides: Partial<GenerationListItem>): GenerationListItem => ({
+    id: 'gen-1',
+    output_url: 'https://cdn.example.com/gen-1.mp4',
+    status: 'succeeded',
+    created_at: '2026-12-22T10:00:00.000Z',
+    model: 'kling-3.0',
+    category: 'video',
+    title: 'A creation',
+    prompt: 'A prompt.',
+    ...overrides,
+  });
+
+  it('takes a picture, a clip and a motion creation', () => {
+    expect(generationToProfileMediaCard(creation({ category: 'image', output_url: 'https://cdn.example.com/gen-1.png' })).postTogetherRefusal).toBeNull();
+    expect(generationToProfileMediaCard(creation({})).postTogetherRefusal).toBeNull();
+    expect(generationToProfileMediaCard(creation({ creationMode: 'motion' })).postTogetherRefusal).toBeNull();
+    expect(generationToProfileMediaCard(creation({ category: 'motion' })).postTogetherRefusal).toBeNull();
+  });
+
+  it('still refuses sound and text, which a post of several does not show', () => {
+    expect(generationToProfileMediaCard(creation({ category: 'audio', output_url: 'https://cdn.example.com/gen-1.mp3' })).postTogetherRefusal)
+      .toBe(MULTI_CREATION_WORDS.refusedKind);
   });
 });

@@ -5,6 +5,7 @@ import {
   changeViewerPage,
   initialViewerPosition,
   isDetailsPageCovering,
+  mediaAtViewerPosition,
   pickViewerItemAfterRemoval,
   resolveViewerPosition,
   settleViewerItem,
@@ -117,5 +118,28 @@ describe('where the reel goes when posts leave it', () => {
     expect(pickViewerItemAfterRemoval(reel, 1, () => true)).toBeNull();
     expect(pickViewerItemAfterRemoval([], 0, () => true)).toBeNull();
     expect(ids(removeViewerSessionItems(reel, { creatorId: 'luna' }))).toEqual(['a', 'd']);
+  });
+});
+
+// Max review of PR 1156, finding 10: the reel's ••• menu and the panel beside a wide reel started
+// a post's first creation whatever was in view, because only the rail knew the page.
+describe('the media a reel stands on', () => {
+  it('is the media page the reader is on, or was on before opening Details', () => {
+    const item = post('one');
+    const first = resolveViewerPosition([item], null, 'one')!;
+    expect(mediaAtViewerPosition(item, first)?.id).toBe('one-1');
+    const second = changeViewerPage(first, item.id, 'media:one-2');
+    expect(mediaAtViewerPosition(item, second)?.id).toBe('one-2');
+    const onDetails = changeViewerPage(second, item.id, 'details');
+    expect(mediaAtViewerPosition(item, onDetails)?.id).toBe('one-2');
+  });
+
+  it('is nothing for another post, for no position, and for a post with no media', () => {
+    const item = post('one');
+    const position = resolveViewerPosition([item], null, 'one')!;
+    expect(mediaAtViewerPosition(post('two'), position)).toBeNull();
+    expect(mediaAtViewerPosition(item, null)).toBeNull();
+    const text = { id: 'text', previewKind: 'text', mediaItems: [], details: { title: 'text' }, availableActions: [] } as unknown as ImmersivePreviewItem;
+    expect(mediaAtViewerPosition(text, initialViewerPosition(text))).toBeNull();
   });
 });

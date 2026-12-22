@@ -34,6 +34,16 @@ export function creationInView(
 }
 
 /**
+ * The place a feed card's media stands at, for the post the card draws now. A list reuses a card
+ * for another post without mounting it again, so a place is kept with the post it was reported
+ * for and reads as the first for any other: the carousel under it starts a new post at its first
+ * item too.
+ */
+export function feedCardMediaIndex(place: { postId: string; index: number }, postId: string): number {
+  return place.postId === postId ? Math.max(0, place.index) : 0;
+}
+
+/**
  * The creator a creation of such a post opens in: motion where the creation says so (its output
  * is a clip like a video run's), else from the kind of its media.
  */

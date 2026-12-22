@@ -29,6 +29,8 @@ export interface PostCreationDraftResponse {
   success: boolean;
   items: PostTogetherItem[];
   suggestedTitle: string;
+  /** One of the creations is marked mature on its own post, so this post will be too. Absent from an older server. */
+  isNsfw?: boolean;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -57,29 +59,67 @@ export function suggestPostTogetherTitle(items: readonly PostTogetherItem[], max
   return suggestMultiCreationTitle(items.map((item) => item.creation.modelLabel)).slice(0, maxLength);
 }
 
-/** What a create sends: the creations' ids in order, the words, and who can see the post. */
+/**
+ * What a create sends: the creations' ids in order, the words, the mature mark and who can see
+ * the post. The Story is the post's text (`body`), as the post composer sends its own: the field
+ * the server holds to the same 2,000 characters and Home and the reel draw.
+ */
 export function buildPostTogetherFormData(draft: {
   generationIds: readonly string[];
   title: string;
-  description: string;
+  story: string;
   visibility: PostVisibilityChoice;
+  isNsfw: boolean;
 }): FormData {
+  const story = draft.story.trim();
   const formData = new FormData();
   formData.append(MULTI_CREATION_FORM_FIELD, JSON.stringify(draft.generationIds));
   formData.append('title', draft.title.trim());
-  if (draft.description.trim()) formData.append('description', draft.description.trim());
+  if (story) formData.append('body', story);
   formData.append('visibility', draft.visibility);
-  formData.append('postFormat', 'media');
+  formData.append('isNsfw', String(draft.isNsfw));
+  formData.append('postFormat', story ? 'mixed' : 'media');
   return formData;
 }
 
-/** What an edit sends: a missing key keeps what is stored, so the media and the recipe stay. */
+/**
+ * What an edit sends: a missing key keeps what is stored, so the media and the recipe stay. The
+ * Story is the post's text; a caption kept from before it was sent that way moves into it.
+ */
 export function buildPostTogetherUpdate(draft: {
   title: string;
-  description: string;
+  story: string;
   visibility: PostVisibilityChoice;
-}): { title: string; description: string | null; visibility: PostVisibilityChoice } {
-  return { title: draft.title.trim(), description: draft.description.trim() || null, visibility: draft.visibility };
+  isNsfw: boolean;
+}): { title: string; body: string | null; description: null; visibility: PostVisibilityChoice; isNsfw: boolean } {
+  return {
+    title: draft.title.trim(),
+    body: draft.story.trim() || null,
+    description: null,
+    visibility: draft.visibility,
+    isNsfw: draft.isNsfw,
+  };
+}
+
+/** The Story an edit opens on: the post's text, or the caption of a post made before it was sent as text. */
+export function postTogetherStory(post: { body?: string | null; description?: string | null }): string {
+  return (post.body ?? '').trim() || (post.description ?? '').trim();
+}
+
+/**
+ * What the composer draws of its read of the creations. Once read, the composer stays: the read
+ * is asked again when the app comes back to the front, and an answer that fails then must not
+ * take the order, the title and the story with it. A refusal (400, or 404 for a creation that is
+ * gone) is the publish's own, with nothing to try again; any other failure can be retried.
+ */
+export function postTogetherDraftState(read: {
+  hasData: boolean;
+  isError: boolean;
+  errorStatus: number | null;
+}): 'ready' | 'loading' | 'refused' | 'failed' {
+  if (read.hasData) return 'ready';
+  if (!read.isError) return 'loading';
+  return read.errorStatus === 400 || read.errorStatus === 404 ? 'refused' : 'failed';
 }
 
 /**

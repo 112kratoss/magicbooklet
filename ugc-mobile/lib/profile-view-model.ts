@@ -548,7 +548,8 @@ export function generationToProfileMediaCard(item: GenerationListItem): ProfileM
         status: item.status,
         isTemplateResult: isTemplate,
         outputUnavailable: sourceUnavailable,
-        mediaKind: kind,
+        // A motion run's output is a clip, which such a post takes as any clip.
+        mediaKind: kind === 'motion' ? 'video' : kind,
       }),
     outputCount: getGenerationOutputCount(item),
     badge: label,

@@ -226,6 +226,8 @@ export const MULTI_CREATION_WORDS = {
   removedCreation: 'Deleted creation',
   /** Beside the creation a details list is opened from: the one Remix would start from. */
   inView: 'In view',
+  /** Under the composers' mature switch where a creation's own post already carries the mark. */
+  matureFromCreation: 'One of these creations is marked mature on its own post, so this post is covered too.',
   /** What the recipe says of itself on such a post. */
   recipeLine: 'The recipe holds each creation’s exact prompt, and Remix comes with it.',
   rail: 'Creations in this post',

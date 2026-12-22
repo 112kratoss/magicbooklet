@@ -35,7 +35,8 @@ export type CreationPostDraftItem = {
 };
 
 export type CreationPostDraft =
-  | { ok: true; items: CreationPostDraftItem[]; suggestedTitle: string }
+  /** `isNsfw`: one of the creations is marked mature on its own post, so the post made of them will be. */
+  | { ok: true; items: CreationPostDraftItem[]; suggestedTitle: string; isNsfw: boolean }
   | { ok: false; error: string; status: 400 | 404 | 500; code?: string };
 
 /** The ids a composer link names (`?generationIds=a,b,c`), as the create reads its own field. */
@@ -93,7 +94,7 @@ export async function loadCreationPostDraft({
       };
     }));
 
-    return { ok: true, items, suggestedTitle: suggestMultiCreationTitle(resolution.modelLabels) };
+    return { ok: true, items, suggestedTitle: suggestMultiCreationTitle(resolution.modelLabels), isNsfw: resolution.isNsfw === true };
   } catch (error) {
     logBackendError('failed_to_load_multi_creation_post_draft', { error });
     return { ok: false, error: 'These creations could not be read. Try again.', status: 500 };

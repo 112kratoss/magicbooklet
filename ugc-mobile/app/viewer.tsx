@@ -234,7 +234,7 @@ import { verticalHitSlop } from '@/lib/hit-target';
 import { buildReelList, closeReachedNoteSets } from '@/lib/reel-note-sets';
 import { immersiveItemForCreation } from '@/lib/post-creations';
 import type { PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { changeViewerPage, initialViewerPosition, isDetailsPageCovering, pickViewerItemAfterRemoval, resolveViewerPosition, settleViewerItem, slidePageKey, type ViewerPosition } from '@/lib/viewer-position';
+import { changeViewerPage, initialViewerPosition, isDetailsPageCovering, mediaAtViewerPosition, pickViewerItemAfterRemoval, resolveViewerPosition, settleViewerItem, slidePageKey, type ViewerPosition } from '@/lib/viewer-position';
 
 type ViewerParams = {
   algorithmVersion?: string | string[];
@@ -1992,7 +1992,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       }
       activeSlideRef.current?.openDetails();
     },
-    onRecreate: () => void recreateItem(item),
+    // On a post of several creations, the creation in view, as the rail's button starts
+    // (max review of PR 1156, finding 10: the menu started the post's first, whatever was shown).
+    onRecreate: () => void recreateItem(immersiveItemForCreation(item, mediaAtViewerPosition(item, position))),
     // The rail's own optimistic Save, which tells the ranker, rather than a
     // round trip and a refresh of every feed.
     onSave: (saved) => saveItem(saved),
@@ -2421,7 +2423,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           onCommentCountChange={(commentCount) => applyCommentCount(activeItem, commentCount)}
           onActionsOpen={() => slideHandlers.onActionsOpen(activeItem.id)}
           onCreatorOpen={slideHandlers.onCreatorOpen}
-          onRecreate={slideHandlers.onRecreate}
+          onRecreate={(item) => slideHandlers.onRecreate(immersiveItemForCreation(item, mediaAtViewerPosition(item, position)))}
+          remixCreation={mediaAtViewerPosition(activeItem, position)?.creation ?? null}
           onSave={(item) => slideHandlers.onSave(item)}
           onShare={slideHandlers.onShare}
           remixLoading={remixingItemId === activeItem.id}

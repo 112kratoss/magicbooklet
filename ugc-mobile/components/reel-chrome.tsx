@@ -30,7 +30,7 @@ import { renderReelIcon } from '@/components/reel-icon';
 import { RemixCreditLine } from '@/components/remix-credit-line';
 import { ViewerActionsMenu } from '@/components/viewer-actions-menu';
 import { CreationChip } from '@/components/creation-chip';
-import { immersiveItemForCreation } from '@/lib/post-creations';
+import { holdsCreations, immersiveItemForCreation } from '@/lib/post-creations';
 
 /**
  * A reel slide's chrome — the right rail, the creator and caption block, the
@@ -274,6 +274,9 @@ export function ReelSlideChrome({
           icon={<CreateIcon size={26} color="#050505" />}
           label={locked?.label ?? slot.label}
           loading={slot.action === 'unlock-remix' ? false : remixLoading}
+          // A place whose creation was deleted has nothing to start from, as on the Home card:
+          // a press there started another creation of the post than the page showed.
+          disabled={slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown}
           onPress={slot.action === 'unlock-remix'
             ? () => onUnlockRemix(item)
             : () => void onRecreate(immersiveItemForCreation(item, mediaInView))}

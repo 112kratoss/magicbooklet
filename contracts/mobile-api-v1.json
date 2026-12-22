@@ -3965,7 +3965,7 @@
       "path": "/api/posts/creation-draft",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, and the title suggested from their models. Read through the publish's own checks, so a creation the publish would refuse is refused here with a 400 in the publish's words.",
+      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again.",
       "query": {
         "generationIds": "gen-1,gen-2"
       },
@@ -4000,7 +4000,8 @@
             }
           }
         ],
-        "suggestedTitle": "Kling 4.0 and Nano Banana 2.0"
+        "suggestedTitle": "Kling 4.0 and Nano Banana 2.0",
+        "isNsfw": false
       },
       "errors": {
         "refused": {

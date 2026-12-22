@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { creationInView, holdsCreations, immersiveItemForCreation, postCreations } from '@/lib/post-creations';
+import { creationInView, feedCardMediaIndex, holdsCreations, immersiveItemForCreation, postCreations } from '@/lib/post-creations';
 import { getShowcaseRemixAccess } from '@/lib/showcase-remix-access';
 import { getRemixSourceThumbnailUrl } from '@/lib/viewer-actions';
 import type { ShowcaseFeedItem, ShowcaseMediaItem } from '@/lib/types';
@@ -89,6 +89,17 @@ describe('a post of several creations', () => {
     const group = { id: 'post-1', generationId: null, recreateTool: 'image', recreatePrompt: 'p' } as unknown as ImmersivePreviewItem;
     expect(immersiveItemForCreation(group, media('m3', 'image', null))).toBe(group);
     expect(immersiveItemForCreation(group, null)).toBe(group);
+  });
+});
+
+// Max review of PR 1156, finding 7: Home's list reuses a card for another post, and a card that
+// kept its place in plain state showed the chip of creation 1 and remixed creation 3.
+describe('a feed card reused for another post', () => {
+  it('keeps the place reported for its own post, and starts another post at its first', () => {
+    const place = { postId: 'post-1', index: 2 };
+    expect(feedCardMediaIndex(place, 'post-1')).toBe(2);
+    expect(feedCardMediaIndex(place, 'post-2')).toBe(0);
+    expect(creationInView(GROUP, feedCardMediaIndex({ postId: 'post-1', index: 1 }, 'post-2'))).toBe(KLING);
   });
 });
 

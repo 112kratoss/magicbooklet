@@ -2064,13 +2064,13 @@ export function createApiClient({
       }),
     publishGeneration: (body: Record<string, unknown>) =>
       request<CreatePostResponse>('/api/showcase/publish', { method: 'POST', body: JSON.stringify(body) }),
+    // The composer's read of the creations chosen for one post, through the publish's own checks.
+    getPostCreationDraft: (generationIds: readonly string[]) =>
+      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({ generationIds: generationIds.join(',') })}`),
     /**
      * `idempotencyKey` is the composed post's key (`lib/post-create-key.ts`): the server makes the
      * post under it and answers a retry with that post, so a lost answer pressed again makes one.
      */
-    // The composer's read of the creations chosen for one post, through the publish's own checks.
-    getPostCreationDraft: (generationIds: readonly string[]) =>
-      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({ generationIds: generationIds.join(',') })}`),
     createPost: (body: FormData, idempotencyKey?: string) =>
       request<CreatePostResponse>('/api/posts', {
         method: 'POST',
