@@ -31,8 +31,10 @@ import {
  *
  * Both writes can be sent twice. A create carries the key its client made for the new layout, and
  * a repeat is answered with the layout the first one made (`replayed`). A save whose answer was
- * lost is sent again from the version before, and the function answers its own save as saved
- * (`replayed`) rather than as a conflict. Neither repeat writes anything.
+ * lost is sent again from the version before, with its document, and the function answers its own
+ * save as saved (`replayed`) rather than as a conflict. Neither of these repeats writes anything.
+ * A rename alone carries no document to know it by: sent again it is a conflict, and sent once
+ * more at the version the conflict names it is saved again, a second version that changes nothing.
  *
  * Rate limits are the caller's to apply: the route adapter counts a browser's saves, and the
  * assistant and an agent have limits of their own.
@@ -385,6 +387,7 @@ async function writeSave({
   createdAt,
   actor,
   kind,
+  joinSeconds = 0,
 }: {
   serviceClient: SupabaseClient;
   userId: string;
@@ -394,6 +397,7 @@ async function writeSave({
   createdAt: string;
   actor: LayoutRevisionActor;
   kind: Exclude<LayoutRevisionKind, 'create'>;
+  joinSeconds?: number;
 }): Promise<LayoutServiceResult<LayoutSaveBody>> {
   const { data, error } = await serviceClient.rpc('save_layout_project', {
     p_user_id: userId,
@@ -404,8 +408,9 @@ async function writeSave({
     p_summary: checked.summary,
     p_actor: actor,
     p_kind: kind,
-    // Only the creator's own saves share a revision: the assistant's and an agent's each stand alone.
-    p_coalesce_seconds: actor === 'user' ? LAYOUT_STORAGE_LIMITS.revisionCoalesceSeconds : 0,
+    // The function joins a save only to one by the same actor. The creator's own share a revision;
+    // anyone else's stand alone unless their caller knows that the one before was theirs.
+    p_coalesce_seconds: actor === 'user' ? LAYOUT_STORAGE_LIMITS.revisionCoalesceSeconds : joinSeconds,
     p_keep_revisions: LAYOUT_STORAGE_LIMITS.revisionsKept,
     p_keep_revision_bytes: LAYOUT_STORAGE_LIMITS.revisionBytesKept,
     p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
@@ -455,6 +460,7 @@ export async function saveLayoutProject({
   projectId,
   input,
   actor = 'user',
+  joinSeconds,
 }: {
   supabase: SupabaseClient;
   serviceClient: SupabaseClient;
@@ -462,6 +468,11 @@ export async function saveLayoutProject({
   projectId: string;
   input: { docVersion?: unknown; doc?: unknown; title?: unknown };
   actor?: LayoutRevisionActor;
+  /**
+   * For an actor other than the creator: how old a revision of the same kind of actor this save may
+   * join. A revision does not say which agent made it, so only a caller that knows may ask.
+   */
+  joinSeconds?: number;
 }): Promise<LayoutServiceResult<LayoutSaveBody>> {
   if (!isVersion(input.docVersion)) {
     return refuse(400, 'LAYOUT_REQUEST_INVALID', 'docVersion must be the version of the layout you last loaded.');
@@ -504,6 +515,7 @@ export async function saveLayoutProject({
     createdAt: row.created_at,
     actor,
     kind: 'save',
+    joinSeconds,
   });
 }
 

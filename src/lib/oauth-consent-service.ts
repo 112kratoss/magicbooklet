@@ -34,6 +34,10 @@ export const AGENT_ACCESS = [
     title: 'Read your creations',
     detail: 'Your library, with its prompts, settings and links. Nothing of anyone else\'s.',
   },
+  {
+    title: 'Build and edit your 3D layouts',
+    detail: 'Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.',
+  },
 ] as const;
 
 /**

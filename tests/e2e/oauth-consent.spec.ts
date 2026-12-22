@@ -54,10 +54,11 @@ test("an account is shown a request of the app's own server: the full list, and 
   await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magic Booklet account?` })).toBeVisible(COLD_PAGE);
   await expect(page.getByRole('link', { name: 'agent.example.test' })).toHaveAttribute('href', client.client_uri as string);
   const access = page.getByRole('list', { name: 'It will be able to' });
-  await expect(access.getByRole('listitem')).toHaveCount(3);
+  await expect(access.getByRole('listitem')).toHaveCount(4);
   await expect(access).toContainText('Create images and videos with your credits');
   await expect(access).toContainText('Publish posts as you');
   await expect(access).toContainText('Read your creations');
+  await expect(access).toContainText('Build and edit your 3D layouts');
   await expect(page.getByText('Returns to localhost:8976, a program on your computer')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Allow' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Deny' })).toBeVisible();
@@ -73,6 +74,7 @@ test('a request for the posting server lists the posting access, and names the s
   await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magic Booklet account?` })).toBeVisible(COLD_PAGE);
   const access = page.getByRole('list', { name: 'It will be able to' });
   await expect(access.getByRole('listitem')).toHaveCount(4);
+  await expect(access).not.toContainText('layout');
   await expect(access).toContainText('No tool that spends credits');
   await expect(access).not.toContainText('Create images and videos with your credits');
   await expect(page.getByText('Afterwards you return to hosted-agent.example.test')).toBeVisible();
