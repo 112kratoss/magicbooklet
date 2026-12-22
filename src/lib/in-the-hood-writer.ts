@@ -133,7 +133,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     '- It pays off in a face: a slow nod, a shrug, a laugh, a neighbour who has seen it all before, the character carrying on as if it were nothing.',
     ...(several
       ? ['- The clip opens in the middle of its first gag: the first picture already shows who it is and what is odd about it, and the first scene goes on from there. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
-      : []),
+      : ['- The clip opens in the middle of the gag: the first picture already shows who it is and what is odd about it, and the scene goes on from there.']),
     '- The people, all of them grown-ups: neighbours in the clothes of the time, each busy with something of their own. No child is there, and nothing that calls for one, like a toy or a school. The character lives among them, looks at what they are doing and never performs or poses for the camera.',
     '- The camera films it as a film does, steady and close to people: a wide of the street, a medium across a counter, hands and what they hold, a low view from the kerb, a new distance and height for each scene. At most one scene is seen through a round fisheye lens, as in the music videos of the time.',
     '- The sound: an instrumental in the hip-hop of the late 1990s, made for this clip and told by its dusty drums, its warm bass and a short loop of piano or strings. It runs under everything without a break and the cuts land on it, with the sounds of each place over it. Nobody speaks, sings or raps, and mouths stay closed or smile. Never name a song, an artist or a producer.',
@@ -227,11 +227,11 @@ export async function writeInTheHoodScene(
     // be left out is a thing named to the video model.
     direction: [
       count > 1
-        ? `The creator wants this as ${count} short scenes in the order written, with a hard cut between them: the plan has one shot for each scene, ${each} long. Each shot opens on a new place, so from the second on its startState says where it is, its light and who is there, and the first frame is the first scene's alone.`
-        : 'The creator wants this as one short scene in one place: the plan has one shot, or a second one for the payoff.',
+        ? `The creator wants this as ${count} short scenes in the order written, with a hard cut between them: the plan has one shot for each scene, ${each} long. Each shot opens on a new place, so from the second on its startState says where it is, its light and who is there, and the first frame is the first scene's alone. It catches that scene already under way, so its shot carries on from that instant: what the scene says has just happened is already done.`
+        : 'The creator wants this as one short scene in one place: the plan has one shot, or a second one for the payoff. The first frame catches the scene already under way, so the shot carries on from that instant: what the scene says has just happened is already done.',
       'It is a deadpan comedy: each shot shows at once what is going on, lands its joke, and holds for a beat on a face that takes it as normal. The character looks at what they are doing and at the people round them.',
       count > 1
-        ? 'What stays the same from shot to shot is the character: characters gives their whole look, and they keep that face, that hair and those clothes in every place. continuityAnchors holds their clothes and marks alone, and a thing that belongs to one scene is named in the shot of that scene only.'
+        ? 'What stays the same from shot to shot is the character: characters gives their whole look, and they keep that face, that hair and those clothes in every place. continuityAnchors holds their clothes and marks alone.'
         : 'Characters gives the character\'s whole look.',
       `The camera is steady, as in a film${count > 1 ? ', with a new distance and height for each scene' : ''}. The picture is vertical, so the character stays large and near the middle.`,
       'Sound: an instrumental in the hip-hop of the late 1990s made for this film, with dusty drums, a warm bass and a short piano loop, runs from the first frame to the last with each cut landing on it, and the sounds of each place are heard over it. Mouths stay closed or smile.',

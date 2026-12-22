@@ -72,7 +72,7 @@ describe('template web primitives', () => {
     expect(screen.getByRole('img', { name: 'Anime Studio example' })).toHaveAttribute('src', '/_next/static/media/anime-studio-poster.webp');
   });
 
-  it('shows where the clip opens on the In the Hood card (owner, 2026-12-23)', () => {
+  it('shows where the template\'s first film opens on the In the Hood card', () => {
     render(<InTheHoodCard />);
 
     const card = screen.getByRole('link', { name: /In the Hood.+Make a clip/ });

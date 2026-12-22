@@ -438,7 +438,7 @@ export function bannedNameReplacements(
   const add = (name: string, replacement: string, exact = false) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
-    const caseSensitive = exact || !/\s/.test(trimmed);
+    const caseSensitive = exact || !/\s/.test(trimmed.replace(ARTICLE, ''));
     const key = caseSensitive ? trimmed : trimmed.toLowerCase();
     if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive, ...(exact ? { exact } : {}) });
   };
@@ -451,11 +451,26 @@ export function bannedNameReplacements(
   return [...replacements.values()].sort((a, b) => b.name.length - a.name.length);
 }
 
+const ARTICLE = /^(?:the|an?)\s+/i;
+
+/** A word as written, capitalised, and in capitals. */
+function spellings(word: string): string[] {
+  return [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1), word.toUpperCase()])];
+}
+
+function anyOf(words: readonly string[]): string {
+  return `(?:${words.map(escapeRegExp).join('|')})`;
+}
+
 function bannedNamePattern({ name, caseSensitive, exact }: Pick<BannedName, 'name' | 'caseSensitive' | 'exact'>, flags: string): RegExp {
   // A one-word name is matched as written, capitalised ("luffy" listed, "Luffy" written) or in
-  // capitals, never in lower case unless it was listed so.
-  const variants = exact ? [name] : [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
-  const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
+  // capitals, never in lower case unless it was listed so. Its article does not make it two:
+  // "The Kid" and "the Kid" are a name, "the kid" is a kid.
+  const article = exact ? '' : ARTICLE.exec(name)?.[0].trim() ?? '';
+  const word = article ? name.replace(ARTICLE, '') : name;
+  const body = caseSensitive
+    ? `${article && `${anyOf(spellings(article.toLowerCase()))} `}${anyOf(exact ? [name] : spellings(word))}`
+    : escapeRegExp(name);
   // Letters around the name end the match, so "Ace" never matches inside "space".
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:['’][sS])?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
 }

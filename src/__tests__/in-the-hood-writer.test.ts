@@ -163,10 +163,13 @@ describe('In the Hood\'s writer', () => {
     expect(await direction(30)).toMatch(/Each shot opens on a new place, so from the second on its startState says where it is/);
     expect(await direction(30)).toMatch(/characters gives their whole look, and they keep that face, that hair and those clothes in every place/);
     // Half the real briefs kept something of one scene, like the cloud of the third, "the same in every shot".
-    expect(await direction(30)).toMatch(/continuityAnchors holds their clothes and marks alone/);
+    expect(await direction(30)).toMatch(/continuityAnchors holds their clothes and marks alone\. The camera/);
     expect(await direction(5)).not.toMatch(/new place|from shot to shot|continuityAnchors/);
-    // The film starts from that picture: a dryer that stands open in it is not opened again.
+    // The film starts from that picture: a dryer that stands open in it is not opened again. The brief's
+    // writer is not shown the picture, and wrote "opens the dryer" of one the scene called opened.
     expect(long).toMatch(/the first picture already shows .+, and the first scene goes on from there/);
+    expect(short).toMatch(/the first picture already shows .+, and the scene goes on from there/);
+    for (const seconds of [5, 30]) expect(await direction(seconds)).toMatch(/scene already under way, .+: what the scene says has just happened is already done\./);
   });
 
   it('films a real street of grown-ups, on film', () => {

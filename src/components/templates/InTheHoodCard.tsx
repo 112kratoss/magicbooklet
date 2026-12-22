@@ -3,7 +3,7 @@ import { IN_THE_HOOD_NAME, IN_THE_HOOD_TAGLINE } from '../../../ugc-mobile/lib/i
 import inTheHoodPoster from './in-the-hood-poster.webp';
 import { StudioTemplateCard } from './TemplatePrimitives';
 
-/** Its poster is where a clip the template made opens (owner, 2026-12-23), as in the app. */
+/** Its poster is where the first film the template made opens, as in the app. */
 export function InTheHoodCard() {
   return (
     <StudioTemplateCard
