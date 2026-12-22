@@ -1,0 +1,129 @@
+import React from 'react';
+import renderer from 'react-test-renderer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type MockProps = Record<string, unknown> & { children?: React.ReactNode };
+
+/** What Manga to anime's own box does; the run around it is `studio-template-screen.test.tsx`'s. */
+const api = vi.hoisted(() => ({ quoteAnimeStudio: vi.fn(), listAnimeStudioRuns: vi.fn(), startAnimeStudioRun: vi.fn() }));
+const media = vi.hoisted(() => ({ pickMediaList: vi.fn(), uploadPickedMedia: vi.fn() }));
+const sheets = vi.hoisted(() => ({ showActionSheet: vi.fn() }));
+
+vi.mock('react-native', () => ({
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
+  ActivityIndicator: () => null,
+  Keyboard: { dismiss: vi.fn() },
+  Platform: { OS: 'ios', select: (choices: Record<string, unknown>) => choices.ios ?? choices.default },
+  Pressable: ({ children, ...props }: MockProps) => React.createElement('pressable', props, children),
+  TextInput: (props: MockProps) => React.createElement('text-input', props),
+  View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
+}));
+vi.mock('expo-image', () => ({ Image: (props: MockProps) => React.createElement('image', props) }));
+vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
+vi.mock('lucide-react-native', () => Object.fromEntries(
+  ['ArrowRight', 'ChevronDown', 'Clapperboard', 'ImagePlus', 'RefreshCw', 'Sparkles', 'X'].map((name) => [name, () => null]),
+));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
+vi.mock('@/components/keyboard-aware', () => ({
+  KeyboardAvoidingArea: ({ children }: MockProps) => React.createElement('keyboard-area', null, children),
+  KeyboardInsetScrollView: ({ children }: MockProps) => React.createElement('scroll', null, children),
+}));
+vi.mock('@/components/media-preview', () => ({ MediaPreview: () => null }));
+vi.mock('@/components/ui', () => ({
+  AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
+  Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  Pill: () => null,
+  PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
+  SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),
+  StatusBlock: (props: MockProps) => React.createElement('status-block', props),
+}));
+vi.mock('@/lib/accessibility-announcement', () => ({ announceQueued: vi.fn() }));
+vi.mock('@/lib/action-sheet', () => sheets);
+vi.mock('@/lib/active-generations', () => ({ invalidateActiveGenerations: vi.fn() }));
+vi.mock('@/lib/ai-data-consent', () => ({ withAiDataConsent: async (action: () => void) => action() }));
+vi.mock('@/lib/api-client', () => ({ ApiError: class ApiError extends Error {} }));
+vi.mock('@/lib/auth', () => {
+  const state = { api, user: { id: 'user-1' }, identityUserId: 'user-1', credits: 500, refreshProfile: async () => undefined, updateCredits: () => undefined };
+  return { useAuth: () => state };
+});
+vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), success: vi.fn() } }));
+vi.mock('@/lib/media', () => media);
+vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => 'key-1' }));
+vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => String(value) }));
+vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number) => ({ paddingHorizontal: base }) }));
+vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 0 }) }));
+
+import { MangaToAnimeScreen } from '../components/manga-to-anime-screen';
+import { MANGA_NOTE_PLACEHOLDER, MANGA_TO_ANIME_CONSENT } from '../lib/manga-to-anime-policy/manga-to-anime-policy';
+
+const RUN = { id: 'run-1', template: 'manga-to-anime', aspectRatio: '3:4', status: 'writing', stageLabel: 'Reading your pages', idea: '', settings: { durationSeconds: 10, quality: '480p' }, quotedCredits: 100 };
+const asset = (fileName: string) => ({ uri: `file:///${fileName}`, mimeType: 'image/png', fileName, fileSize: 10 });
+type SheetAction = { label: string; onPress?: () => void };
+
+describe('Manga to anime in the app', () => {
+  let tree: renderer.ReactTestRenderer;
+  const hosts = (type: string) => tree.root.findAll((node) => String(node.type) === type);
+  const press = (action: () => unknown) => renderer.act(async () => { await action(); });
+  const make = () => hosts('primary-button')[0].props as { label: string; disabled?: boolean; onPress: () => void };
+  const says = (words: string) => hosts('text').some((node) => node.props.children === words);
+  const shown = () => hosts('image').map((node) => (node.props.source as { uri: string }).uri);
+  const addPages = async (...names: string[]) => {
+    media.pickMediaList.mockResolvedValueOnce(names.map(asset));
+    await press(() => hosts('secondary-button').find((node) => node.props.label === 'Pages')!.props.onPress());
+  };
+  const pressable = (label: string) => hosts('pressable').find((node) => node.props.accessibilityLabel === label)!;
+  const menuOf = async (label: string) => {
+    await press(() => pressable(label).props.onPress());
+    return (sheets.showActionSheet.mock.calls.at(-1)![0] as { actions: SheetAction[] }).actions;
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    api.quoteAnimeStudio.mockResolvedValue({ quote: { total: 100 } });
+    api.listAnimeStudioRuns.mockResolvedValue({ runs: [] });
+    api.startAnimeStudioRun.mockResolvedValue({ run: RUN });
+    media.uploadPickedMedia.mockImplementation(async (_uri: string, { fileName }: { fileName: string }) => ({ signedUrl: `https://cdn.test/${fileName}`, storagePath: `user-1/${fileName}` }));
+    await renderer.act(async () => { tree = renderer.create(<MangaToAnimeScreen />); });
+  });
+
+  it('is one box: an optional note, a button for pages and the settings chip', () => {
+    expect(hosts('text-input')).toHaveLength(1);
+    expect(hosts('text-input')[0].props).toMatchObject({ accessibilityLabel: 'Note', placeholder: MANGA_NOTE_PLACEHOLDER });
+    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['Pages', '10 s · 480p']);
+    expect(says('Add 1 to 4 pages, in story order.')).toBe(true);
+    expect(make()).toMatchObject({ label: 'Make it · 100 credits', disabled: true });
+  });
+
+  it('picks several pages at once, in the order their names count up, and makes one from them', async () => {
+    await addPages('page-10.png', 'page-2.png');
+    expect(media.pickMediaList).toHaveBeenCalledWith('image', { allowsMultipleSelection: true });
+    expect(shown()).toEqual(['file:///page-2.png', 'file:///page-10.png']);
+    expect(says(MANGA_TO_ANIME_CONSENT)).toBe(true);
+    await press(() => hosts('text-input')[0].props.onChangeText(' End on the slash. '));
+    await press(() => make().onPress());
+    const [body, key, template] = api.startAnimeStudioRun.mock.calls[0];
+    expect([key, template]).toEqual(['key-1', 'manga-to-anime']);
+    expect(body).toMatchObject({
+      idea: 'End on the slash.',
+      pictures: [{ url: 'https://cdn.test/page-2.png', storagePath: 'user-1/page-2.png' }, { url: 'https://cdn.test/page-10.png', storagePath: 'user-1/page-10.png' }],
+    });
+  });
+
+  it('keeps four pages, says which were left out, and stops offering more', async () => {
+    await addPages('1.png', '2.png', '3.png', '4.png', '5.png');
+    expect(shown()).toHaveLength(4);
+    expect(says('A clip takes 4 pages. The last one was left out.')).toBe(true);
+    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['10 s · 480p']);
+  });
+
+  it('moves a page from its menu, and takes one out', async () => {
+    await addPages('a.png', 'b.png', 'c.png');
+    expect((await menuOf('Page 1')).map(({ label }) => label)).toEqual(['Move later', 'Remove']);
+    const third = await menuOf('Page 3');
+    expect(third.map(({ label }) => label)).toEqual(['Move earlier', 'Remove']);
+    await press(() => third[0].onPress!());
+    expect(shown()).toEqual(['file:///a.png', 'file:///c.png', 'file:///b.png']);
+    await press(() => pressable('Remove page 1').props.onPress());
+    expect(shown()).toEqual(['file:///c.png', 'file:///b.png']);
+  });
+});

@@ -68,7 +68,7 @@ describe('Manga to anime on the web', () => {
 
   it('sends the note with the pages', async () => {
     addPages('one.png');
-    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: ' The girl with the sword is the hero. ' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: ' The girl with the sword is the hero. ' } });
     await priced();
     expect((await started()).body).toMatchObject({ idea: 'The girl with the sword is the hero.' });
   });

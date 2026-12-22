@@ -107,9 +107,10 @@ function MangaToAnimePage() {
       <div>
         <Text variant="bodySm" className="font-bold text-white">Pages</Text>
         <Text variant="bodySm" className="mt-1">{mangaPagesHint(pages.length)}</Text>
-        <ol aria-label="Your pages" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {/* Tiles of one width that wrap: two to a row on a narrow phone, four in a column of the page. */}
+        <ol aria-label="Your pages" className="mt-3 flex flex-wrap gap-3">
           {pages.map((entry, index) => (
-            <li key={entry.id}>
+            <li key={entry.id} className="w-28">
               <PageTile
                 number={index + 1}
                 last={index === pages.length - 1}
@@ -120,7 +121,7 @@ function MangaToAnimePage() {
             </li>
           ))}
           {pages.length < MANGA_MAX_PAGES ? (
-            <li>
+            <li className="w-28">
               <AddPages onAdd={add} />
             </li>
           ) : null}
@@ -136,8 +137,9 @@ function MangaToAnimePage() {
 function AddPages({ onAdd }: { onAdd: (files: File[]) => void }) {
   return (
     <label
+      style={{ aspectRatio: '2 / 3' }}
       className={[
-        'flex aspect-[2/3] cursor-pointer flex-col items-center justify-center gap-2 rounded-ui-xl border border-dashed',
+        'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-ui-xl border border-dashed',
         'border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 text-center text-sm font-bold',
         'text-[var(--ui-text-muted)] transition-colors duration-150 hover:text-[var(--ui-text-secondary)]',
         'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ui-focus)]/55',
@@ -161,7 +163,7 @@ function AddPages({ onAdd }: { onAdd: (files: File[]) => void }) {
   );
 }
 
-const TILE_BUTTON = 'ui-focus-ring rounded-full p-2 text-[var(--ui-text-secondary)] hover:text-white disabled:opacity-35';
+const TILE_BUTTON = 'ui-focus-ring rounded-full p-2 text-[var(--ui-text-secondary)] hover:text-white disabled:opacity-40';
 
 /** One page in the box, numbered in story order, with what moves it or takes it out. */
 function PageTile({ number, last, preview, onRemove, onMove }: {

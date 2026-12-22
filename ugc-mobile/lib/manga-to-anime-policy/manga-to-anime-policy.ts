@@ -15,9 +15,9 @@ export const MANGA_TO_ANIME_NAME = 'Manga to anime';
 export const MANGA_TO_ANIME_TAGLINE = 'Add your pages. We read them, colour them and bring them to life.';
 /** Under the pages, in place of the template consent line, which speaks of people in a photo. */
 export const MANGA_TO_ANIME_CONSENT = 'Use pages you drew or have the right to use.';
-/** The note's field: nothing needs typing, so it says what a note is for. */
-export const MANGA_NOTE_LABEL = 'Note (optional)';
-export const MANGA_NOTE_PLACEHOLDER = 'Who is who, or the moment to end on';
+/** The note's field. Nothing needs typing, so its placeholder says so, and what a note is for. */
+export const MANGA_NOTE_LABEL = 'Note';
+export const MANGA_NOTE_PLACEHOLDER = 'Optional: who is who, or the moment to end on';
 
 /** Enough for a scene; more pages than this say more than the longest clip can film. */
 export const MANGA_MAX_PAGES = 4;
