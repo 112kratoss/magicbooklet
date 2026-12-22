@@ -52,19 +52,20 @@ export function withoutLayoutClip<Clip extends LayoutRoleClip>(clips: readonly C
 }
 
 /**
- * The clips a remixed run was sent with, as they come back, its layout marked among them. The
+ * The clips a remix is answered with, as they come back, its run's layout marked among them. The
  * run kept no role, so it is read off the prompt it was sent with: one that still opens with
- * the app's own untouched lines was sent with its first clip as the layout. `places` holds one
- * entry for each clip the run was sent with, in its order, null where the clip cannot come
- * back. The mark goes on the clip in the run's first place and on no other: when that clip
- * cannot come back, the one that moves up is not the blocking (2026-12-20 review).
+ * the app's own untouched lines was sent with its first clip as the layout. Each clip has its
+ * `place` in the run, counted from 0 and null where the run does not say, and no `seed` where it
+ * has no link to come back by. The mark goes on the clip in the run's first place and on no
+ * other: an answer can leave clips out, and the one that moves up is not the blocking (2026-12-20
+ * review, 2026-12-22 re-review).
  */
 export function remixOriginalClips<Seed extends object>(
-  places: readonly (Seed | null)[],
+  clips: readonly { place: number | null; seed: Seed | null }[],
   prompt: string,
 ): Array<Seed & { role?: 'layout' | null }> {
   const sentWithLayout = readLayoutBlock(prompt) !== null;
-  return places.flatMap((seed, place) => {
+  return clips.flatMap(({ place, seed }) => {
     if (!seed) return [];
     return [place === 0 && sentWithLayout ? { ...seed, role: 'layout' as const } : seed];
   });
@@ -100,6 +101,25 @@ export function remixLayoutOutcome<Clip extends LayoutRoleClip>(input: {
     clips: withLayoutClip(together, layout.id),
     prompt: layoutPromptOnModel(input.prompt, { hasLayoutClip: true, modelId: input.modelId, carriesClips: input.carriesClips }),
   };
+}
+
+/**
+ * Whether the run's length is still the one the layout clip gave. The page says what the clip
+ * last gave (`said`: null as its length where the creator has set their own). Where it does not,
+ * as after a draft or a remix brought the marked clip back, the length follows the clip if it is
+ * the one the clip gives on the model the form is on (2026-12-22 re-review).
+ */
+export function layoutLengthFollowed(input: {
+  said: { clipId: string; duration: number | null } | null;
+  clip: LayoutRoleClip;
+  duration: number;
+  /** The lengths the model the form is on offers a single shot. */
+  lengths: readonly number[];
+}): boolean {
+  const given = input.said?.clipId === input.clip.id
+    ? input.said.duration
+    : layoutRunDuration(input.clip.durationSeconds, input.lengths)?.duration ?? null;
+  return given === input.duration;
 }
 
 /**
