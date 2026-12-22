@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 import { AnimeStudioWriterError, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
   applyMangaRewrite,
@@ -50,6 +51,8 @@ const PAGE = {
   colours: 'Slate blue and ink black, then gold.',
   title: 'Ren against the storm',
 };
+/** Words the prompt check refuses wherever they are written. */
+const NAKED = 'She stands naked in the river.';
 const NAMES = /Ren\b|Kurosawa|黒澤|Ink and Thunder|Heaven Splitter/i;
 const answer = (change: Record<string, unknown> = {}) => JSON.stringify({ ...PAGE, ...change });
 
@@ -110,10 +113,42 @@ describe('reading the pages', () => {
     expect(refusal(answer({ panels: [{ ...panel, leaveOut: true }] }))).toBe('sexual-pages');
   });
 
+  it('refuses for nothing pages whose lettering, sounds, looks or setting fail the prompt check', () => {
+    // From the review of 2026-12-23: only the moments were checked, so pages whose other words failed
+    // went on to a first panel that was coloured and charged before the clip was refused.
+    expect(getGenerationPromptSafetyViolation([NAKED])).not.toBeNull();
+    const [panel, ...panels] = PAGE.panels;
+    const [member, ...cast] = PAGE.cast;
+    const changes: Record<string, Record<string, unknown>> = {
+      lettering: { panels: [{ ...panel, lines: [line('THE RAIN SWORDSWOMAN', NAKED, 'Wait.')] }, ...panels] },
+      spoken: { panels: [{ ...panel, lines: [line('THE RAIN SWORDSWOMAN', 'Wait.', NAKED)] }, ...panels] },
+      sounds: { panels: [{ ...panel, sounds: [NAKED] }, ...panels] },
+      camera: { panels: [{ ...panel, camera: NAKED }, ...panels] },
+      look: { cast: [{ ...member, look: NAKED }, ...cast] },
+      place: { place: NAKED },
+      light: { light: NAKED },
+      colours: { colours: NAKED },
+      title: { title: NAKED },
+    };
+    for (const [field, change] of Object.entries(changes)) {
+      let reason = 'read';
+      try {
+        parseMangaReading(answer(change), 1);
+      } catch (error) {
+        reason = error instanceof StudioPicturesRefusedError ? error.reason : 'another error';
+      }
+      expect([field, reason]).toEqual([field, 'sexual-pages']);
+    }
+  });
+
   it('ends a paid run on pages read again only for what must never be made', () => {
     const reread = (text: string) => () => parseMangaReading(text, 1, { reread: true });
     expect(reread(answer({ blockingProblem: 'not_a_comic', panels: [] }))).toThrow(AnimeStudioWriterError);
     expect(reread(answer({ blockingProblem: 'sexual', panels: [] }))).toThrow(StudioPicturesRefusedError);
+    // Pages read again passed the check once: words the reading wrote this time are asked for again.
+    const [panel, ...panels] = PAGE.panels;
+    const spoken = answer({ panels: [{ ...panel, lines: [line('THE RAIN SWORDSWOMAN', 'Wait.', NAKED)] }, ...panels] });
+    expect(reread(spoken)).toThrow(AnimeStudioWriterError);
   });
 
   it('asks again, and does not refuse the pages, when the answer is unusable', () => {
@@ -330,6 +365,18 @@ describe('writing it again after a refusal', () => {
     expect(asks[0].system).toContain('second rewrite');
     expect(asks[1].system).not.toMatch(/A start frame is attached/);
     expect((await again(scene)).scene.opening).toBe('words');
+  });
+
+  it('asks again for a rewrite whose words fail the prompt check, so they are never filmed', async () => {
+    const { scene: previous } = await write();
+    for (const change of [
+      { moments: [{ moment: NAKED }] },
+      { moments: previous.moments.map(() => ({ spoken: [NAKED] })) },
+      { moments: [{ moment: 'Her eye narrows.' }], cast: [{ screenName: 'THE RAIN SWORDSWOMAN', look: NAKED }] },
+      { moments: [{ moment: 'Her eye narrows.' }], place: NAKED },
+    ]) {
+      expect(() => applyMangaRewrite(previous, JSON.stringify(change))).toThrow(AnimeStudioWriterError);
+    }
   });
 
   it('keeps what an answer left out, and refuses one with no moments', async () => {

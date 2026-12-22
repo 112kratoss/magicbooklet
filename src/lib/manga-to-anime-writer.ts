@@ -350,12 +350,8 @@ export function parseMangaReading(
     };
   });
   if (panels.length === 0) throw new AnimeStudioWriterError('The reading had no panels.');
-
-  // The words read off the pages pass the check every prompt does. A picture carries what its
-  // words were read from, so pages it refuses are not filmed in another version: they are not filmed.
-  if (panels.every((panel) => panel.leaveOut) || getGenerationPromptSafetyViolation(panels.map((panel) => panel.moment)) !== null) {
-    throw refusePages('sexual');
-  }
+  // Pages whose every panel is drawn to be suggestive leave nothing to film.
+  if (panels.every((panel) => panel.leaveOut)) throw refusePages('sexual');
 
   const direction = readMangaDirection(answer.direction);
   const sourceWorks = strings(answer.sourceWorks);
@@ -363,7 +359,7 @@ export function parseMangaReading(
   // The engine's reading of a cast: a plain word listed as a name ("cat" for a cat) stays in the texts.
   const cast = readCast(answer.cast);
   const { former } = options;
-  return {
+  const reading: MangaReading = {
     direction,
     language: stringOf(answer.language) || 'English',
     pages,
@@ -380,6 +376,29 @@ export function parseMangaReading(
     light: stringOf(answer.light),
     colours: stringOf(answer.colours),
   };
+  // Every word read off the pages passes the check every prompt does, before anything is charged. A
+  // picture carries what its words were read from, so pages it refuses are not filmed in another
+  // version. Pages read again passed it once and were paid for: what this reading wrote is asked again.
+  if (getGenerationPromptSafetyViolation(mangaWords(reading, reading.panels)) !== null) {
+    if (options.reread) throw new AnimeStudioWriterError('The pages read again were written in words the prompt check refuses.');
+    throw refusePages('sexual');
+  }
+  return reading;
+}
+
+/** Every word a reading passes on to the story, the brief and the frame: what the prompt check reads. */
+function mangaWords(
+  reading: Pick<MangaReading, 'cast' | 'title' | 'place' | 'light' | 'colours'>,
+  panels: readonly MangaPanel[],
+): string[] {
+  return [
+    ...panels.flatMap((panel) => [panel.moment, panel.camera, ...panel.sounds, ...panel.lines.flatMap(({ words, spoken }) => [words, spoken])]),
+    ...reading.cast.flatMap(({ screenName, look }) => [screenName, look]),
+    reading.title,
+    reading.place,
+    reading.light,
+    reading.colours,
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -618,7 +637,7 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
       realPerson: member.realPerson || rewritten.realPerson === true,
     };
   });
-  return {
+  const rewritten = {
     reading: {
       ...previous.reading,
       // A name the rewrite gives a character may be the one they are filmed under.
@@ -640,6 +659,11 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
       };
     }),
   };
+  // The new words pass the prompt check too, or are asked for again: they are never filmed.
+  if (getGenerationPromptSafetyViolation(mangaWords(rewritten.reading, rewritten.moments)) !== null) {
+    throw new AnimeStudioWriterError('The rewrite was written in words the prompt check refuses.');
+  }
+  return rewritten;
 }
 
 // ---------------------------------------------------------------------------------------------
