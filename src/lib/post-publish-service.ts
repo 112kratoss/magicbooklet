@@ -135,6 +135,19 @@ function resolveDependencies(dependencies: PostPublishDependencies | undefined):
 const PUBLIC_MEDIA_CACHE_HEADER = `max-age=${SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL}`;
 
 /**
+ * Whether Storage refused a write because the object is already there. The post's own path holds
+ * only what an earlier try of the same post copied to it (the path is the post's id and the
+ * item's place, and a post is made once under its key), so such a file is the copy already made:
+ * a try that copied and then failed left it, and the next try met this once for every file.
+ */
+function isAlreadyStored(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { statusCode, status, error: name, message } = error as Record<string, unknown>;
+  return statusCode === '409' || statusCode === 409 || status === 409 || name === 'Duplicate'
+    || (typeof message === 'string' && /already exists/i.test(message));
+}
+
+/**
  * Copies one creation's stored output to the post's own path, for a multi-creation post
  * (`multi-creation-post-service.ts`). The copy is made inside Storage where the output already
  * carries the header and type a post's media is stored with (a creation written since 2026-11-04
@@ -156,7 +169,7 @@ async function copyCreationOutputToPostMedia(
     const copied = await sourceFiles.copy(source.filePath, storagePath, {
       destinationBucket: PRIVATE_POST_MEDIA_BUCKET,
     });
-    if (copied.error) throw copied.error;
+    if (copied.error && !isAlreadyStored(copied.error)) throw copied.error;
     return;
   }
   const downloaded = await sourceFiles.download(source.filePath);
@@ -168,7 +181,7 @@ async function copyCreationOutputToPostMedia(
     contentType: source.contentType,
     upsert: false,
   });
-  if (uploaded.error) throw uploaded.error;
+  if (uploaded.error && !isAlreadyStored(uploaded.error)) throw uploaded.error;
 }
 
 function getSubmissionSourceMediaKind(submission: PostCreationSubmission): 'image' | 'video' | null {
@@ -705,7 +718,9 @@ export async function publishPreparedPost({
       adminSupabase,
       // Marked mature by its creator: its words, for minors alone.
       minorsOnly: isNsfw,
-      texts: [submission.title, submission.description, submission.body],
+      // With the prompts of the creations a post of several shows (`moderationTexts`): a single
+      // creation's publish reads its prompt, and the same creation must not go out unread here.
+      texts: [submission.title, submission.description, submission.body, ...(submission.moderationTexts ?? [])],
       context: { postId, userId: ownerUserId },
     });
     if (contentCheck.minors) {

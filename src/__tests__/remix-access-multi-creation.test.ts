@@ -172,12 +172,33 @@ describe('resolveRemixAccess for a creation of a multi-creation post', () => {
       recipes: [FREE_RECIPE],
       purchases: [{ id: 'purchase-1', bundle_id: FREE_RECIPE.id, buyer_user_id: VIEWER }],
     });
+    // Max review of PR 1156, finding 2: the post's recipe holds prompts and none of a creation's
+    // input files, so claiming it entitles nobody to them. "Entitled" told the remix source to
+    // skip the empty slots while the recipe had no inputs to give: the remix got neither.
     expect(unlocked).toMatchObject({
       allowed: true,
       basis: 'unlocked',
-      recipeEntitled: true,
+      recipeEntitled: false,
       recipe: { id: FREE_RECIPE.id, published: true, viewerHasPurchased: true },
     });
+  });
+
+  // Finding 5: paid stays paid at the gate too, whatever order the two posts were made in.
+  it('never opens a creation whose own post sells its recipe through the free post of several', async () => {
+    const posts = [post(GROUP_POST), post(OWN_POST, { generation_id: CREATION })];
+    const sold = { id: 'recipe-own', post_id: OWN_POST, owner_user_id: CREATOR, allow_remix: true, access_mode: 'paid', retired_at: null };
+    expect(await ask({ posts, recipes: [{ ...sold, status: 'published' }] })).toEqual(NOT_FOUND);
+    // A paid recipe waiting as a draft is on sale the moment its post is shown again.
+    expect(await ask({ posts, recipes: [{ ...sold, status: 'draft' }] })).toEqual(NOT_FOUND);
+    // One its creator took down sells nothing.
+    expect(await ask({ posts, recipes: [{ ...sold, status: 'retired', retired_at: '2026-12-01T00:00:00Z' }] }))
+      .toMatchObject({ allowed: true, post: { id: GROUP_POST } });
+  });
+
+  // Finding 6: moderation hid a post that shows this creation; the creation's own flag is clean.
+  it('never opens a creation whose own post moderation took down', async () => {
+    const posts = [post(GROUP_POST), post(OWN_POST, { generation_id: CREATION, review_status: 'hidden' })];
+    expect(await ask({ posts })).toEqual(NOT_FOUND);
   });
 
   it('closes new remixes where the post’s creator turned them off, and leaves a reuse open', async () => {

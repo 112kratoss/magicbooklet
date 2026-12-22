@@ -801,19 +801,23 @@ export async function resolvePostRowsToFeedItems(
   // Remix filter leave it out, as the marketplace does. Nor does a post with
   // media and no creation, which has nothing to remix (owner, 2026-11-17).
   // A post of several creations links none itself and has them to remix all the same
-  // (`post_media.generation_id`): one read, only on a page that could hold such a post.
-  const creationAnchors = await loadPostCreationAnchors(adminSupabase, rowsToHydrate);
-  const remixesClosedPostIds = new Set(rowsToHydrate.flatMap((row) => (
-    row.remixes_allowed === false || isMediaPostWithoutCreation({
-      generationId: row.generation_id ?? creationAnchors.get(row.id) ?? null,
-      postFormat: row.post_format,
-      category: row.category,
-    })
-      ? [row.id]
-      : []
-  )));
-  const assetHydrationPromise = timed('hydrate_bundles', () =>
-    getMarketplaceAssetSummaryHydration(postIds, adminSupabase, { remixesClosedPostIds }));
+  // (`post_media.generation_id`): read only on a page that could hold such a post, and started
+  // with the reads below. Only the recipes wait on it, since they are told which posts sell no
+  // Remix; nothing else does.
+  const creationAnchorsPromise = loadPostCreationAnchors(adminSupabase, rowsToHydrate);
+  const assetHydrationPromise = timed('hydrate_bundles', async () => {
+    const anchors = await creationAnchorsPromise;
+    const remixesClosedPostIds = new Set(rowsToHydrate.flatMap((row) => (
+      row.remixes_allowed === false || isMediaPostWithoutCreation({
+        generationId: row.generation_id ?? anchors.get(row.id) ?? null,
+        postFormat: row.post_format,
+        category: row.category,
+      })
+        ? [row.id]
+        : []
+    )));
+    return getMarketplaceAssetSummaryHydration(postIds, adminSupabase, { remixesClosedPostIds });
+  });
   // Every read still starts together. Only the preview signing inside
   // `loadGenerationInfo` waits on the media rows, because only it needs to
   // know which covers already have a poster of their own — this function runs
@@ -840,6 +844,7 @@ export async function resolvePostRowsToFeedItems(
     // at all for a batch with no remix in it.
     loadRemixCreditParents(adminSupabase, rowsToHydrate),
   ]);
+  const creationAnchors = await creationAnchorsPromise;
   const remixCreditCreatorOf = (userId: string) => remixCreditCreator(profilesMap[userId]);
 
   const resolvedItems = await Promise.all(
@@ -2174,14 +2179,21 @@ export async function getShowcaseFeedItemById(options: {
   // a paid recipe is remixed only through a live paid one, a mature post's recipe
   // would pass the reveal, and a creation archived or removed lends nothing. Asked on
   // link-only reads that would offer it, for anyone but its creator.
-  const closedByPaidTerms = visibility === 'unlisted'
+  // A mature post of several creations offers none either, public or by link: it links no
+  // creation itself, so the rule above never reads it, and the gate refuses every creation of
+  // one (the recipe would hand the result over past the reveal). Its creator still remixes.
+  const matureWithCreationItems = sanitizedItem.isNsfw === true
+    && !row.generation_id
+    && sanitizedItem.remixCapability !== 'none'
+    && viewerUserId !== row.user_id;
+  const closedByPaidTerms = matureWithCreationItems || (visibility === 'unlisted'
     && sanitizedItem.remixCapability !== 'none'
     && viewerUserId !== row.user_id
     && await isLinkOnlyPostRemixClosed(adminSupabase, {
       postId: row.id,
       generationId: row.generation_id ?? null,
       isNsfw: sanitizedItem.isNsfw === true,
-    });
+    }));
   return closedByPaidTerms
     ? { ...sanitizedItem, visibility, canRemix: false, remixCapability: 'none', remixTarget: null }
     : { ...sanitizedItem, visibility };

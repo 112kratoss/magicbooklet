@@ -105,16 +105,29 @@ export async function resolveSourceGenerationId(
   // A check that cannot be made fails the start: a guess either credits a creation
   // that was never shared or refuses one that was.
   let sharedByLink = false;
+  // The start names a post that holds this creation as one of several: that post is the one the
+  // remix gate is asked about, whether or not the creation is public on a post of its own.
+  let namedItemPost = false;
   if (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id))) {
     const linkOnlyPostId = await loadLinkOnlyPostId(adminSupabase, sourceGenerationId);
     const namedByLink = Boolean(linkOnlyPostId) && linkOnlyPostId === sourcePostId;
     // Or one of several creations on the post the start names (a multi-creation post, owner
     // 2026-12-22): such a creation need not be public itself, and is reached through that post
-    // as a link-only one is through its link. The remix gate below asks the rest of that post.
-    if (!namedByLink && !(await namedPostHoldsCreation(adminSupabase, sourcePostId, sourceGenerationId))) {
-      throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
+    // as a link-only one is through its link, while that post is on show. One made private or
+    // archived ends it as a link ends. The remix gate below asks the rest of that post.
+    if (!namedByLink) {
+      if (!(await namedShownPostHoldsCreation(adminSupabase, sourcePostId, sourceGenerationId))) {
+        throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
+      }
+      namedItemPost = true;
     }
     sharedByLink = true;
+  } else if (data.is_public && sourcePostId) {
+    // A creation may be on a post of its own and in a post of several (owner, 2026-12-22). Asked
+    // with no post, the gate answers for the creation's own post, whose recipe the caller may
+    // never have claimed: the run then lost its source, and with it its credit and its remix
+    // terms (max review of PR 1156, finding 3).
+    namedItemPost = await namedPostHoldsCreation(adminSupabase, sourcePostId, sourceGenerationId);
   }
 
   // Nobody remixes a template's result (`remix-access.ts`), but a create page
@@ -135,7 +148,7 @@ export async function resolveSourceGenerationId(
     // anyone else's before asking it, as here, and the proxy keeps guests off
     // `/api/showcase/remix`.
     if (callerIsGuest && (sharedByLink || !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id)))) return null;
-    const allowed = sharedByLink
+    const allowed = sharedByLink || namedItemPost
       ? await linkOnlyRemixAllowed(adminSupabase, userId, data, sourcePostId)
       : await remixWouldBeAllowed(adminSupabase, userId, data);
     if (!allowed) {
@@ -195,6 +208,26 @@ async function namedPostHoldsCreation(adminSupabase: SupabaseClient, sourcePostI
     logBackendError('failed_to_read_named_post_of_source', { error });
     throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
   }
+}
+
+/**
+ * Whether the post a start names holds the creation and is on show: public or shared by link, and
+ * not archived. The only way to a creation that is not public itself, so it is asked of the post
+ * as well as of its media. A check that cannot be made fails the start.
+ */
+async function namedShownPostHoldsCreation(adminSupabase: SupabaseClient, sourcePostId: string | null, generationId: string) {
+  if (!(await namedPostHoldsCreation(adminSupabase, sourcePostId, generationId))) return false;
+  const { data, error } = await adminSupabase
+    .from('posts')
+    .select('id, visibility, archived_at')
+    .eq('id', sourcePostId as string)
+    .maybeSingle();
+  if (error) {
+    logBackendError('failed_to_read_named_post_of_source', { error });
+    throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
+  }
+  const post = data as { visibility: string | null; archived_at: string | null } | null;
+  return Boolean(post) && (post?.visibility === 'public' || post?.visibility === 'unlisted') && !post?.archived_at;
 }
 
 /**

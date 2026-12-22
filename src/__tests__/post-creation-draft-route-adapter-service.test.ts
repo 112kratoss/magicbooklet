@@ -60,11 +60,31 @@ describe('GET /api/posts/creation-draft', () => {
     });
   });
 
-  it('refuses in the publish’s own words what the publish would refuse', async () => {
-    const refused = vi.fn(async () => ({ ok: false as const, error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE }));
+  it('refuses in the publish’s own words, status and code what the publish would refuse', async () => {
+    const refused = vi.fn(async () => ({
+      ok: false as const,
+      error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE,
+      status: 400 as const,
+      code: 'CREATION_ITEM_NEEDS_PAID_RECIPE',
+    }));
     const response = await handlers(refused as never).GET(request(`?generationIds=${A},${B}`));
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE });
+    await expect(response.json()).resolves.toEqual({
+      error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE,
+      code: 'CREATION_ITEM_NEEDS_PAID_RECIPE',
+    });
+
+    const missing = vi.fn(async () => ({ ok: false as const, error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NOT_FOUND, status: 404 as const, code: 'CREATION_ITEM_NOT_FOUND' }));
+    expect((await handlers(missing as never).GET(request(`?generationIds=${A},${B}`))).status).toBe(404);
+  });
+
+  // Max review of PR 1156: a read that failed was answered 400, which a composer shows as a
+  // refusal with no way to try again.
+  it('answers a read that failed as an error to retry, never as a refusal', async () => {
+    const failed = vi.fn(async () => ({ ok: false as const, error: 'These creations could not be read. Try again.', status: 500 as const }));
+    const response = await handlers(failed as never).GET(request(`?generationIds=${A},${B}`));
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: 'These creations could not be read. Try again.' });
   });
 
   it.each([

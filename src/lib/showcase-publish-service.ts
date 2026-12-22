@@ -84,6 +84,7 @@ import {
 import { notifyPostedRemix } from '@/lib/completed-remix-notification';
 import { sendDeferrableNotification, type RunAfterResponse } from '@/lib/deferrable-notification';
 import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
+import { refuseOwnPostOverPostsOfSeveral } from '@/lib/post-creation-items';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import {
@@ -972,6 +973,23 @@ export async function publishGenerationToShowcaseForRoute({
     if (remixTermsRefusal) {
       return { ok: false, status: 400, body: remixTermsRefusal };
     }
+  }
+
+  // A creation may also be in a post of several creations (owner, 2026-12-22), whose recipe is
+  // free and holds this creation's exact prompt. So its own post sells no recipe while such a
+  // post holds it, and is not shown while moderation has one of them down
+  // (`refuseOwnPostOverPostsOfSeveral`). Asked of the recipe this publish leaves on the post,
+  // sent or stored, whatever the visibility: a paid draft is on sale the moment it is shown.
+  {
+    const recipeOnSave = effectiveHasResourceBundlePayload
+      ? effectiveResourceBundle
+      : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
+    const elsewhereRefusal = await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
+      generationId,
+      sellsRecipe: recipeOnSave?.accessMode === 'paid',
+      goesOnShow: effectiveVisibility === 'public' || effectiveVisibility === 'unlisted',
+    });
+    if (elsewhereRefusal) return elsewhereRefusal;
   }
 
   let detectedCategory = normalizeGenerationShowcaseCategory(category)

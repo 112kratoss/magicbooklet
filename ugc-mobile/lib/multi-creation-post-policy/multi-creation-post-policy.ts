@@ -193,6 +193,20 @@ export const MULTI_CREATION_REFUSALS: Record<MultiCreationCode, string> = {
 /** What an edit is told when it asks for a paid recipe, or none, on such a post. */
 export const MULTI_CREATION_RECIPE_STAYS_FREE = 'A post of several creations shares a free recipe for now.';
 
+/**
+ * What a creation's own post is told when it asks for a paid recipe while a post of several
+ * creations holds the creation: that post shares the same prompt free, and paid stays paid
+ * (owner, 2026-11-05) in whichever order the two posts are made.
+ */
+export const CREATION_FREE_ELSEWHERE_CODE = 'CREATION_FREE_ELSEWHERE';
+export const CREATION_FREE_ELSEWHERE =
+  'This creation is in a post of several creations, which shares its prompt free. Delete that post before you sell this recipe.';
+
+/** What a creation's own post is told when moderation took down a post of several that holds it. */
+export const CREATION_TAKEN_DOWN_ELSEWHERE_CODE = 'CREATION_TAKEN_DOWN_ELSEWHERE';
+export const CREATION_TAKEN_DOWN_ELSEWHERE =
+  'This creation is on a post that moderation took down, so it cannot be posted.';
+
 // ─── Words ──────────────────────────────────────────────────────────────────
 
 export const MULTI_CREATION_WORDS = {

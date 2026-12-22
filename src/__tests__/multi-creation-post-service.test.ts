@@ -49,15 +49,27 @@ function creation(id: string, overrides: Row = {}): Row {
     moderation_removed_at: null,
     remix_recipe_mode: null,
     source_generation_id: null,
+    remix_parent_user_id: null,
+    remix_origin_user_id: null,
     ...overrides,
   };
 }
 
-function resolve(generations: Row[], ids: string[], tables: { posts?: Row[]; recipes?: Row[] } = {}) {
+/** A post as these reads see it: its creation where it links one, how review left it, its mark. */
+function post(id: string, overrides: Row = {}): Row {
+  return { id, generation_id: null, is_nsfw: false, review_status: 'visible', ...overrides };
+}
+
+function resolve(
+  generations: Row[],
+  ids: string[],
+  tables: { posts?: Row[]; recipes?: Row[]; media?: Row[] } = {},
+) {
   const stored = createStoredRows({
     generations,
-    posts: tables.posts ?? [],
+    posts: tables.posts ?? [post('no-post')],
     post_resource_bundles: tables.recipes ?? [],
+    post_media: tables.media ?? [{ id: 'no-media', post_id: 'no-post', generation_id: null }],
   });
   return resolveCreationItemsForPost({
     adminSupabase: stored.client as unknown as SupabaseClient,
@@ -170,7 +182,7 @@ describe('resolveCreationItemsForPost', () => {
 
   it('takes a creation that is already posted on its own with a free recipe', async () => {
     const result = await resolve([creation(A), creation(B)], [A, B], {
-      posts: [{ id: 'post-of-a', generation_id: A }],
+      posts: [post('post-of-a', { generation_id: A })],
       recipes: [{ post_id: 'post-of-a', access_mode: 'free', status: 'published', retired_at: null }],
     });
     expect(result.ok).toBe(true);
@@ -206,17 +218,72 @@ describe('resolveCreationItemsForPost', () => {
     expect(own.ok).toBe(true);
   });
 
+  // Max review of PR 1156, finding 11: the source link looks back one step, and is cleared when
+  // the original is deleted. The credit a remix carries on itself (20261105175340) does not.
+  it('refuses a creation that carries someone else’s remix credit, whatever its source link says', async () => {
+    const rerunOfARemix = await resolve(
+      [creation(A), creation(B, { source_generation_id: C, remix_origin_user_id: SOMEONE_ELSE }), creation(C)],
+      [A, B],
+    );
+    expect(rerunOfARemix).toMatchObject({ ok: false, body: { code: MULTI_CREATION_CODES.remixOfOthers } });
+
+    const originalDeleted = await resolve(
+      [creation(A), creation(B, { source_generation_id: null, remix_parent_user_id: SOMEONE_ELSE })],
+      [A, B],
+    );
+    expect(originalDeleted).toMatchObject({ ok: false, body: { code: MULTI_CREATION_CODES.remixOfOthers } });
+
+    const ownCredit = await resolve(
+      [creation(A), creation(B, { remix_parent_user_id: GUEST_OF_OWNER, remix_origin_user_id: OWNER })],
+      [A, B],
+    );
+    expect(ownCredit.ok).toBe(true);
+  });
+
+  // Finding 6: hiding a post marks the post, not its creation, so the creation's own flag is clean.
+  it('refuses a creation whose post moderation took down, on its own post or in another of these', async () => {
+    const ownPostHidden = await resolve([creation(A), creation(B)], [A, B], {
+      posts: [post('post-of-a', { generation_id: A, review_status: 'hidden' })],
+    });
+    expect(ownPostHidden).toMatchObject({ ok: false, status: 400, body: { code: MULTI_CREATION_CODES.notAvailable } });
+
+    const groupPostHidden = await resolve([creation(A), creation(B)], [A, B], {
+      posts: [post('group-post', { review_status: 'hidden' })],
+      media: [{ id: 'm1', post_id: 'group-post', generation_id: B }],
+    });
+    expect(groupPostHidden).toMatchObject({ ok: false, status: 400, body: { code: MULTI_CREATION_CODES.notAvailable } });
+
+    const groupPostLive = await resolve([creation(A), creation(B)], [A, B], {
+      posts: [post('group-post')],
+      media: [{ id: 'm1', post_id: 'group-post', generation_id: B }],
+    });
+    expect(groupPostLive.ok).toBe(true);
+  });
+
+  // Finding 1: the single publish reads the creation's prompt and keeps its post's mature mark.
+  it('hands the publish each creation’s prompt to check, and a mature mark from any creation’s own post', async () => {
+    const clean = await resolve([creation(A), creation(B, { prompt: '  ' })], [A, B]);
+    expect(clean).toMatchObject({ ok: true, isNsfw: false, moderationTexts: [`prompt of ${A}`] });
+
+    const mature = await resolve([creation(A), creation(B)], [A, B], {
+      posts: [post('post-of-b', { generation_id: B, is_nsfw: true })],
+    });
+    expect(mature).toMatchObject({ ok: true, isNsfw: true, moderationTexts: [`prompt of ${A}`, `prompt of ${B}`] });
+  });
+
   it('refuses a creation whose own post sells its recipe now: paid stays paid', async () => {
     const tables = (recipe: Row) => ({
-      posts: [{ id: 'post-of-a', generation_id: A }],
+      posts: [post('post-of-a', { generation_id: A })],
       recipes: [{ post_id: 'post-of-a', ...recipe }],
     });
     const sold = await resolve([creation(A), creation(B)], [A, B], tables({ access_mode: 'paid', status: 'published', retired_at: null }));
     expect(sold).toMatchObject({ ok: false, status: 400, body: { code: MULTI_CREATION_CODES.needsPaidRecipe } });
 
-    // A paid recipe that is not on sale sells nothing: a draft, or one its creator took down.
+    // Finding 5: a paid recipe waiting as a draft (its post private or archived for now) is on
+    // sale the moment that post is shown again, so it is refused as one on sale is.
     const draft = await resolve([creation(A), creation(B)], [A, B], tables({ access_mode: 'paid', status: 'draft', retired_at: null }));
-    expect(draft.ok).toBe(true);
+    expect(draft).toMatchObject({ ok: false, status: 400, body: { code: MULTI_CREATION_CODES.needsPaidRecipe } });
+    // One its creator took down sells nothing.
     const retired = await resolve([creation(A), creation(B)], [A, B], tables({ access_mode: 'paid', status: 'retired', retired_at: '2026-12-01T00:00:00Z' }));
     expect(retired.ok).toBe(true);
   });

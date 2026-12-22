@@ -36,7 +36,7 @@ export type CreationPostDraftItem = {
 
 export type CreationPostDraft =
   | { ok: true; items: CreationPostDraftItem[]; suggestedTitle: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; status: 400 | 404 | 500; code?: string };
 
 /** The ids a composer link names (`?generationIds=a,b,c`), as the create reads its own field. */
 export function readDraftGenerationIds(raw: string | undefined): string[] | 'invalid' | null {
@@ -56,7 +56,7 @@ export async function loadCreationPostDraft({
 }): Promise<CreationPostDraft> {
   const resolution = await resolveCreationItemsForPost({ adminSupabase, ownerUserId, generationIds });
   if (!resolution.ok) {
-    return { ok: false, error: resolution.body.error };
+    return { ok: false, error: resolution.body.error, status: resolution.status, code: resolution.body.code };
   }
 
   try {
@@ -96,7 +96,7 @@ export async function loadCreationPostDraft({
     return { ok: true, items, suggestedTitle: suggestMultiCreationTitle(resolution.modelLabels) };
   } catch (error) {
     logBackendError('failed_to_load_multi_creation_post_draft', { error });
-    return { ok: false, error: 'These creations could not be read. Try again.' };
+    return { ok: false, error: 'These creations could not be read. Try again.', status: 500 };
   }
 }
 

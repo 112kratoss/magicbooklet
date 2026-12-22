@@ -1,6 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { logBackendWarning } from '@/lib/backend-logger';
+import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import {
+  CREATION_FREE_ELSEWHERE,
+  CREATION_FREE_ELSEWHERE_CODE,
+  CREATION_TAKEN_DOWN_ELSEWHERE,
+  CREATION_TAKEN_DOWN_ELSEWHERE_CODE,
+} from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 /**
  * The two questions asked of `post_media.generation_id`, the column that makes a post a
@@ -72,11 +78,14 @@ export function mayHoldCreationItems(post: Omit<MaybeCreationItemsPost, 'id'>): 
 }
 
 /**
- * For each post of several creations among `posts`: the first creation it holds, by its place in
- * the post. That is the creation a reader names where it asks "does this post have something to
- * remix": such a post links none itself (`posts.generation_id` is null), and a reader that asked
- * only that column took it for a post with nothing to remix and offered no Remix with its recipe.
- * One read for the page, and none where no post could be one. A failed read answers none, the
+ * For each post of several creations among `posts`: the first creation it holds that can still be
+ * remixed, by its place in the post. That is the creation a reader names where it asks "does this
+ * post have something to remix": such a post links none itself (`posts.generation_id` is null),
+ * and a reader that asked only that column took it for a post with nothing to remix and offered
+ * no Remix with its recipe. A creation its creator archived or an operator removed lends nothing
+ * (`remix-access.ts`), so it is passed over as a deleted one is: a post whose first creation is
+ * gone still offers the Remix its others have, and one with none left offers none.
+ * Two reads for the page, and none where no post could be one. A failed read answers none, the
  * answer every reader gave before such posts.
  */
 export async function loadPostCreationAnchors(
@@ -98,11 +107,179 @@ export async function loadPostCreationAnchors(
       if (!isMissingColumn(error)) throw error;
       return anchors;
     }
-    for (const row of (data ?? []) as Array<{ post_id: string; generation_id: string | null }>) {
-      if (row.generation_id && !anchors.has(row.post_id)) anchors.set(row.post_id, row.generation_id);
+    const held = ((data ?? []) as Array<{ post_id: string; generation_id: string | null; sort_order: number | null }>)
+      .filter((row): row is { post_id: string; generation_id: string; sort_order: number | null } => Boolean(row.generation_id))
+      // Asked in order above; sorted again here, so the first is the post's first whatever the
+      // order the rows came back in.
+      .sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0));
+    if (held.length === 0) return anchors;
+    const creations = await adminSupabase
+      .from('generations')
+      .select('id, archived_at, moderation_removed_at')
+      .in('id', [...new Set(held.map((row) => row.generation_id))]);
+    if (creations.error) throw creations.error;
+    const lending = new Set(
+      ((creations.data ?? []) as Array<{ id: string; archived_at: string | null; moderation_removed_at: string | null }>)
+        .filter((creation) => !creation.archived_at && !creation.moderation_removed_at)
+        .map((creation) => creation.id),
+    );
+    for (const row of held) {
+      if (lending.has(row.generation_id) && !anchors.has(row.post_id)) anchors.set(row.post_id, row.generation_id);
     }
   } catch (error) {
     logBackendWarning('failed_to_load_post_creation_anchors', { error });
   }
   return anchors;
+}
+
+/**
+ * How a creation stands on the other posts that show it, asked before it goes in a post of several
+ * creations and before its own post's recipe is sold (max review of PR 1156, findings 1, 5 and 6):
+ *
+ * - `sold`: its own post carries a paid recipe its creator has not taken down. A draft counts: it
+ *   is the paid recipe of a post that is private or archived for now, on sale the moment that post
+ *   is shown again. Paid stays paid (owner, 2026-11-05) in whichever order the two posts are made.
+ * - `takenDown`: moderation hid a post that shows it, its own or one of several creations. Hiding
+ *   marks the post, not the creation, so the creation's own flag is clean.
+ * - `mature`: its own post is marked mature, by its creator or by the content check.
+ *
+ * A failed read throws: every caller refuses on it, since a guess either gives a sold prompt away
+ * or puts back what moderation took down.
+ */
+export type CreationStandingElsewhere = { sold: Set<string>; takenDown: Set<string>; mature: Set<string> };
+
+export async function loadCreationStandingElsewhere(
+  adminSupabase: SupabaseClient,
+  generationIds: readonly string[],
+): Promise<CreationStandingElsewhere> {
+  const standing: CreationStandingElsewhere = { sold: new Set(), takenDown: new Set(), mature: new Set() };
+  const ids = [...new Set(generationIds)].filter((id) => UUID_PATTERN.test(id));
+  if (ids.length === 0) return standing;
+
+  const ownPosts = await adminSupabase
+    .from('posts')
+    .select('id, generation_id, is_nsfw, review_status')
+    .in('generation_id', ids);
+  if (ownPosts.error) throw ownPosts.error;
+  const creationOfOwnPost = new Map<string, string>();
+  for (const post of (ownPosts.data ?? []) as Array<{ id: string; generation_id: string | null; is_nsfw: boolean | null; review_status: string | null }>) {
+    if (!post.generation_id) continue;
+    creationOfOwnPost.set(post.id, post.generation_id);
+    if (post.is_nsfw === true) standing.mature.add(post.generation_id);
+    if (post.review_status === 'hidden') standing.takenDown.add(post.generation_id);
+  }
+
+  if (creationOfOwnPost.size > 0) {
+    const recipes = await adminSupabase
+      .from('post_resource_bundles')
+      .select('post_id, access_mode, status, retired_at')
+      .in('post_id', [...creationOfOwnPost.keys()]);
+    if (recipes.error) throw recipes.error;
+    for (const recipe of (recipes.data ?? []) as Array<{ post_id: string; access_mode: string | null; retired_at: string | null }>) {
+      const generationId = creationOfOwnPost.get(recipe.post_id);
+      if (generationId && recipe.access_mode === 'paid' && !recipe.retired_at) standing.sold.add(generationId);
+    }
+  }
+
+  const holding = await loadPostsHoldingCreations(adminSupabase, ids);
+  for (const post of holding) {
+    if (post.reviewStatus === 'hidden') standing.takenDown.add(post.generationId);
+  }
+  return standing;
+}
+
+/** A post of several creations that holds a creation, with what a caller asks of that post. */
+export type PostHoldingCreation = { postId: string; generationId: string; reviewStatus: string | null };
+
+/**
+ * The posts of several creations that hold any of these creations, one entry for each pair. A
+ * database from before the column holds none; any other failed read throws.
+ */
+export async function loadPostsHoldingCreations(
+  adminSupabase: SupabaseClient,
+  generationIds: readonly string[],
+): Promise<PostHoldingCreation[]> {
+  const ids = [...new Set(generationIds)].filter((id) => UUID_PATTERN.test(id));
+  if (ids.length === 0) return [];
+  const held = await adminSupabase.from('post_media').select('post_id, generation_id').in('generation_id', ids);
+  if (held.error) {
+    if (isMissingColumn(held.error)) return [];
+    throw held.error;
+  }
+  const pairs = ((held.data ?? []) as Array<{ post_id: string; generation_id: string | null }>)
+    .filter((row): row is { post_id: string; generation_id: string } => Boolean(row.generation_id));
+  if (pairs.length === 0) return [];
+  const posts = await adminSupabase
+    .from('posts')
+    .select('id, review_status')
+    .in('id', [...new Set(pairs.map((pair) => pair.post_id))]);
+  if (posts.error) throw posts.error;
+  const reviewStatusOf = new Map(
+    ((posts.data ?? []) as Array<{ id: string; review_status: string | null }>).map((post) => [post.id, post.review_status]),
+  );
+  // A media row whose post is gone is on its way out with it: it holds nothing.
+  return pairs
+    .filter((pair) => reviewStatusOf.has(pair.post_id))
+    .map((pair) => ({ postId: pair.post_id, generationId: pair.generation_id, reviewStatus: reviewStatusOf.get(pair.post_id) ?? null }));
+}
+
+export type OwnPostRefusal = {
+  ok: false;
+  status: 400 | 500;
+  body: { error: string; code?: string; field?: 'resourceBundle' };
+};
+
+/**
+ * What a creation's own post is refused for the posts of several creations that hold it (max
+ * review of PR 1156, findings 5 and 6), asked by the single publish and by the post edit:
+ *
+ * - a paid recipe, while any such post holds the creation: that post's recipe is free and holds
+ *   this creation's exact prompt. Asked of every such post, private and archived ones too, so no
+ *   order of showing the two can put the prompt on sale and on offer free at once;
+ * - going on show, while moderation has taken one of them down.
+ *
+ * Null where nothing is refused, and where the save does neither. A read that fails refuses the
+ * save: a guess would sell a prompt that is free elsewhere.
+ */
+export async function refuseOwnPostOverPostsOfSeveral(
+  adminSupabase: SupabaseClient,
+  { generationId, sellsRecipe, goesOnShow }: { generationId: string | null | undefined; sellsRecipe: boolean; goesOnShow: boolean },
+): Promise<OwnPostRefusal | null> {
+  if (!generationId || (!sellsRecipe && !goesOnShow)) return null;
+  let holding: PostHoldingCreation[];
+  try {
+    holding = await loadPostsHoldingCreations(adminSupabase, [generationId]);
+  } catch (error) {
+    logBackendError('failed_to_read_posts_holding_creation', { error });
+    return { ok: false, status: 500, body: { error: 'Could not check where else this creation is posted. Try again.' } };
+  }
+  if (goesOnShow && holding.some((post) => post.reviewStatus === 'hidden')) {
+    return { ok: false, status: 400, body: { error: CREATION_TAKEN_DOWN_ELSEWHERE, code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } };
+  }
+  if (sellsRecipe && holding.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      body: { error: CREATION_FREE_ELSEWHERE, code: CREATION_FREE_ELSEWHERE_CODE, field: 'resourceBundle' },
+    };
+  }
+  return null;
+}
+
+/**
+ * The prompts of the creations a post of several shows, for the content check a post going on
+ * show gets (finding 1). A read that fails throws: the save is refused, not shown unread.
+ */
+export async function loadPostCreationPrompts(adminSupabase: SupabaseClient, postId: string): Promise<string[]> {
+  if (!UUID_PATTERN.test(postId)) return [];
+  const held = await adminSupabase.from('post_media').select('generation_id').eq('post_id', postId).not('generation_id', 'is', null);
+  if (held.error) {
+    if (isMissingColumn(held.error)) return [];
+    throw held.error;
+  }
+  const ids = [...new Set(((held.data ?? []) as Array<{ generation_id: string | null }>).flatMap((row) => (row.generation_id ? [row.generation_id] : [])))];
+  if (ids.length === 0) return [];
+  const creations = await adminSupabase.from('generations').select('id, prompt').in('id', ids);
+  if (creations.error) throw creations.error;
+  return ((creations.data ?? []) as Array<{ prompt: string | null }>).flatMap((row) => (row.prompt?.trim() ? [row.prompt.trim()] : []));
 }

@@ -7,6 +7,7 @@ import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
 import { normalizeGenerationShowcaseCategory } from '@/lib/generation-post-media';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
+import { loadCreationStandingElsewhere } from '@/lib/post-creation-items';
 import { defaultPostMediaKey } from '@/lib/post-media-key';
 import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import type { PostResourceBundleInput, PostResourceItem } from '@/lib/post-resource-bundles';
@@ -45,7 +46,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const CREATION_ITEM_COLUMNS =
   'id, user_id, status, model, category, output_url, preview_url, prompt, cost, preview_width, preview_height, '
   + 'template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at, '
-  + 'remix_recipe_mode, source_generation_id';
+  + 'remix_recipe_mode, source_generation_id, remix_parent_user_id, remix_origin_user_id';
 
 type CreationItemRow = {
   id: string;
@@ -66,6 +67,9 @@ type CreationItemRow = {
   moderation_removed_at: string | null;
   remix_recipe_mode: string | null;
   source_generation_id: string | null;
+  /** The credit a remix carries on itself (20261105175340): whose post it remixed, and whose original. */
+  remix_parent_user_id: string | null;
+  remix_origin_user_id: string | null;
 };
 
 /** One creation of the post, as the composer's create copies and records it. */
@@ -105,6 +109,13 @@ export type MultiCreationResolution =
       resourceBundle: PostResourceBundleInput;
       /** The names of the models, in order, for a suggested title. */
       modelLabels: string[];
+      /**
+       * Each creation's prompt, for the content check a post going public gets: a single
+       * creation's publish reads its prompt with the post's own words (`post-content-moderation`).
+       */
+      moderationTexts: string[];
+      /** A creation's own post is marked mature: the post of several is, whatever was asked. */
+      isNsfw: boolean;
     }
   | MultiCreationRefusal;
 
@@ -225,8 +236,10 @@ export function buildMultiCreationRecipe(
  * 2. finished, with its file stored;
  * 3. not archived, and of a kind a post can show;
  * 4. not a template's result, which is never remixed;
- * 5. not sold: no live paid recipe on its own post and no paid terms of its own, and not a remix
- *    of someone else's creation, whose post would have to credit that original.
+ * 5. not sold: no paid recipe on its own post (one waiting as a draft counts) and no paid terms of
+ *    its own, and not a remix of someone else's creation, whose post would have to credit that
+ *    original;
+ * 6. not on a post moderation took down, its own or another of these.
  *
  * A creation already posted, alone or in another of these, is not refused for that.
  */
@@ -309,8 +322,15 @@ export async function resolveCreationItemsForPost({
 
   const remixRefusal = await refuseRemixesOfOthers(adminSupabase, ownerUserId, ordered, resolved);
   if (remixRefusal) return remixRefusal;
-  const soldRefusal = await refuseCreationsSoldOnTheirOwnPost(adminSupabase, ids);
-  if (soldRefusal) return soldRefusal;
+  let standing: Awaited<ReturnType<typeof loadCreationStandingElsewhere>>;
+  try {
+    standing = await loadCreationStandingElsewhere(adminSupabase, ids);
+  } catch (error) {
+    logBackendError('failed_to_read_creations_standing_for_multi_creation_post', { error });
+    return READ_FAILED;
+  }
+  if (standing.takenDown.size > 0) return refuse(MULTI_CREATION_CODES.notAvailable);
+  if (standing.sold.size > 0) return refuse(MULTI_CREATION_CODES.needsPaidRecipe);
 
   // No template result reaches here (check 4), so each model is the creation's own.
   const shownModels = ordered.map((row) => shownGenerationModel({
@@ -333,6 +353,8 @@ export async function resolveCreationItemsForPost({
     items,
     sourceTools,
     modelLabels,
+    moderationTexts: ordered.flatMap((row) => (row.prompt?.trim() ? [row.prompt.trim()] : [])),
+    isNsfw: standing.mature.size > 0,
     resourceBundle: buildMultiCreationRecipe(ordered.map((row, index) => ({
       mediaKey: items[index]!.mediaKey,
       modelLabel: modelLabels[index]!,
@@ -341,13 +363,26 @@ export async function resolveCreationItemsForPost({
   };
 }
 
-/** A remix of another creator's creation: its post credits that original, one credit a post. */
+/**
+ * A remix of another creator's creation: its post credits that original, one credit a post. Asked
+ * of the credit the creation carries on itself first (whose post it remixed, whose original that
+ * was): the source link looks back one step only, so a re-run of one's own remix points at one's
+ * own creation, and it is cleared when the original is deleted.
+ */
 async function refuseRemixesOfOthers(
   adminSupabase: SupabaseClient,
   ownerUserId: string,
   rows: readonly CreationItemRow[],
   dependencies: Dependencies,
 ): Promise<MultiCreationRefusal | null> {
+  const creditedUserIds = [...new Set(rows.flatMap((row) => (
+    [row.remix_parent_user_id, row.remix_origin_user_id].filter((id): id is string => Boolean(id))
+  )))];
+  for (const creditedUserId of creditedUserIds) {
+    if (!(await dependencies.isOwnOrLinkedAccountId(adminSupabase, ownerUserId, creditedUserId))) {
+      return refuse(MULTI_CREATION_CODES.remixOfOthers);
+    }
+  }
   const sourceIds = [...new Set(rows.flatMap((row) => (row.source_generation_id ? [row.source_generation_id] : [])))];
   if (sourceIds.length === 0) return null;
   const sources = await adminSupabase.from('generations').select('id, user_id').in('id', sourceIds);
@@ -361,33 +396,4 @@ async function refuseRemixesOfOthers(
     }
   }
   return null;
-}
-
-/**
- * Paid stays paid (owner, 2026-11-05): a creation whose own post sells its recipe now cannot go in
- * a post whose recipe is free, or the free one would hand out the prompt the other sells. A paid
- * recipe its creator took down (retired) sells nothing, and a draft is not on sale.
- */
-async function refuseCreationsSoldOnTheirOwnPost(
-  adminSupabase: SupabaseClient,
-  generationIds: readonly string[],
-): Promise<MultiCreationRefusal | null> {
-  const posts = await adminSupabase.from('posts').select('id').in('generation_id', [...generationIds]);
-  if (posts.error) {
-    logBackendError('failed_to_read_own_posts_for_multi_creation_post', { error: posts.error });
-    return READ_FAILED;
-  }
-  const postIds = ((posts.data ?? []) as Array<{ id: string }>).map((post) => post.id);
-  if (postIds.length === 0) return null;
-  const bundles = await adminSupabase
-    .from('post_resource_bundles')
-    .select('post_id, access_mode, status, retired_at')
-    .in('post_id', postIds);
-  if (bundles.error) {
-    logBackendError('failed_to_read_own_recipes_for_multi_creation_post', { error: bundles.error });
-    return READ_FAILED;
-  }
-  const sold = ((bundles.data ?? []) as Array<{ access_mode: string | null; status: string | null; retired_at: string | null }>)
-    .some((bundle) => bundle.access_mode === 'paid' && bundle.status === 'published' && !bundle.retired_at);
-  return sold ? refuse(MULTI_CREATION_CODES.needsPaidRecipe) : null;
 }

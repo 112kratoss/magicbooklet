@@ -1,5 +1,5 @@
 import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { postHasCreationItems } from '@/lib/post-creation-items';
+import { loadPostCreationPrompts, postHasCreationItems, refuseOwnPostOverPostsOfSeveral } from '@/lib/post-creation-items';
 import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
@@ -1455,7 +1455,9 @@ export async function updateOwnerPostForRoute({
     // A multi-creation post's recipe is free for now: the terms a paid recipe puts on its
     // remixes are recorded by the creation's own post (`record_generation_remix_terms`), which
     // such a post is not. Neither Paid nor No recipe is taken until that is built.
-    if (holdsCreationItems && requestedAccessMode !== undefined && requestedAccessMode !== 'free') {
+    // Asked of any recipe the save sends, a null one included: `resourceBundle: null` reads as
+    // no recipe further down, which such a post does not take either.
+    if (holdsCreationItems && hasResourceBundlePayload && requestedAccessMode !== 'free') {
       return {
         ok: false,
         status: 400,
@@ -1810,6 +1812,18 @@ export async function updateOwnerPostForRoute({
     const termsHeldByLink = requestedVisibility === 'unlisted'
       && (hasResourceBundlePayload || post.visibility !== 'unlisted')
       && (recipeAccessOnSave === 'free' || recipeAccessOnSave === 'paid');
+    // A creation may also be in a post of several creations (owner, 2026-12-22), whose recipe is
+    // free and holds this creation's exact prompt: its own post sells no recipe while such a post
+    // holds it, and is not put on show while moderation has one of them down
+    // (`refuseOwnPostOverPostsOfSeveral`). Held where the save sends a recipe or puts the post on
+    // show, as the terms above are.
+    const putsOnShow = (termsHeldAsPublic || requestedVisibility === 'unlisted') && post.visibility === 'private';
+    const elsewhereRefusal = await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
+      generationId: post.generation_id,
+      sellsRecipe: recipeAccessOnSave === 'paid' && (hasResourceBundlePayload || putsOnShow),
+      goesOnShow: putsOnShow,
+    });
+    if (elsewhereRefusal) return elsewhereRefusal;
     if (termsHeldAsPublic || termsHeldByLink) {
       const remixTermsRefusal = getRemixRecipeTermsRefusalBody(
         { mode: isRemixRecipeMode(post.remix_recipe_mode) ? post.remix_recipe_mode : null },
@@ -1870,9 +1884,20 @@ export async function updateOwnerPostForRoute({
     if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
       // A post staying mature is read from its words, for minors alone.
       const minorsOnly = nextIsNsfw;
+      // A post of several creations is read with each creation's prompt, as a single
+      // creation's post is with its own (`post.prompt`): it has none itself.
+      let creationPrompts: string[] = [];
+      if (holdsCreationItems) {
+        try {
+          creationPrompts = await loadPostCreationPrompts(adminSupabase, postId);
+        } catch (error) {
+          logBackendError('failed_to_read_post_creation_prompts', { error, postId });
+          return { ok: false, status: 500, body: { error: 'Could not check this post. Try again.' } };
+        }
+      }
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
-        texts: [nextTitle, nextDescription, nextBody, post.prompt],
+        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });

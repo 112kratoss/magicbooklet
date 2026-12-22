@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
-import { postHoldsCreation } from '@/lib/post-creation-items';
+import { loadCreationStandingElsewhere, postHoldsCreation } from '@/lib/post-creation-items';
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
 import { isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
 import { isPresetResultGeneration } from '@/lib/preset-result';
@@ -453,6 +453,16 @@ export async function resolveRemixAccess({
     if (linkOnlyCreationWithdrawn(await loadLinkOnlyCreation(adminSupabase, generation.id))) {
       return NOT_FOUND;
     }
+    // This post's recipe is free. A creation whose own post sells its recipe is not handed out
+    // through it (paid stays paid, owner 2026-11-05), and one moderation took down on another
+    // post is not either. The writes that could bring either about are refused where they are
+    // made (`multi-creation-post-service.ts`, the single publish and the post edit); this is the
+    // same question asked again where the prompt would leave. A read that fails throws, and the
+    // caller answers an error: neither is guessed.
+    const standing = await loadCreationStandingElsewhere(adminSupabase, [generation.id]);
+    if (standing.sold.has(generation.id) || standing.takenDown.has(generation.id)) {
+      return NOT_FOUND;
+    }
     post = { ...itemPost, user_id: itemPost.user_id };
   } else {
     // A creation that is not public can only be a link-only post's, and a caller held to the post id
@@ -575,8 +585,12 @@ export async function resolveRemixAccess({
     basis: viewerHasPurchased ? 'unlocked' : 'public',
     post,
     includeSharedInputMedia: generation.share_input_media_for_remix === true,
-    // Only the creator's stored switch hands the creation's inputs to a buyer.
-    recipeEntitled: viewerHasPurchased && bundle?.allow_remix === true,
+    // Only the creator's stored switch hands the creation's inputs to a buyer. The recipe of a
+    // post of several creations holds each one's prompt and none of its input files, so claiming
+    // it entitles nobody to them: the remix then gets the inputs the creator chose to share
+    // (`includeSharedInputMedia`) and an empty slot for each of the rest, as an unentitled remix
+    // does. Entitled, it got neither (max review of PR 1156, finding 2).
+    recipeEntitled: !itemPost && viewerHasPurchased && bundle?.allow_remix === true,
     recipe: postBundle
       ? {
           id: postBundle.id,

@@ -69,7 +69,9 @@ async function handleGET(request: Request, dependencies: ReturnType<typeof resol
       ownerUserId: user.id,
       generationIds,
     });
-    if (!draft.ok) return answer({ error: draft.error }, 400);
+    // A refusal keeps its own status and code, so a composer tells a creation it cannot take
+    // (400, 404: choose again) from a read that failed (500: try again).
+    if (!draft.ok) return answer({ error: draft.error, ...(draft.code ? { code: draft.code } : {}) }, draft.status);
     return answer({ success: true, items: draft.items, suggestedTitle: draft.suggestedTitle });
   } catch (error) {
     dependencies.logError('Post creation draft GET', error);

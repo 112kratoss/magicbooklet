@@ -67,6 +67,10 @@ export interface CreationPostSubmission {
   items: SubmittedCreationMediaItem[];
   sourceTools: SourceToolSelection[];
   resourceBundle: PostResourceBundleInput;
+  /** Each creation's prompt, read by the content check with the post's own words. */
+  moderationTexts?: string[];
+  /** A creation's own post is marked mature, so this post is too, whatever the form says. */
+  isNsfw?: boolean;
 }
 
 export interface PostCreationSubmission {
@@ -78,6 +82,11 @@ export interface PostCreationSubmission {
   category: ShowcaseItemCategory;
   visibility: ShowcaseVisibility;
   isNsfw?: boolean;
+  /**
+   * Words the content check reads beside the title, description and body: the prompts of the
+   * creations a post of several shows, as a single creation's publish reads its prompt.
+   */
+  moderationTexts?: string[];
   title: string | null;
   description: string | null;
   sourceTools: SourceToolSelection[];
@@ -585,7 +594,10 @@ export async function preparePostCreationSubmission({
     return {
       ok: true,
       submission: {
-        isNsfw: isNsfw ?? false,
+        // Mature where its creator says so or where one of its creations already is on its own
+        // post: that mark was set for what the creation shows, which this post shows too.
+        isNsfw: (isNsfw ?? false) || creationPost.isNsfw === true,
+        moderationTexts: creationPost.moderationTexts ?? [],
         submittedMediaItems,
         hasSubmittedMedia,
         body,

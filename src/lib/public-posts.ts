@@ -533,14 +533,20 @@ export async function getPublicPostDetail(
   // creation archived or removed. The page asks the gate's own rule. Two small
   // reads, on link-only pages that would otherwise offer one, never on a public
   // post's.
-  const closedByPaidTerms = row.visibility === 'unlisted'
+  // A mature post of several creations offers none, public or by link: it links no creation
+  // itself, so the rule below never reads it, and the gate refuses every creation of one.
+  const matureWithCreationItems = row.is_nsfw === true
+    && !row.generation_id
+    && openRemix.capability !== 'none'
+    && viewerUserId !== row.user_id;
+  const closedByPaidTerms = matureWithCreationItems || (row.visibility === 'unlisted'
     && openRemix.capability !== 'none'
     && viewerUserId !== row.user_id
     && await isLinkOnlyPostRemixClosed(adminSupabase, {
       postId: row.id,
       generationId: row.generation_id,
       isNsfw: row.is_nsfw === true,
-    });
+    }));
   const remix: typeof openRemix = closedByPaidTerms ? { capability: 'none', target: null } : openRemix;
 
   // Left out where the creation or the catalog could not be read: unknown, never none.

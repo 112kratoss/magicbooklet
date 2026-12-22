@@ -63,7 +63,7 @@ export default async function NewPostPage({ searchParams }: NewPostPageProps) {
     const studioPath = getSafeInternalReturnPath(getFirstValue(resolvedSearchParams.returnTo), '/creations');
     const userId = auth.session?.user.id ?? null;
     const draft: CreationPostDraft | null = generationIds === 'invalid'
-      ? { ok: false, error: CREATION_POST_DRAFT_COUNT_ERROR }
+      ? { ok: false, error: CREATION_POST_DRAFT_COUNT_ERROR, status: 400 }
       : userId
         ? await loadCreationPostDraft({ adminSupabase: createServiceClient(), ownerUserId: userId, generationIds })
         : null;

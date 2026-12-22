@@ -2667,7 +2667,10 @@ const getPostTool = defineTool({
             ? 'It is a text post.'
             : post.source === 'upload'
               ? 'It was made from uploaded media, not from a creation here.'
-              : 'It was made from a creation here that has been deleted since.',
+              // No creation behind the post itself: one that was deleted, or a post of several
+              // creations, which links none itself (`post_media.generation_id`). This read does
+              // not tell the two apart, so it says what is true of both.
+              : 'It shows media made here: several creations in one post, or one creation that has been deleted since.',
         post.resource.access === 'none' ? '' : describeResource(post.resource, post.state === 'live'),
       ].filter(Boolean).join(' '),
       postView(post, context),
