@@ -64,6 +64,8 @@ describe("the assistant's panel", () => {
     const field = within(panel).getByRole('textbox', { name: 'Message the assistant' });
     expect(document.activeElement).toBe(field);
     expect(within(panel).getByText('Say what should happen in the shot, or what to change. Every change can be undone.')).toBeTruthy();
+    // Before the first message: what one costs, in the owner's figure.
+    expect(panel.querySelector('[data-layout-assistant-price]')?.textContent).toBe('A message is charged by what it uses, usually about 4 credits. More is set aside while it works, and the rest comes back.');
     // An example fills the field, for the creator to send or to change.
     fireEvent.click(within(panel).getByRole('button', { name: 'Make the camera circle them slowly.' }));
     expect((field as HTMLTextAreaElement).value).toBe('Make the camera circle them slowly.');

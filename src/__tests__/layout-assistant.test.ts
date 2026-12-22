@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   LAYOUT_ASSISTANT_LIMITS,
+  LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
   LAYOUT_ASSISTANT_WRITERS,
   isLayoutAssistantPricing,
@@ -134,6 +135,28 @@ describe('what a message costs', () => {
         layoutAssistantCallWorstKieCredits(writer),
       );
     }
+  });
+
+  // Pinned on purpose: a change of the price is a decision of the owner's, and cannot pass as a
+  // refactor. Closing the assistant is not a change of the price: with the constant null this
+  // skips itself, and the tests that hold the route closed run again, so that closing in a hurry
+  // is the one line and does not lose a Quality run to this test.
+  it.skipIf(LAYOUT_ASSISTANT_PRICING === null)('while it is open, is the owner\'s "3× (about 4 credits)": three times Kie\'s figure rounded up, at least 1 credit, and 1.2 Kie credits where Kie names none', () => {
+    expect(LAYOUT_ASSISTANT_PRICING).toEqual({ markup: 3, minimumCredits: 1, fallbackKieCredits: 1.2 });
+    const price = LAYOUT_ASSISTANT_PRICING!;
+    // "About 4 credits": the measured median of a message (1.19 Kie credits), and the flat fallback.
+    expect(layoutAssistantCredits(1.19, price)).toBe(4);
+    expect(layoutAssistantCredits(price.fallbackKieCredits, price)).toBe(4);
+    // Rounded up once, never under one credit, and no cap of its own.
+    expect(layoutAssistantCredits(0.37, price)).toBe(2);
+    expect(layoutAssistantCredits(1.73, price)).toBe(6);
+    expect(layoutAssistantCredits(0, price)).toBe(1);
+    expect(layoutAssistantCredits(20, price)).toBe(60);
+    // What is held before a model is asked, and the most a message is ever charged: the worst case at three times.
+    expect(layoutAssistantHoldCredits(price)).toBe(109);
+    // "Usually about 4" is said of calls that came back: the owner's "We absorb it" keeps a call
+    // that was given up out of the creator's charge, and the panel's line rests on that.
+    expect(LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS).toBe(false);
   });
 
   it('is the owner\'s to set: unset it is null, and set it is a price the arithmetic can use', () => {

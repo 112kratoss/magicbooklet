@@ -222,6 +222,9 @@ function Panel({
             <Text variant="bodySm" className="text-[var(--ui-text-secondary)]">
               {WORDS.intro}
             </Text>
+            <Text variant="caption" className="text-[var(--ui-text-muted)]">
+              <span data-layout-assistant-price>{WORDS.price}</span>
+            </Text>
             {WORDS.examples.map((example) => (
               // The app's secondary button with a look only this panel has (a sentence over two
               // lines, set left): an inline style, as the studio's other own looks are, so that no

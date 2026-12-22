@@ -57,6 +57,16 @@ export const LAYOUT_STUDIO_WORDS = {
     close: 'Close the assistant',
     title: 'Assistant',
     intro: 'Say what should happen in the shot, or what to change. Every change can be undone.',
+    /**
+     * Said before the first message: what one costs. The figure is the owner's "about 4 credits",
+     * and "by what it uses" holds because a call that was given up is charged to nobody
+     * (`LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS`). The second sentence is the hold: the ledger sets
+     * aside the most a message can cost (109 credits, or the whole of a smaller balance) until the
+     * answer is in, which a creator can meet as a render refused meanwhile. The figure is not
+     * said: that is ours, not a decision of the owner's. What a message did cost is said under
+     * its answer.
+     */
+    price: 'A message is charged by what it uses, usually about 4 credits. More is set aside while it works, and the rest comes back.',
     examples: ['Put a woman called June at a table, and have a man walk in and sit.', 'Make the camera circle them slowly.', 'Move June two metres to the left.'],
     field: 'Message the assistant',
     placeholder: 'What should change?',
