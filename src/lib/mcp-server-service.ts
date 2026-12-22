@@ -45,6 +45,7 @@ import {
 import {
   AGENT_PUBLISH_RECORD_CODES,
   countAgentPublicPublishesSince,
+  hasOtherAgentChangedLayoutsSince,
   nextUtcMidnight,
   startOfUtcDay,
   sumAgentSpendSince,
@@ -65,9 +66,12 @@ import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
+import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
+import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
+import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
-import { MCP_ERROR_CODES, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
+import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
 import {
   readModelCatalogCurrent,
   readModelCatalogDetails,
@@ -131,7 +135,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.2.1';
+export const MCP_SERVER_VERSION = '1.3.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -210,7 +214,12 @@ export type McpToolName =
   | 'publish_post'
   | 'get_post'
   | 'delete_post'
-  | 'enhance_prompt';
+  | 'enhance_prompt'
+  | 'list_layout_assets'
+  | 'list_layouts'
+  | 'create_layout'
+  | 'get_layout'
+  | 'edit_layout';
 
 export type McpToolCallRecord = {
   tool: McpToolName;
@@ -258,6 +267,13 @@ export type McpToolServices = {
   countAgentPublicPublishesSince: typeof countAgentPublicPublishesSince;
   /** The credits agents spent for the account since the day began: the daily spend cap's count. */
   sumAgentSpendSince: typeof sumAgentSpendSince;
+  /** Whether another agent changed the account's layouts lately: whether an edit may join the one before. */
+  hasOtherAgentChangedLayoutsSince: typeof hasOtherAgentChangedLayoutsSince;
+  /** The creator's 3D layouts, read and written as the studio's routes do (`mcp-layout-tools.ts`). */
+  listLayoutProjects: typeof listLayoutProjects;
+  readLayoutProject: typeof readLayoutProject;
+  createLayoutFromOps: typeof createLayoutFromOps;
+  editLayoutWithOps: typeof editLayoutWithOps;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -380,6 +396,11 @@ export function defaultMcpToolServices(): McpToolServices {
     readCreationForPublish,
     countAgentPublicPublishesSince,
     sumAgentSpendSince,
+    hasOtherAgentChangedLayoutsSince,
+    listLayoutProjects,
+    readLayoutProject,
+    createLayoutFromOps,
+    editLayoutWithOps,
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -553,15 +574,6 @@ async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, 
       spent_today_credits: spent,
       cost_credits: cost,
     },
-  );
-}
-
-function rateLimited(retryAfterSeconds: number | undefined): CallToolResult {
-  const wait = retryAfterSeconds ?? 60;
-  return toolFailure(
-    MCP_ERROR_CODES.RATE_LIMITED,
-    `The creator's limit for this action is spent for now. Wait ${wait} seconds, then try again.`,
-    { retry_after_seconds: wait },
   );
 }
 
@@ -2729,13 +2741,14 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   getPostTool,
   deletePostTool,
   enhancePromptTool,
+  ...MCP_LAYOUT_TOOLS,
 ];
 
 /**
  * The posting-only server's tools (`mcp-surfaces.ts`): staging a file, publishing, reading and
  * deleting a post, and listing the creator's creations. No tool here starts a run, prices one,
- * reads the model catalog or enhances a prompt, so nothing on that server generates media or
- * spends a credit; `mcp-server-service.test.ts` holds the list to that.
+ * reads the model catalog, enhances a prompt or touches a layout, so nothing on that server
+ * generates media or spends a credit; `mcp-server-service.test.ts` holds the list to that.
  */
 export const MCP_POSTS_TOOL_NAMES: ReadonlyArray<McpToolName> = [
   'upload_input',
@@ -2775,6 +2788,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   'Every run spends the creator\'s credits; a failed run refunds them. Never promise a result before get_generation says succeeded.',
   `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} of a creator\'s credits per UTC day, all connected apps together; past that create_media and enhance_prompt answer RATE_LIMITED with reset_at.`,
   UNTRUSTED_POST_TEXT_INSTRUCTION,
+  MCP_LAYOUT_INSTRUCTIONS,
 ].join(' ');
 
 export const MCP_POSTS_SERVER_INSTRUCTIONS = [

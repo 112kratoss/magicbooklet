@@ -470,6 +470,24 @@ export const AGENT_CATALOG_READ_RATE_LIMIT = {
 } as const;
 
 /**
+ * The layout tools of the MCP server, per account, all connected agents together: looking up what
+ * a layout can hold and reading layouts, and making and changing them. Apart from the studio's
+ * own limits (`LAYOUT_SAVE_RATE_LIMIT`), so an agent in a loop cannot spend the creator's
+ * autosaves. An agent building a scene sends a batch and reads its report, a few a minute.
+ */
+export const AGENT_LAYOUT_READ_RATE_LIMIT = {
+  scope: 'agent:layout-read',
+  limit: 300,
+  windowSeconds: 10 * 60,
+} as const;
+
+export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
+  scope: 'agent:layout-write',
+  limit: 120,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
  * `upload_input` calls per account (the MCP server): checked before any byte is fetched, so a
  * loop of large or failing downloads is counted and stopped, where the sign step's own limit
  * (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`) would see only the downloads that reached it.
