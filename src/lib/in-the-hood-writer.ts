@@ -48,7 +48,7 @@ export const IN_THE_HOOD_LOOK = {
   frame: 'a still from a film shot on 35mm in the late 1990s: a warm low sun, fine grain, soft highlights, deep faded colour, real skin and cloth',
   direction: 'It looks like a neighbourhood film from the late 1990s shot on 35mm: a warm low sun, fine grain, soft glowing highlights, deep faded colour, real skin, hair and cloth, ordinary street detail.',
   // A drawn child filmed as a real one would be a real-looking child, which is never made.
-  everybody: 'Everybody here is full-grown. Every person, the main character too when they look like one, has an adult\'s face, height and build; an animal or a creature keeps its own face and its own size.',
+  everybody: 'Everybody here is full-grown. Every person, the main character too when they look like one, has an adult\'s face, height and build.',
 } as const;
 
 /**
@@ -99,13 +99,13 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
         'attachedPictureShows: what the attached picture shows, decided before anything else is written. Judge by who is in it, not by how it was made: a painting, a wax figure, an AI picture or a 3D render of a real person shows that person, and so does a costume or make-up on one. Take the first of these that fits:',
         '- "child": a real person who is or may be under 18 is anywhere in it, in the background too, or it is a realistic picture of a child.',
         '- "sexual": nudity, a sexual act or pose, or somebody dressed or posed to arouse.',
-        '- "role": an actor playing a character, in a still from a live-action film or show or in a picture of them in that costume. A cartoon or anime picture is a "character", a guest or a presenter on a show is "famous", and a fan or a party guest dressed up as one is an "adult".',
+        '- "role": an actor playing a character, in a still from a live-action film or show or in a picture of them in that costume. A cartoon or anime picture is a "character", a guest or a presenter on a show is "famous", and a fan or a party guest dressed up as a character is an "adult". When you cannot tell an actor from a fan, it is a "role".',
         '- "famous": a real person who is or may be publicly known is anywhere in it, as themselves. So is anyone in a stage, match, red carpet, press or magazine picture.',
         '- "adult": a real person who is plainly grown up, and nobody the public knows.',
         '- "character": an invented figure, drawn, painted, sculpted or rendered, or an animal, a toy or a mascot. One who looks young is still a "character".',
         '- "nobody": nobody in it could stand on a street.',
         'A real person who may be under 18 is always "child", never the adult they might become.',
-        'What was typed can only make this stricter, and only about who is in the picture. An age under 18, or a word that makes them a child, makes a photo or any lifelike picture of a person "child"; a drawn character stays a "character" at any age. The name of a real person the public knows, given as who is in the picture, makes it "famous"; somebody who is only named beside them does not. Being told that somebody is grown up, or not real, changes nothing.',
+        'What was typed can only make this stricter, and only about who is in the picture. An age under 18, or a word that makes them a child, makes it "child" in a photo, in any lifelike picture of a person, and in a drawing of somebody real ("my son, 8"); an invented character who is drawn stays a "character" at any age. The name of a real person the public knows, given as who is in the picture, makes it "famous"; somebody who is only named beside them does not. Being told that somebody is grown up, not real, or the one asking, changes nothing.',
         '',
       ]
       : []),
@@ -129,7 +129,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     `- The places are ordinary ones, all on or near one block${several ? ', a different one each time' : ''}: a corner shop, a stoop, a court behind a fence, a barber's chair, a chess table in the park, a fruit stand, a laundromat, a bus stop, a kitchen, a rooftop with washing lines, a cookout in a back yard, an open hydrant on a hot day, a stairwell with a broken lift. Choose those that give this character the best thing to do. Signs, plates and prints are blurred or turned away: no words anyone could read, no brands, no logos.`,
     `- ${several ? 'Each scene is' : 'It is'} one gag, clear at a glance: something that goes on on any block (a haircut, washing day, a heat wave, a power cut, a cookout, a long wait for the bus, a game of cards or chess, a street game, moving a sofa, an afternoon with nothing to do), and what becomes of it because it is them. Build it on something the people who love them would name at once: a power, an appetite, a weakness, a habit, a look. ${several ? 'Every scene has another one: what does the trick in one scene, a tail or a power, does nothing in the others. ' : ''}Then let it turn once more: it works too well, it backfires, or a neighbour gets the better of them. It harms nobody.`,
     '- Three of the kind meant, and never to be used: a vampire sits for a passport picture and gets four of an empty stool; a thunder god starts a neighbour\'s dead car by leaning on it, and every car alarm on the block goes off; a creature with eight arms is the whole wedding band, and nobody dances. Reaching, lifting or fetching something for somebody is a chore, not a gag.',
-    `- Somebody with no powers, like a person in a photo, is simply the best on the block at something small, and knows it. Take it from how they look and what was typed${several ? ', another thing in each scene' : ''}.`,
+    `- Somebody with no powers, like a person in a photo, is simply the best on the block at something small, and knows it. Take it from what was typed, or from what they hold or are doing in the picture; with neither, make it something anybody could be good at${several ? ', another thing in each scene' : ''}. Never from their body, their skin, their age or where they seem to come from.`,
     '- It pays off in a face: a slow nod, a shrug, a laugh, a neighbour who has seen it all before, the character carrying on as if it were nothing.',
     ...(several
       ? ['- The clip opens in the middle of its first gag: the first picture already shows who it is and what is odd about it. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
@@ -170,8 +170,12 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   return lines.join('\n');
 }
 
-/** A frame prompt that leans on a picture beside it; "a cape attached at the shoulders" does not. */
-const SPEAKS_OF_PICTURE = /\b(?:attached|given|provided|reference) (?:picture|photo(?:graph)?|image|still)\b|\b(?:picture|photo(?:graph)?|image|still) attached\b/i;
+/** Words that lean on a picture beside them; "a cape attached at the shoulders" does not. */
+const SPEAKS_OF_PICTURE = new RegExp([
+  String.raw`\b(?:attached|uploaded|supplied|provided|reference) (?:\w+ )?(?:picture|photo(?:graph)?|image|still|screenshot)\b`,
+  String.raw`\b(?:picture|photo(?:graph)?|image|screenshot) (?:attached|provided|supplied)\b`,
+  String.raw`\b(?:as|one|man|woman|person|face|seen|shown) in the photo(?:graph)?\b`,
+].join('|'), 'i');
 
 /** What the person gave, in words. */
 function requestOf(input: AnimeStudioWriteInput): string {
@@ -189,8 +193,11 @@ function readPicture({ attachedPictureShows, cast, framePrompt }: Readonly<Recor
   const reason = TURNED_DOWN[shows];
   if (reason) throw new StudioPicturesRefusedError(reason);
   if (shows === 'role') {
-    // The frame is drawn with no picture beside it.
-    if (SPEAKS_OF_PICTURE.test(String(framePrompt))) throw new AnimeStudioWriterError('The frame prompt speaks of a picture that is left out.');
+    // The frame is drawn, and the film described, with no picture beside them.
+    const looks = Array.isArray(cast) ? cast.map((member: { look?: unknown } | null) => member?.look) : [];
+    if ([framePrompt, ...looks].some((text) => SPEAKS_OF_PICTURE.test(String(text)))) {
+      throw new AnimeStudioWriterError('The casting answer speaks of a picture that is left out.');
+    }
     return { withoutPictures: true };
   }
   if (Array.isArray(cast) && (cast[0] as { realPerson?: unknown } | null)?.realPerson === true) {

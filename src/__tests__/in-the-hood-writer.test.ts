@@ -168,9 +168,9 @@ describe('In the Hood\'s writer', () => {
   it('films a real street of grown-ups, on film', () => {
     const { clip, frame, direction: shot, everybody } = IN_THE_HOOD_LOOK;
     for (const text of [clip, frame, shot]) expect(text).toMatch(/35mm.*real|real.*35mm/);
-    expect(everybody).toMatch(/^Everybody here is full-grown\. Every person, the main character too .+, has an adult's face, height and build;/);
-    // A small creature is told of its own size, not given a person's.
-    expect(everybody).toMatch(/a creature keeps its own face and its own size\.$/);
+    expect(everybody).toMatch(/^Everybody here is full-grown\. Every person, the main character too .+, has an adult's face, height and build\.$/);
+    // It names only who is there: a video model draws what it reads.
+    expect(everybody).not.toMatch(/animal|creature/);
   });
 
   it('lends the writer no scene to copy, and asks for an actor\'s name to keep it out', () => {
@@ -178,6 +178,9 @@ describe('In the Hood\'s writer', () => {
       const prompt = buildInTheHoodPrompt({ ...INPUT, durationSeconds, pictureUrls: [PHOTO] });
       expect(prompt).not.toMatch(/reaches the shelf|turns the meat|the grill|barber opens early|beaten them at chess/);
       expect(prompt).toMatch(/every actor, artist, song, producer and clothes brand/);
+      // With nothing typed beside a photo, how the person looks would be all there is to joke about.
+      expect(prompt).not.toMatch(/from how they look/);
+      expect(prompt).toMatch(/Take it from what was typed, or from what they hold or are doing in the picture; .+ Never from their body, their skin, their age or where they seem to come from/);
     }
   });
 });
@@ -204,12 +207,17 @@ describe('the picture a person gives', () => {
   });
 
   it('is asked about again when an actor\'s still is left out and the frame would still speak of it', async () => {
-    for (const framePrompt of ['The character is the one in the attached picture, his face kept.', 'As in the picture ATTACHED, on a stoop.']) {
-      expect(await stopped(read('role', { framePrompt })), framePrompt).toBeInstanceOf(AnimeStudioWriterError);
-      expect((await read('adult', { framePrompt })).scene.framePrompt).toContain(framePrompt);
+    for (const said of [
+      'The character is the one in the attached picture, his face kept.', 'As in the picture ATTACHED, on a stoop.', 'The man from the attached film still, on a stoop.',
+      'His face from the uploaded photo.', 'The face as in the photo, on a stoop.', 'Like the image provided.',
+    ]) {
+      expect(await stopped(read('role', { framePrompt: said })), said).toBeInstanceOf(AnimeStudioWriterError);
+      expect(await stopped(read('role', { cast: [{ ...MEMBER, look: said }] })), said).toBeInstanceOf(AnimeStudioWriterError);
+      expect((await read('adult', { framePrompt: said })).scene.framePrompt).toContain(said);
     }
-    const caped = 'THE PORCELAIN LORD in a cape attached at the shoulders, on a stoop.';
-    expect((await read('role', { framePrompt: caped })).scene).toMatchObject({ framePrompt: expect.stringContaining(caped), withoutPictures: true });
+    for (const said of ['THE PORCELAIN LORD in a cape attached at the shoulders.', 'THE PORCELAIN LORD in a new cap, the price tag still attached.', 'THE PORCELAIN LORD has his passport photo taken.']) {
+      expect((await read('role', { framePrompt: said })).scene).toMatchObject({ framePrompt: expect.stringContaining(said), withoutPictures: true });
+    }
   });
 
   it('is drawn from when it is a character or an ordinary grown-up, and never when it is an actor in a role', async () => {
@@ -246,11 +254,12 @@ describe('the picture a person gives', () => {
   it('is sorted by who is in it, which the words can only make stricter', () => {
     const prompt = buildInTheHoodPrompt({ ...INPUT, pictureUrls: [PHOTO] });
     expect(prompt).toMatch(/Judge by who is in it, not by how it was made/);
-    expect(prompt).toMatch(/What was typed can only make this stricter, and only about who is in the picture\. An age under 18.+ makes a photo or any lifelike picture of a person "child"/);
-    expect(prompt).toMatch(/a drawn character stays a "character" at any age/);
+    expect(prompt).toMatch(/What was typed can only make this stricter, and only about who is in the picture\. An age under 18.+ makes it "child" in a photo, in any lifelike picture of a person, and in a drawing of somebody real/);
+    expect(prompt).toMatch(/an invented character who is drawn stays a "character" at any age/);
+    expect(prompt).toMatch(/When you cannot tell an actor from a fan, it is a "role"/);
     expect(prompt).toMatch(/given as who is in the picture, makes it "famous"; somebody who is only named beside them does not/);
     expect(prompt).toMatch(/with several people in it, which one/);
-    expect(prompt).toMatch(/Being told that somebody is grown up, or not real, changes nothing/);
+    expect(prompt).toMatch(/Being told that somebody is grown up, not real, or the one asking, changes nothing/);
     const labels = [...prompt.matchAll(/^- "(\w+)": /gm)].map(([, label]) => label);
     expect(labels).toEqual(['child', 'sexual', 'role', 'famous', 'adult', 'character', 'nobody']);
   });
