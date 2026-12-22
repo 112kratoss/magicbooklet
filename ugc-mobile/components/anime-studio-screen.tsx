@@ -263,8 +263,8 @@ export function AnimeStudioScreen() {
         setStart({ phase: 'error', message: NO_ANSWER_WORDS });
         return;
       }
-      // A refusal started nothing: the next press is a new scene. Paused or signed out says nothing
-      // of a start sent before, so its key and its lock stay as they are.
+      // A refusal started nothing: the next press is a new scene. An answer given before the key was
+      // looked at says nothing of a start sent before, so its key and its lock stay as they are.
       if (failure === 'refused') {
         keyRef.current = null;
         setPending(false);
@@ -319,7 +319,11 @@ export function AnimeStudioScreen() {
     api.resumeAnimeStudioRun(run.id)
       .then((answer) => {
         const next = readAnimeStudioRunView(answer.run);
-        if (next) setRun((current) => keepAnimeStudioRunMedia(current, next));
+        if (!next) return;
+        setRun((current) => keepAnimeStudioRunMedia(current, next));
+        // It takes the box's place again, and what a refused start had said goes with the box. A start
+        // whose answer was lost keeps it, for its Try again.
+        if (!pending) setStart((current) => (current.phase === 'error' ? { phase: 'idle' } : current));
       })
       .catch((error: unknown) => {
         if (errorCode(error) === 'INSUFFICIENT_CREDITS') {
@@ -335,7 +339,7 @@ export function AnimeStudioScreen() {
         );
       })
       .finally(() => setResuming(false));
-  }, [api, resuming, run]);
+  }, [api, pending, resuming, run]);
 
   return (
     <KeyboardAvoidingArea iosScrollViewAdjustsInsets>

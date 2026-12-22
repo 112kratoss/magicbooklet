@@ -55,8 +55,18 @@ describe('animeStudioStartFailure', () => {
       costChanged: 'refused',
       insufficientCredits: 'refused',
     });
-    expect(animeStudioStartFailure(403, 'REGISTRATION_REQUIRED')).toBe('unread');
-    expect(animeStudioStartFailure(429, 'RATE_LIMITED')).toBe('unread');
+    // Answers of the proxy's or the platform's own never reached the key either.
+    for (const [status, code] of [
+      [403, 'REGISTRATION_REQUIRED'],
+      [429, 'RATE_LIMITED'],
+      [409, 'MOBILE_SERVER_UPDATE_REQUIRED'],
+      [426, 'MOBILE_UPDATE_REQUIRED'],
+      [409, 'SESSION_MERGED'],
+      [402, null],
+      [404, null],
+    ] as const) {
+      expect(animeStudioStartFailure(status, code), `${status} ${code}`).toBe('unread');
+    }
   });
 
   it('counts no answer, one that cannot be read and any fault as a scene that may have started', () => {

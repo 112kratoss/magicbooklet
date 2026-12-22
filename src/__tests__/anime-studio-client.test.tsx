@@ -63,6 +63,16 @@ describe('Anime Studio on the web', () => {
     expect(await make(async () => answer(503, { code: 'ANIME_STUDIO_DISABLED', error: 'Anime Studio is paused for now.' }))).toBe('key-1');
     expect(await screen.findByText('Anime Studio is paused for now.')).toBeInTheDocument();
     expect(await make(async () => answer(200, { run: RUN }))).toBe('key-1');
+    expect(screen.getByLabelText('Your idea')).toHaveValue('');
+  });
+
+  it('shows the scene that had started, and keeps a different one typed since', async () => {
+    await open();
+    expect(await make(() => Promise.reject(new TypeError('Failed to fetch')))).toBe('key-1');
+    fireEvent.change(screen.getByLabelText('Your idea'), { target: { value: 'a witch vs a dragon' } });
+    expect(await make(async () => answer(200, { run: RUN, idempotentReplay: true }))).toBe('key-1');
+    expect(await screen.findByText('a ronin vs a mecha')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your idea')).toHaveValue('a witch vs a dragon');
   });
 
   it('ends the key on a refusal, and sells credits on the balance the server counted', async () => {

@@ -203,8 +203,12 @@ export default function AnimeStudioClient() {
       keyRef.current = null;
       setStart({ phase: 'idle' });
       setRun(started);
-      setIdea('');
-      setFrameFile(null);
+      // A start whose answer was lost comes back here under its key, whatever was typed since: only
+      // the scene that started leaves the box.
+      if (started.idea === cleanIdea) {
+        setIdea('');
+        setFrameFile(null);
+      }
       return;
     }
     const failure = animeStudioStartFailure(response.status, typeof body.code === 'string' ? body.code : null);
@@ -212,8 +216,8 @@ export default function AnimeStudioClient() {
       setStart({ phase: 'error', message: 'We could not confirm the start. Press Make it again: the same scene is never started twice.' });
       return;
     }
-    // A refusal ends this key: the next press is a new scene. Paused or signed out says nothing of
-    // a start sent before, so the key stays.
+    // A refusal ends this key: the next press is a new scene. An answer given before the key was
+    // looked at says nothing of a start sent before, so the key stays.
     if (failure === 'refused') keyRef.current = null;
     if (body.code === 'INSUFFICIENT_CREDITS') {
       setStart({ phase: 'idle' });

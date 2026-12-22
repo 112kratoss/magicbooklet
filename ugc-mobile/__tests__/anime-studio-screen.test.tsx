@@ -341,11 +341,12 @@ describe('Anime Studio', () => {
     expect(field(tree)).toBeUndefined();
   });
 
-  // Paused and signed out are answered before the server looks at the key, so they say nothing of
-  // the start whose answer was lost: a new key after one could film, and charge, the scene twice.
+  // These are answered before the server looks at the key, so they say nothing of the start whose
+  // answer was lost: a new key after one could film, and charge, the scene twice.
   it.each([
     ['paused', new ApiError('Paused', 503, undefined, undefined, 'ANIME_STUDIO_DISABLED'), PAUSED],
     ['signed out', new ApiError('Sign in to use Anime Studio.', 401, undefined, undefined, 'UNAUTHORIZED'), 'Sign in to use Anime Studio.'],
+    ['a server behind the app', new ApiError('Please retry shortly.', 409, undefined, undefined, 'MOBILE_SERVER_UPDATE_REQUIRED'), 'Please retry shortly.'],
   ])('keeps a lost start under its key when the next answer is %s', async (_what, refusal, shown) => {
     api.startAnimeStudioRun
       .mockRejectedValueOnce(new ApiError('Network request failed', 0))
@@ -374,6 +375,23 @@ describe('Anime Studio', () => {
     await press(() => fail(new ApiError('Network request failed', 0)));
     expect(errors(tree)).toEqual([NO_ANSWER]);
     expect(field(tree).props.value).toBe('the next one');
+  });
+
+  it.each([
+    ['a refusal goes with its box', new ApiError('This scene now costs 120 credits, not 100.', 409, { costCredits: 120 }, undefined, 'cost_changed'), 'This scene now costs 120 credits, not 100.', false],
+    ['a start whose answer was lost keeps its box', new ApiError('Network request failed', 0), NO_ANSWER, true],
+  ])('continues a scene that waited on credits in the place of the box: %s', async (_what, failure, said, keepsBox) => {
+    api.listAnimeStudioRuns.mockResolvedValue({ runs: [runAnswer({ id: 'run-0', status: 'needs_credits', stageLabel: 'Waiting for credits' })] });
+    api.startAnimeStudioRun.mockRejectedValueOnce(failure);
+    api.resumeAnimeStudioRun.mockResolvedValue({ run: runAnswer({ id: 'run-0', status: 'filming', stageLabel: 'Filming' }) });
+    const tree = await open();
+    await type(tree, 'the next one');
+    await press(hosts(tree, 'primary-button').find((node) => String(node.props.label).startsWith('Make it'))!.props.onPress);
+    expect(errors(tree)).toEqual([said]);
+    await press(secondary(tree, 'Continue')!.props.onPress);
+    expect(words(tree)).toContain('Filming');
+    expect(errors(tree)).toEqual(keepsBox ? [said] : []);
+    expect(hosts(tree, 'text-input')).toHaveLength(keepsBox ? 1 : 0);
   });
 
   it('leaves nothing of the last account behind when another signs in', async () => {
