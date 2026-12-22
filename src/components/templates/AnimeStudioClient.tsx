@@ -216,9 +216,13 @@ function AnimeStudioPage() {
     setStart({ phase: 'starting' });
     let response: Response;
     try {
-      // Someone else signed in while the pictures went up: this scene is not theirs to pay for.
+      // Someone else has signed in, and another window's sign-in may not have reached this page yet:
+      // this scene is not theirs to pay for.
       const signedInNow = (await supabase.auth.getSession()).data.session?.user.id;
-      if (signedInNow && signedInNow !== userId) return;
+      if (signedInNow && signedInNow !== userId) {
+        setStart({ phase: 'error', message: 'Another account has signed in on this browser. Reload the page to go on.' });
+        return;
+      }
       response = await fetch('/api/anime-studio/runs', {
         method: 'POST',
         headers: await authHeaders({ 'Idempotency-Key': idempotencyKey }),

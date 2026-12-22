@@ -527,6 +527,75 @@ describe('Anime Studio', () => {
     expect(field(tree).props).toMatchObject({ value: '', editable: true });
   });
 
+  it('leaves the box usable for the same person signing back in while a start is on its way (PR 1141 review)', async () => {
+    let failed!: (error: unknown) => void;
+    api.startAnimeStudioRun.mockReturnValueOnce(new Promise((_resolve, reject) => { failed = reject; }));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    for (const user of [null, { id: 'user-1' }]) {
+      auth.state.user = user;
+      await redraw(tree);
+    }
+    await press(() => failed(new ApiError('Network request failed', 0)));
+    expect(errors(tree)).toEqual([]);
+    expect(field(tree).props).toMatchObject({ value: '', editable: true });
+  });
+
+  it('keeps no upload, and no word of one that failed, for the account that signs in meanwhile (PR 1141 review)', async () => {
+    const asked: Array<{ done: (value: unknown) => void; failed: (error: unknown) => void }> = [];
+    media.uploadPickedMedia.mockImplementation(() => new Promise((done, failed) => { asked.push({ done, failed }); }));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await pickFrame(addEnd(tree)!.props.onPress, 'end.jpg');
+    await press(button(tree).onPress);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    await press(() => asked[0].done({ signedUrl: 'https://cdn.test/start.jpg', storagePath: 'user-1/start.jpg' }));
+    await press(() => asked[1].failed(new Error('The upload stopped.')));
+    expect(errors(tree)).toEqual([]);
+    // The same picture picked by the new account goes up again, as its own.
+    await type(tree, 'a witch vs a dragon');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await press(button(tree).onPress);
+    expect(media.uploadPickedMedia.mock.calls.map((call) => call[0])).toEqual(['start.jpg', 'end.jpg', 'start.jpg']);
+  });
+
+  it.each([
+    ['continued', () => Promise.resolve({ run: runAnswer({ status: 'filming', stageLabel: 'Filming it' }) })],
+    ['could not continue', () => Promise.reject(new ApiError('Anime Studio could not answer just now.', 500))],
+  ])('shows another account nothing of a scene that %s after it signed in (PR 1141 review)', async (_what, outcome) => {
+    // Each of the two has a scene of their own that waits for credits.
+    for (const id of ['run-1', 'run-2']) {
+      api.listAnimeStudioRuns.mockResolvedValueOnce({ runs: [runAnswer({ id, status: 'needs_credits', stageLabel: 'Waiting for credits' })] });
+    }
+    let answered!: (value: unknown) => void;
+    api.resumeAnimeStudioRun.mockReturnValueOnce(new Promise((resolve) => { answered = resolve; }));
+    const tree = await open();
+    await press(secondary(tree, 'Continue')!.props.onPress);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    await press(() => answered(outcome()));
+    expect(words(tree)).toContain('Waiting for credits');
+    expect(words(tree)).not.toContain('Filming it');
+    expect(errors(tree)).toEqual([]);
+  });
+
+  it('opens another account\'s own waiting scene without what the last one was told (PR 1141 review)', async () => {
+    for (const id of ['run-1', 'run-2']) {
+      api.listAnimeStudioRuns.mockResolvedValueOnce({ runs: [runAnswer({ id, status: 'needs_credits', stageLabel: 'Waiting for credits' })] });
+    }
+    api.resumeAnimeStudioRun.mockRejectedValueOnce(new ApiError('Anime Studio could not answer just now.', 500));
+    const tree = await open();
+    await press(secondary(tree, 'Continue')!.props.onPress);
+    expect(errors(tree)).toEqual(['Your scene could not continue just now. Try again in a moment.']);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    expect(words(tree)).toContain('Waiting for credits');
+    expect(errors(tree)).toEqual([]);
+  });
+
   it('keeps an idea typed before signing in', async () => {
     auth.state.user = null;
     const tree = await open();

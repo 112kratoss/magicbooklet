@@ -130,20 +130,23 @@ export function AnimeStudioScreen() {
   const keyRef = useRef<string | null>(null);
   // The picked frames' uploads, by their place on the phone, kept for a retry of the same pictures.
   const uploadsRef = useRef(new Map<string, AnimeStudioFrame>());
-  // Who is signed in, for a start still on its way when that changes under it.
-  const accountRef = useRef(userId);
+  // Who is signed in, for an answer still on its way when that changes under it: a new object each
+  // time someone signs in or out, since the same person coming back finds the box emptied too.
+  const accountRef = useRef({ userId });
 
   // Another account signed in (or out): nothing of the last one's scene stays on screen. An idea
   // typed before signing in stays.
   useEffect(() => {
-    const accountLeft = accountRef.current !== null && accountRef.current !== userId;
-    accountRef.current = userId;
+    const left = accountRef.current.userId;
+    if (left === userId) return;
+    accountRef.current = { userId };
     keyRef.current = null;
     uploadsRef.current = new Map();
     setRun(null);
+    setResumeError(null);
     setPending(false);
     setStart({ phase: 'idle' });
-    if (accountLeft) {
+    if (left !== null) {
       setIdea('');
       setFrames(NO_FRAMES);
     }
@@ -250,8 +253,9 @@ export function AnimeStudioScreen() {
     keyRef.current ??= createPostCreateKey();
     const idempotencyKey = keyRef.current;
     const uploads = uploadsRef.current;
-    // Someone else has signed in since the press: the scene is not theirs to pay for, or to see.
-    const accountLeft = () => accountRef.current !== userId;
+    // Someone has signed in or out since the press: the scene is not theirs to pay for, or to see.
+    const account = accountRef.current;
+    const accountLeft = () => accountRef.current !== account;
     const upload = async (picked: PickedFrame): Promise<AnimeStudioFrame> => {
       const kept = uploads.get(picked.uri);
       if (kept) return kept;
@@ -342,22 +346,24 @@ export function AnimeStudioScreen() {
     // The button that was pressed has gone with its box: say what took its place.
     announceQueued(started.stageLabel);
     afterCharge();
-  }, [afterCharge, api, canMake, cleanIdea, frames, price, refreshProfile, settings, updateCredits, userId]);
+  }, [afterCharge, api, canMake, cleanIdea, frames, price, refreshProfile, settings, updateCredits]);
 
   const resume = useCallback(() => {
     if (!run || resuming) return;
     setResuming(true);
     setResumeError(null);
+    const account = accountRef.current;
     api.resumeAnimeStudioRun(run.id)
       .then((answer) => {
         const next = readAnimeStudioRunView(answer.run);
-        if (!next) return;
+        if (!next || accountRef.current !== account) return;
         setRun((current) => keepAnimeStudioRunMedia(current, next));
         // It takes the box's place again, and what a refused start had said goes with the box. A start
         // whose answer was lost keeps it, for its Try again.
         if (!pending) setStart((current) => (current.phase === 'error' ? { phase: 'idle' } : current));
       })
       .catch((error: unknown) => {
+        if (accountRef.current !== account) return;
         if (errorCode(error) === 'INSUFFICIENT_CREDITS') {
           router.push('/(tabs)/pricing');
           return;

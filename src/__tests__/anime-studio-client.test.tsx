@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   keys: 0,
   /** Who the page is drawn for, and whose session a request goes out under. */
   auth: { session: null as { user: { id: string } } | null, credits: 500 },
+  /** Another window's sign-in, which this page has not been told of. */
+  sessionElsewhere: null as { user: { id: string } } | null,
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -22,7 +24,14 @@ vi.mock('@/components/templates/TemplatePrimitives', () => ({
 }));
 vi.mock('@/lib/credit-top-up', () => ({ openCreditTopUp: mocks.openCreditTopUp }));
 vi.mock('@/lib/supabase', () => ({
-  supabase: { auth: { getSession: async () => ({ data: { session: mocks.auth.session && { ...mocks.auth.session, access_token: 'token' } } }) } },
+  supabase: {
+    auth: {
+      getSession: async () => {
+        const session = mocks.sessionElsewhere ?? mocks.auth.session;
+        return { data: { session: session && { ...session, access_token: 'token' } } };
+      },
+    },
+  },
 }));
 vi.mock('@/lib/temporary-media-upload', () => ({ uploadMediaToTemporaryStorage: mocks.upload }));
 
@@ -65,6 +74,7 @@ describe('Anime Studio on the web', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.keys = 0;
+    mocks.sessionElsewhere = null;
     signIn('user-1');
     mocks.upload.mockImplementation(async (file: File) => ({ signedUrl: `https://cdn.test/${file.name}`, storagePath: `user-1/${file.name}` }));
     // jsdom draws no pictures, so it makes no addresses for them.
@@ -183,6 +193,25 @@ describe('Anime Studio on the web', () => {
     expect(screen.getByLabelText('Your idea')).toHaveValue('');
     expect(screen.queryByAltText('Your start frame')).not.toBeInTheDocument();
     for (const field of box()) expect(field).toBeEnabled();
+  });
+
+  it('says so, and lets go of the box, when another window signed someone else in', async () => {
+    await open();
+    mocks.sessionElsewhere = { user: { id: 'user-2' } };
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Make it/ })); });
+    expect(await screen.findByText(/Another account has signed in on this browser/)).toBeInTheDocument();
+    expect(mocks.start).not.toHaveBeenCalled();
+    for (const field of box()) expect(field).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Make it · 100 credits' })).toBeEnabled();
+  });
+
+  it('takes the last account\'s idea and pictures with it when it signs out', async () => {
+    const page = await open();
+    choose('Add a picture', 'start.png');
+    signIn(null);
+    page.rerender(<AnimeStudioClient />);
+    expect(screen.getByLabelText('Your idea')).toHaveValue('');
+    expect(screen.queryByAltText('Your start frame')).not.toBeInTheDocument();
   });
 
   it('keeps an idea typed before signing in', async () => {

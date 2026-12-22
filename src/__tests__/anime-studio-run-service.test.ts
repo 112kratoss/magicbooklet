@@ -551,6 +551,25 @@ describe('driveAnimeStudioRun', () => {
     expect(deps.start).not.toHaveBeenCalled();
   });
 
+  it('waits for the pictures on a rewrite that films from them as well, and ends the run if they never come (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = true;
+    const deps = passDeps(db, {
+      write: vi.fn(async () => ({ ...SCENE, drawsFrame: false })),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable ? `${url}?signed` : null)),
+    });
+    await drive(db, run.id, deps);
+    readable = false;
+    settle(db, 'gen-video', { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+    for (let pass = 0; pass < 3; pass += 1) await drive(db, run.id, deps);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+    // The first scene was written, so its two credits stay; the refused film was refunded by its own start.
+    expect(ledger.refundAiUsageLedger).not.toHaveBeenCalled();
+  });
+
   it('films the last rewrite from words alone even when the pictures can no longer be read (PR 1141 review)', async () => {
     const db = fakeDatabase();
     const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
