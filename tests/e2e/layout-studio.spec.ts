@@ -45,6 +45,7 @@ const SESSION_BEARER = 'Bearer e2e-access-token';
 interface LayoutServer {
   /** A clip an agent waits for, told with the version until a studio takes it; and what the studio said of it. */
   exportRequest: { id: string; docVersion: number; sceneId: string | null; shotId: string | null } | null;
+  /** A claim is said again every 45 seconds for as long as the clip takes, so how it ended is looked for by its action. */
   exportSaid: Record<string, unknown>[];
   /** Set, a claim is answered when it settles. */
   claiming: Promise<void> | null;
@@ -158,10 +159,13 @@ async function openStudio(page: Page, address = '/create-layout?new=sample'): Pr
  * Waits for `there` while an agent's clip is drawn, for as long as the drawing moves. How long a clip
  * takes is the machine's to say: about 150 frames a second on a GPU, and 4 on a CI runner, which
  * draws in software. A bound in seconds failed a drawing that was at frame 460 of 480 and still going
- * (2026-12-22). So only a drawing that stands still fails here, and its time is not the test's.
+ * (2026-12-22). So a drawing that stands still fails here, and its time is not the test's. The ten
+ * minutes are for one that creeps on without end: eight seconds of clip at a frame every three seconds.
  */
 async function whileItDraws(page: Page, there: () => boolean | Promise<boolean>): Promise<void> {
   const STANDS_STILL_MS = 30_000;
+  const AT_MOST_MS = 10 * 60_000;
+  const began = Date.now();
   let at: string | null = null;
   let movedAt = Date.now();
   while (!(await there())) {
@@ -176,6 +180,7 @@ async function whileItDraws(page: Page, there: () => boolean | Promise<boolean>)
     } else if (Date.now() - movedAt > STANDS_STILL_MS) {
       throw new Error(`The agent's clip has stood still for ${STANDS_STILL_MS / 1000} s: ${now}.`);
     }
+    if (Date.now() - began > AT_MOST_MS) throw new Error(`The agent's clip is still not done after ${AT_MOST_MS / 60_000} minutes: ${now}.`);
     await page.waitForTimeout(50);
   }
 }
@@ -909,7 +914,8 @@ test.describe('Layout Studio', () => {
     await page.evaluate(() => (window as unknown as { __held: { release: (() => void)[] } }).__held.release.shift()!());
     await expect(notice).toHaveCount(0);
     await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip made for Claude.');
-    const [claimed, finished] = server.exportSaid;
+    const [claimed] = server.exportSaid;
+    const finished = server.exportSaid.find((said) => said.action === 'finish');
     expect(claimed).toMatchObject({ action: 'claim' });
     expect(finished).toEqual({ action: 'finish', claimToken: claimed!.claimToken, exportId: 'e2e-export-1' });
     expect(server.calls.at(-1)).toMatchObject({ method: 'POST', path: `/api/layouts/${layoutId}/exports`, body: { docVersion, shotId, frameCount: 168, width: 1280, height: 720 } });
@@ -939,7 +945,7 @@ test.describe('Layout Studio', () => {
     await notice.getByRole('button', { name: 'Stop' }).click();
     await expect(notice).toHaveCount(0);
     await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip stopped. Claude will be told.');
-    expect(server.exportSaid.at(-1)).toMatchObject({ action: 'finish', failure: 'stopped' });
+    expect(server.exportSaid.findLast((said) => said.action === 'finish')).toMatchObject({ failure: 'stopped' });
     expect(server.calls).toHaveLength(recorded);
   });
 
@@ -1035,6 +1041,8 @@ test.describe('Layout Studio', () => {
     await whileItDraws(page, async () => ((await state()).agentExport?.done ?? 0) > 0);
     expect((await kenji()).gizmo).toBe(false);
     await drag();
+    // The whole drag was made during the drawing: it takes about 0.3 s, and the 192 frames 1.3 s on a GPU.
+    // A machine too fast for that fails here, and the shot wants to be longer.
     expect((await state()).agentExport?.phase).toBe('drawing');
     // To its end with the button still down.
     await whileItDraws(page, () => lastSaid()?.action === 'finish');
@@ -1047,7 +1055,7 @@ test.describe('Layout Studio', () => {
     // A shot that is not the open one: its own frames, from a view that shows it, beside a studio that has not moved.
     const { selection } = await state();
     await ask('request-3', 'closer');
-    await expect(notice).toHaveAttribute('data-layout-studio-agent-export', 'drawing', { timeout: 15_000 });
+    await whileItDraws(page, async () => (await state()).agentExport?.phase === 'drawing');
     await expect(page.locator('[data-layout-studio-field="name"]')).toHaveAttribute('readonly', '');
     expect(await state()).toMatchObject({ shotId, selection });
     await whileItDraws(page, () => lastSaid()?.action === 'finish');
