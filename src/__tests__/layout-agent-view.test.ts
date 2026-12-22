@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   LAYOUT_REPORTS_PER_ANSWER,
+  LAYOUT_REPORT_TIME_MS,
   LAYOUT_VIEW_CHARACTERS,
   LAYOUT_VIEW_MARKS_CHARACTERS,
   reportShots,
@@ -94,6 +95,36 @@ describe('a layout as an agent reads it', () => {
     expect(again).toEqual(doc);
   });
 
+  it('tells of a mark what a list sent back would lose: a pose, and easing that is not the default', () => {
+    expect(viewLayout(small()).marksHoldMore).toBe(false);
+    const eased = ok(
+      [
+        { op: 'update_mark', shotId: 'sh1', entityId: 'ana', markId: 'ana.m2', easeIn: 0 },
+        { op: 'update_camera_mark', shotId: 'sh1', markId: 'sh1.c1', easeOut: 0.5 },
+      ],
+      small(),
+    );
+    const view = viewLayout(eased);
+    const scene = view.scenes[0] as { entities: { marks: unknown[] }[]; shots: { camera: { keys: unknown[] } }[] };
+    expect(view.marksHoldMore).toBe(true);
+    expect(scene.entities[0]!.marks[1]).toMatchObject({ mark_id: 'ana.m2', ease_in: 0 });
+    expect(scene.entities[0]!.marks[1]).not.toHaveProperty('ease_out');
+    expect(scene.shots[0]!.camera.keys[0]).toMatchObject({ ease_out: 0.5 });
+    expect(scene.shots[0]!.camera.keys[0]).not.toHaveProperty('ease_in');
+
+    const posed = structuredClone(small());
+    posed.scenes[0]!.blocking[0]!.tracks[0]!.marks[1]!.joints = {};
+    expect(viewLayout(posed)).toMatchObject({ marksHoldMore: true, scenes: [{ entities: [{ marks: [{}, { posed: true }] }, {}] }] });
+  });
+
+  it('says that a mounted camera’s keys are the vehicle’s, not the scene’s, and only of one', () => {
+    const cameraOf = (doc: LayoutDoc) => (viewLayout(doc).scenes[0] as { shots: { camera: Record<string, unknown> }[] }).shots[0]!.camera;
+    expect(cameraOf(small())).not.toHaveProperty('keys_are');
+    const mounted = cameraOf(ok([{ op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'car' }], small()));
+    expect(mounted).toMatchObject({ rig: 'carMount', mounted_on: 'car' });
+    expect(mounted.keys_are).toMatch(/not the scene.*offsets from it.*pan_deg is added to its heading/u);
+  });
+
   it('gives a heavy one without its marks, and the marks of what is asked for', () => {
     const doc = ok([{ op: 'stage_routine', shotId: 'sh1', kind: 'dance', performers: 30, idPrefix: 'd', x: 0, z: 0 }]);
     const plain = viewLayout(doc);
@@ -136,6 +167,20 @@ describe('the reports of an edit', () => {
     expect(touched([{ op: 'reset_scene', sceneId: 'sc2' }])).toEqual(['sh3']);
     // A shot that is gone is not reported on; nothing left to name gives the first.
     expect(touched([{ op: 'delete_shot', shotId: 'sh9' }])).toEqual(['sh1']);
+  });
+
+  it('stop once they have taken a quarter of a second, and always give the first', () => {
+    const doc = ok(Array.from({ length: 3 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })), small());
+    const shots = ['sh1', 'x0', 'x1', 'x2'];
+    /** A clock that moves this far each time it is read: once at the start, then before each report but the first. */
+    const every = (ms: number) => {
+      let at = 0;
+      return () => (at += ms);
+    };
+    const ids = (ms: number) => reportShots(doc, shots, every(ms)).map((report) => report.shot_id);
+    expect(ids(0)).toEqual(shots);
+    expect(ids(LAYOUT_REPORT_TIME_MS)).toEqual(['sh1']);
+    expect(ids(LAYOUT_REPORT_TIME_MS / 2)).toEqual(['sh1', 'x0']);
   });
 
   it('are at most four, in text, with the problems beside them', () => {

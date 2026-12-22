@@ -153,12 +153,15 @@ export function layoutCatalogueOverview() {
 }
 
 const AIM_NOTE = 'Give either lookAt or both panDeg and tiltDeg, not both. lookAt is {entityId} or a point {x, y, z}.';
+/** For the two operations that replace a whole list: what an agent that sends back what it read would lose. */
+const REPLACES_NOTE = 'It replaces the whole list. What you do not send goes back to its default, easing included';
 const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
   set_environment: ['kit is an id of kind sets, or "none".'],
   add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
   add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
+  set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
@@ -166,7 +169,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   choreograph_entities: ['style and ending come from the overview\'s routines.'],
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],
-  set_camera_marks: [AIM_NOTE],
+  set_camera_marks: [AIM_NOTE, `${REPLACES_NOTE}. To change keys that exist use update_camera_mark.`],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
 };
 

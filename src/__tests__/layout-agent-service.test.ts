@@ -120,6 +120,19 @@ describe('an edit by operations', () => {
 describe('an edit sent twice', () => {
   const V5 = stored(after(V4, walk));
 
+  it('reads the history as the account: on a service-role client that filter is the only wall', async () => {
+    // From one behind, where another change moved it on: the version's own document, then who did it.
+    const other = stored(after(V4, { op: 'move_entity', entityId: 'ana', x: 9 }));
+    const { edit, user } = database({ version: 5, doc: other }, { 4: V4, 5: other }, 'user');
+    await edit({ docVersion: 4, ops: [walk] });
+    const history = user.tableCalls.filter((call) => call.table === 'layout_project_revisions');
+    expect(history.map((call) => (call.order ? 'newest' : 'by version'))).toEqual(['by version', 'newest']);
+    for (const call of user.tableCalls) {
+      expect(call.filters, call.table).toContainEqual(['user_id', USER]);
+      expect(call.filters, call.table).toContainEqual([call.table === 'layout_projects' ? 'id' : 'project_id', PROJECT]);
+    }
+  });
+
   it('answers the edit that had landed, from the version it was made for, and writes nothing', async () => {
     const { edit, service } = database({ version: 5, doc: V5 }, { 4: V4, 5: V5 });
     const result = await edit({ docVersion: 4, ops: [walk] });

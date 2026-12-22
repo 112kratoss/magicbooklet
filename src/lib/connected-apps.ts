@@ -22,7 +22,7 @@ export type ConnectedApp = {
 };
 
 /** What a connected app may do, in the consent screen's words. */
-export const CONNECTED_APP_ACCESS = 'Can create media with your credits and publish posts as you.';
+export const CONNECTED_APP_ACCESS = 'Can create media with your credits, publish posts as you, and read and change your 3D layouts.';
 
 /** What a posting-only app may do (`MCP_POSTING_ONLY_CLIENT_IDS`): the server refuses it the rest. */
 export const POSTING_CONNECTED_APP_ACCESS = 'Can publish, change and delete posts as you. Cannot create media or spend credits.';

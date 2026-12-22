@@ -28,8 +28,14 @@ export const LAYOUT_VIEW_MARKS_INLINE = 120;
 export const LAYOUT_VIEW_MARKS_CHARACTERS = 36_000;
 /** Past this many characters a view with no scene asked for gives the first scene whole and counts the rest. */
 export const LAYOUT_VIEW_CHARACTERS = 60_000;
-/** Shots one answer reports on. A report costs up to an eighth of a second on the heaviest scene. */
+/** Shots one answer reports on. */
 export const LAYOUT_REPORTS_PER_ANSWER = 4;
+/**
+ * No report is begun once an answer has spent this long on them, so a layout built to be slow holds
+ * the server for one report past it at most. The heaviest scene the engine stages by itself takes
+ * about an eighth of a second a report; one at every cap, several times that.
+ */
+export const LAYOUT_REPORT_TIME_MS = 250;
 const PROBLEMS_PER_REPORT = 12;
 
 const DEGREES = 180 / Math.PI;
@@ -44,10 +50,23 @@ const lean = (radians: number): number => Math.round(radians * DEGREES * 10) / 1
 
 type View = Record<string, unknown>;
 
+/** What a new mark or key is given when no easing is sent (layout-ops.ts): only another value is told. */
+const DEFAULT_EASE = { mark: 0.25, key: 0.3 } as const;
+const easeOf = ({ easeIn, easeOut }: { easeIn: number; easeOut: number }, usual: number): View => ({
+  ...(easeIn !== usual ? { ease_in: metres(easeIn) } : {}),
+  ...(easeOut !== usual ? { ease_out: metres(easeOut) } : {}),
+});
+
+/** The frame of a mounted camera's keys, which is not the scene's (`keyInWorld` in layout-ops.ts). */
+const MOUNTED_KEYS_WORDS =
+  'From the vehicle, not the scene: x, y and z are offsets from it that turn with it, and pan_deg is added to its heading (0 looks the way it faces).';
+
 /** Takes marks into the answer until the budget is spent, and counts what it could not. */
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
   omitted = 0;
+  /** Whether any mark given has a pose, or easing of its own. */
+  holdMore = false;
 
   take(marks: View[]): View[] {
     const taken: View[] = [];
@@ -61,6 +80,7 @@ class MarkBudget {
       }
       this.left -= size;
       taken.push(mark);
+      if ('posed' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
     }
     return taken;
   }
@@ -107,6 +127,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
                     ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
                     ...viaOf(mark.via),
+                    ...easeOf(mark, DEFAULT_EASE.mark),
                     ...(mark.joints ? { posed: true } : {}),
                   })),
                 ),
@@ -131,6 +152,7 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
       rig: camera.rig,
       sensor: camera.sensorId,
       ...(camera.mountEntityId ? { mounted_on: camera.mountEntityId } : {}),
+      ...(camera.mountEntityId && camera.rig === 'carMount' ? { keys_are: MOUNTED_KEYS_WORDS } : {}),
       ...(camera.trackEntityId ? { aim_locked_on: camera.trackEntityId } : {}),
       key_count: camera.marks.length,
       ...(camera.marks.length > 0 && withKeys
@@ -147,6 +169,7 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
                 ...(mark.roll ? { roll_deg: lean(mark.roll) } : {}),
                 focal_length_mm: Math.round(mark.focalLength * 10) / 10,
                 ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
+                ...easeOf(mark, DEFAULT_EASE.key),
               })),
             ),
           }
@@ -170,6 +193,8 @@ export interface LayoutView {
   marksOmitted: number;
   /** Whether marks were left out because the layout has many and none were asked for. */
   marksOnRequest: boolean;
+  /** Whether a mark given has a pose, or easing of its own: what a replaced list would lose. */
+  marksHoldMore: boolean;
   /** The scenes given as counts, because the layout is too large to give whole. */
   scenesShortened: string[];
 }
@@ -202,6 +227,7 @@ export function viewLayout(doc: LayoutDoc, options: { sceneId?: string; marksOf?
     scenes: views,
     marksOmitted: budget.omitted,
     marksOnRequest: asked === null && !small,
+    marksHoldMore: budget.holdMore,
     scenesShortened: shortened,
   };
 }
@@ -246,14 +272,22 @@ export interface LayoutAgentReport {
   problems: Pick<LayoutProblem, 'kind' | 'severity' | 'message'>[];
 }
 
-/** The reports of the first few of these shots, each short text with its problems beside it. */
-export function reportShots(doc: LayoutDoc, shotIds: readonly string[]): LayoutAgentReport[] {
-  return shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER).map((shotId) => {
+/**
+ * The reports of the first few of these shots, each short text with its problems beside it: at most
+ * four, and fewer where they are slow to make (LAYOUT_REPORT_TIME_MS). Always the first ones asked
+ * for, in order, so whoever asked can say which were left out.
+ */
+export function reportShots(doc: LayoutDoc, shotIds: readonly string[], now: () => number = () => performance.now()): LayoutAgentReport[] {
+  const began = now();
+  const reports: LayoutAgentReport[] = [];
+  for (const shotId of shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER)) {
+    if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
     const report = buildLayoutShotReport(doc, shotId);
-    return {
+    reports.push({
       shot_id: shotId,
       report: renderLayoutReport(report),
       problems: report.problems.slice(0, PROBLEMS_PER_REPORT).map(({ kind, severity, message }) => ({ kind, severity, message })),
-    };
-  });
+    });
+  }
+  return reports;
 }

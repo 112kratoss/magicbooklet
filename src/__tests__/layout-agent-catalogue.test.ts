@@ -88,6 +88,9 @@ describe('the operations, as an agent reads them', () => {
     expect(notes.apply_camera_move).toMatch(/camera_moves/);
     for (const op of ['set_camera', 'add_camera_mark', 'set_camera_marks']) expect(notes[op], op).toMatch(/either lookAt or both panDeg and tiltDeg/);
     expect(notes.update_camera_mark).toMatch(/not both/);
+    // A list read and sent back would drop what the operation has no field for, or was not sent.
+    expect(notes.set_marks).toMatch(/replaces the whole list.*goes back to its default.*a pose is lost.*update_mark, shift_marks .*move_entity/u);
+    expect(notes.set_camera_marks).toMatch(/replaces the whole list.*goes back to its default.*update_camera_mark/u);
   });
 });
 

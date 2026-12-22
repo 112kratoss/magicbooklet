@@ -848,11 +848,17 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   budgets, the 50 layouts of an account and the version counter hold as they do for the studio
   (`layout-agent-service.ts` over `layout-project-service.ts`).
 - **An agent's changes are its own in the history** (`layout_project_revisions.actor = 'agent'`).
-  One agent's edits within a minute share a revision (`agentCoalesceSeconds`), so an agent at work
-  does not push the creator's own history out of the 50 a layout keeps. They never join the
-  creator's, nor another agent's: a revision does not name its agent, so the edit asks the audit
-  table whether another client changed any of the account's layouts within the last 90 seconds, and
-  stands alone when one did or when that cannot be read.
+  One agent's edits within a minute share a revision (`agentCoalesceSeconds`). That slows how fast
+  an agent fills a layout's history and protects none of it: the newest 50 revisions (and 32 MB)
+  are kept whoever wrote them, so an agent that edits for fifty minutes, or about twelve on a
+  layout of 2.5 MB, leaves no revision of the creator's. Keeping the creator's newest own revision
+  is work for the next migration of these tables. An agent's edits never join the creator's. They
+  are kept from another agent's as far as the audit table shows one: a revision does not name its
+  agent, so the edit asks whether another client called `create_layout` or `edit_layout` within the
+  last 90 seconds, and stands alone when one did or when that cannot be read. An audit row is
+  written after its answer, so a call still being answered, or a row that failed to be written, is
+  missed, and two agents then share a revision; no change is written over unseen, since each edit
+  names its version.
 - **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
   renderer: the agent reads the report, and the person opens `studio_url` to look and to export
   the clip. A page of the studio that is already open shows an agent's change once it is
@@ -866,7 +872,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   stored, and the answer is `idempotent_replay: true`. Where it does not (the edit joined the
   revision before it, or the version was pruned), the answer is `LAYOUT_VERSION_CONFLICT`, as for any
   change since: with the version the layout is at, who changed it last and when (`changed_by`,
-  `changed_at`), and the shot report, so the agent can see whether its edit is there.
+  `changed_at`), and the shot report, so the agent can see whether its edit is there. Only the last
+  change is named: an agent more than one version behind is told that its own edit may be among the
+  others. An edit that had not landed at all is applied now (`idempotent_replay: false`).
 - **Refusals:** `LAYOUT_OPERATIONS_REFUSED` (with `errors`: `index`, `op`, `path`, `message`),
   `LAYOUT_VERSION_CONFLICT`, `LAYOUT_LIMIT_REACHED`, `LAYOUT_STORAGE_FULL`, `LAYOUT_TOO_LARGE`, and
   the server's own `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED` and `UNAVAILABLE`.

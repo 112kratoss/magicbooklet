@@ -184,6 +184,16 @@ describe('list_layouts and get_layout', () => {
     expect(read.text).not.toContain(HOSTILE);
   });
 
+  it('say what replacing a list would lose, when a mark given holds it', async () => {
+    const plain = await harness().call('get_layout', { layout_id: LAYOUT });
+    expect(plain.data).not.toHaveProperty('about_marks');
+    const eased = staged(place, { ...walk, mark: { ...walk.mark, easeIn: 0 } }, camera);
+    const read = await harness({ doc: eased }).call('get_layout', { layout_id: LAYOUT });
+    for (const words of [read.data.about_marks, read.text]) {
+      expect(words).toMatch(/posed true is a mark whose pose a motion set.*set_marks and set_camera_marks replace a whole list.*a pose is lost.*update_mark, shift_marks or move_entity/u);
+    }
+  });
+
   it('say which id is not there, and which layout is not the creator’s', async () => {
     const { call } = harness();
     const bad = await call('get_layout', { layout_id: LAYOUT, scene_id: 'sc9', marks_of: ['ana', 'bob'] });
@@ -288,6 +298,10 @@ describe('the words of a report’s problems', () => {
     expect(edited.data.untrusted_fields).toContain('message');
     const refused = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'remove_entity', entityId: 'zed' }] });
     expect(refused.data.error.untrusted_fields).toEqual(['message']);
+    // The conflict's own message carries the report of the layout as it stands.
+    const stale = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 2, ops: [{ op: 'update_shot', shotId: 'sh1', durationS: 9 }] });
+    expect(stale.data.error.message).toContain(HOSTILE.slice(0, 40));
+    expect(stale.data.error.untrusted_fields).toEqual(['message']);
   });
 });
 
@@ -348,6 +362,33 @@ describe('edit_layout', () => {
     expect(joined.service.rpcCalls).toEqual([]);
   });
 
+  it('tells a caller more than one version behind, whoever came last, that its own edit may be among the changes', async () => {
+    for (const lastActor of ['user', 'assistant', 'agent']) {
+      const { call } = harness({ lastActor });
+      const far = await call('edit_layout', { layout_id: LAYOUT, doc_version: 2, ops: [move] });
+      expect(far.text, lastActor).toMatch(/There were 2 changes since doc_version 2\. If this call is a retry, your own edit may be among them: look for it before you send anything relative again/u);
+      // One behind, the one change is the last one, and the message says whose it was.
+      const near = await call('edit_layout', { layout_id: LAYOUT, doc_version: 3, ops: [move] });
+      expect(near.data.error.code, lastActor).toBe('LAYOUT_VERSION_CONFLICT');
+      expect(near.text, lastActor).not.toMatch(/may be among them/u);
+    }
+  });
+
+  it('keeps its structured answer however many subjects a batch names', async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `person-with-a-very-long-id-nr-${String(i).padStart(2, '0')}`);
+    const crowd = staged(...ids.map((entityId, i) => ({ ...place, entityId, x: i })));
+    const { call } = harness({ doc: crowd });
+    const wordy = await call('edit_layout', {
+      layout_id: LAYOUT, doc_version: 4,
+      ops: Array.from({ length: 80 }, () => ({ op: 'apply_motion_preset', shotId: 'sh1', entityIds: ids, presetId: 'wave' })),
+    });
+    expect(wordy.failed, wordy.text).toBe(false);
+    expect(wordy.data).toMatchObject({ doc_version: 5, idempotent_replay: false });
+    expect(wordy.data.applied).toHaveLength(80);
+    expect(wordy.data.applied[0]).toMatch(/^person-with-a-very-long-id-nr-00, .*…$/u);
+    expect(wordy.data.applied[0]).toHaveLength(200);
+  });
+
   it('joins one agent’s edits within a minute, and never where another agent changed a layout or that cannot be told', async () => {
     const asked = async (otherAgents: unknown[] | 'fails') => {
       const { call, service } = harness({ otherAgents });
@@ -358,10 +399,10 @@ describe('edit_layout', () => {
     expect(alone.seconds).toBe(60);
     expect(alone.query.filters).toEqual([
       ['user_id', USER],
-      ['ok', true],
+      // An error answer too: such an edit may have landed.
       ['tool', ['create_layout', 'edit_layout']],
       ['client_id is not', 'client-claude'],
-      // The minute an edit may join, and half of one for a row still being written.
+      // The minute an edit may join, and half of one for two clocks that differ.
       ['created_at from', '2026-12-22T09:58:30.000Z'],
     ]);
     expect((await asked([{ id: 'x' }])).seconds).toBe(0);
@@ -370,7 +411,7 @@ describe('edit_layout', () => {
 
   it('says in its description what a lost answer is worth', () => {
     const { description } = MCP_LAYOUT_TOOLS.find((tool) => tool.name === 'edit_layout')!;
-    expect(description).toMatch(/If an answer is lost, send the same call again: an edit is never applied twice, and you are answered either idempotent_replay true or LAYOUT_VERSION_CONFLICT with what the layout holds now/u);
+    expect(description).toMatch(/If an answer is lost, send the same call again: an edit is never applied twice\. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now/u);
   });
 
   it('asks for something to do, and answers another account’s layout as none', async () => {
