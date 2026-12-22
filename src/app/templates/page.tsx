@@ -39,7 +39,7 @@ async function loadInitialTemplates(): Promise<{ templates: MediaTemplate[]; nex
 export const metadata: Metadata = createMetadata({
   title: 'Media Templates',
   description:
-    'Create AI images and videos from reusable community workflows — bring your own media and run a process someone has already proven.',
+    'Pick a template, type your idea or add your photo or clip, see the price, and get the result. Start with Anime Studio: one line in, a finished anime scene out.',
   path: '/templates',
   keywords: [
     'AI content templates',

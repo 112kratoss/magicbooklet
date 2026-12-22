@@ -163,7 +163,7 @@ the guest list). Signed-out visitors see the page and the price, and Generate as
   `CreatorRunFailed`, `CreatorCanvasMedia`) and the creators' upload (`src/lib/temporary-media-upload.ts`:
   sign, upload, finalize).
 - The page is indexable with its demo, like today's template pages.
-- The creators' Templates tile and "Browse templates" (`templatesLive`) show whenever a preset is live.
+- The creators' Templates tile and "Browse templates" are always drawn: `/templates` always lists Anime Studio (they waited for a live template until 2026-12-22).
 
 **App**
 - `templates/index` and `templates/[slug]` (the routes exist in `ugc-mobile/app/_layout.tsx`) draw the

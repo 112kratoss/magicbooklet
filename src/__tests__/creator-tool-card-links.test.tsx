@@ -187,9 +187,6 @@ describe('creator tool card links', () => {
     expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/templates')).toHaveLength(1);
   });
 
-  // "Explore templates" led to "No templates are live yet" (web sweep, 2026-11-17), as the
-  // creators' Templates tile did: it is offered while the catalog lists a template, and the way
-  // to publish one stays.
   // The section said "No templates are live yet." while Anime Studio was (owner, 2026-12-22).
   it('leads to the templates, naming Anime Studio, with publishing one beside it', async () => {
     render(await CreateHubPage());

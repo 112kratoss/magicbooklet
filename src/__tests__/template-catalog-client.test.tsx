@@ -136,6 +136,16 @@ describe('TemplateCatalogClient initial data', () => {
     expect(mocks.listTemplates).not.toHaveBeenCalled();
   });
 
+  it('says the community formats could not be read, under Anime Studio, and offers Try again', async () => {
+    mocks.listTemplatePage.mockRejectedValue(new Error('Could not reach the catalog.'));
+    render(<TemplateCatalogClient />);
+
+    expect(await screen.findByText('Templates are unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Could not reach the catalog.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByText('Anime Studio')).toBeInTheDocument();
+  });
+
   it('falls back to the public first page, cursor kept, when no bootstrap was provided', async () => {
     mocks.listTemplatePage
       .mockResolvedValueOnce({ templates: [template({ name: 'Client Fallback Template' })], nextCursor: 'cursor-2' })
