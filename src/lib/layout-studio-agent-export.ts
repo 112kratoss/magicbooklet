@@ -112,7 +112,7 @@ export function createLayoutAgentExport(options: LayoutAgentExportOptions): Layo
           signal: stop.signal,
           onProgress: (done, total) => show({ done, total }),
           onDrawn: () => show({ phase: 'storing' }),
-        });
+        }).catch(() => ({ ok: false, reason: 'export_failed' }) as const);
         // Where there is no clip, the layout is let go before anything more is asked of the network.
         if (!made.ok) store.setState({ agentExport: null });
         const told = await finish(layoutId, request.id, made.ok ? { exportId: made.exportId } : { failure: made.reason });

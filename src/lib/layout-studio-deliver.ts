@@ -245,7 +245,10 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       if (!doc || !layoutId || !shot || !source || agentView) return { ok: false, reason: 'export_failed' };
       const view = new AbortController();
       agentView = view;
-      const stop = AbortSignal.any([signal, view.signal]);
+      // One signal for both ends, joined by hand: `AbortSignal.any` is newer than the encoder in Safari.
+      signal.addEventListener('abort', () => view.abort(), { once: true });
+      if (signal.aborted) view.abort();
+      const stop = view.signal;
       let replaced = false;
       /** Why it ended, where it was ended: by the person, or by the studio being left. */
       const ended = (otherwise: LayoutExportFailure): { ok: false; reason: LayoutExportFailure } => ({
