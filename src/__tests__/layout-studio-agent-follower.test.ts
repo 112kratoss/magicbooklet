@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentConnectedAfter, markAgentConnected } from '@/lib/agent-connected-mark';
 import {
   createLayoutAgentFollower,
+  LAYOUT_FOLLOW_HIDDEN_FOR_MS,
+  LAYOUT_FOLLOW_HIDDEN_MS,
   LAYOUT_FOLLOW_MS,
   LAYOUT_FOLLOW_QUIET_AFTER_MS,
   LAYOUT_FOLLOW_QUIET_MS,
@@ -26,8 +28,9 @@ function studio({ connected = true, state = {}, connectedAfter }: {
   const store = sampleStudioStore({ layoutId: 'layout-1', docVersion: 4, saveState: 'saved', ...state });
   const version = vi.fn<LayoutStudioApi['version']>(async () => same);
   const takeAgentChange = vi.fn(async (): Promise<'taken' | 'asked' | 'later'> => 'taken');
+  const offerExport = vi.fn();
   const tab = { visible: true };
-  const follower = createLayoutAgentFollower({ store, api: { version }, saves: { takeAgentChange }, connected, connectedAfter, isVisible: () => tab.visible });
+  const follower = createLayoutAgentFollower({ store, api: { version }, saves: { takeAgentChange }, connected, connectedAfter, isVisible: () => tab.visible, offerExport });
   const stop = follower.start();
   const show = (visible: boolean) => {
     tab.visible = visible;
@@ -35,7 +38,7 @@ function studio({ connected = true, state = {}, connectedAfter }: {
     return vi.advanceTimersByTimeAsync(0);
   };
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-  return { store, version, takeAgentChange, stop, show, pass };
+  return { store, version, takeAgentChange, offerExport, stop, show, pass };
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -177,5 +180,112 @@ describe('an account an agent can act for', () => {
     await show(true);
     await pass(60_000);
     expect(version).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('behind another tab', () => {
+  it('asks every thirty seconds until ten minutes after the agent’s last change to this layout, and then nothing', async () => {
+    const { version, show, pass } = studio();
+    version.mockResolvedValue({ ...same, changedAt: Date.now() });
+    await pass(LAYOUT_FOLLOW_MS);
+    await show(false);
+    version.mockClear();
+    await pass(LAYOUT_FOLLOW_HIDDEN_MS - 1);
+    expect(version).not.toHaveBeenCalled();
+    await pass(1);
+    expect(version).toHaveBeenCalledTimes(1);
+    await pass(HOUR);
+    expect(version.mock.calls.length).toBeLessThanOrEqual(LAYOUT_FOLLOW_HIDDEN_FOR_MS / LAYOUT_FOLLOW_HIDDEN_MS);
+    expect(version.mock.calls.length).toBeGreaterThanOrEqual(LAYOUT_FOLLOW_HIDDEN_FOR_MS / LAYOUT_FOLLOW_HIDDEN_MS - 1);
+  });
+
+  it('goes on for ten minutes more after each change it hears of there, and takes them', async () => {
+    const { version, takeAgentChange, show, pass } = studio();
+    version.mockResolvedValue({ ...same, changedAt: Date.now() });
+    await pass(LAYOUT_FOLLOW_MS);
+    await show(false);
+    await pass(LAYOUT_FOLLOW_HIDDEN_FOR_MS - 60_000);
+    version.mockResolvedValue({ ok: true, docVersion: 5, changedBy: 'agent', changedAt: Date.now() });
+    await pass(LAYOUT_FOLLOW_HIDDEN_MS);
+    expect(takeAgentChange).toHaveBeenCalledWith(5);
+    version.mockClear();
+    await pass(LAYOUT_FOLLOW_HIDDEN_FOR_MS - 60_000);
+    expect(version.mock.calls.length).toBeGreaterThan(10);
+  });
+
+  it.each([
+    ['the creator changed last', { ok: true, docVersion: 4, changedBy: 'user', changedAt: Date.UTC(2026, 11, 22) }],
+    ['an agent changed more than ten minutes ago', { ok: true, docVersion: 4, changedBy: 'agent', changedAt: Date.UTC(2026, 11, 22) - LAYOUT_FOLLOW_HIDDEN_FOR_MS }],
+  ] as Array<[string, LayoutVersionAnswer]>)('asks nothing about a layout %s', async (_what, answer) => {
+    const { version, show, pass } = studio();
+    version.mockResolvedValue(answer);
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(version).toHaveBeenCalledTimes(1);
+    await show(false);
+    await pass(HOUR);
+    expect(version).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not kept asking by a server clock that runs ahead, or by work on another layout', async () => {
+    const ahead = studio();
+    ahead.version.mockResolvedValue({ ...same, changedAt: Date.now() + HOUR });
+    await ahead.pass(LAYOUT_FOLLOW_MS);
+    await ahead.show(false);
+    await ahead.pass(HOUR);
+    ahead.version.mockClear();
+    await ahead.pass(HOUR);
+    expect(ahead.version).not.toHaveBeenCalled();
+
+    const other = studio();
+    other.version.mockResolvedValue({ ...same, changedAt: Date.now() });
+    await other.pass(LAYOUT_FOLLOW_MS);
+    other.store.setState({ layoutId: 'layout-2' });
+    await other.show(false);
+    other.version.mockClear();
+    await other.pass(HOUR);
+    expect(other.version).not.toHaveBeenCalled();
+  });
+});
+
+describe('a clip an agent waits for', () => {
+  const exportRequest = { id: 'request-1', docVersion: 5, sceneId: 'scene-1', shotId: 'shot-1' };
+
+  it('is offered with every answer that names it, after the change it was asked for is taken', async () => {
+    const { version, takeAgentChange, offerExport, pass } = studio();
+    const order: string[] = [];
+    takeAgentChange.mockImplementation(async () => {
+      order.push('taken');
+      return 'taken';
+    });
+    offerExport.mockImplementation(() => void order.push('offered'));
+    version.mockResolvedValue({ ok: true, docVersion: 5, changedBy: 'agent', exportRequest });
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(order).toEqual(['taken', 'offered']);
+    expect(offerExport).toHaveBeenCalledWith(exportRequest);
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(offerExport).toHaveBeenCalledTimes(2);
+  });
+
+  it('is heard of behind another tab too, and not after the studio is left or another layout opened', async () => {
+    const { store, version, offerExport, show, pass, stop } = studio();
+    version.mockResolvedValue({ ...same, changedAt: Date.now() });
+    await pass(LAYOUT_FOLLOW_MS);
+    await show(false);
+    version.mockResolvedValue({ ...same, exportRequest });
+    await pass(LAYOUT_FOLLOW_HIDDEN_MS);
+    expect(offerExport).toHaveBeenCalledTimes(1);
+
+    version.mockImplementationOnce(async () => {
+      store.setState({ layoutId: 'layout-2' });
+      return { ...same, exportRequest };
+    });
+    await pass(LAYOUT_FOLLOW_HIDDEN_MS);
+    store.setState({ layoutId: 'layout-1' });
+    version.mockImplementationOnce(async () => {
+      stop();
+      return { ...same, exportRequest };
+    });
+    await show(true);
+    expect(offerExport).toHaveBeenCalledTimes(1);
   });
 });

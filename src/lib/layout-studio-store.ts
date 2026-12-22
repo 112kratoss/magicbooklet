@@ -80,11 +80,35 @@ export interface LayoutDeliverState {
 }
 
 /**
- * Whether a clip is being drawn. While it is, the layout stands still and Deliver stays open: a
- * frame drawn after an edit would be of another document than the frames before it.
+ * A clip an agent asked for, while this studio makes it. `taking`: the request is being claimed,
+ * and nothing is said yet. It is kept apart from Deliver's clip, which is the creator's own and
+ * stays as it is.
  */
-export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
+export interface LayoutAgentExportState {
+  phase: 'taking' | 'drawing' | 'storing';
+  /** The agent's name, or null where it has none to show. */
+  askedBy: string | null;
+  /** The shot's own name, as the creator reads it on the timeline. */
+  shotName: string;
+  done: number;
+  total: number;
+}
+
+/** Whether the creator's own export is being drawn. */
+export function creatorExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
   return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
+}
+
+/**
+ * Whether a clip is being drawn, for the creator or for an agent. While it is, the layout stands
+ * still and the step stays open: a frame drawn after an edit would be of another document than the
+ * frames before it.
+ */
+export function layoutExportIsDrawing(state: {
+  deliver: Pick<LayoutDeliverState, 'phase'>;
+  agentExport?: Pick<LayoutAgentExportState, 'phase'> | null;
+}): boolean {
+  return creatorExportIsDrawing(state) || state.agentExport?.phase === 'taking' || state.agentExport?.phase === 'drawing';
 }
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
@@ -92,6 +116,8 @@ export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0,
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
   deliver: LayoutDeliverState;
+  /** The clip being made for an agent, or null. */
+  agentExport: LayoutAgentExportState | null;
   /** The model the clip is being made for, once one is chosen in Deliver. */
   deliverModelId: string | null;
   loadState: LayoutLoadState;
@@ -132,6 +158,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
   return {
     title: '',
     deliver: IDLE_LAYOUT_DELIVER,
+    agentExport: null,
     deliverModelId: null,
     loadState: 'ready',
     gizmo: 'translate',

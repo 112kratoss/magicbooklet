@@ -43,6 +43,57 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
   });
 
+  it('reads when it changed and which clip an agent waits for, and nothing of a request it cannot use', async () => {
+    const exportRequest = { id: 'request-1', docVersion: 5, sceneId: 'scene-1', shotId: 'shot-1' };
+    const layout = { docVersion: 5, changedBy: 'agent', changedAt: '2026-12-22T10:00:00+00:00' };
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { layout, exportRequest: { ...exportRequest, extra: 1 } }))
+      .mockResolvedValueOnce(json(200, { layout, exportRequest: { id: 'request-1' } }));
+    const api = createLayoutStudioApi(fetchImpl);
+    const read = { ok: true, docVersion: 5, changedBy: 'agent', changedAt: Date.UTC(2026, 11, 22, 10) };
+    expect(await api.version('layout-1')).toEqual({ ...read, exportRequest });
+    expect(await api.version('layout-1')).toEqual(read);
+  });
+
+  it('takes an agent’s request and says how it ended', async () => {
+    const answers: Array<Response | Error> = [
+      json(200, { request: {}, askedBy: 'Claude' }), json(200, { request: {}, askedBy: null }), json(409, { code: 'LAYOUT_EXPORT_REQUEST_TAKEN' }),
+      json(409, { code: 'LAYOUT_EXPORT_REQUEST_SETTLED' }), json(404, {}), json(429, {}), json(500, {}), new TypeError('Failed to fetch'),
+    ];
+    const fetchImpl = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => {
+      const answer = answers.shift()!;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    const api = createLayoutStudioApi(fetchImpl);
+    const claims = [];
+    while (answers.length) claims.push(await api.claimExportRequest('layout-1', 'request-1', 'token-1'));
+    expect(claims).toEqual([
+      { ok: true, askedBy: 'Claude' }, { ok: true, askedBy: null }, { ok: false, reason: 'taken' }, { ok: false, reason: 'over' }, { ok: false, reason: 'over' },
+      { ok: false, reason: 'failed' }, { ok: false, reason: 'failed' }, { ok: false, reason: 'failed' },
+    ]);
+    expect(fetchImpl.mock.calls[0]![0]).toBe('/api/layouts/layout-1/export-requests/request-1');
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body))).toEqual({ action: 'claim', claimToken: 'token-1' });
+    // The layout is held still while it is asked, so the question does not wait for ever.
+    expect(fetchImpl.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
+
+    fetchImpl.mockClear();
+    answers.push(json(200, { finished: true }), json(409, {}), json(503, {}), new TypeError('Failed to fetch'));
+    const ends = [
+      await api.finishExportRequest('layout-1', 'request-1', 'token-1', { exportId: 'export-1' }),
+      await api.finishExportRequest('layout-1', 'request-1', 'token-1', { failure: 'stopped' }),
+      await api.finishExportRequest('layout-1', 'request-1', 'token-1', { failure: 'stopped' }),
+      await api.finishExportRequest('layout-1', 'request-1', 'token-1', { failure: 'stopped' }),
+    ];
+    expect(ends).toEqual(['finished', 'over', 'failed', 'failed']);
+    expect(fetchImpl.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(String(init!.body)))).toEqual([
+      { action: 'finish', claimToken: 'token-1', exportId: 'export-1' },
+      { action: 'finish', claimToken: 'token-1', failure: 'stopped' },
+    ]);
+    expect(fetchImpl.mock.calls[0]![1]!.keepalive).toBe(true);
+  });
+
   it('reads a stale save as a conflict with the server version, and tells the other refusals apart', async () => {
     const fetchImpl = vi
       .fn()

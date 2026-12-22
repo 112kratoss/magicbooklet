@@ -6,6 +6,7 @@ import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { agentConnectedAfter } from '@/lib/agent-connected-mark';
+import { createLayoutAgentExport, type LayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
@@ -29,12 +30,13 @@ import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
-import { createLayoutStudioStore, initialLayoutStudioState, layoutExportIsDrawing, type LayoutStudioStore } from '@/lib/layout-studio-store';
+import { createLayoutStudioStore, creatorExportIsDrawing, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
 import { holdForLeaveGuard, useLeaveGuard } from '@/lib/use-leave-guard';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
+import LayoutAgentExportNotice from './LayoutAgentExportNotice';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSaveNotice from './LayoutSaveNotice';
 import LayoutSceneOutline from './LayoutSceneOutline';
@@ -65,6 +67,8 @@ export interface LayoutStudio {
   deliver: LayoutDeliver;
   /** Follows an agent's changes to the open layout, for an account an agent can act for. */
   follower: LayoutAgentFollower;
+  /** Makes the clips an agent asks for, which the follower hears of. */
+  agentExport: LayoutAgentExport;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
@@ -120,6 +124,17 @@ function creatorIsMidGesture(): boolean {
 }
 
 /**
+ * Whether a second or two of a held layout would lose what the creator is doing: a drag, a number,
+ * or a text they are typing in this window. A field left focused behind another window is not that.
+ */
+function creatorIsAtWork(): boolean {
+  if (creatorIsMidGesture()) return true;
+  if (!document.hasFocus()) return false;
+  const field = document.activeElement;
+  return field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && ['text', 'search', 'number'].includes(field.type));
+}
+
+/**
  * One studio: its store, the one writer of its document, and what stores it. It opens a stored
  * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
  * the first change they make to it.
@@ -160,15 +175,24 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     },
   });
   const deliver = createLayoutDeliver({ store, api, saves });
+  const agentWords = LAYOUT_STUDIO_WORDS.agentExport;
+  const agentExport = createLayoutAgentExport({
+    store,
+    api,
+    deliver,
+    isBusy: creatorIsAtWork,
+    say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
+  });
   const follower = createLayoutAgentFollower({
     store,
     api,
     saves,
+    offerExport: (request) => void agentExport.offer(request),
     connected: agentConnected,
     connectedAfter: agentConnectedAfter,
     isVisible: () => document.visibilityState === 'visible',
   });
-  return { store, controller, saves, deliver, follower, openId, start, resume };
+  return { store, controller, saves, deliver, follower, agentExport, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -200,7 +224,8 @@ export default function LayoutStudioClient({
   );
   const drawing = useSyncExternalStore(
     store.subscribe,
-    () => layoutExportIsDrawing(store.getState()),
+    // The creator's own: a clip for an agent is nothing they would lose by leaving.
+    () => creatorExportIsDrawing(store.getState()),
     () => false,
   );
   const { leave } = useLeaveGuard({
@@ -239,7 +264,7 @@ export default function LayoutStudioClient({
     // asks itself, and this stays quiet: two questions would follow a Back that leaves the site.
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const state = store.getState();
-      if (layoutLeavingNeedsAnAnswer(state) || layoutExportIsDrawing(state)) return;
+      if (layoutLeavingNeedsAnAnswer(state) || creatorExportIsDrawing(state)) return;
       if (!saves.leavingLosesWork()) return;
       event.preventDefault();
       // Chrome before 119 and Safari ask only when this is set.
@@ -259,7 +284,7 @@ export default function LayoutStudioClient({
     };
   }, [saves, store, openId, studio]);
 
-  // An agent's changes are followed while the tab is in front (layout-studio-agent-follower.ts).
+  // An agent's changes are followed, and the clips it asks for heard of (layout-studio-agent-follower.ts).
   useEffect(() => {
     const stop = follower.start();
     const onVisibility = () => follower.visibilityChanged();
@@ -410,7 +435,12 @@ export default function LayoutStudioClient({
             )}
           </div>
           <LayoutViewport
-            overlay={<LayoutSaveNotice />}
+            overlay={
+              <>
+                <LayoutSaveNotice />
+                <LayoutAgentExportNotice />
+              </>
+            }
           />
           <LayoutTimeline />
         </div>

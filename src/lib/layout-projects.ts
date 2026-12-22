@@ -82,8 +82,12 @@ export const LAYOUT_EXPORT_REQUEST_LIMITS = {
   renewSeconds: 45,
 } as const;
 
-/** Why a studio made no clip, in the words it may send. `stopped`: the person stopped it. */
-export const LAYOUT_EXPORT_FAILURES = ['stopped', 'unsupported', 'export_failed', 'store_failed'] as const;
+/**
+ * Why a studio made no clip, in the words it may send. `stopped`: the person stopped it.
+ * `editor_gone`: the studio was left with the clip half made; the database says the same of one it
+ * stops hearing from.
+ */
+export const LAYOUT_EXPORT_FAILURES = ['stopped', 'unsupported', 'export_failed', 'store_failed', 'editor_gone'] as const;
 export type LayoutExportFailure = (typeof LAYOUT_EXPORT_FAILURES)[number];
 
 export type LayoutExportRequestStatus = 'pending' | 'claimed' | 'done' | 'failed' | 'expired';
