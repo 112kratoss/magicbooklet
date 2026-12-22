@@ -663,16 +663,9 @@ describe('CreateVideoClient Kling video elements', () => {
       .at(-1);
   }
 
-  // The tile led to "No templates are live yet" (web sweep, 2026-11-17): Enhance takes its row alone then.
-  it('puts the Templates tile beside Enhance only while a template is live', async () => {
+  it('puts the Templates tile beside Enhance', async () => {
     const lastLeading = () => (enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { leading?: React.ReactNode } | undefined)?.leading;
-    const view = render(<CreateVideoClient prefill={{}} />);
-    await waitFor(() => expect(enhanceButtonPropsMock).toHaveBeenCalled());
-    expect(lastLeading() ?? null).toBeNull();
-    view.unmount();
-
-    enhanceButtonPropsMock.mockClear();
-    render(<CreateVideoClient prefill={{}} templatesLive />);
+    render(<CreateVideoClient prefill={{}} />);
     await waitFor(() => expect(enhanceButtonPropsMock).toHaveBeenCalled());
     expect((lastLeading() as React.ReactElement | undefined)?.type).toBe(CreatorTemplatesTile);
   });

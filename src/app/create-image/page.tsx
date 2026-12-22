@@ -8,7 +8,6 @@ import {
   readCreatorReturn,
   startPostsWithin,
 } from '@/lib/creator-page-server';
-import { loadTemplatesLive } from '@/lib/live-media-templates';
 
 import CreateImageClient, { type CreateImagePrefill } from './CreateImageClient';
 
@@ -44,13 +43,9 @@ export default async function CreateImagePage({
   // The shelf's posts, for the empty canvas (owner, 2026-10-28), read beside the rest and waited
   // for only briefly (`startPostsWithin`). A remix opens on its own post instead.
   const startPostsRead = prefill.remixId ? null : loadCreatorStartPostsForRequest('image');
-  // Whether /templates lists anything, from the creators' shared cache: the ways into it are drawn
-  // only then, so a reader is never sent to an empty catalog.
-  const templatesLiveRead = loadTemplatesLive();
   const client = (
     visitorWelcomeCredits: number | null,
     opening: CreatorOpening | null,
-    templatesLive: boolean,
     startPosts: StartPostsSource,
   ) => (
     <CreateImageClient
@@ -63,7 +58,6 @@ export default async function CreateImagePage({
       visitorWelcomeCredits={visitorWelcomeCredits}
       opening={opening}
       startPosts={startPosts}
-      templatesLive={templatesLive}
     />
   );
 
@@ -71,13 +65,12 @@ export default async function CreateImagePage({
   // else), so a signed-out remix signs in first and comes back to it. Everything
   // else works signed out up to Generate, which asks for an account. A remix
   // opens on its own run, which the page reads once it is in.
-  if (prefill.remixId) return <RequireAuth returnTo={returnTo}>{client(null, null, await templatesLiveRead, null)}</RequireAuth>;
-  const [visitorWelcomeCredits, opening, templatesLive] = await Promise.all([
+  if (prefill.remixId) return <RequireAuth returnTo={returnTo}>{client(null, null, null)}</RequireAuth>;
+  const [visitorWelcomeCredits, opening] = await Promise.all([
     loadVisitorWelcomeCredits(),
     loadCreatorOpening('image', prefill),
-    templatesLiveRead,
   ]);
   // In by then, the posts are drawn in the page's first part; else they follow it.
   const startPosts = startPostsRead && ((await startPostsWithin(startPostsRead)) ?? startPostsRead);
-  return <RequestHintedOptionalAuth>{client(visitorWelcomeCredits, opening, templatesLive, startPosts)}</RequestHintedOptionalAuth>;
+  return <RequestHintedOptionalAuth>{client(visitorWelcomeCredits, opening, startPosts)}</RequestHintedOptionalAuth>;
 }

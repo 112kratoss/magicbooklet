@@ -57,7 +57,7 @@ import { SUPPORT_HUB_WORDS } from '../../ugc-mobile/lib/support-hub-policy/suppo
 // navigation does not name them a second time.
 const NAV_GROUPS = [
   { label: 'Discover', ids: ['home', 'showcase', 'marketplace'] },
-  { label: 'Create', ids: ['studio', 'workflow', 'agents'] },
+  { label: 'Create', ids: ['studio', 'templates', 'workflow', 'agents'] },
   { label: 'Account', ids: ['profile'] },
 ] as const;
 

@@ -163,7 +163,7 @@ the guest list). Signed-out visitors see the page and the price, and Generate as
   `CreatorRunFailed`, `CreatorCanvasMedia`) and the creators' upload (`src/lib/temporary-media-upload.ts`:
   sign, upload, finalize).
 - The page is indexable with its demo, like today's template pages.
-- The creators' Templates tile and "Browse templates" (`templatesLive`) show whenever a preset is live.
+- The creators' Templates tile and "Browse templates" are always drawn: `/templates` always lists Anime Studio (they waited for a live template until 2026-12-22).
 
 **App**
 - `templates/index` and `templates/[slug]` (the routes exist in `ugc-mobile/app/_layout.tsx`) draw the
@@ -171,7 +171,7 @@ the guest list). Signed-out visitors see the page and the price, and Generate as
 - The upload goes through `ugc-mobile/lib/upload-file.ts`, the pickers the creators use
   (expo-image-picker, which is Apple's `PHPickerViewController` and Android's photo picker), and
   expo-video for the demo and the result.
-- An entry on the Create tab appears when a preset is live for mobile.
+- The Create menu always has a Templates row (it waited for a live preset until 2026-12-22).
 - Native APIs checked (`.claude/rules/mobile-ui.md`): the pickers and the player above are the platform's
   own and already in the 0.1.9 and 0.1.10 binaries, so nothing here needs a native build.
 

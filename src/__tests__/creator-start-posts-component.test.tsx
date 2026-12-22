@@ -82,7 +82,6 @@ describe('the empty canvas\'s start posts', () => {
         title="Your video will appear here"
         hint="Write a prompt, then Generate. Or remix a post below."
         frame={FRAME}
-        templatesLive
       />,
     );
 
@@ -122,25 +121,6 @@ describe('the empty canvas\'s start posts', () => {
 
     view.rerender(canvas('seedance-2-mini'));
     expect(shown()).toEqual(['s1', 'k1', 'k2', 'k3', 'k4', 'k5']);
-  });
-
-  // The web sweep of 2026-11-17 followed "Browse templates" to "No templates are live yet".
-  it('offers no templates while none is live', async () => {
-    await renderSettled(
-      <CreatorEmptyCanvas
-        source={Promise.resolve([post('cats')])}
-        tool="motion"
-        icon={Video}
-        title="Your motion video will appear here"
-        hint="Add a picture and a clip, then Generate. Or remix a post below."
-        frame={FRAME}
-        templatesLive={false}
-      />,
-    );
-
-    expect(screen.getByRole('region', { name: 'Start from a post' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Browse templates' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Prefer a step-by-step start?')).not.toBeInTheDocument();
   });
 
   it('keeps the frame alone where the shelf has no posts, and for a remix', async () => {

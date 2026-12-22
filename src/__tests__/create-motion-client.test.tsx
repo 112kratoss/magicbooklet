@@ -465,16 +465,9 @@ afterEach(() => {
 });
 
 describe('CreateMotionClient templates', () => {
-  // The tile led to "No templates are live yet" (web sweep, 2026-11-17): Enhance takes its row alone then.
-  it('puts the Templates tile beside Enhance only while a template is live', async () => {
+  it('puts the Templates tile beside Enhance', async () => {
     enhanceButton.props = null;
-    const view = render(<CreateMotionClient prefill={{}} />);
-    await waitFor(() => expect(enhanceButton.props).not.toBeNull());
-    expect(enhanceButton.props!.leading ?? null).toBeNull();
-    view.unmount();
-
-    enhanceButton.props = null;
-    render(<CreateMotionClient prefill={{}} templatesLive />);
+    render(<CreateMotionClient prefill={{}} />);
     await waitFor(() => expect(enhanceButton.props).not.toBeNull());
     expect((enhanceButton.props!.leading as React.ReactElement | undefined)?.type).toBe(CreatorTemplatesTile);
   });
