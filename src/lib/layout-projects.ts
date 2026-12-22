@@ -50,10 +50,10 @@ export const LAYOUT_STORAGE_LIMITS = {
   revisionCoalesceSeconds: 300,
   /**
    * The same for one agent's edits, which come a few a minute: joined to each other, and not to
-   * another agent's where the audit shows one at work (mcp-layout-tools.ts). It slows how fast an
-   * agent fills the history to a revision a minute and protects nothing in it: the pruning keeps
-   * the newest 50 whoever wrote them, so an agent that edits for fifty minutes leaves none of the
-   * creator's. The assistant's change is always a revision of its own.
+   * another agent's where the audit shows one at work (mcp-layout-tools.ts). It slows an agent to
+   * a revision a minute. The creator's newest own revision is kept however many follow it (the
+   * pruning's rule, 20261222082658); their older ones are not, and an agent that edits for fifty
+   * minutes leaves only that one. The assistant's change is always a revision of its own.
    */
   agentCoalesceSeconds: 60,
   /** Exports kept for a layout. */
