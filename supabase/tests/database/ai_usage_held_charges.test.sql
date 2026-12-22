@@ -14,7 +14,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(61);
+select plan(62);
 
 -- ─── Closed to clients ───────────────────────────────────────────────────────
 
@@ -107,13 +107,16 @@ select is(pg_temp.usage_row('plenty'), 'pending cost 250 held 250 returned -',
   'the row says what it holds, and that nothing has come back');
 select is(pg_temp.balance('e1d00001-0000-4000-8000-000000000001'), '750 / 0', 'the hold is out of the balance');
 
-select pg_temp.hold('short', 'e1d00002-0000-4000-8000-000000000002', 500);
+select pg_temp.hold('short', 'e1d00002-0000-4000-8000-000000000002', 500, repeat('b', 64));
 select is(pg_temp.answer('short', 'status', 'cost', 'remaining_credits'), 'started 40 0',
   'a balance below the worst case is held whole');
 select pg_temp.hold('short again', 'e1d00002-0000-4000-8000-000000000002', 500);
 select is(pg_temp.answer('short again', 'status', 'remaining_credits', 'required_credits', 'event_id'), 'insufficient_credits 0 1 -',
   'a second message finds nothing to hold, and is told of 1 credit rather than of the worst case');
-select is(pg_temp.balance('e1d00002-0000-4000-8000-000000000002'), '0 / 0', 'it did not take the balance below zero');
+select pg_temp.hold('short repeated', 'e1d00002-0000-4000-8000-000000000002', 500, repeat('b', 64));
+select is(pg_temp.answer('short repeated', 'status'), 'in_progress',
+  'a repeat of the first one, with the whole balance on hold, is told it is running, not that credits ran out');
+select is(pg_temp.balance('e1d00002-0000-4000-8000-000000000002'), '0 / 0', 'neither took the balance below zero');
 
 select pg_temp.hold('empty', 'e1d00003-0000-4000-8000-000000000003', 500);
 select pg_temp.hold('owes', 'e1d00004-0000-4000-8000-000000000004', 500);

@@ -60,13 +60,14 @@ describe('starting a held AI charge', () => {
   it.each([
     ['the database\'s answer', { status: 'insufficient_credits', remaining_credits: 0, required_credits: 1 }],
     ['an answer that names no price', { status: 'insufficient_credits', remaining_credits: 0 }],
-  ])('refuses an empty balance without naming the worst case, from %s', async (_name, answer) => {
+  ])('refuses an empty balance with that balance and without the worst case, from %s', async (_name, answer) => {
     const { client } = database(answer);
 
     await expect(startHeldAiUsageLedger(client, message)).rejects.toMatchObject({
       status: 402,
       code: 'INSUFFICIENT_CREDITS',
       requiredCredits: 1,
+      remainingCredits: 0,
       message: 'Insufficient credits.',
     });
   });
@@ -88,6 +89,8 @@ describe('starting a held AI charge', () => {
   it.each([
     [{ status: 'in_progress', event_id: 'usage-1', remaining_credits: 0, cost: 250 }, 409, 'AI_USAGE_IN_PROGRESS'],
     [{ status: 'key_already_used', event_id: 'usage-1', remaining_credits: 250, cost: 250 }, 409, 'AI_USAGE_KEY_ALREADY_USED'],
+    // Settled with no reply stored: read as a new hold, the message would run again for nothing.
+    [{ status: 'succeeded_replay', event_id: 'usage-1', remaining_credits: 990, cost: 3, response_payload: null }, 409, 'AI_USAGE_REPLAY_UNAVAILABLE'],
     [{ status: 'invalid_cost' }, 400, 'INVALID_AI_USAGE_REQUEST'],
     [{ status: 'profile_not_found' }, 401, 'AI_USAGE_PROFILE_NOT_FOUND'],
     [null, 500, 'USAGE_EVENT_FAILED'],

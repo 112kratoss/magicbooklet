@@ -17,7 +17,10 @@ export class AiUsageLedgerError extends Error {
     | 'AI_USAGE_REPLAY_UNAVAILABLE'
     | 'AI_USAGE_KEY_ALREADY_USED';
   requiredCredits?: number;
-  /** The balance the ledger read, where its answer gave one: after a refund, the refunded balance. */
+  /**
+   * The balance the ledger read, where its answer gave one: after a refund, the refunded balance;
+   * where a held charge found nothing to hold, what there was.
+   */
   remainingCredits?: number;
 
   constructor(
@@ -270,6 +273,7 @@ export async function startHeldAiUsageLedger(
     // The least it holds: a refusal names no more than this.
     cost: 1,
     insufficientCredits: 'Insufficient credits.',
+    refusalSaysBalance: true,
   });
 
   return responsePayload
@@ -294,7 +298,7 @@ function startRequestParams(input: Omit<AiUsageLedgerStartInput, 'cost'>) {
 function readAiUsageStart(
   data: unknown,
   error: unknown,
-  input: { userId: string; cost: number; insufficientCredits: string },
+  input: { userId: string; cost: number; insufficientCredits: string; refusalSaysBalance?: boolean },
 ): AiUsageLedger {
   if (error || !isRecord(data)) {
     throw new AiUsageLedgerError(
@@ -326,12 +330,14 @@ function readAiUsageStart(
   }
 
   if (status === 'insufficient_credits') {
-    throw new AiUsageLedgerError(
+    const refusal = new AiUsageLedgerError(
       input.insufficientCredits,
       402,
       'INSUFFICIENT_CREDITS',
       typeof data.required_credits === 'number' ? data.required_credits : input.cost,
     );
+    if (input.refusalSaysBalance && remainingCredits !== null) refusal.remainingCredits = remainingCredits;
+    throw refusal;
   }
 
   if (status === 'in_progress') {
@@ -429,7 +435,7 @@ export async function refundAiUsageLedger(
  */
 export async function settleHeldAiUsageLedger(
   client: SupabaseClient,
-  ledger: HeldAiUsageLedger,
+  ledger: Pick<HeldAiUsageLedger, 'eventId' | 'heldCredits'>,
   used: {
     /** In whole credits. Turning the provider's figure into them, and rounding it, is the caller's. */
     actualCost: number;
