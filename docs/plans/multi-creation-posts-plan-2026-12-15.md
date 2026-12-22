@@ -14,6 +14,8 @@ The record, with what is checked and what is not, is the workspace's `archive/mu
 
 Status (2026-12-22, evening): the server, the web screens and the app screens are built and were run for real on a local database, in a browser and on the iPhone simulator (publish, edit, Remix as the owner and as a second account). Still open from this plan: a paid recipe on such a post, the agents' `publish_post` with `generation_ids`, the web reel's Remix per creation, reorder and remove in the editor, an E2E spec, and the app's Android check and OTA.
 
+Status (2026-12-23): the fresh-context max review of PR 1156 reported 15 findings; each is fixed on the branch, and the PR's description lists them with what was answered and not changed. Three things here differ from the text below. The Story is the post's text (`body`, 2,000 characters), not its description, and both composers carry the mature switch. A second migration, `20261222192119`, adds `generations.remix_source_post_id`: the run records the post it was started through, so a finished remix is counted, announced and credited on the post of several and not on the creation's own post (decision 4 said so; the first build did not do it). And "paid stays paid" is held in both orders: a creation's own post is refused a paid recipe while a post of several holds the creation. One question is the owner's before a merge: a post keeps its own copy of up to five outputs with no byte accounting, and the same creations can be posted again at no credit cost.
+
 ## What it is
 
 A **multi-creation post** holds 2 to 5 of a creator's own finished creations. Pictures and clips can be mixed, in any order. A creation may also be posted on its own, and sit in more than one of these posts (owner, 2026-12-22).
