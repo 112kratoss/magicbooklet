@@ -16,6 +16,7 @@ import {
   layoutAssistantCredits,
   layoutAssistantHoldCredits,
   layoutAssistantReplyText,
+  layoutAssistantWorstKieCredits,
   readLayoutAssistantRequest,
   type LayoutAssistantAnswer,
   type LayoutAssistantCallUse,
@@ -40,7 +41,6 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutOpError } from '@/lib/layout-ops';
 import { readLayoutProject } from '@/lib/layout-project-service';
 import type { LayoutProject } from '@/lib/layout-projects';
-import { PROVIDER_INTERACTIVE_REQUEST_TIMEOUT_MS } from '@/lib/provider-fetch';
 
 /**
  * One message to the layout assistant (plan decision 5), from the request to the charge.
@@ -66,7 +66,14 @@ type Refusal = {
   status: 400 | 402 | 404 | 409 | 410 | 413 | 422 | 500 | 502 | 503;
   body: { error: string; code: string } & Record<string, unknown>;
 };
-export type LayoutAssistantServiceResult = { ok: true; status: 200; body: LayoutAssistantAnswer } | Refusal;
+export type LayoutAssistantServiceResult = ({ ok: true; status: 200; body: LayoutAssistantAnswer } | Refusal) & {
+  /**
+   * A model was asked and the message was charged nothing: no writer answered, its batch was
+   * refused twice, the layout moved on, or it failed. Each call may be billed to us by Kie all the
+   * same, so the route counts these against an allowance of their own. Not part of the answer.
+   */
+  unpaidAsk?: true;
+};
 
 export interface LayoutAssistantServiceDependencies {
   readLayoutProject?: typeof readLayoutProject;
@@ -79,7 +86,9 @@ export interface LayoutAssistantServiceDependencies {
 }
 
 /** How long one message may take, every call included; the route's own limit is above it. */
-export const LAYOUT_ASSISTANT_BUDGET_MS = 90_000;
+export const LAYOUT_ASSISTANT_BUDGET_MS = LAYOUT_ASSISTANT_LIMITS.messageSeconds * 1000;
+/** How long one call is waited for: the worst case of a call is this long at the fastest a writer writes. */
+export const LAYOUT_ASSISTANT_CALL_MS = LAYOUT_ASSISTANT_LIMITS.callSeconds * 1000;
 /** How often a settle is sent before the answer goes without a price. */
 const SETTLE_TRIES = 3;
 /** No call is begun with less than this left: it could not answer. */
@@ -232,9 +241,17 @@ export async function answerLayoutAssistantMessage({
       const left = LAYOUT_ASSISTANT_BUDGET_MS - (now() - began);
       if (calls >= LAYOUT_ASSISTANT_LIMITS.modelCalls || left < MIN_CALL_MS) return null;
       calls++;
-      const answered = await ask(writer, { system, user, timeoutMs: Math.min(PROVIDER_INTERACTIVE_REQUEST_TIMEOUT_MS, left) });
-      if (!answered.ok) continue;
+      const answered = await ask(writer, { system, user, timeoutMs: Math.min(LAYOUT_ASSISTANT_CALL_MS, left) });
+      if (!answered.ok) {
+        // A call that was given up may still be written, and billed, at Kie: nobody is charged for it.
+        logBackendError('layout_assistant_call_failed', { writer, failure: answered.failure, status: answered.status, call: calls });
+        continue;
+      }
       const use = layoutAssistantCallUse({ writer, creditsConsumed: answered.creditsConsumed, pricing });
+      // The worst case rests on how fast a writer writes: one billed above it says that figure is too low.
+      if (answered.creditsConsumed !== null && answered.creditsConsumed > use.kieCredits) {
+        logBackendError('layout_assistant_call_above_worst_case', { writer, creditsConsumed: answered.creditsConsumed, countedAs: use.kieCredits, outputTokens: answered.outputTokens });
+      }
       // Kie's answers say what they used. One that does not is counted at the flat figure, and said.
       if (use.source === 'fallback') {
         logBackendError('layout_assistant_cost_not_given', { writer, inputTokens: answered.inputTokens, outputTokens: answered.outputTokens, countedAs: use.kieCredits });
@@ -245,6 +262,8 @@ export async function answerLayoutAssistantMessage({
     return null;
   };
 
+  /** Marks an ending that charged nothing after a model was asked. */
+  const unpaid = (result: LayoutAssistantServiceResult): LayoutAssistantServiceResult => (calls > 0 ? { ...result, unpaidAsk: true } : result);
   const release = async (reason: string): Promise<void> => {
     try {
       await usage.release(serviceClient, hold, reason);
@@ -299,29 +318,30 @@ export async function answerLayoutAssistantMessage({
     if (last === null) {
       await release('no writer answered');
       record('failed', 0);
-      return refuse(502, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS);
+      return unpaid(refuse(502, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
     }
     const result = last.round;
     if (result.kind === 'stop') {
       await release(`stopped: ${result.refusal.body.code}`);
       record(result.refusal.body.code, 0);
-      return result.refusal;
+      return unpaid(result.refusal);
     }
     if (result.kind === 'refused') {
       await release('the batch was refused twice');
       record('not_applied', 0);
-      return {
+      return unpaid({
         ok: true,
         status: 200,
         body: { outcome: 'not_applied', reply: NOT_APPLIED_WORDS, applied: [], docVersion: layout.docVersion, layout: null, problems: [], charge: { credits: 0, remainingCredits: null } },
-      };
+      });
     }
 
     const changed = result.kind === 'applied' ? result.layout : null;
     // What the message cost. The ledger is told this as it is: it charges the hold, makes a short
     // one up from the balance of that moment, never goes above the ceiling the hold was asked
     // with, and records what went unpaid. What was charged is the ledger's to say.
-    const cost = layoutAssistantCredits(uses.reduce((sum, use) => sum + use.kieCredits, 0), pricing);
+    // Each call is held to its own worst case, and the calls together to the message's: they share its time.
+    const cost = layoutAssistantCredits(Math.min(uses.reduce((sum, use) => sum + use.kieCredits, 0), layoutAssistantWorstKieCredits()), pricing);
     const answer = {
       outcome: (changed ? 'applied' : 'answered') as LayoutAssistantOutcome,
       reply: result.reply,
@@ -362,6 +382,6 @@ export async function answerLayoutAssistantMessage({
   } catch (error) {
     logBackendError('layout_assistant_message_failed', { error });
     await release('the message failed');
-    return refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS);
+    return unpaid(refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
   }
 }

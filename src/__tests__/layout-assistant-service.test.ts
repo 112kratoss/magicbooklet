@@ -417,6 +417,98 @@ describe('a message answered in words', () => {
   });
 });
 
+describe('what a message can cost is bounded by time', () => {
+  it('waits 45 seconds for a call, and no longer than the message has left', async () => {
+    let clock = 0;
+    const { models, dependencies } = world([
+      () => {
+        clock += 45_000;
+        return fails(TERRA, 'timeout');
+      },
+      () => {
+        clock += 30_000;
+        return says(GEMINI, { reply: 'Moved June.', ops: [moveNobody] });
+      },
+      // The correction goes to the writer that answered, with what is left of the message's 90 s.
+      says(GEMINI, { reply: 'Done.', ops: [moveKenji] }),
+    ]);
+    dependencies.now = () => clock;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body.outcome).toBe('applied');
+    expect(models.asked.map((ask) => ask.timeoutMs)).toEqual([45_000, 45_000, 15_000]);
+  });
+
+  it('asks nobody once the message is out of time, and counts that as an ask nobody paid for', async () => {
+    let clock = 0;
+    const { models, dependencies } = world([
+      () => {
+        clock += 45_000;
+        return fails(TERRA, 'timeout');
+      },
+      () => {
+        clock += 43_000;
+        return fails(GEMINI, 'timeout');
+      },
+    ]);
+    dependencies.now = () => clock;
+    expect(await message({ dependencies })).toMatchObject({ status: 502, unpaidAsk: true });
+    expect(models.asked.map((ask) => ask.timeoutMs)).toEqual([45_000, 45_000]);
+  });
+
+  it('charges calls that each stayed under their own worst case as no more than the message\'s, since they share its time', async () => {
+    // Two calls of Gemini at its worst (11.54 each) are 23.09, under the message's 36.045: charged as given.
+    const each = layoutAssistantCallWorstKieCredits(GEMINI);
+    const { credits, dependencies } = world([
+      fails(TERRA),
+      says(GEMINI, { reply: 'Moved June.', ops: [moveNobody] }, each),
+      says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, each),
+    ]);
+    await message({ dependencies });
+    expect(credits.state.kept).toEqual([Math.ceil(2 * each * 3)]);
+    expect(credits.state.kept[0]).toBeLessThanOrEqual(layoutAssistantHoldCredits(PRICING));
+  });
+
+  it('says in the log when a call was billed above what the worst case allows a call', async () => {
+    const { logBackendError } = await import('@/lib/backend-logger');
+    const { dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] }, 90)]);
+    await message({ dependencies });
+    expect(logBackendError).toHaveBeenCalledWith(
+      'layout_assistant_call_above_worst_case',
+      expect.objectContaining({ writer: TERRA, creditsConsumed: 90, countedAs: layoutAssistantCallWorstKieCredits(TERRA) }),
+    );
+  });
+});
+
+describe('a message that asked a model and charged nothing', () => {
+  it('is marked for the route, whichever way it ended', async () => {
+    // No writer answered.
+    expect((await message({ dependencies: world([fails(TERRA), fails(GEMINI)]).dependencies })).unpaidAsk).toBe(true);
+    // The batch was refused twice.
+    const refused = world([says(TERRA, { reply: 'x', ops: [moveNobody] }), says(TERRA, { reply: 'x', ops: [moveNobody] })]);
+    expect((await message({ dependencies: refused.dependencies })).unpaidAsk).toBe(true);
+    // It failed after asking.
+    const thrown = world([
+      () => {
+        throw new Error('the unforeseen');
+      },
+    ]);
+    expect(await message({ dependencies: thrown.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+  });
+
+  it('is not marked when it was charged, when it only answered in words, or when nobody was asked', async () => {
+    const applied = await message({ dependencies: world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]).dependencies });
+    expect(applied).toMatchObject({ status: 200 });
+    expect(applied.unpaidAsk).toBeUndefined();
+    const words = await message({ dependencies: world([says(TERRA, { reply: 'Kenji is by the door.', ops: [] })]).dependencies });
+    expect(words.unpaidAsk).toBeUndefined();
+    // Refused before the first call: out of credits, a stale version, a bad request.
+    expect((await message({ dependencies: world([], { balance: 0 }).dependencies })).unpaidAsk).toBeUndefined();
+    expect((await message({ dependencies: world([], { version: 9 }).dependencies })).unpaidAsk).toBeUndefined();
+    expect((await message({ body: { message: '', docVersion: 4 }, dependencies: world([]).dependencies })).unpaidAsk).toBeUndefined();
+  });
+});
+
 describe('a writer that fails', () => {
   it('is followed by the other, and only the call that answered is charged', async () => {
     const { credits, models, dependencies } = world([fails(TERRA, 'timeout'), says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, 0.5)]);
@@ -431,7 +523,11 @@ describe('a writer that fails', () => {
 
   it('with the other failing too, changes nothing, gives the hold back and says so', async () => {
     const { layouts, credits, models, dependencies } = world([fails(TERRA), fails(GEMINI, 'empty')]);
-    expect(await message({ dependencies })).toMatchObject({ status: 502, body: { code: 'LAYOUT_ASSISTANT_FAILED', error: 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.' } });
+    expect(await message({ dependencies })).toMatchObject({
+      status: 502,
+      body: { code: 'LAYOUT_ASSISTANT_FAILED', error: 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.' },
+      unpaidAsk: true,
+    });
     expect(models.asked).toHaveLength(2);
     expect(layouts.state.version).toBe(4);
     expect(credits.state).toMatchObject({ balance: 500, kept: [], released: ['no writer answered'] });
@@ -487,6 +583,8 @@ describe('a batch the parser refuses', () => {
         problems: [],
         charge: { credits: 0, remainingCredits: null },
       },
+      // Two calls were made and nobody paid: the route counts it against the allowance for those.
+      unpaidAsk: true,
     });
     expect(models.asked).toHaveLength(2);
     expect(layouts.state.version).toBe(4);

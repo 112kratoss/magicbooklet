@@ -7,8 +7,11 @@ import { logBackendError } from '@/lib/backend-logger';
 import {
   BackendRateLimitError,
   LAYOUT_ASSISTANT_RATE_LIMIT,
+  LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT,
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
+  refundBackendRateLimit,
+  type BackendRateLimitState,
 } from '@/lib/backend-rate-limit';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
 import { answerLayoutAssistantMessage } from '@/lib/layout-assistant-service';
@@ -27,8 +30,20 @@ export type LayoutAssistantRouteAdapterDependencies = {
   authenticateRequest?: typeof authenticateRequest;
   createServiceClient?: typeof createServiceClient;
   enforceBackendRateLimit?: typeof enforceBackendRateLimit;
+  refundBackendRateLimit?: typeof refundBackendRateLimit;
   answerLayoutAssistantMessage?: typeof answerLayoutAssistantMessage;
 };
+
+/** Said while the allowance for messages that were charged nothing is used up. The page words it itself, with the minutes. */
+const coolingDown = (error: BackendRateLimitError) =>
+  NextResponse.json(
+    {
+      error: 'The assistant could not answer several times running. Give it a few minutes, then try again.',
+      code: 'LAYOUT_ASSISTANT_COOLING_DOWN',
+      retryAfterSeconds: error.retryAfterSeconds,
+    },
+    { status: 429, headers: { 'Retry-After': String(error.retryAfterSeconds) } },
+  );
 
 /** A message, its history at their caps in four-byte characters, and the envelope. */
 export const LAYOUT_ASSISTANT_REQUEST_BYTES =
@@ -58,6 +73,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
     authenticateRequest: dependencies?.authenticateRequest ?? authenticateRequest,
     createServiceClient: dependencies?.createServiceClient ?? createServiceClient,
     enforceBackendRateLimit: dependencies?.enforceBackendRateLimit ?? enforceBackendRateLimit,
+    refundBackendRateLimit: dependencies?.refundBackendRateLimit ?? refundBackendRateLimit,
     answerLayoutAssistantMessage: dependencies?.answerLayoutAssistantMessage ?? answerLayoutAssistantMessage,
   };
   return {
@@ -76,8 +92,20 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
       const body = await readBody(request);
       if (!body.ok) return respond(body.response);
       const { id } = await context.params;
+      // A message that asks a model and is charged nothing costs its sender nothing and may cost
+      // us every call it made. One is counted for each message before anybody is asked, so that
+      // several at once are held to the allowance too, and given back unless that is how it ended.
+      const unpaid = { ...LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT, key: auth.userId };
+      let counted: BackendRateLimitState;
       try {
-        const result = await resolved.answerLayoutAssistantMessage({
+        counted = await resolved.enforceBackendRateLimit(serviceClient, unpaid);
+      } catch (error) {
+        if (error instanceof BackendRateLimitError) return respond(coolingDown(error));
+        logBackendError('failed_to_enforce_layout_assistant_unpaid_limit', { error });
+        return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+      }
+      try {
+        const { unpaidAsk, ...result } = await resolved.answerLayoutAssistantMessage({
           supabase: auth.supabase,
           serviceClient,
           userId: auth.userId,
@@ -85,8 +113,17 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
           body: body.value,
           idempotencyKey: request.headers.get('Idempotency-Key'),
         });
+        if (unpaidAsk !== true) {
+          try {
+            await resolved.refundBackendRateLimit(serviceClient, { scope: unpaid.scope, key: unpaid.key, windowSeconds: unpaid.windowSeconds, resetAt: counted.resetAt });
+          } catch (error) {
+            // The count stays: a creator whose messages work is then nearer the cool-down than they should be.
+            logBackendError('failed_to_refund_layout_assistant_unpaid_limit', { error });
+          }
+        }
         return respond(NextResponse.json(result.body, { status: result.status }));
       } catch (error) {
+        // The count stays here too: what the message asked and cost is not known.
         // The service answers its own failures. One it did not foresee is still the assistant's to
         // say, in JSON the page reads, and not the platform's bare page: what became of the layout
         // and the hold is not known here, so it claims nothing about them.

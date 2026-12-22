@@ -83,6 +83,7 @@ describe('the studio\'s call to the layout assistant', () => {
       [json({ code: 'INSUFFICIENT_CREDITS' }, 402), { ok: false, reason: 'credits', requiredCredits: 1, remainingCredits: null }],
       [json({ code: 'LAYOUT_VERSION_CONFLICT', docVersion: 9 }, 409), { ok: false, reason: 'moved', docVersion: 9 }],
       [json({ code: 'RATE_LIMITED', retryAfterSeconds: 240 }, 429), { ok: false, reason: 'limited', retryAfterSeconds: 240 }],
+      [json({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', retryAfterSeconds: 420 }, 429), { ok: false, reason: 'coolingDown', retryAfterSeconds: 420 }],
       [json({ code: 'LAYOUT_ASSISTANT_IN_PROGRESS' }, 409), { ok: false, reason: 'busy' }],
       [json({ code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', remainingCredits: 12, creditShortfall: 99 }, 409), { ok: false, reason: 'accountBusy', creditShortfall: 99 }],
       [json({ code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', creditShortfall: 0 }, 409), { ok: false, reason: 'accountBusy', creditShortfall: null }],

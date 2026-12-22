@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { NextResponse } from 'next/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { BackendRateLimitError, LAYOUT_ASSISTANT_RATE_LIMIT } from '@/lib/backend-rate-limit';
+import { BackendRateLimitError, LAYOUT_ASSISTANT_RATE_LIMIT, LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import {
   LAYOUT_ASSISTANT_REQUEST_BYTES,
   createLayoutAssistantRouteHandlers,
@@ -23,12 +23,14 @@ const KEY = '5e500000-0000-4000-8000-000000000005';
 const userClient = { name: 'the caller’s client' } as never;
 const serviceClient = { name: 'the service role’s client' } as never;
 const context = { params: Promise.resolve({ id: PROJECT }) };
+const RESET_AT = '2026-12-22T10:10:00.000Z';
 
 function setup(overrides: LayoutAssistantRouteAdapterDependencies = {}) {
   const dependencies = {
     authenticateRequest: vi.fn(async () => ({ userId: USER, supabase: userClient })),
     createServiceClient: vi.fn(() => serviceClient),
-    enforceBackendRateLimit: vi.fn(async () => ({ allowed: true })),
+    enforceBackendRateLimit: vi.fn(async () => ({ allowed: true, resetAt: RESET_AT })),
+    refundBackendRateLimit: vi.fn(async () => true),
     answerLayoutAssistantMessage: vi.fn(async () => ({ ok: true, status: 200, body: { outcome: 'answered', reply: 'Hi.' } })),
     ...overrides,
   };
@@ -128,6 +130,92 @@ describe('POST /api/layouts/[id]/assistant', () => {
     });
     expect((await broken.route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(500);
     expect(broken.dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  describe('messages that ask a model and are charged nothing', () => {
+    const unpaidCount = { scope: LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.scope, key: USER, windowSeconds: LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.windowSeconds, resetAt: RESET_AT };
+
+    it('have an allowance much smaller than messages have', () => {
+      expect(LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT).toEqual({ scope: 'layout:assistant:unpaid', limit: 5, windowSeconds: 600 });
+      expect(LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.limit).toBeLessThan(LAYOUT_ASSISTANT_RATE_LIMIT.limit / 5);
+    });
+
+    it('are counted before anybody is asked, and the count is given back when the message is charged', async () => {
+      const { dependencies, route } = setup();
+      await route.POST(request({ message: 'Move June.', docVersion: 3 }), context);
+      expect(dependencies.enforceBackendRateLimit).toHaveBeenNthCalledWith(2, serviceClient, { ...LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT, key: USER });
+      expect(vi.mocked(dependencies.enforceBackendRateLimit).mock.invocationCallOrder[1]).toBeLessThan(
+        vi.mocked(dependencies.answerLayoutAssistantMessage).mock.invocationCallOrder[0],
+      );
+      expect(dependencies.refundBackendRateLimit).toHaveBeenCalledWith(serviceClient, unpaidCount);
+    });
+
+    it('give the count back when nobody was asked: a refusal before the first call costs nothing', async () => {
+      const { dependencies, route } = setup({
+        answerLayoutAssistantMessage: vi.fn(async () => ({ ok: false, status: 402, body: { error: 'You are out of credits.', code: 'INSUFFICIENT_CREDITS' } })) as never,
+      });
+      expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(402);
+      expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(1);
+    });
+
+    it('keep the count when a model was asked and nothing was charged, and never say so in the answer', async () => {
+      for (const ending of [
+        { ok: false, status: 502, body: { error: 'The assistant could not answer.', code: 'LAYOUT_ASSISTANT_FAILED' }, unpaidAsk: true },
+        { ok: true, status: 200, body: { outcome: 'not_applied', reply: 'I could not make that change.' }, unpaidAsk: true },
+      ]) {
+        const { dependencies, route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => ending) as never });
+        const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+        expect(response.status).toBe(ending.status);
+        expect(await response.json()).toEqual(ending.body);
+        expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
+      }
+    });
+
+    it('keep the count when the message failed in a way nobody foresaw', async () => {
+      const { dependencies, route } = setup({
+        answerLayoutAssistantMessage: vi.fn(async () => {
+          throw new Error('the unforeseen');
+        }) as never,
+      });
+      expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(500);
+      expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
+    });
+
+    it('are refused with a cool-down once the allowance is used, before a model is asked or a credit held', async () => {
+      const used = new BackendRateLimitError({ allowed: false, limit: 5, remaining: 0, resetAt: RESET_AT, retryAfterSeconds: 420 } as never);
+      const { dependencies, route } = setup({
+        enforceBackendRateLimit: vi.fn(async (_client: unknown, options: { scope: string }) => {
+          if (options.scope === LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.scope) throw used;
+          return { allowed: true, resetAt: RESET_AT };
+        }) as never,
+      });
+      const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+      expect(response.status).toBe(429);
+      expect(response.headers.get('retry-after')).toBe('420');
+      expect(await response.json()).toEqual({
+        error: 'The assistant could not answer several times running. Give it a few minutes, then try again.',
+        code: 'LAYOUT_ASSISTANT_COOLING_DOWN',
+        retryAfterSeconds: 420,
+      });
+      isPrivate(response);
+      expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+      expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
+    });
+
+    it('answer the message all the same when the count cannot be given back', async () => {
+      const { route } = setup({
+        refundBackendRateLimit: vi.fn(async () => {
+          throw new Error('the database is away');
+        }) as never,
+      });
+      expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(200);
+    });
+
+    it('are not counted for a body that is refused unread', async () => {
+      const { dependencies, route } = setup();
+      await route.POST(request('{"message":'), context);
+      expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('refuses a body that is not JSON, or larger than a message and its history can be', async () => {

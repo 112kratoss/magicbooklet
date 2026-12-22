@@ -30,8 +30,27 @@ export const LAYOUT_ASSISTANT_LIMITS = {
    * so this is also the most tokens a request can be counted as, whatever language it is in.
    */
   promptBytes: 72_000,
-  /** The most tokens a model is allowed to answer with: eighty operations fit in about five thousand. */
+  /**
+   * The most tokens a model is asked to answer with: eighty operations fit in about five thousand.
+   * Sent with every request, and nothing is counted on it: whether Kie holds a writer to it is not
+   * proved (2026-12-22: Gemini stopped by itself under it twice, and Terra, asked to count to
+   * 9,000, had not answered in 300 s). What a message can cost is bounded by time, below.
+   */
   outputTokens: 6_000,
+  /**
+   * How long one call is waited for. The longest honest calls measured took 29 to 33 s (a whole
+   * scene, a second subject with marks: 2026-12-22), which the provider's usual 30 s would cut.
+   */
+  callSeconds: 45,
+  /** How long one message may take, every call included. The route's own limit (120 s) is above it. */
+  messageSeconds: 90,
+  /**
+   * The fastest a writer is taken to write, for the worst case: an answer that came back in time
+   * cannot hold more than its seconds times this. Measured over whole calls on 2026-12-22: Terra
+   * 111 tokens a second at its fastest (3,239 in 29 s), Gemini 161 (2,174 in 13.5 s). This is half
+   * as much again as the fastest seen, and an assumption: a call billed above it is logged.
+   */
+  outputTokensPerSecond: 250,
   /**
    * The most a model is asked for one message: the answer and, when its batch was refused, one
    * correction, each asked of the second writer when the first one failed.
@@ -108,6 +127,8 @@ export type LayoutAssistantErrorCode =
   | 'LAYOUT_ASSISTANT_ACCOUNT_BUSY'
   /** This key's message failed and was refunded: the page sends the message again under a new key. */
   | 'LAYOUT_ASSISTANT_KEY_USED'
+  /** Several of the account's messages asked a model and were charged nothing: none is asked for a while. */
+  | 'LAYOUT_ASSISTANT_COOLING_DOWN'
   | 'INSUFFICIENT_CREDITS';
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu;
@@ -233,15 +254,29 @@ export function layoutAssistantCredits(kieCredits: number, pricing: Pick<LayoutA
   return Math.max(pricing.minimumCredits, Math.ceil(marked));
 }
 
-/** What one call can use at most: every byte of the largest request a token, the answer at its cap. */
+/**
+ * What one answered call can have used at most: every byte of the largest request a token, and an
+ * answer written at the fastest a writer writes for as long as a call is waited for (11,250
+ * tokens). By time and not by the cap on an answer, which is not proved to hold.
+ */
 export function layoutAssistantCallWorstKieCredits(writer: LayoutAssistantWriterId): number {
   const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];
-  return (LAYOUT_ASSISTANT_LIMITS.promptBytes * rate.input + LAYOUT_ASSISTANT_LIMITS.outputTokens * rate.output) / 1e6;
+  const written = LAYOUT_ASSISTANT_LIMITS.callSeconds * LAYOUT_ASSISTANT_LIMITS.outputTokensPerSecond;
+  return (LAYOUT_ASSISTANT_LIMITS.promptBytes * rate.input + written * rate.output) / 1e6;
 }
 
-/** What one message can use at most: every call it may make, at the dearest writer's worst. */
+/**
+ * What one message can use at most, at the dearer writer's prices: every call it may make read at
+ * its largest (4 x 72,000 tokens in), and writing for the whole of the message's time (90 s x 250
+ * = 22,500 tokens out, however the calls share the time). 25.92 + 10.125 = 36.045 Kie credits,
+ * about $0.18. It bounds what the calls that answered are charged as. It does not bound what Kie
+ * bills for a call that was given up: that one is not waited for, and is not charged to anybody.
+ */
 export function layoutAssistantWorstKieCredits(): number {
-  return LAYOUT_ASSISTANT_LIMITS.modelCalls * Math.max(...LAYOUT_ASSISTANT_WRITERS.map(layoutAssistantCallWorstKieCredits));
+  const rates = LAYOUT_ASSISTANT_WRITERS.map((writer) => LAYOUT_ASSISTANT_WRITER_RATES[writer]);
+  const read = LAYOUT_ASSISTANT_LIMITS.modelCalls * LAYOUT_ASSISTANT_LIMITS.promptBytes;
+  const written = LAYOUT_ASSISTANT_LIMITS.messageSeconds * LAYOUT_ASSISTANT_LIMITS.outputTokensPerSecond;
+  return (read * Math.max(...rates.map((rate) => rate.input)) + written * Math.max(...rates.map((rate) => rate.output))) / 1e6;
 }
 
 /** What is held before a model is asked: the most the message can cost. The ledger holds less of a smaller balance. */

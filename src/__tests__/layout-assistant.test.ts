@@ -106,13 +106,17 @@ describe('what a message costs', () => {
   });
 
   it('has a worst case that can be worked out before anything is asked', () => {
-    // Every byte of the largest request counted as a token, the answer at its cap, list prices.
-    expect(layoutAssistantCallWorstKieCredits('gpt-6-1-terra')).toBeCloseTo(6.12, 10);
-    expect(layoutAssistantCallWorstKieCredits('gemini-3.6-flash')).toBeCloseTo(9.18, 10);
-    // Four calls, each at the dearer writer's worst: 36.72 Kie credits, about $0.18.
+    // Every byte of the largest request counted as a token, list prices. By time, not by the cap on an answer: 72,000 bytes in, and 45 s of writing at 250 tokens a second.
+    expect(LAYOUT_ASSISTANT_LIMITS).toMatchObject({ callSeconds: 45, messageSeconds: 90, outputTokensPerSecond: 250 });
+    expect(layoutAssistantCallWorstKieCredits('gpt-6-1-terra')).toBeCloseTo(4.32 + 3.375, 10);
+    expect(layoutAssistantCallWorstKieCredits('gemini-3.6-flash')).toBeCloseTo(6.48 + 5.0625, 10);
     expect(LAYOUT_ASSISTANT_LIMITS.modelCalls).toBe(4);
-    expect(layoutAssistantWorstKieCredits()).toBeCloseTo(36.72, 10);
-    expect(layoutAssistantHoldCredits(pricing)).toBe(111);
+    // Four requests read at their largest, and the message's 90 s spent writing, at the dearer prices.
+    expect(layoutAssistantWorstKieCredits()).toBeCloseTo(25.92 + 10.125, 10);
+    // The calls share the message's time: four at their own worst would be more than the message's.
+    expect(4 * layoutAssistantCallWorstKieCredits('gemini-3.6-flash')).toBeGreaterThan(layoutAssistantWorstKieCredits());
+    // 36.045 Kie credits, about $0.18: at three times, 109 credits held.
+    expect(layoutAssistantHoldCredits(pricing)).toBe(109);
     expect(layoutAssistantHoldCredits({ markup: 1, minimumCredits: 1 })).toBe(37);
   });
 

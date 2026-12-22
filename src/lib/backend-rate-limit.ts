@@ -818,6 +818,19 @@ export const LAYOUT_ASSISTANT_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/**
+ * Messages to the layout assistant that asked a model and were charged nothing: no writer
+ * answered in time, the batch was refused twice, the layout moved on, or it failed. The sender
+ * pays nothing for those and Kie may bill each call, a given-up one included, so they have a much
+ * smaller allowance than messages have: the route counts one before it asks and gives it back when
+ * the message is charged or nobody was asked. A creator whose messages work never reaches it.
+ */
+export const LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT = {
+  scope: 'layout:assistant:unpaid',
+  limit: 5,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {
   scope: 'workflow-assistant',
   limit: 30,

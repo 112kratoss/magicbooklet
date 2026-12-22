@@ -93,6 +93,9 @@ export const LAYOUT_STUDIO_WORDS = {
           ? 'Something of yours is still running. Try again when it finishes.'
           : `Something of yours is still running. Try again when it finishes, or top up ${more === 1 ? '1 credit' : `${more} credits`} to send this now.`,
       limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
+      /** Several messages in a row got no answer that could be used: nothing is wrong with the creator's account. */
+      coolingDown: (minutes: number) =>
+        `The assistant could not answer several times running, so it is taking a break. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
       notReady: 'The assistant is not available yet.',
       tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',
       failed: 'The assistant could not answer. Nothing was changed and no credits were charged.',

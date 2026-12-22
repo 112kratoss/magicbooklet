@@ -23,6 +23,8 @@ export type LayoutAssistantSendAnswer =
   | { ok: false; reason: 'accountBusy'; creditShortfall: number | null }
   /** Asked too often: the same message, later. */
   | { ok: false; reason: 'limited'; retryAfterSeconds: number }
+  /** Several messages asked the assistant and none could be charged: nobody is asked until this passes. */
+  | { ok: false; reason: 'coolingDown'; retryAfterSeconds: number }
   | {
       ok: false;
       reason:
@@ -98,6 +100,7 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
       return { ok: false, reason: 'credits', requiredCredits: number(body.requiredCredits) ?? 1, remainingCredits: number(body.remainingCredits) };
     }
     if (code === 'LAYOUT_VERSION_CONFLICT') return { ok: false, reason: 'moved', docVersion: number(body.docVersion) };
+    if (code === 'LAYOUT_ASSISTANT_COOLING_DOWN') return { ok: false, reason: 'coolingDown', retryAfterSeconds: number(body.retryAfterSeconds) ?? 600 };
     if (response.status === 429) return { ok: false, reason: 'limited', retryAfterSeconds: number(body.retryAfterSeconds) ?? 60 };
     if (code === 'LAYOUT_ASSISTANT_IN_PROGRESS') return { ok: false, reason: 'busy' };
     if (code === 'LAYOUT_ASSISTANT_ACCOUNT_BUSY') {

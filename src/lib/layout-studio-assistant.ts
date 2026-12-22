@@ -116,7 +116,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
   const say = (text: string, { retry = true, topUp = false }: { retry?: boolean; topUp?: boolean } = {}): void => {
     add({ role: 'assistant', tone: 'refused', text, retry, ...(topUp ? { topUp } : {}) });
   };
-  const refuse = (problem: Exclude<Problem, 'limited' | 'accountBusy'>, more: { retry?: boolean } = {}): void => say(WORDS.problems[problem], more);
+  const refuse = (problem: Exclude<Problem, 'limited' | 'accountBusy' | 'coolingDown'>, more: { retry?: boolean } = {}): void => say(WORDS.problems[problem], more);
 
   /** The earlier turns a model is given: what was said, and what was answered in words. */
   const history = (): LayoutAssistantTurn[] =>
@@ -169,6 +169,8 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
           return;
         case 'limited':
           return say(WORDS.problems.limited(Math.max(1, Math.ceil(result.retryAfterSeconds / 60))));
+        case 'coolingDown':
+          return say(WORDS.problems.coolingDown(Math.max(1, Math.ceil(result.retryAfterSeconds / 60))));
         case 'accountBusy':
           // Not out of credits, so no sheet is opened: the way to more is offered beside "Try again".
           shortfall = result.creditShortfall;
