@@ -110,6 +110,8 @@ describe('the Connected apps section', () => {
     for (const id of [...Object.values(MCP_CLIENT_IDS), 'client-claude', '', null, undefined]) {
       expect(connectedAppAccess(id), String(id)).toBe(CONNECTED_APP_ACCESS);
     }
+    // The words themselves: an agent connected before it could do something is told of nowhere else.
+    expect(CONNECTED_APP_ACCESS).toBe('Can create media with your credits, publish posts as you, and read and change your 3D layouts.');
     expect(POSTING_CONNECTED_APP_ACCESS).toBe('Can publish, change and delete posts as you. Cannot create media or spend credits.');
 
     const posting = { client: { id: MCP_POSTING_ONLY_CLIENT_IDS.claudeDirectory, name: 'Claude (posting)' }, scopes: ['openid'], granted_at: '2026-11-10T10:00:00.000Z' };

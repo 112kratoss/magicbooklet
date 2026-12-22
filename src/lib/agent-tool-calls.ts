@@ -127,10 +127,13 @@ export async function sumAgentSpendSince(
 }
 
 /**
- * Whether an agent other than `clientId` made or changed one of the account's layouts since
- * `since`. A layout's revision says an agent wrote it and not which, so the layout tools ask this
- * before they let an edit join the revision before it (`mcp-layout-tools.ts`). It asks of every
- * layout of the account, since a row names none, which can only keep two revisions apart.
+ * Whether an agent other than `clientId` called a tool that makes or changes the account's layouts
+ * since `since`, as far as the audit has it. A layout's revision says an agent wrote it and not
+ * which, so the layout tools ask this before they let an edit join the revision before it
+ * (`mcp-layout-tools.ts`). It asks of every layout, since a row names none, and of calls that were
+ * answered with an error too, since such an edit may have landed: both can only keep two revisions
+ * apart. A row not yet written (they go in after the whole answer), or one that failed to be, is
+ * not seen.
  */
 export async function hasOtherAgentChangedLayoutsSince(
   admin: SupabaseClient,
@@ -140,7 +143,6 @@ export async function hasOtherAgentChangedLayoutsSince(
     .from(AGENT_TOOL_CALLS_TABLE)
     .select('id')
     .eq('user_id', userId)
-    .eq('ok', true)
     .in('tool', ['create_layout', 'edit_layout'])
     .neq('client_id', clientId)
     .gte('created_at', since.toISOString())
