@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
+import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { openCreditTopUp } from '@/lib/credit-top-up';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-mark';
 import { createLayoutAgentExport, type LayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
+import { createLayoutStudioAssistant, layoutAssistantIsOffered, type LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
@@ -21,7 +24,7 @@ import {
   type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
-import { layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
+import { layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
   SAMPLE_LAYOUT_SCENE_ID,
@@ -29,6 +32,7 @@ import {
   SAMPLE_LAYOUT_TITLE,
 } from '@/lib/layout-studio-sample-scene';
 import { createLayoutStudioApi } from '@/lib/layout-studio-api';
+import { useLayoutAssistantStart } from '@/lib/use-layout-assistant-start';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
@@ -39,6 +43,7 @@ import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-lay
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
 import LayoutAgentExportNotice from './LayoutAgentExportNotice';
+import LayoutAssistantPanel from './LayoutAssistantPanel';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSaveNotice from './LayoutSaveNotice';
 import LayoutSceneOutline from './LayoutSceneOutline';
@@ -69,6 +74,8 @@ export interface LayoutStudio {
   deliver: LayoutDeliver;
   /** Follows an agent's changes to the open layout, for an account an agent can act for. */
   follower: LayoutAgentFollower;
+  /** The chat assistant. */
+  assistant: LayoutStudioAssistant;
   /** Makes the clips an agent asks for, which the follower hears of. */
   agentExport: LayoutAgentExport;
   /** Carries the session on the studio's requests, for the account it was opened by. */
@@ -131,13 +138,13 @@ function creatorIsMidGesture(): boolean {
 
 /**
  * Whether a second or two of a held layout would lose what the creator is doing: a drag, a number,
- * or a text they are typing in this window. A field left focused behind another window is not that.
+ * or a text they are typing in this window. A field left focused behind another window is not that,
+ * and neither is the assistant's box (`layoutFieldTakesTyping`).
  */
 function creatorIsAtWork(): boolean {
   if (creatorIsMidGesture()) return true;
   if (!document.hasFocus()) return false;
-  const field = document.activeElement;
-  return field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && ['text', 'search', 'number'].includes(field.type));
+  return layoutFieldTakesTyping(document.activeElement);
 }
 
 /**
@@ -162,7 +169,12 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     store,
     api,
     replaceDocument: controller.replaceDocument,
-    takeDocument: (doc, patch) => controller.takeDocument(doc, LAYOUT_STUDIO_WORDS.updatedByAgent, patch),
+    takeDocument: (doc, patch, by) =>
+      controller.takeDocument(
+        doc,
+        by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : by === 'agent' ? LAYOUT_STUDIO_WORDS.updatedByAgent : LAYOUT_STUDIO_WORDS.updatedElsewhere,
+        patch,
+      ),
     isBusy: creatorIsMidGesture,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
@@ -187,7 +199,8 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     store,
     api,
     deliver,
-    isBusy: creatorIsAtWork,
+    // The assistant is the creator's work too: a message being answered, or its change still to be shown.
+    isBusy: () => creatorIsAtWork() || assistant.isAtWork(),
     say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
   });
   const follower = createLayoutAgentFollower({
@@ -200,7 +213,16 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // On a screen too small for the studio the page shows a notice in its place.
     isVisible: () => document.visibilityState === 'visible' && screenIsRoomy(),
   });
-  return { store, controller, saves, deliver, follower, agentExport, requests, openId, start, resume };
+  const assistant = createLayoutStudioAssistant({
+    store,
+    saves,
+    // By the studio's one api object, as every request of the studio's is.
+    send: api.assistant,
+    // A short balance is sold credits on the page, as the creators do (owner, 2026-11-02). The sheet
+    // is opened for no run: a message costs what it uses, which is not known before it is asked.
+    onOutOfCredits: () => openCreditTopUp(null),
+  });
+  return { store, controller, saves, deliver, follower, assistant, agentExport, requests, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -331,6 +353,19 @@ export default function LayoutStudioClient({
       window.removeEventListener('blur', onUp);
     };
   }, [follower]);
+  // The assistant is offered once its price is set; the E2E server's studio offers it to its specs.
+  const assistantOffered = layoutAssistantIsOffered(process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1');
+  const { assistant } = studio;
+  const { updateCredits } = useAuth();
+  // The app's own count of the balance is told what a message left of it. Started once for the
+  // studio: `updateCredits` is new on every render of the app's provider, and is no reason to stop.
+  useLayoutAssistantStart(assistant, updateCredits);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const assistantButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeAssistant = useCallback(() => {
+    setAssistantOpen(false);
+    assistantButtonRef.current?.focus();
+  }, []);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const roomy = useSyncExternalStore(subscribeToScreen, screenIsRoomy, () => true);
@@ -438,7 +473,13 @@ export default function LayoutStudioClient({
           data-layout-studio={loadState === 'loading' ? 'opening' : 'ready'}
         >
           <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
-          <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
+          <LayoutStudioBar
+            onOpenHelp={() => setHelpOpen(true)}
+            helpButtonRef={helpButtonRef}
+            assistantOpen={assistantOffered ? assistantOpen : undefined}
+            onToggleAssistant={() => setAssistantOpen((open) => !open)}
+            assistantButtonRef={assistantButtonRef}
+          />
           {/* Deliver's column does not scroll as one: its cards do, over its actions (LayoutDeliverPanel). */}
           <div
             className={LAYOUT_STUDIO_SIDE_CLASS}
@@ -459,6 +500,7 @@ export default function LayoutStudioClient({
             overlay={
               <>
                 <LayoutSaveNotice />
+                {assistantOffered && assistantOpen ? <LayoutAssistantPanel onClose={closeAssistant} /> : null}
                 <LayoutAgentExportNotice />
               </>
             }
@@ -466,6 +508,8 @@ export default function LayoutStudioClient({
           <LayoutTimeline />
         </div>
         {helpOpen ? <LayoutHelpPanel onClose={closeHelp} /> : null}
+        {/* The sheet a message with no credits for it opens. */}
+        {assistantOffered ? <CreditTopUpHost /> : null}
       </LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );

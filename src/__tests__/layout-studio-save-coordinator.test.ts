@@ -38,7 +38,7 @@ function studio(more: Partial<LayoutStudioState> = {}) {
     api,
     onStored,
     replaceDocument: controller.replaceDocument,
-    takeDocument: (doc, patch) => controller.takeDocument(doc, 'Updated by your agent', patch),
+    takeDocument: (doc, patch, by) => controller.takeDocument(doc, by === 'assistant' ? 'Changed by the assistant' : 'Updated by your agent', patch),
     isBusy: () => busy.now,
     copyTitle: (title) => `${title} (copy)`,
     newKey: () => 'a-key',
@@ -485,5 +485,55 @@ describe("an agent's change to the open layout", () => {
     api.load.mockClear();
     expect(await saves.takeAgentChange(4)).toBe('taken');
     expect(api.load).not.toHaveBeenCalled();
+  });
+});
+
+describe("the assistant's change to the open layout", () => {
+  const changed = (doc: LayoutDoc): LayoutDoc => {
+    const result = applyLayoutOps(doc, [{ op: 'move_entity', entityId: 'kenji', x: 1, z: 1 }]);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    return result.doc;
+  };
+
+  it('is taken from its answer, with no read, as one step that Undo takes back, said as the assistant\'s', async () => {
+    const { store, controller, api, saves } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const before = store.getState().doc!;
+    const doc = changed(before);
+    expect(await saves.takeAssistantChange({ docVersion: 6, title: 'Street crossing', doc })).toBe('taken');
+    expect(api.load).not.toHaveBeenCalled();
+    expect(store.getState()).toMatchObject({ doc, docVersion: 6, saveState: 'saved', canUndo: true });
+    expect(store.getState().notice?.text).toBe('Changed by the assistant');
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().notice?.text).toContain('Changed by the assistant');
+  });
+
+  it('is read from the server when the answer carries no document: a repeat of a message answered before', async () => {
+    const { store, api, saves } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const doc = changed(store.getState().doc!);
+    api.load.mockResolvedValueOnce({ ok: true, id: 'layout-1', title: 'Street crossing', docVersion: 6, doc });
+    expect(await saves.takeAssistantChange({ docVersion: 6 })).toBe('taken');
+    expect(api.load).toHaveBeenCalledWith('layout-1');
+    expect(store.getState()).toMatchObject({ doc, docVersion: 6 });
+    // A version the studio already has is not taken again.
+    expect(await saves.takeAssistantChange({ docVersion: 6 })).toBe('taken');
+    expect(api.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('never replaces something unsaved: the choice a refused save brings comes up', async () => {
+    const { store, controller, saves } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    controller.setLabel('kenji', 'K');
+    const mine = store.getState().doc;
+    expect(await saves.takeAssistantChange({ docVersion: 6, title: 'Street crossing', doc: changed(mine!) })).toBe('asked');
+    expect(store.getState()).toMatchObject({ doc: mine, docVersion: 5, saveState: 'conflict' });
+  });
+
+  it('waits while a clip is being made, and is taken once it can be', async () => {
+    const { store, saves } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved', deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 1, total: 168 } });
+    const doc = changed(store.getState().doc!);
+    expect(await saves.takeAssistantChange({ docVersion: 6, title: 'Street crossing', doc })).toBe('later');
+    expect(store.getState().docVersion).toBe(5);
+    store.setState({ deliver: IDLE_LAYOUT_DELIVER });
+    expect(await saves.takeAssistantChange({ docVersion: 6, title: 'Street crossing', doc })).toBe('taken');
   });
 });

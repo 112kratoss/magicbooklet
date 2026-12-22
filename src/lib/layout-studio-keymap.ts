@@ -126,6 +126,18 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
 }
 
 /**
+ * Whether the field that has the focus is one the creator may be typing something for the layout
+ * into: a text, a number or a search of the studio's. The assistant's box is not one. It is the
+ * studio's only text area, and it takes the focus when its panel opens and after every message, so
+ * an empty box nobody types in would hold an agent's clip back for as long as the panel is open.
+ * What is typed there is kept in any case: the box is read-only while the frames are drawn.
+ */
+export function layoutFieldTakesTyping(field: Element | null): boolean {
+  if (field === null || field.closest('[data-layout-studio-assistant]') !== null) return false;
+  return field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && ['text', 'search', 'number'].includes(field.type));
+}
+
+/**
  * Whether a key is the studio's to act on, by where it was pressed: on the studio's root or
  * anything in it, or on the page's body, which is where a key goes when nothing has the focus (the
  * page has just opened, or the last press was on a gap between two panels). A key pressed in the
@@ -133,5 +145,8 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
  */
 export function layoutStudioHearsKey(target: EventTarget | null, root: Element): boolean {
   if (target === null || !(target instanceof Node)) return false;
+  // The chat is drawn inside the root and is not the shot: Space in its log scrolls it and does
+  // not play, and Backspace there removes nobody.
+  if (target instanceof Element && target.closest('[data-layout-studio-assistant]') !== null) return false;
   return target === root.ownerDocument.body || root.contains(target);
 }

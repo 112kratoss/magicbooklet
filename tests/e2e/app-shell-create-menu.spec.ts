@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 // The shell's Create menu (src/components/AppShellCreateMenu.tsx), the app's centre + on the
 // web: the top bar's Create and the phone layout's + open the same two choices, Generate and
-// Post. Before it, both went straight to /create, and a post could only be started from
+// Post, with Templates in a row under them. Before it, both went straight to /create, and a post could only be started from
 // buttons inside a few pages. It is a native popover, so these run in a real browser: jsdom
 // has none.
 
@@ -25,7 +25,7 @@ async function openExplore(page: Page) {
 }
 
 test.describe('the Create menu', () => {
-  test("opens under the top bar's Create, offers Generate and Post, and closes on a choice", async ({ page }) => {
+  test("opens under the top bar's Create, offers Generate, Post and Templates, and closes on a choice", async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await openExplore(page);
     const create = page.locator('header.app-shell-header').getByRole('button', { name: 'Create' });
@@ -37,6 +37,7 @@ test.describe('the Create menu', () => {
     await expect(menu.getByRole('link', { name: 'Generate' })).toHaveAttribute('href', '/create');
     // Started on Explore, the composer's Back goes to Explore.
     await expect(menu.getByRole('link', { name: 'Post' })).toHaveAttribute('href', '/post/new?from=community');
+    await expect(menu.getByRole('link', { name: 'Templates' })).toHaveAttribute('href', '/templates');
     // Hung under its button, right edges level.
     const button = (await create.boundingBox())!;
     const panel = (await menu.boundingBox())!;
@@ -73,12 +74,40 @@ test.describe('the Create menu', () => {
     await expect(menu.getByRole('link', { name: 'Generate' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(menu.getByRole('link', { name: 'Post' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(menu.getByRole('link', { name: 'Templates' })).toBeFocused();
 
     // One Escape closes it, and the page under it never heard a key.
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(create).toBeFocused();
     expect(await page.evaluate(() => (window as { heardByPage?: string[] }).heardByPage)).toEqual(['Enter']);
+  });
+
+  // A phone on its side is shorter than the menu with its Templates row, on both layouts.
+  test('stays inside a window shorter than it, and scrolls to its last row', async ({ page }) => {
+    const windows = [{ width: 700, height: 330 }, { width: 844, height: 330 }];
+    await page.setViewportSize(windows[0]);
+    await openExplore(page);
+    for (const window of windows) {
+      await page.setViewportSize(window);
+      const bar = window.width < 768
+        ? page.getByRole('navigation', { name: 'Primary mobile navigation' })
+        : page.locator('header.app-shell-header');
+      await bar.getByRole('button', { name: 'Create' }).click();
+      const menu = page.getByRole('dialog', { name: 'Create or publish' });
+      await expect(menu).toBeVisible(COLD_PAGE);
+      const panel = menu.locator('.app-shell-create-menu-panel');
+      await expect.poll(async () => {
+        const box = (await panel.boundingBox())!;
+        return box.y >= 0 && box.y + box.height <= window.height;
+      }, `inside ${window.width}x${window.height}`).toBe(true);
+      const templates = menu.getByRole('link', { name: 'Templates' });
+      await templates.scrollIntoViewIfNeeded();
+      await expect(templates).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+    }
   });
 
   test("opens above the phone layout's +, and a tap beside it closes it and reaches nothing under it", async ({ page }) => {

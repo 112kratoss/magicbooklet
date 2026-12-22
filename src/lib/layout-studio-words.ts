@@ -47,6 +47,88 @@ export const LAYOUT_STUDIO_WORDS = {
 
   /** An agent changed the open layout and the studio took the change (coordinator's words, 2026-12-22). Also what Undo names. */
   updatedByAgent: 'Updated by your agent',
+  /** A newer version made in another place (another tab, or nobody the studio can name) was taken in place. Also what Undo names. */
+  updatedElsewhere: 'Changed somewhere else',
+
+  /** The chat assistant (plan decision 5). Drafts: not yet read by the owner. */
+  assistant: {
+    /** The bar's button, and the panel's name. */
+    open: 'Assistant',
+    close: 'Close the assistant',
+    title: 'Assistant',
+    intro: 'Say what should happen in the shot, or what to change. Every change can be undone.',
+    examples: ['Put a woman called June at a table, and have a man walk in and sit.', 'Make the camera circle them slowly.', 'Move June two metres to the left.'],
+    field: 'Message the assistant',
+    placeholder: 'What should change?',
+    send: 'Send',
+    working: 'Working on it…',
+    /** What the studio took the change as, and what Undo names. */
+    changed: 'Changed by the assistant',
+    /** Said in the bar when something tries to change the layout while a message is answered. */
+    waitForAnswer: 'The assistant is working. Wait for its answer to change the layout.',
+    /** Under an answer once it is charged. */
+    cost: (credits: number) => (credits === 1 ? '1 credit' : `${credits} credits`),
+    undo: 'Undo this',
+    /** Under the field, while what is typed is longer than a message can be. */
+    tooLong: (limit: number) => `A message can be ${limit.toLocaleString('en-US')} characters at most. Shorten it to send.`,
+    retry: 'Try again',
+    topUp: 'Top up',
+    you: 'You',
+    it: 'Assistant',
+    whatChanged: (count: number) => `What changed (${count})`,
+    toCheck: 'To check in this shot',
+    /** A change taken with no words from the model. */
+    changedNoWords: 'Done.',
+    /** Why a message was not sent or not answered. */
+    problems: {
+      notStored: 'The layout could not be saved, so nothing was asked. Sort out the save, then send it again.',
+      conflict: 'This layout was changed somewhere else. Choose which version to keep, then send it again.',
+      readOnly: 'This layout cannot be changed here.',
+      exporting: 'A clip is being made. Send it when the export is done.',
+      /** An agent's clip is being drawn or sent from this studio. */
+      agentClip: 'A clip is being made for your agent. Send it when that is done.',
+      credits: 'You are out of credits. Top up, then send it again.',
+      moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
+      /** The same, where the page was behind the server and has now opened the newer version. */
+      movedLoaded:
+        'The layout was changed somewhere else while this was being worked on, and the newer version is open here now. This message changed nothing and no credits were charged. Send it again.',
+      /** The same, where the page already had the newer version: an agent's change it followed while the message was answered. */
+      movedHere:
+        'The layout was changed somewhere else while this was being worked on, and that change is already here. This message changed nothing and no credits were charged. Send it again.',
+      /** The same, where the newer version cannot be opened yet (a clip is being made, something is held). */
+      movedBusy: 'The layout was changed somewhere else while this was being worked on. This message changed nothing and no credits were charged. Try again in a moment.',
+      busy: 'This message is still being answered.',
+      /**
+       * Not a lack of credits: another charge or a render of the creator's is pending, and its
+       * credits are spoken for. With `more`, how many credits would let the message through now.
+       */
+      accountBusy: (more: number | null) =>
+        more === null
+          ? 'Something of yours is still running. Send this when it finishes.'
+          : // The wait comes first: it costs nothing. The figure is what the balance lacks of the
+            // most a message can be held for beside what is running, far above what one costs.
+            `Something of yours is still running. Send this when it finishes: it needs no more credits then. To send it now, your balance has to cover the most a message can cost, which takes ${
+              more === 1 ? '1 more credit' : `${more} more credits`
+            }.`,
+      limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
+      /** Several messages in a row got no answer that could be used: nothing is wrong with the creator's account. */
+      coolingDown: (minutes: number, slow = false) =>
+        `${slow ? 'The assistant has been slow to answer' : 'The assistant could not answer several times running'}, so it is taking a break. Try again in ${
+          minutes === 1 ? 'a minute' : minutes <= 90 ? `${minutes} minutes` : `about ${Math.round(minutes / 60)} hours`
+        }.`,
+      notReady: 'The assistant is not available yet.',
+      tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',
+      failed: 'The assistant could not answer. Nothing was changed and no credits were charged.',
+      unreachable: 'The assistant could not be reached. Check the connection and try again.',
+      /** The message may have been applied and charged: nothing is said of either. The same key is sent again. */
+      unknown: 'We could not tell whether that went through. Try again: it will not be charged twice.',
+      signedOut: 'You are signed out. Sign in again to use the assistant.',
+      /** The change was made on the server and cannot be shown yet: a clip is being made, or a save waits. */
+      waiting: 'The change is made and will show here as soon as the studio is free.',
+      /** A change that waited belongs to the layout it was made to: another one is open now (a copy kept meanwhile). */
+      waitingElsewhere: 'That change was made to the layout that was open when you asked, and is stored there. A different layout is open now, so it is not shown here.',
+    },
+  },
 
   /**
    * A clip an agent asked for, made by this studio. The agent is named by its app ("Claude"). The

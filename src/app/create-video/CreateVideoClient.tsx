@@ -222,9 +222,13 @@ import {
     setPersistedMediaRecords,
     setPersistedSubjectRecords,
     setPersistedValue,
+    type PersistedImageElementRecord,
+    type PersistedMediaRecord,
+    type PersistedSubjectRecord,
 } from '@/lib/persisted-media';
 import { loadCreatorDraft, saveCreatorDraft } from '@/lib/persisted-creator-draft';
-import { keepsPromptOverSavedDraft } from '@/lib/creator-draft-prompt';
+import { keepsPromptOverSavedDraft, promptHoldsTyping } from '@/lib/creator-draft-prompt';
+import { createSavedListWrites, namedSavedBesidePicks, savedBesidePicks } from '@/lib/creator-saved-references';
 import { BACKGROUND_PROCESSING_ERROR, getBackgroundProcessingCopy } from '@/lib/generation-feedback';
 import { createGenerationIdempotencyKey } from '@/lib/generation-idempotency-client';
 import {
@@ -1299,8 +1303,6 @@ type CreateVideoClientProps = {
     opening?: CreatorOpening | null;
     /** The shelf's posts for the empty canvas, still on their way; none for a remix. */
     startPosts?: StartPostsSource;
-    /** Whether `/templates` lists a template: its ways in (the Templates tile, "Browse templates") are drawn only then. */
-    templatesLive?: boolean;
 };
 
 /**
@@ -1336,7 +1338,6 @@ function VideoCreator({
     visitorWelcomeCredits = null,
     opening = null,
     startPosts = null,
-    templatesLive = false,
     draft,
     form,
 }: CreateVideoClientProps & { draft: CreatorDraftOwner; form: CreatorForm }) {
@@ -1408,6 +1409,11 @@ function VideoCreator({
     const [endFrameStaged, setEndFrameStaged] = useState<{ file: File; staged: StagedUpload } | null>(null);
     // The frames set or taken off on this page, which the saved ones read back as it opens leave as they are.
     const framesSetHereRef = useRef<Record<VideoFrame, boolean>>({ start: false, end: false });
+    // Every reference this form has held, by id: read back again, a saved one comes neither twice nor
+    // after it was taken off.
+    const heldReferenceIdsRef = useRef(new Set<string>());
+    // The writes of the saved references, held while those are being read back.
+    const [savedListWrites] = useState(createSavedListWrites);
     const [mode, setMode] = useState<string>(drawnForm.mode);
     const [aspectRatio, setAspectRatio] = useState<string>(drawnForm.aspectRatio);
     const [sound, setSound] = useState<boolean>(drawnForm.sound);
@@ -1459,6 +1465,8 @@ function VideoCreator({
     const [draftRestoredFor, setDraftRestoredFor] = useState<string | null>(null);
     // Whether the prompt carried from sign-up has come back yet: the prompt box's rule (`creator-draft-prompt.ts`).
     const carriedPromptTakenRef = useRef(false);
+    // Whether the prompt box or the shots hold the saved draft's words: they name its references.
+    const savedWordsAreBackRef = useRef(false);
     const restoredDraftModelRef = useRef(false);
     // A saved draft with a model was read back, a link's model or not: its settings are the creator's.
     const restoredDraftSettingsRef = useRef(false);
@@ -1671,7 +1679,11 @@ function VideoCreator({
     const isKlingO3Model = selectedModel === 'kling-o3';
     const isWanVideoModel = selectedModel === 'wan-2.7';
     const isGeminiOmniVideoModel = selectedModel === 'gemini-omni-video';
+    const noteHeldReferences = (items: ReadonlyArray<{ id: string }>) => {
+        items.forEach((item) => heldReferenceIdsRef.current.add(item.id));
+    };
     const commitElements = (nextElements: VideoElementDraft[]) => {
+        noteHeldReferences(nextElements);
         elementsRef.current = nextElements;
         setElements(nextElements);
     };
@@ -1683,14 +1695,17 @@ function VideoCreator({
             setPrompt(withoutLayoutBlock);
             setLayoutLength(null);
         }
+        noteHeldReferences(nextReferences);
         referenceVideosRef.current = nextReferences;
         setReferenceVideos(nextReferences);
     };
     const commitReferenceAudios = (nextReferences: SeedanceMediaReferenceDraft[]) => {
+        noteHeldReferences(nextReferences);
         referenceAudiosRef.current = nextReferences;
         setReferenceAudios(nextReferences);
     };
     const commitKlingVideoElements = (nextElements: KlingVideoElementDraft[]) => {
+        noteHeldReferences(nextElements);
         klingVideoElementsRef.current = nextElements;
         setKlingVideoElements(nextElements);
     };
@@ -1702,7 +1717,7 @@ function VideoCreator({
     const mediaKey = useCallback((key: string) => (
         !remixId && draftOwner && !form.replaced.aborted ? scopedPersistedMediaKey(key, draftOwner) : null
     ), [form.replaced, remixId, draftOwner]);
-    const persistVideoElements = useCallback(async (nextElements: VideoElementDraft[]) => {
+    const writeVideoElements = useCallback(async (nextElements: VideoElementDraft[]) => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoElements);
         if (!key) {
             return;
@@ -1719,7 +1734,14 @@ function VideoCreator({
 
         await setPersistedImageElementRecords(key, persistableElements);
     }, [mediaKey]);
-    const persistReferenceVideos = async (nextReferences: SeedanceMediaReferenceDraft[]) => {
+    // Each list goes to the store whole, so while the saved ones are still being read back its write waits
+    // for them, and then holds them beside what was picked (`createSavedListWrites`).
+    const persistVideoElements = useCallback(async (nextElements: VideoElementDraft[]) => {
+        await savedListWrites.write(
+            'elements', () => writeVideoElements(nextElements), () => writeVideoElements(elementsRef.current),
+        );
+    }, [savedListWrites, writeVideoElements]);
+    const writeReferenceVideos = async (nextReferences: SeedanceMediaReferenceDraft[]) => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoReferenceVideos);
         if (!key) {
             return;
@@ -1738,7 +1760,10 @@ function VideoCreator({
                 }))
         );
     };
-    const persistReferenceAudios = async (nextReferences: SeedanceMediaReferenceDraft[]) => {
+    const persistReferenceVideos = (nextReferences: SeedanceMediaReferenceDraft[]) => savedListWrites.write(
+        'referenceVideos', () => writeReferenceVideos(nextReferences), () => writeReferenceVideos(referenceVideosRef.current),
+    );
+    const writeReferenceAudios = async (nextReferences: SeedanceMediaReferenceDraft[]) => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoReferenceAudios);
         if (!key) {
             return;
@@ -1757,7 +1782,10 @@ function VideoCreator({
                 }))
         );
     };
-    const persistKlingVideoElements = async (nextElements: KlingVideoElementDraft[]) => {
+    const persistReferenceAudios = (nextReferences: SeedanceMediaReferenceDraft[]) => savedListWrites.write(
+        'referenceAudios', () => writeReferenceAudios(nextReferences), () => writeReferenceAudios(referenceAudiosRef.current),
+    );
+    const writeKlingVideoElements = async (nextElements: KlingVideoElementDraft[]) => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoKlingVideoElements);
         if (!key) {
             return;
@@ -1776,6 +1804,9 @@ function VideoCreator({
                 }))
         );
     };
+    const persistKlingVideoElements = (nextElements: KlingVideoElementDraft[]) => savedListWrites.write(
+        'klingVideoElements', () => writeKlingVideoElements(nextElements), () => writeKlingVideoElements(klingVideoElementsRef.current),
+    );
 
     /**
      * Reads the length of each clip and track that holds its file but no length, and writes it on
@@ -1819,7 +1850,7 @@ function VideoCreator({
             await persistKlingVideoElements(nextKlingElements);
         }
     };
-    const persistKlingSubjects = async (nextSubjects: KlingSubjectDraft[]) => {
+    const writeKlingSubjects = async (nextSubjects: KlingSubjectDraft[]) => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoKlingSubjects);
         if (!key) {
             return;
@@ -1843,20 +1874,26 @@ function VideoCreator({
                 }))
         );
     };
+    const persistKlingSubjects = (nextSubjects: KlingSubjectDraft[]) => savedListWrites.write(
+        'klingSubjects', () => writeKlingSubjects(nextSubjects), () => writeKlingSubjects(klingSubjectsRef.current),
+    );
+    const showKlingSubjects = (nextSubjects: KlingSubjectDraft[]) => {
+        noteHeldReferences(nextSubjects);
+        klingSubjectsRef.current = nextSubjects;
+        setKlingSubjects(nextSubjects);
+    };
     const commitKlingSubjects = (nextSubjects: KlingSubjectSeed[]) => {
         // A subject that comes without a handle takes the handle of its name here.
         // Every other subject keeps the one it has.
         const subjectsWithHandles = assignSubjectHandles(nextSubjects);
-        setKlingSubjects(subjectsWithHandles);
-        klingSubjectsRef.current = subjectsWithHandles;
+        showKlingSubjects(subjectsWithHandles);
         void persistKlingSubjects(subjectsWithHandles);
         return subjectsWithHandles;
     };
-    const persistSeedanceAssets = async (
-        nextElements: VideoElementDraft[] = elementsRef.current,
-        nextReferenceVideos: SeedanceMediaReferenceDraft[] = referenceVideosRef.current,
-        nextReferenceAudios: SeedanceMediaReferenceDraft[] = referenceAudiosRef.current
-    ) => {
+    // The store pairs each asset with its file by place alone, so these are read off the lists as they
+    // stand when it is sent: a pick writes its own list first, and on a page still reading the saved
+    // ones back they join it meanwhile.
+    const writeSeedanceAssets = async () => {
         const key = mediaKey(PERSISTED_MEDIA_KEYS.createVideoSeedanceAssets);
         if (!key) {
             return;
@@ -1865,11 +1902,21 @@ function VideoCreator({
         await setPersistedValue<SeedanceAssetCollections>(
             key,
             {
-                images: nextElements.map((element) => ({ ...element.seedanceAsset })),
-                videos: nextReferenceVideos.map((reference) => ({ ...reference.seedanceAsset })),
-                audios: nextReferenceAudios.map((reference) => ({ ...reference.seedanceAsset })),
+                images: elementsRef.current.map((element) => ({ ...element.seedanceAsset })),
+                videos: referenceVideosRef.current.map((reference) => ({ ...reference.seedanceAsset })),
+                audios: referenceAudiosRef.current.map((reference) => ({ ...reference.seedanceAsset })),
             }
         );
+    };
+    const persistSeedanceAssets = () => savedListWrites.write('seedanceAssets', writeSeedanceAssets);
+    /**
+     * Clips beside those the run holds, within what the model takes (`savedBesidePicks`), the layout first
+     * where one is marked: the mark made on this page over the one an earlier clip came with.
+     */
+    const clipsBeside = (earlier: SeedanceMediaReferenceDraft[], later: SeedanceMediaReferenceDraft[], limit: number) => {
+        const together = savedBesidePicks(earlier, later, limit);
+        const layout = layoutClipOf(later) ?? layoutClipOf(earlier);
+        return layout ? withLayoutClip(together, layout.id) : together;
     };
     const updateMentionState = (nextPrompt: string, caretIndex?: number) => {
         const fallbackCaret = typeof caretIndex === 'number'
@@ -2678,9 +2725,18 @@ function VideoCreator({
     }, [selectedModel, videoModel, mode, aspectRatio, singleDuration, resolution, modelCatalog.detailsReady, catalogDescriptor, draftReady]);
 
     // Derived, not kept in `error`: it clears the moment the references fit the model
-    // again, instead of lingering until the next generation.
-    const referenceLimitMessage = canUseVideoElements && modelCatalog.detailsReady && runElements.length > videoElementSupport.maxElements
-        ? `This model supports ${videoElementSupport.maxElements} reference image${videoElementSupport.maxElements === 1 ? '' : 's'}. Your references are preserved; remove extras or choose another model.`
+    // again, instead of lingering until the next generation. Said of every kind the run would be refused
+    // for at Generate: until 2026-12-22 it was said of pictures alone.
+    const sendsMediaReferences = supportsMultimodalReferences && activeReferenceMode === 'elements';
+    const overLimit = modelCatalog.detailsReady ? [
+        { held: canUseVideoElements ? runElements.length : 0, limit: videoElementSupport.maxElements, noun: 'reference image' },
+        { held: sendsMediaReferences ? runReferenceVideos.length : 0, limit: referenceVideoLimit, noun: 'reference video' },
+        { held: sendsMediaReferences ? runReferenceAudios.length : 0, limit: referenceAudioLimit, noun: 'reference audio file' },
+        { held: isKlingVideoModel ? klingVideoElements.length : 0, limit: KLING_VIDEO_ELEMENT_LIMIT, noun: 'video element' },
+        { held: klingSubjectsActive ? klingSubjects.length : 0, limit: affordances.subjects.maxNamed, noun: 'named subject' },
+    ].find(({ held, limit }) => held > limit) : undefined;
+    const referenceLimitMessage = overLimit
+        ? `This model supports ${overLimit.limit} ${overLimit.noun}${overLimit.limit === 1 ? '' : 's'}. Your references are preserved; remove extras or choose another model.`
         : null;
 
     // The remix's original, read once for this form (`useRemixSourceRead`), and put on the form with
@@ -3126,15 +3182,146 @@ function VideoCreator({
         void purgeLegacyPersistedMedia().catch(() => undefined);
     }, []);
 
+    /**
+     * The saved references, put back on the page as it is by now: each kind's saved ones first, then what
+     * was picked while they were read, and nothing of either dropped (`savedBesidePicks`). One the page has
+     * held already stays as the page has it, taken off included: a session that lapses and comes back
+     * reads them again. Each list whose copy in the store is then behind the page's is written.
+     */
+    const bringSavedReferencesBack = useEffectEvent((saved: {
+        elements: PersistedImageElementRecord[];
+        referenceVideos: PersistedMediaRecord[];
+        referenceAudios: PersistedMediaRecord[];
+        klingVideoElements: PersistedMediaRecord[];
+        klingSubjects: PersistedSubjectRecord[];
+        seedanceAssets: SeedanceAssetCollections | null;
+    }, previewOf: (file: File) => string) => {
+        const isNew = (record: { id: string }) => !heldReferenceIdsRef.current.has(record.id);
+        const savedElements = hydrateVideoElements(saved.elements.flatMap((element, index) => (isNew(element) ? [{
+            id: element.id,
+            displayName: element.displayName,
+            handle: element.handle,
+            file: element.file,
+            previewUrl: previewOf(element.file),
+            source: 'upload' as const,
+            seedanceAsset: saved.seedanceAssets?.images?.[index] ?? undefined,
+        }] : [])));
+        const savedReferenceVideos = hydrateSeedanceMediaReferences('Video', saved.referenceVideos.flatMap((reference, index) => (isNew(reference) ? [{
+            id: reference.id,
+            displayName: reference.displayName,
+            durationSeconds: reference.durationSeconds ?? null,
+            role: reference.role ?? null,
+            file: reference.file,
+            previewUrl: previewOf(reference.file),
+            source: 'upload' as const,
+            seedanceAsset: saved.seedanceAssets?.videos?.[index] ?? undefined,
+        }] : [])));
+        const savedReferenceAudios = hydrateSeedanceMediaReferences('Audio', saved.referenceAudios.flatMap((reference, index) => (isNew(reference) ? [{
+            id: reference.id,
+            displayName: reference.displayName,
+            durationSeconds: reference.durationSeconds ?? null,
+            file: reference.file,
+            previewUrl: '',
+            source: 'upload' as const,
+            seedanceAsset: saved.seedanceAssets?.audios?.[index] ?? undefined,
+        }] : [])));
+        const savedKlingVideoElements = hydrateKlingVideoElements(saved.klingVideoElements.filter(isNew).map((element) => ({
+            id: element.id,
+            displayName: element.displayName,
+            handle: element.handle,
+            durationSeconds: element.durationSeconds ?? null,
+            file: element.file,
+            previewUrl: previewOf(element.file),
+            source: 'upload' as const,
+        })));
+        // A subject saved before handles were kept has none, and takes the handle of its name.
+        const savedKlingSubjects = assignSubjectHandles(saved.klingSubjects.filter(isNew).map((subject) => ({
+            id: subject.id,
+            displayName: subject.displayName,
+            handle: subject.handle,
+            images: subject.images.map((image) => ({
+                id: image.id,
+                file: image.file,
+                previewUrl: previewOf(image.file),
+                remoteUrl: null,
+                storagePath: null,
+            })),
+        })));
+
+        // The store's copy is behind where the page held some already, or has taken some of the saved ones
+        // off. An ordinary visit has done neither, and writes nothing.
+        const isBehind = (stored: readonly unknown[], back: readonly unknown[], page: readonly unknown[]) => (
+            page.length > 0 || back.length < stored.length
+        );
+        const behind = {
+            elements: isBehind(saved.elements, savedElements, elementsRef.current),
+            referenceVideos: isBehind(saved.referenceVideos, savedReferenceVideos, referenceVideosRef.current),
+            referenceAudios: isBehind(saved.referenceAudios, savedReferenceAudios, referenceAudiosRef.current),
+            klingVideoElements: isBehind(saved.klingVideoElements, savedKlingVideoElements, klingVideoElementsRef.current),
+            klingSubjects: isBehind(saved.klingSubjects, savedKlingSubjects, klingSubjectsRef.current),
+        };
+
+        // Words typed on the page stay over the saved draft's, which can still be on their way.
+        const pageWordsStay = !savedWordsAreBackRef.current
+            && (promptHoldsTyping(promptRef.current, prefillPrompt ?? '') || multiPrompts.some((shot) => shot.prompt.trim()));
+        if (savedElements.length > 0) {
+            commitElements(namedSavedBesidePicks(savedElements, elementsRef.current, {
+                limit: videoElementSupport.maxElements, pageWordsStay, assign: assignElementHandles,
+            }));
+        }
+        if (savedReferenceVideos.length > 0) {
+            commitReferenceVideos(clipsBeside(savedReferenceVideos, referenceVideosRef.current, referenceVideoLimit));
+        }
+        if (savedReferenceAudios.length > 0) {
+            commitReferenceAudios(savedBesidePicks(savedReferenceAudios, referenceAudiosRef.current, referenceAudioLimit));
+        }
+        if (savedKlingVideoElements.length > 0) {
+            commitKlingVideoElements(namedSavedBesidePicks(savedKlingVideoElements, klingVideoElementsRef.current, {
+                limit: KLING_VIDEO_ELEMENT_LIMIT, pageWordsStay, assign: hydrateKlingVideoElements,
+            }));
+        }
+        if (savedKlingSubjects.length > 0) {
+            showKlingSubjects(namedSavedBesidePicks<KlingSubjectDraft>(savedKlingSubjects, klingSubjectsRef.current, {
+                limit: affordances.subjects.maxNamed, pageWordsStay, assign: assignSubjectHandles,
+            }));
+        }
+
+        Promise.all([
+            behind.elements && persistVideoElements(elementsRef.current),
+            behind.referenceVideos && persistReferenceVideos(referenceVideosRef.current),
+            behind.referenceAudios && persistReferenceAudios(referenceAudiosRef.current),
+            (behind.elements || behind.referenceVideos || behind.referenceAudios) && persistSeedanceAssets(),
+            behind.klingVideoElements && persistKlingVideoElements(klingVideoElementsRef.current),
+            behind.klingSubjects && persistKlingSubjects(klingSubjectsRef.current),
+        ]).catch((err) => console.error('Error saving video media:', err));
+    });
+
+    // Answers once the saved text draft is on the page, its model with it, or was given up on.
+    const [draftOnPage] = useState(() => {
+        let answer: () => void = () => undefined;
+        return { promise: new Promise<void>((resolve) => { answer = resolve; }), answer: () => answer() };
+    });
     useEffect(() => {
+        if (draftReady) draftOnPage.answer();
+    }, [draftReady, draftOnPage]);
+    // The read of the saved files under way, by number. A session that lapses ends it, and its return
+    // begins another; a page that is only left does not, so that what was picked meanwhile is still
+    // saved beside the saved ones.
+    const savedMediaReadRef = useRef(0);
+    useEffect(() => {
+        const read = savedMediaReadRef.current + 1;
+        savedMediaReadRef.current = read;
         if (remixId || !draftOwner) {
             return;
         }
 
         let isMounted = true;
+        let leave: () => void = () => undefined;
+        const left = new Promise<void>((resolve) => { leave = resolve; });
         const key = (name: string) => scopedPersistedMediaKey(name, draftOwner);
 
-        const loadPersistedMedia = async () => {
+        /** Puts the saved files on the page, and answers whether the lists on it are now the ones to keep. */
+        const loadPersistedMedia = async (): Promise<boolean> => {
             try {
 	                const [
 	                    savedStartImage,
@@ -3156,109 +3343,52 @@ function VideoCreator({
 	                    getPersistedValue<SeedanceAssetCollections>(key(PERSISTED_MEDIA_KEYS.createVideoSeedanceAssets)),
 	                ]);
 
-                if (!isMounted) return;
+                // References picked meanwhile wait for the draft's text, which the store gives after these: it
+                // can bring another model, and how many of them fit is that model's to say.
+                const picked = [elementsRef, referenceVideosRef, referenceAudiosRef, klingVideoElementsRef, klingSubjectsRef]
+                    .some((list) => list.current.length > 0);
+                if (picked && !keepsVisitorForm) await Promise.race([draftOnPage.promise, left]);
+                if (savedMediaReadRef.current !== read) return false;
                 if (keepsVisitorForm) {
                     // A form the sign-up's hand-over kept stays as it is, with nothing older of the
                     // account's over it.
-                    setMediaRestoredFor({ owner: draftOwner, complete: true });
-                    return;
+                    if (isMounted) setMediaRestoredFor({ owner: draftOwner, complete: true });
+                    return true;
                 }
 
                 // A frame the creator set while these were read holds its slot, as it does over a remix's.
                 // A browser slow to open the store hands back even that same picture, saved by then: drawn
                 // again under a new address, it took down the question asked about it.
-                if (savedStartImage && !framesSetHereRef.current.start) {
+                if (isMounted && savedStartImage && !framesSetHereRef.current.start) {
                     setStartImageFile(savedStartImage);
                     setStartImageUrl(URL.createObjectURL(savedStartImage));
                 }
 
-                if (savedEndImage && !framesSetHereRef.current.end) {
+                if (isMounted && savedEndImage && !framesSetHereRef.current.end) {
                     setEndImageFile(savedEndImage);
                     setEndImageUrl(URL.createObjectURL(savedEndImage));
                 }
 
-                if (savedElements.length > 0) {
-                    commitElements(hydrateVideoElements(savedElements.map((element) => ({
-                        id: element.id,
-                        displayName: element.displayName,
-                        handle: element.handle,
-                        file: element.file,
-                        previewUrl: URL.createObjectURL(element.file),
-                        source: 'upload',
-                        seedanceAsset: savedSeedanceAssets?.images?.[savedElements.indexOf(element)] ?? undefined,
-                    }))));
-                }
+                bringSavedReferencesBack({
+                    elements: savedElements,
+                    referenceVideos: savedReferenceVideos,
+                    referenceAudios: savedReferenceAudios,
+                    klingVideoElements: savedKlingVideoElements,
+                    klingSubjects: savedKlingSubjects,
+                    seedanceAssets: savedSeedanceAssets,
+                }, (file) => (isMounted ? URL.createObjectURL(file) : ''));
 
-                if (savedReferenceVideos.length > 0) {
-                    commitReferenceVideos(hydrateSeedanceMediaReferences(
-                        'Video',
-                        savedReferenceVideos.map((reference, index) => ({
-                            id: reference.id,
-                            displayName: reference.displayName,
-                            durationSeconds: reference.durationSeconds ?? null,
-                            role: reference.role ?? null,
-                            file: reference.file,
-                            previewUrl: URL.createObjectURL(reference.file),
-                            source: 'upload',
-                            seedanceAsset: savedSeedanceAssets?.videos?.[index] ?? undefined,
-                        }))
-                    ));
-                }
-
-	                if (savedReferenceAudios.length > 0) {
-	                    commitReferenceAudios(hydrateSeedanceMediaReferences(
-	                        'Audio',
-                        savedReferenceAudios.map((reference, index) => ({
-                            id: reference.id,
-                            displayName: reference.displayName,
-                            durationSeconds: reference.durationSeconds ?? null,
-                            file: reference.file,
-                            previewUrl: '',
-                            source: 'upload',
-                            seedanceAsset: savedSeedanceAssets?.audios?.[index] ?? undefined,
-	                        }))
-	                    ));
-	                }
-
-	                if (savedKlingVideoElements.length > 0) {
-	                    commitKlingVideoElements(hydrateKlingVideoElements(
-	                        savedKlingVideoElements.map((element) => ({
-	                            id: element.id,
-	                            displayName: element.displayName,
-	                            handle: element.handle,
-	                            durationSeconds: element.durationSeconds ?? null,
-	                            file: element.file,
-	                            previewUrl: URL.createObjectURL(element.file),
-	                            source: 'upload',
-	                        }))
-	                    ));
-	                }
-
-	                if (savedKlingSubjects.length > 0) {
-	                    // A subject saved before handles were kept has none, and takes
-	                    // the handle of its name.
-	                    setKlingSubjects(assignSubjectHandles(savedKlingSubjects.map((subject) => ({
-	                        id: subject.id,
-	                        displayName: subject.displayName,
-	                        handle: subject.handle,
-	                        images: subject.images.map((image) => ({
-	                            id: image.id,
-	                            file: image.file,
-	                            previewUrl: URL.createObjectURL(image.file),
-	                            remoteUrl: null,
-	                            storagePath: null,
-	                        })),
-	                    }))));
-	                }
-                if (isMounted) setMediaRestoredFor({ owner: draftOwner, complete: true });
-                // A clip saved without its length is read now, behind the restored draft.
                 if (isMounted) {
+                    setMediaRestoredFor({ owner: draftOwner, complete: true });
+                    // A clip saved without its length is read now, behind the restored draft.
                     void measureUnreadLengths().catch((err) => console.error('Error measuring restored video media:', err));
                 }
+                return true;
             } catch (err) {
                 console.error('Error loading persisted video media:', err);
                 // A store that cannot say what it holds keeps the saved draft's model.
                 if (isMounted) setMediaRestoredFor({ owner: draftOwner, complete: false });
+                return savedMediaReadRef.current === read;
             }
         };
 
@@ -3267,10 +3397,11 @@ function VideoCreator({
         const giveUp = window.setTimeout(() => {
             if (isMounted) setMediaRestoredFor((current) => (current?.owner === draftOwner ? current : { owner: draftOwner, complete: false }));
         }, 3000);
-        void loadPersistedMedia().finally(() => window.clearTimeout(giveUp));
+        savedListWrites.holdFor(loadPersistedMedia().finally(() => window.clearTimeout(giveUp)));
 
         return () => {
             isMounted = false;
+            leave();
             window.clearTimeout(giveUp);
         };
     // Restored once per account; measureUnreadLengths reads the lists as they are when it runs.
@@ -3301,10 +3432,8 @@ function VideoCreator({
                 // A form the sign-up's hand-over kept stays as it is, with no older draft of the account's over it.
                 if (settled || !stored || keepsVisitorForm) return;
                 const draft = readVideoCreatorDraft(stored);
-                emptySavedDraftRef.current = draft.modelId && !prefillModel && !draft.prompt?.trim()
-                    && !draft.shots?.some((shot) => shot.prompt.trim())
-                    ? draft
-                    : null;
+                const holdsWords = Boolean(draft.prompt?.trim()) || Boolean(draft.shots?.some((shot) => shot.prompt.trim()));
+                emptySavedDraftRef.current = draft.modelId && !prefillModel && !holdsWords ? draft : null;
                 const keepsTypedPrompt = !prefillPrompt && keepsPromptOverSavedDraft({
                     boxPrompt: promptRef.current,
                     openingPrompt,
@@ -3313,6 +3442,7 @@ function VideoCreator({
                     carried,
                 });
                 if (draft.prompt !== undefined && !prefillPrompt && !keepsTypedPrompt) setPrompt(draft.prompt);
+                savedWordsAreBackRef.current = holdsWords && !prefillPrompt && !keepsTypedPrompt;
                 if (draft.modelId) {
                     restoredDraftSettingsRef.current = true;
                     setModelSettled(true);
@@ -3528,7 +3658,7 @@ function VideoCreator({
         const nextElements = hydrateVideoElements([...currentElements, ...newElements]);
         commitElements(nextElements);
         await persistVideoElements(nextElements);
-        await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+        await persistSeedanceAssets();
     };
 
     const handleImageDrop = async (event: React.DragEvent, type: 'start' | 'end') => {
@@ -3591,18 +3721,20 @@ function VideoCreator({
         if (kind === 'video') {
             commitReferenceVideos(nextReferences);
             await persistReferenceVideos(nextReferences);
-            await persistSeedanceAssets(elementsRef.current, nextReferences, referenceAudiosRef.current);
+            await persistSeedanceAssets();
         } else {
             commitReferenceAudios(nextReferences);
             await persistReferenceAudios(nextReferences);
-            await persistSeedanceAssets(elementsRef.current, referenceVideosRef.current, nextReferences);
+            await persistSeedanceAssets();
         }
     };
-    /** Clips or tracks added after those the run holds. */
-    const appendMediaReferences = (kind: 'video' | 'audio', seeds: SeedanceMediaReferenceSeed[]) => saveMediaReferences(kind, [
-        ...(kind === 'video' ? referenceVideosRef : referenceAudiosRef).current,
-        ...hydrateSeedanceMediaReferences(kind === 'video' ? 'Video' : 'Audio', seeds),
-    ]);
+    /**
+     * Clips or tracks added after those the run holds. Where the saved ones came back while a length was
+     * read, and the model does not take them all, the ones added stand before the last of those.
+     */
+    const appendMediaReferences = (kind: 'video' | 'audio', seeds: SeedanceMediaReferenceSeed[]) => saveMediaReferences(kind, kind === 'video'
+        ? clipsBeside(referenceVideosRef.current, hydrateSeedanceMediaReferences('Video', seeds), referenceVideoLimitRef.current)
+        : savedBesidePicks(referenceAudiosRef.current, hydrateSeedanceMediaReferences('Audio', seeds), referenceAudioLimit));
 
     /**
      * The run's length set from the layout clip's, once, with the line that says what was set. A
@@ -3790,7 +3922,10 @@ function VideoCreator({
         }))));
         if (!seeds) return;
 
-        const nextElements = hydrateKlingVideoElements([...klingVideoElementsRef.current, ...seeds]);
+        // Before the last of the saved ones, as a clip or track is, where those came back meanwhile.
+        const nextElements = hydrateKlingVideoElements(
+            savedBesidePicks<KlingVideoElementSeed>(klingVideoElementsRef.current, seeds, KLING_VIDEO_ELEMENT_LIMIT),
+        );
         commitKlingVideoElements(nextElements);
         await persistKlingVideoElements(nextElements);
     };
@@ -3877,7 +4012,7 @@ function VideoCreator({
         elementNames.dropDraft(elementId);
         commitElements(nextElements);
         await persistVideoElements(nextElements);
-        await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+        await persistSeedanceAssets();
     };
 
     const handleRemoveReferenceVideo = async (referenceId: string) => {
@@ -3890,7 +4025,7 @@ function VideoCreator({
         const nextReferences = currentReferences.filter((reference) => reference.id !== referenceId);
         commitReferenceVideos(nextReferences);
         await persistReferenceVideos(nextReferences);
-        await persistSeedanceAssets(elementsRef.current, nextReferences, referenceAudiosRef.current);
+        await persistSeedanceAssets();
     };
 
     const handleRemoveKlingVideoElement = async (elementId: string) => {
@@ -3912,7 +4047,7 @@ function VideoCreator({
         const nextReferences = referenceAudiosRef.current.filter((reference) => reference.id !== referenceId);
         commitReferenceAudios(nextReferences);
         await persistReferenceAudios(nextReferences);
-        await persistSeedanceAssets(elementsRef.current, referenceVideosRef.current, nextReferences);
+        await persistSeedanceAssets();
     };
 
     // Remove, as the app's: asked first, since a file the creator picked cannot be brought back,
@@ -4073,7 +4208,7 @@ function VideoCreator({
         // The new copy is written before the old one goes, so a write that fails loses nothing.
         await writeAfterEarlierSwitches('references', async () => {
             await persistVideoElements(nextElements);
-            await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+            await persistSeedanceAssets();
             await Promise.all(frames.map((frame) => {
                 const key = savedFrameKey(frame);
                 return key ? removePersistedMedia(key) : undefined;
@@ -4139,7 +4274,7 @@ function VideoCreator({
                 carries.videos ? persistReferenceVideos(nextVideos) : undefined,
                 carries.audios ? persistReferenceAudios(nextAudios) : undefined,
             ]);
-            await persistSeedanceAssets(nextElements, nextVideos, nextAudios);
+            await persistSeedanceAssets();
         });
     };
 
@@ -4169,7 +4304,7 @@ function VideoCreator({
         } : element)));
         commitElements(nextElements);
         await persistVideoElements(nextElements);
-        await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+        await persistSeedanceAssets();
     };
 
     const replaceMediaReference = async (kind: 'video' | 'audio', referenceId: string, file: File) => {
@@ -4258,7 +4393,7 @@ function VideoCreator({
         commitElements(nextElements);
         dropRemixSlot(slot.id);
         await persistVideoElements(nextElements);
-        await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+        await persistSeedanceAssets();
     };
 
     /** A clip or a track in its box, its length read as an add reads it. */
@@ -4727,7 +4862,7 @@ function VideoCreator({
         if (!nextElements) return null;
         commitElements(nextElements);
         await persistVideoElements(nextElements);
-        await persistSeedanceAssets(nextElements, referenceVideosRef.current, referenceAudiosRef.current);
+        await persistSeedanceAssets();
         return nextElements.find((element) => element.id === elementId) ?? null;
     };
 
@@ -4741,7 +4876,7 @@ function VideoCreator({
         if (!nextReferences) return null;
         commitReferenceVideos(nextReferences);
         await persistReferenceVideos(nextReferences);
-        await persistSeedanceAssets(elementsRef.current, nextReferences, referenceAudiosRef.current);
+        await persistSeedanceAssets();
         return nextReferences.find((reference) => reference.id === referenceId) ?? null;
     };
 
@@ -4755,7 +4890,7 @@ function VideoCreator({
         if (!nextReferences) return null;
         commitReferenceAudios(nextReferences);
         await persistReferenceAudios(nextReferences);
-        await persistSeedanceAssets(elementsRef.current, referenceVideosRef.current, nextReferences);
+        await persistSeedanceAssets();
         return nextReferences.find((reference) => reference.id === referenceId) ?? null;
     };
 
@@ -6547,7 +6682,7 @@ function VideoCreator({
 
                                 <EnhancePromptButton
                                     variant="toolbar"
-                                    leading={templatesLive ? <CreatorTemplatesTile /> : null}
+                                    leading={<CreatorTemplatesTile />}
                                     prompt={promptBesideLayout.body}
                                     onEnhanced={(text, result) => {
                                         const nextPrompt = promptBesideLayout.restore(text);
@@ -7282,7 +7417,6 @@ function VideoCreator({
                         ) : (
                             <CreatorEmptyCanvas
                                 source={startPosts}
-                                templatesLive={templatesLive}
                                 tool="video"
                                 modelId={selectedModel}
                                 icon={Video}
