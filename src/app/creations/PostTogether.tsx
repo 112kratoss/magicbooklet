@@ -178,7 +178,7 @@ export function PostTogetherBar({
       {chosen.length > 0 ? (
         // From the first medium width: on a phone the stack, the count and the two buttons ran
         // past the bar's side from four picks, and each tile already carries its number.
-        <span aria-hidden="true" className="hidden shrink-0 pl-1 sm:flex">
+        <span aria-hidden="true" className="hidden shrink-0 pl-2 sm:flex">
           {chosen.map((item, index) => (
             <span
               key={item.id}
@@ -191,8 +191,10 @@ export function PostTogetherBar({
           ))}
         </span>
       ) : null}
-      {/* Two short lines on a phone, where one line was cut to its first words. */}
-      <span aria-live="polite" className="line-clamp-2 min-w-0 flex-1 pl-2 text-[13px] font-medium leading-4 tabular-nums text-[var(--ui-text-secondary)] sm:line-clamp-none sm:truncate sm:pl-0 sm:text-sm sm:leading-5">
+      {/* Two short lines on a phone, where one line was cut to its first words. Written with
+          utilities the signed-in sheet already holds: it is within a hundred bytes of its ceiling
+          (`route-style-two-sheet-order.test.ts`), and a variant of its own for each width put it over. */}
+      <span aria-live="polite" className="line-clamp-2 min-w-0 flex-1 pl-2 text-[13px] font-medium leading-4 tabular-nums text-[var(--ui-text-secondary)] sm:text-sm">
         {state.hint}
       </span>
       <button

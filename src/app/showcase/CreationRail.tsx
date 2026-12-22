@@ -230,7 +230,7 @@ export function CreationChip({
   return (
     <span
       data-testid="creation-chip"
-      className="ui-enter inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/10 bg-black/65 py-1 pl-1 pr-3 text-xs font-semibold text-white backdrop-blur-md"
+      className="ui-enter inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/10 bg-black/65 p-1 pr-3 text-xs font-semibold text-white backdrop-blur-md"
     >
       <span className="sr-only">{label.spoken}</span>
       <ModelTile label={label.name} size={20} />
