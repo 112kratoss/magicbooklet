@@ -740,11 +740,36 @@ async function startGenerationRecord(
     throw new GenerationServiceError('Failed to start generation.', 500);
   }
 
+  await recordRemixSourcePost(supabase, generationId, record);
+
   return {
     generationId,
     remainingCredits,
     cost,
   };
+}
+
+/**
+ * The post a remix was started through, written on the run once it is made
+ * (`generations.remix_source_post_id`, migration 20261222192119). A run records the creation it
+ * came from; a post of several creations links none itself, so without this its remixes were
+ * counted, announced and credited on the creation's own post, or on none. The database keeps the
+ * post only where it holds the run's source as one of its creations and is shown, and then makes
+ * it the run's credit and the post its finished remix is counted on; any other post (a single
+ * creation's, which the credit finds by itself) is stored as nothing.
+ *
+ * Never fails a start: the credits are held and the run is made by now. A write that does not
+ * land leaves the run credited as a run with no post named is.
+ */
+async function recordRemixSourcePost(supabase: SupabaseClient, generationId: string, record: Record<string, unknown>) {
+  const postId = typeof record.remix_source_post_id === 'string' ? record.remix_source_post_id : null;
+  if (!postId || typeof record.source_generation_id !== 'string') return;
+  try {
+    const { error } = await supabase.from('generations').update({ remix_source_post_id: postId }).eq('id', generationId);
+    if (error) logBackendError('failed_to_record_remix_source_post', { error, generationId });
+  } catch (error) {
+    logBackendError('failed_to_record_remix_source_post', { error, generationId });
+  }
 }
 
 export async function markGenerationProviderStarted(
@@ -2649,6 +2674,9 @@ export async function startImageGeneration(params: {
       inputsPreResolved: true,
       quotedCostCredits: cost,
       sourceGenerationId,
+      // The post the start came through, for the run's remix credit (`recordRemixSourcePost`).
+      // The inputs above are resolved already, so nothing is read through it here.
+      sourcePostId: params.sourcePostId ?? null,
       persistInputMedia,
       privateRecipe,
       templateContext,
@@ -2920,6 +2948,7 @@ export async function startImageGeneration(params: {
       prompt: privateRecipe ? null : trimmedPrompt,
       category: 'image',
       source_generation_id: sourceGenerationId,
+      remix_source_post_id: sourceGenerationId ? params.sourcePostId ?? null : null,
       workflow_settings: privateRecipe ? {} : {
         model,
         ...(catalogRevision ? { catalogRevision } : {}),
@@ -4443,6 +4472,7 @@ export async function startVideoGeneration(params: {
       prompt: privateRecipe ? null : (isMultiShot ? normalizedMultiPrompts[0]?.prompt || '' : trimmedPrompt),
       category: 'video',
       source_generation_id: sourceGenerationId,
+      remix_source_post_id: sourceGenerationId ? params.sourcePostId ?? null : null,
       workflow_settings: privateRecipe ? {} : {
         model,
         ...(catalogRevision ? { catalogRevision } : {}),
@@ -5029,6 +5059,7 @@ export async function startMotionGeneration(params: {
       category: 'video',
       creation_mode: 'motion',
       source_generation_id: sourceGenerationId,
+      remix_source_post_id: sourceGenerationId ? params.sourcePostId ?? null : null,
       workflow_settings: {
         creationMode: 'motion',
         model,
@@ -5243,6 +5274,7 @@ export async function startCatalogGeneration(params: {
       category: operation.kind === 'image' ? 'image' : 'video',
       creation_mode: operation.kind === 'motion' ? 'motion' : null,
       source_generation_id: sourceGenerationId,
+      remix_source_post_id: sourceGenerationId ? params.sourcePostId ?? null : null,
       // Legacy readers (remix-source-server, generation detail views) consume
       // top-level setting keys, `elements`, and `compiledPrompt` from
       // workflow_settings. Keep those alongside the catalog-native
