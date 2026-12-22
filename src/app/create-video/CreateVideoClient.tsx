@@ -185,6 +185,7 @@ import {
     getRemixResultReferenceLabel,
     isRemixResultReference,
     readRemixInputSlots,
+    remixClipAssetIndex,
     remixSlotsInputSide,
     withoutRemixInputSlot,
     remixSourcePostField,
@@ -2896,18 +2897,10 @@ function VideoCreator({
                     carriesClips: formAffordances.referenceVideos.max > 0,
                 });
                 commitReferenceVideos(remix.clips);
-                if (formTakesPrompt) {
-                    setPrompt(remix.prompt);
-                } else {
-                    // Over words the creator typed, their marked clip's lines are the form's model's too.
-                    setPrompt((current) => layoutPromptOnModel(current, {
-                        hasLayoutClip: layoutClipOf(remix.clips) !== null,
-                        modelId: formModelId,
-                        carriesClips: formAffordances.referenceVideos.max > 0,
-                    }));
-                }
-                // What was said of its length named the model the remix has replaced.
-                if (formModelId !== selectedModel) setLayoutLength(null);
+                // Words the creator typed stay as they are, their marked clip's lines among them or
+                // deleted: a clip is marked here only on a model they picked, which the remix leaves,
+                // so any lines there are that model's already.
+                if (formTakesPrompt) setPrompt(remix.prompt);
             };
             const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios([
                 ...hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
@@ -2977,7 +2970,7 @@ function VideoCreator({
                             // The quote refuses a clip with no length, and only a
                             // fresh upload is measured here.
                             durationSeconds: item.durationSeconds ?? null,
-                            seedanceAsset: restoredSeedanceAssets?.videos?.[index] ?? undefined,
+                            seedanceAsset: restoredSeedanceAssets?.videos?.[remixClipAssetIndex(bundle, item, index)] ?? undefined,
                         } : null }))
                     : (settings?.referenceVideoUrls ?? []).map((value, index) => {
                         // An older run kept a prepared clip's asset id in its list. The

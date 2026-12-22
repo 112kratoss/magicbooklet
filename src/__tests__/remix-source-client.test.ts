@@ -17,6 +17,7 @@ import {
   readRemixInputSlots,
   fetchRemixSource,
   REMIX_RESTORE_WARNING,
+  remixClipAssetIndex,
   remixSlotsInputSide,
   remixSourcePostField,
   withoutRemixInputSlot,
@@ -203,6 +204,23 @@ describe('a remix whose model now takes fewer references', () => {
     expect(joinRemixRestoreWarnings(REMIX_RESTORE_WARNING, REMIX_RESTORE_WARNING)).toBe(REMIX_RESTORE_WARNING);
     expect(joinRemixRestoreWarnings(`${REMIX_RESTORE_WARNING} Cap.`, REMIX_RESTORE_WARNING))
       .toBe(`${REMIX_RESTORE_WARNING} Cap.`);
+  });
+});
+
+describe('the prepared asset of a remixed Seedance clip', () => {
+  it('is found by the clip’s place in the run in the owner’s list, which is the run’s own', () => {
+    expect(remixClipAssetIndex({ inputMedia: [] }, { runPlace: 1 }, 0)).toBe(1);
+    expect(remixClipAssetIndex({ inputMedia: [] }, { runPlace: 0 }, 1)).toBe(0);
+  });
+
+  it('is none in the owner’s list where the run does not say the clip’s place, never the entry at its index', () => {
+    expect(remixClipAssetIndex({ inputMedia: [] }, {}, 0)).toBe(-1);
+    expect(remixClipAssetIndex({ inputMedia: [] }, {}, 1)).toBe(-1);
+  });
+
+  it('is found by the clip’s place in the answer in anyone else’s list, which was cut to it', () => {
+    expect(remixClipAssetIndex({}, { runPlace: 1 }, 0)).toBe(0);
+    expect(remixClipAssetIndex({}, {}, 1)).toBe(1);
   });
 });
 
