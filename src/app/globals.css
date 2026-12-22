@@ -2424,6 +2424,9 @@ html[data-template-input="video"] [data-template-inputs]:not([data-template-inpu
   background: var(--ui-surface-1);
   padding: 1.25rem;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  /* A window shorter than the menu (a phone on its side) scrolls it. */
+  max-height: 100%;
+  overflow-y: auto;
   transform-origin: bottom center;
   transition: transform 160ms ease-out;
 }
@@ -2473,6 +2476,7 @@ html[data-template-input="video"] [data-template-inputs]:not([data-template-inpu
 
   .app-shell-create-menu-panel {
     width: 100%;
+    max-height: calc(100dvh - var(--app-shell-topbar-height) - 1rem);
     transform-origin: top right;
   }
 

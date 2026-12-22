@@ -839,15 +839,8 @@ describe('CreateImageClient templates', () => {
     enhanceButton.props = null;
   });
 
-  // The tile led to "No templates are live yet" (web sweep, 2026-11-17): Enhance takes its row alone then.
-  it('puts the Templates tile beside Enhance only while a template is live', async () => {
-    const view = render(<CreateImageClient prefill={{}} />);
-    await waitFor(() => expect(enhanceButton.props).not.toBeNull());
-    expect(enhanceButton.props!.leading ?? null).toBeNull();
-    view.unmount();
-
-    enhanceButton.props = null;
-    render(<CreateImageClient prefill={{}} templatesLive />);
+  it('puts the Templates tile beside Enhance', async () => {
+    render(<CreateImageClient prefill={{}} />);
     await waitFor(() => expect(enhanceButton.props).not.toBeNull());
     expect((enhanceButton.props!.leading as React.ReactElement | undefined)?.type).toBe(CreatorTemplatesTile);
   });

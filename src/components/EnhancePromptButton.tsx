@@ -484,14 +484,15 @@ export default function EnhancePromptButton({
     if (isToolbar) {
         return (
             <div className="flex flex-col gap-2">
-                <div className={`grid gap-2 ${leading ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {/* The tile takes its own width and Enhance the rest, which an Advanced writer's name needs. */}
+                <div className="flex gap-2">
                     {leading}
                     <button
                         type="button"
                         onClick={handleEnhance}
                         disabled={!canEnhance}
                         aria-label={enhanceLabel}
-                        className={`ui-focus-ring flex min-h-12 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-[background-color,border-color,transform] duration-150 ${
+                        className={`ui-focus-ring flex min-h-12 min-w-0 flex-1 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-[background-color,border-color,transform] duration-150 ${
                             canEnhance ? ENHANCE_READY_CLASS : ENHANCE_IDLE_CLASS
                         }`}
                     >

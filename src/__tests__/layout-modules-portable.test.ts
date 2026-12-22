@@ -15,6 +15,7 @@ const LIB = path.join(ROOT, 'src/lib');
 // Named one by one, not found by pattern: a module that only the server runs (a service, a route
 // adapter) can be called layout-something too, and does not belong in this list.
 const MODULES = [
+  'layout-assistant.ts',
   'layout-camera-framing.ts',
   'layout-doc-limits.ts',
   'layout-doc-validator.ts',

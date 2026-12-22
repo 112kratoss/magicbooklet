@@ -37,6 +37,8 @@ const NO_HAND_OVER: Record<string, string> = {
     'Its reason box opens on a click of Remove or Restore.',
   'src/app/auth/reset-password/page.tsx':
     'The new-password fields draw once the client has read the recovery session; the server draws the check’s spinner.',
+  'src/app/create-layout/LayoutAssistantPanel.tsx':
+    'Layout Studio loads with `ssr: false` (LayoutStudioEntry), and the panel opens on a press of the bar’s Assistant switch.',
   'src/app/create-layout/LayoutList.tsx':
     'Its name field opens on a click of Rename, on a row drawn once the client’s read of /api/layouts has come back; the server draws the list’s placeholder rows.',
   'src/app/create-layout/LayoutStagePanel.tsx':

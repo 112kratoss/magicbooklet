@@ -256,7 +256,7 @@ describe('EnhancePromptButton', () => {
     });
   });
 
-  // The image creator's column draws Enhance as a tile beside Templates, as the app does.
+  // The creators' column draws Enhance as a tile beside Templates.
   describe('as a toolbar', () => {
     function renderToolbar(props: { prompt?: string; disabled?: boolean } = {}) {
       return render(
@@ -272,6 +272,15 @@ describe('EnhancePromptButton', () => {
         />,
       );
     }
+
+    // In two equal columns "Enhance · Claude Opus 5.5" and its price took three lines (2026-12-22).
+    it('leaves Enhance what the leading tile does not take of the row', () => {
+      renderToolbar();
+      const enhance = screen.getByRole('button', { name: /^Enhance · Fast/ });
+
+      expect(enhance).toHaveClass('flex-1', 'min-w-0');
+      expect(enhance.parentElement).toHaveClass('flex');
+    });
 
     it('draws the leading tile first, then Enhance with its price, then the level under them', () => {
       renderToolbar();

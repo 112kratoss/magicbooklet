@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CREATE_MENU_ITEMS,
   CREATE_MENU_SUBTITLE,
+  CREATE_MENU_TEMPLATES,
   CREATE_MENU_TITLE,
   getCreateMenuHref,
 } from '@/components/app-shell-nav';
@@ -22,6 +23,16 @@ describe('the Create menu', () => {
 
     expect(appItems).toHaveLength(2);
     expect(CREATE_MENU_ITEMS).toEqual(appItems);
+  });
+
+  it("offers the app's Templates row under them, in the app's words", () => {
+    const viewModel = mobileFile('lib/create-menu-view-model.ts');
+    const studioName = mobileFile('lib/anime-studio-policy/anime-studio-policy.ts').match(/ANIME_STUDIO_NAME = '([^']+)'/)![1];
+    const [, id, label, body, href] = viewModel
+      .match(/id: '(templates)',\s*label: '([^']+)',\s*body: `([^`]+)`,\s*href: '([^']+)'/)!;
+
+    expect(CREATE_MENU_TEMPLATES).toEqual({ id, label, body: body.replace('${ANIME_STUDIO_NAME}', studioName) });
+    expect(getCreateMenuHref('templates', '/')).toBe(href);
   });
 
   it("carries the app sheet's heading", () => {

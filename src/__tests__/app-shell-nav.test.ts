@@ -35,6 +35,18 @@ describe('app shell navigation', () => {
     expect(getActiveAppNavItem('/developers/mcp/posting')?.id).toBe('agents');
   });
 
+  // Nothing in the shell led to Templates until 2026-12-22, when the owner could not find them.
+  it('keeps every templates page in the Templates section, not in Create', () => {
+    for (const pathname of ['/templates', '/templates/anime-studio', '/templates/mine', '/templates/new', '/template-runs/run-1']) {
+      expect(getActiveAppNavItem(pathname)?.id, pathname).toBe('templates');
+    }
+    for (const pathname of ['/create', '/create-image', '/create-video']) {
+      expect(getActiveAppNavItem(pathname)?.id, pathname).toBe('create');
+    }
+    expect(getAppShellTitle('/templates/new')).toBe('Create Template');
+    expect(getAppShellTitle('/template-runs/run-1')).toBe('Create From Template');
+  });
+
   it('keeps the community feed itself in the Explore section', () => {
     expect(getActiveAppNavItem('/showcase')?.id).toBe('showcase');
     expect(getActiveAppNavItem('/creators')?.id).toBe('showcase');
@@ -122,14 +134,6 @@ describe('app shell navigation', () => {
     // A query string never reaches usePathname, but the bare path must not be
     // claimed by any neighbouring section.
     expect(getActiveAppNavItem('/showcase')?.id).toBe('showcase');
-  });
-
-  it('keeps template discovery and runs in the Create section', () => {
-    expect(getActiveAppNavItem('/templates')?.id).toBe('create');
-    expect(getActiveAppNavItem('/templates/ghost-rider')?.id).toBe('create');
-    expect(getActiveAppNavItem('/template-runs/run-1')?.id).toBe('create');
-    expect(getAppShellTitle('/templates/new')).toBe('Create Template');
-    expect(getAppShellTitle('/template-runs/run-1')).toBe('Create From Template');
   });
 
   it('keeps authentication and referral landing routes focused outside the workspace shell', () => {

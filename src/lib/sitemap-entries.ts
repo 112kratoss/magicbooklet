@@ -220,11 +220,11 @@ export type TemplateSitemapRow = {
 /**
  * Active templates, matching the same filters the public catalogue applies —
  * a template that would 404 or render empty must never enter a sitemap — and
- * the one-tap templates live on the web, which `/templates` lists first. Null
- * when either read failed: that says nothing about the catalog, so the sitemap
- * keeps listing `/templates`, as its page stays indexable then too.
+ * the one-tap templates live on the web, which `/templates` lists first. Empty
+ * when either read failed. `/templates` itself and Anime Studio are the
+ * sitemap's own routes.
  */
-export async function getIndexableTemplates(): Promise<TemplateSitemapRow[] | null> {
+export async function getIndexableTemplates(): Promise<TemplateSitemapRow[]> {
     try {
         const supabase = createServiceClient();
         const [{ data, error }, presets] = await Promise.all([
@@ -250,7 +250,7 @@ export async function getIndexableTemplates(): Promise<TemplateSitemapRow[] | nu
 
         if (error || presets.error) {
             logBackendError('failed_to_load_template_sitemap_entries', { error: error ?? presets.error });
-            return null;
+            return [];
         }
 
         const rows = [
@@ -263,6 +263,6 @@ export async function getIndexableTemplates(): Promise<TemplateSitemapRow[] | nu
             .slice(0, TEMPLATE_URL_LIMIT);
     } catch (error) {
         logBackendError('failed_to_load_template_sitemap_entries', { error });
-        return null;
+        return [];
     }
 }

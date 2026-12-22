@@ -1,15 +1,15 @@
 'use client';
 
-import { FilePlus2, Sparkles, X } from 'lucide-react';
+import { ChevronRight, FilePlus2, LayoutTemplate, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef } from 'react';
 
 import {
   CREATE_MENU_ITEMS,
   CREATE_MENU_SUBTITLE,
+  CREATE_MENU_TEMPLATES,
   CREATE_MENU_TITLE,
   getCreateMenuHref,
-  type CreateMenuItem,
 } from './app-shell-nav';
 
 /** The id the top bar's Create button and the bottom bar's + open the menu by. */
@@ -75,10 +75,10 @@ export function openCreateMenuWithoutPopovers() {
 }
 
 /**
- * The app's centre + on the web: make something with AI, or post work that is
- * already finished. A native popover, so the browser gives it the top layer,
- * closes it on Escape or a click outside, and hands the focus back to the
- * button that opened it.
+ * The app's centre + on the web: make something with AI, post work that is
+ * already finished, or open the templates. A native popover, so the browser
+ * gives it the top layer, closes it on Escape or a click outside, and hands
+ * the focus back to the button that opened it.
  *
  * On a phone the popover fills the window: its scrim is an element of its own
  * that takes the tap that dismisses it, because a popover's `::backdrop` never
@@ -213,8 +213,33 @@ export default function AppShellCreateMenu({
             />
           ))}
         </div>
+        <CreateMenuTemplatesRow />
       </div>
     </div>
+  );
+}
+
+/** Templates, as wide as the two tiles over it: its icon, its name, what it holds and the way in. */
+function CreateMenuTemplatesRow() {
+  const { id, label, body } = CREATE_MENU_TEMPLATES;
+  const bodyId = `${APP_SHELL_CREATE_MENU_ID}-${id}`;
+  return (
+    <Link
+      href={getCreateMenuHref(id, '')}
+      prefetch={false}
+      aria-label={label}
+      aria-describedby={bodyId}
+      className="ui-focus-ring mt-3 flex items-center gap-3 rounded-ui-xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-2)] p-4 text-left text-[var(--ui-text-primary)] transition hover:bg-[var(--ui-surface-3)] active:scale-[0.985]"
+    >
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-3)]">
+        <LayoutTemplate className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="text-base font-extrabold leading-5">{label}</span>
+        <span id={bodyId} className="text-xs font-semibold leading-4 text-[var(--ui-text-muted)]">{body}</span>
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--ui-text-muted)]" aria-hidden />
+    </Link>
   );
 }
 
@@ -223,7 +248,7 @@ function CreateMenuChoice({
   href,
   onCurrentPage,
 }: {
-  item: CreateMenuItem;
+  item: (typeof CREATE_MENU_ITEMS)[number];
   /** Null for the page already open: the choice only closes the menu. */
   href: string | null;
   onCurrentPage: () => void;
