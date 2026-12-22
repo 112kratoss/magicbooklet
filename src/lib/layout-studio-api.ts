@@ -34,7 +34,8 @@ export type LayoutVersionAnswer =
       /** Whether an agent can act for the account; only when it was asked, and only when it could be read. */
       agentConnected?: boolean;
     }
-  | { ok: false; reason: 'missing' | 'failed' };
+  /** `signedOut`: the session has ended, and no later try of the page's own is answered better. */
+  | { ok: false; reason: 'missing' | 'signedOut' | 'failed' };
 
 export interface LayoutSendOptions {
   /** True for a save sent as the page is left: the browser finishes it after the page is gone. */
@@ -202,6 +203,7 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
         return { ok: false, reason: 'failed' };
       }
       const answer = await readJsonResponse<{ layout?: { docVersion?: unknown; changedBy?: unknown }; agentConnected?: unknown }>(response);
+      if (response.status === 401) return { ok: false, reason: 'signedOut' };
       if (!response.ok) return { ok: false, reason: response.status === 404 || response.status === 400 ? 'missing' : 'failed' };
       const docVersion = answer.layout?.docVersion;
       const changedBy = answer.layout?.changedBy;

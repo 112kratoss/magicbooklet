@@ -8,6 +8,7 @@
 // whose answer was lost does not make a second layout. A save that was not stored keeps its reason
 // for the page to say. No React and no DOM: timers, keys and the API are handed in.
 import type { LayoutDoc } from './layout-doc-limits';
+import { layoutPlaceIn, type LayoutPlace } from './layout-studio-history';
 import {
   layoutSaveOutlivesPage,
   type LayoutLoadAnswer,
@@ -15,7 +16,7 @@ import {
   type LayoutSendOptions,
   type LayoutStudioApi,
 } from './layout-studio-api';
-import { layoutExportIsDrawing, type LayoutSaveProblem, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
+import { layoutExportIsUnfinished, type LayoutSaveProblem, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 
 export const LAYOUT_SAVE_DEBOUNCE_MS = 1500;
 
@@ -68,7 +69,8 @@ export interface LayoutSaveCoordinator {
    * An agent took the layout to `docVersion` on the server. With nothing unsaved here the newer
    * version is loaded in place (`taken`). With something unsaved it is never replaced: the choice a
    * refused save would have brought comes up now (`asked`). `later`: nothing could be done yet (a
-   * save in flight, a clip being drawn, a drag, a load that failed), and it is to be told again.
+   * save in flight, a clip being drawn or stored, a drag, a load that failed), and it is to be told
+   * again.
    */
   takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later'>;
   /**
@@ -247,20 +249,15 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
    * The scene and the shot that are open, where a newer version still has them: it may have been
    * written by an agent, which can delete a shot or a scene.
    */
-  const placeIn = (doc: LayoutDoc): Pick<LayoutStudioState, 'sceneId' | 'shotId'> => {
-    const before = store.getState();
-    const scene = doc.scenes.find((candidate) => candidate.id === before.sceneId) ?? doc.scenes[0];
-    const shot = scene?.shots.find((candidate) => candidate.id === before.shotId) ?? scene?.shots[0];
-    return { sceneId: scene?.id ?? null, shotId: shot?.id ?? null };
-  };
+  const placeIn = (doc: LayoutDoc): LayoutPlace => layoutPlaceIn(doc, store.getState());
 
   /** What can be done now about a version an agent made: take it, ask the creator, or neither yet. */
   const standing = (): 'free' | 'unsaved' | 'later' => {
     const state = store.getState();
     // A save in flight may be what moved the layout on, and its own answer says whether it was refused.
-    if (disposed || inFlight || state.readOnly || layoutExportIsDrawing(state)) return 'later';
+    if (disposed || inFlight || state.readOnly || layoutExportIsUnfinished(state) || options.isBusy?.()) return 'later';
     if (state.saveState === 'unsaved' || (state.saveState === 'failed' && state.saveProblem?.kind !== 'missing')) return 'unsaved';
-    return state.saveState === 'saved' && !options.isBusy?.() ? 'free' : 'later';
+    return state.saveState === 'saved' ? 'free' : 'later';
   };
   const askAboutNewer = (): 'asked' => {
     cancelTimer();
