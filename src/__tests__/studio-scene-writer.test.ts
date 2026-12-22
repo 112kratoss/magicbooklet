@@ -60,6 +60,42 @@ describe('writeStudioScene', () => {
     expect(`${scene.scene} ${scene.framePrompt} ${scene.brief}`).not.toContain('Saitama');
   });
 
+  // A real model named a character after himself (2026-12-23): each pass that takes his name out put it
+  // back, and the video model was sent it three times over.
+  it.each([
+    ['part of a name', ['Baron Teacup', 'Teacup'], 'THE TEACUP LORD', [], 'THE LORD'],
+    ['the whole name', ['Bram Oates', 'Night Baker'], 'THE NIGHT BAKER', [], 'THE MAIN CHARACTER'],
+    ['the name of their show', ['Bram Oates'], 'THE BAKER OF MOON HARBOUR', ['Moon Harbour'], 'THE BAKER'],
+    ['a name joined to a word', ['Bram Oates', 'Flour'], 'THE FLOUR-DUSTED GIANT', [], 'THE DUSTED GIANT'],
+    ['nothing of theirs', ['Bram Oates'], 'THE FLOURED GIANT', ['Moon Harbour'], 'THE FLOURED GIANT'],
+  ])('films a character under a name that hides theirs, when the writer\'s holds %s', async (_, sourceNames, screenName, sourceWorks, filmedAs) => {
+    const call = writers({
+      ...CASTING, sourceWorks, cast: [{ sourceNames, screenName, look: `${screenName} is tall, in a white apron.`, realPerson: false }],
+      title: `${screenName} at home`, scene: `At dusk the ${sourceNames.at(-1)} sits on a step. ${screenName} nods, and ${screenName}'s dog sleeps.`, framePrompt: `${screenName} on a step.`,
+    });
+    call.mockResolvedValue({ enhancedPrompt: `${screenName} nods at the ${sourceNames.at(-1)}.` });
+    const scene = await write({}, call);
+
+    expect(scene.cast[0].screenName).toBe(filmedAs);
+    expect(scene.scene).toBe(`At dusk ${filmedAs} sits on a step. ${filmedAs} nods, and ${filmedAs}'s dog sleeps.`);
+    expect(scene.framePrompt).toBe(`${filmedAs} on a step.`);
+    const sent = [call.mock.calls[1][1], scene.brief, scene.title, scene.framePrompt].join('\n');
+    for (const name of [...sourceNames, ...sourceWorks]) expect(sent.toLowerCase(), name).not.toContain(name.toLowerCase());
+    expect(sent).not.toMatch(/THE THE/i);
+    // A rewrite that goes back to the first name is held to it too.
+    const again = writers({ ...CASTING, cast: [{ ...CASTING.cast[0], sourceNames: [], screenName: 'THE TALL MAN' }], scene: `${screenName} nods from the step.`, sourceWorks: [] });
+    const { scene: rewritten } = await write({}, again, { runHasFrame: true, ...rewriteOf(scene) });
+    expect(rewritten).toBe(`${filmedAs} nods from the step.`);
+  });
+
+  it('never films two characters under one name', async () => {
+    const member = (name: string, screenName: string) => ({ sourceNames: [name], screenName, look: 'Tall.', realPerson: false });
+    const { cast } = await write({}, writers({ ...CASTING, cast: [member('Teacup', 'THE TEACUP LORD'), member('Saucer', 'THE SAUCER LORD')] }));
+    expect(cast.map(({ screenName }) => screenName)).toEqual(['THE LORD', 'THE SECOND CHARACTER']);
+    const beside = await write({}, writers({ ...CASTING, cast: [member('Teacup', 'THE TEACUP LORD'), member('Bram Oates', 'THE LORD')] }));
+    expect(beside.cast.map(({ screenName }) => screenName)).toEqual(['THE MAIN CHARACTER', 'THE LORD']);
+  });
+
   it('tells the brief\'s writer how the template is filmed, and never the casting', async () => {
     const call = writers();
     await write({ direction: 'One unbroken take of Saitama.' }, call);
