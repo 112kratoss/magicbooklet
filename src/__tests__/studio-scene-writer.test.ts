@@ -110,6 +110,25 @@ describe('writeStudioScene', () => {
     expect(await write()).not.toHaveProperty('withoutPictures');
   });
 
+  it('films without the frame a photo was drawn into, once a second look leaves the photo out', async () => {
+    const seen = (withoutPictures: boolean) => ({ read: () => ({ photographed: true, withoutPictures }) });
+    const again = async (first: AnimeStudioScene, extra = {}) => (
+      await write(seen(true), writers(), { runHasFrame: true, ...rewriteOf(first, extra) })
+    ).filmWithoutFrame ?? false;
+    const drawnFromPhoto = await write(seen(false));
+    expect(await again(drawnFromPhoto)).toBe(true);
+    // A frame that is drawn again is drawn without the photo, and one drawn without it from the start stays.
+    expect(await again(drawnFromPhoto, { refusedStep: 'frame', redrawFrame: true })).toBe(false);
+    expect(await again(await write(seen(true)))).toBe(false);
+  });
+
+  it('never opens on the person\'s own picture when that picture is left out', async () => {
+    const call = writers();
+    const scene = await write({ read: () => ({ photographed: true, withoutPictures: true }) }, call, { givenFrameUrl: 'https://x/me.png' });
+    expect(scene.filmWithoutFrame).toBe(true);
+    expect(call.mock.calls[1][2]).not.toHaveProperty('imageUrls');
+  });
+
   it('leaves a photo out once what was made from it is refused as a real person\'s, and a drawing only when it was refused itself', async () => {
     const pictures = { pictureUrls: ['https://x/1.png'] };
     const after = async (photographed: boolean, refusedStep: 'frame' | 'video', refusal: string) => {

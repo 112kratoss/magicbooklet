@@ -421,7 +421,8 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     resendsUsed: row.resends_used,
     pendingRewrite: row.pending_rewrite,
     ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
-    ...(row.scene?.photographed ? { photographed: true } : {}),
+    // Once the pictures are left out, what the film opens on was drawn from words.
+    ...(row.scene?.photographed && !row.scene.withoutPictures ? { photographed: true } : {}),
   };
 }
 

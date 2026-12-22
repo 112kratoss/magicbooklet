@@ -71,7 +71,6 @@ import {
   type AnimeStudioQuote,
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
-import { rewriteAfterRefusal } from '@/lib/anime-studio-run-machine';
 import type { AnimeStudioScene } from '@/lib/anime-studio-writer';
 import { quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
@@ -394,11 +393,33 @@ describe('making a run of another template', () => {
     await drive(db, deps);
     settle(db, 'film-1', { status: 'failed', error_message: REAL_PERSON });
     await drive(db, deps);
-    // Any other refusal, and any frame that is not a photo's, films once more from the same frame.
     expect(deps.start.mock.calls.map(([{ body }]) => [body.kind, (body.inputs as unknown[]).length])).toEqual([['image', 1], ['video', 1], ['video', 0]]);
-    const refused = { rewritesUsed: 0, givenFrame: false, drawsFrame: true };
-    expect(rewriteAfterRefusal({ ...refused, photographed: true }, 'video', 'content_filter')).not.toHaveProperty('filmWithoutFrame');
-    expect(rewriteAfterRefusal(refused, 'video', 'real_person')).not.toHaveProperty('filmWithoutFrame');
+  });
+
+  it('films once more from the same frame after any other refusal, and from one that is not a photo\'s', async () => {
+    const films = async (template: string, scene: Partial<AnimeStudioScene>, refusal: string) => {
+      const db = fakeStudioDatabase();
+      await create(db, template, { pictures: [PICTURE] });
+      const recipe = template === 'test-direct' ? recipes.direct : recipes.drawn;
+      vi.mocked(recipe.write).mockImplementation(async ({ rewrite }) => (
+        { ...SCENE, ...scene, ...(rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      ));
+      const deps = passDeps(db);
+      await drive(db, deps);
+      if (template !== 'test-direct') {
+        settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
+        await drive(db, deps);
+      }
+      settle(db, 'film-1', { status: 'failed', error_message: refusal });
+      await drive(db, deps);
+      return deps.start.mock.calls.filter(([{ body }]) => body.kind === 'video').map(([{ body }]) => (body.inputs as unknown[]).length);
+    };
+    expect(await films('test-drawn', { photographed: true }, REFUSAL)).toEqual([1, 1]);
+    expect(await films('test-drawn', {}, REAL_PERSON)).toEqual([1, 1]);
+    // The photo was left out, so the frame was drawn from words.
+    expect(await films('test-drawn', { photographed: true, withoutPictures: true }, REAL_PERSON)).toEqual([1, 1]);
+    // Where the film opens on the photo itself, that photo goes too.
+    expect(await films('test-direct', { photographed: true }, REAL_PERSON)).toEqual([1, 0]);
   });
 
   it('draws from none of the pictures once its scene leaves them out, and says somebody was replaced', async () => {

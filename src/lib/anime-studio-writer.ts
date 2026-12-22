@@ -62,9 +62,9 @@ export type AnimeStudioScene = Readonly<{
   /** The person's picture is a photo of a real person, where a template's writer says which it is. */
   photographed?: boolean;
   /**
-   * Nothing more is made from the person's pictures: they show somebody famous, or what was made
-   * from them was refused as a real person. Kept for the rest of the run, so no other wording of the
-   * scene sends them again.
+   * Nothing more is made from the person's pictures, nor from a frame drawn from them: they show
+   * somebody famous, or what was made from them was refused as a real person. Kept for the rest of
+   * the run, so no other wording of the scene sends them again.
    */
   withoutPictures?: boolean;
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
@@ -421,7 +421,8 @@ export type StudioSceneAsk = Readonly<{
    * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
    * an `aspectRatio` among it is the shape the first write picked, which the run then keeps, and
    * `withoutPictures` leaves the person's pictures out of all that is made: a picture of somebody
-   * real who is not to be shown as themselves needs it. It turns the pictures down altogether by
+   * real who is not to be shown as themselves needs it, and the frame prompt of that same answer
+   * must then stand on words alone. It turns the pictures down altogether by
    * throwing `StudioPicturesRefusedError`. A rewrite is read too, after its first write was paid for:
    * throw there only for what must never be made, and answer again any note that is to be kept.
    */
@@ -523,9 +524,14 @@ export async function writeStudioScene(
     || (input.rewrite?.refusal === 'real_person' && Boolean(input.pictureUrls?.length)
       && (input.rewrite.refusedStep === 'frame' || photographed));
 
+  // Pictures left out only now take with them what the film would open on: the person's own picture,
+  // or the frame drawn from it. One drawn since they were left out is nobody's photo, and stays.
+  const opensOnPictures = withoutPictures && previous?.withoutPictures !== true
+    && (input.rewrite ? input.runHasFrame === true && !input.rewrite.redrawFrame : Boolean(input.givenFrameUrl));
+
   // A frame is attached whenever the film starts from one: the person's, or the one drawn first;
   // never once a rewrite has dropped it.
-  const withoutFrame = input.rewrite?.filmWithoutFrame === true || previous?.filmWithoutFrame === true;
+  const withoutFrame = input.rewrite?.filmWithoutFrame === true || previous?.filmWithoutFrame === true || opensOnPictures;
   // A rewrite draws a frame only when the frame itself was refused, and otherwise films from the
   // run's own frame, or the person's, whatever the new casting says (PR 1135's re-check).
   const drawsOwnFrame = !withoutFrame && !input.givenFrameUrl
