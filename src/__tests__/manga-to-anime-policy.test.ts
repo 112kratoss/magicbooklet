@@ -7,7 +7,7 @@ import {
   MANGA_FRAME_DROPPED,
   MANGA_MAX_PAGES,
   MANGA_PAGE_REFUSALS,
-  mangaPagesHint,
+  MANGA_PAGES_HINT,
   mangaPagesLeftOutNote,
   moveMangaPage,
   removeMangaPage,
@@ -47,9 +47,8 @@ describe('the pages a person adds', () => {
     expect(sorted(names('b.png', null, 'a.png'))).toEqual(['b.png', null, 'a.png']);
   });
 
-  it('asks for pages until there is one, then says whose may be used', () => {
-    expect(mangaPagesHint(0)).toBe('Add 1 to 4 pages, in story order.');
-    expect(mangaPagesHint(2)).toBe('Use pages you drew or have the right to use.');
+  it('says how many pages a clip takes, in story order', () => {
+    expect(MANGA_PAGES_HINT).toBe('Up to 4 pages, in story order.');
   });
 });
 

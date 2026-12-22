@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
  */
 
 const COLD_PAGE = { timeout: 45_000 };
-const CONSENT = 'Use pages you drew or have the right to use.';
+const HINT = 'Up to 4 pages, in story order.';
 const picture = (name: string) => path.join(__dirname, 'fixtures', name);
 
 test.describe.configure({ timeout: 120_000 });
@@ -25,7 +25,7 @@ test('pages are picked together, drawn in order, moved and taken out, on a phone
     await page.getByRole('radio', { name: '5 seconds', exact: true }).click();
     await expect(page.getByRole('radio', { name: '5 seconds', exact: true })).toBeChecked({ timeout: 500 });
   }).toPass(COLD_PAGE);
-  await expect(page.getByText('Add 1 to 4 pages, in story order.')).toBeVisible();
+  await expect(page.getByText(HINT)).toBeVisible();
 
   // Picked in one go, in the order their names count up.
   await page.getByLabel('Add pages').setInputFiles([picture('red.png'), picture('blue.png')]);
@@ -34,7 +34,7 @@ test('pages are picked together, drawn in order, moved and taken out, on a phone
   for (const tile of await tiles.all()) {
     expect(await tile.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBeGreaterThan(0);
   }
-  await expect(page.getByText(CONSENT)).toBeVisible();
+  await expect(page.getByText(HINT)).toBeVisible();
   const first = await page.getByRole('img', { name: 'Page 1' }).getAttribute('src');
   await page.getByRole('button', { name: 'Move page 2 earlier' }).click();
   await expect(page.getByRole('img', { name: 'Page 2' })).toHaveAttribute('src', first!);
@@ -52,5 +52,5 @@ test('pages are picked together, drawn in order, moved and taken out, on a phone
   await page.getByRole('button', { name: 'Remove page 1' }).click();
   await page.getByRole('button', { name: 'Remove page 1' }).click();
   await expect(tiles).toHaveCount(0);
-  await expect(page.getByText('Add 1 to 4 pages, in story order.')).toBeVisible();
+  await expect(page.getByText(HINT)).toBeVisible();
 });

@@ -19,10 +19,10 @@ import {
   MANGA_MAX_PAGES,
   MANGA_NOTE_LABEL,
   MANGA_NOTE_PLACEHOLDER,
+  MANGA_PAGES_HINT,
   MANGA_TO_ANIME_NAME,
   MANGA_TO_ANIME_TAGLINE,
   MANGA_TO_ANIME_TEMPLATE_ID,
-  mangaPagesHint,
   mangaPagesLeftOutNote,
   moveMangaPage,
   removeMangaPage,
@@ -106,7 +106,7 @@ function MangaToAnimePage() {
     <StudioTemplatePage name={MANGA_TO_ANIME_NAME} tagline={MANGA_TO_ANIME_TAGLINE} studio={studio}>
       <div>
         <Text variant="bodySm" className="font-bold text-white">Pages</Text>
-        <Text variant="bodySm" className="mt-1">{mangaPagesHint(pages.length)}</Text>
+        <Text variant="bodySm" className="mt-1">{MANGA_PAGES_HINT}</Text>
         {/* Tiles of one width that wrap: two to a row on a narrow phone, four in a column of the page. */}
         <ol aria-label="Your pages" className="mt-3 flex flex-wrap gap-3">
           {pages.map((entry, index) => (

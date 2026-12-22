@@ -11,10 +11,10 @@ import {
   MANGA_MAX_PAGES,
   MANGA_NOTE_LABEL,
   MANGA_NOTE_PLACEHOLDER,
+  MANGA_PAGES_HINT,
   MANGA_TO_ANIME_NAME,
   MANGA_TO_ANIME_TAGLINE,
   MANGA_TO_ANIME_TEMPLATE_ID,
-  mangaPagesHint,
   mangaPagesLeftOutNote,
   moveMangaPage,
   removeMangaPage,
@@ -113,7 +113,7 @@ export function MangaToAnimeScreen() {
           <SecondaryButton label="Pages" accessibilityLabel="Add pages" icon={ImagePlus} disabled={locked} onPress={() => void addPages()} />
         ) : null}
       </StudioBox>
-      <AppText variant="caption" color="muted">{leftOutNote ?? mangaPagesHint(pages.length)}</AppText>
+      <AppText variant="caption" color="muted">{leftOutNote ?? MANGA_PAGES_HINT}</AppText>
     </StudioTemplateScreen>
   );
 }

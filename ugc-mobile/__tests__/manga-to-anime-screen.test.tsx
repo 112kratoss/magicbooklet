@@ -54,7 +54,7 @@ vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number)
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 0 }) }));
 
 import { MangaToAnimeScreen } from '../components/manga-to-anime-screen';
-import { MANGA_NOTE_PLACEHOLDER, MANGA_TO_ANIME_CONSENT } from '../lib/manga-to-anime-policy/manga-to-anime-policy';
+import { MANGA_NOTE_PLACEHOLDER, MANGA_PAGES_HINT } from '../lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const RUN = { id: 'run-1', template: 'manga-to-anime', aspectRatio: '3:4', status: 'writing', stageLabel: 'Reading your pages', idea: '', settings: { durationSeconds: 10, quality: '480p' }, quotedCredits: 100 };
 const asset = (fileName: string) => ({ uri: `file:///${fileName}`, mimeType: 'image/png', fileName, fileSize: 10 });
@@ -90,7 +90,7 @@ describe('Manga to anime in the app', () => {
     expect(hosts('text-input')).toHaveLength(1);
     expect(hosts('text-input')[0].props).toMatchObject({ accessibilityLabel: 'Note', placeholder: MANGA_NOTE_PLACEHOLDER });
     expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['Pages', '10 s · 480p']);
-    expect(says('Add 1 to 4 pages, in story order.')).toBe(true);
+    expect(says(MANGA_PAGES_HINT)).toBe(true);
     expect(make()).toMatchObject({ label: 'Make it · 100 credits', disabled: true });
   });
 
@@ -98,7 +98,7 @@ describe('Manga to anime in the app', () => {
     await addPages('page-10.png', 'page-2.png');
     expect(media.pickMediaList).toHaveBeenCalledWith('image', { allowsMultipleSelection: true });
     expect(shown()).toEqual(['file:///page-2.png', 'file:///page-10.png']);
-    expect(says(MANGA_TO_ANIME_CONSENT)).toBe(true);
+    expect(says(MANGA_PAGES_HINT)).toBe(true);
     await press(() => hosts('text-input')[0].props.onChangeText(' End on the slash. '));
     await press(() => make().onPress());
     const [body, key, template] = api.startAnimeStudioRun.mock.calls[0];

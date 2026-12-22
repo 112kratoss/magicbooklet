@@ -13,8 +13,6 @@
 export const MANGA_TO_ANIME_TEMPLATE_ID = 'manga-to-anime';
 export const MANGA_TO_ANIME_NAME = 'Manga to anime';
 export const MANGA_TO_ANIME_TAGLINE = 'Add your pages. We read them, colour them and bring them to life.';
-/** Under the pages, in place of the template consent line, which speaks of people in a photo. */
-export const MANGA_TO_ANIME_CONSENT = 'Use pages you drew or have the right to use.';
 /** The note's field. Nothing needs typing, so its placeholder says so, and what a note is for. */
 export const MANGA_NOTE_LABEL = 'Note';
 export const MANGA_NOTE_PLACEHOLDER = 'Optional: who is who, or the moment to end on';
@@ -92,7 +90,5 @@ export function mangaPagesLeftOutNote(leftOut: number): string | null {
   return `A clip takes ${MANGA_MAX_PAGES} pages. ${leftOut === 1 ? 'The last one was' : `The last ${leftOut} were`} left out.`;
 }
 
-/** The line under the pages: what to add, then whose pages may be used. */
-export function mangaPagesHint(pageCount: number): string {
-  return pageCount === 0 ? `Add 1 to ${MANGA_MAX_PAGES} pages, in story order.` : MANGA_TO_ANIME_CONSENT;
-}
+/** The line under the pages: how many pages a clip takes, in story order. */
+export const MANGA_PAGES_HINT = `Up to ${MANGA_MAX_PAGES} pages, in story order.`;

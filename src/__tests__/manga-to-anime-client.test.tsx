@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MangaToAnimeClient from '@/components/templates/MangaToAnimeClient';
-import { MANGA_TO_ANIME_CONSENT } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
+import { MANGA_PAGES_HINT } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 /** What Manga to anime's own box does; the run around it is `studio-template-page.test.tsx`'s. */
 const mocks = vi.hoisted(() => ({ requests: [] as { url: string; body: Record<string, unknown> | null }[] }));
@@ -50,10 +50,10 @@ describe('Manga to anime on the web', () => {
   it('asks for a page, and makes one from pages alone, in the order their names count up', async () => {
     await priced();
     expect(make()).toBeDisabled();
-    expect(screen.getByText('Add 1 to 4 pages, in story order.')).toBeInTheDocument();
+    expect(screen.getByText(MANGA_PAGES_HINT)).toBeInTheDocument();
     addPages('page-10.png', 'page-2.png');
     expect(shown()).toEqual(['blob:page-2.png', 'blob:page-10.png']);
-    expect(screen.getByText(MANGA_TO_ANIME_CONSENT)).toBeInTheDocument();
+    expect(screen.getByText(MANGA_PAGES_HINT)).toBeInTheDocument();
     await waitFor(() => expect(mocks.requests.at(-1)?.body).toMatchObject({ pictureCount: 2 }));
     const { url, body } = await started();
     expect(url).toBe('/api/anime-studio/runs?template=manga-to-anime');
