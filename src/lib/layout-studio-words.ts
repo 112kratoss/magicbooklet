@@ -83,6 +83,8 @@ export const LAYOUT_STUDIO_WORDS = {
       credits: 'You are out of credits. Top up, then send it again.',
       moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
       busy: 'This message is still being answered.',
+      /** Not a lack of credits: another charge or a render of the creator's is pending, and its credits are spoken for. */
+      accountBusy: 'Something of yours is still running. Try again when it finishes.',
       limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
       notReady: 'The assistant is not available yet.',
       tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',

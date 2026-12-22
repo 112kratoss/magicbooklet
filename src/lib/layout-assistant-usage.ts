@@ -13,8 +13,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  *
  * 1. `hold`: set aside the most the message can cost, or the whole balance where that is less,
  *    and say how much was set aside. Refused only for an account with nothing (402).
- * 2. `settle`: keep what was used, never more than was held, give the rest back, and say what
- *    was kept and the balance after it. The answer stored with it replays under the same key.
+ * 2. `settle`: told what the message cost, uncapped; keep that, from the hold and, where more
+ *    was used than held, from what the balance has grown by since; give the rest back, and say
+ *    what was kept and the balance after it. The answer stored with it replays under the same
+ *    key. A settle that fails is sent again, never answered with a release: the change is saved
+ *    by then, and giving the hold back would give the message away.
  * 3. `release`: give all of it back.
  *
  * Assumed of that work, and to be checked against it when it lands:
@@ -44,6 +47,13 @@ export type LayoutAssistantHoldResult =
   /** This key's message was answered before: here is that answer, as it was stored. */
   | { ok: true; replay: Record<string, unknown>; remainingCredits: number | null }
   | { ok: false; reason: 'insufficient_credits'; remainingCredits: number | null }
+  /**
+   * The balance does not cover the whole hold and something else of the account's is still
+   * pending (another charge, a render): a short hold is not given beside it, since both could
+   * then be kept from the same credits. Nothing is wrong with the balance: the same message goes
+   * through once the other thing has finished.
+   */
+  | { ok: false; reason: 'pending_elsewhere' }
   | { ok: false; reason: 'in_progress' | 'key_used' | 'invalid_key' };
 
 export interface LayoutAssistantSettlement {

@@ -209,6 +209,9 @@ export async function answerLayoutAssistantMessage({
       return refuse(402, 'INSUFFICIENT_CREDITS', 'You are out of credits.', { requiredCredits: pricing.minimumCredits, remainingCredits: held.remainingCredits });
     }
     if (held.reason === 'in_progress') return refuse(409, 'LAYOUT_ASSISTANT_IN_PROGRESS', 'This message is still being answered.');
+    if (held.reason === 'pending_elsewhere') {
+      return refuse(409, 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', 'Something of yours is still running. Try again when it finishes.');
+    }
     if (held.reason === 'key_used') return refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was not answered and was not charged. Send it again.');
     return refuse(400, 'LAYOUT_ASSISTANT_REQUEST_INVALID', 'An Idempotency-Key header holding a UUID is required.');
   }

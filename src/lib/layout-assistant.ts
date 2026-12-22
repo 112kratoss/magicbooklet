@@ -104,6 +104,8 @@ export type LayoutAssistantErrorCode =
   | 'LAYOUT_ASSISTANT_FAILED'
   /** A request with this key is still being answered. */
   | 'LAYOUT_ASSISTANT_IN_PROGRESS'
+  /** Something else of the account's is still being charged for, and the balance does not cover both: later. */
+  | 'LAYOUT_ASSISTANT_ACCOUNT_BUSY'
   /** This key's message failed and was refunded: the page sends the message again under a new key. */
   | 'LAYOUT_ASSISTANT_KEY_USED'
   | 'INSUFFICIENT_CREDITS';

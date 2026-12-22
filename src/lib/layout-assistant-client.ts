@@ -23,6 +23,8 @@ export type LayoutAssistantSendAnswer =
       reason:
         /** This message, under this key, is still being answered. */
         | 'busy'
+        /** Something else of the account's is still running and holds its credits: the same message, once that is done. */
+        | 'accountBusy'
         /** This key's message failed and was given back: the same message under a new key is a new try. */
         | 'keyUsed'
         | 'notReady'
@@ -94,6 +96,7 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
     if (code === 'LAYOUT_VERSION_CONFLICT') return { ok: false, reason: 'moved', docVersion: number(body.docVersion) };
     if (response.status === 429) return { ok: false, reason: 'limited', retryAfterSeconds: number(body.retryAfterSeconds) ?? 60 };
     if (code === 'LAYOUT_ASSISTANT_IN_PROGRESS') return { ok: false, reason: 'busy' };
+    if (code === 'LAYOUT_ASSISTANT_ACCOUNT_BUSY') return { ok: false, reason: 'accountBusy' };
     if (code === 'LAYOUT_ASSISTANT_KEY_USED') return { ok: false, reason: 'keyUsed' };
     if (code === 'LAYOUT_ASSISTANT_NOT_READY') return { ok: false, reason: 'notReady' };
     if (code === 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE') return { ok: false, reason: 'tooLarge' };

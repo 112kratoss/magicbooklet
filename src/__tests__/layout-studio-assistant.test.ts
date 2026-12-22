@@ -247,6 +247,7 @@ describe('a message that is not answered', () => {
       [{ ok: false, reason: 'limited', retryAfterSeconds: 150 }, 'That is a lot of messages. Try again in 3 minutes.', true],
       [{ ok: false, reason: 'limited', retryAfterSeconds: 20 }, 'That is a lot of messages. Try again in a minute.', true],
       [{ ok: false, reason: 'busy' }, 'This message is still being answered.', true],
+      [{ ok: false, reason: 'accountBusy' }, 'Something of yours is still running. Try again when it finishes.', true],
       [{ ok: false, reason: 'notReady' }, 'The assistant is not available yet.', false],
       [{ ok: false, reason: 'tooLarge' }, 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.', false],
       [{ ok: false, reason: 'signedOut' }, 'You are signed out. Sign in again to use the assistant.', false],

@@ -190,6 +190,17 @@ describe('a message that cannot be asked', () => {
     expect(layouts.state.version).toBe(4);
   });
 
+  it('says that something else is still running, not that credits are short, when a short hold is refused beside it', async () => {
+    const { models, dependencies } = world([]);
+    dependencies.usage = { ...dependencies.usage!, hold: vi.fn(async () => ({ ok: false as const, reason: 'pending_elsewhere' as const })) };
+    expect(await message({ dependencies })).toEqual({
+      ok: false,
+      status: 409,
+      body: { error: 'Something of yours is still running. Try again when it finishes.', code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY' },
+    });
+    expect(models.ask).not.toHaveBeenCalled();
+  });
+
   it('opens the way to more credits for an account with none, and asks nobody', async () => {
     const { models, dependencies } = world([], { balance: 0 });
     expect(await message({ dependencies })).toMatchObject({ status: 402, body: { code: 'INSUFFICIENT_CREDITS', requiredCredits: 1, remainingCredits: 0 } });
