@@ -99,7 +99,10 @@ describe('layout history guard migration', () => {
       'and ranked.place > 1',
     ]);
     const record = changed('record_layout_export');
-    expect(record.gone).toEqual(['if found and v_export.project_id = p_project_id and v_export.user_id = p_user_id then']);
+    expect(record.gone).toEqual([
+      'if not found then',
+      'if found and v_export.project_id = p_project_id and v_export.user_id = p_user_id then',
+    ]);
     expect(record.come).toEqual([
       'for v_attempt in 1..2 loop',
       'exit when found;',
@@ -108,6 +111,7 @@ describe('layout history guard migration', () => {
       'if v_attempt = 2 then',
       "raise exception using errcode = 'LAY02',",
       "message = 'record_layout_export: the clip''s record kept changing; try again';",
+      'end if;',
       'end loop;',
     ]);
   });
