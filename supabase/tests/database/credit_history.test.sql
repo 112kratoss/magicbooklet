@@ -388,6 +388,53 @@ select is((select concat_ws(' | ', kind, amount::text, title) from h_advanced wh
   'refund | 13 | Refund: failed Advanced prompt enhancement',
   'given back when nothing was written, it says the Enhance failed');
 
+-- ─── A held charge ──────────────────────────────────────────────────────────
+-- Listed once it has settled, at what it charged (20261222092416): its hold is not a price, so a
+-- message still running and one that failed are not listed. On an account of its own, with two
+-- fixed charges beside them that are listed as they were.
+insert into auth.users (id, email, aud, role, is_anonymous, created_at) values
+  ('c7000006-0000-4000-8000-000000000006', 'credit-history-held@example.invalid', 'authenticated', 'authenticated', false, now());
+update public.profiles set credits = 1000 where id = 'c7000006-0000-4000-8000-000000000006';
+insert into fx select 'held_' || name, (public.start_held_ai_usage_event('c7000006-0000-4000-8000-000000000006', hold, 'layout_assistant', 'kie', 'claude-opus-5.5', null, name, null)->>'event_id')::uuid
+from (values ('running', 300), ('settled', 200), ('failed', 150), ('free', 100)) as messages(name, hold);
+select is(public.settle_held_ai_usage_event((select id from fx where name = 'held_settled'), 12, 'done', '{}'::jsonb)->>'charged_credits', '12',
+  'fixture: a message that used 12 of its 200');
+select is(public.settle_held_ai_usage_event((select id from fx where name = 'held_free'), 0, 'done', '{}'::jsonb)->>'charged_credits', '0',
+  'fixture: a message that used nothing');
+select is(public.settle_ai_usage_event((select id from fx where name = 'held_failed'), 'refunded', null, null, 'provider down')->>'status', 'refunded',
+  'fixture: a message that failed');
+insert into fx select 'fixed_running', (public.start_ai_usage_event('c7000006-0000-4000-8000-000000000006', 6, 'workflow_assistant', 'kie', 'gemini-3-flash', null, 'help', null)->>'event_id')::uuid;
+insert into fx select 'fixed_failed', (public.start_ai_usage_event('c7000006-0000-4000-8000-000000000006', 8, 'workflow_blueprint', 'kie', 'gemini-3-flash', null, 'plan', null)->>'event_id')::uuid;
+select is(public.settle_ai_usage_event((select id from fx where name = 'fixed_failed'), 'refunded', null, null, 'provider down')->>'status', 'refunded',
+  'fixture: a fixed charge that failed');
+create function pg_temp.held_history() returns text[] language sql as $$
+  select array_agg(concat_ws(' | ', kind, amount::text, title) order by amount, title)
+  from public.list_credit_history(array['c7000006-0000-4000-8000-000000000006']::uuid[], null, null, 101)
+$$;
+select is(pg_temp.held_history(),
+  array[
+    'spend | -12 | Layout Studio assistant',
+    'spend | -8 | Workflow blueprint',
+    'spend | -6 | Workflow assistant',
+    'refund | 8 | Refund: failed workflow blueprint'
+  ],
+  'a settled message is a spend of what it used; one running, one that failed and a free one are not listed, and fixed charges are as before');
+select is(public.settle_held_ai_usage_event((select id from fx where name = 'held_running'), 5, 'done', '{}'::jsonb)->>'charged_credits', '5',
+  'fixture: the running message settles');
+select is(pg_temp.held_history(),
+  array[
+    'spend | -12 | Layout Studio assistant',
+    'spend | -8 | Workflow blueprint',
+    'spend | -6 | Workflow assistant',
+    'spend | -5 | Layout Studio assistant',
+    'refund | 8 | Refund: failed workflow blueprint'
+  ],
+  'and is listed from then on');
+select is(
+  (select sum(amount)::int from public.list_credit_history(array['c7000006-0000-4000-8000-000000000006']::uuid[], null, null, 101)),
+  (select credits - 1000 from public.profiles where id = 'c7000006-0000-4000-8000-000000000006'),
+  'with nothing on hold, the entries sum to what left the balance');
+
 -- ─── Closed to clients ──────────────────────────────────────────────────────
 select ok(not has_function_privilege('anon', 'public.list_credit_history(uuid[], timestamp with time zone, text, integer)', 'EXECUTE'),
   'anonymous callers cannot read credit history');
