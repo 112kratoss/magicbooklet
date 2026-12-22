@@ -118,6 +118,7 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'Answer with one JSON object and nothing else: {"reply": "...", "ops": [...]}.',
     '- reply: one or two short plain sentences to the creator, in the language they wrote in, saying what you did, or why you did nothing. No markdown, no JSON, no ids.',
     `- ops: the operations, in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {"op": name, ...its fields}. An empty list when the creator only asks a question, or when what they ask cannot be done here.`,
+    'Where the form you must answer in has "ops_json" in place of "ops", it is that same list written out as a JSON string: always a JSON array, "[]" for no operations and "[{...}]" for one, never a bare object and never an object around the list.',
     'A batch applies whole or not at all: one refused operation undoes the others. A field that is not listed for an operation is refused, and so is an id that is not in the lists below or in LAYOUT. Send what the request needs and leave what is already right as it is.',
     '',
     'WHAT YOU ARE GIVEN',
@@ -206,7 +207,15 @@ const reportText = (reports: readonly LayoutAgentReport[]): string =>
     )
     .join('\n');
 
-/** The message a model answers: the data first, the request last. */
+/**
+ * Said after every request, where it is the last thing read. The system prompt says it too, far
+ * above: in the measured run of 2026-12-22 five of thirteen replies came in another language than
+ * their request (German to English four times).
+ */
+export const LAYOUT_ASSISTANT_REPLY_LANGUAGE_WORDS =
+  'END OF REQUEST. Write "reply" in the language the REQUEST is written in, whatever language the names in LAYOUT or the earlier turns are in.';
+
+/** The message a model answers: the data first, the request last, then the one rule that follows from the request. */
 export function buildLayoutAssistantUserPrompt({
   view,
   docVersion,
@@ -232,6 +241,8 @@ export function buildLayoutAssistantUserPrompt({
     'REQUEST',
     `open shot: ${view.shotId}, in scene ${view.sceneId}`,
     message,
+    '',
+    LAYOUT_ASSISTANT_REPLY_LANGUAGE_WORDS,
   ].join('\n');
 }
 
@@ -277,6 +288,41 @@ export const layoutAssistantPromptBytes = (systemPrompt: string, userPrompt: str
 
 export type LayoutAssistantModelAnswer = { ok: true; reply: string; ops: unknown[] } | { ok: false; error: string };
 
+const kindOf = (value: unknown): string =>
+  value === null ? 'null' : typeof value === 'string' ? 'text that is not a list' : typeof value === 'object' ? 'an object that is not an operation' : `a ${typeof value}`;
+
+/**
+ * The operations a writer sent, where it did not send them as the list asked for. A string is
+ * opened (twice at most, for a string written inside a string, or a whole answer inside one),
+ * one operation alone is a list of one, and a list inside `{ops}` is that list. None of it judges
+ * an operation: `applyLayoutOps` does. In the measured run of 2026-12-22 a request for one
+ * operation came back twice with `ops_json` holding JSON that was not an array.
+ */
+function operationList(value: unknown, opened = 0): unknown[] | 'not_json' | null {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    if (opened >= 2) return null;
+    const text = value.trim();
+    if (text === '') return [];
+    let inside: unknown;
+    try {
+      inside = JSON.parse(text);
+    } catch {
+      return 'not_json';
+    }
+    return operationList(inside, opened + 1);
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const held = value as Record<string, unknown>;
+  if (typeof held.op === 'string') return [held];
+  const list = held.ops ?? held.ops_json;
+  // One level only: `{ops: [...]}`, never a nest of them.
+  if (Array.isArray(list)) return list;
+  // Its string is opened under the same count: a whole answer inside `ops_json` is two strings deep.
+  if (typeof list === 'string') return operationList(list, opened);
+  return null;
+}
+
 /**
  * A model's answer as `{reply, ops}`. The operations are whatever it sent: `applyLayoutOps` is
  * their only judge. A writer held to a strict schema sends them as a string (`ops_json`), since
@@ -292,15 +338,15 @@ export function readLayoutAssistantAnswer(raw: string): LayoutAssistantModelAnsw
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'It was not a JSON object.' };
   const { reply, ops, ops_json: opsJson } = value as Record<string, unknown>;
-  let operations = ops;
-  if (operations === undefined && typeof opsJson === 'string') {
-    try {
-      operations = JSON.parse(opsJson.trim() === '' ? '[]' : opsJson);
-    } catch {
-      return { ok: false, error: 'ops_json was not JSON.' };
-    }
+  // The words a writer is corrected with name the key its own form has.
+  const key = ops === undefined && opsJson !== undefined ? 'ops_json' : 'ops';
+  const sent = key === 'ops' ? ops : opsJson;
+  if (sent === undefined) return { ok: false, error: 'It had no operations: "ops" must be a list, [] when there are none.' };
+  const operations = operationList(sent);
+  if (operations === 'not_json') return { ok: false, error: `${key} was not JSON: it must be a JSON array, like [] or [{"op": "..."}].` };
+  if (operations === null) {
+    return { ok: false, error: `"${key}" must be a JSON array of operations, like [] or [{"op": "..."}]; it held ${kindOf(sent)}.` };
   }
-  if (!Array.isArray(operations)) return { ok: false, error: 'It had no "ops" list.' };
   const said = layoutAssistantReplyText(reply);
   // Operations with no words are still an answer; words are asked for, so no operations and none is not.
   if (said === '' && operations.length === 0) return { ok: false, error: 'It had no "reply" and no operations.' };

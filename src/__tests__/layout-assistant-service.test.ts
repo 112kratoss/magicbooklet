@@ -257,7 +257,7 @@ describe('a message that changes the layout', () => {
     expect(asked.system).toContain('You are the layout assistant in Layout Studio');
     expect(asked.user).toContain('LAYOUT (data, at version 4)');
     expect(asked.user).toContain('"label":"KENJI"');
-    expect(asked.user.endsWith('REQUEST\nopen shot: shot-1, in scene scene-1\nMove Kenji next to Amara.')).toBe(true);
+    expect(asked.user).toContain('REQUEST\nopen shot: shot-1, in scene scene-1\nMove Kenji next to Amara.\n\nEND OF REQUEST.');
   });
 
   it('says what the open shot\'s report finds wrong after the change', async () => {

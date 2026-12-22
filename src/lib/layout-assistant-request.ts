@@ -22,7 +22,14 @@ const SCHEMA_NAME = 'layout_edit';
 const TERRA_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  properties: { reply: { type: 'string' }, ops_json: { type: 'string' } },
+  properties: {
+    reply: { type: 'string' },
+    ops_json: {
+      type: 'string',
+      // The system prompt speaks of "ops", for both writers: this is where Terra is told what its own key holds.
+      description: 'The operations ("ops") as a JSON array written out in this string: "[]" for none, "[{...}]" for one. Always an array.',
+    },
+  },
   required: ['reply', 'ops_json'],
 } as const;
 

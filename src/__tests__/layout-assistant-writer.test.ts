@@ -59,7 +59,16 @@ describe('the request each writer is sent', () => {
           type: 'json_schema',
           name: 'layout_edit',
           strict: true,
-          schema: { type: 'object', additionalProperties: false, properties: { reply: { type: 'string' }, ops_json: { type: 'string' } }, required: ['reply', 'ops_json'] },
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              reply: { type: 'string' },
+              // Told there what the string holds: the system prompt speaks of "ops".
+              ops_json: { type: 'string', description: expect.stringContaining('JSON array') },
+            },
+            required: ['reply', 'ops_json'],
+          },
         },
       },
     });
