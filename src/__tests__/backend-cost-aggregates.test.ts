@@ -58,6 +58,13 @@ const RAW_ROWS = {
     { feature: 'prompt-assist', status: 'succeeded', cost: 4, created_at: hoursAgo(1) },
     { feature: 'prompt-assist', status: 'failed', cost: 6, created_at: hoursAgo(2) },
     { feature: 'caption', status: 'succeeded', cost: 0, created_at: hoursAgo(3) },
+    // A fixed charge counts whatever became of it, and has no hold: null as the column reads.
+    { feature: 'prompt-assist', status: 'pending', cost: 5, held_credits: null, created_at: hoursAgo(1) },
+    { feature: 'prompt-assist', status: 'refunded', cost: 9, held_credits: null, created_at: hoursAgo(2) },
+    // A held one counts once it has settled, at what it charged.
+    { feature: 'held-chat', status: 'pending', cost: 900, held_credits: 900, created_at: hoursAgo(1) },
+    { feature: 'held-chat', status: 'refunded', cost: 700, held_credits: 700, created_at: hoursAgo(2) },
+    { feature: 'held-chat', status: 'succeeded', cost: 12, held_credits: 500, created_at: hoursAgo(3) },
   ],
   provider_dependency_events: [
     { service_name: 'kie', outcome: 'success', duration_ms: 900, created_at: hoursAgo(1), model_id: 'veo-3.1' },
@@ -102,11 +109,11 @@ const AGGREGATE_PAYLOAD = {
     byModel: { unknown: 0, 'veo-3.1': 37, 'nano-banana-2': 11 },
   },
   aiUsage: {
-    rowCount: 3,
-    recentCreditCost: 10,
+    rowCount: 8,
+    recentCreditCost: 36,
     failedCount: 1,
-    byFeature: { caption: 0, 'prompt-assist': 10 },
-    byStatus: { failed: 6, succeeded: 4 },
+    byFeature: { caption: 0, 'held-chat': 12, 'prompt-assist': 24 },
+    byStatus: { failed: 6, pending: 5, refunded: 9, succeeded: 16 },
   },
   providerDependencies: {
     rowCount: 6,
@@ -239,7 +246,7 @@ describe('F15a database-side cost aggregates', () => {
     expect(report.sampling.limit).toBe(0);
     expect(report.sampling.sources).toEqual([
       { source: 'generations', rows: 6, truncated: false },
-      { source: 'ai_usage_events', rows: 3, truncated: false },
+      { source: 'ai_usage_events', rows: 8, truncated: false },
       { source: 'provider_dependency_events', rows: 6, truncated: false },
       { source: 'backend_rate_limits', rows: 5, truncated: false },
       { source: 'storage.objects', rows: 6, truncated: false },
