@@ -33,6 +33,8 @@ import {
   bannedNameReplacements,
   CAST_RULES,
   findBannedNames,
+  hideNames,
+  isPlainWord,
   NO_SEXUAL_CONTENT_RULE,
   rewriteRules,
   SOURCE_WORKS_RULE,
@@ -230,9 +232,9 @@ export function buildMangaReadingPrompt(
     '- page: which picture it is on, from 1.',
     '- box: where its borders are on that picture, each from 0 to 1000 counted from the top left corner.',
     '- moment: one to three sentences in the present tense: who is where, what they do, the look on their face, and what else is moving. Name characters only by screenName. Say what a special move looks like, never what it is called. Say so when the place or the time has changed since the panel before.',
-    '- camera: the framing as it is drawn ("low wide shot from behind", "extreme close-up of one eye").',
+    '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it.',
     '- lines: every balloon and caption in reading order. kind: "speech", "thought", or "narration" for a caption with no speaker. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. words: exactly what it says. spoken: what an actor says in the film: the same line in the same language and script, in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out. "" when nothing is left to say.',
-    '- sounds: each lettered sound effect, as the sound it stands for ("a sword clicking out of its sheath"). Never the lettering itself.',
+    '- sounds: each lettered sound effect, as the sound it stands for, in a few plain words. Never the lettering itself.',
     '- weight: how much the story needs this panel, 1 to 5. 5 for the ones it turns on, 1 for one nobody would miss.',
     '- leaveOut: true for a panel drawn to be suggestive.',
     '',
@@ -327,18 +329,26 @@ export function parseMangaReading(text: string, pageCount: number, options: Read
   }
 
   const direction = readMangaDirection(answer.direction);
+  const sourceWorks = strings(answer.sourceWorks);
+  const otherNames = strings(answer.otherNames);
+  const cast = records(answer.cast).flatMap((member): AnimeStudioCastMember[] => {
+    const screenName = stringOf(member.screenName).toUpperCase();
+    if (!screenName) return [];
+    const sourceNames = strings(member.sourceNames);
+    const look = stringOf(member.look);
+    // A plain word the page uses as a name ("cat") stays in every text, as it does in the engine's casting.
+    const names = sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look }));
+    return [{ sourceNames: names, screenName, look, realPerson: member.realPerson === true }];
+  });
   return {
     direction,
     language: stringOf(answer.language) || 'English',
     pages,
     panels: orderMangaPanels(panels, direction, pages),
-    cast: records(answer.cast).flatMap((member): AnimeStudioCastMember[] => {
-      const screenName = stringOf(member.screenName).toUpperCase();
-      if (!screenName) return [];
-      return [{ sourceNames: strings(member.sourceNames), screenName, look: stringOf(member.look), realPerson: member.realPerson === true }];
-    }),
-    sourceWorks: strings(answer.sourceWorks),
-    otherNames: strings(answer.otherNames),
+    // A model now and then films someone under their own name, which would then stand in for itself.
+    cast: hideNames(cast, { cast, sourceWorks: [...sourceWorks, ...otherNames] }),
+    sourceWorks,
+    otherNames,
     title: stringOf(answer.title).slice(0, 60),
     place: stringOf(answer.place),
     light: stringOf(answer.light),

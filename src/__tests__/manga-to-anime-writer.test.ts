@@ -210,6 +210,21 @@ describe('writing the film', () => {
     expect(scene.reading.cast[0].sourceNames).toContain('Ren');
   });
 
+  it('leaves a plain word the page uses as a name in every text', () => {
+    const stray = { sourceNames: ['cat'], screenName: 'THE STRAY', look: 'A thin black cat with one white paw.', realPerson: false };
+    const reading = parseMangaReading(answer({ cast: [...PAGE.cast, stray] }), 1);
+    expect(reading.cast[2].sourceNames).toEqual([]);
+    expect(mangaNameGuard(reading).text('A black cat watches from the roof.')).toBe('A black cat watches from the roof.');
+  });
+
+  it('never films a character under their own name or their show\'s, when the reading named them so', async () => {
+    // As a real model did with Anime Studio's cast on 2026-12-23: the name replaced by itself.
+    const cast = [{ ...PAGE.cast[0], screenName: 'REN' }, { ...PAGE.cast[1], screenName: 'THE INK AND THUNDER DRAGON' }];
+    const { scene, asks } = await write({}, answer({ cast }));
+    for (const text of [asks[1].user, asks[1].system, scene.scene, scene.framePrompt, scene.brief, scene.title]) expect(text).not.toMatch(NAMES);
+    expect(scene.reading.cast.map(({ screenName }) => screenName)).toEqual(['THE MAIN CHARACTER', 'THE DRAGON']);
+  });
+
   it('films the panels the story turns on, for the whole clip, and opens on the first of them', async () => {
     const { scene } = await write();
     expect(scene.moments.map(({ camera }) => camera)).toEqual(['low wide shot', 'extreme close-up of an eye.', 'wide shot from below']);
