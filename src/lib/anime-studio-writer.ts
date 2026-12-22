@@ -289,33 +289,40 @@ export function parseCastingAnswer(text: string): CastingAnswer {
 }
 
 /**
+ * The cast of a writer's answer, asked for with `CAST_RULES`. Its screen names are the writer's own:
+ * `hideNames` has yet to go over them, which `writeStudioScene` does, and a template that writes by
+ * itself must do.
+ */
+export function readCast(cast: unknown): AnimeStudioCastMember[] {
+  if (!Array.isArray(cast)) return [];
+  return cast.flatMap((entry): AnimeStudioCastMember[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const member = entry as Record<string, unknown>;
+    const screenName = stringOr(member.screenName).toUpperCase();
+    if (!screenName) return [];
+    const sourceNames = stringList(member.sourceNames);
+    const look = stringOr(member.look);
+    return [{
+      sourceNames: sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look })),
+      screenName,
+      look,
+      realPerson: member.realPerson === true,
+    }];
+  });
+}
+
+/**
  * `alwaysDraws` reads the frame prompt whatever the answer says of drawing one, for a template
  * whose film always opens on a frame.
  */
 function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = false): CastingAnswer {
   const scene = stringOr(record.scene);
   if (scene.length < 20) throw new AnimeStudioWriterError('The casting answer had no scene.');
-  const cast = Array.isArray(record.cast)
-    ? record.cast.flatMap((entry): AnimeStudioCastMember[] => {
-      if (!entry || typeof entry !== 'object') return [];
-      const member = entry as Record<string, unknown>;
-      const screenName = stringOr(member.screenName).toUpperCase();
-      if (!screenName) return [];
-      const sourceNames = stringList(member.sourceNames);
-      const look = stringOr(member.look);
-      return [{
-        sourceNames: sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look })),
-        screenName,
-        look,
-        realPerson: member.realPerson === true,
-      }];
-    })
-    : [];
   const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
   return {
     title: stringOr(record.title).slice(0, 60),
-    cast,
+    cast: readCast(record.cast),
     sourceWorks: stringList(record.sourceWorks),
     scene,
     // A frame with no prompt cannot be drawn: the run films without one.
@@ -359,9 +366,10 @@ const NAMES_NOBODY = /^(?:(?:THE|AN?)\b)?[^\p{L}\p{N}]*(?:(?:OF|AND|IN|FROM|WITH
  * Keeps the names of a run's characters and their works out of what its cast is filmed under. The
  * writer is told to, and now and then does not: a real model called the Monkey King THE MONKEY KING
  * (2026-12-23), and a name replaced by itself reaches the video model. What is left of the screen
- * name stays; where that names nobody, or somebody else, a plain name takes its place.
+ * name stays; where that names nobody, or somebody else, a plain name takes its place. `run` is
+ * everybody the run has had, this cast included, and every work.
  */
-function hideNames<Member extends NamedMember>(cast: readonly Member[], run: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>): Member[] {
+export function hideNames<Member extends NamedMember>(cast: readonly Member[], run: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>): Member[] {
   const names = bannedNameReplacements({ cast: run.cast.map(({ sourceNames }) => ({ sourceNames, screenName: '' })), sourceWorks: run.sourceWorks });
   const taken = new Set(cast.map(({ screenName }) => screenName));
   return cast.map((member, index) => {

@@ -5,6 +5,10 @@ vi.mock('server-only', () => ({}));
 import {
   ANIME_STUDIO_CASTING_SCHEMA,
   AnimeStudioWriterError,
+  bannedNameReplacements,
+  hideNames,
+  readCast,
+  stripBannedNames,
   writeStudioScene,
   type AnimeStudioScene,
   type AnimeStudioWriteInput,
@@ -99,6 +103,18 @@ describe('writeStudioScene', () => {
     expect(beside.cast.map(({ screenName }) => screenName)).toEqual(['THE MAIN CHARACTER', 'THE LORD']);
     const plain = await write({}, writers({ ...CASTING, cast: [member('Teacup', 'THE TEACUP'), member('Bram Oates', 'THE MAIN CHARACTER')] }));
     expect(plain.cast.map(({ screenName }) => screenName)).toEqual(['THE SECOND CHARACTER', 'THE MAIN CHARACTER']);
+  });
+
+  it('can be asked to by a template that reads its cast from an answer of its own', () => {
+    const cast = readCast([
+      { sourceNames: ['Teacup'], screenName: 'Teacup', look: 'A porcelain head.', realPerson: false },
+      { sourceNames: ['cat'], screenName: 'the ink and tea cat', look: 'A black cat.' }, { screenName: ' ' }, null, 'nobody',
+    ]);
+    const filmed = hideNames(cast, { cast, sourceWorks: ['Ink and Tea'] });
+    expect(filmed.map(({ screenName, sourceNames }) => [screenName, sourceNames])).toEqual([['THE MAIN CHARACTER', ['Teacup']], ['THE CAT', []]]);
+    expect(stripBannedNames('TEACUP bows. THE INK AND TEA CAT purrs, as a cat does.', bannedNameReplacements({ cast: filmed, sourceWorks: ['Ink and Tea'] })))
+      .toBe('THE MAIN CHARACTER bows. THE CAT purrs, as a cat does.');
+    for (const none of [undefined, null, 'a cast', {}]) expect(readCast(none)).toEqual([]);
   });
 
   it('takes a screen name it dropped out as it stood, in capitals, and leaves the same words alone', async () => {
