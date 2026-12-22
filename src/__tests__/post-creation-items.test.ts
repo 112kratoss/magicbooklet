@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows, databaseError } from '@/__tests__/fixtures/stored-rows';
+import { creationRemovalHideKey } from '@/lib/creation-removal-post-hides';
 import {
   loadCreationStandingElsewhere,
   loadPostCreationAnchors,
@@ -165,6 +166,7 @@ describe('loadCreationStandingElsewhere', () => {
         { post_id: 'post-third', access_mode: 'paid', status: 'draft', retired_at: null },
       ],
       post_media: [{ id: 'none', post_id: 'none', generation_id: null }],
+      admin_post_moderation_actions: [],
     });
     const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [FIRST, SECOND, THIRD]);
     expect([...standing.mature]).toEqual([FIRST]);
@@ -190,12 +192,63 @@ describe('loadCreationStandingElsewhere', () => {
         { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
         { id: 'row-2', post_id: UPLOADED_POST, generation_id: SECOND },
       ],
+      admin_post_moderation_actions: [],
     });
     const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [FIRST, SECOND]);
     expect([...standing.takenDown]).toEqual([FIRST]);
     expect(await loadPostsHoldingCreations(stored.client as unknown as SupabaseClient, [SECOND])).toEqual([
-      { postId: UPLOADED_POST, generationId: SECOND, reviewStatus: 'visible' },
+      { postId: UPLOADED_POST, generationId: SECOND, reviewStatus: 'visible', takenDown: false },
     ]);
+  });
+
+  // Third review of PR 1156, finding 6: an operator removes one take of five, and the removal
+  // hides the post that shows them. That hide is aimed at the removed take. The other four were
+  // read as taken down with it: no new post could hold them and their own posts could not be
+  // shown, with nothing for their creator to do about it but delete the hidden post.
+  it('does not count a post hidden by the removal of one creation against the others it holds', async () => {
+    const removalHide = creationRemovalHideKey({ generationId: FIRST, removedAt: '2026-12-23T01:00:00Z', postId: GROUP_POST, reviewedAt: null });
+    const stored = createStoredRows({
+      posts: [post(GROUP_POST, { review_status: 'hidden' }), post(OWN_POST, { generation_id: FIRST, review_status: 'hidden' })],
+      post_resource_bundles: [],
+      post_media: [
+        { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
+        { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
+      ],
+      admin_post_moderation_actions: [
+        { id: 'a1', post_id: GROUP_POST, action: 'hide', idempotency_key: removalHide, created_at: '2026-12-23T01:00:05Z' },
+        { id: 'a2', post_id: OWN_POST, action: 'hide', idempotency_key: removalHide.replace(GROUP_POST, OWN_POST), created_at: '2026-12-23T01:00:05Z' },
+      ],
+    });
+    const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [FIRST, SECOND]);
+    expect(standing.takenDown.size).toBe(0);
+    expect((await loadPostsHoldingCreations(stored.client as unknown as SupabaseClient, [SECOND]))[0]).toMatchObject({
+      reviewStatus: 'hidden', takenDown: false,
+    });
+  });
+
+  it('counts the post again once an operator takes it down by hand after that', async () => {
+    const removalHide = creationRemovalHideKey({ generationId: FIRST, removedAt: '2026-12-23T01:00:00Z', postId: GROUP_POST, reviewedAt: null });
+    const stored = createStoredRows({
+      posts: [post(GROUP_POST, { review_status: 'hidden' })],
+      post_resource_bundles: [],
+      post_media: [{ id: 'row-2', post_id: GROUP_POST, generation_id: SECOND }],
+      admin_post_moderation_actions: [
+        { id: 'a1', post_id: GROUP_POST, action: 'hide', idempotency_key: removalHide, created_at: '2026-12-23T01:00:05Z' },
+        { id: 'a2', post_id: GROUP_POST, action: 'take_down', idempotency_key: 'by-hand', created_at: '2026-12-24T00:00:00Z' },
+      ],
+    });
+    const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [SECOND]);
+    expect([...standing.takenDown]).toEqual([SECOND]);
+  });
+
+  it('refuses when it cannot read why a post is hidden: a guess would put back what moderation took down', async () => {
+    const stored = createStoredRows({
+      posts: [post(GROUP_POST, { review_status: 'hidden' })],
+      post_resource_bundles: [],
+      post_media: [{ id: 'row-2', post_id: GROUP_POST, generation_id: SECOND }],
+      admin_post_moderation_actions: databaseError('57014', 'canceling statement due to statement timeout'),
+    });
+    await expect(loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [SECOND])).rejects.toBeTruthy();
   });
 
   it('throws on a read that fails, so its callers refuse and never guess', async () => {
@@ -209,9 +262,10 @@ describe('loadCreationStandingElsewhere', () => {
  * creation's own post is refused while a post of several creations holds the creation.
  */
 describe('refuseOwnPostOverPostsOfSeveral', () => {
-  const held = (reviewStatus = 'visible') => createStoredRows({
+  const held = (reviewStatus = 'visible', actions: Array<Record<string, unknown>> = []) => createStoredRows({
     posts: [{ id: GROUP_POST, review_status: reviewStatus }],
     post_media: [{ id: 'row-1', post_id: GROUP_POST, generation_id: FIRST }],
+    admin_post_moderation_actions: actions,
   });
   const ask = (stored: ReturnType<typeof createStoredRows>, options: { sellsRecipe: boolean; goesOnShow: boolean }, generationId: string | null = FIRST) => (
     refuseOwnPostOverPostsOfSeveral(stored.client as unknown as SupabaseClient, { generationId, ...options })
@@ -232,6 +286,14 @@ describe('refuseOwnPostOverPostsOfSeveral', () => {
     expect(await ask(held('hidden'), { sellsRecipe: false, goesOnShow: true })).toMatchObject({
       ok: false, status: 400, body: { code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE },
     });
+  });
+
+  it('lets it go on show while that post is down only for the removal of another creation it holds', async () => {
+    const removalHide = creationRemovalHideKey({ generationId: SECOND, removedAt: '2026-12-23T01:00:00Z', postId: GROUP_POST, reviewedAt: null });
+    const stored = held('hidden', [
+      { id: 'a1', post_id: GROUP_POST, action: 'hide', idempotency_key: removalHide, created_at: '2026-12-23T01:00:05Z' },
+    ]);
+    expect(await ask(stored, { sellsRecipe: false, goesOnShow: true })).toBeNull();
   });
 
   it('reads nothing for a save that neither sells nor shows, or a post with no creation', async () => {
@@ -297,6 +359,7 @@ describe('refuseShowingPostOfSeveral', () => {
       { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
     ],
     generations: [creation(FIRST), creation(SECOND)],
+    admin_post_moderation_actions: [],
     ...overrides,
   });
   const ask = (stored: ReturnType<typeof createStoredRows>) => refuseShowingPostOfSeveral(stored.client as unknown as SupabaseClient, GROUP_POST);

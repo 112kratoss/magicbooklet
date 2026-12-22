@@ -61,4 +61,22 @@ describe('PostModerationControls', () => {
     expect(retryBody.idempotencyKey).toBe(SUBMISSION_ID);
     expect(refreshMock).toHaveBeenCalledOnce();
   });
+
+  // Third review of PR 1156, finding 4: the answer named the other posts that show the same
+  // creation and the form never read it.
+  it('says how many other posts still show the same creation after a hide', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'applied', action: 'hide', postsShowingSameCreations: ['a', 'b'] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<PostModerationControls postId={POST_ID} reviewStatus="visible" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    fireEvent.change(screen.getByLabelText('Reason (required)'), { target: { value: 'Looks wrong.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm hide' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/STILL ON SHOW: 2 other posts of this creator show the same creation/)).toBeInTheDocument();
+  });
 });

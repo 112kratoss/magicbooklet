@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { idsInReads, loadCreationRemovalHides } from '@/lib/creation-removal-post-hides';
 import {
   CREATION_FREE_ELSEWHERE,
   CREATION_FREE_ELSEWHERE_CODE,
@@ -140,7 +141,9 @@ export async function loadPostCreationAnchors(
  *   is the paid recipe of a post that is private or archived for now, on sale the moment that post
  *   is shown again. Paid stays paid (owner, 2026-11-05) in whichever order the two posts are made.
  * - `takenDown`: moderation hid a post that shows it, its own or one of several creations. Hiding
- *   marks the post, not the creation, so the creation's own flag is clean.
+ *   marks the post, not the creation, so the creation's own flag is clean. A post hidden by the
+ *   removal of one creation is no ruling on the others it holds (third review, finding 6): that
+ *   hide is left out here, and the removed creation is kept out by its own mark.
  * - `mature`: its own post is marked mature, by its creator or by the content check.
  *
  * A failed read throws: every caller refuses on it, since a guess either gives a sold prompt away
@@ -162,11 +165,18 @@ export async function loadCreationStandingElsewhere(
     .in('generation_id', ids);
   if (ownPosts.error) throw ownPosts.error;
   const creationOfOwnPost = new Map<string, string>();
+  const hiddenOwnPosts = new Map<string, string>();
   for (const post of (ownPosts.data ?? []) as Array<{ id: string; generation_id: string | null; is_nsfw: boolean | null; review_status: string | null }>) {
     if (!post.generation_id) continue;
     creationOfOwnPost.set(post.id, post.generation_id);
     if (post.is_nsfw === true) standing.mature.add(post.generation_id);
-    if (post.review_status === 'hidden') standing.takenDown.add(post.generation_id);
+    if (post.review_status === 'hidden') hiddenOwnPosts.set(post.id, post.generation_id);
+  }
+  if (hiddenOwnPosts.size > 0) {
+    const hiddenByRemoval = await loadCreationRemovalHides(adminSupabase, [...hiddenOwnPosts.keys()]);
+    for (const [postId, generationId] of hiddenOwnPosts) {
+      if (!hiddenByRemoval.has(postId)) standing.takenDown.add(generationId);
+    }
   }
 
   if (creationOfOwnPost.size > 0) {
@@ -183,13 +193,20 @@ export async function loadCreationStandingElsewhere(
 
   const holding = await loadPostsHoldingCreations(adminSupabase, ids);
   for (const post of holding) {
-    if (post.reviewStatus === 'hidden') standing.takenDown.add(post.generationId);
+    if (post.takenDown) standing.takenDown.add(post.generationId);
   }
   return standing;
 }
 
-/** A post of several creations that holds a creation, with what a caller asks of that post. */
-export type PostHoldingCreation = { postId: string; generationId: string; reviewStatus: string | null };
+/** Rows asked for in one read of the posts that hold a creation: under the Data API's cap of 1,000. */
+const HOLDING_ROWS_PER_READ = 1000;
+
+/**
+ * A post of several creations that holds a creation, with what a caller asks of that post.
+ * `takenDown`: moderation has the post down by a ruling on the post itself, which counts against
+ * every creation it holds. Not so for a post hidden by the removal of one of its creations.
+ */
+export type PostHoldingCreation = { postId: string; generationId: string; reviewStatus: string | null; takenDown: boolean };
 
 /**
  * The posts of several creations that hold any of these creations, one entry for each pair. A
@@ -201,26 +218,49 @@ export async function loadPostsHoldingCreations(
 ): Promise<PostHoldingCreation[]> {
   const ids = [...new Set(generationIds)].filter((id) => UUID_PATTERN.test(id));
   if (ids.length === 0) return [];
-  const held = await adminSupabase.from('post_media').select('post_id, generation_id').in('generation_id', ids);
-  if (held.error) {
-    if (isMissingColumn(held.error)) return [];
-    throw held.error;
+  // Read to the end, and the posts in lists short enough for one request: a post left unread is
+  // a taken-down post nobody asked about.
+  const pairs: Array<{ post_id: string; generation_id: string }> = [];
+  for (let from = 0; ; from += HOLDING_ROWS_PER_READ) {
+    const held = await adminSupabase
+      .from('post_media')
+      .select('post_id, generation_id')
+      .in('generation_id', ids)
+      .order('id', { ascending: true })
+      .range(from, from + HOLDING_ROWS_PER_READ - 1);
+    if (held.error) {
+      if (isMissingColumn(held.error)) return [];
+      throw held.error;
+    }
+    const rows = (held.data ?? []) as Array<{ post_id: string; generation_id: string | null }>;
+    pairs.push(...rows.filter((row): row is { post_id: string; generation_id: string } => Boolean(row.generation_id)));
+    if (rows.length < HOLDING_ROWS_PER_READ) break;
   }
-  const pairs = ((held.data ?? []) as Array<{ post_id: string; generation_id: string | null }>)
-    .filter((row): row is { post_id: string; generation_id: string } => Boolean(row.generation_id));
   if (pairs.length === 0) return [];
-  const posts = await adminSupabase
-    .from('posts')
-    .select('id, review_status')
-    .in('id', [...new Set(pairs.map((pair) => pair.post_id))]);
-  if (posts.error) throw posts.error;
-  const reviewStatusOf = new Map(
-    ((posts.data ?? []) as Array<{ id: string; review_status: string | null }>).map((post) => [post.id, post.review_status]),
-  );
+  const reviewStatusOf = new Map<string, string | null>();
+  for (const postIds of idsInReads([...new Set(pairs.map((pair) => pair.post_id))])) {
+    const posts = await adminSupabase.from('posts').select('id, review_status').in('id', postIds);
+    if (posts.error) throw posts.error;
+    for (const post of (posts.data ?? []) as Array<{ id: string; review_status: string | null }>) {
+      reviewStatusOf.set(post.id, post.review_status);
+    }
+  }
+  const hiddenPostIds = [...reviewStatusOf].filter(([, reviewStatus]) => reviewStatus === 'hidden').map(([postId]) => postId);
+  const hiddenByRemoval = hiddenPostIds.length > 0
+    ? await loadCreationRemovalHides(adminSupabase, hiddenPostIds)
+    : new Map<string, string>();
   // A media row whose post is gone is on its way out with it: it holds nothing.
   return pairs
     .filter((pair) => reviewStatusOf.has(pair.post_id))
-    .map((pair) => ({ postId: pair.post_id, generationId: pair.generation_id, reviewStatus: reviewStatusOf.get(pair.post_id) ?? null }));
+    .map((pair) => {
+      const reviewStatus = reviewStatusOf.get(pair.post_id) ?? null;
+      return {
+        postId: pair.post_id,
+        generationId: pair.generation_id,
+        reviewStatus,
+        takenDown: reviewStatus === 'hidden' && !hiddenByRemoval.has(pair.post_id),
+      };
+    });
 }
 
 export type OwnPostRefusal = {
@@ -267,7 +307,7 @@ export async function refuseOwnPostOverPostsOfSeveral(
     logBackendError('failed_to_read_posts_holding_creation', { error });
     return { ok: false, status: 500, body: { error: 'Could not check where else this creation is posted. Try again.' } };
   }
-  if (goesOnShow && holding.some((post) => post.reviewStatus === 'hidden')) {
+  if (goesOnShow && holding.some((post) => post.takenDown)) {
     return { ok: false, status: 400, body: { error: CREATION_TAKEN_DOWN_ELSEWHERE, code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } };
   }
   if (sellsRecipe && holding.length > 0) {

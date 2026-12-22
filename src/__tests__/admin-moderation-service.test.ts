@@ -18,6 +18,7 @@ vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
 vi.mock('@/lib/moderation-ops', () => moderationOpsMocks);
 
 import {
+  applyAdminCreationModeration,
   applyAdminPostModeration,
   applyAdminPostReportDecision,
   applyAdminSubjectReportDecision,
@@ -398,5 +399,60 @@ describe('applyAdminPostModeration', () => {
       reason: 'policy 4.2',
       idempotencyKey: 'key-stable',
     });
+  });
+});
+
+// Third review of PR 1156, finding 3. A removal hides the posts that hold the creation, and a
+// hidden post stays on the cached feeds and its own cached page until they are revalidated. The
+// console's post hide expires them; the removal, which makes the same hides, expired nothing.
+describe('applyAdminCreationModeration', () => {
+  const CREATION_ID = '50000000-0000-4000-8000-000000000005';
+  const options = { generationId: CREATION_ID, reviewerId: REVIEWER_ID, reason: 'policy 4.2', idempotencyKey: 'key-1' };
+  const answering = (status: string, action: 'remove' | 'restore') => vi.fn(async () => ({
+    status: status as 'applied', actionId: 'a1', action, error: null, hiddenPostIds: [POST_ID],
+  }));
+
+  beforeEach(() => {
+    cacheMocks.invalidateShowcaseFeedCache.mockClear();
+    cacheMocks.invalidateShowcaseFeedAndRefreshEveryPage.mockClear();
+  });
+
+  it('expires the cached pages after a removal, a repeated one included', async () => {
+    for (const status of ['applied', 'already_applied']) {
+      cacheMocks.invalidateShowcaseFeedCache.mockClear();
+      const apply = answering(status, 'remove');
+      const result = await applyAdminCreationModeration(client, { ...options, action: 'remove' }, apply);
+      expect(apply).toHaveBeenCalledWith(client, { ...options, action: 'remove' });
+      expect(result.hiddenPostIds).toEqual([POST_ID]);
+      expect(cacheMocks.invalidateShowcaseFeedCache, status).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('expires them when a removal fails, since it may have hidden some posts first, and passes the error on', async () => {
+    const failure = new Error('1 of 3 posts that hold the removed creation could not be hidden');
+    const apply = vi.fn(async () => { throw failure; });
+    await expect(applyAdminCreationModeration(client, { ...options, action: 'remove' }, apply)).rejects.toBe(failure);
+    expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires nothing for a removal that was refused, or for a restore that brought no post back', async () => {
+    await applyAdminCreationModeration(client, { ...options, action: 'remove' }, answering('invalid', 'remove'));
+    await applyAdminCreationModeration(client, { ...options, action: 'remove' }, answering('not_found', 'remove'));
+    await applyAdminCreationModeration(client, { ...options, action: 'restore' }, answering('applied', 'restore'));
+    expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
+    expect(cacheMocks.invalidateShowcaseFeedAndRefreshEveryPage).not.toHaveBeenCalled();
+  });
+
+  it('drops the not-founds of the posts a restore brought back, and of the creation’s own address', async () => {
+    const apply = vi.fn(async () => ({ status: 'applied' as const, actionId: 'a2', action: 'restore' as const, error: null, restoredPostIds: [POST_ID] }));
+    await applyAdminCreationModeration(client, { ...options, action: 'restore' }, apply);
+    expect(cacheMocks.invalidateShowcaseFeedAndRefreshEveryPage).toHaveBeenCalledWith({ postIds: [POST_ID, CREATION_ID] });
+    expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
+  });
+
+  it('expires the cached pages when a restore fails too: its own post may have come back and gone again', async () => {
+    const failing = vi.fn(async () => { throw new Error('rpc failed'); });
+    await expect(applyAdminCreationModeration(client, { ...options, action: 'restore' }, failing)).rejects.toThrow('rpc failed');
+    expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
   });
 });

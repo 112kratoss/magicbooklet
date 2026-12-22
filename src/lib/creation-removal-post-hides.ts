@@ -1,0 +1,101 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+/**
+ * The post hides an operator's removal of a creation makes (multi-creation posts; third review of
+ * PR 1156): how such a hide is keyed and worded, and how a later read tells one from a hide an
+ * operator made by hand.
+ *
+ * A removal hides every post that holds the creation (`hidePostsShowingRemovedCreation`). That
+ * hide is aimed at one creation, so it is not a ruling on the post's other creations: the rule
+ * that keeps a taken-down post's creations out of other posts (`loadCreationStandingElsewhere`)
+ * leaves these hides out, and the removed creation is kept out by its own mark.
+ *
+ * Not `server-only`: `moderation-ops.ts` reads this and is also driven by the tsx ops CLI.
+ */
+
+const KEY_PREFIX = 'creation-removal:';
+const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+/** PostgREST puts an `in()` list in the URL: a few hundred ids are too long for one request. */
+const IDS_PER_READ = 100;
+
+/** What every such hide's audit row opens with, before the operator's own reason for the removal. */
+export const CREATION_REMOVAL_HIDE_REASON = 'Shows a creation removed by moderation.';
+
+/**
+ * The key of one post's hide for one removal. `reviewedAt` is the post's last moderation action as
+ * read before the hide: two requests for the same removal read the same value and so record one
+ * hide, while a post an operator restored since reads a later one and can be hidden again.
+ */
+export function creationRemovalHideKey(hide: {
+  generationId: string;
+  removedAt: string;
+  postId: string;
+  reviewedAt: string | null;
+}): string {
+  return `${KEY_PREFIX}${hide.generationId}:${hide.removedAt}:${hide.postId}:${hide.reviewedAt ?? 'unreviewed'}`;
+}
+
+/**
+ * The key of the restore that undoes one such hide, when the creation it was made for is restored.
+ * From the hide's own key, so each hide is undone once however often the restore is sent.
+ */
+export function creationRestoreKeyFor(hideKey: string): string {
+  return `creation-restore:${hideKey.slice(KEY_PREFIX.length)}`;
+}
+
+/** What the audit row of such a restore opens with, before the operator's reason. */
+export const CREATION_RESTORE_REASON = 'Hidden for a creation whose removal was undone.';
+
+/** The creation a hide was made for, from its key; null for a hide made by hand. */
+export function creationOfRemovalHideKey(key: string | null | undefined): string | null {
+  if (!key?.startsWith(KEY_PREFIX)) return null;
+  const generationId = key.slice(KEY_PREFIX.length, KEY_PREFIX.length + 36);
+  return UUID_PATTERN.test(generationId) ? generationId : null;
+}
+
+/** `ids` in lists short enough for one request each. */
+export function idsInReads<T>(ids: readonly T[]): T[][] {
+  const reads: T[][] = [];
+  for (let start = 0; start < ids.length; start += IDS_PER_READ) reads.push(ids.slice(start, start + IDS_PER_READ));
+  return reads;
+}
+
+type HideActionRow = { id: string; post_id: string; idempotency_key: string | null; created_at: string | null };
+
+/** A post's latest hide, where a removal made it: the creation it was made for, and the hide's key. */
+export type CreationRemovalHide = { generationId: string; hideKey: string };
+
+/**
+ * For each of these posts whose latest hide or take-down was made by a removal: that hide. A post
+ * last taken down by hand is left out, as is one never taken down. A failed read throws.
+ */
+export async function loadCreationRemovalHides(
+  supabase: SupabaseClient,
+  postIds: readonly string[],
+): Promise<Map<string, CreationRemovalHide>> {
+  const hides = new Map<string, CreationRemovalHide>();
+  const ids = [...new Set(postIds)].filter((id) => UUID_PATTERN.test(id));
+  for (const read of idsInReads(ids)) {
+    const { data, error } = await supabase
+      .from('admin_post_moderation_actions')
+      .select('id, post_id, idempotency_key, created_at')
+      .in('post_id', read)
+      .in('action', ['hide', 'take_down'])
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    const latest = new Map<string, HideActionRow>();
+    for (const row of (data ?? []) as HideActionRow[]) {
+      const held = latest.get(row.post_id);
+      // Newest first, as the restore's own "most recent removal" reads them (created_at, then id).
+      const isNewer = !held
+        || (row.created_at ?? '') > (held.created_at ?? '')
+        || ((row.created_at ?? '') === (held.created_at ?? '') && row.id > held.id);
+      if (isNewer) latest.set(row.post_id, row);
+    }
+    for (const [postId, row] of latest) {
+      const generationId = creationOfRemovalHideKey(row.idempotency_key);
+      if (generationId && row.idempotency_key) hides.set(postId, { generationId, hideKey: row.idempotency_key });
+    }
+  }
+  return hides;
+}

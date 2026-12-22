@@ -142,6 +142,8 @@ function createAdminClientMock(
     /** The creation's existing post and its stored recipe row. */
     storedPost?: Record<string, unknown> | null;
     storedBundle?: Record<string, unknown> | null;
+    /** The posts of several creations that hold the creation, as `posts` rows (id, review_status). */
+    postsHoldingCreation?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const removeMock = vi.fn(async () => ({ data: null, error: null }));
@@ -178,6 +180,14 @@ function createAdminClientMock(
               const query = {
                 eq: vi.fn(() => query),
                 maybeSingle: vi.fn(async () => ({ data: selected, error: null })),
+                // The reads a creation's standing on its other posts makes: the posts of several
+                // by id, and the creation's own post and its recipe by what they belong to.
+                in: vi.fn(async (column: string) => ({
+                  data: table === 'posts' && column === 'id'
+                    ? options.postsHoldingCreation ?? []
+                    : (selected ? [selected] : []),
+                  error: null,
+                })),
               };
               return query;
             }),
@@ -190,6 +200,15 @@ function createAdminClientMock(
           return {
             select: vi.fn(() => ({
               eq: vi.fn(async () => ({ data: options.postMediaRows ?? [], error: null })),
+              // The posts of several that hold a creation (`loadPostsHoldingCreations`).
+              in: vi.fn((_column: string, generationIds: string[]) => ({
+                order: vi.fn(() => ({
+                  range: vi.fn(async () => ({
+                    data: (options.postsHoldingCreation ?? []).map((post) => ({ post_id: post.id, generation_id: generationIds[0] })),
+                    error: null,
+                  })),
+                })),
+              })),
             })),
             delete: vi.fn(() => ({
               in: vi.fn((_column: string, ids: string[]) => ({
@@ -202,6 +221,12 @@ function createAdminClientMock(
               })),
             })),
           };
+        }
+
+        // Why a hidden post of several is down: none of these was hidden for a removal.
+        if (table === 'admin_post_moderation_actions') {
+          const actions = { in: vi.fn(() => actions), order: vi.fn(async () => ({ data: [], error: null })) };
+          return { select: vi.fn(() => actions) };
         }
 
         if (table !== 'generations') {
@@ -1841,6 +1866,108 @@ describe('publishGenerationToShowcaseForRoute', () => {
       expect(result).toMatchObject({ ok: true });
       expect(marketplaceQuality).toHaveBeenCalledWith(expect.objectContaining({ bundle: null }));
       expect(publish).toHaveBeenCalled();
+    });
+  });
+
+  // The second review of PR 1156, finding 3, as a publish and not as words in the source (third
+  // review, finding 9). A post of several shares a creation's exact prompt free, so the creation's
+  // own post sells no recipe while such a post holds it. A recipe its creator took down after a
+  // sale keeps its row and sells nothing: that row was read as on sale, and refused every change
+  // of the post's visibility, making it private included.
+  describe('a creation that a post of several holds, republished with its stored recipe left in place', () => {
+    const CREATION = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const OWN_POST = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const GROUP_POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const generation = {
+      id: CREATION,
+      user_id: 'user-1',
+      status: 'succeeded',
+      model: 'nano-banana-2',
+      category: 'image',
+      creation_mode: null,
+      output_url: 'generated_images/user-1/example.jpg',
+      showcase_asset_path: null,
+      title: 'Lighthouse in a storm',
+      description: null,
+      prompt: 'Original prompt',
+    };
+    const storedPost = {
+      id: OWN_POST,
+      generation_id: CREATION,
+      visibility: 'unlisted',
+      title: 'Lighthouse in a storm',
+      description: null,
+      prompt: null,
+      body: null,
+      category: 'image',
+      is_nsfw: false,
+      review_status: 'visible',
+    };
+    const paidRecipe = (overrides: Record<string, unknown> = {}) => ({
+      post_id: OWN_POST,
+      access_mode: 'paid',
+      status: 'draft',
+      retired_at: null,
+      sales_count: 0,
+      free_unlock_count: 0,
+      summary: 'A recipe that was sold.',
+      preview_text: 'A clear preview of what the recipe holds.',
+      prompt_text: 'The prompt it sells.',
+      notes_markdown: null,
+      workflow_share_url: null,
+      workflow_snapshot: null,
+      attachments: [],
+      allow_remix: true,
+      price_usd_cents: 900,
+      resource_sections: [],
+      resource_items: [],
+      ...overrides,
+    });
+    const republish = (visibility: 'public' | 'unlisted' | 'private', storedBundle: Record<string, unknown>, holding = [{ id: GROUP_POST, review_status: 'visible' }]) => {
+      const publish = vi.fn(async () => ({ postId: OWN_POST, visibility, bundleId: 'bundle-1', bundleStatus: 'draft' as const }));
+      return publishGenerationToShowcaseForRoute({
+        adminSupabase: createAdminClientMock(generation, null, { storedPost, storedBundle, postsHoldingCreation: holding }).client,
+        body: { generationId: CREATION, visibility },
+        userId: 'user-1',
+        dependencies: {
+          ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+            outputUrl: mediaGeneration.outputUrl,
+            createdLocation: null,
+          })),
+          listSourceToolsCatalog: vi.fn(async () => [
+            { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+          ]),
+          ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+          requestPostEmbedding: vi.fn(async () => undefined),
+          checkPostContent: vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          publishGenerationPostWithResourceBundleAtomically: publish,
+          removeGenerationShowcaseDerivative: vi.fn(async () => undefined),
+        } as unknown as Partial<ShowcasePublishServiceDependencies>,
+      }).then((result) => ({ result, publish }));
+    };
+
+    it('is refused on show while that recipe is paid and not taken down', async () => {
+      const { result, publish } = await republish('public', paidRecipe());
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_FREE_ELSEWHERE', field: 'resourceBundle' } });
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    it('goes on show once its creator has taken that recipe down', async () => {
+      const { result, publish } = await republish('public', paidRecipe({ status: 'retired', retired_at: '2026-12-01T00:00:00Z' }));
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      expect(publish).toHaveBeenCalled();
+    });
+
+    it('goes on show where no post of several holds the creation', async () => {
+      const { result } = await republish('public', paidRecipe(), []);
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    });
+
+    it('is refused on show while moderation has that post of several down', async () => {
+      const { result, publish } = await republish('public', paidRecipe({ access_mode: 'free', price_usd_cents: 0 }), [{ id: GROUP_POST, review_status: 'hidden' }]);
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+      expect(publish).not.toHaveBeenCalled();
     });
   });
 

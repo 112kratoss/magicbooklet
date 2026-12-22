@@ -3,6 +3,11 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
+  applyAdminGenerationModeration,
+  type AdminGenerationModerationAction,
+  type AdminGenerationModerationResult,
+} from '@/lib/admin-generation-moderation-service';
+import {
   applyPostModerationAction,
   listOpenModerationReports,
   listResolvedModerationReports,
@@ -265,6 +270,46 @@ export async function applyAdminPostModeration(
     }
   }
 
+  return result;
+}
+
+/**
+ * An operator's removal or restore of a creation, with the cached pages it has to expire (third
+ * review of PR 1156, finding 3).
+ *
+ * A removal hides every post that holds the creation, and a hidden post stays on the cached feeds
+ * and on its own cached page until their tags are revalidated: the signed-out home for up to 15
+ * minutes, the post's page for up to an hour. The console's own post hide expires them above; the
+ * removal, which makes the same hides, expired nothing. A restore brings those posts back, and is
+ * treated as a post's restore is: each post's page, and the creation's address, may hold a
+ * not-found since the hide. Either one that failed may have changed some posts first.
+ *
+ * Here for the reason given above: `moderation-ops.ts` is also driven by the tsx ops CLI.
+ */
+export async function applyAdminCreationModeration(
+  client: SupabaseClient,
+  options: {
+    generationId: string;
+    reviewerId: string;
+    action: AdminGenerationModerationAction;
+    reason: string;
+    idempotencyKey?: string;
+  },
+  apply: typeof applyAdminGenerationModeration = applyAdminGenerationModeration,
+): Promise<AdminGenerationModerationResult> {
+  let result: AdminGenerationModerationResult;
+  try {
+    result = await apply(client, options);
+  } catch (error) {
+    invalidateFeedAfterFailure();
+    throw error;
+  }
+  const stands = result.status === 'applied' || result.status === 'already_applied';
+  if (stands && options.action === 'remove') {
+    invalidateShowcaseFeedCache();
+  } else if (stands && (result.restoredPostIds?.length ?? 0) > 0) {
+    invalidateShowcaseFeedAndRefreshEveryPage({ postIds: [...(result.restoredPostIds ?? []), options.generationId] });
+  }
   return result;
 }
 

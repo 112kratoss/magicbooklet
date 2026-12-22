@@ -138,11 +138,32 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
     } else if (path.endsWith('/generations')) {
       const id = randomUUID(); generationIds.push(id); expectedActions.generations=2;
       await db.query("insert into public.generations(id,user_id,status,model,category,cost,is_public) values($1,$2,'succeeded','audit-inert','image',0,true)", [id,reviewerId]);
+      // The posts that hold the creation (third review of PR 1156): its own post, a post of
+      // several on show and one that is private. A removal hides all three, each by the post's
+      // own moderation action, and the creation's restore brings all three back, each by its own.
+      const ownPost = randomUUID(), groupPost = randomUUID(), privatePost = randomUUID(); postIds.push(ownPost, groupPost, privatePost); expectedActions.posts=6;
+      const held = [ownPost, groupPost, privatePost].sort();
+      const post = "insert into public.posts(id,user_id,generation_id,visibility,category,source_kind,review_status,post_format,title,body) values($1,$2,$3,$4,'text','external','visible','text','Fixture','Fixture body long enough for public text.')";
+      await db.query(post, [ownPost,reviewerId,id,'public']); await db.query(post, [groupPost,reviewerId,null,'public']); await db.query(post, [privatePost,reviewerId,null,'private']);
+      for (const postId of [groupPost, privatePost]) await db.query("insert into public.post_media(post_id,media_kind,storage_path,generation_id) values($1,'image',$2,$3)", [postId,`private-posts/${postId}/0/fixture.png`,id]);
+      const reviewStatuses = async () => (await db.query('select review_status from public.posts where id=any($1::uuid[])', [held])).rows.map((row) => row.review_status);
       const body = {generationId:id,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()};
-      expect(await invoke(body)).toMatchObject({status:'applied'}); expect(await invoke(body)).toMatchObject({status:'already_applied'});
+      const first = await invoke(body); expect(first).toMatchObject({status:'applied'}); expect([...first.hiddenPostIds].sort()).toEqual(held);
+      expect(await reviewStatuses()).toEqual(['hidden','hidden','hidden']);
+      // The same request again, and the removal sent with a new key: done, with nothing left to hide.
+      const again = await invoke(body); expect(again).toMatchObject({status:'already_applied'}); expect(again.hiddenPostIds).toBeUndefined();
+      expect(await invoke({...body,idempotencyKey:randomUUID()})).toMatchObject({status:'already_applied',action:'remove'});
+      expect((await db.query("select count(*)::int as hides from public.admin_post_moderation_actions where post_id=any($1::uuid[]) and action='hide' and idempotency_key like 'creation-removal:'||$2||':%'", [held,id])).rows[0]).toEqual({hides:3});
       const removed = (await db.query('select moderation_removed_by,is_public from public.generations where id=$1', [id])).rows[0]; expect(removed).toEqual({moderation_removed_by:reviewerId,is_public:false});
-      await invoke({...body,action:'restore',idempotencyKey:randomUUID()});
+      // A post is not restored while it holds the removed creation.
+      const restorePost = (postId: string) => postAdminPostModeration(request('/api/admin/moderation/posts', JSON.stringify({postId,action:'restore',reason:'Fixture restore',idempotencyKey:randomUUID()})));
+      const refused = await restorePost(groupPost); expect(refused.status).toBe(409); expect((await refused.json()).error).toMatch(/restore the creation/);
+      // The creation's restore: its own post first (the database refuses to make a creation public
+      // again while its own post is hidden), then the creation, then the rest.
+      const restored = await invoke({...body,action:'restore',idempotencyKey:randomUUID()}); expect(restored).toMatchObject({status:'applied'}); expect([...restored.restoredPostIds].sort()).toEqual(held); expect(restored.postsStillHiddenIds).toBeUndefined();
       expect((await db.query('select moderation_removed_at,moderation_removed_by,is_public from public.generations where id=$1', [id])).rows[0]).toEqual({moderation_removed_at:null,moderation_removed_by:null,is_public:true});
+      expect(await reviewStatuses()).toEqual(['visible','visible','visible']);
+      expect((await db.query("select count(*)::int as restores from public.admin_post_moderation_actions where post_id=any($1::uuid[]) and action='restore' and idempotency_key like 'creation-restore:'||$2||':%'", [held,id])).rows[0]).toEqual({restores:3});
     } else if (path.endsWith('/sanctions')) {
       const made = await admin.auth.admin.createUser({email:`admin-moderation-audit-${randomUUID()}@example.invalid`,password:randomUUID()+'aZ7!',email_confirm:true}); expect(made.error).toBeNull(); const id=made.data.user!.id; fixtureUsers.push(id);
       await db.query('update public.profiles set credits=500,promotional_credits=0 where id=$1', [id]); expectedActions.sanctions=2;

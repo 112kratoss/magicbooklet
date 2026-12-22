@@ -4,10 +4,8 @@ import { NextResponse } from 'next/server';
 
 import { authenticateAdminRequest } from '@/lib/admin-auth';
 import { setContactMessageHandled } from '@/lib/admin-contact-triage-service';
-import {
-  applyAdminGenerationModeration,
-  type AdminGenerationModerationAction,
-} from '@/lib/admin-generation-moderation-service';
+import type { AdminGenerationModerationAction } from '@/lib/admin-generation-moderation-service';
+import { applyAdminCreationModeration } from '@/lib/admin-moderation-service';
 import { API_CACHE_CONTROL, createApiResponseHeaders, getApiRequestId } from '@/lib/api-cache';
 import { logBackendRouteError } from '@/lib/backend-logger';
 import {
@@ -16,6 +14,7 @@ import {
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { RemovedCreationPostsStillUpError } from '@/lib/moderation-ops';
 import { createServiceClient } from '@/lib/server-helpers';
 
 /**
@@ -100,9 +99,29 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
       );
     }
 
-    const result = await applyAdminGenerationModeration(client, {
-      generationId, reviewerId, action, reason, idempotencyKey,
-    });
+    let result: Awaited<ReturnType<typeof applyAdminCreationModeration>>;
+    try {
+      result = await applyAdminCreationModeration(client, {
+        generationId, reviewerId, action, reason, idempotencyKey,
+      });
+    } catch (error) {
+      // The removal stands and some of its posts are still up: said as that, since the catch-all
+      // below would blame the migrations and the operator's next press is what finishes it.
+      if (!(error instanceof RemovedCreationPostsStillUpError)) throw error;
+      logBackendRouteError(JSON.stringify({
+        level: 'error',
+        msg: 'admin_generation_removal_left_posts_up',
+        requestId: getApiRequestId(request),
+        error: error.message,
+      }));
+      return NextResponse.json(
+        {
+          error: `The creation is removed, but ${error.stillUp} of the ${error.total} posts that hold it could not be hidden. Confirm again to finish.`,
+          code: 'REMOVED_CREATION_POSTS_STILL_UP',
+        },
+        { status: 500, headers },
+      );
+    }
 
     if (result.status === 'invalid') {
       return NextResponse.json({ error: result.error ?? 'Rejected.' }, { status: 400, headers });

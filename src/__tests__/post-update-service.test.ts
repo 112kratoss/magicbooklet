@@ -829,9 +829,13 @@ describe('updateOwnerPostForRoute', () => {
       { id: 'gen-2', prompt: 'the second creation’s prompt' },
     ];
 
-    async function save(body: Record<string, unknown>, creations: Array<Record<string, unknown>> = creationRows) {
+    async function save(
+      body: Record<string, unknown>,
+      creations: Array<Record<string, unknown>> = creationRows,
+      stored: Record<string, unknown> = {},
+    ) {
       const { client } = createSupabaseMock({
-        post: groupPost,
+        post: { ...groupPost, ...stored },
         bundle: { id: 'bundle-1', access_mode: 'free', status: 'draft' },
         postMedia,
         creationRows: creations,
@@ -884,10 +888,26 @@ describe('updateOwnerPostForRoute', () => {
       const { result, updatePostWithResourceBundleAtomically } = await save({ visibility: 'public' }, removed);
       expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
       expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
-      // Its words can still be changed while it stays private. The save says so: one that names
-      // no visibility is held as a public save (`checkedAsShown`), and both composers name one.
+      // Its words can still be changed while it stays private.
       const renamed = await save({ title: 'Two takes, renamed', visibility: 'private' }, removed);
       expect(renamed.result, JSON.stringify(renamed.result)).toMatchObject({ ok: true });
+    });
+
+    // The third review, finding 7. The question was asked only of a post leaving private, and of
+    // any save that named no visibility, which the content check holds as a public save.
+    it('is not taken from a link to public while one of its creations is removed', async () => {
+      const removed = [creationRows[0], { ...creationRows[1], moderation_removed_at: '2026-12-20T00:00:00Z' }];
+      const { result, updatePostWithResourceBundleAtomically } = await save({ visibility: 'public' }, removed, { visibility: 'unlisted' });
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('is asked nothing by a save that leaves it where it is: one that names no visibility, or the one it has', async () => {
+      const removed = [creationRows[0], { ...creationRows[1], moderation_removed_at: '2026-12-20T00:00:00Z' }];
+      const unnamed = await save({ title: 'Two takes, renamed' }, removed);
+      expect(unnamed.result, JSON.stringify(unnamed.result)).toMatchObject({ ok: true });
+      const sameLink = await save({ title: 'Two takes, renamed', visibility: 'unlisted' }, removed, { visibility: 'unlisted' });
+      expect(sameLink.result, JSON.stringify(sameLink.result)).toMatchObject({ ok: true });
     });
 
     it('is read with each creation’s prompt when it is put on show', async () => {

@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  applyAdminCreationModeration: vi.fn(),
+  logBackendRouteError: vi.fn(),
+}));
+
+vi.mock('@/lib/admin-auth', () => ({
+  authenticateAdminRequest: vi.fn(async () => ({ authenticated: true, identity: { reviewerUserId: 'aaaaaaaa-0000-4000-8000-000000000001' } })),
+}));
+vi.mock('@/lib/admin-moderation-service', () => ({ applyAdminCreationModeration: mocks.applyAdminCreationModeration }));
+vi.mock('@/lib/admin-contact-triage-service', () => ({ setContactMessageHandled: vi.fn() }));
+vi.mock('@/lib/backend-rate-limit', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/backend-rate-limit')>(),
+  enforceBackendRateLimit: vi.fn(async () => undefined),
+}));
+vi.mock('@/lib/backend-logger', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/backend-logger')>(),
+  logBackendRouteError: mocks.logBackendRouteError,
+}));
+vi.mock('@/lib/server-helpers', () => ({ createServiceClient: vi.fn(() => ({})) }));
+
+import { postAdminGenerationModeration } from '@/lib/admin-content-moderation-route-adapter-service';
+import { RemovedCreationPostsStillUpError } from '@/lib/moderation-ops';
+
+const GENERATION_ID = '66666666-0000-4000-8000-000000000001';
+
+const post = (body: Record<string, unknown>) => postAdminGenerationModeration(new Request('http://localhost/api/admin/moderation/generations', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+}));
+const removal = { generationId: GENERATION_ID, action: 'remove', reason: 'Depicts a real person.', idempotencyKey: 'key-1' };
+
+/**
+ * Third review of PR 1156, findings 2 and 4: what the console is told of a removal. One whose
+ * posts could not all be hidden was answered "Confirm the admin migrations have been applied",
+ * and one sent again for a creation already removed was a 400 that dropped the posts it hid.
+ */
+describe('POST /api/admin/moderation/generations', () => {
+  beforeEach(() => {
+    mocks.applyAdminCreationModeration.mockReset();
+    mocks.logBackendRouteError.mockReset();
+  });
+
+  it('answers a removal, and one sent again, with the posts it hid', async () => {
+    mocks.applyAdminCreationModeration.mockResolvedValue({ status: 'already_applied', actionId: null, action: 'remove', error: null, hiddenPostIds: ['post-a'] });
+    const response = await post(removal);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'already_applied', hiddenPostIds: ['post-a'] });
+    expect(mocks.applyAdminCreationModeration).toHaveBeenCalledWith(expect.anything(), {
+      generationId: GENERATION_ID, reviewerId: 'aaaaaaaa-0000-4000-8000-000000000001', action: 'remove', reason: 'Depicts a real person.', idempotencyKey: 'key-1',
+    });
+  });
+
+  it('says what a removal left when some posts could not be hidden, and that the next press finishes it', async () => {
+    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(1, 3, ' rpc failed'));
+    const response = await post(removal);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: 'The creation is removed, but 1 of the 3 posts that hold it could not be hidden. Confirm again to finish.',
+      code: 'REMOVED_CREATION_POSTS_STILL_UP',
+    });
+    expect(mocks.logBackendRouteError).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps any other failure behind the console’s own words', async () => {
+    mocks.applyAdminCreationModeration.mockRejectedValue(new Error('column does not exist'));
+    const response = await post(removal);
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).not.toMatch(/column/);
+  });
+
+  it('answers a refusal and a missing creation as before', async () => {
+    mocks.applyAdminCreationModeration.mockResolvedValueOnce({ status: 'invalid', actionId: null, action: null, error: 'reviewer not found' });
+    expect((await post(removal)).status).toBe(400);
+    mocks.applyAdminCreationModeration.mockResolvedValueOnce({ status: 'not_found', actionId: null, action: null, error: null });
+    expect((await post(removal)).status).toBe(404);
+  });
+});

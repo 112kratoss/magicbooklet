@@ -3,17 +3,28 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows, databaseError } from '@/__tests__/fixtures/stored-rows';
 import {
+  creationOfRemovalHideKey,
+  creationRemovalHideKey,
+  creationRestoreKeyFor,
+  loadCreationRemovalHides,
+} from '@/lib/creation-removal-post-hides';
+import {
+  applyPostModerationAction,
   hidePostsShowingRemovedCreation,
   listPostsShowingSameCreations,
+  restorePostsHiddenForCreation,
   type PostModerationActionResult,
 } from '@/lib/moderation-ops';
 
 /**
- * The second review of PR 1156, finding 1. An operator's removal marks the creation, which is
- * what takes a single creation's post off every read. A post of several creations shows its own
- * copy of the creation's file and its free recipe holds the creation's exact prompt, and no read
- * of such a post asked its creations' state: the removed picture stayed on show in it, and its
- * prompt stayed on offer. The removal now hides every such post that is on show.
+ * An operator's removal of a creation and the posts that hold it (second review of PR 1156,
+ * finding 1; third review, findings 1, 2, 5, 8 and 10).
+ *
+ * A removal marks the creation and nothing else: no read of a post asks its creations' state, so
+ * the creation's own post and every post of several that holds it kept showing the picture. The
+ * removal now hides every post that holds the creation and is not already down, whatever its
+ * state: one that is private or archived today cannot be shown later, by an edit that raced the
+ * removal or after its creator deleted the removed creation.
  */
 
 const REMOVED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -24,12 +35,15 @@ const PRIVATE = 'dddddddd-dddd-4ddd-8ddd-dddddddddd03';
 const ARCHIVED = 'dddddddd-dddd-4ddd-8ddd-dddddddddd04';
 const HIDDEN = 'dddddddd-dddd-4ddd-8ddd-dddddddddd05';
 const UNRELATED = 'dddddddd-dddd-4ddd-8ddd-dddddddddd06';
+const FLAGGED = 'dddddddd-dddd-4ddd-8ddd-dddddddddd07';
 const OWN_POST = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const REVIEWER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const REMOVED_AT = '2026-12-23T01:00:00.000Z';
+/** Every post that holds the removed creation and is not already down. */
+const TO_HIDE = [SHOWN, BY_LINK, PRIVATE, ARCHIVED, FLAGGED, OWN_POST];
 
 const post = (id: string, overrides: Record<string, unknown> = {}) => (
-  { id, generation_id: null, visibility: 'public', archived_at: null, review_status: 'visible', ...overrides }
+  { id, generation_id: null, visibility: 'public', archived_at: null, review_status: 'visible', reviewed_at: null, ...overrides }
 );
 
 function rows(overrides: Record<string, unknown> = {}) {
@@ -46,92 +60,177 @@ function rows(overrides: Record<string, unknown> = {}) {
       { id: 'row-5', post_id: ARCHIVED, generation_id: REMOVED },
       { id: 'row-6', post_id: HIDDEN, generation_id: REMOVED },
       { id: 'row-7', post_id: UNRELATED, generation_id: OTHER },
+      { id: 'row-8', post_id: FLAGGED, generation_id: REMOVED },
     ],
     posts: [
       post(SHOWN),
       post(BY_LINK, { visibility: 'unlisted' }),
       post(PRIVATE, { visibility: 'private' }),
       post(ARCHIVED, { archived_at: '2026-12-20T00:00:00Z' }),
-      post(HIDDEN, { review_status: 'hidden' }),
+      post(HIDDEN, { review_status: 'hidden', reviewed_at: '2026-12-01T00:00:00Z' }),
       post(UNRELATED),
+      post(FLAGGED, { review_status: 'flagged', reviewed_at: '2026-12-10T00:00:00Z' }),
       post(OWN_POST, { generation_id: REMOVED }),
     ],
     ...overrides,
   } as never);
 }
 
-function hideAction() {
-  return vi.fn(async (_client: SupabaseClient, options: { postId: string }): Promise<PostModerationActionResult> => ({
-    status: 'applied',
-    actionId: `action-${options.postId}`,
-    postId: options.postId,
-    action: 'hide',
-    postReviewStatus: 'hidden',
-    postReviewStatusBefore: 'visible',
-    mediaRevocationRequired: false,
-    resolvedReportCount: 0,
-    affectedBundleCount: 0,
-    affectedAssetCount: 0,
-    error: null,
-  }));
+type Stored = ReturnType<typeof createStoredRows>;
+type HideOutcome = 'applied' | 'already_applied' | 'invalid' | 'throws' | 'throws_after_hiding';
+
+const answer = (postId: string, status: PostModerationActionResult['status']): PostModerationActionResult => ({
+  status,
+  actionId: `action-${postId}`,
+  postId,
+  action: 'hide',
+  postReviewStatus: 'hidden',
+  postReviewStatusBefore: 'visible',
+  mediaRevocationRequired: false,
+  resolvedReportCount: 0,
+  affectedBundleCount: 0,
+  affectedAssetCount: 0,
+  error: null,
+});
+
+/**
+ * The post's own hide, as the database leaves it: `applied` marks the stored post hidden. A post
+ * named in `outcomes` answers otherwise: `already_applied` and `invalid` change nothing, `throws`
+ * fails before the hide, and `throws_after_hiding` is the hide that stands whose queued public
+ * copies were not all gone yet (`applyPostModerationAction` throws after its commit).
+ */
+function hideAction(stored: Stored, outcomes: Record<string, HideOutcome> = {}) {
+  return vi.fn(async (_client: SupabaseClient, options: { postId: string; idempotencyKey: string }): Promise<PostModerationActionResult> => {
+    const outcome = outcomes[options.postId] ?? 'applied';
+    if (outcome === 'throws') throw new Error('rpc failed');
+    if (outcome === 'applied' || outcome === 'throws_after_hiding') {
+      await stored.client.from('posts').update({ review_status: 'hidden', reviewed_at: '2026-12-23T01:00:05Z' }).eq('id', options.postId);
+    }
+    if (outcome === 'throws_after_hiding') throw new Error('Public copies of the hidden post\'s media are still queued for removal');
+    return answer(options.postId, outcome === 'applied' ? 'applied' : outcome);
+  });
 }
 
 describe('hidePostsShowingRemovedCreation', () => {
-  const ask = (stored: ReturnType<typeof createStoredRows>, apply = hideAction(), generationId = REMOVED) => (
-    hidePostsShowingRemovedCreation(
+  const ask = (stored: Stored, outcomes: Record<string, HideOutcome> = {}, generationId = REMOVED) => {
+    const apply = hideAction(stored, outcomes);
+    return hidePostsShowingRemovedCreation(
       stored.client as unknown as SupabaseClient,
       { generationId, reviewerId: REVIEWER, reason: 'Depicts a real person without consent.' },
-      apply,
-    ).then((hidden) => ({ hidden, apply }))
-  );
+      apply as never,
+    ).then((sweep) => ({ sweep, apply }));
+  };
+  const asked = (apply: ReturnType<typeof hideAction>) => apply.mock.calls.map(([, options]) => options.postId);
 
-  it('hides each post of several that has the removed creation on show, public or by link', async () => {
-    const { hidden, apply } = await ask(rows());
-    expect(hidden.sort()).toEqual([SHOWN, BY_LINK].sort());
-    expect(apply).toHaveBeenCalledTimes(2);
+  it('hides every post that holds the removed creation: its own post and each post of several', async () => {
+    const { sweep, apply } = await ask(rows());
+    expect(sweep.creationRemoved).toBe(true);
+    expect([...sweep.hiddenPostIds].sort()).toEqual([...TO_HIDE].sort());
     expect(apply).toHaveBeenCalledWith(expect.anything(), {
       postId: SHOWN,
       reviewerId: REVIEWER,
       action: 'hide',
       reason: 'Shows a creation removed by moderation. Depicts a real person without consent.',
-      idempotencyKey: `creation-removal:${REMOVED}:${REMOVED_AT}:${SHOWN}`,
+      idempotencyKey: `creation-removal:${REMOVED}:${REMOVED_AT}:${SHOWN}:unreviewed`,
     });
   });
 
-  it('leaves alone a post nobody is shown (private, archived, already hidden) and one that does not hold it', async () => {
+  it('hides the ones nobody is shown today too: private, archived, and flagged by an open report', async () => {
     const { apply } = await ask(rows());
-    const asked = apply.mock.calls.map(([, options]) => options.postId);
-    for (const untouched of [PRIVATE, ARCHIVED, HIDDEN, UNRELATED, OWN_POST]) expect(asked).not.toContain(untouched);
+    for (const postId of [PRIVATE, ARCHIVED, FLAGGED]) expect(asked(apply)).toContain(postId);
+  });
+
+  it('starts with the posts on show', async () => {
+    const { apply } = await ask(rows());
+    const order = asked(apply);
+    const onShow = [SHOWN, BY_LINK, OWN_POST].map((postId) => order.indexOf(postId));
+    const notOnShow = [PRIVATE, ARCHIVED, FLAGGED].map((postId) => order.indexOf(postId));
+    expect(Math.max(...onShow)).toBeLessThan(Math.min(...notOnShow));
+  });
+
+  it('leaves alone a post already down and one that does not hold the creation', async () => {
+    const { sweep, apply } = await ask(rows());
+    for (const untouched of [HIDDEN, UNRELATED]) {
+      expect(asked(apply)).not.toContain(untouched);
+      expect(sweep.hiddenPostIds).not.toContain(untouched);
+    }
   });
 
   it('does nothing for a creation that is not removed', async () => {
-    const { hidden, apply } = await ask(rows(), hideAction(), OTHER);
-    expect(hidden).toEqual([]);
+    const { sweep, apply } = await ask(rows(), {}, OTHER);
+    expect(sweep).toEqual({ creationRemoved: false, hiddenPostIds: [] });
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it('keys each hide by the removal, so a retry hides nothing twice and a later removal hides again', async () => {
-    const first = await ask(rows());
-    const later = await ask(rows({ generations: [{ id: REMOVED, moderation_removed_at: '2026-12-25T00:00:00.000Z' }] }));
-    const keyOf = (apply: ReturnType<typeof hideAction>) => apply.mock.calls.map(([, options]) => (options as unknown as { idempotencyKey: string }).idempotencyKey).sort();
-    expect(keyOf(first.apply)).toEqual(keyOf((await ask(rows())).apply));
-    expect(keyOf(later.apply)).not.toEqual(keyOf(first.apply));
+  it('tries every post when one hide fails, then throws for the posts still up', async () => {
+    const stored = rows();
+    const apply = hideAction(stored, { [SHOWN]: 'throws' });
+    await expect(hidePostsShowingRemovedCreation(
+      stored.client as unknown as SupabaseClient,
+      { generationId: REMOVED, reviewerId: REVIEWER, reason: 'Depicts a real person without consent.' },
+      apply as never,
+    )).rejects.toThrow(/1 of 6 posts/);
+    expect(asked(apply).sort()).toEqual([...TO_HIDE].sort());
+  });
+
+  it('counts a hide that stands as hidden though its public copies were still queued', async () => {
+    const { sweep } = await ask(rows(), { [SHOWN]: 'throws_after_hiding' });
+    expect(sweep.hiddenPostIds).toContain(SHOWN);
+    expect(sweep.hiddenPostIds).toHaveLength(TO_HIDE.length);
+  });
+
+  it('reports a post as hidden only when it reads hidden: an answer that changed nothing throws', async () => {
+    await expect(ask(rows(), { [BY_LINK]: 'already_applied' })).rejects.toThrow(/1 of 6 posts/);
+    await expect(ask(rows(), { [BY_LINK]: 'invalid' })).rejects.toThrow(/1 of 6 posts/);
+  });
+
+  it('finishes on a second try: the posts the first hid are left, the rest are hidden', async () => {
+    const stored = rows();
+    await expect(ask(stored, { [SHOWN]: 'throws', [PRIVATE]: 'throws' })).rejects.toThrow(/2 of 6 posts/);
+    const { sweep, apply } = await ask(stored);
+    expect(asked(apply).sort()).toEqual([SHOWN, PRIVATE].sort());
+    expect([...sweep.hiddenPostIds].sort()).toEqual([SHOWN, PRIVATE].sort());
+  });
+
+  it('keys a hide by the removal and by the post’s last moderation action', async () => {
+    const keysOf = (apply: ReturnType<typeof hideAction>) => Object.fromEntries(
+      apply.mock.calls.map(([, options]) => [options.postId, options.idempotencyKey]),
+    );
+    const first = keysOf((await ask(rows())).apply);
+    // The same removal asked twice at once reads the same posts: one key for each.
+    expect(keysOf((await ask(rows())).apply)).toEqual(first);
+    // A post an operator restored since the hide reads a later action, so it can be hidden again.
+    expect(first[FLAGGED]).toBe(`creation-removal:${REMOVED}:${REMOVED_AT}:${FLAGGED}:2026-12-10T00:00:00Z`);
+    // A later removal of the same creation is another removal.
+    const later = keysOf((await ask(rows({ generations: [{ id: REMOVED, moderation_removed_at: '2026-12-25T00:00:00.000Z' }] }))).apply);
+    expect(later[SHOWN]).not.toBe(first[SHOWN]);
+  });
+
+  it('reads a creation held by more posts than one page of rows', async () => {
+    const many = Array.from({ length: 1205 }, (_, index) => `dddddddd-dddd-4ddd-8ddd-${String(index).padStart(12, '0')}`);
+    const stored = rows({
+      post_media: many.map((postId, index) => ({ id: `row-${index}`, post_id: postId, generation_id: REMOVED })),
+      posts: many.map((postId) => post(postId)),
+    });
+    const { sweep } = await ask(stored);
+    expect(sweep.hiddenPostIds).toHaveLength(1205);
   });
 
   it('keeps a long reason inside what the audit row takes', async () => {
-    const apply = hideAction();
+    const { apply } = await ask(rows());
+    const stored = rows();
+    const long = hideAction(stored);
     await hidePostsShowingRemovedCreation(
-      rows().client as unknown as SupabaseClient,
+      stored.client as unknown as SupabaseClient,
       { generationId: REMOVED, reviewerId: REVIEWER, reason: 'x'.repeat(1000) },
-      apply,
+      long as never,
     );
-    expect((apply.mock.calls[0]?.[1] as unknown as { reason: string }).reason.length).toBeLessThanOrEqual(1000);
+    expect((long.mock.calls[0]?.[1] as unknown as { reason: string }).reason.length).toBeLessThanOrEqual(1000);
+    expect(apply).toHaveBeenCalled();
   });
 
-  it('throws when it cannot read, or cannot hide, so the operator is told and tries again', async () => {
+  it('throws when it cannot read the posts, so the operator is told and tries again', async () => {
     await expect(ask(rows({ post_media: databaseError('57014', 'canceling statement due to statement timeout') }))).rejects.toBeTruthy();
-    const failing = vi.fn(async () => { throw new Error('rpc failed'); });
-    await expect(ask(rows(), failing as never)).rejects.toThrow('rpc failed');
   });
 });
 
@@ -156,3 +255,189 @@ describe('listPostsShowingSameCreations', () => {
     expect(await listPostsShowingSameCreations(stored.client as unknown as SupabaseClient, SHOWN)).toEqual([]);
   });
 });
+
+const removalKey = (postId: string, generationId = REMOVED) => (
+  creationRemovalHideKey({ generationId, removedAt: REMOVED_AT, postId, reviewedAt: null })
+);
+const action = (id: string, postId: string, key: string, createdAt: string, kind = 'hide') => (
+  { id, post_id: postId, action: kind, idempotency_key: key, created_at: createdAt }
+);
+
+describe('the hides a removal makes, told from a hide made by hand', () => {
+  it('reads the creation back from the key, and none from a key made by hand', () => {
+    expect(creationOfRemovalHideKey(removalKey(SHOWN))).toBe(REMOVED);
+    expect(creationOfRemovalHideKey('0b9f3a52-6f0c-4f6e-9a55-3a3f6f1d2c11')).toBeNull();
+    expect(creationOfRemovalHideKey('creation-removal:not-a-uuid')).toBeNull();
+    expect(creationOfRemovalHideKey(null)).toBeNull();
+  });
+
+  it('goes by a post’s latest hide or take-down, whatever order the rows come in', async () => {
+    const stored = createStoredRows({
+      admin_post_moderation_actions: [
+        action('a1', SHOWN, removalKey(SHOWN), '2026-12-23T01:00:05Z'),
+        // Hidden for the removal, then taken down by hand: the hand's ruling is the latest.
+        action('a3', BY_LINK, 'by-hand-2', '2026-12-23T02:00:00Z', 'take_down'),
+        action('a2', BY_LINK, removalKey(BY_LINK), '2026-12-23T01:00:05Z'),
+        // Hidden by hand, then restored, then hidden for the removal. A restore is no hide.
+        action('a4', PRIVATE, 'by-hand-1', '2026-12-01T00:00:00Z'),
+        action('a6', PRIVATE, 'restore-1', '2026-12-24T00:00:00Z', 'restore'),
+        action('a5', PRIVATE, removalKey(PRIVATE), '2026-12-23T01:00:05Z'),
+        action('a7', HIDDEN, 'by-hand-3', '2026-12-01T00:00:00Z'),
+      ],
+    } as never);
+    const hides = await loadCreationRemovalHides(stored.client as unknown as SupabaseClient, [SHOWN, BY_LINK, PRIVATE, HIDDEN, UNRELATED]);
+    expect([...hides.keys()].sort()).toEqual([SHOWN, PRIVATE].sort());
+    expect(hides.get(SHOWN)).toEqual({ generationId: REMOVED, hideKey: removalKey(SHOWN) });
+  });
+});
+
+// A removal that is undone. What its fix turned up on a real database: the database refuses to
+// make a creation public again while its own post is hidden, and a post is not restored while it
+// holds a removed creation, so the creation's restore brings the posts hidden for it back itself.
+describe('restorePostsHiddenForCreation', () => {
+  const hiddenRows = (overrides: Record<string, unknown> = {}) => rows({
+    posts: [
+      post(SHOWN, { review_status: 'hidden' }),
+      // Restored since by an operator: no longer down.
+      post(BY_LINK, { visibility: 'unlisted' }),
+      // Down, but by hand.
+      post(HIDDEN, { review_status: 'hidden' }),
+      post(OWN_POST, { generation_id: REMOVED, review_status: 'hidden' }),
+      // Does not hold the creation.
+      post(UNRELATED, { review_status: 'hidden' }),
+    ],
+    admin_post_moderation_actions: [
+      action('a1', SHOWN, removalKey(SHOWN), '2026-12-23T01:00:05Z'),
+      action('a2', BY_LINK, removalKey(BY_LINK), '2026-12-23T01:00:05Z'),
+      action('a3', HIDDEN, 'by-hand-1', '2026-12-01T00:00:00Z'),
+      action('a4', OWN_POST, removalKey(OWN_POST), '2026-12-23T01:00:05Z'),
+      action('a5', UNRELATED, removalKey(UNRELATED, OTHER), '2026-12-23T01:00:05Z'),
+    ],
+    ...overrides,
+  });
+  /** The post's own restore: `applied` marks the stored post visible, any other answer changes nothing. */
+  const restoreAction = (stored: Stored, outcomes: Record<string, 'not_restorable' | 'throws'> = {}) => vi.fn(async (
+    _client: SupabaseClient,
+    options: { postId: string; idempotencyKey: string; action: string; reason: string; reviewerId: string },
+  ): Promise<PostModerationActionResult> => {
+    const outcome = outcomes[options.postId];
+    if (outcome === 'throws') throw new Error('rpc failed');
+    if (outcome === 'not_restorable') return { ...answer(options.postId, 'not_restorable'), action: null };
+    await stored.client.from('posts').update({ review_status: 'visible' }).eq('id', options.postId);
+    return { ...answer(options.postId, 'applied'), action: 'restore', postReviewStatus: 'visible' };
+  });
+  const ask = (stored: Stored, apply: ReturnType<typeof restoreAction>, ownPostOnly = false) => restorePostsHiddenForCreation(
+    stored.client as unknown as SupabaseClient,
+    { generationId: REMOVED, reviewerId: REVIEWER, reason: 'Removed by mistake.', ...(ownPostOnly ? { ownPostOnly } : {}) },
+    apply as never,
+  );
+
+  it('brings back the posts hidden for the removal, and leaves one taken down by hand or holding no such creation', async () => {
+    const stored = hiddenRows();
+    const apply = restoreAction(stored);
+    const sweep = await ask(stored, apply);
+    expect([...sweep.restoredPostIds].sort()).toEqual([SHOWN, OWN_POST].sort());
+    expect(sweep.stillHiddenPostIds).toEqual([]);
+    expect(apply.mock.calls.map(([, options]) => options.postId).sort()).toEqual([SHOWN, OWN_POST].sort());
+    expect(apply).toHaveBeenCalledWith(expect.anything(), {
+      postId: SHOWN,
+      reviewerId: REVIEWER,
+      action: 'restore',
+      reason: 'Hidden for a creation whose removal was undone. Removed by mistake.',
+      idempotencyKey: creationRestoreKeyFor(removalKey(SHOWN)),
+    }, { creationBeingRestored: REMOVED });
+  });
+
+  it('names a post it could not bring back as still hidden, and goes on to the next', async () => {
+    const stored = hiddenRows();
+    const sweep = await ask(stored, restoreAction(stored, { [SHOWN]: 'not_restorable' }));
+    expect(sweep).toEqual({ restoredPostIds: [OWN_POST], stillHiddenPostIds: [SHOWN] });
+    const failing = hiddenRows();
+    expect(await ask(failing, restoreAction(failing, { [OWN_POST]: 'throws' }))).toEqual({ restoredPostIds: [SHOWN], stillHiddenPostIds: [OWN_POST] });
+  });
+
+  it('brings back the creation’s own post alone ahead of the creation’s restore', async () => {
+    const stored = hiddenRows();
+    const apply = restoreAction(stored);
+    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [OWN_POST], stillHiddenPostIds: [] });
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('brings nothing back ahead of a restore for a creation that is not removed', async () => {
+    const stored = hiddenRows({ generations: [{ id: REMOVED, moderation_removed_at: null }] });
+    const apply = restoreAction(stored);
+    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [], stillHiddenPostIds: [] });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('keys each restore by the hide it undoes, so a later hide of the same post is undone again', () => {
+    const first = creationRestoreKeyFor(removalKey(SHOWN));
+    expect(first).toBe(`creation-restore:${REMOVED}:${REMOVED_AT}:${SHOWN}:unreviewed`);
+    const later = creationRemovalHideKey({ generationId: REMOVED, removedAt: '2026-12-25T00:00:00.000Z', postId: SHOWN, reviewedAt: '2026-12-24T00:00:00Z' });
+    expect(creationRestoreKeyFor(later)).not.toBe(first);
+  });
+});
+
+describe('restoring a post that holds a removed creation', () => {
+  const restore = (stored: Stored, postId: string) => applyPostModerationAction(stored.client as unknown as SupabaseClient, {
+    postId,
+    reviewerId: REVIEWER,
+    action: 'restore',
+    reason: 'Hidden by mistake.',
+    idempotencyKey: 'restore-key-1',
+  });
+  const restoring = (postId: string) => vi.fn(() => ({ status: 'applied', action: 'restore', post_id: postId, post_review_status: 'visible' }));
+
+  it('refuses a post of several while one of its creations is removed, and asks the database nothing', async () => {
+    const rpc = restoring(SHOWN);
+    const stored = createStoredRows({
+      generations: [{ id: REMOVED, moderation_removed_at: REMOVED_AT }, { id: OTHER, moderation_removed_at: null }],
+      post_media: [{ id: 'row-1', post_id: SHOWN, generation_id: REMOVED }, { id: 'row-2', post_id: SHOWN, generation_id: OTHER }],
+      posts: [post(SHOWN, { review_status: 'hidden' })],
+    } as never, { apply_admin_post_moderation: rpc });
+    const result = await restore(stored, SHOWN);
+    expect(result.status).toBe('not_restorable');
+    expect(result.error).toMatch(/restore the creation, which brings its posts back/);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('refuses the removed creation’s own post too', async () => {
+    const rpc = restoring(OWN_POST);
+    const stored = createStoredRows({
+      generations: [{ id: REMOVED, moderation_removed_at: REMOVED_AT }],
+      post_media: [],
+      posts: [post(OWN_POST, { generation_id: REMOVED, review_status: 'hidden' })],
+    } as never, { apply_admin_post_moderation: rpc });
+    expect((await restore(stored, OWN_POST)).status).toBe('not_restorable');
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('lets the removed creation’s own post back as part of that creation’s restore, and no other removed creation’s', async () => {
+    const rpc = restoring(OWN_POST);
+    const stored = createStoredRows({
+      generations: [{ id: REMOVED, moderation_removed_at: REMOVED_AT }, { id: OTHER, moderation_removed_at: REMOVED_AT }],
+      post_media: [{ id: 'row-1', post_id: SHOWN, generation_id: REMOVED }, { id: 'row-2', post_id: SHOWN, generation_id: OTHER }],
+      posts: [post(OWN_POST, { generation_id: REMOVED, review_status: 'hidden' }), post(SHOWN, { review_status: 'hidden' })],
+    } as never, { apply_admin_post_moderation: rpc });
+    const asPartOfRestore = (postId: string) => applyPostModerationAction(stored.client as unknown as SupabaseClient, {
+      postId, reviewerId: REVIEWER, action: 'restore', reason: 'Removed by mistake.', idempotencyKey: `restore-${postId}`,
+    }, { creationBeingRestored: REMOVED });
+    expect((await asPartOfRestore(OWN_POST)).status).toBe('applied');
+    // SHOWN also holds OTHER, which is still removed.
+    expect((await asPartOfRestore(SHOWN)).status).toBe('not_restorable');
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores a post whose creations all stand', async () => {
+    const rpc = restoring(UNRELATED);
+    const stored = createStoredRows({
+      generations: [{ id: OTHER, moderation_removed_at: null }],
+      post_media: [{ id: 'row-7', post_id: UNRELATED, generation_id: OTHER }],
+      posts: [post(UNRELATED, { review_status: 'hidden' })],
+    } as never, { apply_admin_post_moderation: rpc });
+    const result = await restore(stored, UNRELATED);
+    expect(result.status).toBe('applied');
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+});
+

@@ -1822,7 +1822,15 @@ export async function updateOwnerPostForRoute({
     // holds it, and is not put on show while moderation has one of them down
     // (`refuseOwnPostOverPostsOfSeveral`). Held where the save sends a recipe or puts the post on
     // show, as the terms above are.
-    const putsOnShow = (termsHeldAsPublic || requestedVisibility === 'unlisted') && post.visibility === 'private';
+    //
+    // "On show" is what this save itself asks for (third review, finding 7): a visibility it
+    // names, wider than the stored one. Private to a link or to public, and a link to public,
+    // which takes a post its link holders saw into the feeds and search. A save that names none
+    // leaves the post where it is, so it is asked nothing here: held as a public save, as the
+    // content check holds it, it was refused for a post that stayed private.
+    const storedVisibility = normalizeVisibility(post.visibility) ?? 'private';
+    const putsOnShow = (requestedVisibility === 'public' && storedVisibility !== 'public')
+      || (requestedVisibility === 'unlisted' && storedVisibility === 'private');
     const elsewhereRefusal = await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
       generationId: post.generation_id,
       sellsRecipe: recipeAccessOnSave === 'paid' && (hasResourceBundlePayload || putsOnShow),
