@@ -223,6 +223,26 @@ describe('a message that is not answered', () => {
     expect(assistant.getState().entries[1]).toMatchObject({ tone: 'refused', retry: true, text: 'You are out of credits. Top up, then send it again.' });
   });
 
+  it('held up by something else that is running says how many credits would send it now, and offers the top-up without opening it', async () => {
+    const { assistant, onOutOfCredits } = studio({}, [{ ok: false, reason: 'accountBusy', creditShortfall: 99 }, { ok: false, reason: 'accountBusy', creditShortfall: 1 }]);
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(assistant.getState().entries[1]).toMatchObject({
+      tone: 'refused',
+      retry: true,
+      topUp: true,
+      text: 'Something of yours is still running. Try again when it finishes, or top up 99 credits to send this now.',
+    });
+    // It is not a lack of credits: the sheet opens on a press, not by itself.
+    expect(onOutOfCredits).not.toHaveBeenCalled();
+    assistant.topUp();
+    expect(onOutOfCredits).toHaveBeenCalledTimes(1);
+    expect(onOutOfCredits).toHaveBeenLastCalledWith({ cost: 99, balance: 0 });
+    assistant.retry();
+    await settled();
+    expect(assistant.getState().entries[1].text).toBe('Something of yours is still running. Try again when it finishes, or top up 1 credit to send this now.');
+  });
+
   it('can be sent again: under a new key when it was answered no, under the same key when nothing came back', async () => {
     const { assistant, sent } = studio({}, [{ ok: false, reason: 'failed' }, { ok: false, reason: 'unreachable' }, answer({ reply: 'Done at last.' })]);
     assistant.send('Move Kenji.');
@@ -247,7 +267,7 @@ describe('a message that is not answered', () => {
       [{ ok: false, reason: 'limited', retryAfterSeconds: 150 }, 'That is a lot of messages. Try again in 3 minutes.', true],
       [{ ok: false, reason: 'limited', retryAfterSeconds: 20 }, 'That is a lot of messages. Try again in a minute.', true],
       [{ ok: false, reason: 'busy' }, 'This message is still being answered.', true],
-      [{ ok: false, reason: 'accountBusy' }, 'Something of yours is still running. Try again when it finishes.', true],
+      [{ ok: false, reason: 'accountBusy', creditShortfall: null }, 'Something of yours is still running. Try again when it finishes.', true],
       [{ ok: false, reason: 'notReady' }, 'The assistant is not available yet.', false],
       [{ ok: false, reason: 'tooLarge' }, 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.', false],
       [{ ok: false, reason: 'signedOut' }, 'You are signed out. Sign in again to use the assistant.', false],

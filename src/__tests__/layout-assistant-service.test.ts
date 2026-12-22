@@ -212,11 +212,15 @@ describe('a message that cannot be asked', () => {
 
   it('says that something else is still running, not that credits are short, when a short hold is refused beside it', async () => {
     const { models, dependencies } = world([]);
-    dependencies.usage = { ...dependencies.usage!, hold: vi.fn(async () => ({ ok: false as const, reason: 'pending_elsewhere' as const })) };
+    dependencies.usage = {
+      ...dependencies.usage!,
+      hold: vi.fn(async () => ({ ok: false as const, reason: 'pending_elsewhere' as const, remainingCredits: 12, creditShortfall: 99 })),
+    };
+    // With how many more credits would let it through now, for the page to offer.
     expect(await message({ dependencies })).toEqual({
       ok: false,
       status: 409,
-      body: { error: 'Something of yours is still running. Try again when it finishes.', code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY' },
+      body: { error: 'Something of yours is still running. Try again when it finishes.', code: 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', remainingCredits: 12, creditShortfall: 99 },
     });
     expect(models.ask).not.toHaveBeenCalled();
   });
@@ -386,15 +390,19 @@ describe('a message that changes the layout', () => {
     expect(logBackendError).toHaveBeenCalledWith('layout_assistant_settle_gave_up', expect.objectContaining({ holdId: 'hold-1', credits: 3, tries: 3 }));
   });
 
-  it('takes "already refunded" as final: one settle, no release, and the answer says the message was free', async () => {
-    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
-    credits.usage.settle = vi.fn(async () => ({ ok: false as const, reason: 'already_refunded' as const }));
-    const result = await message({ dependencies });
-    if (!result.ok) throw new Error('refused');
-    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5, charge: { credits: 0, remainingCredits: null } });
-    expect(layouts.state.version).toBe(5);
-    expect(credits.usage.settle).toHaveBeenCalledTimes(1);
-    expect(credits.usage.release).not.toHaveBeenCalled();
+  it('takes a settle the ledger will never apply as final: one settle, no release, and the answer says the message was free', async () => {
+    const { logBackendError } = await import('@/lib/backend-logger');
+    for (const reason of ['already_refunded', 'invalid'] as const) {
+      const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+      credits.usage.settle = vi.fn(async () => ({ ok: false as const, reason }));
+      const result = await message({ dependencies });
+      if (!result.ok) throw new Error('refused');
+      expect(result.body, reason).toMatchObject({ outcome: 'applied', docVersion: 5, charge: { credits: 0, remainingCredits: null } });
+      expect(layouts.state.version).toBe(5);
+      expect(credits.usage.settle, reason).toHaveBeenCalledTimes(1);
+      expect(credits.usage.release, reason).not.toHaveBeenCalled();
+      expect(logBackendError).toHaveBeenCalledWith('layout_assistant_settle_refused', expect.objectContaining({ reason, holdId: 'hold-1' }));
+    }
   });
 });
 

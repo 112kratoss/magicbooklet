@@ -16,6 +16,11 @@ export type LayoutAssistantSendAnswer =
   | { ok: false; reason: 'credits'; requiredCredits: number; remainingCredits: number | null }
   /** The layout is not at the version sent: something else changed it. */
   | { ok: false; reason: 'moved'; docVersion: number | null }
+  /**
+   * Something else of the account's is still running and holds its credits: the same message, once
+   * that is done, or at once with `creditShortfall` more credits where the server says how many.
+   */
+  | { ok: false; reason: 'accountBusy'; creditShortfall: number | null }
   /** Asked too often: the same message, later. */
   | { ok: false; reason: 'limited'; retryAfterSeconds: number }
   | {
@@ -23,8 +28,7 @@ export type LayoutAssistantSendAnswer =
       reason:
         /** This message, under this key, is still being answered. */
         | 'busy'
-        /** Something else of the account's is still running and holds its credits: the same message, once that is done. */
-        | 'accountBusy'
+
         /** This key's message failed and was given back: the same message under a new key is a new try. */
         | 'keyUsed'
         | 'notReady'
@@ -39,7 +43,7 @@ export type LayoutAssistantSendAnswer =
     };
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-type Body = Partial<Record<keyof LayoutAssistantAnswer | 'error' | 'code' | 'requiredCredits' | 'remainingCredits' | 'retryAfterSeconds', unknown>>;
+type Body = Partial<Record<keyof LayoutAssistantAnswer | 'error' | 'code' | 'requiredCredits' | 'remainingCredits' | 'retryAfterSeconds' | 'creditShortfall', unknown>>;
 
 const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
@@ -96,7 +100,10 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
     if (code === 'LAYOUT_VERSION_CONFLICT') return { ok: false, reason: 'moved', docVersion: number(body.docVersion) };
     if (response.status === 429) return { ok: false, reason: 'limited', retryAfterSeconds: number(body.retryAfterSeconds) ?? 60 };
     if (code === 'LAYOUT_ASSISTANT_IN_PROGRESS') return { ok: false, reason: 'busy' };
-    if (code === 'LAYOUT_ASSISTANT_ACCOUNT_BUSY') return { ok: false, reason: 'accountBusy' };
+    if (code === 'LAYOUT_ASSISTANT_ACCOUNT_BUSY') {
+      const shortfall = number(body.creditShortfall);
+      return { ok: false, reason: 'accountBusy', creditShortfall: shortfall !== null && shortfall > 0 ? Math.ceil(shortfall) : null };
+    }
     if (code === 'LAYOUT_ASSISTANT_KEY_USED') return { ok: false, reason: 'keyUsed' };
     if (code === 'LAYOUT_ASSISTANT_NOT_READY') return { ok: false, reason: 'notReady' };
     if (code === 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE') return { ok: false, reason: 'tooLarge' };

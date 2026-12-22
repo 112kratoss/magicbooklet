@@ -32,7 +32,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * - the credit history names the feature ("Layout assistant"), which its SQL does by a list.
  *
  * It is pull request 1149 (`startHeldAiUsageLedger`, `settleHeldAiUsageLedger`), read at
- * `02bd21534`: the shapes below are its. Its adapter is a few lines (the ledger session's note has
+ * `95d4c8e9e`: the shapes below are its. Its adapter is a few lines (the ledger session's note has
  * them) and is placed when that branch is under this one.
  *
  * Until it lands there is no implementation: `LAYOUT_ASSISTANT_USAGE` is null, and the route
@@ -60,19 +60,25 @@ export type LayoutAssistantHoldResult =
    * The balance does not cover the whole hold and something else of the account's is still
    * pending (another charge, a render): a short hold is not given beside it, since both could
    * then be kept from the same credits. Nothing is wrong with the balance: the same message goes
-   * through once the other thing has finished. The ledger's `AI_USAGE_PENDING_ELSEWHERE`.
+   * through once the other thing has finished, or at once with `creditShortfall` more credits.
+   * The ledger's `AI_USAGE_PENDING_ELSEWHERE`, which counts only what began in the last hour. An
+   * account with under one credit is never told this: it is `insufficient_credits`, whatever else
+   * is running.
    */
-  | { ok: false; reason: 'pending_elsewhere' }
+  | { ok: false; reason: 'pending_elsewhere'; remainingCredits: number | null; creditShortfall: number | null }
   | { ok: false; reason: 'in_progress' | 'key_used' | 'invalid_key' };
 
 export type LayoutAssistantSettlement =
   /** What was kept, which can be more than was held (made up from the balance) and never more than the ceiling. */
   | { ok: true; chargedCredits: number; remainingCredits: number | null }
   /**
-   * The hold was given back whole before this settle came (the ledger's `AI_USAGE_ALREADY_REFUNDED`):
-   * final. The message was free, and no later settle changes that.
+   * Final, whatever is sent again, and nothing was charged. `already_refunded`: the hold was given
+   * back whole before this settle came (the ledger's `AI_USAGE_ALREADY_REFUNDED`). `invalid`: the
+   * amount is not one the ledger can charge, or it has no held charge of that id
+   * (`INVALID_AI_USAGE_REQUEST`). Neither is followed by a release: a hold that is still out comes
+   * back with the sweep of pending charges.
    */
-  | { ok: false; reason: 'already_refunded' };
+  | { ok: false; reason: 'already_refunded' | 'invalid' };
 
 export interface LayoutAssistantUsage {
   hold(
@@ -92,8 +98,9 @@ export interface LayoutAssistantUsage {
     },
   ): Promise<LayoutAssistantHoldResult>;
   /**
-   * Charges what the message cost. It throws where the ledger did not say what became of it: the
-   * same settle is then sent again, and never answered with a release.
+   * Charges what the message cost. It throws only where the ledger did not say what became of it
+   * (its `USAGE_EVENT_FAILED`): the same settle is then sent again, and never answered with a
+   * release. Every other answer of the ledger's is a result here.
    */
   settle(
     client: SupabaseClient,

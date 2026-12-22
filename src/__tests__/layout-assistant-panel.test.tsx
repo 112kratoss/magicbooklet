@@ -27,6 +27,7 @@ function fakeAssistant(initial: Partial<LayoutStudioAssistantState> = {}) {
     },
     send: vi.fn((text: string) => text.trim() !== ''),
     retry: vi.fn(() => true),
+    topUp: vi.fn(),
     start: () => () => {},
   } satisfies LayoutStudioAssistant;
   const set = (patch: Partial<LayoutStudioAssistantState>) => {
@@ -159,6 +160,18 @@ describe("the assistant's panel", () => {
     fireEvent.click(within(refused).getByRole('button', { name: 'Try again' }));
     expect(assistant.retry).toHaveBeenCalledTimes(1);
     expect(within(refused).queryByText(/credit/u)).toBeNull();
+  });
+
+  it('offers the top-up beside "Try again" where more credits would send the message now', () => {
+    const { show, assistant, onClose } = studio([
+      { id: 1, role: 'user', text: 'Move June' },
+      { id: 2, role: 'assistant', tone: 'refused', text: 'Something of yours is still running. Try again when it finishes, or top up 99 credits to send this now.', retry: true, topUp: true },
+    ]);
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const refused = document.querySelector('[data-layout-assistant-entry="assistant"]') as HTMLElement;
+    expect(within(refused).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.click(within(refused).getByRole('button', { name: 'Top up' }));
+    expect(assistant.topUp).toHaveBeenCalledTimes(1);
   });
 
   it('closes on Escape and on its button, and leaves Escape to an input method that is composing', () => {

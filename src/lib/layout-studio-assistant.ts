@@ -41,6 +41,8 @@ export interface LayoutAssistantEntry {
   undoable?: boolean;
   /** The message can be sent again as it is. */
   retry?: boolean;
+  /** More credits would let the message through: the page offers its top-up. */
+  topUp?: boolean;
 }
 
 export interface LayoutStudioAssistantState {
@@ -56,6 +58,8 @@ export interface LayoutStudioAssistant {
   send(text: string): boolean;
   /** Sends the last message again, after an answer that said it could be. */
   retry(): boolean;
+  /** Opens the page's top-up, from an answer that offered one. */
+  topUp(): void;
   /**
    * Begins, and gives back what stops it. A page effect calls it: it can be started again after it
    * was stopped, as React does to every effect in development. `tell` is told the balance after a
@@ -98,13 +102,21 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
   const add = (entry: Omit<LayoutAssistantEntry, 'id'>): LayoutAssistantEntry => {
     const added = { ...entry, id: nextId++ };
     // Only the newest answer's change is the next step of Undo, and only the newest message is sent again.
-    set({ entries: [...state.entries.map((earlier) => (earlier.undoable || earlier.retry ? { ...earlier, undoable: false, retry: false } : earlier)), added] });
+    set({
+      entries: [
+        ...state.entries.map((earlier) => (earlier.undoable || earlier.retry || earlier.topUp ? { ...earlier, undoable: false, retry: false, topUp: false } : earlier)),
+        added,
+      ],
+    });
     return added;
   };
-  const refuse = (problem: Problem, { retry = true, minutes = 1 }: { retry?: boolean; minutes?: number } = {}): void => {
-    const words = WORDS.problems[problem];
-    add({ role: 'assistant', tone: 'refused', text: typeof words === 'function' ? words(minutes) : words, retry });
+  /** How many more credits would send the message that something else is holding up, where the server said. */
+  let shortfall: number | null = null;
+  /** A message that was not sent or not answered, in the studio's words. */
+  const say = (text: string, { retry = true, topUp = false }: { retry?: boolean; topUp?: boolean } = {}): void => {
+    add({ role: 'assistant', tone: 'refused', text, retry, ...(topUp ? { topUp } : {}) });
   };
+  const refuse = (problem: Exclude<Problem, 'limited' | 'accountBusy'>, more: { retry?: boolean } = {}): void => say(WORDS.problems[problem], more);
 
   /** The earlier turns a model is given: what was said, and what was answered in words. */
   const history = (): LayoutAssistantTurn[] =>
@@ -156,7 +168,11 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
           if (result.remainingCredits !== null) tellBalance?.(result.remainingCredits);
           return;
         case 'limited':
-          return refuse('limited', { minutes: Math.max(1, Math.ceil(result.retryAfterSeconds / 60)) });
+          return say(WORDS.problems.limited(Math.max(1, Math.ceil(result.retryAfterSeconds / 60))));
+        case 'accountBusy':
+          // Not out of credits, so no sheet is opened: the way to more is offered beside "Try again".
+          shortfall = result.creditShortfall;
+          return say(WORDS.problems.accountBusy(result.creditShortfall), { topUp: result.creditShortfall !== null });
         case 'notReady':
         case 'tooLarge':
         case 'signedOut':
@@ -247,6 +263,10 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       return () => {
         listeners.delete(listener);
       };
+    },
+    topUp() {
+      // The need is the credits the server said would let the message through now.
+      if (shortfall !== null) options.onOutOfCredits?.({ cost: shortfall, balance: 0 });
     },
     send(text) {
       const said = text.trim();

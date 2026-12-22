@@ -66,7 +66,7 @@ function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEn
           </ul>
         </div>
       ) : null}
-      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry ? (
+      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {entry.credits !== undefined ? (
             <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]">
@@ -82,6 +82,11 @@ function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEn
           {entry.retry ? (
             <Button variant="secondary" onClick={() => assistant.retry()}>
               {WORDS.retry}
+            </Button>
+          ) : null}
+          {entry.topUp ? (
+            <Button variant="ghost" onClick={() => assistant.topUp()}>
+              {WORDS.topUp}
             </Button>
           ) : null}
         </div>

@@ -210,7 +210,11 @@ export async function answerLayoutAssistantMessage({
     }
     if (held.reason === 'in_progress') return refuse(409, 'LAYOUT_ASSISTANT_IN_PROGRESS', 'This message is still being answered.');
     if (held.reason === 'pending_elsewhere') {
-      return refuse(409, 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', 'Something of yours is still running. Try again when it finishes.');
+      // Not a lack of credits: with `creditShortfall` more, the same message would go through now.
+      return refuse(409, 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', 'Something of yours is still running. Try again when it finishes.', {
+        remainingCredits: held.remainingCredits,
+        creditShortfall: held.creditShortfall,
+      });
     }
     if (held.reason === 'key_used') return refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was not answered and was not charged. Send it again.');
     return refuse(400, 'LAYOUT_ASSISTANT_REQUEST_INVALID', 'An Idempotency-Key header holding a UUID is required.');
@@ -339,8 +343,10 @@ export async function answerLayoutAssistantMessage({
         if (settled.ok) {
           charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
         } else {
-          // Final: the hold was given back before this came, so the message was free.
-          logBackendError('layout_assistant_settled_after_refund', { holdId: hold.id, credits: cost });
+          // Final, and nothing was charged: the hold was given back before this came, or the
+          // ledger cannot charge this at all. Sending it again changes nothing, and no release
+          // follows it.
+          logBackendError('layout_assistant_settle_refused', { reason: settled.reason, holdId: hold.id, credits: cost });
           charge = { credits: 0, remainingCredits: null };
         }
       } catch (error) {

@@ -68,6 +68,7 @@ export const LAYOUT_STUDIO_WORDS = {
     cost: (credits: number) => (credits === 1 ? '1 credit' : `${credits} credits`),
     undo: 'Undo this',
     retry: 'Try again',
+    topUp: 'Top up',
     you: 'You',
     it: 'Assistant',
     whatChanged: (count: number) => `What changed (${count})`,
@@ -83,8 +84,14 @@ export const LAYOUT_STUDIO_WORDS = {
       credits: 'You are out of credits. Top up, then send it again.',
       moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
       busy: 'This message is still being answered.',
-      /** Not a lack of credits: another charge or a render of the creator's is pending, and its credits are spoken for. */
-      accountBusy: 'Something of yours is still running. Try again when it finishes.',
+      /**
+       * Not a lack of credits: another charge or a render of the creator's is pending, and its
+       * credits are spoken for. With `more`, how many credits would let the message through now.
+       */
+      accountBusy: (more: number | null) =>
+        more === null
+          ? 'Something of yours is still running. Try again when it finishes.'
+          : `Something of yours is still running. Try again when it finishes, or top up ${more === 1 ? '1 credit' : `${more} credits`} to send this now.`,
       limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
       notReady: 'The assistant is not available yet.',
       tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',

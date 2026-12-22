@@ -1,8 +1,8 @@
 /**
  * The request each of the layout assistant's writers is sent on Kie, and where. Nothing here asks
- * anything: `layout-assistant-writer.ts` does, for the app, and the measuring script
- * (`scripts/ops/layout-assistant-measure.ts`) does for a made-up layout, which is why this file
- * imports nothing of the server's.
+ * anything: `layout-assistant-writer.ts` does, for the app. It imports nothing of the server's,
+ * so that a script outside the app can send the same requests for a made-up layout (how the
+ * assistant's cost at Kie was measured before its price was set).
  */
 
 import { LAYOUT_ASSISTANT_LIMITS, type LayoutAssistantWriterId } from './layout-assistant';
