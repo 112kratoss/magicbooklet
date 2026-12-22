@@ -41,7 +41,7 @@ describe('sitemap routes (SEO audit, 2026-11-13)', () => {
     it('lists the templates catalog and Anime Studio with nothing stored', async () => {
         const paths = await sitemapPaths();
 
-        expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', '/templates/anime-studio']);
+        expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', '/templates/anime-studio', '/templates/in-the-hood']);
     });
 
     it('lists each stored template beside them', async () => {

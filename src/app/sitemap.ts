@@ -27,6 +27,7 @@ const INDEXABLE_ROUTES: Array<{
     // Never empty: Anime Studio is part of the site, whatever templates are stored.
     { path: '/templates', changeFrequency: 'daily', priority: 0.75 },
     { path: '/templates/anime-studio', changeFrequency: 'weekly', priority: 0.75 },
+    { path: '/templates/in-the-hood', changeFrequency: 'weekly', priority: 0.75 },
     { path: '/models', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/alternatives', changeFrequency: 'monthly', priority: 0.7 },
     { path: '/developers/mcp', changeFrequency: 'monthly', priority: 0.6 },
