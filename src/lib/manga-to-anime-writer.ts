@@ -34,8 +34,8 @@ import {
   CAST_RULES,
   findBannedNames,
   hideNames,
-  isPlainWord,
   NO_SEXUAL_CONTENT_RULE,
+  readCast,
   rewriteRules,
   SOURCE_WORKS_RULE,
   stripBannedNames,
@@ -88,6 +88,12 @@ export type MangaReading = Readonly<{
   place: string;
   light: string;
   colours: string;
+}>;
+
+/** Everybody and every work a run has had before a reading: no screen name may hold one of theirs. */
+type FormerNames = Readonly<{
+  cast: ReadonlyArray<Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName'>>;
+  sourceWorks: readonly string[];
 }>;
 
 export type MangaScene = AnimeStudioScene & Readonly<{
@@ -307,7 +313,11 @@ function readLine(line: Record<string, unknown>): MangaLine {
  * filmed once already, and paid for: there only what must never be made ends the run, and a reader
  * that now calls them no comic is asked again.
  */
-export function parseMangaReading(text: string, pageCount: number, options: Readonly<{ reread?: boolean }> = {}): MangaReading {
+export function parseMangaReading(
+  text: string,
+  pageCount: number,
+  options: Readonly<{ reread?: boolean; former?: FormerNames }> = {},
+): MangaReading {
   const answer = readAnswer(text, 'reading');
   if (answer.problem === 'not_a_comic' && options.reread) throw new AnimeStudioWriterError('The pages read again were not read as a comic.');
   if (answer.problem === 'sexual' || answer.problem === 'not_a_comic') throw refusePages(answer.problem);
@@ -341,22 +351,19 @@ export function parseMangaReading(text: string, pageCount: number, options: Read
   const direction = readMangaDirection(answer.direction);
   const sourceWorks = strings(answer.sourceWorks);
   const otherNames = strings(answer.otherNames);
-  const cast = records(answer.cast).flatMap((member): AnimeStudioCastMember[] => {
-    const screenName = stringOf(member.screenName).toUpperCase();
-    if (!screenName) return [];
-    const sourceNames = strings(member.sourceNames);
-    const look = stringOf(member.look);
-    // A plain word the page uses as a name ("cat") stays in every text, as it does in the engine's casting.
-    const names = sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look }));
-    return [{ sourceNames: names, screenName, look, realPerson: member.realPerson === true }];
-  });
+  // The engine's reading of a cast: a plain word listed as a name ("cat" for a cat) stays in the texts.
+  const cast = readCast(answer.cast);
+  const { former } = options;
   return {
     direction,
     language: stringOf(answer.language) || 'English',
     pages,
     panels: orderMangaPanels(panels, direction, pages),
     // A model now and then films someone under their own name, which would then stand in for itself.
-    cast: hideNames(cast, { cast, sourceWorks: [...sourceWorks, ...otherNames] }),
+    cast: hideNames(cast, {
+      cast: [...cast, ...(former?.cast ?? [])],
+      sourceWorks: [...sourceWorks, ...otherNames, ...(former?.sourceWorks ?? [])],
+    }),
     sourceWorks,
     otherNames,
     title: stringOf(answer.title).slice(0, 60),
@@ -591,20 +598,22 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
   const told = new Map(records(answer.cast).map((member) => [stringOf(member.screenName).toUpperCase(), member]));
   const moments = records(answer.moments);
   if (moments.length === 0) throw new AnimeStudioWriterError('The rewrite had no moments.');
+  // Names stay banned and real people stay replaced, whatever the rewrite says of them.
+  const cast = previous.reading.cast.map((member) => {
+    const rewritten = told.get(member.screenName);
+    if (!rewritten) return member;
+    return {
+      ...member,
+      look: stringOf(rewritten.look) || member.look,
+      sourceNames: [...new Set([...member.sourceNames, ...strings(rewritten.sourceNames)])],
+      realPerson: member.realPerson || rewritten.realPerson === true,
+    };
+  });
   return {
     reading: {
       ...previous.reading,
-      // Names stay banned and real people stay replaced, whatever the rewrite says of them.
-      cast: previous.reading.cast.map((member) => {
-        const rewritten = told.get(member.screenName);
-        if (!rewritten) return member;
-        return {
-          ...member,
-          look: stringOf(rewritten.look) || member.look,
-          sourceNames: [...new Set([...member.sourceNames, ...strings(rewritten.sourceNames)])],
-          realPerson: member.realPerson || rewritten.realPerson === true,
-        };
-      }),
+      // A name the rewrite gives a character may be the one they are filmed under.
+      cast: hideNames(cast, { cast, sourceWorks: [...previous.reading.sourceWorks, ...previous.reading.otherNames] }),
       place: stringOf(answer.place) || previous.reading.place,
       light: stringOf(answer.light) || previous.reading.light,
       colours: stringOf(answer.colours) || previous.reading.colours,
@@ -700,7 +709,11 @@ export async function writeMangaScene(
         mangaReadingRequest(input.pageUrls.length, input.note ?? ''),
         { responseSchema: MANGA_READING_SCHEMA, deadlineMs: firstBudget, imageUrls: [...input.pageUrls] },
       );
-      const reading = parseMangaReading(answer.enhancedPrompt, input.pageUrls.length, { reread: Boolean(rewrite) });
+      const reading = parseMangaReading(answer.enhancedPrompt, input.pageUrls.length, {
+        reread: Boolean(rewrite),
+        // On a rewrite, everybody and every work the run has had, not only this reading's.
+        ...(rewrite ? { former: { cast: [...(rewrite.previous.formerCast ?? []), ...rewrite.previous.cast], sourceWorks: rewrite.previous.sourceWorks } } : {}),
+      });
       told = { reading, moments: chooseMangaMoments(reading.panels, durationSeconds) };
     }
   } catch (error) {

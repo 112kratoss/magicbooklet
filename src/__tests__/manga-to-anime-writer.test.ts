@@ -212,6 +212,13 @@ describe('writing the film', () => {
     expect(scene.reading.cast[0].sourceNames).toContain('Ren');
   });
 
+  it('hides in a screen name a name only an earlier version of the run had', () => {
+    const former = { cast: [{ sourceNames: ['Ren Kurosawa', 'Ren'], screenName: 'THE RAIN SWORDSWOMAN' }], sourceWorks: ['Ink and Thunder'] };
+    const cast = [{ sourceNames: [], screenName: 'REN', look: 'A tall woman in a straw hat.', realPerson: false }];
+    const reading = parseMangaReading(answer({ cast, sourceWorks: [], otherNames: [] }), 1, { reread: true, former });
+    expect(reading.cast.map(({ screenName, droppedScreenName }) => [screenName, droppedScreenName])).toEqual([['THE MAIN CHARACTER', 'REN']]);
+  });
+
   it('leaves a plain word the page uses as a name in every text', () => {
     const stray = { sourceNames: ['cat'], screenName: 'THE STRAY', look: 'A thin black cat with one white paw.', realPerson: false };
     const reading = parseMangaReading(answer({ cast: [...PAGE.cast, stray] }), 1);
