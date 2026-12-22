@@ -3,10 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
+import { useAuth } from '@/components/AuthProvider';
+import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { openCreditTopUp } from '@/lib/credit-top-up';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-mark';
+import { createLayoutAssistantClient } from '@/lib/layout-assistant-client';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
+import { createLayoutStudioAssistant, layoutAssistantIsOffered, type LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
@@ -35,6 +40,7 @@ import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
+import LayoutAssistantPanel from './LayoutAssistantPanel';
 import LayoutHelpPanel from './LayoutHelpPanel';
 import LayoutSaveNotice from './LayoutSaveNotice';
 import LayoutSceneOutline from './LayoutSceneOutline';
@@ -65,6 +71,8 @@ export interface LayoutStudio {
   deliver: LayoutDeliver;
   /** Follows an agent's changes to the open layout, for an account an agent can act for. */
   follower: LayoutAgentFollower;
+  /** The chat assistant. */
+  assistant: LayoutStudioAssistant;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
@@ -142,7 +150,8 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     store,
     api,
     replaceDocument: controller.replaceDocument,
-    takeDocument: (doc, patch) => controller.takeDocument(doc, LAYOUT_STUDIO_WORDS.updatedByAgent, patch),
+    takeDocument: (doc, patch, by) =>
+      controller.takeDocument(doc, by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : LAYOUT_STUDIO_WORDS.updatedByAgent, patch),
     isBusy: creatorIsMidGesture,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
@@ -171,7 +180,15 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     // On a screen too small for the studio the page shows a notice in its place.
     isVisible: () => document.visibilityState === 'visible' && screenIsRoomy(),
   });
-  return { store, controller, saves, deliver, follower, openId, start, resume };
+  const assistant = createLayoutStudioAssistant({
+    store,
+    saves,
+    send: createLayoutAssistantClient(),
+    // A short balance is sold credits on the page, as the creators do (owner, 2026-11-02). The sheet
+    // is opened for no run: a message costs what it uses, which is not known before it is asked.
+    onOutOfCredits: () => openCreditTopUp(null),
+  });
+  return { store, controller, saves, deliver, follower, assistant, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -296,6 +313,18 @@ export default function LayoutStudioClient({
       window.removeEventListener('blur', onUp);
     };
   }, [follower]);
+  // The assistant is offered once its price is set; the E2E server's studio offers it to its specs.
+  const assistantOffered = layoutAssistantIsOffered(process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1');
+  const { assistant } = studio;
+  const { updateCredits } = useAuth();
+  // The app's own count of the balance is told what a message left of it.
+  useEffect(() => assistant.start({ balance: (remainingCredits) => updateCredits(remainingCredits) }), [assistant, updateCredits]);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const assistantButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeAssistant = useCallback(() => {
+    setAssistantOpen(false);
+    assistantButtonRef.current?.focus();
+  }, []);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const roomy = useSyncExternalStore(subscribeToScreen, screenIsRoomy, () => true);
@@ -403,7 +432,13 @@ export default function LayoutStudioClient({
           data-layout-studio={loadState === 'loading' ? 'opening' : 'ready'}
         >
           <h1 className="sr-only">{LAYOUT_STUDIO_WORDS.pageTitle}</h1>
-          <LayoutStudioBar onOpenHelp={() => setHelpOpen(true)} helpButtonRef={helpButtonRef} />
+          <LayoutStudioBar
+            onOpenHelp={() => setHelpOpen(true)}
+            helpButtonRef={helpButtonRef}
+            assistantOpen={assistantOffered ? assistantOpen : undefined}
+            onToggleAssistant={() => setAssistantOpen((open) => !open)}
+            assistantButtonRef={assistantButtonRef}
+          />
           {/* Deliver's column does not scroll as one: its cards do, over its actions (LayoutDeliverPanel). */}
           <div
             className={LAYOUT_STUDIO_SIDE_CLASS}
@@ -421,11 +456,18 @@ export default function LayoutStudioClient({
             )}
           </div>
           <LayoutViewport
-            overlay={<LayoutSaveNotice />}
+            overlay={
+              <>
+                <LayoutSaveNotice />
+                {assistantOffered && assistantOpen ? <LayoutAssistantPanel onClose={closeAssistant} /> : null}
+              </>
+            }
           />
           <LayoutTimeline />
         </div>
         {helpOpen ? <LayoutHelpPanel onClose={closeHelp} /> : null}
+        {/* The sheet a message with no credits for it opens. */}
+        {assistantOffered ? <CreditTopUpHost /> : null}
       </LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );

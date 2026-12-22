@@ -189,7 +189,7 @@ export type LayoutAssistantWriterId = (typeof LAYOUT_ASSISTANT_WRITERS)[number];
 /**
  * Kie's list prices, in its credits a million tokens (read from its model pages, 2026-12-20; an
  * app credit is a Kie credit, $0.005). Gemini's is its price without the half-price offer that
- * ends 2026-12-31. Used for the worst case, and for a call whose answer does not say what it used.
+ * ends 2026-12-31. Used for the worst case alone: what a call used is Kie's own figure.
  */
 export const LAYOUT_ASSISTANT_WRITER_RATES: Record<LayoutAssistantWriterId, { input: number; output: number }> = {
   'gpt-6-1-terra': { input: 60, output: 300 },
@@ -201,6 +201,8 @@ export interface LayoutAssistantPricing {
   markup: number;
   /** The least a charged message costs, 1 or more. */
   minimumCredits: number;
+  /** What an answered call is counted as, in Kie credits, when Kie's answer does not say what it used. */
+  fallbackKieCredits: number;
 }
 
 /**
@@ -215,12 +217,14 @@ export function isLayoutAssistantPricing(pricing: LayoutAssistantPricing | null)
     Number.isFinite(pricing.markup) &&
     pricing.markup >= 1 &&
     Number.isInteger(pricing.minimumCredits) &&
-    pricing.minimumCredits >= 1
+    pricing.minimumCredits >= 1 &&
+    Number.isFinite(pricing.fallbackKieCredits) &&
+    pricing.fallbackKieCredits > 0
   );
 }
 
-/** What a message that used `kieCredits` costs: marked up, rounded up, never under the minimum. */
-export function layoutAssistantCredits(kieCredits: number, pricing: LayoutAssistantPricing): number {
+/** What a message whose calls used `kieCredits` together costs: marked up, rounded up once, never under the minimum. */
+export function layoutAssistantCredits(kieCredits: number, pricing: Pick<LayoutAssistantPricing, 'markup' | 'minimumCredits'>): number {
   const used = Number.isFinite(kieCredits) && kieCredits > 0 ? kieCredits : 0;
   // Rounded to a millionth first: ten times 0.1 + 0.2 is 3.0000000000000004, which is not a fourth credit.
   const marked = Math.round(used * pricing.markup * 1e6) / 1e6;
@@ -239,43 +243,35 @@ export function layoutAssistantWorstKieCredits(): number {
 }
 
 /** What is held before a model is asked: the most the message can cost. The ledger holds less of a smaller balance. */
-export function layoutAssistantHoldCredits(pricing: LayoutAssistantPricing): number {
+export function layoutAssistantHoldCredits(pricing: Pick<LayoutAssistantPricing, 'markup' | 'minimumCredits'>): number {
   return layoutAssistantCredits(layoutAssistantWorstKieCredits(), pricing);
 }
 
 /** What a call used at Kie, and how that is known. */
 export interface LayoutAssistantCallUse {
   kieCredits: number;
-  /** `provider`: Kie's `credits_consumed`. `usage`: its token counts at list price. `estimate`: neither was given. */
-  source: 'provider' | 'usage' | 'estimate';
+  /** `provider`: Kie's `credits_consumed`. `fallback`: the answer gave none, and the flat figure was taken. */
+  source: 'provider' | 'fallback';
 }
 
 /**
- * What one answered call used. Kie's own figure where it gives one; else its token counts at the
- * list price; else four bytes a token, the usual for prose, which errs toward the creator. Never
- * more than the call's worst case, so no answer of a provider can charge past what was held for.
+ * What one answered call used: Kie's own figure, which its answers carry (probed 2026-12-22: 0.04
+ * for 127 tokens in and 122 out, its list price), or the owner's flat figure where an answer
+ * gives none. Never more than the call's worst case, so nothing a provider answers can charge
+ * past what was held for.
  */
 export function layoutAssistantCallUse({
   writer,
   creditsConsumed,
-  inputTokens,
-  outputTokens,
-  promptBytes,
-  answerBytes,
+  pricing,
 }: {
   writer: LayoutAssistantWriterId;
   creditsConsumed: number | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  promptBytes: number;
-  answerBytes: number;
+  pricing: LayoutAssistantPricing;
 }): LayoutAssistantCallUse {
-  const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];
   const worst = layoutAssistantCallWorstKieCredits(writer);
-  const real = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
-  if (real(creditsConsumed)) return { kieCredits: Math.min(creditsConsumed, worst), source: 'provider' };
-  if (real(inputTokens) && real(outputTokens)) {
-    return { kieCredits: Math.min((inputTokens * rate.input + outputTokens * rate.output) / 1e6, worst), source: 'usage' };
+  if (creditsConsumed !== null && Number.isFinite(creditsConsumed) && creditsConsumed >= 0) {
+    return { kieCredits: Math.min(creditsConsumed, worst), source: 'provider' };
   }
-  return { kieCredits: Math.min(((promptBytes / 4) * rate.input + (answerBytes / 4) * rate.output) / 1e6, worst), source: 'estimate' };
+  return { kieCredits: Math.min(pricing.fallbackKieCredits, worst), source: 'fallback' };
 }

@@ -1,0 +1,102 @@
+// The studio's call to the layout assistant (`POST /api/layouts/[id]/assistant`), from the browser.
+// An answer is read without throwing and turned into what the assistant's panel acts on.
+import {
+  LAYOUT_ASSISTANT_KEY_PATTERN,
+  layoutAssistantAppliedLine,
+  layoutAssistantReplyText,
+  type LayoutAssistantAnswer,
+  type LayoutAssistantRequest,
+} from './layout-assistant';
+import type { LayoutProject } from './layout-projects';
+import { readJsonResponse } from './read-json-response';
+
+export type LayoutAssistantSendAnswer =
+  | { ok: true; answer: LayoutAssistantAnswer }
+  /** Out of credits: the page offers a top-up. */
+  | { ok: false; reason: 'credits'; requiredCredits: number; remainingCredits: number | null }
+  /** The layout is not at the version sent: something else changed it. */
+  | { ok: false; reason: 'moved'; docVersion: number | null }
+  /** Asked too often: the same message, later. */
+  | { ok: false; reason: 'limited'; retryAfterSeconds: number }
+  | {
+      ok: false;
+      reason:
+        /** This message, under this key, is still being answered. */
+        | 'busy'
+        /** This key's message failed and was given back: the same message under a new key is a new try. */
+        | 'keyUsed'
+        | 'notReady'
+        | 'tooLarge'
+        | 'signedOut'
+        /** The server turned the request down as it is. */
+        | 'refused'
+        /** The server answered that it could not; nothing changed and nothing was charged. */
+        | 'failed'
+        /** No answer at all: the request may or may not have landed, and the same key asks again safely. */
+        | 'unreachable';
+    };
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+type Body = Partial<Record<keyof LayoutAssistantAnswer | 'error' | 'code' | 'requiredCredits' | 'remainingCredits' | 'retryAfterSeconds', unknown>>;
+
+const number = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+/** An answer as the page uses it: only what an answer holds, as text, whatever the body holds. */
+function readAnswer(body: Body): LayoutAssistantAnswer | null {
+  const docVersion = number(body.docVersion);
+  if (docVersion === null || (body.outcome !== 'applied' && body.outcome !== 'answered' && body.outcome !== 'not_applied')) return null;
+  const layout = body.layout as Partial<LayoutProject> | null | undefined;
+  const charge = body.charge as { credits?: unknown; remainingCredits?: unknown } | null | undefined;
+  return {
+    outcome: body.outcome,
+    reply: layoutAssistantReplyText(body.reply),
+    applied: Array.isArray(body.applied) ? body.applied.filter((line): line is string => typeof line === 'string').map(layoutAssistantAppliedLine) : [],
+    docVersion,
+    layout: layout && typeof layout === 'object' && typeof layout.title === 'string' && typeof layout.doc === 'object' && layout.doc !== null ? (layout as LayoutProject) : null,
+    problems: Array.isArray(body.problems)
+      ? body.problems.flatMap((problem) => {
+          const { shotId, severity, message } = (problem ?? {}) as Record<string, unknown>;
+          return typeof message === 'string' ? [{ shotId: String(shotId ?? ''), severity: String(severity ?? ''), message: layoutAssistantReplyText(message) }] : [];
+        })
+      : [],
+    charge: charge && number(charge.credits) !== null ? { credits: number(charge.credits)!, remainingCredits: number(charge.remainingCredits) } : null,
+    ...(body.replayed === true ? { replayed: true as const } : {}),
+  };
+}
+
+export function createLayoutAssistantClient(fetchImpl: Fetch = (input, init) => fetch(input, init)) {
+  return async function sendLayoutAssistantMessage(layoutId: string, request: LayoutAssistantRequest, idempotencyKey: string): Promise<LayoutAssistantSendAnswer> {
+    if (!LAYOUT_ASSISTANT_KEY_PATTERN.test(idempotencyKey)) return { ok: false, reason: 'refused' };
+    let response: Response;
+    try {
+      response = await fetchImpl(`/api/layouts/${encodeURIComponent(layoutId)}/assistant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify(request),
+      });
+    } catch {
+      return { ok: false, reason: 'unreachable' };
+    }
+    const body = await readJsonResponse<Body>(response);
+    if (response.ok) {
+      const answer = readAnswer(body);
+      return answer ? { ok: true, answer } : { ok: false, reason: 'failed' };
+    }
+    const code = typeof body.code === 'string' ? body.code : null;
+    if (response.status === 402 || code === 'INSUFFICIENT_CREDITS') {
+      return { ok: false, reason: 'credits', requiredCredits: number(body.requiredCredits) ?? 1, remainingCredits: number(body.remainingCredits) };
+    }
+    if (code === 'LAYOUT_VERSION_CONFLICT') return { ok: false, reason: 'moved', docVersion: number(body.docVersion) };
+    if (response.status === 429) return { ok: false, reason: 'limited', retryAfterSeconds: number(body.retryAfterSeconds) ?? 60 };
+    if (code === 'LAYOUT_ASSISTANT_IN_PROGRESS') return { ok: false, reason: 'busy' };
+    if (code === 'LAYOUT_ASSISTANT_KEY_USED') return { ok: false, reason: 'keyUsed' };
+    if (code === 'LAYOUT_ASSISTANT_NOT_READY') return { ok: false, reason: 'notReady' };
+    if (code === 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE') return { ok: false, reason: 'tooLarge' };
+    if (response.status === 401 || response.status === 403) return { ok: false, reason: 'signedOut' };
+    // A gateway's 502 or 504 with no body of ours: the message may have been answered behind it.
+    if (response.status >= 500 && code === null) return { ok: false, reason: 'unreachable' };
+    return { ok: false, reason: response.status >= 500 ? 'failed' : 'refused' };
+  };
+}
+
+export type LayoutAssistantSend = ReturnType<typeof createLayoutAssistantClient>;

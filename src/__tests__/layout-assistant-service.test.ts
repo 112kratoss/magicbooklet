@@ -17,7 +17,7 @@ vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendInf
 const USER = '11111111-1111-4111-8111-111111111111';
 const PROJECT = '22222222-2222-4222-8222-222222222222';
 const KEY = '5e500000-0000-4000-8000-000000000005';
-const PRICING = { markup: 3, minimumCredits: 1 };
+const PRICING = { markup: 3, minimumCredits: 1, fallbackKieCredits: 2 };
 const clients = { supabase: {} as SupabaseClient, serviceClient: {} as SupabaseClient };
 
 /** A layout in storage, changed only as the real path changes one: by a batch the real parser takes. */
@@ -146,7 +146,7 @@ describe('a message that cannot be asked', () => {
   });
 
   it('is refused, unasked and unheld, while the price is not set or the ledger cannot settle by use', async () => {
-    for (const missing of [{ pricing: null }, { usage: null }, { pricing: { markup: 0.5, minimumCredits: 1 } }]) {
+    for (const missing of [{ pricing: null }, { usage: null }, { pricing: { ...PRICING, markup: 0.5 } }]) {
       const { layouts, credits, models, dependencies } = world([]);
       expect(await message({ dependencies: { ...dependencies, ...missing } })).toMatchObject({ status: 503, body: { code: 'LAYOUT_ASSISTANT_NOT_READY' } });
       expect(layouts.readLayoutProject).not.toHaveBeenCalled();
@@ -256,6 +256,22 @@ describe('a message that changes the layout', () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] }, 90_000)]);
     await message({ dependencies });
     expect(credits.state.kept).toEqual([Math.ceil(layoutAssistantCallWorstKieCredits(TERRA) * 3)]);
+  });
+
+  it('counts a call whose answer gives no figure at the owner\'s flat one, and says so in the log', async () => {
+    const { logBackendError } = await import('@/lib/backend-logger');
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] }, null)]);
+    await message({ dependencies });
+    // 2 Kie credits flat, at 3.
+    expect(credits.state.kept).toEqual([6]);
+    expect(logBackendError).toHaveBeenCalledWith('layout_assistant_cost_not_given', expect.objectContaining({ writer: TERRA, countedAs: 2 }));
+  });
+
+  it('adds a message\'s calls up before it rounds, once', async () => {
+    // Two calls of 0.2 Kie credits at 3: 1.2, which is 2 credits, not 1 and 1.
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Moved June.', ops: [moveNobody] }, 0.2), says(TERRA, { reply: 'Moved Kenji.', ops: [moveKenji] }, 0.2)]);
+    await message({ dependencies });
+    expect(credits.state.kept).toEqual([2]);
   });
 
   it('answers the change with no price when the ledger did not confirm one', async () => {

@@ -49,6 +49,35 @@ export const STUDIO_CONFLICT_STYLE: CSSProperties = {
   boxShadow: 'var(--ui-shadow-panel)',
 };
 
+/**
+ * The assistant's chat: over the view's lower left corner, under its view switch, clear of the
+ * camera's small picture at the lower right. Opaque, as the conflict notice is, and under it.
+ */
+export const STUDIO_ASSISTANT_PANEL_STYLE: CSSProperties = {
+  position: 'absolute',
+  left: '0.75rem',
+  bottom: '0.75rem',
+  width: 'min(22rem, calc(100% - 1.5rem))',
+  maxHeight: 'calc(100% - 5.25rem)',
+  zIndex: 4,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.5rem',
+  backgroundColor: 'var(--ui-surface-raised)',
+  borderRadius: 'var(--ui-radius-2xl)',
+  boxShadow: 'var(--ui-shadow-panel)',
+};
+export const STUDIO_ASSISTANT_LOG_STYLE: CSSProperties = { flex: '1 1 auto', minHeight: '4rem', overflowY: 'auto', padding: '0 0.75rem', borderRadius: 'var(--ui-radius-md)' };
+export const STUDIO_ASSISTANT_ENTRY_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.125rem', minWidth: 0 };
+export const STUDIO_ASSISTANT_OWN_ENTRY_STYLE: CSSProperties = {
+  ...STUDIO_ASSISTANT_ENTRY_STYLE,
+  padding: '0.5rem 0.75rem',
+  borderRadius: 'var(--ui-radius-md)',
+  backgroundColor: 'var(--ui-surface-inset)',
+};
+export const STUDIO_ASSISTANT_COMPOSER_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end', padding: '0 0.75rem 0.75rem' };
+export const STUDIO_ASSISTANT_FIELD_STYLE: CSSProperties = { ...STUDIO_FIELD_STYLE, height: 'auto', minHeight: '2.75rem', maxHeight: '8rem', padding: '0.625rem 0.75rem', resize: 'none', lineHeight: 1.4 };
+
 export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   display: 'block',
   width: '100%',

@@ -230,10 +230,20 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     say(LAYOUT_STUDIO_WORDS.deliver.waitForExport, 'refused');
     return true;
   };
+  /**
+   * True, with the reason said, while the document may not change: a clip is being drawn, or the
+   * assistant is answering, whose answer is a change to exactly the version it was asked about.
+   * The step can still be changed while the assistant works: that edits nothing.
+   */
+  const held = (): boolean => {
+    if (!store.getState().assistantBusy) return heldByExport();
+    say(LAYOUT_STUDIO_WORDS.assistant.waitForAnswer, 'refused');
+    return true;
+  };
 
   const commit = (label: string, ops: LayoutOp[]): boolean => {
     liveEdit = null;
-    if (heldByExport()) return false;
+    if (held()) return false;
     const before = store.getState().doc;
     if (!before || ops.length === 0) return false;
     const after = apply(before, ops);
@@ -247,7 +257,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   };
 
   const live = (key: string, label: string, ops: LayoutOp[]): boolean => {
-    if (heldByExport()) return false;
+    if (held()) return false;
     const current = store.getState().doc;
     if (!current || ops.length === 0) return false;
     const starting = liveEdit?.key !== key;
@@ -325,7 +335,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     undo() {
       liveEdit = null;
-      if (heldByExport()) return;
+      if (held()) return;
       const step = undoLayoutEdit(history);
       if (!step) return;
       history = step.history;
@@ -334,7 +344,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     redo() {
       liveEdit = null;
-      if (heldByExport()) return;
+      if (held()) return;
       const step = redoLayoutEdit(history);
       if (!step) return;
       history = step.history;

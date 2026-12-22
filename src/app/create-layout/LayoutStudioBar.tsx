@@ -3,7 +3,7 @@
 import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, CircleHelp, Redo2, Undo2 } from 'lucide-react';
+import { ChevronLeft, CircleHelp, Redo2, Sparkles, Undo2 } from 'lucide-react';
 
 import { Button, SegmentedControl, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { layoutStudioAddress } from '@/lib/layout-list';
@@ -12,7 +12,7 @@ import type { LayoutStudioMode } from '@/lib/layout-view-host';
 import { layoutExportIsDrawing } from '@/lib/layout-studio-store';
 import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
-import { STUDIO_REFUSED_STYLE } from './layout-studio-styles';
+import { STUDIO_PRESSED_STYLE, STUDIO_REFUSED_STYLE } from './layout-studio-styles';
 import { StudioIconButton } from './LayoutStudioFields';
 
 /** How long the way back waits for a save before it goes all the same. */
@@ -27,17 +27,25 @@ const MODE_OPTIONS: readonly SegmentedControlOption<LayoutStudioMode>[] = [
 export default function LayoutStudioBar({
   onOpenHelp,
   helpButtonRef,
+  assistantOpen,
+  onToggleAssistant,
+  assistantButtonRef,
 }: {
   onOpenHelp: () => void;
   helpButtonRef: Ref<HTMLButtonElement>;
+  /** Whether the chat assistant's panel is open; absent where the studio does not offer it. */
+  assistantOpen?: boolean;
+  onToggleAssistant?: () => void;
+  assistantButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const { controller, saves, start, leaveStudio } = useLayoutStudioActions();
   const router = useRouter();
   const title = useLayoutStudio((state) => state.title);
   const mode = useLayoutStudio((state) => state.mode);
-  // Nothing is undone or redone while a clip is being drawn: its frames are of one layout.
-  const canUndo = useLayoutStudio((state) => state.canUndo && !layoutExportIsDrawing(state));
-  const canRedo = useLayoutStudio((state) => state.canRedo && !layoutExportIsDrawing(state));
+  // Nothing is undone or redone while a clip is being drawn: its frames are of one layout. Nor
+  // while the assistant answers: its answer is a change to the layout as it was asked about.
+  const canUndo = useLayoutStudio((state) => state.canUndo && !layoutExportIsDrawing(state) && !state.assistantBusy);
+  const canRedo = useLayoutStudio((state) => state.canRedo && !layoutExportIsDrawing(state) && !state.assistantBusy);
   const saveState = useLayoutStudio((state) => state.saveState);
   // A stored layout that is still arriving is not the sample: nothing is said of it until it is here.
   const opening = useLayoutStudio((state) => state.loadState === 'loading');
@@ -127,6 +135,22 @@ export default function LayoutStudioBar({
           </Button>
         ) : null}
       </div>
+      {assistantOpen !== undefined ? (
+        // The design system's icon button, by its class: the panel gives the focus back to this one.
+        <button
+          ref={assistantButtonRef}
+          type="button"
+          className="ui-icon-button ui-focus-ring"
+          aria-label={LAYOUT_STUDIO_WORDS.assistant.open}
+          title={LAYOUT_STUDIO_WORDS.assistant.open}
+          aria-pressed={assistantOpen}
+          style={assistantOpen ? STUDIO_PRESSED_STYLE : undefined}
+          onClick={onToggleAssistant}
+          data-layout-studio-action="assistant"
+        >
+          <Sparkles className="h-4 w-4" aria-hidden />
+        </button>
+      ) : null}
       <StudioIconButton label={words.undo} icon={Undo2} disabled={!canUndo} onClick={() => controller.undo()} dataName="undo" />
       <StudioIconButton label={words.redo} icon={Redo2} disabled={!canRedo} onClick={() => controller.redo()} dataName="redo" />
       {/* The design system's icon button, by its class: the help dialog gives the focus back to this one. */}

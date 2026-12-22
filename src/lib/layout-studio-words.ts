@@ -48,6 +48,52 @@ export const LAYOUT_STUDIO_WORDS = {
   /** An agent changed the open layout and the studio took the change (coordinator's words, 2026-12-22). Also what Undo names. */
   updatedByAgent: 'Updated by your agent',
 
+  /** The chat assistant (plan decision 5). Drafts: not yet read by the owner. */
+  assistant: {
+    /** The bar's button, and the panel's name. */
+    open: 'Assistant',
+    close: 'Close the assistant',
+    title: 'Assistant',
+    intro: 'Say what should happen in the shot, or what to change. Every change can be undone.',
+    examples: ['Put a woman called June at a table, and have a man walk in and sit.', 'Make the camera circle them slowly.', 'Move June two metres to the left.'],
+    field: 'Message the assistant',
+    placeholder: 'What should change?',
+    send: 'Send',
+    working: 'Working on it',
+    /** What the studio took the change as, and what Undo names. */
+    changed: 'Changed by the assistant',
+    /** Said in the bar when something tries to change the layout while a message is answered. */
+    waitForAnswer: 'The assistant is working. Wait for its answer to change the layout.',
+    /** Under an answer once it is charged. */
+    cost: (credits: number) => (credits === 1 ? '1 credit' : `${credits} credits`),
+    undo: 'Undo this',
+    retry: 'Try again',
+    you: 'You',
+    it: 'Assistant',
+    whatChanged: 'What changed',
+    toCheck: 'To check in this shot',
+    /** A change taken with no words from the model. */
+    changedNoWords: 'Done.',
+    /** Why a message was not sent or not answered. */
+    problems: {
+      notStored: 'The layout could not be saved, so nothing was asked. Sort out the save, then send it again.',
+      conflict: 'This layout was changed somewhere else. Choose which version to keep, then send it again.',
+      readOnly: 'This layout cannot be changed here.',
+      exporting: 'A clip is being made. Send it when the export is done.',
+      credits: 'You are out of credits. Top up, then send it again.',
+      moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
+      busy: 'This message is still being answered.',
+      limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
+      notReady: 'The assistant is not available yet.',
+      tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',
+      failed: 'The assistant could not answer. Nothing was changed and no credits were charged.',
+      unreachable: 'The assistant could not be reached. Check the connection and try again.',
+      signedOut: 'You are signed out. Sign in again to use the assistant.',
+      /** The change was made on the server and cannot be shown yet: a clip is being made, or a save waits. */
+      waiting: 'The change is made and will show here as soon as the studio is free.',
+    },
+  },
+
   outline: {
     title: 'In this scene',
     camera: 'Camera',

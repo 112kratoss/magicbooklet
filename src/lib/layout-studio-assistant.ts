@@ -1,0 +1,279 @@
+// The chat assistant as the studio holds it: the conversation, and what sending a message does.
+//
+// A message changes the stored layout on the server, so the page saves first and names the version
+// it saved; while the assistant works nothing is edited (`assistantBusy`, which the controller
+// holds edits by), so its answer is a change to exactly what is on the screen. The changed layout
+// is taken as an agent's change is, by the save coordinator: one step that Undo takes back, never
+// over something unsaved. No React, no DOM.
+//
+// The conversation lives here and nowhere else: it is sent with each message and is gone when the
+// studio is left.
+import { isLayoutAssistantPricing, LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_PRICING, type LayoutAssistantTurn } from './layout-assistant';
+import type { LayoutAssistantSend, LayoutAssistantSendAnswer } from './layout-assistant-client';
+import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
+import { layoutExportIsUnfinished, type LayoutStudioStore } from './layout-studio-store';
+import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
+
+const WORDS = LAYOUT_STUDIO_WORDS.assistant;
+
+/**
+ * Whether the studio offers the assistant: once its price is set (layout-assistant.ts). Until then
+ * no way to it is drawn, and its route answers that it is not ready. `forTests` is the E2E
+ * server's switch, which a production build never has.
+ */
+export function layoutAssistantIsOffered(forTests = false): boolean {
+  return isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING) || forTests;
+}
+
+export interface LayoutAssistantEntry {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  /** A message that was not answered, or an answer that changed nothing against the creator's wish. */
+  tone?: 'refused';
+  /** What each operation did, for an answer that changed the layout. */
+  applied?: string[];
+  /** What the open shot's report finds wrong after the change. */
+  problems?: string[];
+  /** What the message cost, once it is charged. */
+  credits?: number;
+  /** The change this answer made is the newest step of Undo. */
+  undoable?: boolean;
+  /** The message can be sent again as it is. */
+  retry?: boolean;
+}
+
+export interface LayoutStudioAssistantState {
+  entries: LayoutAssistantEntry[];
+  /** A message is on its way or being answered. */
+  pending: boolean;
+}
+
+export interface LayoutStudioAssistant {
+  getState(): LayoutStudioAssistantState;
+  subscribe(listener: () => void): () => void;
+  /** Sends what the creator typed. False when it was not taken: empty, or one is already being answered. */
+  send(text: string): boolean;
+  /** Sends the last message again, after an answer that said it could be. */
+  retry(): boolean;
+  /**
+   * Begins, and gives back what stops it. A page effect calls it: it can be started again after it
+   * was stopped, as React does to every effect in development. `tell` is told the balance after a
+   * charge, for the page's own count of it.
+   */
+  start(tell?: { balance?: (remainingCredits: number) => void }): () => void;
+}
+
+export interface LayoutStudioAssistantOptions {
+  store: LayoutStudioStore;
+  saves: Pick<LayoutSaveCoordinator, 'ensureSaved' | 'takeAssistantChange'>;
+  send: LayoutAssistantSend;
+  /** A new UUID, one for each message. */
+  newKey?: () => string;
+  /** A message the account has no credits for: the page offers a top-up. */
+  onOutOfCredits?: (need: { cost: number; balance: number }) => void;
+}
+
+type Problem = keyof typeof WORDS.problems;
+
+export function createLayoutStudioAssistant(options: LayoutStudioAssistantOptions): LayoutStudioAssistant {
+  const { store, saves } = options;
+  const newKey = options.newKey ?? (() => crypto.randomUUID());
+  let state: LayoutStudioAssistantState = { entries: [], pending: false };
+  const listeners = new Set<() => void>();
+  let nextId = 1;
+  let disposed = true;
+  let tellBalance: ((remainingCredits: number) => void) | undefined;
+  /** The last message sent, and the key it went under while its answer may still be had by it. */
+  let last: { text: string; key: string | null } | null = null;
+  /** A change made on the server that the studio could not take yet, and what stops waiting for the moment it can. */
+  let stopWaiting: (() => void) | null = null;
+  /** What stops watching for the edit that makes the assistant's change no longer the next step of Undo. */
+  let stopWatchingUndo: (() => void) | null = null;
+
+  const set = (patch: Partial<LayoutStudioAssistantState>): void => {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  };
+  const add = (entry: Omit<LayoutAssistantEntry, 'id'>): LayoutAssistantEntry => {
+    const added = { ...entry, id: nextId++ };
+    // Only the newest answer's change is the next step of Undo, and only the newest message is sent again.
+    set({ entries: [...state.entries.map((earlier) => (earlier.undoable || earlier.retry ? { ...earlier, undoable: false, retry: false } : earlier)), added] });
+    return added;
+  };
+  const refuse = (problem: Problem, { retry = true, minutes = 1 }: { retry?: boolean; minutes?: number } = {}): void => {
+    const words = WORDS.problems[problem];
+    add({ role: 'assistant', tone: 'refused', text: typeof words === 'function' ? words(minutes) : words, retry });
+  };
+
+  /** The earlier turns a model is given: what was said, and what was answered in words. */
+  const history = (): LayoutAssistantTurn[] =>
+    state.entries
+      .filter((entry) => entry.tone !== 'refused' && entry.text.trim() !== '')
+      .map((entry) => ({ role: entry.role, text: entry.text }))
+      .slice(-LAYOUT_ASSISTANT_LIMITS.historyTurns);
+
+  /**
+   * Takes the change the assistant made on the server. Where the studio cannot take it yet (a clip
+   * being made, a save on its way), it is taken at the first change of the studio's state that
+   * lets it be: the server already holds it, and a save from here would only be told so.
+   */
+  const take = async (change: { docVersion: number; title?: string; doc?: Parameters<LayoutSaveCoordinator['takeAssistantChange']>[0]['doc'] }): Promise<boolean> => {
+    stopWaiting?.();
+    stopWaiting = null;
+    const taken = await saves.takeAssistantChange(change);
+    if (taken !== 'later' || disposed) return taken === 'taken';
+    let trying = false;
+    const stop = store.subscribe(() => {
+      if (trying || store.getState().docVersion >= change.docVersion) {
+        if (!trying) finish();
+        return;
+      }
+      trying = true;
+      void saves.takeAssistantChange(change).then((again) => {
+        trying = false;
+        if (again !== 'later') finish();
+      });
+    });
+    const finish = (): void => {
+      stop();
+      if (stopWaiting === finish) stopWaiting = null;
+    };
+    stopWaiting = finish;
+    return false;
+  };
+
+  const answered = async (result: LayoutAssistantSendAnswer): Promise<void> => {
+    // An answer to a studio that is gone is nobody's: the layout it changed is read when it is opened again.
+    if (disposed) return;
+    if (!result.ok) {
+      // A message that got no answer may have been answered: the same key asks for that answer.
+      if (result.reason !== 'unreachable' && result.reason !== 'busy' && last) last.key = null;
+      switch (result.reason) {
+        case 'credits':
+          refuse('credits');
+          options.onOutOfCredits?.({ cost: result.requiredCredits, balance: result.remainingCredits ?? 0 });
+          if (result.remainingCredits !== null) tellBalance?.(result.remainingCredits);
+          return;
+        case 'limited':
+          return refuse('limited', { minutes: Math.max(1, Math.ceil(result.retryAfterSeconds / 60)) });
+        case 'notReady':
+        case 'tooLarge':
+        case 'signedOut':
+          return refuse(result.reason, { retry: false });
+        case 'refused':
+          return refuse('failed', { retry: false });
+        case 'keyUsed':
+          return refuse('failed');
+        default:
+          return refuse(result.reason);
+      }
+    }
+    if (last) last.key = null;
+    const { answer } = result;
+    if (answer.charge?.remainingCredits != null) tellBalance?.(answer.charge.remainingCredits);
+    const credits = answer.charge && answer.charge.credits > 0 ? { credits: answer.charge.credits } : {};
+    if (answer.outcome !== 'applied') {
+      add({ role: 'assistant', text: answer.reply, ...(answer.outcome === 'not_applied' ? { tone: 'refused' as const, retry: true } : {}), ...credits });
+      return;
+    }
+    const shown = await take({ docVersion: answer.docVersion, ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc } : {}) });
+    if (disposed) return;
+    add({
+      role: 'assistant',
+      text: answer.reply || WORDS.changedNoWords,
+      ...(answer.applied.length > 0 ? { applied: answer.applied } : {}),
+      ...(answer.problems.length > 0 ? { problems: answer.problems.map((problem) => problem.message) } : {}),
+      ...credits,
+      undoable: shown,
+    });
+    if (shown) {
+      // "Undo this" undoes the newest step: once anything else changes the document it is no longer this.
+      stopWatchingUndo?.();
+      stopWatchingUndo = store.subscribe((now, previous) => {
+        if (now.doc === previous.doc) return;
+        stopWatchingUndo?.();
+        stopWatchingUndo = null;
+        if (state.entries.some((entry) => entry.undoable)) set({ entries: state.entries.map((entry) => (entry.undoable ? { ...entry, undoable: false } : entry)) });
+      });
+    }
+    // The server holds the change; the studio shows it when it can, and says that it will.
+    if (!shown && store.getState().saveState !== 'conflict') add({ role: 'assistant', text: WORDS.problems.waiting });
+  };
+
+  const run = async (text: string, key: string): Promise<void> => {
+    try {
+      const before = store.getState();
+      if (before.loadState !== 'ready' || before.doc === null || before.readOnly) return refuse('readOnly', { retry: false });
+      if (layoutExportIsUnfinished(before)) return refuse('exporting');
+      // The server changes what it holds: it has to hold what is on the screen.
+      if (!(await saves.ensureSaved())) return refuse(store.getState().saveState === 'conflict' ? 'conflict' : 'notStored');
+      if (disposed) return;
+      const saved = store.getState();
+      if (saved.layoutId === null) return refuse('notStored');
+      const turns = history();
+      await answered(
+        await options.send(
+          saved.layoutId,
+          // The message itself is the newest entry: the turns before it are the conversation.
+          { message: text, docVersion: saved.docVersion, ...(saved.shotId ? { shotId: saved.shotId } : {}), history: turns.slice(0, -1) },
+          key,
+        ),
+      );
+    } catch {
+      if (!disposed) refuse('failed');
+    } finally {
+      if (!disposed) {
+        store.setState({ assistantBusy: false });
+        set({ pending: false });
+      }
+    }
+  };
+
+  const begin = (text: string, key: string, show: boolean): boolean => {
+    if (state.pending || disposed) return false;
+    last = { text, key };
+    if (show) add({ role: 'user', text });
+    set({ pending: true });
+    store.setState({ assistantBusy: true });
+    void run(text, key);
+    return true;
+  };
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    send(text) {
+      const said = text.trim();
+      if (said === '' || [...said].length > LAYOUT_ASSISTANT_LIMITS.messageCharacters) return false;
+      return begin(said, newKey(), true);
+    },
+    retry() {
+      if (!last || !state.entries.some((entry) => entry.retry)) return false;
+      // The refusal is taken away: the message is being tried again, and its answer takes its place.
+      if (state.pending) return false;
+      set({ entries: state.entries.filter((entry) => !entry.retry) });
+      return begin(last.text, last.key ?? newKey(), false);
+    },
+    start(tell) {
+      disposed = false;
+      tellBalance = tell?.balance;
+      return () => {
+        disposed = true;
+        tellBalance = undefined;
+        stopWaiting?.();
+        stopWaiting = null;
+        stopWatchingUndo?.();
+        stopWatchingUndo = null;
+        // A message still being answered is not waited for by a studio that is gone.
+        if (store.getState().assistantBusy) store.setState({ assistantBusy: false });
+        if (state.pending) set({ pending: false });
+      };
+    },
+  };
+}

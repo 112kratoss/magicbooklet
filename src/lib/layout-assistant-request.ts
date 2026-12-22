@@ -1,0 +1,66 @@
+/**
+ * The request each of the layout assistant's writers is sent on Kie, and where. Nothing here asks
+ * anything: `layout-assistant-writer.ts` does, for the app, and the measuring script
+ * (`scripts/ops/layout-assistant-measure.ts`) does for a made-up layout, which is why this file
+ * imports nothing of the server's.
+ */
+
+import { LAYOUT_ASSISTANT_LIMITS, type LayoutAssistantWriterId } from './layout-assistant';
+import { LAYOUT_OP_NAMES } from './layout-op-schemas';
+
+export const LAYOUT_ASSISTANT_ENDPOINTS: Record<LayoutAssistantWriterId, string> = {
+  'gpt-6-1-terra': 'https://api.kie.ai/codex/v1/responses',
+  'gemini-3.6-flash': 'https://api.kie.ai/gemini-3-6-flash-openai/v1/chat/completions',
+};
+
+const SCHEMA_NAME = 'layout_edit';
+
+/**
+ * Terra is held to its schema strictly, and a strict schema closes every object: the operations,
+ * whose fields differ by operation, travel as a JSON string (`readLayoutAssistantAnswer` opens it).
+ */
+const TERRA_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: { reply: { type: 'string' }, ops_json: { type: 'string' } },
+  required: ['reply', 'ops_json'],
+} as const;
+
+/** Loose on purpose: the server's parser is the judge of an operation's fields. */
+const GEMINI_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: { type: 'string' },
+    ops: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: LAYOUT_OP_NAMES } }, required: ['op'] } },
+  },
+  required: ['reply', 'ops'],
+} as const;
+
+/** The request each writer is sent, exported for the tests that hold the shapes. */
+export function buildLayoutAssistantRequestBody(writer: LayoutAssistantWriterId, ask: { system: string; user: string }): Record<string, unknown> {
+  if (writer === 'gpt-6-1-terra') {
+    return {
+      model: 'gpt-6-1-terra',
+      stream: false,
+      input: [
+        { role: 'system', content: [{ type: 'input_text', text: ask.system }] },
+        { role: 'user', content: [{ type: 'input_text', text: ask.user }] },
+      ],
+      // Operations against a schema need no reasoning pass, as the enhancer's plans do not.
+      reasoning: { effort: 'none' },
+      max_output_tokens: LAYOUT_ASSISTANT_LIMITS.outputTokens,
+      text: { format: { type: 'json_schema', name: SCHEMA_NAME, strict: true, schema: TERRA_SCHEMA } },
+    };
+  }
+  return {
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: ask.system }] },
+      { role: 'user', content: [{ type: 'text', text: ask.user }] },
+    ],
+    stream: false,
+    include_thoughts: false,
+    reasoning_effort: 'low',
+    max_tokens: LAYOUT_ASSISTANT_LIMITS.outputTokens,
+    response_format: { type: 'json_schema', json_schema: { name: SCHEMA_NAME, schema: GEMINI_SCHEMA } },
+  };
+}

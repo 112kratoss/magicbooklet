@@ -116,36 +116,31 @@ describe('what a message costs', () => {
     expect(layoutAssistantHoldCredits({ markup: 1, minimumCredits: 1 })).toBe(37);
   });
 
-  it('takes what a call used from Kie where Kie says, from its token counts where it does not, and guesses low where neither is given', () => {
-    const call = { writer: 'gpt-6-1-terra' as const, promptBytes: 40_000, answerBytes: 2_000 };
-    expect(layoutAssistantCallUse({ ...call, creditsConsumed: 0.74, inputTokens: 9_000, outputTokens: 500 })).toEqual({ kieCredits: 0.74, source: 'provider' });
-    expect(layoutAssistantCallUse({ ...call, creditsConsumed: null, inputTokens: 10_000, outputTokens: 1_000 })).toEqual({
-      kieCredits: (10_000 * 60 + 1_000 * 300) / 1e6,
-      source: 'usage',
-    });
-    expect(layoutAssistantCallUse({ ...call, creditsConsumed: null, inputTokens: null, outputTokens: 500 })).toEqual({
-      kieCredits: (10_000 * 60 + 500 * 300) / 1e6,
-      source: 'estimate',
-    });
+  it('takes what a call used from Kie, and the owner\'s flat figure where an answer gives none', () => {
+    const flat = { ...pricing, fallbackKieCredits: 1.5 };
+    expect(layoutAssistantCallUse({ writer: 'gpt-6-1-terra', creditsConsumed: 0.04, pricing: flat })).toEqual({ kieCredits: 0.04, source: 'provider' });
+    expect(layoutAssistantCallUse({ writer: 'gpt-6-1-terra', creditsConsumed: 0, pricing: flat })).toEqual({ kieCredits: 0, source: 'provider' });
+    for (const none of [null, Number.NaN, -1]) {
+      expect(layoutAssistantCallUse({ writer: 'gemini-3.6-flash', creditsConsumed: none, pricing: flat })).toEqual({ kieCredits: 1.5, source: 'fallback' });
+    }
     // A figure no call of this size can have used is not charged: the hold was sized by the worst case.
     for (const writer of LAYOUT_ASSISTANT_WRITERS) {
-      expect(layoutAssistantCallUse({ ...call, writer, creditsConsumed: 5_000, inputTokens: null, outputTokens: null }).kieCredits).toBe(
-        layoutAssistantCallWorstKieCredits(writer),
-      );
-      expect(layoutAssistantCallUse({ ...call, writer, creditsConsumed: null, inputTokens: 9e9, outputTokens: 9e9 }).kieCredits).toBe(
+      expect(layoutAssistantCallUse({ writer, creditsConsumed: 5_000, pricing: flat }).kieCredits).toBe(layoutAssistantCallWorstKieCredits(writer));
+      expect(layoutAssistantCallUse({ writer, creditsConsumed: null, pricing: { ...flat, fallbackKieCredits: 900 } }).kieCredits).toBe(
         layoutAssistantCallWorstKieCredits(writer),
       );
     }
-    expect(layoutAssistantCallUse({ ...call, creditsConsumed: -1, inputTokens: null, outputTokens: null }).source).toBe('estimate');
   });
 
   it('is not set: the owner sets it from real numbers, and until then nobody is asked', () => {
     expect(LAYOUT_ASSISTANT_PRICING).toBeNull();
     expect(isLayoutAssistantPricing(null)).toBe(false);
-    expect(isLayoutAssistantPricing({ markup: 3, minimumCredits: 1 })).toBe(true);
+    expect(isLayoutAssistantPricing({ markup: 3, minimumCredits: 1, fallbackKieCredits: 1 })).toBe(true);
     // A markup under 1 would sell a message for less than it costs; a minimum of none would give them away.
-    for (const wrong of [{ markup: 0.5, minimumCredits: 1 }, { markup: Number.NaN, minimumCredits: 1 }, { markup: 2, minimumCredits: 0 }, { markup: 2, minimumCredits: 1.5 }]) {
-      expect(isLayoutAssistantPricing(wrong), JSON.stringify(wrong)).toBe(false);
+    // And a call with no figure counts as something.
+    const right = { markup: 2, minimumCredits: 1, fallbackKieCredits: 1 };
+    for (const wrong of [{ markup: 0.5 }, { markup: Number.NaN }, { minimumCredits: 0 }, { minimumCredits: 1.5 }, { fallbackKieCredits: 0 }, { fallbackKieCredits: Number.NaN }]) {
+      expect(isLayoutAssistantPricing({ ...right, ...wrong }), JSON.stringify(wrong)).toBe(false);
     }
   });
 });

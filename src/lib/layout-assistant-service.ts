@@ -216,17 +216,12 @@ export async function answerLayoutAssistantMessage({
       calls++;
       const answered = await ask(writer, { system, user, timeoutMs: Math.min(PROVIDER_INTERACTIVE_REQUEST_TIMEOUT_MS, left) });
       if (!answered.ok) continue;
-      uses.push({
-        writer,
-        ...layoutAssistantCallUse({
-          writer,
-          creditsConsumed: answered.creditsConsumed,
-          inputTokens: answered.inputTokens,
-          outputTokens: answered.outputTokens,
-          promptBytes: layoutAssistantPromptBytes(system, user),
-          answerBytes: new TextEncoder().encode(answered.text).length,
-        }),
-      });
+      const use = layoutAssistantCallUse({ writer, creditsConsumed: answered.creditsConsumed, pricing });
+      // Kie's answers say what they used. One that does not is counted at the flat figure, and said.
+      if (use.source === 'fallback') {
+        logBackendError('layout_assistant_cost_not_given', { writer, inputTokens: answered.inputTokens, outputTokens: answered.outputTokens, countedAs: use.kieCredits });
+      }
+      uses.push({ writer, ...use });
       return answered;
     }
     return null;
