@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+
+import {
+  ANIME_STUDIO_CASTING_SCHEMA,
+  AnimeStudioWriterError,
+  writeStudioScene,
+  type AnimeStudioScene,
+  type AnimeStudioWriteInput,
+  type StudioSceneAsk,
+} from '@/lib/anime-studio-writer';
+import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
+
+const CASTING = {
+  title: 'THE BALD HERO on the block',
+  sourceWorks: ['One-Punch Man'],
+  cast: [{ sourceNames: ['Saitama'], screenName: 'THE BALD HERO', look: 'Bald, yellow suit, white cape.', realPerson: false }],
+  scene: 'THE BALD HERO stands on a busy street at night. Saitama nods to the beat.',
+  drawsFrame: true,
+  framePrompt: 'THE BALD HERO on a busy street at night, Saitama looking at the camera.',
+};
+
+const INPUT: AnimeStudioWriteInput = {
+  idea: '', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
+};
+
+const ASK: StudioSceneAsk = {
+  castingPrompt: 'Cast it.', request: 'Character: a hero', pictures: [], aspectRatios: ['9:16'], fallbackTitle: 'A test scene',
+};
+
+/** The two asks of one write, the casting's answer as given and the brief's a line of prose. */
+function writers(casting: Record<string, unknown> = CASTING) {
+  return vi.fn<(system: string, user: string, options?: Record<string, unknown>) => Promise<{ enhancedPrompt: string }>>()
+    .mockResolvedValue({ enhancedPrompt: 'THE BALD HERO nods.' })
+    .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(casting) });
+}
+
+const write = (ask: Partial<StudioSceneAsk> = {}, call = writers(), input: Partial<AnimeStudioWriteInput> = {}) => (
+  writeStudioScene({ ...INPUT, ...input }, { ...ASK, ...ask }, { call: call as never })
+);
+
+const rewriteOf = (previous: AnimeStudioScene, extra: Record<string, unknown> = {}) => (
+  { rewrite: { level: 1 as const, refusedStep: 'video' as const, refusal: 'content_filter' as const, redrawFrame: false, ...extra, previous } }
+);
+
+describe('writeStudioScene', () => {
+  it('asks in the template\'s own words, with the person\'s pictures in order', async () => {
+    const call = writers();
+    await write({ pictures: ['https://x/1.png', 'https://x/2.png'] }, call);
+    expect(call.mock.calls[0]).toEqual(['Cast it.', 'Character: a hero', expect.objectContaining({
+      imageUrls: ['https://x/1.png', 'https://x/2.png'], responseSchema: ANIME_STUDIO_CASTING_SCHEMA,
+    })]);
+  });
+
+  it('takes the names out of everything it stores or sends on, as Anime Studio does', async () => {
+    const call = writers();
+    const scene = await write({}, call);
+    expect(call.mock.calls[1][1]).not.toContain('Saitama');
+    expect(`${scene.scene} ${scene.framePrompt} ${scene.brief}`).not.toContain('Saitama');
+  });
+
+  it('tells the brief\'s writer how the template is filmed, and never the casting', async () => {
+    const call = writers();
+    await write({ direction: 'One unbroken take.' }, call);
+    expect(call.mock.calls[0].join(' ')).not.toContain('One unbroken take.');
+    expect(call.mock.calls[1][1]).toMatch(/One unbroken take\.$/);
+  });
+
+  it('asks for a template\'s own fields before the scene, and keeps what is read of them', async () => {
+    const call = writers({ ...CASTING, reading: 'two panels' });
+    const scene = await write({ fields: { reading: { type: 'string' } }, read: ({ reading }) => ({ pagesRead: reading }) }, call);
+    const schema = call.mock.calls[0][2]?.responseSchema as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required[0]).toBe('reading');
+    expect(Object.keys(schema.properties)[0]).toBe('reading');
+    expect(schema.required.slice(1)).toEqual(ANIME_STUDIO_CASTING_SCHEMA.required);
+    expect(scene).toMatchObject({ pagesRead: 'two panels', title: 'THE BALD HERO on the block' });
+  });
+
+  it('gives up on pictures its template turns down, even with no scene in the answer', async () => {
+    const turnsDown = () => { throw new StudioPicturesRefusedError('no-character'); };
+    const call = writers({ ...CASTING, scene: '' });
+    await expect(write({ read: turnsDown }, call)).rejects.toMatchObject({ name: 'StudioPicturesRefusedError', reason: 'no-character' });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the brief in the shape the first write picks, and keeps that shape through a rewrite', async () => {
+    const ask = (aspectRatio: string): Partial<StudioSceneAsk> => ({ aspectRatios: ['9:16', '4:3'], read: () => ({ aspectRatio }) });
+    const call = writers();
+    const first = await write(ask('4:3'), call);
+    expect(first.aspectRatio).toBe('4:3');
+    expect(call.mock.calls[1][0]).toContain('4:3');
+    const second = await write(ask('9:16'), writers(), rewriteOf(first));
+    expect(second.aspectRatio).toBe('4:3');
+    expect((await write(ask('21:9'))).aspectRatio).toBe('9:16');
+  });
+
+  it('stores no shape for a template that makes one, whatever is read', async () => {
+    expect(await write({ read: () => ({ aspectRatio: '4:3' }) })).not.toHaveProperty('aspectRatio');
+  });
+
+  it('always draws where the template opens on its frame, and asks again when none was described', async () => {
+    expect((await write({ alwaysDraws: true }, writers({ ...CASTING, drawsFrame: false }))).drawsFrame).toBe(true);
+    expect((await write({}, writers({ ...CASTING, drawsFrame: false }))).drawsFrame).toBe(false);
+    await expect(write({ alwaysDraws: true }, writers({ ...CASTING, framePrompt: '' }))).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    // A rewrite that describes none draws from the first write's words again.
+    const first = await write({ alwaysDraws: true });
+    const again = await write({ alwaysDraws: true }, writers({ ...CASTING, framePrompt: '' }), rewriteOf(first, { refusedStep: 'frame', redrawFrame: true }));
+    expect(again).toMatchObject({ drawsFrame: true, framePrompt: first.framePrompt });
+  });
+
+  it('titles a scene its writer did not', async () => {
+    expect((await write({}, writers({ ...CASTING, title: '' }))).title).toBe('A test scene');
+  });
+});

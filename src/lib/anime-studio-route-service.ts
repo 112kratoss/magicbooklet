@@ -5,6 +5,10 @@ import 'server-only';
  * and list a person's runs. Every answer is the person's own run, read by the service role after
  * the person is verified; a run is driven after the answer (`after()`), and again by the webhook
  * drain and the cron.
+ *
+ * The other templates of its engine are asked for on the same routes by `?template=<id>`
+ * (`studio-recipes.ts`), in the address so that every answer can say the template's name. A request
+ * that names none is Anime Studio's, as every request of an app installed before them is.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -29,7 +33,10 @@ import {
   toAnimeStudioRunDto,
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
+import { findStudioRecipe } from '@/lib/studio-recipes';
 import {
+  ANIME_STUDIO_NAME,
+  ANIME_STUDIO_TEMPLATE_ID,
   isAnimeStudioRunActive,
   readAnimeStudioSettings,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
@@ -40,6 +47,7 @@ const LIST_LIMIT = 12;
 
 export const ANIME_STUDIO_DISABLED_CODE = 'ANIME_STUDIO_DISABLED';
 
+/** Pauses new work in every template the engine makes, not in Anime Studio alone. */
 export function isAnimeStudioDisabled(): boolean {
   const value = (process.env.ANIME_STUDIO_DISABLED ?? '').trim().toLowerCase();
   return value === '1' || value === 'true';
@@ -49,12 +57,30 @@ function refused(status: number, code: string, error: string, extra: Record<stri
   return { ok: false, status, body: { code, error, ...extra } };
 }
 
+function requestedTemplate(input: GenerationRouteOperationInput): string {
+  // Asked before anything else is read, the pause included, so a bare input must not throw here.
+  const url = input.request?.url;
+  return (url && new URL(url).searchParams.get('template')) || ANIME_STUDIO_TEMPLATE_ID;
+}
+
+function requestedName(input: GenerationRouteOperationInput): string {
+  return findStudioRecipe(requestedTemplate(input))?.name ?? ANIME_STUDIO_NAME;
+}
+
+function paused(input: GenerationRouteOperationInput): GenerationRouteResult {
+  return refused(503, ANIME_STUDIO_DISABLED_CODE, `${requestedName(input)} is paused for now.`);
+}
+
+function unknownTemplate(): GenerationRouteResult {
+  return refused(400, 'UNKNOWN_TEMPLATE', 'This template is not available.');
+}
+
 type Signed = { userId: string; admin: SupabaseClient };
 
 async function signedIn(input: GenerationRouteOperationInput): Promise<Signed | GenerationRouteResult> {
   const userClient = input.createUserSupabase() as unknown as SupabaseClient;
   const { data: { user }, error } = await getVerifiedAuthUserResult(userClient);
-  if (error || !user) return refused(401, 'UNAUTHORIZED', 'Sign in to use Anime Studio.');
+  if (error || !user) return refused(401, 'UNAUTHORIZED', `Sign in to use ${requestedName(input)}.`);
   return { userId: user.id, admin: input.createAdminSupabase() as unknown as SupabaseClient };
 }
 
@@ -84,17 +110,19 @@ function driveAfter(input: GenerationRouteOperationInput, admin: SupabaseClient,
   }
 }
 
-function failure(error: unknown, event: string): GenerationRouteResult {
+function failure(input: GenerationRouteOperationInput, error: unknown, event: string): GenerationRouteResult {
   if (error instanceof AnimeStudioRunError) return refused(error.status, error.code, error.message, error.extra);
   if (error instanceof BackendRateLimitError) return { ok: false, status: 429, body: { code: 'RATE_LIMITED', error: error.message }, rateLimitError: error };
   logBackendError(event, { error });
-  return refused(500, 'ANIME_STUDIO_FAILED', 'Anime Studio could not answer just now. Try again in a moment.');
+  return refused(500, 'ANIME_STUDIO_FAILED', `${requestedName(input)} could not answer just now. Try again in a moment.`);
 }
 
 export async function quoteAnimeStudioForRoute(input: GenerationRouteOperationInput): Promise<GenerationRouteResult> {
-  if (isAnimeStudioDisabled()) return refused(503, ANIME_STUDIO_DISABLED_CODE, 'Anime Studio is paused for now.');
+  if (isAnimeStudioDisabled()) return paused(input);
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
+  const recipe = findStudioRecipe(requestedTemplate(input));
+  if (!recipe) return unknownTemplate();
   try {
     const body = (await input.readRequestBody?.()) as Record<string, unknown> | undefined;
     const surface = generationSafetySurfaceForRequest(input.request);
@@ -102,15 +130,21 @@ export async function quoteAnimeStudioForRoute(input: GenerationRouteOperationIn
       settings: readAnimeStudioSettings(body?.settings),
       hasGivenFrame: body?.hasStartFrame === true,
       platform: surface === 'app' ? 'mobile' : 'web',
+      recipe,
+      pictureCount: readPictureCount(body?.pictureCount, recipe.takes.pictures.max),
     });
     return { ok: true, body: { quote } };
   } catch (error) {
-    return failure(error, 'anime_studio_quote_failed');
+    return failure(input, error, 'anime_studio_quote_failed');
   }
 }
 
+function readPictureCount(value: unknown, max: number): number {
+  return typeof value === 'number' && Number.isInteger(value) ? Math.min(Math.max(value, 0), max) : 0;
+}
+
 export async function createAnimeStudioRunForRoute(input: GenerationRouteOperationInput): Promise<GenerationRouteResult> {
-  if (isAnimeStudioDisabled()) return refused(503, ANIME_STUDIO_DISABLED_CODE, 'Anime Studio is paused for now.');
+  if (isAnimeStudioDisabled()) return paused(input);
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
   try {
@@ -121,13 +155,14 @@ export async function createAnimeStudioRunForRoute(input: GenerationRouteOperati
     const { run, replay } = await createAnimeStudioRun({
       client: signed.admin,
       userId: signed.userId,
+      template: requestedTemplate(input),
       body: headerKey && !body.idempotencyKey ? { ...body, idempotencyKey: headerKey } : body,
       surface: generationSafetySurfaceForRequest(input.request),
     });
     driveAfter(input, signed.admin, run, !replay);
     return { ok: true, body: { run: await toAnimeStudioRunDto(signed.admin, run), ...(replay ? { idempotentReplay: true } : {}) } };
   } catch (error) {
-    return failure(error, 'anime_studio_create_failed');
+    return failure(input, error, 'anime_studio_create_failed');
   }
 }
 
@@ -143,12 +178,12 @@ export async function getAnimeStudioRunForRoute(input: GenerationRouteOperationI
     }
     return { ok: true, body: { run: await toAnimeStudioRunDto(signed.admin, run) } };
   } catch (error) {
-    return failure(error, 'anime_studio_read_failed');
+    return failure(input, error, 'anime_studio_read_failed');
   }
 }
 
 export async function resumeAnimeStudioRunForRoute(input: GenerationRouteOperationInput, runId: string): Promise<GenerationRouteResult> {
-  if (isAnimeStudioDisabled()) return refused(503, ANIME_STUDIO_DISABLED_CODE, 'Anime Studio is paused for now.');
+  if (isAnimeStudioDisabled()) return paused(input);
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
   try {
@@ -157,23 +192,27 @@ export async function resumeAnimeStudioRunForRoute(input: GenerationRouteOperati
     driveAfter(input, signed.admin, run, true);
     return { ok: true, body: { run: await toAnimeStudioRunDto(signed.admin, run) } };
   } catch (error) {
-    return failure(error, 'anime_studio_resume_failed');
+    return failure(input, error, 'anime_studio_resume_failed');
   }
 }
 
+/** One template's runs, never every template's: a screen picks up the last one it is answered. */
 export async function listAnimeStudioRunsForRoute(input: GenerationRouteOperationInput): Promise<GenerationRouteResult> {
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
+  const recipe = findStudioRecipe(requestedTemplate(input));
+  if (!recipe) return unknownTemplate();
   try {
     const { data, error } = await signed.admin.from('anime_studio_runs')
       .select('*')
       .eq('user_id', signed.userId)
+      .eq('template', recipe.id)
       .order('created_at', { ascending: false })
       .limit(LIST_LIMIT);
     if (error) throw error;
     const runs = await Promise.all(((data ?? []) as AnimeStudioRunRow[]).map((run) => toAnimeStudioRunDto(signed.admin, run)));
     return { ok: true, body: { runs } };
   } catch (error) {
-    return failure(error, 'anime_studio_list_failed');
+    return failure(input, error, 'anime_studio_list_failed');
   }
 }

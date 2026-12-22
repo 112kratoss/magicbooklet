@@ -2,7 +2,8 @@ import 'server-only';
 
 /**
  * Anime Studio's runs (docs/plans/anime-studio-plan-2026-12-21.md): creating one, quoting it,
- * driving it one pass at a time, and reading it for its owner.
+ * driving it one pass at a time, and reading it for its owner. Other templates' runs are made here
+ * too: what is one template's own is in the recipe its row names (`studio-recipe.ts`).
  *
  * A pass claims the run (a lease on its row, taken by a conditional update), asks
  * `nextAnimeStudioAction` what to do, does it, stores what it did, and goes on until the run has
@@ -54,24 +55,24 @@ import {
   type AnimeStudioStep,
   type AnimeStudioTry,
 } from '@/lib/anime-studio-run-machine';
+import { AnimeStudioWriterError, type AnimeStudioScene } from '@/lib/anime-studio-writer';
 import {
-  AnimeStudioWriterError,
-  writeAnimeStudioScene,
-  type AnimeStudioScene,
-} from '@/lib/anime-studio-writer';
+  StudioPicturesRefusedError,
+  studioAspectRatio,
+  studioFailureWords,
+  type StudioRecipe,
+  type StudioRunFailureReason,
+} from '@/lib/studio-recipe';
+import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
+import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
 import {
-  ANIME_STUDIO_ASPECT_RATIO,
-  ANIME_STUDIO_FAILURE_WORDS,
-  ANIME_STUDIO_FRAME_MODEL_ID,
-  ANIME_STUDIO_FRAME_RESOLUTION,
-  ANIME_STUDIO_VIDEO_MODEL_ID,
+  ANIME_STUDIO_TEMPLATE_ID,
   animeStudioChangeNote,
   animeStudioStageLabel,
   isAnimeStudioRunActive,
   normalizeAnimeStudioIdea,
   readAnimeStudioSettings,
   type AnimeStudioChanges,
-  type AnimeStudioFailureReason,
   type AnimeStudioSettings,
   type AnimeStudioRunView,
   type AnimeStudioStatus,
@@ -103,20 +104,26 @@ export type AnimeStudioQuote = Readonly<{
   catalogRevision: string;
 }>;
 
-type GivenFrame = Readonly<{ url: string; storagePath: string | null }>;
+/** A picture the person gave: a frame of the film, or one to write and draw from. */
+type GivenPicture = Readonly<{ url: string; storagePath: string | null }>;
 type WriterCharge = Readonly<{ eventId: string; cost: number; userId: string; remainingCredits: number }>;
 
 export type AnimeStudioRunRow = {
   id: string;
   user_id: string;
+  /** The recipe it is made by (`studio-recipes.ts`). */
+  template: string;
   idempotency_key: string;
+  /** Empty only beside pictures, in a template that needs no words. */
   idea: string;
   duration_seconds: number;
   quality: string;
   surface: GenerationSafetySurface;
-  given_frame: GivenFrame | null;
+  given_frame: GivenPicture | null;
   /** Only ever beside a start frame: the table holds the model's own rule. */
-  given_end_frame: GivenFrame | null;
+  given_end_frame: GivenPicture | null;
+  /** The person's pictures to write and draw from, in their order; null when they gave none. */
+  given_pictures: GivenPicture[] | null;
   idea_refused: boolean;
   status: AnimeStudioStatus;
   resume_status: AnimeStudioStatus | null;
@@ -134,7 +141,7 @@ export type AnimeStudioRunRow = {
   quoted_credits: number;
   quote: Partial<AnimeStudioQuote> | null;
   writer_charge: WriterCharge | null;
-  failure_reason: AnimeStudioFailureReason | null;
+  failure_reason: StudioRunFailureReason | null;
   busy_since: string | null;
   next_attempt_at: string;
   locked_at: string | null;
@@ -163,39 +170,55 @@ function settingsOf(row: Pick<AnimeStudioRunRow, 'duration_seconds' | 'quality'>
   return readAnimeStudioSettings({ durationSeconds: row.duration_seconds, quality: row.quality });
 }
 
-function frameSettings() {
-  return { aspectRatio: ANIME_STUDIO_ASPECT_RATIO, resolution: ANIME_STUDIO_FRAME_RESOLUTION };
+/**
+ * The recipe a run is made by. A pass takes only the runs of templates this build makes, so the
+ * fallback is for a read of another build's run, which is still its owner's to look at.
+ */
+function recipeOf(row: Pick<AnimeStudioRunRow, 'template'>): StudioRecipe {
+  return findStudioRecipe(row.template) ?? ANIME_STUDIO_RECIPE;
 }
 
-function videoSettings(settings: AnimeStudioSettings) {
-  return { aspectRatio: ANIME_STUDIO_ASPECT_RATIO, resolution: settings.quality, duration: settings.durationSeconds };
+function frameSettings(frame: NonNullable<StudioRecipe['frame']>, aspectRatio: string) {
+  return { aspectRatio, ...(frame.resolution ? { resolution: frame.resolution } : {}) };
+}
+
+function videoSettings(settings: AnimeStudioSettings, aspectRatio: string) {
+  return { aspectRatio, resolution: settings.quality, duration: settings.durationSeconds };
 }
 
 /**
  * The price of a run, from the published catalog: the writer's fixed charge, a frame unless the
- * person gave one, and the film, which costs the same with an end frame as without. The frame is
- * quoted even when the writer may decide against drawing one: the person is shown the most the run
- * can cost and charged only what it made.
+ * person gave one or the template draws none, and the film, which costs the same with an end frame
+ * as without. The frame is quoted even when the writer may decide against drawing one: the person
+ * is shown the most the run can cost and charged only what it made.
  */
 export async function quoteAnimeStudioRun(input: {
   settings: AnimeStudioSettings;
   hasGivenFrame: boolean;
   platform: 'web' | 'mobile';
+  /** Anime Studio's when not given. */
+  recipe?: StudioRecipe;
+  /** How many of the person's pictures the frame is drawn from. */
+  pictureCount?: number;
+  /** The run's shape once its scene is written; the template's usual one before. */
+  aspectRatio?: string;
 }, dependencies: { quote?: typeof quotePublishedGenerationModel } = {}): Promise<AnimeStudioQuote> {
   const quote = dependencies.quote ?? quotePublishedGenerationModel;
+  const recipe = input.recipe ?? ANIME_STUDIO_RECIPE;
+  const aspectRatio = input.aspectRatio ?? recipe.aspectRatios[0];
   const video = await quote({
     kind: 'video',
-    modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
-    settings: videoSettings(input.settings),
+    modelId: recipe.film.modelId,
+    settings: videoSettings(input.settings, aspectRatio),
     inputCounts: { images: 1 },
   }, { platform: input.platform });
-  const frame = input.hasGivenFrame
+  const frame = input.hasGivenFrame || !recipe.frame
     ? null
     : await quote({
       kind: 'image',
-      modelId: ANIME_STUDIO_FRAME_MODEL_ID,
-      settings: frameSettings(),
-      inputCounts: { images: 0 },
+      modelId: recipe.frame.modelId,
+      settings: frameSettings(recipe.frame, aspectRatio),
+      inputCounts: { images: input.pictureCount ?? 0 },
     }, { platform: input.platform });
   const writer = getPromptEnhancementCost();
   const frameCost = frame?.costCredits ?? 0;
@@ -208,7 +231,7 @@ export async function quoteAnimeStudioRun(input: {
   };
 }
 
-function readGivenFrame(value: unknown): GivenFrame | null {
+function readGivenPicture(value: unknown): GivenPicture | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const url = typeof record.url === 'string' ? record.url.trim() : '';
@@ -219,6 +242,31 @@ function readGivenFrame(value: unknown): GivenFrame | null {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** What the person gave a template, read by what it takes; refused where it cannot be made from that. */
+function readGiven(recipe: StudioRecipe, body: Record<string, unknown>) {
+  const { takes, words } = recipe;
+  const idea = normalizeAnimeStudioIdea(body.idea);
+  const pictures = (Array.isArray(body.pictures) ? body.pictures : [])
+    .map(readGivenPicture).filter((picture) => picture !== null);
+  if (pictures.length > takes.pictures.max) {
+    throw new AnimeStudioRunError(
+      takes.pictures.max === 0 ? `${recipe.name} takes no pictures.` : `Use at most ${takes.pictures.max} ${takes.pictures.max === 1 ? 'picture' : 'pictures'}.`,
+      400,
+      'TOO_MANY_PICTURES',
+    );
+  }
+  if (pictures.length < takes.pictures.min) throw new AnimeStudioRunError(words.nothingGiven, 400, 'PICTURE_REQUIRED');
+  if (!idea && (takes.idea === 'required' || !pictures.length)) {
+    throw new AnimeStudioRunError(words.nothingGiven, 400, 'IDEA_REQUIRED');
+  }
+  let frame = takes.frames ? readGivenPicture(body.startFrame) : null;
+  // A template that draws no frame films from the person's first picture, as from a start frame.
+  if (!recipe.frame) frame ??= pictures[0] ?? null;
+  const endFrame = takes.frames ? readGivenPicture(body.endFrame) : null;
+  if (endFrame && !frame) throw new AnimeStudioRunError('Add a start frame to use an end frame.', 400, 'START_FRAME_REQUIRED');
+  return { idea, frame, endFrame, pictures };
+}
+
 /**
  * Makes a run. A repeat of the same key answers the run already made. The idea passes the same
  * prompt check as every creation: one it refuses is still made, as a version without sexual
@@ -227,6 +275,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 export async function createAnimeStudioRun(input: {
   client: SupabaseClient;
   userId: string;
+  /** The template asked for; Anime Studio when not given. */
+  template?: string;
   body: Record<string, unknown>;
   surface: GenerationSafetySurface;
 }, dependencies: { quote?: typeof quoteAnimeStudioRun; readBalance?: typeof readCreditBalance } = {}): Promise<{ run: AnimeStudioRunRow; replay: boolean }> {
@@ -239,19 +289,19 @@ export async function createAnimeStudioRun(input: {
   const existing = await readRunByKey(client, userId, idempotencyKey);
   if (existing) return { run: existing, replay: true };
 
-  const idea = normalizeAnimeStudioIdea(body.idea);
-  if (!idea) throw new AnimeStudioRunError('Type an idea for the scene.', 400, 'IDEA_REQUIRED');
+  // Looked up only once the key has been: a build that does not make the template must not say
+  // so of a run that another build already made under it.
+  const recipe = findStudioRecipe(input.template ?? ANIME_STUDIO_TEMPLATE_ID);
+  if (!recipe) throw new AnimeStudioRunError('This template is not available.', 400, 'UNKNOWN_TEMPLATE');
+  const given = readGiven(recipe, body);
   const settings = readAnimeStudioSettings(body.settings);
-  const givenFrame = readGivenFrame(body.startFrame);
-  const givenEndFrame = readGivenFrame(body.endFrame);
-  if (givenEndFrame && !givenFrame) {
-    throw new AnimeStudioRunError('Add a start frame to use an end frame.', 400, 'START_FRAME_REQUIRED');
-  }
 
   const quote = await (dependencies.quote ?? quoteAnimeStudioRun)({
     settings,
-    hasGivenFrame: Boolean(givenFrame),
+    hasGivenFrame: Boolean(given.frame),
     platform: surface === 'app' ? 'mobile' : 'web',
+    recipe,
+    pictureCount: given.pictures.length,
   });
   const expected = typeof body.expectedCostCredits === 'number' ? body.expectedCostCredits : null;
   if (expected !== null && quote.total > expected) {
@@ -272,16 +322,18 @@ export async function createAnimeStudioRun(input: {
     );
   }
 
-  const ideaRefused = getGenerationPromptSafetyViolation([idea]) !== null;
+  const ideaRefused = getGenerationPromptSafetyViolation([given.idea]) !== null;
   const { data, error } = await client.from(TABLE).insert({
     user_id: userId,
+    template: recipe.id,
     idempotency_key: idempotencyKey,
-    idea,
+    idea: given.idea,
     duration_seconds: settings.durationSeconds,
     quality: settings.quality,
     surface,
-    given_frame: givenFrame,
-    given_end_frame: givenEndFrame,
+    given_frame: given.frame,
+    given_end_frame: given.endFrame,
+    given_pictures: given.pictures.length ? given.pictures : null,
     idea_refused: ideaRefused,
     status: 'writing',
     quoted_credits: quote.total,
@@ -345,6 +397,7 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     rewritesUsed: row.rewrites_used,
     resendsUsed: row.resends_used,
     pendingRewrite: row.pending_rewrite,
+    ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
   };
 }
 
@@ -367,7 +420,8 @@ function runStartRequest(surface: GenerationSafetySurface, key: string): Request
 
 export type AnimeStudioPassDependencies = {
   now: () => number;
-  write: typeof writeAnimeStudioScene;
+  /** In place of the recipe's own writer, for the tests. */
+  write?: StudioRecipe['write'];
   start: typeof startUnifiedGenerationForRoute;
   signMedia: typeof resolveOwnedStoredMediaUrl;
   /** The parts' prices at the catalog's current release, read again before every start. */
@@ -378,7 +432,6 @@ export type AnimeStudioPassDependencies = {
 // keep working under test mocks of the modules these come from.
 const DEFAULT_PASS_DEPENDENCIES: AnimeStudioPassDependencies = {
   now: () => Date.now(),
-  write: (...args) => writeAnimeStudioScene(...args),
   start: (...args) => startUnifiedGenerationForRoute(...args),
   signMedia: (...args) => resolveOwnedStoredMediaUrl(...args),
   quote: (input) => quoteAnimeStudioRun(input),
@@ -412,7 +465,7 @@ async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Pa
   return data as AnimeStudioRunRow;
 }
 
-function failPatch(context: PassContext, reason: AnimeStudioFailureReason): Partial<AnimeStudioRunRow> {
+function failPatch(context: PassContext, reason: StudioRunFailureReason): Partial<AnimeStudioRunRow> {
   return {
     status: 'failed',
     failure_reason: reason,
@@ -492,6 +545,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     }
   }
 
+  const recipe = recipeOf(current);
   const settings = settingsOf(current);
   const rewrite = current.pending_rewrite && current.scene
     ? { ...current.pending_rewrite, previous: current.scene }
@@ -499,22 +553,25 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
   // The film is made from the person's pictures whatever the writers were shown, so a scene written
   // without one that could not be read would end somewhere else (PR 1141's review). Only a film
   // made from words alone goes on without them.
-  const signFrame = async (frame: GivenFrame | null) => {
-    if (!frame) return null;
-    const url = await context.deps.signMedia(context.client, frame.storagePath ?? frame.url, current.user_id);
+  const signPicture = async (picture: GivenPicture | null) => {
+    if (!picture) return null;
+    const url = await context.deps.signMedia(context.client, picture.storagePath ?? picture.url, current.user_id);
     if (!url && !rewrite?.filmWithoutFrame) throw new AnimeStudioWriterError('The person\'s picture could not be read');
     return url;
   };
 
   let scene: AnimeStudioScene;
   try {
-    const [givenFrameUrl, givenEndFrameUrl] = await Promise.all([signFrame(current.given_frame), signFrame(current.given_end_frame)]);
-    scene = await context.deps.write({
+    const [givenFrameUrl, givenEndFrameUrl, ...pictureUrls] = await Promise.all(
+      [current.given_frame, current.given_end_frame, ...(current.given_pictures ?? [])].map(signPicture),
+    );
+    scene = await (context.deps.write ?? recipe.write)({
       idea: current.idea,
       durationSeconds: settings.durationSeconds,
       quality: settings.quality,
       givenFrameUrl,
       givenEndFrameUrl,
+      ...(pictureUrls.length ? { pictureUrls: pictureUrls.filter((url) => url !== null) } : {}),
       ideaRefused: current.idea_refused,
       rewrite,
       // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
@@ -522,30 +579,37 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       answerBy: now + WRITE_BUDGET_MS - 5_000,
     });
   } catch (error) {
+    if (error instanceof StudioPicturesRefusedError) {
+      // The writer read the pictures and will not work from them: asking again changes nothing.
+      logBackendWarning('anime_studio_pictures_refused', { runId: current.id, template: recipe.id, reason: error.reason });
+      if (firstWrite) await settleWriterCharge(context, current, 'refunded', `${recipe.name} could not use the picture`);
+      return { patch: failPatch(context, `input:${error.reason}`), continue: false };
+    }
     const tries = current.write_try + 1;
     logBackendWarning('anime_studio_write_failed', {
       runId: current.id, tries, rewrite: Boolean(rewrite),
       error: error instanceof AnimeStudioWriterError ? error.message : error,
     });
     if (tries >= MAX_WRITE_TRIES) {
-      if (firstWrite) await settleWriterCharge(context, current, 'refunded', 'Anime Studio could not write the scene');
+      if (firstWrite) await settleWriterCharge(context, current, 'refunded', `${recipe.name} could not write the scene`);
       return { patch: { ...failPatch(context, 'writer'), write_try: tries }, continue: false };
     }
     return { patch: { write_try: tries }, continue: false, waitMs: WRITER_RETRY_MS };
   }
 
   if (firstWrite) await settleWriterCharge(context, current, 'succeeded', scene.brief);
+  const drawsFrame = scene.drawsFrame && recipe.frame !== null;
   const status = statusAfterWrite({
     givenFrame: Boolean(current.given_frame),
     pendingRewrite: current.pending_rewrite,
     frame: null,
-  }, scene.drawsFrame);
+  }, drawsFrame);
   const rewriting = Boolean(current.pending_rewrite);
   return {
     patch: {
       scene,
       status,
-      draws_frame: rewriting ? current.draws_frame : (scene.drawsFrame && !current.given_frame),
+      draws_frame: rewriting ? current.draws_frame : (drawsFrame && !current.given_frame),
       write_try: 0,
       pending_rewrite: null,
       rewrites_used: rewriting ? current.rewrites_used + 1 : current.rewrites_used,
@@ -561,7 +625,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
 }
 
 /** A picture the film starts from or ends on. */
-type FilmFrame = GivenFrame & Readonly<{ slot: 'startFrame' | 'endFrame'; sourceGenerationId: string | null }>;
+type FilmFrame = GivenPicture & Readonly<{ slot: 'startFrame' | 'endFrame'; sourceGenerationId: string | null }>;
 
 /**
  * The pictures a film is made from: the person's own, or the frame the run drew; none once a
@@ -585,30 +649,35 @@ function startBody(
   frames: readonly FilmFrame[],
   catalogRevision: string,
 ) {
+  const recipe = recipeOf(row);
   const scene = row.scene!;
   const settings = settingsOf(row);
+  const aspectRatio = studioAspectRatio(recipe, scene);
+  const picture = (slot: string, { url, storagePath }: GivenPicture) => (
+    { slot, kind: 'image', url, ...(storagePath ? { storagePath } : {}) }
+  );
   if (step === 'frame') {
+    // Drawn only in a template that draws one (`doWrite`).
+    const frame = recipe.frame!;
     return {
       kind: 'image',
-      modelId: ANIME_STUDIO_FRAME_MODEL_ID,
+      modelId: frame.modelId,
       catalogRevision,
       prompt: scene.framePrompt,
-      settings: frameSettings(),
-      inputs: [],
+      settings: frameSettings(frame, aspectRatio),
+      // In the order the writer saw them, which is how its frame prompt speaks of them.
+      inputs: (row.given_pictures ?? []).map((given) => picture('imageReferences', given)),
       expectedCostCredits: row.quote?.frame,
     };
   }
   return {
     kind: 'video',
-    modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
+    modelId: recipe.film.modelId,
     catalogRevision,
     prompt: scene.brief,
-    settings: videoSettings(settings),
+    settings: videoSettings(settings, aspectRatio),
     inputs: frames.map((frame) => ({
-      slot: frame.slot,
-      kind: 'image',
-      url: frame.url,
-      ...(frame.storagePath ? { storagePath: frame.storagePath } : {}),
+      ...picture(frame.slot, frame),
       ...(frame.sourceGenerationId ? { sourceGenerationId: frame.sourceGenerationId } : {}),
     })),
     expectedCostCredits: row.quote?.video,
@@ -650,12 +719,16 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
   // The price is read again at the catalog's current release: a release published while the run
   // wrote, waited or stopped for credits must not end it (PR 1135's review). A part dearer than
   // quoted ends it as a price change; a start is never charged above the part's quoted price.
+  const recipe = recipeOf(current);
   let catalogRevision: string;
   try {
     const fresh = await context.deps.quote({
       settings: settingsOf(current),
       hasGivenFrame: Boolean(current.given_frame),
       platform: current.surface === 'app' ? 'mobile' : 'web',
+      recipe,
+      pictureCount: current.given_pictures?.length ?? 0,
+      aspectRatio: studioAspectRatio(recipe, current.scene),
     });
     // A run with no stored price for the part is never charged for it: a missing quote fails safe.
     const quotedPart = (step === 'frame' ? current.quote?.frame : current.quote?.video) ?? 0;
@@ -789,6 +862,8 @@ async function claimRun(
   let query = client.from(TABLE)
     .update({ locked_at: nowIso, locked_by: lockedBy, updated_at: nowIso })
     .eq('id', runId)
+    // A template this build does not make is left to the build that does.
+    .in('template', studioTemplateIds())
     .in('status', [...statuses])
     .or(`locked_at.is.null,locked_at.lt.${staleBefore}`);
   if (!force) query = query.lte('next_attempt_at', nowIso);
@@ -881,6 +956,7 @@ export async function processAnimeStudioRuns(input: {
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await input.client.from(TABLE)
     .select('id')
+    .in('template', studioTemplateIds())
     .in('status', [...(input.statuses ?? ACTIVE_STATUSES)])
     .lte('next_attempt_at', new Date(now).toISOString())
     .or(`locked_at.is.null,locked_at.lt.${staleBefore}`)
@@ -919,6 +995,12 @@ export async function resumeAnimeStudioRun(client: SupabaseClient, userId: strin
 
 export type AnimeStudioRunDto = AnimeStudioRunView;
 
+/** A stage as the template names it on a first try; after a refusal every template says the same. */
+function stageLabelOf(recipe: StudioRecipe, row: Pick<AnimeStudioRunRow, 'status' | 'rewrites_used'>): string {
+  const stages: Readonly<Partial<Record<AnimeStudioStatus, string>>> = recipe.words.stages ?? {};
+  return (row.rewrites_used === 0 ? stages[row.status] : undefined) ?? animeStudioStageLabel(row.status, row.rewrites_used);
+}
+
 /** The run as its owner sees it: never the names it was written from, nor the brief. */
 export async function toAnimeStudioRunDto(
   client: SupabaseClient,
@@ -926,6 +1008,7 @@ export async function toAnimeStudioRunDto(
   dependencies: { signMedia?: typeof resolveOwnedStoredMediaUrl } = {},
 ): Promise<AnimeStudioRunDto> {
   const sign = dependencies.signMedia ?? resolveOwnedStoredMediaUrl;
+  const recipe = recipeOf(row);
   const generations = await readGenerations(client, [row.frame_generation_id, row.video_generation_id]);
   const media = async (id: string | null) => {
     if (!id) return null;
@@ -943,8 +1026,13 @@ export async function toAnimeStudioRunDto(
   };
   return {
     id: row.id,
+    template: row.template,
+    aspectRatio: studioAspectRatio(recipe, row.scene),
+    pictures: await Promise.all((row.given_pictures ?? []).map(async (picture) => (
+      { url: await sign(client, picture.storagePath ?? picture.url, row.user_id) }
+    ))),
     status: row.status,
-    stageLabel: animeStudioStageLabel(row.status, row.rewrites_used),
+    stageLabel: stageLabelOf(recipe, row),
     idea: row.idea,
     settings: settingsOf(row),
     drawsFrame: row.draws_frame,
@@ -952,8 +1040,8 @@ export async function toAnimeStudioRunDto(
     rewritesUsed: row.rewrites_used,
     title: row.scene?.title ?? null,
     cast: (row.scene?.cast ?? []).map((member) => ({ screenName: member.screenName })),
-    changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, row.rewrites_used) : null,
-    failureMessage: row.status === 'failed' ? ANIME_STUDIO_FAILURE_WORDS[row.failure_reason ?? 'provider'] : null,
+    changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, row.rewrites_used, recipe.words.frameDropped) : null,
+    failureMessage: row.status === 'failed' ? studioFailureWords(recipe, row.failure_reason ?? 'provider') : null,
     quotedCredits: row.quoted_credits,
     frame: await media(row.draws_frame ? row.frame_generation_id : null),
     video: await media(row.video_generation_id),
@@ -967,6 +1055,7 @@ export async function hasDueAnimeStudioRuns(client: SupabaseClient, nowMs: numbe
   const staleBefore = new Date(nowMs - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await client.from(TABLE)
     .select('id')
+    .in('template', studioTemplateIds())
     .in('status', [...ACTIVE_STATUSES])
     .lte('next_attempt_at', new Date(nowMs).toISOString())
     .or(`locked_at.is.null,locked_at.lt.${staleBefore}`)

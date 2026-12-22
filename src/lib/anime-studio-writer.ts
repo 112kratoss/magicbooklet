@@ -26,6 +26,7 @@ import {
   type EnhancerContext,
 } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
+import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_ASPECT_RATIO,
   ANIME_STUDIO_VIDEO_MODEL_ID,
@@ -58,6 +59,8 @@ export type AnimeStudioScene = Readonly<{
   formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
   /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
   filmWithoutFrame?: boolean;
+  /** The shape this scene is made in, where its template makes more than one (`StudioRecipe.aspectRatios`). */
+  aspectRatio?: string;
 }>;
 
 export type AnimeStudioWriteInput = Readonly<{
@@ -68,6 +71,8 @@ export type AnimeStudioWriteInput = Readonly<{
   givenFrameUrl: string | null;
   /** The same for their end frame, which the clip ends on. Only ever beside a start frame. */
   givenEndFrameUrl?: string | null;
+  /** Signed links to the pictures the person gave to write and draw from, in their order. Anime Studio takes none. */
+  pictureUrls?: readonly string[];
   /** The prompt check refused the idea: the writer makes a version without sexual content. */
   ideaRefused: boolean;
   /** Set for a rewrite after a refused try, with the scene that was refused. */
@@ -237,8 +242,7 @@ function stringList(value: unknown): string[] {
   return value.map((item) => stringOr(item)).filter((item) => item.length > 0);
 }
 
-/** Reads the casting answer, throwing on one that cannot make a scene. */
-export function parseCastingAnswer(text: string): CastingAnswer {
+function readCastingJson(text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
@@ -248,7 +252,19 @@ export function parseCastingAnswer(text: string): CastingAnswer {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new AnimeStudioWriterError('The casting answer was not an object.');
   }
-  const record = parsed as Record<string, unknown>;
+  return parsed as Record<string, unknown>;
+}
+
+/** Reads the casting answer, throwing on one that cannot make a scene. */
+export function parseCastingAnswer(text: string): CastingAnswer {
+  return castingOf(readCastingJson(text));
+}
+
+/**
+ * `alwaysDraws` reads the frame prompt whatever the answer says of drawing one, for a template
+ * whose film always opens on a frame.
+ */
+function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = false): CastingAnswer {
   const scene = stringOr(record.scene);
   if (scene.length < 20) throw new AnimeStudioWriterError('The casting answer had no scene.');
   const cast = Array.isArray(record.cast)
@@ -265,7 +281,7 @@ export function parseCastingAnswer(text: string): CastingAnswer {
       }];
     })
     : [];
-  const drawsFrame = record.drawsFrame === true;
+  const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
   return {
     title: stringOr(record.title).slice(0, 60),
@@ -354,11 +370,12 @@ export function findBannedNames(text: string, replacements: ReadonlyArray<Banned
 export function animeStudioEnhancerContext(
   input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'quality' | 'givenFrameUrl' | 'givenEndFrameUrl'>,
   hasFrame: boolean,
+  aspectRatio: string = ANIME_STUDIO_ASPECT_RATIO,
 ): EnhancerContext {
   const pictures = hasFrame ? givenPictures(input) : [];
   return {
     modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
-    aspectRatio: ANIME_STUDIO_ASPECT_RATIO,
+    aspectRatio,
     resolution: input.quality,
     duration: input.durationSeconds,
     sound: true,
@@ -368,29 +385,89 @@ export function animeStudioEnhancerContext(
   };
 }
 
-/**
- * Writes (or rewrites) the scene and its brief. Throws `AnimeStudioWriterError` when the writers
- * could not answer in time or answered something unusable; the service tries the write again on a
- * later pass, and ends the run with nothing charged when the writers stay down.
- */
+/** What one template asks of the writers; the rest of a write is the same for all of them. */
+export type StudioSceneAsk = Readonly<{
+  /** The casting ask's instructions. Its answer is held to `ANIME_STUDIO_CASTING_SCHEMA`. */
+  castingPrompt: string;
+  /** What the person gave, in words, as the casting ask is sent it. */
+  request: string;
+  /** The pictures the casting ask is shown, in the order its instructions speak of them. */
+  pictures: readonly string[];
+  /** The template's shapes, the usual one first. */
+  aspectRatios: StudioRecipe['aspectRatios'];
+  /** What the template asks for before the scene, as further properties of the answer's schema. */
+  fields?: Readonly<Record<string, unknown>>;
+  /**
+   * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
+   * an `aspectRatio` among it is the shape the first write picked, which the run then keeps. It
+   * turns the person's pictures down by throwing `StudioPicturesRefusedError`.
+   */
+  read?: (answer: Readonly<Record<string, unknown>>) => Readonly<{ aspectRatio?: string } & Record<string, unknown>>;
+  /** The film always opens on a frame drawn for it: a first write that brings none is asked again. */
+  alwaysDraws?: boolean;
+  /** How the template is filmed ("one take, no cuts"), told to the brief's writer under the scene. */
+  direction?: string;
+  /** The title of a scene whose writer gave none that can be kept. */
+  fallbackTitle: string;
+}>;
+
+/** The answer's schema with a template's own fields first, so the scene is written after them. */
+function castingSchema(fields: StudioSceneAsk['fields']): Record<string, unknown> {
+  if (!fields) return ANIME_STUDIO_CASTING_SCHEMA;
+  return {
+    ...ANIME_STUDIO_CASTING_SCHEMA,
+    required: [...Object.keys(fields), ...ANIME_STUDIO_CASTING_SCHEMA.required as string[]],
+    properties: { ...fields, ...ANIME_STUDIO_CASTING_SCHEMA.properties as Record<string, unknown> },
+  };
+}
+
+/** Writes (or rewrites) Anime Studio's scene and its brief. */
 export async function writeAnimeStudioScene(
   input: AnimeStudioWriteInput,
   dependencies: Partial<AnimeStudioWriterDependencies> = {},
 ): Promise<AnimeStudioScene> {
+  return writeStudioScene(input, {
+    castingPrompt: buildCastingSystemPrompt(input),
+    request: `Idea: ${input.idea}`,
+    pictures: givenPictures(input),
+    aspectRatios: [ANIME_STUDIO_ASPECT_RATIO],
+    fallbackTitle: 'Anime Studio scene',
+  }, dependencies);
+}
+
+/**
+ * Writes (or rewrites) a scene and its brief: the casting, the names taken out of all of it, the
+ * frame, and the brief. Throws `AnimeStudioWriterError` when the writers could not answer in time or
+ * answered something unusable; the service tries the write again on a later pass, and ends the run
+ * with nothing charged when the writers stay down.
+ */
+export async function writeStudioScene(
+  input: AnimeStudioWriteInput,
+  ask: StudioSceneAsk,
+  dependencies: Partial<AnimeStudioWriterDependencies> = {},
+): Promise<AnimeStudioScene> {
   const { call, now } = { ...DEFAULT_DEPENDENCIES, ...dependencies };
-  const pictures = givenPictures(input);
 
   const castingBudget = Math.max(MIN_ASK_MS, Math.floor((input.answerBy - now()) * CASTING_SHARE));
   let casting: CastingAnswer;
+  let own: ReturnType<NonNullable<StudioSceneAsk['read']>> = {};
   try {
-    const answer = await call(buildCastingSystemPrompt(input), `Idea: ${input.idea}`, {
-      responseSchema: ANIME_STUDIO_CASTING_SCHEMA,
+    const answer = await call(ask.castingPrompt, ask.request, {
+      responseSchema: castingSchema(ask.fields),
       deadlineMs: castingBudget,
-      ...(pictures.length ? { imageUrls: pictures } : {}),
+      ...(ask.pictures.length ? { imageUrls: [...ask.pictures] } : {}),
     });
-    casting = parseCastingAnswer(answer.enhancedPrompt);
+    const record = readCastingJson(answer.enhancedPrompt);
+    if (ask.read) own = ask.read(record);
+    casting = castingOf(record, ask.alwaysDraws);
+    // Filmed without its frame, such a run would lose the picture it was made from, and be charged.
+    if (ask.alwaysDraws && !input.rewrite && !input.givenFrameUrl && !casting.drawsFrame) {
+      throw new AnimeStudioWriterError('The casting answer had no first frame.');
+    }
   } catch (error) {
-    throw error instanceof AnimeStudioWriterError ? error : new AnimeStudioWriterError('The casting ask failed.', error);
+    throw error instanceof AnimeStudioWriterError || error instanceof StudioPicturesRefusedError
+      ? error
+      : new AnimeStudioWriterError('The casting ask failed.', error);
   }
 
   // Every earlier write's names stay banned: a rewrite whose cast drops a sourceName, or a second
@@ -400,6 +477,9 @@ export async function writeAnimeStudioScene(
     ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName }) => ({ sourceNames, screenName }))]
     : [];
   const previousWorks = previous?.sourceWorks ?? [];
+  // The first write picks the shape: a frame drawn since has it, and the film takes the frame's.
+  const { aspectRatio: picked, ...notes } = own;
+  const aspectRatio = studioAspectRatio(ask, previous ?? { aspectRatio: picked });
   const replacements = bannedNameReplacements({
     cast: [...casting.cast, ...formerCast],
     sourceWorks: [...casting.sourceWorks, ...previousWorks],
@@ -421,10 +501,11 @@ export async function writeAnimeStudioScene(
   const hasFrame = !withoutFrame && (input.rewrite
     ? input.runHasFrame ?? (Boolean(input.givenFrameUrl) || casting.drawsFrame)
     : Boolean(input.givenFrameUrl) || casting.drawsFrame);
-  const context = animeStudioEnhancerContext(input, hasFrame);
+  const context = animeStudioEnhancerContext(input, hasFrame, aspectRatio);
   const sceneForBrief = [
     scene,
     cast.length ? `Cast: ${cast.map((member) => `${member.screenName}: ${member.look}`).join(' ')}` : '',
+    ask.direction ?? '',
   ].filter(Boolean).join('\n\n');
 
   let brief: string;
@@ -445,7 +526,8 @@ export async function writeAnimeStudioScene(
   if (!brief.trim()) throw new AnimeStudioWriterError('The brief came back empty.');
 
   return {
-    title: title || 'Anime Studio scene',
+    ...notes,
+    title: title || ask.fallbackTitle,
     cast,
     sourceWorks: [...new Set([...casting.sourceWorks, ...previousWorks])],
     scene,
@@ -454,5 +536,6 @@ export async function writeAnimeStudioScene(
     brief,
     ...(formerCast.length ? { formerCast } : {}),
     ...(withoutFrame ? { filmWithoutFrame: true } : {}),
+    ...(ask.aspectRatios.length > 1 ? { aspectRatio } : {}),
   };
 }

@@ -1,0 +1,385 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+
+const ledger = vi.hoisted(() => {
+  class AiUsageLedgerError extends Error {
+    constructor(message: string, readonly status: number, readonly code: string) {
+      super(message);
+    }
+  }
+  return {
+    AiUsageLedgerError,
+    startAiUsageLedger: vi.fn(),
+    markAiUsageSucceeded: vi.fn(async () => ({ status: 'succeeded' })),
+    refundAiUsageLedger: vi.fn(async () => ({ status: 'refunded' })),
+    readCreditBalance: vi.fn(async () => 1000),
+  };
+});
+vi.mock('@/lib/ai-usage-ledger', () => ledger);
+vi.mock('@/lib/unified-generation-start-service', () => ({ startUnifiedGenerationForRoute: vi.fn() }));
+vi.mock('@/lib/generation-model-catalog-store', () => ({ quotePublishedGenerationModel: vi.fn() }));
+vi.mock('@/lib/server-helpers', () => ({ resolveOwnedStoredMediaUrl: vi.fn(async (_c: unknown, url: string) => `${url}?signed`) }));
+
+// Two templates beside Anime Studio's: one draws its frame from the person's picture, one films
+// their first picture as it is. No real template is named, so none can change what is held here.
+const recipes = vi.hoisted(() => ({ drawn: {} as StudioRecipe, direct: {} as StudioRecipe, list: [] as StudioRecipe[] }));
+vi.mock('@/lib/studio-recipes', async (original) => {
+  const { STUDIO_RECIPES } = await original<typeof import('@/lib/studio-recipes')>();
+  recipes.drawn = {
+    id: 'test-drawn', name: 'Drawn Test',
+    takes: { idea: 'optional', frames: false, pictures: { min: 0, max: 2 } },
+    frame: { modelId: 'gpt-image-2', resolution: '2K' },
+    filmsWithoutRefusedFrame: true,
+    film: { modelId: 'kling-4.5-preview' },
+    aspectRatios: ['9:16', '1:1'],
+    write: vi.fn(),
+    words: {
+      nothingGiven: 'Type a name or add a picture.',
+      stages: { writing: 'Reading the picture' },
+      frameDropped: 'filmed it from words alone',
+      failures: { refused: 'Nothing we wrote was allowed.' },
+      pictureRefusals: { 'no-character': 'There is nobody in this picture.' },
+    },
+  };
+  recipes.direct = {
+    ...recipes.drawn,
+    id: 'test-direct', name: 'Direct Test',
+    takes: { idea: 'optional', frames: false, pictures: { min: 1, max: 4 } },
+    frame: null,
+    write: vi.fn(),
+    words: { nothingGiven: 'Add a page.' },
+  };
+  recipes.list = [...STUDIO_RECIPES, recipes.drawn, recipes.direct];
+  return {
+    STUDIO_RECIPES: recipes.list,
+    findStudioRecipe: (id: string) => recipes.list.find((recipe) => recipe.id === id) ?? null,
+    studioTemplateIds: () => recipes.list.map((recipe) => recipe.id),
+  };
+});
+
+import {
+  createAnimeStudioRun,
+  driveAnimeStudioRun,
+  hasDueAnimeStudioRuns,
+  processAnimeStudioRuns,
+  quoteAnimeStudioRun,
+  toAnimeStudioRunDto,
+  type AnimeStudioQuote,
+  type AnimeStudioRunRow,
+} from '@/lib/anime-studio-run-service';
+import type { AnimeStudioScene } from '@/lib/anime-studio-writer';
+import { quoteGenerationModel } from '@/lib/generation-model-catalog';
+import { describeProviderFailure } from '@/lib/provider-failure-messages';
+import { StudioPicturesRefusedError, type StudioRecipe } from '@/lib/studio-recipe';
+import { ANIME_STUDIO_FAILURE_WORDS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import { fakeStudioDatabase, type StudioRow } from './studio-run-test-support';
+
+const USER = '00000000-0000-4000-8000-0000000000aa';
+const KEY = '11111111-1111-4111-8111-111111111111';
+const QUOTE: AnimeStudioQuote = { writer: 2, frame: 10, video: 88, total: 100, catalogRevision: 'rev-1' };
+const PICTURE = { url: 'https://x.supabase.co/one.png', storagePath: 'user/one.png' };
+const SECOND = { url: 'https://x.supabase.co/two.png', storagePath: 'user/two.png' };
+const REFUSAL = describeProviderFailure('The input or output was flagged as sensitive.');
+
+const SCENE: AnimeStudioScene = {
+  title: 'THE BALD HERO on the block',
+  cast: [{ sourceNames: ['One Punch Man'], screenName: 'THE BALD HERO', look: 'Bald, yellow suit.', realPerson: false }],
+  sourceWorks: [],
+  scene: 'THE BALD HERO stands on a busy street.',
+  drawsFrame: true,
+  framePrompt: 'THE BALD HERO on a busy street, as in the picture.',
+  brief: 'SCENE: a street. SHOT 1: ...',
+};
+
+type Database = ReturnType<typeof fakeStudioDatabase>;
+
+function create(db: Database, template: string | undefined, body: StudioRow = {}, quote = vi.fn(async () => QUOTE)) {
+  return createAnimeStudioRun({
+    client: db.client, userId: USER, surface: 'web', ...(template ? { template } : {}),
+    body: { idempotencyKey: KEY, settings: { durationSeconds: 10, quality: '480p' }, ...body },
+  }, { quote, readBalance: async () => 1000 });
+}
+
+async function refusal(promise: Promise<unknown>) {
+  const error = await promise.then(() => null, (reason: { status: number; code: string; message: string }) => reason);
+  return error && { status: error.status, body: { code: error.code, error: error.message } };
+}
+
+/** A pass's stand-ins. The writer is the recipe's own, so what each test sets on it is what runs. */
+function passDeps(db: Database) {
+  let clock = Date.now();
+  let films = 0;
+  let frames = 0;
+  return {
+    now: () => (clock += 1000),
+    start: vi.fn(async ({ body }: { body: StudioRow }) => {
+      const id = body.kind === 'image' ? `frame-${frames += 1}` : `film-${films += 1}`;
+      db.tables.generations.push({ id, status: 'processing', output_url: null, error_message: null, cost: null });
+      return { success: true, generationId: id };
+    }),
+    signMedia: vi.fn(async (_client: unknown, url: string): Promise<string | null> => `${url}?signed`),
+    quote: vi.fn(async () => QUOTE),
+  };
+}
+
+type Deps = ReturnType<typeof passDeps>;
+
+async function drive(db: Database, deps: Deps): Promise<AnimeStudioRunRow> {
+  const runId = db.tables.anime_studio_runs[0].id as string;
+  const row = await driveAnimeStudioRun({ client: db.client, runId, lockedBy: 'test-pass', passEndsAt: Date.now() + 10 * 60_000, force: true }, deps as never);
+  return row!;
+}
+
+const settle = (db: Database, id: string, patch: StudioRow) => Object.assign(db.tables.generations.find((row) => row.id === id)!, patch);
+const bodyOf = (deps: Deps, call: number) => deps.start.mock.calls[call][0].body;
+const view = (db: Database, row: AnimeStudioRunRow) => toAnimeStudioRunDto(db.client, row, { signMedia: async (_client, url) => `${url}?signed` });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  ledger.startAiUsageLedger.mockResolvedValue({ eventId: 'event-1', cost: 2, userId: USER, remainingCredits: 998 });
+  vi.mocked(recipes.drawn.write).mockReset().mockResolvedValue(SCENE);
+  vi.mocked(recipes.direct.write).mockReset().mockResolvedValue({ ...SCENE, drawsFrame: false, framePrompt: '' });
+});
+
+describe('starting a run of another template', () => {
+  it('stores the template, the pictures in order, and an idea only when there is one', async () => {
+    const db = fakeStudioDatabase();
+    const quote = vi.fn(async () => QUOTE);
+    const { run } = await create(db, 'test-drawn', { pictures: [PICTURE, SECOND] }, quote);
+    expect(run).toMatchObject({ template: 'test-drawn', idea: '', given_pictures: [PICTURE, SECOND], given_frame: null, idea_refused: false });
+    expect(quote).toHaveBeenCalledWith(expect.objectContaining({ recipe: recipes.drawn, pictureCount: 2, hasGivenFrame: false }));
+    expect((await create(fakeStudioDatabase(), 'test-drawn', { idea: 'a hero' })).run).toMatchObject({ idea: 'a hero', given_pictures: null });
+  });
+
+  it('is Anime Studio when it names no template, with no pictures', async () => {
+    const { run } = await create(fakeStudioDatabase(), undefined, { idea: 'a duel' });
+    expect(run).toMatchObject({ template: 'anime-studio', idea: 'a duel', given_pictures: null });
+  });
+
+  it('films the first picture as it is where the template draws no frame', async () => {
+    const quote = vi.fn(async () => QUOTE);
+    const { run } = await create(fakeStudioDatabase(), 'test-direct', { pictures: [PICTURE, SECOND] }, quote);
+    expect(run).toMatchObject({ given_frame: PICTURE, given_pictures: [PICTURE, SECOND] });
+    expect(quote).toHaveBeenCalledWith(expect.objectContaining({ hasGivenFrame: true }));
+  });
+
+  it('takes no start or end frame in a template without them', async () => {
+    const { run } = await create(fakeStudioDatabase(), 'test-drawn', { idea: 'a hero', startFrame: PICTURE, endFrame: SECOND });
+    expect(run).toMatchObject({ given_frame: null, given_end_frame: null });
+  });
+
+  it('refuses too little, too much and a template it does not make, before anything is made', async () => {
+    const db = fakeStudioDatabase();
+    const pinned = mobileApiContract.endpoints.startAnimeStudioRun.templateErrors;
+    expect(await refusal(create(db, 'test-drawn', { idea: ' ' })))
+      .toEqual({ status: 400, body: { code: 'IDEA_REQUIRED', error: 'Type a name or add a picture.' } });
+    expect(await refusal(create(db, 'test-direct', { idea: 'words alone' })))
+      .toEqual({ status: pinned.pictureRequired.status, body: { code: pinned.pictureRequired.body.code, error: 'Add a page.' } });
+    expect(await refusal(create(db, 'test-direct', { pictures: Array(5).fill(PICTURE) }))).toEqual(pinned.tooManyPictures);
+    expect(await refusal(create(db, 'anime-studio', { idea: 'a duel', pictures: [PICTURE] })))
+      .toMatchObject({ body: { code: 'TOO_MANY_PICTURES', error: 'Anime Studio takes no pictures.' } });
+    expect(await refusal(create(db, 'nobody-makes-this', { idea: 'x' }))).toEqual(pinned.unknownTemplate);
+    expect(db.tables.anime_studio_runs).toHaveLength(0);
+  });
+
+  it('answers a repeated key with its run even where this build no longer makes the template', async () => {
+    const db = fakeStudioDatabase();
+    const first = await create(db, 'test-drawn', { idea: 'a hero' });
+    expect(await create(db, 'nobody-makes-this', { idea: 'x' })).toMatchObject({ replay: true, run: { id: first.run.id } });
+  });
+});
+
+describe('the price of another template', () => {
+  const settings = { durationSeconds: 10, quality: '480p' } as const;
+  const catalog = vi.fn(async (input: never) => quoteGenerationModel(input));
+  const quote = (input: Partial<Parameters<typeof quoteAnimeStudioRun>[0]>) => (
+    quoteAnimeStudioRun({ settings, hasGivenFrame: false, platform: 'web', ...input }, { quote: catalog as never })
+  );
+
+  it('counts the pictures the frame is drawn from, in the template\'s own shape', async () => {
+    expect(await quote({ recipe: recipes.drawn, pictureCount: 2 })).toMatchObject({ writer: 2, frame: 10, video: 88, total: 100 });
+    expect(catalog.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ kind: 'video', settings: { aspectRatio: '9:16', resolution: '480p', duration: 10 } }),
+      expect.objectContaining({ kind: 'image', settings: { aspectRatio: '9:16', resolution: '2K' }, inputCounts: { images: 2 } }),
+    ]);
+  });
+
+  it('asks for no frame where the template draws none', async () => {
+    expect(await quote({ recipe: recipes.direct, pictureCount: 1 })).toMatchObject({ frame: 0, total: 90 });
+  });
+});
+
+describe('making a run of another template', () => {
+  it('shows its writer the pictures, draws from them, and films in the shape the scene names', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE, SECOND] });
+    vi.mocked(recipes.drawn.write).mockResolvedValue({ ...SCENE, aspectRatio: '1:1' });
+    const deps = passDeps(db);
+
+    let row = await drive(db, deps);
+    expect(recipes.drawn.write).toHaveBeenCalledWith(expect.objectContaining({
+      idea: '', givenFrameUrl: null, pictureUrls: ['user/one.png?signed', 'user/two.png?signed'], rewrite: null,
+    }));
+    expect(ledger.startAiUsageLedger).toHaveBeenCalledWith(db.client, expect.objectContaining({ inputPrompt: '', cost: 2 }));
+    expect(bodyOf(deps, 0)).toMatchObject({
+      kind: 'image', prompt: SCENE.framePrompt, settings: { aspectRatio: '1:1', resolution: '2K' },
+      inputs: [{ slot: 'imageReferences', kind: 'image', ...PICTURE }, { slot: 'imageReferences', kind: 'image', ...SECOND }],
+    });
+    // The price is read again for what is about to be made.
+    expect(deps.quote).toHaveBeenLastCalledWith(expect.objectContaining({ recipe: recipes.drawn, pictureCount: 2, aspectRatio: '1:1' }));
+
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
+    row = await drive(db, deps);
+    expect(bodyOf(deps, 1)).toMatchObject({
+      kind: 'video', settings: { aspectRatio: '1:1', resolution: '480p', duration: 10 },
+      inputs: [{ slot: 'startFrame', url: 'https://x/frame.png', sourceGenerationId: 'frame-1' }],
+    });
+    expect(await view(db, row)).toMatchObject({
+      template: 'test-drawn', aspectRatio: '1:1', pictures: [{ url: 'user/one.png?signed' }, { url: 'user/two.png?signed' }],
+    });
+  });
+
+  it('keeps the usual shape when a scene names one the template does not make', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    vi.mocked(recipes.drawn.write).mockResolvedValue({ ...SCENE, aspectRatio: '21:9' });
+    const deps = passDeps(db);
+    const row = await drive(db, deps);
+    expect(bodyOf(deps, 0)).toMatchObject({ settings: { aspectRatio: '9:16' }, inputs: [] });
+    expect((await view(db, row)).aspectRatio).toBe('9:16');
+  });
+
+  it('films the person\'s picture at once where the template draws no frame, whatever the writer says', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-direct', { pictures: [PICTURE, SECOND] });
+    vi.mocked(recipes.direct.write).mockResolvedValue(SCENE);
+    const deps = passDeps(db);
+    const row = await drive(db, deps);
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect(bodyOf(deps, 0)).toMatchObject({ kind: 'video', inputs: [{ slot: 'startFrame', ...PICTURE }] });
+    expect(row).toMatchObject({ status: 'filming', draws_frame: false });
+  });
+
+  it('hands a rewrite the whole of what the writer answered', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-direct', { pictures: [PICTURE] });
+    vi.mocked(recipes.direct.write).mockResolvedValue({ ...SCENE, drawsFrame: false, pagesRead: ['one'] } as AnimeStudioScene);
+    const deps = passDeps(db);
+    await drive(db, deps);
+    settle(db, 'film-1', { status: 'failed', error_message: REFUSAL });
+    await drive(db, deps);
+    expect(vi.mocked(recipes.direct.write).mock.calls[1][0]).toMatchObject({
+      pictureUrls: ['user/one.png?signed'], rewrite: { level: 1, previous: { pagesRead: ['one'] } },
+    });
+  });
+
+  it('ends at once, uncharged, when the writer turns the pictures down, and says why', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    vi.mocked(recipes.drawn.write).mockRejectedValue(new StudioPicturesRefusedError('no-character'));
+    const deps = passDeps(db);
+    const row = await drive(db, deps);
+    expect(row).toMatchObject({ status: 'failed', failure_reason: 'input:no-character' });
+    expect(recipes.drawn.write).toHaveBeenCalledTimes(1);
+    expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
+    expect(ledger.markAiUsageSucceeded).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect((await view(db, row)).failureMessage).toBe('There is nobody in this picture.');
+  });
+
+  it('waits for a picture it cannot read, and refunds the writer when it never can', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    const deps = passDeps(db);
+    deps.signMedia.mockResolvedValue(null);
+    expect(await drive(db, deps)).toMatchObject({ status: 'writing', write_try: 1 });
+    await drive(db, deps);
+    expect(await drive(db, deps)).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+    expect(recipes.drawn.write).not.toHaveBeenCalled();
+    expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it('films from words alone once the frame has been refused twice, where the template says so', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    vi.mocked(recipes.drawn.write).mockImplementation(async ({ rewrite }) => (
+      rewrite?.filmWithoutFrame ? { ...SCENE, drawsFrame: false, filmWithoutFrame: true } : SCENE
+    ));
+    const deps = passDeps(db);
+    await drive(db, deps);
+    settle(db, 'frame-1', { status: 'failed', error_message: REFUSAL });
+    let row = await drive(db, deps);
+    expect(row).toMatchObject({ status: 'drawing', rewrites_used: 1, frame_generation_id: 'frame-2' });
+    settle(db, 'frame-2', { status: 'failed', error_message: REFUSAL });
+    row = await drive(db, deps);
+
+    expect(deps.start.mock.calls.map(([{ body }]) => body.kind)).toEqual(['image', 'image', 'video']);
+    expect(bodyOf(deps, 2).inputs).toEqual([]);
+    expect(row).toMatchObject({ status: 'filming', rewrites_used: 2, changes: { frameDropped: true } });
+    settle(db, 'film-1', { status: 'succeeded', output_url: 'https://x/film.mp4' });
+    row = await drive(db, deps);
+    expect(await view(db, row)).toMatchObject({
+      status: 'succeeded', frame: { generationId: 'frame-2', url: null },
+      changeNote: 'We filmed the cast as THE BALD HERO after the model refused the names; softened a few details the model would not film; filmed it from words alone.',
+    });
+  });
+
+  it('draws Anime Studio\'s frame a third time in the same place, as it always has', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, undefined, { idea: 'a duel' });
+    const write = vi.fn(async () => SCENE);
+    const deps = passDeps(db);
+    const pass = () => drive(db, { ...deps, write } as never);
+    await pass();
+    settle(db, 'frame-1', { status: 'failed', error_message: REFUSAL });
+    await pass();
+    settle(db, 'frame-2', { status: 'failed', error_message: REFUSAL });
+    expect(await pass()).toMatchObject({ status: 'drawing', frame_generation_id: 'frame-3' });
+    settle(db, 'frame-3', { status: 'failed', error_message: REFUSAL });
+    expect(await pass()).toMatchObject({ status: 'failed', failure_reason: 'refused' });
+  });
+});
+
+describe('what a run of another template says', () => {
+  const rowOf = async (template: string, patch: Partial<AnimeStudioRunRow>) => {
+    const db = fakeStudioDatabase();
+    const { run } = await create(db, template, { pictures: [PICTURE] });
+    return view(db, { ...run, ...patch });
+  };
+
+  it('names a stage its own way on the first try, and the studio\'s way after a refusal', async () => {
+    expect((await rowOf('test-drawn', {})).stageLabel).toBe('Reading the picture');
+    expect((await rowOf('test-drawn', { status: 'filming' })).stageLabel).toBe('Filming');
+    expect((await rowOf('test-drawn', { rewrites_used: 1 })).stageLabel).toBe('Adjusting the scene');
+  });
+
+  it('ends in its own words where it has them, and in the studio\'s where it does not', async () => {
+    const failed = async (template: string, failure_reason: AnimeStudioRunRow['failure_reason']) => (
+      (await rowOf(template, { status: 'failed', failure_reason })).failureMessage
+    );
+    expect(await failed('test-drawn', 'refused')).toBe('Nothing we wrote was allowed.');
+    expect(await failed('test-drawn', 'provider')).toBe(ANIME_STUDIO_FAILURE_WORDS.provider);
+    expect(await failed('test-direct', 'refused')).toBe(ANIME_STUDIO_FAILURE_WORDS.refused);
+    expect(await failed('test-direct', 'input:something-new')).toMatch(/could not work from this picture/);
+  });
+});
+
+describe('a template this build does not make', () => {
+  it('is never driven, by its id or as due work, and can still be read by its owner', async () => {
+    const db = fakeStudioDatabase();
+    const { run } = await create(db, 'test-drawn', { idea: 'a hero' });
+    db.tables.anime_studio_runs[0].template = 'made-by-a-later-build';
+    const deps = passDeps(db);
+
+    expect(await driveAnimeStudioRun({ client: db.client, runId: run.id, lockedBy: 'test-pass', passEndsAt: Date.now() + 600_000, force: true }, deps as never)).toBeNull();
+    expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: Date.now() + 600_000 }, deps as never)).toEqual({ driven: 0 });
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now() + 60_000)).toBe(false);
+    expect(ledger.startAiUsageLedger).not.toHaveBeenCalled();
+    expect(await view(db, db.tables.anime_studio_runs[0] as unknown as AnimeStudioRunRow)).toMatchObject({ template: 'made-by-a-later-build', status: 'writing' });
+
+    db.tables.anime_studio_runs[0].template = 'test-drawn';
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now() + 60_000)).toBe(true);
+  });
+});

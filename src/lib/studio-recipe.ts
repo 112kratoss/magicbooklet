@@ -1,0 +1,101 @@
+/**
+ * A studio recipe: everything one template says that another does not. Anime Studio's engine
+ * (`anime-studio-run-service.ts`) makes every template's run the same way: it writes a scene, draws
+ * a first frame when one is needed, films it, and after a refusal writes and films again. What is a
+ * template's own it reads from the run's recipe, found by the name in the run's `template` column.
+ *
+ * To add a template: its recipe in a file of its own (`studio-recipe-<id>.ts`), one line in
+ * `studio-recipes.ts`, the words its screens say in a policy module of its own beside
+ * `ugc-mobile/lib/anime-studio-policy/`, and a card and a screen on each side. The runs table takes
+ * a new template without a migration.
+ */
+
+import type { AnimeStudioScene, AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+import {
+  ANIME_STUDIO_FAILURE_WORDS,
+  type AnimeStudioFailureReason,
+} from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+export type StudioRecipe = Readonly<{
+  /** The template's name in requests, in its page's address and in a run's row: words joined by hyphens. */
+  id: string;
+  /** The template's name as a person reads it, in the lines that ask for a sign-in or say it is paused. */
+  name: string;
+  /**
+   * What the person may give. A start needs the idea where it is required and the fewest pictures
+   * named here, and never goes ahead with neither an idea nor a picture.
+   */
+  takes: Readonly<{
+    idea: 'required' | 'optional';
+    /** Their own first and last frames, which the film is made from as they are. */
+    frames: boolean;
+    /** Pictures to write the scene and draw its first frame from, in order; at most 0 for none. */
+    pictures: Readonly<{ min: number; max: number }>;
+  }>;
+  /**
+   * The model that draws the film's first frame, given the person's pictures as its references.
+   * Null for a template that draws none: its film opens on the person's first picture as it is.
+   */
+  frame: Readonly<{ modelId: string; resolution?: string }> | null;
+  /** After the image model refuses the frame twice, film from words alone rather than draw it a third time. */
+  filmsWithoutRefusedFrame?: boolean;
+  film: Readonly<{ modelId: string }>;
+  /** The shapes its clips are made in, the usual one first; a scene may name another (`AnimeStudioScene.aspectRatio`). */
+  aspectRatios: readonly [string, ...string[]];
+  /**
+   * Writes the scene, or writes it again after a refusal. What it answers is stored whole and handed
+   * back whole as `rewrite.previous`, so a writer may keep notes of its own in it. Throws
+   * `StudioPicturesRefusedError` for pictures it will not work from; any other error is tried again.
+   */
+  write: (input: AnimeStudioWriteInput) => Promise<AnimeStudioScene>;
+  words: Readonly<{
+    /** Said to a start with too little to write from. */
+    nothingGiven: string;
+    /** Its own names for the stages of a first try, where the studio's do not fit. */
+    stages?: Readonly<Partial<Record<'writing' | 'drawing' | 'filming', string>>>;
+    /** The change note's part on a film made without its first frame, as it follows "We ". */
+    frameDropped?: string;
+    /** Its own words for how a run ended without a clip, where the studio's do not fit. */
+    failures?: Readonly<Partial<Record<AnimeStudioFailureReason, string>>>;
+    /** What is said of pictures its writer turned down, by the reason it gave. */
+    pictureRefusals?: Readonly<Record<string, string>>;
+  }>;
+}>;
+
+/** The shape a run is made in: the one its scene names, where the template makes it, or the usual one. */
+export function studioAspectRatio(recipe: Pick<StudioRecipe, 'aspectRatios'>, scene: Pick<AnimeStudioScene, 'aspectRatio'> | null): string {
+  const named = scene?.aspectRatio;
+  return named && recipe.aspectRatios.includes(named) ? named : recipe.aspectRatios[0];
+}
+
+/** How a run is stored as ended by its writer turning the pictures down: the reason, after `input:`. */
+export type StudioPicturesRefusal = `input:${string}`;
+export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRefusal;
+
+/** What the person reads when a run ends without a clip: the recipe's words, or the studio's. */
+export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason): string {
+  if (reason.startsWith('input:')) {
+    return recipe.words.pictureRefusals?.[reason.slice('input:'.length)]
+      ?? 'We could not work from this picture. Try a different one. You were charged only for what was made.';
+  }
+  const known = reason as AnimeStudioFailureReason;
+  return recipe.words.failures?.[known] ?? ANIME_STUDIO_FAILURE_WORDS[known];
+}
+
+const REFUSAL_REASON = /^[a-z0-9-]{1,40}$/;
+
+/**
+ * A writer's answer to pictures it will not work from: not what the template is for, or not
+ * something to be made at all. The run ends at once, its writer refunded if this was its first
+ * write, since asking again would be answered the same; it says the recipe's words for `reason`.
+ */
+export class StudioPicturesRefusedError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`The pictures were turned down: ${reason}`);
+    this.name = 'StudioPicturesRefusedError';
+    // The table holds a reason to this shape, and a row it refused would never end the run.
+    this.reason = REFUSAL_REASON.test(reason) ? reason : 'other';
+  }
+}
