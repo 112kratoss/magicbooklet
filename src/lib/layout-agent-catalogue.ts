@@ -169,7 +169,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   choreograph_entities: ['style and ending come from the overview\'s routines.'],
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],
-  set_camera_marks: [AIM_NOTE, `${REPLACES_NOTE}. To change keys that exist use update_camera_mark.`],
+  set_camera_marks: [AIM_NOTE, `${REPLACES_NOTE}, but a key without focalLengthMm keeps the lens of the key before it. To change keys that exist use update_camera_mark.`],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
 };
 
