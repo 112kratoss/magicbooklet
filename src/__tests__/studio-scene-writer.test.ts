@@ -211,7 +211,8 @@ describe('writeStudioScene', () => {
       ...CASTING, sourceWorks: [], title: `${spelled} pours`, cast: [{ sourceNames, screenName: 'THE PORCELAIN LORD', look, realPerson: false }],
       scene: `${spelled} pours for everybody, and ${sourceNames[0]} waits.`, framePrompt: `${spelled} with a pot.`,
     });
-    const { title, scene, framePrompt } = await write({}, call);
+    const { title, scene, framePrompt, cast } = await write({}, call);
+    expect(cast[0].sourceNames).toEqual(sourceNames);
     expect([title, scene, framePrompt]).toEqual(['THE PORCELAIN LORD pours', 'THE PORCELAIN LORD pours for everybody, and THE PORCELAIN LORD waits.', 'THE PORCELAIN LORD with a pot.']);
   });
 
