@@ -31,11 +31,14 @@ type Handle = {
     lookThrough: boolean;
     doc: unknown;
     selection: unknown;
+    sceneId: string | null;
+    shotId: string | null;
     mode: string;
     saveState: string;
     layoutId: string | null;
     docVersion: number;
     title: string;
+    agentExport: { phase: string; askedBy: string | null; done: number; total: number } | null;
     notice: { text: string; tone: string } | null;
     deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
   };
@@ -69,6 +72,9 @@ const FRAME = { width: 640, height: 360 };
 type LayoutCall = { method: string; path: string; body: ({ title?: string; docVersion?: number; doc?: unknown } & Record<string, unknown>) | null };
 
 interface LayoutServer {
+  /** A clip an agent waits for, told with the version until a studio takes it; and what the studio said of it. */
+  exportRequest: { id: string; docVersion: number; sceneId: string | null; shotId: string | null } | null;
+  exportSaid: Record<string, unknown>[];
   calls: LayoutCall[];
   /** What the next PATCH is answered with, once: a newer version on the server. */
   conflictNext: boolean;
@@ -85,9 +91,21 @@ interface LayoutServer {
  * made from any other is refused with the stored one.
  */
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
-  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map(), versionAsked: [] };
+  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map(), versionAsked: [], exportRequest: null, exportSaid: [] };
   let created = 0;
   let exported = 0;
+  // An open studio taking a clip an agent asked for, and saying how it ended.
+  await page.route(/\/api\/layouts\/[^/?]+\/export-requests\/[^/?]+$/, async (route) => {
+    const said = route.request().postDataJSON() as Record<string, unknown>;
+    server.exportSaid.push(said);
+    const taken = server.exportRequest;
+    server.exportRequest = null;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(said.action === 'claim' ? { request: taken, askedBy: 'Claude' } : { finished: true }),
+    });
+  });
   await page.route(/\/api\/layouts(\/[^/?]+(\/exports)?)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
@@ -101,7 +119,7 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       return route.fulfill({
         status: at ? 200 : 404,
         contentType: 'application/json',
-        body: JSON.stringify(at ? { layout: { id, docVersion: at.docVersion, changedBy: at.changedBy ?? 'user' }, ...(asked.searchParams.has('agent') ? { agentConnected: true } : {}) } : { code: 'LAYOUT_NOT_FOUND' }),
+        body: JSON.stringify(at ? { layout: { id, docVersion: at.docVersion, changedBy: at.changedBy ?? 'user' }, ...(server.exportRequest ? { exportRequest: server.exportRequest } : {}), ...(asked.searchParams.has('agent') ? { agentConnected: true } : {}) } : { code: 'LAYOUT_NOT_FOUND' }),
       });
     }
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
@@ -839,6 +857,84 @@ test.describe('Layout Studio', () => {
     expect(JSON.stringify((await state()).doc)).not.toContain('agents-sedan');
     await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
     expect(server.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { docVersion: layout.docVersion + 1 } });
+  });
+
+  test('a clip an agent asks for is made where the creator is, says whose it is, and can be stopped', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('MINE');
+    await name.press('Enter');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    const { layoutId, docVersion, sceneId, shotId, selection } = await state();
+    expect(selection).toMatchObject({ kind: 'entity' });
+    // Not in the field any more: a creator who is typing is not held.
+    await name.blur();
+
+    // The browser of this spec has no session to upload under. An upload is kept, and waits to be let go.
+    await page.evaluate(() => {
+      const held = { files: [] as File[], release: [] as (() => void)[] };
+      (window as unknown as { __held: typeof held }).__held = held;
+      window.__layoutStudioTest!.deliver.useUploader(async (file) => {
+        held.files.push(file);
+        if (file.type === 'video/mp4') await new Promise<void>((resolve) => held.release.push(resolve));
+        return `uploads/e2e-user/${held.files.length}-${file.name}`;
+      });
+    });
+    const ask = (id: string) => {
+      server.exportRequest = { id, docVersion, sceneId, shotId };
+    };
+    ask('request-1');
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // Drawn with the creator still in Stage and their subject still selected.
+    const notice = page.locator('[data-layout-studio-agent-export]');
+    await expect(notice).toBeVisible({ timeout: 15_000 });
+    await expect(notice).toContainText('Claude asked for a clip of shot');
+    await expect(notice).toHaveAttribute('data-layout-studio-agent-export', 'storing', { timeout: 60_000 });
+    expect(await state()).toMatchObject({ mode: 'stage', selection, sceneId, shotId, agentExport: { askedBy: 'Claude', done: 168, total: 168 } });
+    await saveEvidence(page, '21-agent-asked-for-a-clip');
+    await page.evaluate(() => (window as unknown as { __held: { release: (() => void)[] } }).__held.release.shift()!());
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip made for Claude.');
+    const [claimed, finished] = server.exportSaid;
+    expect(claimed).toMatchObject({ action: 'claim' });
+    expect(finished).toEqual({ action: 'finish', claimToken: claimed!.claimToken, exportId: 'e2e-export-1' });
+    expect(server.calls.at(-1)).toMatchObject({ method: 'POST', path: `/api/layouts/${layoutId}/exports`, body: { docVersion, shotId, frameCount: 168, width: 1280, height: 720 } });
+
+    // The first frame it sent is the clean frame: no selection, mark or grid of the view it was drawn beside.
+    const difference = await page.evaluate(async () => {
+      const pixels = async (source: Blob): Promise<Uint8ClampedArray> => {
+        const bitmap = await createImageBitmap(source);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      };
+      const { files } = (window as unknown as { __held: { files: File[] } }).__held;
+      const clean = await window.__layoutStudioTest!.cleanFrame({ time: 0, look: 'flat', width: 1280, height: 720 });
+      const [sent, wanted] = [await pixels(files.find((file) => file.name.endsWith('-first.png'))!), await pixels(await (await fetch(clean.png)).blob())];
+      let total = 0;
+      for (let index = 0; index < wanted.length; index++) total += Math.abs(wanted[index]! - sent[index]!);
+      return { size: sent.length === wanted.length, mean: total / wanted.length };
+    });
+    expect(difference).toEqual({ size: true, mean: 0 });
+
+    // Another, stopped by the person as it is sent: the agent is told, and nothing is recorded.
+    const recorded = server.calls.length;
+    ask('request-2');
+    await expect(notice).toHaveAttribute('data-layout-studio-agent-export', 'storing', { timeout: 60_000 });
+    await notice.getByRole('button', { name: 'Stop' }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip stopped. Claude will be told.');
+    expect(server.exportSaid.at(-1)).toMatchObject({ action: 'finish', failure: 'stopped' });
+    expect(server.calls).toHaveLength(recorded);
   });
 
   test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
