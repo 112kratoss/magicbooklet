@@ -260,6 +260,47 @@ describe('a message to the assistant, from the studio', () => {
     expect(assistant.getState().entries.at(-1)).toMatchObject({ text: 'Moved.', undoable: false });
   });
 
+  // Each waits for the other: a message would change the version an agent's clip is being made of.
+  it('is not sent while an agent\'s clip is drawn or sent from this studio, and says why; one that only waits is not in the way', async () => {
+    const clip = { askedBy: 'Claude', sceneId: 'scene-1', shotId: 'shot-1', shotName: '1A', done: 0, total: 0 };
+    for (const phase of ['drawing', 'storing'] as const) {
+      const { assistant, sent, saves } = studio({ agentExport: { ...clip, phase } });
+      assistant.send('Move Kenji.');
+      await settled();
+      expect(sent, phase).toHaveLength(0);
+      expect(saves.ensureSaved, phase).not.toHaveBeenCalled();
+      expect(assistant.getState().entries.at(-1), phase).toMatchObject({ tone: 'refused', retry: true, text: 'A clip is being made for your agent. Send it when that is done.' });
+    }
+    const waiting = studio({ agentExport: { ...clip, phase: 'waiting' } }, [answer({ reply: 'Done.' })]);
+    waiting.assistant.send('Move Kenji.');
+    await settled();
+    expect(waiting.sent).toHaveLength(1);
+  });
+
+  it('says it is at work while a message is answered and while its change waits to be shown, which is when an agent\'s clip does not begin', async () => {
+    let land!: (answer: LayoutAssistantSendAnswer) => void;
+    const onItsWay = new Promise<LayoutAssistantSendAnswer>((resolve) => {
+      land = resolve;
+    });
+    const { assistant, store } = studio({}, [onItsWay]);
+    expect(assistant.isAtWork()).toBe(false);
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(assistant.isAtWork()).toBe(true);
+    // The answer comes while the studio cannot take its change.
+    store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 1, total: 10 } });
+    land(answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null }));
+    await settled();
+    await settled();
+    expect(assistant.getState().pending).toBe(false);
+    expect(assistant.isAtWork()).toBe(true);
+    store.setState({ deliver: IDLE_LAYOUT_DELIVER });
+    await settled();
+    await settled();
+    expect(store.getState().docVersion).toBe(6);
+    expect(assistant.isAtWork()).toBe(false);
+  });
+
   it('sends the conversation so far, without what was refused, the newest eight turns at most', async () => {
     const answers = Array.from({ length: 6 }, (_, index) => answer({ reply: `Answer ${index}` }));
     const { assistant, sent } = studio({}, [{ ok: false, reason: 'failed' }, ...answers]);

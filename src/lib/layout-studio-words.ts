@@ -83,6 +83,8 @@ export const LAYOUT_STUDIO_WORDS = {
       conflict: 'This layout was changed somewhere else. Choose which version to keep, then send it again.',
       readOnly: 'This layout cannot be changed here.',
       exporting: 'A clip is being made. Send it when the export is done.',
+      /** An agent's clip is being drawn or sent from this studio. */
+      agentClip: 'A clip is being made for your agent. Send it when that is done.',
       credits: 'You are out of credits. Top up, then send it again.',
       moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
       /** The same, where the page was behind the server and has now opened the newer version. */

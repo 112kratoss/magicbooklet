@@ -195,7 +195,8 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     store,
     api,
     deliver,
-    isBusy: creatorIsAtWork,
+    // The assistant is the creator's work too: a message being answered, or its change still to be shown.
+    isBusy: () => creatorIsAtWork() || assistant.isAtWork(),
     say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
   });
   const follower = createLayoutAgentFollower({

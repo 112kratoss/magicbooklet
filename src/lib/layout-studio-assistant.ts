@@ -61,6 +61,11 @@ export interface LayoutStudioAssistant {
   /** Opens the page's top-up, from an answer that offered one. */
   topUp(): void;
   /**
+   * Whether a message is being answered, or its change is made on the server and still waits to
+   * be shown here. Part of what the studio calls "at work": an agent's clip does not begin then.
+   */
+  isAtWork(): boolean;
+  /**
    * Begins, and gives back what stops it. A page effect calls it: it can be started again after it
    * was stopped, as React does to every effect in development. `tell` is told the balance after a
    * charge, for the page's own count of it.
@@ -275,6 +280,9 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
     try {
       const before = store.getState();
       if (before.loadState !== 'ready' || before.doc === null || before.readOnly) return refuse('readOnly', { retry: false });
+      // An agent's clip is being drawn or sent: it is of the version that is open, and a message
+      // would change it. One that still waits for the creator to be free is not in the way.
+      if (before.agentExport !== null && before.agentExport.phase !== 'waiting') return refuse('agentClip');
       if (layoutExportIsUnfinished(before)) return refuse('exporting');
       // The server changes what it holds: it has to hold what is on the screen.
       if (!(await saves.ensureSaved())) return refuse(store.getState().saveState === 'conflict' ? 'conflict' : 'notStored');
@@ -322,6 +330,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
         listeners.delete(listener);
       };
     },
+    isAtWork: () => state.pending || stopWaiting !== null,
     topUp() {
       // The need is the credits the server said would let the message through now.
       if (shortfall !== null) options.onOutOfCredits?.({ cost: shortfall, balance: 0 });

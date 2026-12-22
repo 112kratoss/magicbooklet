@@ -6,6 +6,7 @@ import { ArrowUp, X } from 'lucide-react';
 import { Button, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
 import type { LayoutAssistantEntry, LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
+import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
@@ -175,6 +176,9 @@ function Panel({
 
   const said = draft.trim();
   const tooLong = [...said].length > LAYOUT_ASSISTANT_LIMITS.messageCharacters;
+  // While an agent's clip is drawn nothing changes the layout, and the box takes no typing, as
+  // the studio's other fields do: it keeps its place and its focus, and says why.
+  const clipDrawn = useLayoutStudio(agentClipIsDrawing);
   const send = () => {
     if (assistant.send(draft)) setDraft('');
     fieldRef.current?.focus();
@@ -248,6 +252,13 @@ function Panel({
           </Text>
         </div>
       ) : null}
+      {clipDrawn ? (
+        <div id={`${fieldId}-held`} role="status" className="px-3 pb-1" data-layout-assistant-held>
+          <Text as="p" variant="caption" className="text-[var(--ui-text-secondary)]">
+            {LAYOUT_STUDIO_WORDS.agentExport.wait}
+          </Text>
+        </div>
+      ) : null}
       <form onSubmit={onSubmit} style={STUDIO_ASSISTANT_COMPOSER_STYLE}>
         <label htmlFor={fieldId} className="sr-only">
           {WORDS.field}
@@ -262,9 +273,10 @@ function Panel({
           className="ui-focus-ring"
           style={STUDIO_ASSISTANT_FIELD_STYLE}
           aria-invalid={tooLong || undefined}
-          aria-describedby={tooLong ? `${fieldId}-limit` : undefined}
+          aria-describedby={clipDrawn ? `${fieldId}-held` : tooLong ? `${fieldId}-limit` : undefined}
+          readOnly={clipDrawn}
         />
-        <Button type="submit" variant="primary" disabled={pending || said === '' || tooLong}>
+        <Button type="submit" variant="primary" disabled={pending || said === '' || tooLong || clipDrawn}>
           <ArrowUp className="h-4 w-4" aria-hidden />
           <span className="sr-only">{WORDS.send}</span>
         </Button>

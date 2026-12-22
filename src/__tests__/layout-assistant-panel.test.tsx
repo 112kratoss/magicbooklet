@@ -28,6 +28,7 @@ function fakeAssistant(initial: Partial<LayoutStudioAssistantState> = {}) {
     send: vi.fn((text: string) => text.trim() !== ''),
     retry: vi.fn(() => true),
     topUp: vi.fn(),
+    isAtWork: () => state.pending,
     start: () => () => {},
   } satisfies LayoutStudioAssistant;
   const set = (patch: Partial<LayoutStudioAssistantState>) => {
@@ -111,6 +112,25 @@ describe("the assistant's panel", () => {
     fireEvent.change(field, { target: { value: 'x'.repeat(2_001) } });
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
     expect(field.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('takes no typing while an agent\'s clip is drawn, keeps what was typed, and says why', () => {
+    const { show, store, onClose } = studio();
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const field = screen.getByRole('textbox', { name: 'Message the assistant' }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'Move June' } });
+    expect(field.readOnly).toBe(false);
+    act(() => store.setState({ agentExport: { phase: 'drawing', askedBy: 'Claude', sceneId: 'scene-1', shotId: 'shot-1', shotName: '1A', done: 0, total: 0 } }));
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe('Move June');
+    expect(document.activeElement).toBe(field);
+    expect(screen.getByRole('status').textContent).toBe('A clip is being made for your agent. One moment.');
+    expect(field.getAttribute('aria-describedby')).toBe(screen.getByRole('status').id);
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+    // Once the frames are drawn it is a field again.
+    act(() => store.setState({ agentExport: null }));
+    expect(field.readOnly).toBe(false);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('says why Send is held for a message that is too long', () => {
