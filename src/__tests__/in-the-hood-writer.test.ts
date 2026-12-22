@@ -162,7 +162,11 @@ describe('In the Hood\'s writer', () => {
     // The brief's writer leaves the place, and a character's look, to a start frame unless it is told.
     expect(await direction(30)).toMatch(/Each shot opens on a new place, so from the second on its startState says where it is/);
     expect(await direction(30)).toMatch(/characters gives their whole look, and they keep that face, that hair and those clothes in every place/);
-    expect(await direction(5)).not.toMatch(/new place|from shot to shot/);
+    // Half the real briefs kept something of one scene, like the cloud of the third, "the same in every shot".
+    expect(await direction(30)).toMatch(/continuityAnchors holds their clothes and marks alone/);
+    expect(await direction(5)).not.toMatch(/new place|from shot to shot|continuityAnchors/);
+    // The film starts from that picture: a dryer that stands open in it is not opened again.
+    expect(long).toMatch(/the first picture already shows .+, and the first scene goes on from there/);
   });
 
   it('films a real street of grown-ups, on film', () => {

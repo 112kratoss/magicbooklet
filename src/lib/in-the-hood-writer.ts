@@ -132,7 +132,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     `- Somebody with no powers, like a person in a photo, is simply the best on the block at something small, and knows it. Take it from what was typed, or from what they hold or are doing in the picture; with neither, make it something anybody could be good at${several ? ', another thing in each scene' : ''}. Never from their body, their skin, their age or where they seem to come from.`,
     '- It pays off in a face: a slow nod, a shrug, a laugh, a neighbour who has seen it all before, the character carrying on as if it were nothing.',
     ...(several
-      ? ['- The clip opens in the middle of its first gag: the first picture already shows who it is and what is odd about it. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
+      ? ['- The clip opens in the middle of its first gag: the first picture already shows who it is and what is odd about it, and the first scene goes on from there. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
       : []),
     '- The people, all of them grown-ups: neighbours in the clothes of the time, each busy with something of their own. No child is there, and nothing that calls for one, like a toy or a school. The character lives among them, looks at what they are doing and never performs or poses for the camera.',
     '- The camera films it as a film does, steady and close to people: a wide of the street, a medium across a counter, hands and what they hold, a low view from the kerb, a new distance and height for each scene. At most one scene is seen through a round fisheye lens, as in the music videos of the time.',
@@ -231,7 +231,7 @@ export async function writeInTheHoodScene(
         : 'The creator wants this as one short scene in one place: the plan has one shot, or a second one for the payoff.',
       'It is a deadpan comedy: each shot shows at once what is going on, lands its joke, and holds for a beat on a face that takes it as normal. The character looks at what they are doing and at the people round them.',
       count > 1
-        ? 'What stays the same from shot to shot is the character: characters gives their whole look, and they keep that face, that hair and those clothes in every place.'
+        ? 'What stays the same from shot to shot is the character: characters gives their whole look, and they keep that face, that hair and those clothes in every place. continuityAnchors holds their clothes and marks alone, and a thing that belongs to one scene is named in the shot of that scene only.'
         : 'Characters gives the character\'s whole look.',
       `The camera is steady, as in a film${count > 1 ? ', with a new distance and height for each scene' : ''}. The picture is vertical, so the character stays large and near the middle.`,
       'Sound: an instrumental in the hip-hop of the late 1990s made for this film, with dusty drums, a warm bass and a short piano loop, runs from the first frame to the last with each cut landing on it, and the sounds of each place are heard over it. Mouths stay closed or smile.',

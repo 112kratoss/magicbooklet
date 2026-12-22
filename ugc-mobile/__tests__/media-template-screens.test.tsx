@@ -176,7 +176,9 @@ vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width:
 
 import { MediaTemplateCatalogScreen, MediaTemplateDetailScreen, MediaTemplateRunScreen } from '../components/media-template-screens';
 import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
+import inTheHoodPoster from '../assets/images/in-the-hood-poster.jpg';
 import animeStudioLoop from '../assets/video/anime-studio-loop.mp4';
+import inTheHoodLoop from '../assets/video/in-the-hood-loop.mp4';
 import { ApiError } from '../lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import {
@@ -814,12 +816,16 @@ describe('the catalog (01-5)', () => {
     expect(tree.root.findAll((node) => node.props.title === 'No templates yet')).toHaveLength(0);
   });
 
-  it('plays a clip shipped with the app on the Anime Studio card (owner, 2026-12-22)', async () => {
+  it('plays a clip shipped with the app on each studio template\'s card (owner, 2026-12-22), and opens the template', async () => {
     authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
     const tree = await mountCatalog();
-    const [loop, ...rest] = hosts(tree, 'bundled-clip-loop');
-    expect(rest).toHaveLength(0);
-    expect(loop.props).toMatchObject({ clip: animeStudioLoop, firstFrame: animeStudioPoster });
+    expect(hosts(tree, 'bundled-clip-loop').map(({ props: { clip, firstFrame } }) => ({ clip, firstFrame }))).toEqual([
+      { clip: animeStudioLoop, firstFrame: animeStudioPoster },
+      { clip: inTheHoodLoop, firstFrame: inTheHoodPoster },
+    ]);
+    const card = tree.root.findAll(({ props }) => typeof props.onPress === 'function' && /^In the Hood\. .+ Make a clip$/.test(String(props.accessibilityLabel)))[0];
+    await renderer.act(async () => { (card.props.onPress as () => void)(); });
+    expect(routerState.push).toHaveBeenLastCalledWith('/templates/in-the-hood');
   });
 
   it('keeps to the readable column on a wide window, where the preview is a shape and not a height', async () => {
