@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
-import { readLayoutCreateMark, storedLayoutEntryState, withLayoutCreateMark } from '@/lib/layout-studio-entry-state';
+import {
+  forgetLayoutCreateKey,
+  keepLayoutCreateKey,
+  readLayoutCreateKey,
+  readLayoutCreateMark,
+  storedLayoutEntryState,
+  withLayoutCreateMark,
+  type LayoutEntryPlace,
+} from '@/lib/layout-studio-entry-state';
 import type { LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS, layoutLeavingNeedsAnAnswer } from '@/lib/layout-studio-save-coordinator';
@@ -103,6 +111,52 @@ describe('a new layout that the page is opened on again before its first save wa
     // Stored: no key, and without Next's fields, so Next writes them back and its router hears the address.
     expect(storedLayoutEntryState(marked)).toEqual({ layoutStudioLeaveGuardPage: 'g1' });
     expect(storedLayoutEntryState(null)).toEqual({});
+  });
+
+  it('keeps the key by the entry itself too, which outlasts a rewrite of the entry\'s state', () => {
+    // Next writes an entry's state again after a navigation onto it or a refresh, without what
+    // others put there: on a slow runner the key written on the state was gone by the reload.
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+    const place = (state: unknown, entryKey: string | null = 'entry-7'): LayoutEntryPlace => ({ state, entryKey, storage });
+    expect(readLayoutCreateKey(place(null))).toBeNull();
+
+    keepLayoutCreateKey(place({ __NA: true }), 'key-1');
+    // The state was rewritten without the mark: the entry still has its key.
+    expect(readLayoutCreateKey(place({ __NA: true }))).toBe('key-1');
+    // Another entry of the same address, a later "Blank layout", has none.
+    expect(readLayoutCreateKey(place({ __NA: true }, 'entry-8'))).toBeNull();
+    // Stored: forgotten, for this entry alone.
+    keepLayoutCreateKey(place(null, 'entry-9'), 'key-9');
+    forgetLayoutCreateKey(place({ __NA: true }));
+    expect(readLayoutCreateKey(place({ __NA: true }))).toBeNull();
+    expect(readLayoutCreateKey(place(null, 'entry-9'))).toBe('key-9');
+
+    // A browser with no key for its entries, or no storage, has the mark on the state and no more.
+    const bare: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-2'), entryKey: null, storage: null };
+    keepLayoutCreateKey(bare, 'key-2');
+    expect(readLayoutCreateKey(bare)).toBe('key-2');
+    expect(readLayoutCreateKey({ state: null, entryKey: null, storage })).toBeNull();
+    // Storage that throws (a tab that forbids it) is no storage.
+    const broken = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    const denied: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-3'), entryKey: 'entry-7', storage: broken };
+    expect(() => keepLayoutCreateKey(denied, 'key-3')).not.toThrow();
+    expect(() => forgetLayoutCreateKey(denied)).not.toThrow();
+    expect(readLayoutCreateKey(denied)).toBe('key-3');
   });
 
   it('opens the layout the first create made, which holds the work, in place of starting another', async () => {

@@ -359,6 +359,14 @@ test.describe("Layout Studio's list of layouts", () => {
     expect(key).toBeTruthy();
     await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
     server.holdSaveMs = 0;
+    // The key is on the entry's state. Next writes an entry's state again, without what others
+    // put there, after a refresh (and at other moments of its own: a CI run lost the key before
+    // this reload with no refresh asked for). Asked for here, so the test meets that every time:
+    // the key has to come back from the entry itself, whatever became of its state.
+    const keyOnState = () => page.evaluate(() => typeof (history.state as { layoutStudioCreate?: unknown } | null)?.layoutStudioCreate === 'string');
+    expect(await keyOnState()).toBe(true);
+    await page.evaluate(() => (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh());
+    await expect.poll(keyOnState, { timeout: 15_000 }).toBe(false);
     await page.reload({ timeout: 0 });
 
     // The same entry, opened again: the studio asks by the create's key and opens what it made.
@@ -397,11 +405,13 @@ test.describe("Layout Studio's list of layouts", () => {
     await page.getByLabel('Name', { exact: true }).fill('CHEF');
     await page.getByLabel('Name', { exact: true }).press('Enter');
     await expect(page.locator('[data-layout-studio-save]')).toContainText('Not saved', { timeout: 15_000 });
+    await saveEvidence(page, '23-save-refused-notice');
 
     // The bar's link asks, and stays on a no.
     const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
     await page.getByRole('link', { name: 'Your layouts' }).click();
     await expect(question).toBeVisible();
+    await saveEvidence(page, '24-leave-prompt-from-the-bar');
     await question.getByRole('button', { name: 'Stay' }).click();
     await expect(question).toHaveCount(0);
     await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
@@ -409,6 +419,7 @@ test.describe("Layout Studio's list of layouts", () => {
     // Back asks the same, and stays on a no.
     await page.goBack();
     await expect(question).toBeVisible();
+    await saveEvidence(page, '25-leave-prompt-from-back');
     await question.getByRole('button', { name: 'Stay' }).click();
     await expect(page).toHaveURL(/\/create-layout\?id=layout-kitchen$/);
     await expect(studioReady(page)).toBeVisible();

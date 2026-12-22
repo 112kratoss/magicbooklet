@@ -7,7 +7,14 @@ import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
-import { readLayoutCreateMark, storedLayoutEntryState, withLayoutCreateMark } from '@/lib/layout-studio-entry-state';
+import {
+  forgetLayoutCreateKey,
+  keepLayoutCreateKey,
+  readLayoutCreateKey,
+  storedLayoutEntryState,
+  withLayoutCreateMark,
+  type LayoutEntryPlace,
+} from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
@@ -65,6 +72,19 @@ export interface LayoutStudio {
   resume: { key: string; start: ReturnType<typeof newLayoutState> } | null;
 }
 
+/** The history entry the page is on, as the create key's keeping needs it. */
+function entryPlace(): LayoutEntryPlace {
+  const navigation = (window as { navigation?: { currentEntry?: { key?: unknown } | null } }).navigation;
+  const entryKey = navigation?.currentEntry?.key;
+  let storage: Storage | null = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    // A tab that may not use storage.
+  }
+  return { state: window.history.state, entryKey: typeof entryKey === 'string' && entryKey !== '' ? entryKey : null, storage };
+}
+
 const BLANK_SCENE_ID = 'scene-1';
 const BLANK_SHOT_ID = 'shot-1';
 
@@ -92,7 +112,7 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
   const start = open.kind === 'new' ? open.from : null;
   // The entry of a new layout that was changed on an earlier visit (before a reload, or before
   // Back and Forward) carries that layout's create key: the layout may exist, holding the work.
-  const resumeKey = open.kind === 'new' ? readLayoutCreateMark(window.history.state) : null;
+  const resumeKey = open.kind === 'new' ? readLayoutCreateKey(entryPlace()) : null;
   const resume = open.kind === 'new' && resumeKey ? { key: resumeKey, start: newLayoutState(open.from) } : null;
   const store = createLayoutStudioStore(
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
@@ -110,11 +130,15 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
     // on as it is would change the address bar alone, and the router would write the old address
     // back at its next commit).
     onStored: (id) => {
+      forgetLayoutCreateKey(entryPlace());
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
     },
     // Kept on the entry the new layout was opened on: read above when that entry is opened again.
-    onCreateKey: (key) => window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href),
+    onCreateKey: (key) => {
+      keepLayoutCreateKey(entryPlace(), key);
+      window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href);
+    },
   });
   const deliver = createLayoutDeliver({ store, api, saves });
   return { store, controller, saves, deliver, openId, start, resume };

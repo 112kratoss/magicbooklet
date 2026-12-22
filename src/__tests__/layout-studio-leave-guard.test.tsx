@@ -113,6 +113,39 @@ describe('a new layout and the history entry it was opened on', () => {
     expect(window.location.search).toBe('?id=layout-7');
   });
 
+  it('finds the key by the entry itself when the entry\'s state no longer holds it', async () => {
+    // Next wrote the entry's state again without the key (a refresh, a late commit of the
+    // navigation): the browser's own name for the entry still leads to it.
+    const doc = await import('@/lib/layout-studio-sample-scene').then((sample) => sample.buildSampleLayout());
+    window.history.replaceState({ __NA: true }, '', '/create-layout?new=blank');
+    Object.defineProperty(window, 'navigation', { configurable: true, value: { currentEntry: { key: 'entry-7' } } });
+    window.sessionStorage.setItem('layoutStudioCreate:entry-7', 'key-of-the-first-visit');
+    try {
+      const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        if (init?.method === 'POST') return json(200, { layout: { id: 'layout-7', title: 'Night market', docVersion: 3 }, replayed: true });
+        return json(200, { layout: { id: 'layout-7', title: 'Night market', docVersion: 3, doc: { ...doc, name: 'Night market' } } });
+      });
+      render(<LayoutStudioClient open={{ kind: 'new', from: 'blank' }} />);
+      await waitFor(() => expect(document.querySelector('[data-layout-studio-title]')!.textContent).toBe('Night market'));
+      expect(new Headers(fetched.mock.calls[0][1]!.headers).get('Idempotency-Key')).toBe('key-of-the-first-visit');
+      // Stored and named in the address: the entry's key is done with.
+      expect(window.sessionStorage.getItem('layoutStudioCreate:entry-7')).toBeNull();
+
+      // And a first change keeps its key there as well as on the state.
+      cleanup();
+      window.history.replaceState({ __NA: true }, '', '/create-layout?new=blank');
+      fetched.mockImplementation(async () => json(201, { layout: { id: 'layout-new', title: 'Untitled layout', docVersion: 1 } }));
+      render(<LayoutStudioClient open={{ kind: 'new', from: 'blank' }} />);
+      change();
+      const kept = window.sessionStorage.getItem('layoutStudioCreate:entry-7');
+      expect(kept).toMatch(/^[0-9a-f-]{36}$/);
+      expect((window.history.state as { layoutStudioCreate: string }).layoutStudioCreate).toBe(kept);
+    } finally {
+      delete (window as { navigation?: unknown }).navigation;
+      window.sessionStorage.clear();
+    }
+  });
+
   it('registers the save it sends as it is left, for the list that is read next', async () => {
     let land!: (response: Response) => void;
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((resolve) => (land = resolve)));
