@@ -54,6 +54,7 @@ const DRAWN_BY: Record<string, readonly { file: string; reader: string }[]> = {
   ],
   'app/template-runs/[runId].tsx': [{ file: 'components/media-template-screens.tsx', reader: 'MediaTemplateRunScreen' }],
   'app/templates/anime-studio.tsx': [{ file: 'components/anime-studio-screen.tsx', reader: 'AnimeStudioScreen' }],
+  'app/templates/in-the-hood.tsx': [{ file: 'components/in-the-hood-screen.tsx', reader: 'InTheHoodScreen' }],
   // Create covers the navigation and lays its panes out in the room itself (`lib/create-pane-layout.ts`).
   'app/(tabs)/creator.tsx': [{ file: 'components/media-creation-screen.tsx', reader: 'IdentityCreationScreen' }],
 };

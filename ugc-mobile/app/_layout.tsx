@@ -461,6 +461,7 @@ function RootLayoutNav() {
                 <Stack.Screen name="create/[tool]" options={{ headerShown: false, fullScreenGestureEnabled: false, animation: reducedMotion ? 'none' : 'simple_push' }} />
                 <Stack.Screen name="templates/index" options={{ title: 'Templates', animation: reducedMotion ? 'none' : 'simple_push' }} />
                 <Stack.Screen name="templates/anime-studio" options={{ title: 'Anime Studio', animation: reducedMotion ? 'none' : 'simple_push' }} />
+                <Stack.Screen name="templates/in-the-hood" options={{ title: 'In the Hood', animation: reducedMotion ? 'none' : 'simple_push' }} />
                 <Stack.Screen name="templates/[slug]" options={{ title: 'Template', animation: reducedMotion ? 'none' : 'simple_push' }} />
                 <Stack.Screen name="template-runs/[runId]" options={{ title: 'Template Run', animation: reducedMotion ? 'none' : 'simple_push' }} />
                 {/* Declared a push while wearing a Close button — which reads

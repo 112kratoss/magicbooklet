@@ -133,6 +133,7 @@
 @source "../components/saver-notice.ts";
 @source "../components/templates/AnimeStudioClient.tsx";
 @source "../components/templates/CreateTemplateRunClient.tsx";
+@source "../components/templates/InTheHoodClient.tsx";
 @source "../components/templates/PresetPageClient.tsx";
 @source "../components/templates/StudioTemplatePage.tsx";
 @source "../components/templates/TemplateCatalogClient.tsx";
