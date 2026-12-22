@@ -40,13 +40,15 @@ export type AnimeStudioCastMember = Readonly<{
   screenName: string;
   /** What the writer called them where that held a name of theirs (`hideNames`): taken out of every text. */
   droppedScreenName?: string;
+  /** Listed names that are only plain words for what they are ("cat"), taken off `sourceNames` (`hideNames`). */
+  plainNames?: readonly string[];
   look: string;
   /** A real human named in the idea: filmed as an original character with an original face. */
   realPerson: boolean;
 }>;
 
 /** What keeps a character's names out of the texts, and their look, which tells a name from a word. */
-type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName'> & Partial<Pick<AnimeStudioCastMember, 'look'>>;
+type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName' | 'plainNames'> & Partial<Pick<AnimeStudioCastMember, 'look'>>;
 
 export type AnimeStudioScene = Readonly<{
   title: string;
@@ -344,24 +346,38 @@ function standingAlone(name: string): string {
  * picture nor the film would be told what to show.
  *
  * A word is plain when a look of the run says it in small letters, with a word before it: a look
- * that opens on it is naming somebody. A character listed with nothing but such words has no name
- * ("Cat", as a phone spells it). One who has a name has a capital in it, and no part of it is a
- * plain word ("joker" beside "The Joker").
+ * that opens on it is naming somebody, and "raven-black" is a colour. A character listed with nothing
+ * but such words has no name ("Cat", as a phone spells it). One who has a name has a capital in it,
+ * and no part of it is a plain word ("joker" beside "The Joker"), unless the look says all its words
+ * ("Orange cat" of "an orange tabby cat").
+ *
+ * Many a name is an ordinary word too, so a plain word stays only in small letters and in capitals:
+ * spelled as a name it is still replaced (`bannedNameReplacements`).
  */
 function plainWords(cast: readonly NamedMember[]): ReadonlySet<string> {
   const looks = cast.map(({ look }) => look ?? '');
   const isDescribed = (name: string) => {
     const word = name.toLowerCase().replace(/^(?:the|an?) /, '');
-    const said = new RegExp(`(?<=[\\p{L}\\p{N},] )${standingAlone(word)}`, 'u');
+    const said = new RegExp(`(?<=[\\p{L}\\p{N},] )${standingAlone(word)}(?!-)`, 'u');
     return word !== word.toUpperCase() && looks.some((look) => said.test(look));
   };
   return new Set(cast.flatMap(({ sourceNames }) => {
     const described = sourceNames.filter(isDescribed);
     if (described.length === sourceNames.length) return described;
+    const isSaidInParts = (name: string) => {
+      const words = name.replace(/^(?:the|an?) /i, '').split(/\s+/);
+      return words.length > 1 && words.every(isDescribed);
+    };
     const spelled = sourceNames.filter((name) => name !== name.toLowerCase());
     // "Cat" beside "cat" is the same word again.
-    return described.filter((name) => !spelled.some((other) => other.toLowerCase() !== name && new RegExp(standingAlone(name), 'iu').test(other)));
+    return described.filter((name) => !spelled.some((other) => other.toLowerCase() !== name
+      && new RegExp(standingAlone(name), 'iu').test(other) && (other === name || !isSaidInParts(other))));
   }).map((name) => name.toLowerCase()));
+}
+
+/** A plain word as it is spelled where it is a name: "the giant crab" is "Giant Crab". */
+function spelledAsName(name: string): string {
+  return name.toLowerCase().replace(/^(?:the|an?) /, '').replace(/(?<![\p{L}\p{N}'’])\p{L}/gu, (letter) => letter.toUpperCase());
 }
 
 /** Who a character is filmed as when their screen name was nothing but a name of theirs. */
@@ -386,18 +402,19 @@ export function hideNames<Member extends NamedMember>(cast: readonly Member[], r
   const names = bannedNameReplacements({ cast: run.cast.map((member) => ({ sourceNames: namesOf(member), screenName: '' })), sourceWorks: run.sourceWorks });
   const taken = new Set(cast.map(({ screenName }) => screenName));
   return cast.map((member, index) => {
-    const sourceNames = namesOf(member);
-    if (findBannedNames(member.screenName, names).length === 0) return { ...member, sourceNames };
+    const plainNames = [...(member.plainNames ?? []), ...member.sourceNames.filter((name) => plain.has(name.toLowerCase()))];
+    const listed = { ...member, sourceNames: namesOf(member), ...(plainNames.length ? { plainNames } : {}) };
+    if (findBannedNames(member.screenName, names).length === 0) return listed;
     const left = stripBannedNames(member.screenName, names).replace(LOOSE_HYPHEN, '').replace(LOOSE_END, '');
     const screenName = [...(NAMES_NOBODY.test(left) ? [] : [left]), ...PLAIN_NAMES.slice(index), ...PLAIN_NAMES]
       .find((name) => !taken.has(name)) ?? `CHARACTER ${index + 1}`;
     taken.add(screenName);
-    return { ...member, sourceNames, screenName, droppedScreenName: member.screenName };
+    return { ...listed, screenName, droppedScreenName: member.screenName };
   });
 }
 
 /** A name that must never reach a model, and what takes its place. */
-export type BannedName = Readonly<{ name: string; replacement: string; caseSensitive: boolean }>;
+export type BannedName = Readonly<{ name: string; replacement: string; caseSensitive: boolean; /** Only as it stands here. */ exact?: boolean }>;
 
 /**
  * Every name that must never reach a model, with what replaces it: a character's names become
@@ -410,29 +427,32 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  * character called "Light" never takes the word "light" out of a brief. A name of several words
  * is matched in any case, so a franchise's name never slips through in lower case. A screen name
  * that was dropped is matched only as it stood, in capitals: THE STORM is a name, the storm is not.
+ * A plain word is matched only as a name is spelled: "Giant Crab", never "a giant crab".
  */
 export function bannedNameReplacements(
   answer: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>,
 ): BannedName[] {
   const replacements = new Map<string, BannedName>();
-  const add = (name: string, replacement: string, caseSensitive = !/\s/.test(name.trim())) => {
+  const add = (name: string, replacement: string, exact = false) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
+    const caseSensitive = exact || !/\s/.test(trimmed);
     const key = caseSensitive ? trimmed : trimmed.toLowerCase();
-    if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive });
+    if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive, ...(exact ? { exact } : {}) });
   };
   for (const member of answer.cast) {
     if (member.droppedScreenName) add(member.droppedScreenName, member.screenName, true);
     for (const name of member.sourceNames) add(name, member.screenName);
+    for (const name of member.plainNames ?? []) add(spelledAsName(name), member.screenName, true);
   }
   for (const work of answer.sourceWorks) add(work, '');
   return [...replacements.values()].sort((a, b) => b.name.length - a.name.length);
 }
 
-function bannedNamePattern({ name, caseSensitive }: Pick<BannedName, 'name' | 'caseSensitive'>, flags: string): RegExp {
+function bannedNamePattern({ name, caseSensitive, exact }: Pick<BannedName, 'name' | 'caseSensitive' | 'exact'>, flags: string): RegExp {
   // A one-word name is matched as written, capitalised ("luffy" listed, "Luffy" written) or in
   // capitals, never in lower case unless it was listed so.
-  const variants = [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
+  const variants = exact ? [name] : [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
   const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
   // Letters around the name end the match, so "Ace" never matches inside "space".
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:['’][sS])?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
@@ -583,8 +603,8 @@ export async function writeStudioScene(
   // rewrite after the first, must not let one back in.
   const previous = input.rewrite?.previous;
   const former: NamedMember[] = previous
-    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName, droppedScreenName, look }) => (
-      { sourceNames, screenName, look, ...(droppedScreenName ? { droppedScreenName } : {}) }))]
+    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName, droppedScreenName, plainNames, look }) => (
+      { sourceNames, screenName, look, ...(droppedScreenName ? { droppedScreenName } : {}), ...(plainNames ? { plainNames } : {}) }))]
     : [];
   const sourceWorks = [...new Set([...casting.sourceWorks, ...(previous?.sourceWorks ?? [])])];
   // A run stored before `hideNames` may still hold a screen name that is a name.
