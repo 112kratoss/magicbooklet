@@ -45,12 +45,16 @@ const PROVIDED_BY_ANCESTOR = new Set([
   // The creator's publish card: swept as a field where it is drawn, in the
   // result pane of a two-pane window (`FIELD` names it).
   'components/creation-publish-card.tsx',
+  // The box of the studio templates: swept as a field where each template draws it.
+  'components/studio-template-screen.tsx',
 ]);
 
 // The text inputs, and a component made of them that more than one surface draws.
-const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard|CreationPublishCardBody)$/;
+const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard|CreationPublishCardBody|StudioBox)$/;
 /** Surfaces drawn somewhere else (the overlay host, a Modal's window): an area around one does not reach inside. */
 const ELSEWHERE = new Set(['Overlay', 'Modal']);
+/** Screens of this app's that make the room themselves for whatever they are given, each shown to below. */
+const MAKES_ROOM = new Set(['StudioTemplateScreen']);
 
 type Walk = {
   /** Whether the field sits in a scroll view: only one can make the room on iOS. */
@@ -294,7 +298,7 @@ function sweep(name: string, source: string) {
           // Met: what is left to check is what holds the area.
           return follow(node, { ...current, area: lineOf(node), trail: [...current.trail, `area at line ${lineOf(node)}`], followed: new Set() }, boundary);
         } else {
-          if (tag === 'KeyboardLift' || (tag === 'Screen' && screenScrolls(node, true) && on(node, 'keyboardAware'))) return { failures: [], resumes: [] };
+          if (tag === 'KeyboardLift' || (MAKES_ROOM.has(tag) && !functions.has(tag)) || (tag === 'Screen' && screenScrolls(node, true) && on(node, 'keyboardAware'))) return { failures: [], resumes: [] };
           if (ELSEWHERE.has(tag)) return fail(`drawn in the ${tag} at line ${lineOf(node)} with nothing inside it giving way`);
           if (vertical(node)) {
             current = { ...current, scrolls: true, adjustsInsets: current.adjustsInsets || adjustsInsets(node) };
@@ -548,6 +552,16 @@ describe('keyboard avoidance coverage', () => {
       'function Page() { const scroller = <ScrollView><TextInput /></ScrollView>; return <KeyboardAvoidingArea>{scroller}</KeyboardAvoidingArea>; }\nfunction Other() { const scroller = <View />; return scroller; }',
     ];
     for (const source of reached) expect(uncovered(source), source).toEqual([]);
+  });
+
+  it('makes room for the box of every studio template on the screen they share', () => {
+    const screen = readFileSync(path.join(mobileRoot, 'components/studio-template-screen.tsx'), 'utf8');
+    const failures = (source: string) => (
+      sweep('case.tsx', `${source}\nfunction Page() { return <StudioTemplateScreen><TextInput /></StudioTemplateScreen>; }`).at(-1)?.failures
+    );
+    expect(failures(screen)).toEqual([]);
+    expect(failures(screen.replaceAll('KeyboardAvoidingArea', 'View'))).toHaveLength(1);
+    expect(failures(screen.replaceAll('<KeyboardInsetScrollView', '<ScrollView').replaceAll('</KeyboardInsetScrollView', '</ScrollView'))).toHaveLength(1);
   });
 
   it('reads the real tree', () => {
