@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 import { Image as ImageIcon, Play } from 'lucide-react';
 
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
+import { railScrollLeftToShow } from '@/lib/creation-rail-scroll';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
 import {
@@ -103,7 +104,18 @@ export function CreationRail({
     };
     measure();
     const cell = cells.current[activeIndex];
-    cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // The row is moved, never the page: on a phone the cells run past the side, and the one in
+    // view is brought whole into the row. The page stays where the reader has it.
+    const scroller = cell?.parentElement?.parentElement;
+    if (cell && scroller) {
+      const left = railScrollLeftToShow({
+        scrollLeft: scroller.scrollLeft,
+        viewWidth: scroller.clientWidth,
+        cellLeft: cell.offsetLeft,
+        cellWidth: cell.offsetWidth,
+      });
+      if (left !== null) scroller.scrollLeft = left;
+    }
     if (typeof ResizeObserver === 'undefined') return undefined;
     const row = cell?.parentElement;
     if (!row) return undefined;

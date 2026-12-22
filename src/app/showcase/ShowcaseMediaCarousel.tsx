@@ -46,6 +46,12 @@ interface ShowcaseMediaCarouselProps {
    * preview and its Play badge.
    */
   inlineControls?: boolean;
+  /**
+   * On a post of several creations, name the creation in view where a gallery counts its place
+   * (its model, then "2/3"). For a frame with room for a name: Home's feed card asks for it and
+   * the reel always has it. A grid tile keeps the plain count, beside its recipe chip.
+   */
+  namesCreationInView?: boolean;
   priority?: boolean;
   priorityPoster?: {
     mediaId: string;
@@ -221,6 +227,7 @@ export default function ShowcaseMediaCarousel({
   allowFullscreen = false,
   autoPlayVideo,
   inlineControls = false,
+  namesCreationInView = false,
   priority = false,
   priorityPoster = null,
   onOpen,
@@ -1042,9 +1049,10 @@ export default function ShowcaseMediaCarousel({
 
         {items.length > 1 || allowFullscreen ? (
           <div className="absolute right-3 top-3 z-[5] flex items-center gap-2">
-            {items.length > 1 && !isDetail && renderedActiveItem.creation ? (
+            {items.length > 1 && (isReel || namesCreationInView) && renderedActiveItem.creation ? (
               // A post of several creations names the one in view where a gallery counts its
-              // place: its model, then "2/3". The post page's rail names it instead.
+              // place: its model, then "2/3". The post page's rail names it instead, and a grid
+              // tile has no room for a name.
               <div role="status" aria-live="polite" className="pointer-events-none flex min-w-0 max-w-xs">
                 <CreationChip
                   key={renderedActiveItem.creation.generationId}

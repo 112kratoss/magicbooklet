@@ -27,6 +27,8 @@ export interface PostTogetherSelection {
   start: () => void;
   cancel: () => void;
   toggle: (id: string) => void;
+  /** Stores a whole new list of picks (`keepAvailablePicks`, once one has left the library). */
+  replace: (ids: string[]) => void;
   /** 1 for the first chosen, 2 for the second…; null for a creation not chosen. */
   positionOf: (id: string) => number | null;
   /** Whether one more can be chosen. */
@@ -50,18 +52,21 @@ export function usePostTogetherSelection(): PostTogetherSelection {
     ));
   }, []);
 
+  const replace = useCallback((next: string[]) => setIds(next.slice(0, MULTI_CREATION_MAX_ITEMS)), []);
+
   return useMemo(() => ({
     active,
     ids,
     start,
     cancel,
     toggle,
+    replace,
     positionOf: (id: string) => {
       const index = ids.indexOf(id);
       return index < 0 ? null : index + 1;
     },
     canAdd: ids.length < MULTI_CREATION_MAX_ITEMS,
-  }), [active, cancel, ids, start, toggle]);
+  }), [active, cancel, ids, replace, start, toggle]);
 }
 
 /** The switch over the creation grid: Select, or Cancel while selecting. */
@@ -171,7 +176,9 @@ export function PostTogetherBar({
       className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-xl items-center gap-3 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] py-2 pl-3 pr-2 shadow-ui-panel"
     >
       {chosen.length > 0 ? (
-        <span aria-hidden="true" className="flex shrink-0 pl-1">
+        // From the first medium width: on a phone the stack, the count and the two buttons ran
+        // past the bar's side from four picks, and each tile already carries its number.
+        <span aria-hidden="true" className="hidden shrink-0 pl-1 sm:flex">
           {chosen.map((item, index) => (
             <span
               key={item.id}
@@ -184,7 +191,8 @@ export function PostTogetherBar({
           ))}
         </span>
       ) : null}
-      <span aria-live="polite" className="min-w-0 flex-1 truncate text-sm font-medium tabular-nums text-[var(--ui-text-secondary)]">
+      {/* Two short lines on a phone, where one line was cut to its first words. */}
+      <span aria-live="polite" className="line-clamp-2 min-w-0 flex-1 pl-2 text-[13px] font-medium leading-4 tabular-nums text-[var(--ui-text-secondary)] sm:line-clamp-none sm:truncate sm:pl-0 sm:text-sm sm:leading-5">
         {state.hint}
       </span>
       <button

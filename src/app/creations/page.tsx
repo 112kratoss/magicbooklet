@@ -53,6 +53,7 @@ import {
     PostTogetherToggle,
     usePostTogetherSelection,
 } from '@/app/creations/PostTogether';
+import { keepAvailablePicks } from '@/lib/post-together-picks';
 import { creationSelectionRefusal } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import {
     buildCreationComposerPath,
@@ -901,7 +902,7 @@ export default function CreationsPage() {
     const deletedGenerationIdsRef = useRef(new Set<string>());
     const [highlightedGenerationId, setHighlightedGenerationId] = useState<string | null>(null);
     // "Post together" (owner, 2026-12-22): the creations chosen for one post, in the order chosen.
-    const postTogether = usePostTogetherSelection();
+    const chosenForPost = usePostTogetherSelection();
     const scrolledToGenerationRef = useRef<string | null>(null);
     const [restoreTarget, setRestoreTarget] = useState<Generation | null>(null);
     const [restoringGenerationId, setRestoringGenerationId] = useState<string | null>(null);
@@ -2499,6 +2500,9 @@ export default function CreationsPage() {
     // explicit note: the API withholds its address, so `output_url` alone
     // would silently hide it, which reads as deletion.
     const successfulGenerations = activeGenerations.filter(isFinishedCreation);
+    // The picks, held to the creations still here: one archived or deleted while choosing is no
+    // longer a pick. One a filter hides is still in the library, and stays chosen.
+    const postTogether = keepAvailablePicks(chosenForPost, new Set(successfulGenerations.map((generation) => generation.id)));
     const processingGenerations = activeGenerations.filter(g => isActiveGenerationStatus(g.status));
     const failedGenerations = activeGenerations.filter(g => g.status === 'failed');
     // Failed runs sit behind a filter of their own, as the app keeps them (owner, 2026-12-15):

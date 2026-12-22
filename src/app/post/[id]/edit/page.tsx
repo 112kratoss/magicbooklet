@@ -11,7 +11,9 @@ import type { EditablePostDraft } from '@/app/post/new/post-editor-types';
 import NewPostClient from '@/app/post/new/NewPostClient';
 import PostTogetherComposer from '@/app/post/new/PostTogetherComposer';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
+import { postHasCreationItems } from '@/lib/post-creation-items';
 import { postTogetherEditorReturnPath } from '@/lib/post-together-submit';
+import { createServiceClient } from '@/lib/server-helpers';
 import { MULTI_CREATION_WORDS, multiCreationStory } from '../../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { readPostVisibilityChoice } from '../../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
@@ -122,7 +124,14 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
   // A post of several creations (its media rows name them; the post links none itself) has an
   // editor of its own: its words and who sees it. The post composer would offer it uploads and a
   // priced recipe, which the save refuses for such a post.
-  if (!post.generationId && post.mediaItems.some((item) => item.creation)) {
+  // Its items name their creations only while those are shown (an archived one reads as plain
+  // media), so a post whose creations were all archived is asked about by its rows: the save
+  // refuses it the post composer's media and recipe changes all the same.
+  const holdsCreations = !post.generationId && (
+    post.mediaItems.some((item) => item.creation)
+    || (post.mediaItems.length >= 2 && await postHasCreationItems(createServiceClient(), post.id).catch(() => false))
+  );
+  if (holdsCreations) {
     return (
       <AuthProvider
         initialSession={auth.session}

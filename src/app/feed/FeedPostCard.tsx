@@ -406,6 +406,8 @@ function FeedPostCardView({
                         // time, full screen) instead of starting the clip, and
                         // the sound button stays.
                         inlineControls
+                        // A post of several creations: the frame names the one in view.
+                        namesCreationInView
                         // `w-full` is load-bearing: with `width: auto`, CSS
                         // aspect-ratio transfers the max-height back into width,
                         // shrinking the frame to a left-aligned column. Full width
