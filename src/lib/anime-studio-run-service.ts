@@ -59,9 +59,10 @@ import {
 } from '@/lib/anime-studio-run-machine';
 import { AnimeStudioWriterError, type AnimeStudioScene } from '@/lib/anime-studio-writer';
 import {
-  StudioPicturesRefusedError,
+  STUDIO_FRAME_DELETED,
   studioAspectRatio,
   studioFailureWords,
+  StudioPicturesRefusedError,
   type StudioRecipe,
   type StudioRunFailureReason,
 } from '@/lib/studio-recipe';
@@ -414,6 +415,11 @@ function tryOf(generation: GenerationRow | undefined, id: string | null): AnimeS
   return { generationId: id, status: 'processing', errorMessage: null };
 }
 
+/** Whether a scene is made from a photo of somebody real, who is then in all that is made of it. */
+function filmsPhoto(scene: Pick<AnimeStudioScene, 'photographed' | 'withoutPictures'> | null): boolean {
+  return scene?.photographed === true && scene.withoutPictures !== true;
+}
+
 export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): AnimeStudioRunState {
   return {
     status: row.status,
@@ -426,7 +432,7 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     pendingRewrite: row.pending_rewrite,
     ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
     // Once the pictures are left out, what the film opens on was drawn from words.
-    ...(row.scene?.photographed && !row.scene.withoutPictures ? { photographed: true } : {}),
+    ...(filmsPhoto(row.scene) ? { photographed: true } : {}),
   };
 }
 
@@ -631,6 +637,12 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
   }
 
   if (firstWrite) await settleWriterCharge(context, current, 'succeeded', scene.brief);
+  // A photo of somebody real goes to each model once, and what began with them is not made with
+  // anybody else (`rewriteAfterRefusal`). That goes by what the first write saw. A template that
+  // looks at the pictures again may see them only now, or take them back: the run ends then too.
+  if (rewrite && (filmsPhoto(scene) ? rewrite.refusal !== 'prompt_gate' : filmsPhoto(rewrite.previous))) {
+    return { patch: failPatch(context, 'refused'), continue: false };
+  }
   const drawsFrame = scene.drawsFrame && recipe.frame !== null;
   const status = statusAfterWrite({
     givenFrame: Boolean(current.given_frame),
@@ -740,6 +752,12 @@ async function heldStartGenerationId(context: PassContext, row: AnimeStudioRunRo
 
 async function doStart(context: PassContext, row: AnimeStudioRunRow, step: AnimeStudioStep, generations: Map<string, GenerationRow>): Promise<Outcome> {
   if (!row.scene) return { patch: { status: 'writing' }, continue: true };
+  const frames = filmFrames(row, generations);
+  // The frame a run drew is a creation of the person's, which they may delete. Filmed from words
+  // alone, the clip could show anybody, at the full price.
+  if (step === 'video' && row.draws_frame && !row.scene.filmWithoutFrame && frames.length === 0) {
+    return { patch: failPatch(context, STUDIO_FRAME_DELETED), continue: false };
+  }
   const tryField = step === 'frame' ? 'frame_try' : 'video_try';
   const idField = step === 'frame' ? 'frame_generation_id' : 'video_generation_id';
   // The try is written before the start is sent: a pass that dies after the provider took it
@@ -777,7 +795,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
   }
 
   const key = animeStudioStartKey(current.id, step, tryNumber);
-  const body = { ...startBody(current, step, filmFrames(current, generations), catalogRevision), idempotencyKey: key };
+  const body = { ...startBody(current, step, frames, catalogRevision), idempotencyKey: key };
   try {
     const payload = await withGenerationSafetySurface(current.surface, () => withProviderAdmissionTurn(busySinceMs, () => context.deps.start({
       request: runStartRequest(current.surface, key),
@@ -986,6 +1004,7 @@ export async function processAnimeStudioRuns(input: {
   noWrites?: boolean;
 }, dependencies: Partial<AnimeStudioPassDependencies> = {}): Promise<{ driven: number }> {
   const now = (dependencies.now ?? Date.now)();
+  const limit = input.limit ?? ANIME_STUDIO_BATCH_LIMIT;
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await input.client.from(TABLE)
     .select('id, template, status')
@@ -994,12 +1013,13 @@ export async function processAnimeStudioRuns(input: {
     .lte('next_attempt_at', new Date(now).toISOString())
     .or(`locked_at.is.null,locked_at.lt.${staleBefore}`)
     .order('next_attempt_at', { ascending: true })
-    .limit(input.limit ?? ANIME_STUDIO_BATCH_LIMIT);
+    // More than are taken: the runs left for a longer pass, below, must not be all it reads.
+    .limit(limit * 4);
   if (error) throw error;
   let driven = 0;
   for (const { id, template, status } of (data ?? []) as Array<Pick<AnimeStudioRunRow, 'id' | 'template' | 'status'>>) {
     const leftMs = input.passEndsAt - (dependencies.now ?? Date.now)();
-    if (leftMs < WRITE_BUDGET_MS) break;
+    if (leftMs < WRITE_BUDGET_MS || driven >= limit) break;
     // Taken now, a longer write than this pass has left would be handed back behind every run due
     // since. Left alone it keeps its place, and is the next pass's first.
     if (status === 'writing' && leftMs < writeBudgetOf(recipeOf({ template }))) continue;

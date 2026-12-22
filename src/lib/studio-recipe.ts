@@ -80,12 +80,17 @@ export function studioAspectRatio(recipe: Pick<StudioRecipe, 'aspectRatios'>, sc
   return named && recipe.aspectRatios.includes(named) ? named : recipe.aspectRatios[0];
 }
 
-/** How a run is stored as ended by its writer turning the pictures down: the reason, after `input:`. */
+/** How a run is stored as ended by what it was to be made from, its writer turning the pictures down: the reason, after `input:`. */
 export type StudioPicturesRefusal = `input:${string}`;
+/** The engine's own such reason: the frame a run drew, a creation of the person's, was deleted before it was filmed. */
+export const STUDIO_FRAME_DELETED = 'input:frame-deleted' satisfies StudioPicturesRefusal;
 export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRefusal;
 
 /** What the person reads when a run ends without a clip: the recipe's words, or the studio's. */
 export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason): string {
+  if (reason === STUDIO_FRAME_DELETED) {
+    return 'The picture this clip opens on was deleted before it was filmed. Start it again. You were charged only for what was made.';
+  }
   if (reason.startsWith('input:')) {
     return recipe.words.pictureRefusals?.[reason.slice('input:'.length)]
       ?? 'We could not work from this picture. Try a different one. You were charged only for what was made.';

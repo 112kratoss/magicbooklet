@@ -143,9 +143,35 @@ describe('writeStudioScene', () => {
   });
 
   it.each([
+    // A phone spells the first word typed with a capital.
+    ['with a capital', ['Cat'], 'An orange tabby cat.'], ['both ways', ['cat', 'Cat'], 'An orange tabby cat.'],
+    ['with an article', ['cat', 'The Cat'], 'An orange tabby cat.'], ['with what kind it is', ['Orange Cat', 'cat'], 'A big orange cat, one ear torn.'],
+    ['beside a name', ['Bram Oates', 'cat'], 'An orange tabby cat.'], ['both ways beside a name', ['cat', 'Cat', 'Bram Oates'], 'An orange tabby cat.'],
+  ])('leaves in a plain word listed %s', async (_, sourceNames, look) => {
+    const { scene, cast } = await write({}, writers({ ...CASTING, sourceWorks: [], cast: [{ sourceNames, screenName: 'THE ORANGE CAT', look, realPerson: false }], scene: 'THE ORANGE CAT naps in a box, as a cat will.' }));
+    expect([scene, cast[0].screenName, cast[0].look]).toEqual(['THE ORANGE CAT naps in a box, as a cat will.', 'THE ORANGE CAT', look]);
+    expect(cast[0].sourceNames).toEqual(sourceNames.filter((name) => name === 'Bram Oates'));
+  });
+
+  it('leaves in a word that only one look of the run explains: another character\'s, or an earlier write\'s', async () => {
+    const knight = (screenName: string, look: string) => ({ sourceNames: ['knight'], screenName, look, realPerson: false });
+    const cast = [knight('THE BLACK KNIGHT', 'A knight in black armour.'), knight('THE SILVER KNIGHT', 'Silver plate, a long shield.')];
+    const scene = 'THE BLACK KNIGHT charges. THE SILVER KNIGHT raises a shield, one knight against another.';
+    const first = await write({}, writers({ ...CASTING, sourceWorks: [], cast, scene }));
+    expect([first.scene, ...first.cast.map(({ screenName }) => screenName)]).toEqual([scene, 'THE BLACK KNIGHT', 'THE SILVER KNIGHT']);
+    // Neither rewrite's looks say it, and the second is handed only what the first one stored.
+    const bare = { ...CASTING, sourceWorks: [], cast: [knight('THE BLACK KNIGHT', 'Black armour.'), knight('THE SILVER KNIGHT', 'Silver plate.')], scene };
+    const second = await write({}, writers(bare), { runHasFrame: true, ...rewriteOf(first) });
+    const third = await write({}, writers(bare), { runHasFrame: true, ...rewriteOf(second) });
+    expect([second.scene, third.scene]).toEqual([scene, scene]);
+  });
+
+  it.each([
+    ['at the head of its look, in small letters', ['teacup'], 'teacup: a white porcelain head.'],
+    ['with a capital, beside another name', ['Teacup', 'Bram Oates'], 'A head like a teacup, white and chipped.'],
     ['in small letters, where the look does not say it', ['teacup'], 'A white porcelain head.'],
     ['in small letters, where it is listed as it is spelled too', ['teacup', 'Baron Teacup'], 'A head like a teacup, white and chipped.'],
-    ['in letters that have no capitals', ['茶碗男爵'], '茶碗男爵 has a white porcelain head.'],
+    ['in letters that have no capitals', ['茶碗男爵'], 'A lord, 茶碗男爵, with a white porcelain head.'],
   ])('still takes a name out that was typed %s', async (_, sourceNames, look) => {
     const spelled = `${sourceNames[0].charAt(0).toUpperCase()}${sourceNames[0].slice(1)}`;
     const call = writers({

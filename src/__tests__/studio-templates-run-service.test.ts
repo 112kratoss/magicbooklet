@@ -383,10 +383,11 @@ describe('making a run of another template', () => {
   });
 
   /** What is sent to the models when `refusedStep` is refused, as often as given: each start's kind and pictures. */
-  const sentAfterRefusal = async (template: 'test-drawn' | 'test-direct', scene: Partial<AnimeStudioScene>, refusedStep: 'frame' | 'film', refusal: string, times = 1) => {
+  const sentAfterRefusal = async (template: 'test-drawn' | 'test-direct', scene: Partial<AnimeStudioScene>, refusedStep: 'frame' | 'film', refusal: string, times = 1, rewritten = scene) => {
     const db = fakeStudioDatabase();
     await create(db, template, { pictures: [PICTURE] });
-    vi.mocked(template === 'test-direct' ? recipes.direct.write : recipes.drawn.write).mockResolvedValue({ ...SCENE, ...scene });
+    vi.mocked(template === 'test-direct' ? recipes.direct.write : recipes.drawn.write)
+      .mockResolvedValue({ ...SCENE, ...rewritten }).mockResolvedValueOnce({ ...SCENE, ...scene });
     const deps = passDeps(db);
     let run = await drive(db, deps);
     if (template === 'test-drawn' && refusedStep === 'film') {
@@ -420,6 +421,22 @@ describe('making a run of another template', () => {
       expect((await sentAfterRefusal('test-drawn', { photographed: true }, step, GENERATION_PROMPT_BLOCKED_MESSAGE)).sent).toEqual(sent);
       expect(await sentAfterRefusal('test-drawn', { photographed: true }, step, GENERATION_PROMPT_BLOCKED_MESSAGE, 2)).toEqual({ sent, status: 'failed', reason: 'refused' });
     }
+  });
+
+  // In the Hood looks at the picture once. A template may look again on a rewrite (`read`).
+  it('ends when a rewrite sees somebody real in what a model refused, or no longer shows whom it began with', async () => {
+    const ended = { status: 'failed', reason: 'refused' };
+    const photo = { photographed: true };
+    const after = (first: Partial<AnimeStudioScene>, second: Partial<AnimeStudioScene>, step: 'frame' | 'film', refusal: string) => (
+      sentAfterRefusal('test-drawn', first, step, refusal, 1, second)
+    );
+    expect(await after({}, photo, 'frame', REFUSAL)).toEqual({ sent: ['image 1'], ...ended });
+    expect(await after({}, photo, 'film', REFUSAL)).toEqual({ sent: ['image 1', 'video 1'], ...ended });
+    for (const left of [{}, { photographed: true, withoutPictures: true }]) {
+      expect(await after(photo, left, 'frame', GENERATION_PROMPT_BLOCKED_MESSAGE)).toEqual({ sent: ['image 1'], ...ended });
+    }
+    // Our own check stopped the first one, so no model has had the photo yet.
+    expect((await after({}, photo, 'frame', GENERATION_PROMPT_BLOCKED_MESSAGE)).sent).toEqual(['image 1', 'image 1']);
   });
 
   it('writes again after a refusal of anything that is not a photo of a person', async () => {
@@ -527,6 +544,56 @@ describe('what a run of another template says', () => {
   });
 });
 
+describe('a frame the person deletes', () => {
+  /** Deletes a creation as Studio does: the table empties the run's reference to it. */
+  const remove = (db: Database, id: string) => {
+    db.tables.generations = db.tables.generations.filter((row) => row.id !== id);
+    for (const run of db.tables.anime_studio_runs) if (run.frame_generation_id === id) run.frame_generation_id = null;
+  };
+  const begin = async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    vi.mocked(recipes.drawn.write).mockImplementation(async ({ rewrite }) => ({ ...SCENE, ...(rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }));
+    const deps = passDeps(db);
+    await drive(db, deps);
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
+    const refuse = (film: string) => settle(db, film, { status: 'failed', error_message: REFUSAL });
+    return { db, deps, refuse, films: () => deps.start.mock.calls.filter(([{ body }]) => body.kind === 'video').map(([{ body }]) => (body.inputs as unknown[]).length) };
+  };
+  const ENDED = { status: 'failed', failure_reason: 'input:frame-deleted' };
+
+  it('ends a run that had yet to film it, rather than film anybody from words, and says why', async () => {
+    const { db, deps, films } = await begin();
+    // The run waited for credits, or for a busy provider.
+    Object.assign(db.tables.anime_studio_runs[0], { status: 'filming' });
+    remove(db, 'frame-1');
+    const row = await drive(db, deps);
+    expect(row).toMatchObject(ENDED);
+    expect(films()).toEqual([]);
+    expect((await view(db, row)).failureMessage).toBe('The picture this clip opens on was deleted before it was filmed. Start it again. You were charged only for what was made.');
+  });
+
+  it('ends a run whose film was refused since', async () => {
+    const { db, deps, refuse, films } = await begin();
+    await drive(db, deps);
+    remove(db, 'frame-1');
+    refuse('film-1');
+    expect(await drive(db, deps)).toMatchObject(ENDED);
+    expect(films()).toEqual([1]);
+  });
+
+  it('is not missed by a film that no longer opens on it', async () => {
+    const { db, deps, refuse, films } = await begin();
+    await drive(db, deps);
+    refuse('film-1');
+    await drive(db, deps);
+    remove(db, 'frame-1');
+    refuse('film-2');
+    expect(await drive(db, deps)).toMatchObject({ status: 'filming', failure_reason: null });
+    expect(films()).toEqual([1, 1, 0]);
+  });
+});
+
 describe('a template that needs longer to write', () => {
   const LONG = 170_000;
   const USUAL = 110_000;
@@ -573,6 +640,18 @@ describe('a template that needs longer to write', () => {
 
     expect(await batch(LONG)).toEqual({ driven: 1 });
     expect(long.status).toBe('drawing');
+  });
+
+  it('does not keep the runs behind it from a batch, however many are waiting, nor makes one longer', async () => {
+    const db = fakeStudioDatabase();
+    const key = (index: number) => `33333333-3333-4333-8333-3333333333${String(index).padStart(2, '0')}`;
+    for (let index = 0; index < 13; index += 1) {
+      const long = index < 6;
+      await create(db, long ? 'test-drawn' : 'test-direct', { pictures: [PICTURE], idempotencyKey: key(index) });
+      Object.assign(db.tables.anime_studio_runs[index], { next_attempt_at: `2026-01-01T00:00:${String(index).padStart(2, '0')}.000Z` });
+    }
+    expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + LONG - 1 }, still(db) as never)).toEqual({ driven: 5 });
+    expect(db.tables.anime_studio_runs.map(({ status }) => status)).toEqual([...Array(6).fill('writing'), ...Array(5).fill('filming'), 'writing', 'writing']);
   });
 
   it('waits for a longer pass only to write: its frame is filmed in any', async () => {

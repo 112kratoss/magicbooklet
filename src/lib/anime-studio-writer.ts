@@ -45,8 +45,8 @@ export type AnimeStudioCastMember = Readonly<{
   realPerson: boolean;
 }>;
 
-/** What keeps a character's names out of the texts. */
-type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName'>;
+/** What keeps a character's names out of the texts, and their look, which tells a name from a word. */
+type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName'> & Partial<Pick<AnimeStudioCastMember, 'look'>>;
 
 export type AnimeStudioScene = Readonly<{
   title: string;
@@ -289,7 +289,7 @@ export function parseCastingAnswer(text: string): CastingAnswer {
 }
 
 /**
- * The cast of a writer's answer, asked for with `CAST_RULES`. Its screen names are the writer's own:
+ * The cast of a writer's answer, asked for with `CAST_RULES`. Its names are as the writer gave them:
  * `hideNames` has yet to go over them, which `writeStudioScene` does, and a template that writes by
  * itself must do.
  */
@@ -300,12 +300,10 @@ export function readCast(cast: unknown): AnimeStudioCastMember[] {
     const member = entry as Record<string, unknown>;
     const screenName = stringOr(member.screenName).toUpperCase();
     if (!screenName) return [];
-    const sourceNames = stringList(member.sourceNames);
-    const look = stringOr(member.look);
     return [{
-      sourceNames: sourceNames.filter((name) => !isPlainWord(name, { sourceNames, look })),
+      sourceNames: stringList(member.sourceNames),
       screenName,
-      look,
+      look: stringOr(member.look),
       realPerson: member.realPerson === true,
     }];
   });
@@ -341,17 +339,29 @@ function standingAlone(name: string): string {
 }
 
 /**
- * Whether a name the writer listed is only a plain word for what the character is. Asked for "the
- * name as typed", it may list "cat" for a cat, and with that word taken out neither the picture nor
- * the film would be told what to show. Prose spells a name with a capital, so a word in small
- * letters that the character's look uses in small letters is none, unless a name listed with
- * capitals has it too ("joker" beside "The Joker").
+ * The listed names that are only plain words for what a character is, in small letters. Asked for
+ * "the name as typed", a writer may list "cat" for a cat, and with that word taken out neither the
+ * picture nor the film would be told what to show.
+ *
+ * A word is plain when a look of the run says it in small letters, with a word before it: a look
+ * that opens on it is naming somebody. A character listed with nothing but such words has no name
+ * ("Cat", as a phone spells it). One who has a name has a capital in it, and no part of it is a
+ * plain word ("joker" beside "The Joker").
  */
-function isPlainWord(name: string, { sourceNames, look }: Pick<AnimeStudioCastMember, 'sourceNames' | 'look'>): boolean {
-  const small = name.toLowerCase();
-  return name === small && name !== name.toUpperCase()
-    && new RegExp(standingAlone(name), 'u').test(look)
-    && !sourceNames.some((other) => other !== other.toLowerCase() && new RegExp(standingAlone(small), 'iu').test(other));
+function plainWords(cast: readonly NamedMember[]): ReadonlySet<string> {
+  const looks = cast.map(({ look }) => look ?? '');
+  const isDescribed = (name: string) => {
+    const word = name.toLowerCase().replace(/^(?:the|an?) /, '');
+    const said = new RegExp(`(?<=[\\p{L}\\p{N},] )${standingAlone(word)}`, 'u');
+    return word !== word.toUpperCase() && looks.some((look) => said.test(look));
+  };
+  return new Set(cast.flatMap(({ sourceNames }) => {
+    const described = sourceNames.filter(isDescribed);
+    if (described.length === sourceNames.length) return described;
+    const spelled = sourceNames.filter((name) => name !== name.toLowerCase());
+    // "Cat" beside "cat" is the same word again.
+    return described.filter((name) => !spelled.some((other) => other.toLowerCase() !== name && new RegExp(standingAlone(name), 'iu').test(other)));
+  }).map((name) => name.toLowerCase()));
 }
 
 /** Who a character is filmed as when their screen name was nothing but a name of theirs. */
@@ -366,19 +376,23 @@ const NAMES_NOBODY = /^(?:(?:THE|AN?)\b)?[^\p{L}\p{N}]*(?:(?:OF|AND|IN|FROM|WITH
  * Keeps the names of a run's characters and their works out of what its cast is filmed under. The
  * writer is told to, and now and then does not: a real model called the Monkey King THE MONKEY KING
  * (2026-12-23), and a name replaced by itself reaches the video model. What is left of the screen
- * name stays; where that names nobody, or somebody else, a plain name takes its place. `run` is
- * everybody the run has had, this cast included, and every work.
+ * name stays; where that names nobody, or somebody else, a plain name takes its place. A listed name
+ * that is only a plain word is none, and is taken off the list. `run` is everybody the run has had,
+ * this cast included, and every work.
  */
 export function hideNames<Member extends NamedMember>(cast: readonly Member[], run: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>): Member[] {
-  const names = bannedNameReplacements({ cast: run.cast.map(({ sourceNames }) => ({ sourceNames, screenName: '' })), sourceWorks: run.sourceWorks });
+  const plain = plainWords(run.cast);
+  const namesOf = ({ sourceNames }: NamedMember) => sourceNames.filter((name) => !plain.has(name.toLowerCase()));
+  const names = bannedNameReplacements({ cast: run.cast.map((member) => ({ sourceNames: namesOf(member), screenName: '' })), sourceWorks: run.sourceWorks });
   const taken = new Set(cast.map(({ screenName }) => screenName));
   return cast.map((member, index) => {
-    if (findBannedNames(member.screenName, names).length === 0) return member;
+    const sourceNames = namesOf(member);
+    if (findBannedNames(member.screenName, names).length === 0) return { ...member, sourceNames };
     const left = stripBannedNames(member.screenName, names).replace(LOOSE_HYPHEN, '').replace(LOOSE_END, '');
     const screenName = [...(NAMES_NOBODY.test(left) ? [] : [left]), ...PLAIN_NAMES.slice(index), ...PLAIN_NAMES]
       .find((name) => !taken.has(name)) ?? `CHARACTER ${index + 1}`;
     taken.add(screenName);
-    return { ...member, screenName, droppedScreenName: member.screenName };
+    return { ...member, sourceNames, screenName, droppedScreenName: member.screenName };
   });
 }
 
@@ -491,7 +505,9 @@ export type StudioSceneAsk = Readonly<{
    * real who is not to be shown as themselves needs it, and the frame prompt of that same answer
    * must then stand on words alone. It turns the pictures down altogether by
    * throwing `StudioPicturesRefusedError`. A rewrite is read too, after its first write was paid for:
-   * throw there only for what must never be made, and answer again any note that is to be kept.
+   * throw there only for what must never be made, and answer again any note that is to be kept. A
+   * rewrite that first calls the pictures `photographed` after a model refused them, or no longer
+   * does, ends the run.
    */
   read?: (answer: Readonly<Record<string, unknown>>) => Readonly<
     Pick<AnimeStudioScene, 'aspectRatio' | 'photographed' | 'withoutPictures'> & Record<string, unknown>
@@ -567,8 +583,8 @@ export async function writeStudioScene(
   // rewrite after the first, must not let one back in.
   const previous = input.rewrite?.previous;
   const former: NamedMember[] = previous
-    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName, droppedScreenName }) => (
-      { sourceNames, screenName, ...(droppedScreenName ? { droppedScreenName } : {}) }))]
+    ? [...(previous.formerCast ?? []), ...previous.cast.map(({ sourceNames, screenName, droppedScreenName, look }) => (
+      { sourceNames, screenName, look, ...(droppedScreenName ? { droppedScreenName } : {}) }))]
     : [];
   const sourceWorks = [...new Set([...casting.sourceWorks, ...(previous?.sourceWorks ?? [])])];
   // A run stored before `hideNames` may still hold a screen name that is a name.
