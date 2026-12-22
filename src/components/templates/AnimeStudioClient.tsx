@@ -397,7 +397,8 @@ function AddFrame({ label, disabled, onPick, className }: {
     <label
       className={clsx(
         'cursor-pointer items-center gap-2 border font-bold transition-colors duration-150',
-        'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ui-focus)]/55 has-[:disabled]:pointer-events-none has-[:disabled]:opacity-55',
+        'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ui-focus)]/55',
+        disabled && 'pointer-events-none opacity-55',
         className,
       )}
     >
