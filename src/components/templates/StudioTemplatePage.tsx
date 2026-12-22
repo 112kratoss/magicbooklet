@@ -22,6 +22,7 @@ import {
   ANIME_STUDIO_IDEA_MAX_CHARS,
   ANIME_STUDIO_QUALITIES,
   isAnimeStudioRunActive,
+  studioFailureText,
   studioSceneShape,
   type AnimeStudioDuration,
   type AnimeStudioQuality,
@@ -277,7 +278,7 @@ function RunView({ run, name, onResume }: { run: AnimeStudioRunView; name: strin
         </div>
       ) : null}
       {run.status === 'failed' ? (
-        <StatusCallout tone="danger" title={run.failureMessage ?? 'This one could not be made.'} />
+        <StatusCallout tone="danger" {...studioFailureText(run.failureMessage)} />
       ) : null}
       {run.status === 'needs_credits' ? (
         <StatusCallout

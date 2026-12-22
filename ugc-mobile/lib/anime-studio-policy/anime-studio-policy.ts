@@ -256,6 +256,13 @@ export function studioSceneShape(aspectRatio: string): Readonly<{ width: number;
   return { width, height, tall: height > width };
 }
 
+/** Why a scene could not be made, its first sentence as the title and what to do about it under that. */
+export function studioFailureText(message: string | null): { title: string; body?: string } {
+  const words = message ?? 'This one could not be made.';
+  const end = words.indexOf('. ');
+  return end < 0 ? { title: words } : { title: words.slice(0, end), body: words.slice(end + 2) };
+}
+
 /**
  * A studio route as a template's client asks for it: the template is named in the address of every
  * request, reads and writes alike. Anime Studio's name none, as those of installed apps never have.
