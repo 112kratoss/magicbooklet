@@ -22,7 +22,7 @@ import {
   IN_THE_HOOD_TEMPLATE_ID,
 } from '../../ugc-mobile/lib/in-the-hood-policy/in-the-hood-policy';
 
-/** In the Hood: a character's name or picture in, a vertical clip of them on the block out. */
+/** In the Hood: a character's name or picture in, a vertical clip of their life on the block out. */
 export const IN_THE_HOOD_RECIPE: StudioRecipe = {
   id: IN_THE_HOOD_TEMPLATE_ID,
   name: IN_THE_HOOD_NAME,

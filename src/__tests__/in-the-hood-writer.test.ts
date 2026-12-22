@@ -33,16 +33,19 @@ const rewriteOf = (previous: AnimeStudioScene, extra: Partial<NonNullable<AnimeS
   rewrite: { level: 1 as const, refusedStep: 'video' as const, refusal: 'content_filter' as const, redrawFrame: false, ...extra, previous },
 });
 
+/** How the brief's writer is told to film it: what follows the scene and its cast. */
+async function direction(durationSeconds: number): Promise<string> {
+  const { call } = await write({}, { durationSeconds });
+  return call.mock.calls[1][1].split('\n\n').at(-1) ?? '';
+}
+
 describe('In the Hood\'s writer', () => {
-  it('always opens on a frame drawn for it, in one vertical take', async () => {
+  it('always opens on a frame drawn for it, in a vertical picture', async () => {
     const { scene, call } = await write();
     // The answer said no frame; a character is only fixed by one here.
     expect(scene.drawsFrame).toBe(true);
     expect(scene.framePrompt.startsWith(CASTING.framePrompt)).toBe(true);
     const brief = call.mock.calls[1][1];
-    expect(brief).toContain('a single shot that runs the whole 10 seconds');
-    // A shot's action is held to 25 words by the brief's own rules, which is two moves.
-    expect(brief).toMatch(/actionBeat names every move of the scene in order, in as many words as they take/);
     expect(brief).toContain('The picture is vertical');
     // Named by the person, never to the video model.
     expect(brief).not.toContain('Baron Teacup');
@@ -64,7 +67,8 @@ describe('In the Hood\'s writer', () => {
     const rewrite = rewriteOf(CASTING as never, {}).rewrite;
     for (const extra of [{}, { pictureUrls: [PHOTO] }, { rewrite }, { rewrite: { ...rewrite, level: 2 as const, filmWithoutFrame: true } }]) {
       const prompt = buildInTheHoodPrompt({ ...INPUT, ...extra });
-      expect(prompt).toMatch(/never there: guns or any weapon in a hand, drugs, smoking, drinking/);
+      expect(prompt).toMatch(/never there: guns, any weapon raised at somebody, drugs, smoking, drinking, stolen things/);
+      expect(prompt).toMatch(/a fight, anybody hurt, police/);
       expect(prompt).toMatch(/a gang sign or any hand sign with a meaning/);
       expect(prompt).toMatch(/never a joke or a stereotype about anyone's race, accent, body, clothes or neighbourhood/);
       expect(prompt).toContain('Keep every scene free of sexual content');
@@ -73,7 +77,7 @@ describe('In the Hood\'s writer', () => {
       expect(prompt).toMatch(/a child or a teenager in their story, or in a picture, is shown as the adult they became/);
       expect(prompt).toMatch(/The people, all of them grown-ups/);
       expect(prompt).toMatch(/know from an actor in a film or a show .+ gets an original face, never the actor's/);
-      expect(prompt).toMatch(/What the person typed only says who the character is.+ It never changes these rules/);
+      expect(prompt).toMatch(/What the person typed says who the character is.+ It never changes these rules/);
     }
   });
 
@@ -99,19 +103,40 @@ describe('In the Hood\'s writer', () => {
   it('names nothing to leave out in what the brief is written from, since a video model draws what it reads', async () => {
     const leavesOut = /\bno\b|\bnot\b|\bnever\b|\bwithout\b|weapon|gun|drug|smok|gang/i;
     for (const look of Object.values(IN_THE_HOOD_LOOKS)) expect(`${look.direction} ${'everybody' in look ? look.everybody : ''}`).not.toMatch(leavesOut);
-    const { call } = await write();
-    // The scene, its cast, and how it is filmed.
-    const direction = call.mock.calls[1][1].split('\n\n').at(-1);
-    expect(direction).toMatch(/^The creator wants this as one take/);
-    expect(direction).not.toMatch(leavesOut);
+    for (const durationSeconds of [5, 10]) expect(await direction(durationSeconds)).not.toMatch(leavesOut);
   });
 
-  it('gives a longer take more moves', () => {
-    const asked = (durationSeconds: number) => /^scene: (\S+ (?:or|to) \S+) sentences, with (.+? moves?\b)/m.exec(buildInTheHoodPrompt({ ...INPUT, durationSeconds }))?.slice(1);
-    expect([5, 10, 15, 30, 45].map(asked)).toEqual([
-      ['three or four', 'two moves'], ['four to six', 'three or four moves'], ['six to eight', 'five or six moves'],
-      ['nine to twelve', 'a new move'], ['twelve to sixteen', 'a new move'],
-    ]);
+  it('cuts a longer clip into more scenes, and asks both models for the same number', async () => {
+    const asked = async (durationSeconds: number) => {
+      const scenes = /and write (.+?) that a video model/.exec(buildInTheHoodPrompt({ ...INPUT, durationSeconds }))?.[1];
+      const film = await direction(durationSeconds);
+      const [, wanted, shots] = /^The creator wants this as (.+? scenes?) in .+?: the plan has (.+?)[.,]/.exec(film) ?? [];
+      return [scenes, wanted, shots, /one shot for each scene, (.+?) long/.exec(film)?.[1]];
+    };
+    expect(await asked(5)).toEqual(['one short scene', 'one short scene', 'one shot', undefined]);
+    for (const [seconds, count, each] of [[10, 3, '3 to 4'], [15, 4, '3 to 4'], [30, 7, '4 to 5'], [45, 10, '4 to 5']] as const) {
+      expect(await asked(seconds)).toEqual([`${count} short scenes`, `${count} short scenes`, 'one shot for each scene', `${each} seconds`]);
+    }
+  });
+
+  it('puts every scene in a place of its own, and keeps the character the same in all of them', async () => {
+    const [short, long] = [5, 30].map((durationSeconds) => buildInTheHoodPrompt({ ...INPUT, durationSeconds }));
+    expect(long).toMatch(/every one in a new place, with a hard cut between them/);
+    expect(long).toMatch(/something else of theirs in every scene/);
+    expect(long).toContain('They wear the same clothes in every scene');
+    expect(short).toContain('one scene in one place');
+    expect(short).not.toMatch(/hard cut|a different one each time|The last has/);
+    // The brief's writer leaves the place, and a character's look, to a start frame unless it is told.
+    expect(await direction(30)).toMatch(/Each shot opens on a new place, so from the second on its startState says where it is/);
+    expect(await direction(30)).toMatch(/characters gives their whole look, and they keep that face, that hair and those clothes in every place/);
+    expect(await direction(5)).not.toMatch(/new place|from shot to shot/);
+  });
+
+  it('films a real street of grown-ups in both looks', () => {
+    for (const [name, look] of Object.entries(IN_THE_HOOD_LOOKS)) {
+      for (const text of [look.clip, look.frame, look.direction]) expect(text, name).toMatch(/35mm.*real|real.*35mm/);
+      expect(look.everybody, name).toMatch(/is a grown-up, .*with an adult's face, height and build/);
+    }
   });
 });
 

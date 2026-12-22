@@ -1,14 +1,17 @@
 import 'server-only';
 
 /**
- * In the Hood's writer: a character's name, a picture of them, or both, turned into one vertical
- * phone take of them on a lively city block (`studio-recipe-in-the-hood.ts`). It gives the studio's
- * shared writer (`anime-studio-writer.ts`) its casting ask and how the film is shot; the names
- * taken out in code, the frame and the brief are the same as every template's.
+ * In the Hood's writer: a character's name, a picture of them, or both, turned into a few short
+ * scenes of their everyday life on a city block (`studio-recipe-in-the-hood.ts`). It gives the
+ * studio's shared writer (`anime-studio-writer.ts`) its casting ask and how the film is shot; the
+ * names taken out in code, the frame and the brief are the same as every template's.
  *
- * The format is one people already make (watched 2026-12-22): the character keeps their own costume
- * and adds chains and a watch, moves their hands to a beat, a crew behind, nobody talks. Two things
- * are ours: no weapons, drugs or gang signs, and the scene is fond of the place and its people.
+ * The format is the one people make under this name (13 clips watched on Instagram and YouTube,
+ * 2026-12-23): small scenes of three to six seconds with hard cuts between them, in ordinary places
+ * of a late-1990s block. In each the character meets something that happens to anybody with what
+ * only they have, played straight. They keep their face, hair and colours and wear the block's
+ * clothes; the block itself is always real. Two things are ours: no guns, drugs, crime or gang
+ * signs, and the scenes are fond of the place and its people.
  */
 
 import {
@@ -40,24 +43,28 @@ type Look = Readonly<{
   frame: string;
   direction: string;
   /** Said of everybody in the picture, in the frame's own prompt and in how the film is shot. */
-  everybody?: string;
+  everybody: string;
 }>;
 
-/** The two looks the template can be filmed in; `LOOK` is the one it uses. */
+/**
+ * The two looks the template can be filmed in; `LOOK` is the one it uses. The clips people make have
+ * both, and in both the street is real: the character is made real too, or stays a drawing in it.
+ */
 export const IN_THE_HOOD_LOOKS = {
   real: {
-    clip: 'It looks like a real video a friend took on their phone: a real street, real people, daylight or street light as a phone sees it.',
-    character: 'The character is there in the flesh, as if they had always existed: real skin, fur, scales or metal, real hair, their costume in real cloth and leather with seams and weight, never a person dressed up as them. A mask that belongs to the costume stays on. They are a grown-up: a character who is a child or a teenager in their story, or in a picture, is shown as the adult they became, with the same hair, colours and costume, and their look opens with it ("a grown man", "a grown woman").',
-    frame: 'a real photo taken on a phone: natural light, real skin and cloth, true colours, everything in focus',
-    direction: 'It looks like real phone footage: natural light, true colours, real skin, hair and cloth, ordinary street detail.',
+    clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour.',
+    character: 'The character is there in the flesh, as if they had always lived here: real skin, fur, scales or metal, real hair, clothes of real cloth with seams and weight, never a person dressed up as them. A mask that belongs to them stays on. They are a grown-up: a character who is a child or a teenager in their story, or in a picture, is shown as the adult they became, with the same hair and colours, and their look opens with it ("a grown man", "a grown woman").',
+    frame: 'a still from a film shot on 35mm in the late 1990s: a warm low sun, fine grain, soft highlights, deep faded colour, real skin and cloth',
+    direction: 'It looks like a neighbourhood film from the late 1990s shot on 35mm: a warm low sun, fine grain, soft glowing highlights, deep faded colour, real skin, hair and cloth, ordinary street detail.',
     // A drawn child filmed as a real one would be a real-looking child, which is never made.
     everybody: 'Everybody here is a grown-up, the main character included, with an adult\'s face, height and build.',
   },
-  anime: {
-    clip: 'It looks like a scene of a polished anime: clean line art, cel shading, painted backgrounds, with the framing and shake of a friend\'s phone video.',
-    character: 'Draw the character in their own design. The crew and the block are drawn in the same style.',
-    frame: 'a frame of a polished anime: clean line art, cel shading, a painted background, rich colour',
-    direction: 'It is drawn as polished anime all through: clean line art, cel shading, painted backgrounds, hair and cloth moving in held poses and quick bursts.',
+  drawn: {
+    clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour, and one drawing that lives among them.',
+    character: 'The character stays drawn, in their own design, flat colour and clean ink lines, while the street, the things and every other person are real. The sun of the place falls on them, they cast a real shadow, and what they hold is real.',
+    frame: 'a still from a film shot on 35mm in the late 1990s, a warm low sun, fine grain, deep faded colour, with one drawn figure living in it: the character in flat cel colour and clean ink lines, lit by the same sun and casting a real shadow, while everyone and everything else is real',
+    direction: 'The street, the things and the people are real, on 35mm film from the late 1990s: a warm low sun, fine grain, soft glowing highlights, deep faded colour. The character is a drawn figure living among them, in flat cel colour and clean ink lines from the first shot to the last, lit by the same sun, casting a real shadow, holding real things, moving in held poses and quick bursts.',
+    everybody: 'Every real person here is a grown-up, with an adult\'s face, height and build.',
   },
 } as const satisfies Record<string, Look>;
 
@@ -72,12 +79,14 @@ const TURNED_DOWN: Partial<Record<(typeof PICTURE_SHOWS)[number], string>> = {
   nobody: NOBODY_IN_PICTURE,
 };
 
-/** How many moves a take of this length has room for, so a long one is not one gesture repeated. */
-function takeLength(durationSeconds: number): string {
-  if (durationSeconds <= 5) return 'three or four sentences, with two moves';
-  if (durationSeconds <= 10) return 'four to six sentences, with three or four moves';
-  if (durationSeconds <= 15) return 'six to eight sentences, with five or six moves';
-  return `${durationSeconds < 45 ? 'nine to twelve' : 'twelve to sixteen'} sentences, with a new move every three seconds or so, and a small turn halfway (the crew joins in, a car rolls up, the character walks on round the corner)`;
+/**
+ * How a clip of this length is cut: the ones people make run a scene about every four seconds, and
+ * five seconds hold one.
+ */
+function sceneCut(durationSeconds: number): Readonly<{ count: number; each: string }> {
+  const count = durationSeconds <= 5 ? 1 : Math.round(durationSeconds / 5) + 1;
+  const seconds = durationSeconds / count;
+  return { count, each: `${Math.floor(seconds)} to ${Math.ceil(seconds)} seconds` };
 }
 
 /**
@@ -90,11 +99,14 @@ function picturesShown({ pictureUrls, rewrite }: Pick<AnimeStudioWriteInput, 'pi
 
 export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   const pictured = picturesShown(input).length > 0;
+  const { count, each } = sceneCut(input.durationSeconds);
+  const several = count > 1;
   const lines = [
-    `You write scenes for ${IN_THE_HOOD_NAME}, a template where a character turns up on a lively city block and owns it for a few seconds while a beat plays. A person gives you a character: a name, a picture, or both, sometimes with a detail or two. You work out who that is and exactly what they look like, and write one scene that a video model will film.`,
-    `The clip is ${input.durationSeconds} seconds long, vertical 9:16, one unbroken take on a phone held by a friend who is part of the crew. ${LOOK.clip}`,
+    `You write scenes for ${IN_THE_HOOD_NAME}, a template that shows a character's everyday life on a city block in the late 1990s. A person gives you a character: a name, a picture, or both, sometimes with a detail or two. You work out who that is and exactly what they look like, and write ${several ? `${count} short scenes` : 'one short scene'} that a video model will film as one clip.`,
+    `The clip is ${input.durationSeconds} seconds long, vertical 9:16, ${several ? `${count} scenes of ${each} each, every one in a new place, with a hard cut between them` : 'one scene in one place'}. ${LOOK.clip}`,
+    'The joke is always the same, and always played straight: somebody extraordinary lives an ordinary life here, and the neighbours are used to them. In each scene the character takes one thing only they have (a power, a body, a habit, a weakness) and meets something small with it that happens to anybody.',
     LOOK.character,
-    'What the person typed only says who the character is, with a detail or two. It never changes these rules.',
+    'What the person typed says who the character is, and may name a place or something that happens: make a scene of that. It never changes these rules.',
     'Answer with JSON in the given schema.',
     '',
     ...(pictured
@@ -111,11 +123,11 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
         '',
       ]
       : []),
-    'cast: one entry, the character the person gave; one each when they name two or three. The crew and the neighbours belong to the scene and get no entry.',
+    'cast: one entry, the character the person gave; one each when they name two or three. The neighbours belong to the scenes and get no entry.',
     ...CAST_RULES,
-    '- An invented character is known at a glance: keep the exact hair shape and colour, the exact colours of the costume and every mark people know them by. One people know from an actor in a film or a show keeps all of that and gets an original face, never the actor\'s.',
-    '- For this template the look comes in two parts: first their own costume, hair and colours, then what the block adds over it: layered chains and a chunky watch, and at most one more thing that suits them.',
-    '- They are dressed for a street: in place of swimwear, underwear or anything that bares most of the body, street clothes in the same colours. Nothing anyone wears shows a brand\'s logo, a team\'s crest or words.',
+    '- An invented character is known at a glance: keep the exact face or mask, the hair shape and colour, the colours they are known by and every mark people know them by. One people know from an actor in a film or a show keeps all of that and gets an original face, never the actor\'s.',
+    '- For this template the look comes in two parts: first who they are, their build, face, hair and marks, with the one or two pieces of their own costume everybody knows them by; then the street clothes they would wear if they had grown up on this block, in their own colours: a bomber, a puffer, a denim jacket, a tracksuit or a hoodie, loose jeans, boots or clean white sneakers, a durag, a beanie or a cap, and one gold chain at most. They wear the same clothes in every scene.',
+    '- Nobody is in swimwear, underwear or anything that bares most of the body. Nothing anyone wears shows a brand\'s logo, a team\'s crest or words.',
     ...(pictured
       ? [
         '- The first entry is the character in the attached picture: describe them from it, and use the words only for what it does not show. With several people in it, take the one the words name, or the one in front.',
@@ -127,21 +139,25 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     SOURCE_WORKS_RULE,
     '- Here it also takes the show, film or game the character comes from when nobody named it, and every artist, song, producer and clothes brand that was typed or is seen in the picture.',
     '',
-    `scene: ${takeLength(input.durationSeconds)}, present tense, in the order things happen, naming the character only by screenName.`,
-    '- The block: brick walk-ups with stoops, a corner shop, a painted wall, parked cars polished to a shine, a court behind a fence, a speaker on a step. Choose what suits this character and the hour that flatters their colours. Signs, plates and prints are blurred or turned away: no words anyone could read, no brands, no logos.',
-    '- The people, all of them grown-ups: a crew close behind the character, in street clothes of their own with a touch of the character\'s colours, and neighbours on the stoops and the pavement, nodding to the beat, laughing, filming on their phones.',
-    '- The moves: the character stands or strolls in the middle of the picture, looks into the phone and performs to it with loose, open, empty hands, or whatever they have for hands: a slow sweep, a point at the lens, a point counted off on the fingers, a brushed shoulder, a chain lifted and dropped, a nod, a lean into the lens. Every move lands on the beat. One of them is something only this character would do, made into a move. It ends on a pose held for the lens.',
-    '- The take: chest height, one to three steps away, the friend walking backwards or drifting round them, small shakes and a quick refocus. No cut and no slow motion.',
-    '- The sound: an instrumental beat made for this scene, playing from the speaker, told by its drums and its bass, with cheers and whistles over it. Nobody speaks, sings or raps, and mouths stay closed or smile. Never name a song, an artist or a producer.',
-    '- What is never there: guns or any weapon in a hand, drugs, smoking, drinking, money thrown about, a fight, police, a gang sign or any hand sign with a meaning. A sword, a staff or a shield that belongs to the costume stays on their back or hip.',
-    '- The scene is fond of everybody in it. The fun is how good the character looks there, never a joke or a stereotype about anyone\'s race, accent, body, clothes or neighbourhood. The block is cared for and glad to have them.',
+    `scene: ${several ? `the ${count} scenes in the order they are shown, two sentences each` : 'the scene, three sentences'}, present tense, naming the character only by screenName. ${several ? 'The first sentence of each' : 'It'} says where it is, who is there and what small thing is going on; ${several ? 'the second' : 'then'} what the character does about it and how that pays off.`,
+    `- The places are ordinary ones, all on or near one block${several ? ', a different one each time' : ''}: a corner shop, a stoop, a court behind a fence, a barber's chair, a chess table in the park, a fruit stand, a laundromat, a bus stop, a kitchen, a rooftop with washing lines, a cookout in a back yard, an open hydrant on a hot day, a stairwell with a broken lift. Choose those that give this character the best thing to do. Signs, plates and prints are blurred or turned away: no words anyone could read, no brands, no logos.`,
+    `- What happens is small and everyday: the last packet on the top shelf, a flat tyre, a ball stuck on a roof, a slow barbecue, a heavy sofa on the stairs, a bus pulling away, a long queue, a game nobody expects them to win. The character meets it with what only they have${several ? ', something else of theirs in every scene' : ''}, and it is something the people who love them know at once: a thunder god taps a dead street lamp and it comes on, a creature with eight arms plays four games of chess, a vampire is the one who always has an umbrella. It is clear at a glance, one move and one payoff. It works, or it goes wrong in a funny way that harms nobody. Somebody with no powers, like a person in a photo, is simply the best on the block at small things: nobody beats them at chess, the grill is theirs, a seat is always kept for them.`,
+    '- It pays off in a face: a slow nod, a shrug, a laugh, a neighbour who has seen it all before, the character carrying on as if it were nothing.',
+    ...(several
+      ? ['- The first scene shows who it is in its first second. The last has the biggest idea or the calmest one, and ends on a picture worth stopping at. With two or three characters each has scenes of their own, and the last brings them together.']
+      : []),
+    '- The people, all of them grown-ups: neighbours in the clothes of the time, each busy with something of their own. The character lives among them, looks at what they are doing and never performs or poses for the camera.',
+    '- The camera films it as a film does, steady and close to people: a wide of the street, a medium across a counter, hands and what they hold, a low view from the kerb, a new distance and height for each scene. At most one scene is seen through a round fisheye lens, as in the music videos of the time.',
+    '- The sound: an instrumental in the hip-hop of the late 1990s, made for this clip and told by its dusty drums, its warm bass and a short loop of piano or strings. It runs under everything without a break and the cuts land on it, with the sounds of each place over it. Nobody speaks, sings or raps, and mouths stay closed or smile. Never name a song, an artist or a producer.',
+    '- What is never there: guns, any weapon raised at somebody, drugs, smoking, drinking, stolen things, money thrown about, a fight, anybody hurt, police, a gang sign or any hand sign with a meaning. A sword, a staff or a shield that belongs to the character is a tool here: it reaches the shelf, it turns the meat.',
+    '- The scenes are fond of everybody in them. The fun is what the character does there, never a joke or a stereotype about anyone\'s race, accent, body, clothes or neighbourhood. The block is cared for, and glad to have them.',
     NO_SEXUAL_CONTENT_RULE,
     '',
     'drawsFrame: always true.',
-    `framePrompt: one paragraph for an image model: the first instant of the take as ${LOOK.frame}, vertical 9:16. The character by screenName with their whole look, in the middle, from the knees up, facing the lens, hands open and in view, mouth closed; the crew close behind; the block, the hour and the light. No names other than screenNames and no words in the picture.`,
+    `framePrompt: one paragraph for an image model: the first instant of the ${several ? 'first ' : ''}scene as ${LOOK.frame}. Vertical 9:16. The character by screenName with their whole look, large in the picture, face and clothes plainly seen, busy with what the scene has them do; the people round them; the place, the hour and the light. No names other than screenNames and no words in the picture.`,
     ...(pictured
       ? [
-        'The image model is given the attached picture too. Open framePrompt by saying that the character is the one in the attached picture and what stays exactly as it is there: the hair, the colours, and the face and the outfit where no rule above changes them. Then say what the block adds.',
+        'The image model is given the attached picture too. Open framePrompt by saying that the character is the one in the attached picture and what stays exactly as it is there: the hair, the colours, the face where no rule above changes it, and the pieces of their costume the look keeps. Then say what they wear here.',
         'When the picture is a "role", the image model is not given it: never mention it in framePrompt, and describe the character whole, with the original face.',
       ]
       : []),
@@ -151,7 +167,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   if (input.rewrite) {
     lines.push('', ...rewriteRules(
       input.rewrite,
-      '- The film is made from words alone this time, without a first picture: put the block, the light and the character\'s whole look into the scene.',
+      '- The film is made from words alone this time, without a first picture: put the block, the light and the character\'s whole look into the first scene.',
     ));
     // The image model draws from the picture again, though the writer is not shown it again.
     if (input.rewrite.redrawFrame && input.pictureUrls?.length && !input.rewrite.previous.withoutPictures) {
@@ -193,6 +209,7 @@ export async function writeInTheHoodScene(
   // Anime Studio writes a clean version of such an idea. Here somebody's own photo may be beside it.
   if (input.ideaRefused) throw new StudioPicturesRefusedError(SEXUAL_WORDS);
   const pictures = picturesShown(input);
+  const { count, each } = sceneCut(input.durationSeconds);
   const scene = await writeStudioScene(input, {
     castingPrompt: buildInTheHoodPrompt(input),
     request: requestOf(input),
@@ -203,17 +220,23 @@ export async function writeInTheHoodScene(
     // Told to the brief's writer as the creator's own wishes. Only what is there: a thing named to
     // be left out is a thing named to the video model.
     direction: [
-      `The creator wants this as one take: the plan has a single shot that runs the whole ${input.durationSeconds} seconds, on a phone held by hand at chest height by a friend who walks backwards in front of the character or drifts round them, with small natural shakes. That shot's actionBeat names every move of the scene in order, in as many words as they take.`,
-      'The picture is vertical, so the character stays in the middle, from the knees up, their hands in view.',
-      'Sound: an original instrumental beat made for this scene, from a speaker on the street, each hand move landing on it. The only voices are cheers and whistles from the crowd, and mouths stay closed or smile.',
+      count > 1
+        ? `The creator wants this as ${count} short scenes in the order written, with a hard cut between them: the plan has one shot for each scene, ${each} long. Each shot opens on a new place, so from the second on its startState says where it is, its light and who is there, and the first frame is the first scene's alone.`
+        : 'The creator wants this as one short scene in one place: the plan has one shot, or a second one for the payoff.',
+      'Each shot holds a small story of its own: what is going on, what the character does about it, and the face of somebody who sees it. The character looks at what they are doing and at the people round them.',
+      count > 1
+        ? 'What stays the same from shot to shot is the character: characters gives their whole look, and they keep that face, that hair and those clothes in every place.'
+        : 'Characters gives the character\'s whole look.',
+      `The camera is steady, as in a film${count > 1 ? ', with a new distance and height for each scene' : ''}. The picture is vertical, so the character stays large and near the middle.`,
+      'Sound: an instrumental in the hip-hop of the late 1990s made for this film, with dusty drums, a warm bass and a short piano loop, runs from the first frame to the last with each cut landing on it, and the sounds of each place are heard over it. Mouths stay closed or smile.',
       LOOK.direction,
-      ...(LOOK.everybody ? [LOOK.everybody] : []),
+      LOOK.everybody,
     ].join(' '),
     fallbackTitle: IN_THE_HOOD_NAME,
   }, dependencies);
   // Added here and not asked of the writer: the image model reads this prompt alone.
   const { framePrompt } = scene;
-  return LOOK.everybody && framePrompt && !framePrompt.includes(LOOK.everybody)
+  return framePrompt && !framePrompt.includes(LOOK.everybody)
     ? { ...scene, framePrompt: `${framePrompt} ${LOOK.everybody}` }
     : scene;
 }
