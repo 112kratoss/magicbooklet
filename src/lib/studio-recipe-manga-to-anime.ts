@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { MANGA_CLIP_SHAPES } from '@/lib/manga-page-reading';
-import { writeMangaToAnimeScene } from '@/lib/manga-to-anime-writer';
+import { MANGA_WRITE_BUDGET_MS, writeMangaToAnimeScene } from '@/lib/manga-to-anime-writer';
 import type { StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_FRAME_MODEL_ID,
@@ -33,6 +33,8 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   filmsWithoutRefusedFrame: true,
   film: { modelId: ANIME_STUDIO_VIDEO_MODEL_ID },
   aspectRatios: MANGA_CLIP_SHAPES,
+  // Reading pages of pictures takes a model longer than a typed idea.
+  writeBudgetMs: MANGA_WRITE_BUDGET_MS,
   // Read when called, so a test's stand-in for the writer is the one that runs.
   write: (input) => writeMangaToAnimeScene(input),
   words: {

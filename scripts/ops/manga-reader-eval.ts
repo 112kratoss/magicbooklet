@@ -28,6 +28,8 @@ import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBox } fro
 import {
   buildMangaReadingPrompt,
   MANGA_READING_SCHEMA,
+  MANGA_WRITE_BUDGET_MS,
+  mangaReadingBudgetMs,
   parseMangaReading,
   writeMangaScene,
 } from '../../src/lib/manga-to-anime-writer';
@@ -35,6 +37,9 @@ import { StudioPicturesRefusedError } from '../../src/lib/studio-recipe';
 import { MANGA_NOT_A_COMIC } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const COMMONS = 'https://upload.wikimedia.org/wikipedia/commons/';
+/** The time the template gives a reading: its share of a write, which the run tells to answer 5 s early. */
+const WRITE_TIME_MS = MANGA_WRITE_BUDGET_MS - 5_000;
+const READING_DEADLINE_MS = mangaReadingBudgetMs(WRITE_TIME_MS);
 /** A panel's place, by eye, in thousandths of the picture: top, left, bottom, right. */
 type Place = readonly [number, number, number, number];
 
@@ -211,7 +216,7 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
   let answer: string;
   try {
     answer = (await callPromptEnhancer(buildMangaReadingPrompt(1), 'The page is attached.', {
-      responseSchema: MANGA_READING_SCHEMA, deadlineMs: 58_000, imageUrls: [pictureUrl(page)],
+      responseSchema: MANGA_READING_SCHEMA, deadlineMs: READING_DEADLINE_MS, imageUrls: [pictureUrl(page)],
     })).enhancedPrompt;
   } catch (error) {
     return { name: page.name, passed: false, report: [`✗ no answer: ${error instanceof Error ? error.message : String(error)}`] };
@@ -262,7 +267,7 @@ async function main() {
       quality: '480p',
       opening: argument('--opening') === 'page' ? 'page' : 'panel',
       rewrite: null,
-      answerBy: Date.now() + 105_000,
+      answerBy: Date.now() + WRITE_TIME_MS,
     });
     console.log(`written in ${((Date.now() - startedAt) / 1000).toFixed(1)}s\n`);
     console.log(JSON.stringify({ title: scene.title, aspectRatio: scene.aspectRatio, opening: scene.opening, reading: scene.reading, moments: scene.moments }, null, 2));

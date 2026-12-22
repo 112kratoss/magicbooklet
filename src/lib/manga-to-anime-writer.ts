@@ -123,9 +123,19 @@ const DEFAULT_DEPENDENCIES: MangaWriterDependencies = {
   now: () => Date.now(),
 };
 
+/**
+ * How long one write of this template may take (its recipe's `writeBudgetMs`). A page of seven or
+ * eight panels ran past the 58 s the usual 110 s left its reading (2026-12-23).
+ */
+export const MANGA_WRITE_BUDGET_MS = 170_000;
 /** The reading's share of the time left: up to four pages of small lettering are slow to read. */
 const READING_SHARE = 0.55;
 const MIN_ASK_MS = 15_000;
+
+/** The time the reading of the pages is given out of what a write has left; the rest is the brief's. */
+export function mangaReadingBudgetMs(timeLeftMs: number): number {
+  return Math.max(MIN_ASK_MS, Math.floor(timeLeftMs * READING_SHARE));
+}
 
 /**
  * Pages that are not filmed, whatever is written, end the run as the studio's refused pictures do
@@ -674,7 +684,7 @@ export async function writeMangaScene(
 ): Promise<MangaScene> {
   const { call, now } = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const { rewrite, durationSeconds } = input;
-  const firstBudget = Math.max(MIN_ASK_MS, Math.floor((input.answerBy - now()) * READING_SHARE));
+  const firstBudget = mangaReadingBudgetMs(input.answerBy - now());
   // A scene this writer wrote kept its reading, so its rewrite changes words alone. Any other scene,
   // which only a stored row of another build could hand back, has the pages read again.
   const kept = rewrite && isMangaScene(rewrite.previous) ? { ...rewrite, previous: rewrite.previous } : null;

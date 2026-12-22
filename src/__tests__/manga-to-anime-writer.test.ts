@@ -11,8 +11,10 @@ import {
   buildMangaRewritePrompt,
   composeMangaStory,
   MANGA_READING_SCHEMA,
+  MANGA_WRITE_BUDGET_MS,
   mangaEnhancerContext,
   mangaNameGuard,
+  mangaReadingBudgetMs,
   mangaReadingRequest,
   parseMangaReading,
   writeMangaScene,
@@ -215,6 +217,12 @@ describe('writing the film', () => {
     const reading = parseMangaReading(answer({ cast: [...PAGE.cast, stray] }), 1);
     expect(reading.cast[2].sourceNames).toEqual([]);
     expect(mangaNameGuard(reading).text('A black cat watches from the roof.')).toBe('A black cat watches from the roof.');
+  });
+
+  it('gives the reading of a dense page about a minute and a half of its write', () => {
+    // Pages of seven and eight panels ran past the 58 s a 110 s write left the reading (2026-12-23).
+    expect(mangaReadingBudgetMs(MANGA_WRITE_BUDGET_MS - 5_000)).toBeGreaterThanOrEqual(85_000);
+    expect(mangaReadingBudgetMs(1_000)).toBe(15_000);
   });
 
   it('never films a character under their own name or their show\'s, when the reading named them so', async () => {
