@@ -2964,6 +2964,59 @@ describe('CreateVideoClient Kling video elements', () => {
         ]);
       });
 
+      // The provider is sent a prepared clip by its asset's id, never by the link beside it, so a clip
+      // paired with another's asset goes out as that other clip.
+      describe('of a Seedance run with prepared clips', () => {
+        const prepared = (assetId: string | null) => ({
+          assetId, assetType: 'Video' as const, status: assetId ? 'active' as const : 'idle' as const, sourceUrl: null, error: null, lastCheckedAt: null,
+        });
+        const clip = (name: string, runPlace?: number) => ({ ...keptMedia('video', `${name}.mp4`, name, 5), ...(runPlace === undefined ? {} : { runPlace }) });
+        /** The clips the run goes out with, each with the asset it is sent as, once the remix is on the form. */
+        async function sentClips(answer: { clips: ReturnType<typeof clip>[]; assets: ReturnType<typeof prepared>[]; owner: boolean }) {
+          stubRemix({
+            ...referenceRun('seedance-2-5', {
+              prompt: 'Two dancers cross the stage.',
+              settings: { seedanceAssets: { images: [], videos: answer.assets, audios: [] } },
+              video: { elements: [], referenceVideos: answer.clips },
+            }),
+            // The kept rows go to the run's owner alone.
+            ...(answer.owner ? { inputMedia: [] } : {}),
+          });
+          render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+          await screen.findByRole('button', { name: `Use as layout: ${answer.clips[0].label}` });
+          fireEvent.click(generateButton());
+          await waitFor(() => expect(postedRun()).toBeDefined());
+          return (postedRun().inputs as Array<{ slot: string; label: string; url: string; assetId?: string | null }>)
+            .filter((input) => input.slot === 'videoReferences')
+            .map((input) => [input.label, input.url.endsWith(`/${input.label}.mp4`), input.assetId]);
+        }
+
+        it('sends each clip of the owner’s run as its own asset when an earlier clip was never kept', async () => {
+          // The owner's settings hold the run's whole list: the lost first clip's asset is still in it.
+          expect(await sentClips({
+            owner: true, clips: [clip('second', 1), clip('third', 2)], assets: [prepared('asset-first'), prepared('asset-second'), prepared('asset-third')],
+          })).toEqual([['second', true, 'asset-second'], ['third', true, 'asset-third']]);
+        });
+
+        it('reads anyone else’s list by the clips they were handed, which it was cut to', async () => {
+          expect(await sentClips({
+            owner: false, clips: [clip('second', 1), clip('third', 2)], assets: [prepared('asset-second'), prepared('asset-third')],
+          })).toEqual([['second', true, 'asset-second'], ['third', true, 'asset-third']]);
+        });
+
+        it.each([['the owner’s', true], ['anyone else’s', false]])('sends %s run with every clip kept as it was sent', async (_whose, owner) => {
+          expect(await sentClips({
+            owner, clips: [clip('first', 0), clip('second', 1), clip('third', 2)], assets: [prepared('asset-first'), prepared(null), prepared('asset-third')],
+          })).toEqual([['first', true, 'asset-first'], ['second', true, null], ['third', true, 'asset-third']]);
+        });
+
+        it('pairs a clip whose place the run does not say by its place in the answer, as before', async () => {
+          expect(await sentClips({
+            owner: true, clips: [clip('first'), clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
+          })).toEqual([['first', true, 'asset-first'], ['second', true, 'asset-second']]);
+        });
+      });
+
       // The layout role (owner, 2026-12-20). Its rules have unit tests of their own
       // (`creator-layout-reference.test.ts`, `use-remix-source-read.test.tsx`): these hold the page to them.
       describe('of a layout run, or with a clip marked as the layout', () => {

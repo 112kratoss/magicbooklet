@@ -185,6 +185,7 @@ import {
     getRemixResultReferenceLabel,
     isRemixResultReference,
     readRemixInputSlots,
+    remixClipAssetIndex,
     remixSlotsInputSide,
     withoutRemixInputSlot,
     remixSourcePostField,
@@ -2969,7 +2970,7 @@ function VideoCreator({
                             // The quote refuses a clip with no length, and only a
                             // fresh upload is measured here.
                             durationSeconds: item.durationSeconds ?? null,
-                            seedanceAsset: restoredSeedanceAssets?.videos?.[index] ?? undefined,
+                            seedanceAsset: restoredSeedanceAssets?.videos?.[remixClipAssetIndex(bundle, item, index)] ?? undefined,
                         } : null }))
                     : (settings?.referenceVideoUrls ?? []).map((value, index) => {
                         // An older run kept a prepared clip's asset id in its list. The

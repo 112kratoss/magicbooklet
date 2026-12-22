@@ -110,6 +110,24 @@ export function createRestoredRemixAssetState(
   };
 }
 
+/**
+ * Which entry of a remix's list of prepared Seedance clips (`seedanceAssets.videos` of its settings)
+ * is the one of the clip at `index` of its answer. The owner's settings hold the run's own list, an
+ * entry for each clip it was sent, so the clip's place in the run finds it: the answer leaves out a
+ * clip that was never kept, and by its place in the answer the next clip went out as the lost one's
+ * asset (PR 1142's review). Anyone else's list was cut to the clips they are handed, in the answer's
+ * order (`preparedSeedanceAssetIdsFor`), and a clip whose place the run does not say has only that.
+ */
+export function remixClipAssetIndex(
+  bundle: Pick<RemixSourceBundle, 'inputMedia'>,
+  clip: Pick<RemixResolvedAsset, 'runPlace'>,
+  index: number,
+): number {
+  // The kept rows go to the run's owner alone.
+  const isOwners = bundle.inputMedia !== undefined;
+  return isOwners && clip.runPlace !== undefined ? clip.runPlace : index;
+}
+
 export function getRemixResultReferenceLabel(title: string): string {
   const trimmedTitle = title.trim();
   return `Original result${trimmedTitle ? ` · ${trimmedTitle}` : ''}`;

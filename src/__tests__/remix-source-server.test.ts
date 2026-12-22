@@ -1380,6 +1380,28 @@ describe('the place each reference clip had in its run', () => {
     });
   });
 
+  // What the video creator pairs a prepared clip by (`remixClipAssetIndex`).
+  it('comes with the run’s whole list of prepared clips for its owner, and with a list cut to the clips they are handed for anyone else', async () => {
+    const asset = (name: string) => createSeedanceAssetMetadata({ assetId: `asset-${name}`, assetType: 'Video', status: 'active', sourceUrl: signed(name) });
+    mocks.generation = {
+      ...mocks.generation,
+      workflow_settings: { ...(mocks.generation?.workflow_settings as object), seedanceAssets: { images: [], videos: ['layout', 'style', 'third'].map(asset), audios: [] } },
+    };
+    // The first clip was never kept.
+    keep(STYLE, THIRD);
+    const listed = (bundle: Awaited<ReturnType<typeof loadRemixSourceBundle>>) => ({
+      rows: bundle.inputMedia?.length,
+      clips: bundle.inputs.video?.referenceVideos?.map((clip) => [clip.label, clip.runPlace]),
+      assets: (bundle.workflowSettings.seedanceAssets as { videos: Array<{ assetId: string } | null> }).videos.map((entry) => entry?.assetId),
+    });
+    expect(listed(await loadRemixSourceBundle(request(), 'gen-1')))
+      .toEqual({ rows: 2, clips: [['style', 1], ['third', 2]], assets: ['asset-layout', 'asset-style', 'asset-third'] });
+
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, basis: 'public', post: EXPOSED_POST, includeSharedInputMedia: true, recipeEntitled: false, recipe: null });
+    expect(listed(await loadRemixSourceBundle(request('post-verified'), 'gen-1')))
+      .toEqual({ rows: undefined, clips: [['style', 1], ['third', 2]], assets: ['asset-style', 'asset-third'] });
+  });
+
   it('is the rows’ own order where none of them names a clip the run was sent, and all were kept', async () => {
     // A finished Seedance 2.5 preview keeps the preview's settings, and its rows name the preview's copies.
     const finished = [LAYOUT, STYLE, THIRD].map((clip, index) => ({
