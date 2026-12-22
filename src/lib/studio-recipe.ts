@@ -4,10 +4,13 @@
  * a first frame when one is needed, films it, and after a refusal writes and films again. What is a
  * template's own it reads from the run's recipe, found by the name in the run's `template` column.
  *
- * To add a template: its recipe in a file of its own (`studio-recipe-<id>.ts`), one line in
- * `studio-recipes.ts`, the words its screens say in a policy module of its own beside
- * `ugc-mobile/lib/anime-studio-policy/`, and a card and a screen on each side. The runs table takes
- * a new template without a migration.
+ * To add a template: its recipe in a file of its own (`studio-recipe-<id>.ts`) and a line in
+ * `studio-recipes.ts`; the words its screens say in a policy module of its own beside
+ * `ugc-mobile/lib/anime-studio-policy/`; and on each side its own box on the shared page and a line
+ * in the list of cards. Those are `useStudioRun.ts`, `StudioTemplatePage.tsx` and
+ * `studio-template-cards.ts` in `src/components/templates/`, and in `ugc-mobile/`
+ * `lib/use-studio-run.ts`, `components/studio-template-screen.tsx` and
+ * `components/studio-template-cards.tsx`. The runs table takes a new template without a migration.
  */
 
 import type { AnimeStudioScene, AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
