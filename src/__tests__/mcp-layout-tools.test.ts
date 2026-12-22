@@ -13,11 +13,13 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import * as shotReport from '@/lib/layout-shot-report';
-import { LAYOUT_AXES_WORDS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
+import { LAYOUT_AXES_WORDS, LAYOUT_EXPORT_WAIT_MAX_SECONDS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import {
+  MCP_GENERATION_WAIT_MAX_SECONDS,
   MCP_POSTS_SERVER_INSTRUCTIONS,
   MCP_POSTS_TOOL_NAMES,
   MCP_SERVER_INSTRUCTIONS,
+  MCP_TOOLS,
   defaultMcpToolServices,
   mcpToolsFor,
   runMcpTool,
@@ -25,6 +27,8 @@ import {
   type McpToolContext,
 } from '@/lib/mcp-server-service';
 import { MCP_RESULT_CHARACTER_CAP } from '@/lib/mcp-tool-results';
+import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
+import { parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
 
 import {
   LAYOUT_TEST_PROJECT as LAYOUT,
@@ -64,7 +68,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
   const user = fakeLayoutSupabase({
     tables: {
       layout_projects: () => ({ data: missing ? [] : [row] }),
-      layout_project_revisions: (query) => ({ data: query.order ? [{ actor: lastActor, updated_at: '2026-12-22T10:00:00+00:00' }] : history }),
+      layout_project_revisions: (query) => ({ data: query.order ? [{ doc_version: 4, actor: lastActor, updated_at: '2026-12-22T10:00:00+00:00' }] : history }),
     },
   });
   const service = fakeLayoutSupabase({
@@ -91,7 +95,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
     onToolCall: (record) => records.push(record),
   };
   const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const tool = MCP_LAYOUT_TOOLS.find((candidate) => candidate.name === name)!;
+    const tool = MCP_TOOLS.find((candidate) => candidate.name === name)!;
     const result = await runMcpTool(tool, tool.inputSchema.parse(args), context);
     return {
       failed: result.isError === true,
@@ -105,7 +109,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
 describe('the layout tools an agent is offered', () => {
   it('are on the full server only, and the posting server says nothing of layouts', () => {
     const names = MCP_LAYOUT_TOOLS.map((tool) => tool.name);
-    expect(names).toEqual(['list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout']);
+    expect(names).toEqual(['list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export']);
     expect(mcpToolsFor('full').map((tool) => tool.name)).toEqual(expect.arrayContaining(names));
     for (const name of names) expect(MCP_POSTS_TOOL_NAMES).not.toContain(name);
     expect(MCP_POSTS_SERVER_INSTRUCTIONS).not.toMatch(/layout/iu);
@@ -447,6 +451,102 @@ describe('edit_layout', () => {
   });
 });
 
+describe('a clip of a layout, asked for and waited for', () => {
+  const REQUEST = '4d400000-0000-4000-8000-000000000004';
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: REQUEST, project_id: LAYOUT, doc_version: 4, scene_id: 'sc1', shot_id: 'sh1', status: 'pending', error_code: null, export_id: null,
+    created_at: '2026-12-22T10:00:00Z', expires_at: '2026-12-22T10:10:00Z', ...over,
+  });
+  const STUDIO = `${SITE}/create-layout?id=${LAYOUT}`;
+
+  it('is asked for as the agent that asks, and says the studio must be open', async () => {
+    const { call, service, records } = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } });
+    const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, shot_id: 'sh1', idempotency_key: KEY });
+    expect(data).toMatchObject({ export_request_id: REQUEST, layout_id: LAYOUT, doc_version: 4, shot_id: 'sh1', status: 'pending', settled: false, idempotent_replay: false, studio_url: STUDIO });
+    expect(text).toContain(`ask the person to open ${STUDIO}`);
+    expect(service.rpcCalls[0]!.args).toMatchObject({ p_user_id: USER, p_client_id: 'client-claude', p_request_key: KEY });
+    expect(records).toEqual([expect.objectContaining({ tool: 'request_layout_export', outcome: 'ok' })]);
+  });
+
+  it('is refused with what to do instead', async () => {
+    const refused = async (answer: unknown, args = {}) =>
+      (await harness({ rpc: { request_layout_export: () => ({ data: answer }) } }).call('request_layout_export', { layout_id: LAYOUT, ...args })).data.error;
+    expect(await refused(null, { shot_id: 'sh9' })).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('Its shots: sh1') });
+    expect(await refused({ status: 'busy', request: row({ shot_id: 'sh2' }) })).toMatchObject({ code: 'LAYOUT_EXPORT_BUSY', export_request_id: REQUEST });
+    expect(await refused({ status: 'key_reused' })).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await refused({ status: 'version_moved' })).toMatchObject({ code: 'LAYOUT_VERSION_CONFLICT' });
+    expect(await refused({ status: 'limit', limit: 20 })).toMatchObject({ code: 'RATE_LIMITED', limit: 20, reset_at: '2026-12-23T00:00:00.000Z', studio_url: STUDIO });
+    expect(await refused({ status: 'not_found' })).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  /** A wait whose clock moves only as it sleeps, over the statuses in turn (the last one stays). */
+  const waiting = (statuses: Array<Record<string, unknown>>, clip: unknown = { kind: 'gone' }) => {
+    const h = harness({ rpc: { read_layout_export_request: () => ({ data: { status: 'read', request: row(statuses.length > 1 ? statuses.shift() : statuses[0]) } }) } });
+    let clock = 0;
+    const sleep = vi.fn(async (ms: number) => {
+      clock += ms;
+    });
+    Object.assign(h.context.services, { now: () => clock, sleep, readRequestedLayoutClip: vi.fn(async () => clip) });
+    return { ...h, sleep, wait: (seconds?: number) => h.call('get_layout_export', { export_request_id: REQUEST, ...(seconds === undefined ? {} : { wait_seconds: seconds }) }) };
+  };
+
+  it('is waited for as long as was asked, and no longer', async () => {
+    const h = waiting([{}]);
+    const { data, text } = await h.wait(10);
+    expect(h.sleep.mock.calls.map(([ms]) => ms)).toEqual([3000, 3000, 3000, 1000]);
+    expect(data).toMatchObject({ status: 'pending', settled: false, studio_url: STUDIO });
+    expect(text).toContain(`open ${STUDIO}`);
+    const once = waiting([{}]);
+    await once.wait();
+    expect(once.sleep).not.toHaveBeenCalled();
+    expect(LAYOUT_EXPORT_WAIT_MAX_SECONDS).toBe(MCP_GENERATION_WAIT_MAX_SECONDS);
+    expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/studio is making the clip/u);
+  });
+
+  it('comes as an input create_media takes, with what the prompt opens with', async () => {
+    const path = `uploads/${USER}/clip.mp4`;
+    const h = waiting([{}, { status: 'claimed' }, { status: 'done', export_id: REVISION }], {
+      kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600,
+      export: { shotId: 'sh1', durationS: 7, fps: 24, aspect: '16:9', width: 1280, height: 720, clipBytes: 900, clipPath: path },
+    });
+    const { data, text } = await h.wait(30);
+    expect(h.sleep).toHaveBeenCalledTimes(2);
+    expect(data).toMatchObject({ status: 'done', settled: true, input: { url: 'https://signed.test/clip', storage_path: path }, kind: 'video', duration_s: 7, aspect: '16:9', prompt_opening: { model_id: 'seedance-2-5' } });
+    expect(text).toContain(data.prompt_opening.text);
+
+    // Handed on as it came: through create_media's own schema, and what a start reads of its request.
+    const start = vi.fn<(input: { readRequestBody: () => Promise<unknown> }) => Promise<unknown>>(async () => ({ ok: true, status: 200, body: { predictionId: 'task-1' } }));
+    Object.assign(h.context.services, { postUnifiedGenerationForRoute: start, sumAgentSpendSince: async () => 0 });
+    const run = await h.call('create_media', {
+      kind: 'video', model_id: data.prompt_opening.model_id, catalog_revision: 'rev-1', prompt: data.prompt_opening.text,
+      inputs: [{ slot: 'videoReferences', kind: data.kind, ...data.input, duration_seconds: data.duration_s }],
+      expected_cost_credits: 40, idempotency_key: 'run-1',
+    });
+    expect(run.failed, run.text).toBe(false);
+    const [input] = parseUnifiedGenerationRequest(await start.mock.calls[0]![0].readRequestBody() as Record<string, unknown>).inputs;
+    expect(input).toMatchObject({ slot: 'videoReferences', kind: 'video', url: 'https://signed.test/clip', storagePath: path, durationSeconds: 7 });
+    // The run copies the file from there only where the path is its creator's own staged one.
+    expect(parseCanonicalStorageLocation(input!.storagePath ?? '', { allowedBuckets: ['uploads'], ownerUserId: USER })).toMatchObject({ bucket: 'uploads' });
+  });
+
+  it('never ends without saying what to do: the studio to open, or the person to ask', async () => {
+    const why = async (status: string, error_code: string) => (await waiting([{ status, error_code }]).wait(45));
+    const none = await why('expired', 'no_editor');
+    expect(none.failed).toBe(false);
+    expect(none.data).toMatchObject({ status: 'expired', settled: true, reason: 'no_editor', studio_url: STUDIO });
+    expect(none.text).toMatch(/The studio must be open on this layout/u);
+    expect(none.text).toContain(STUDIO);
+    expect((await why('expired', 'editor_gone')).text).toContain(STUDIO);
+    expect((await why('failed', 'stopped')).text).toMatch(/person stopped it.*Ask them before/u);
+    expect((await why('failed', 'unsupported')).text).toMatch(/Chrome or Edge/u);
+    expect((await why('failed', 'layout_changed')).text).toMatch(/as it is now/u);
+    expect((await why('failed', 'editor_busy')).text).toMatch(/Ask them to finish/u);
+    expect((await why('failed', 'store_failed')).text).toContain(STUDIO);
+    expect((await waiting([{ status: 'done' }]).wait()).data).toMatchObject({ status: 'done', reason: 'clip_gone' });
+    expect((await waiting([{ status: 'done' }], { kind: 'unavailable' }).wait()).data.error).toMatchObject({ code: 'UNAVAILABLE' });
+  });
+});
+
 describe('every layout tool', () => {
   it('is counted per account before it reads or writes anything', async () => {
     const calls: Array<[string, Record<string, unknown>]> = [
@@ -455,6 +555,8 @@ describe('every layout tool', () => {
       ['create_layout', { idempotency_key: KEY }],
       ['get_layout', { layout_id: LAYOUT }],
       ['edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [walk] }],
+      ['request_layout_export', { layout_id: LAYOUT }],
+      ['get_layout_export', { export_request_id: KEY }],
     ];
     expect(calls.map(([name]) => name)).toEqual(MCP_LAYOUT_TOOLS.map((tool) => tool.name));
     for (const [name, args] of calls) {

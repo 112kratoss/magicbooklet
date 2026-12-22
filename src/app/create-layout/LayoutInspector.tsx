@@ -8,14 +8,13 @@ import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@
 import { isKitAsset, sceneOf, selectionSubjectIds } from '@/lib/layout-view-host';
 
 import {
-  STUDIO_FIELD_STYLE,
   STUDIO_PAIR_STYLE,
   STUDIO_SECTION_STYLE,
   STUDIO_SWATCH_GRID_STYLE,
   STUDIO_SWATCH_ON_STYLE,
   STUDIO_SWATCH_STYLE,
 } from './layout-studio-styles';
-import { StudioField, StudioNumberField, StudioSectionTitle } from './LayoutStudioFields';
+import { StudioField, StudioNumberField, StudioSectionTitle, useHeldField } from './LayoutStudioFields';
 
 type Gizmo = 'translate' | 'rotate';
 
@@ -40,6 +39,7 @@ export default function LayoutInspector() {
   });
   const gizmo = useLayoutStudio((state) => state.gizmo);
   const words = LAYOUT_STUDIO_WORDS.inspector;
+  const held = useHeldField();
 
   let body: React.ReactNode;
   if (!entity) {
@@ -63,7 +63,7 @@ export default function LayoutInspector() {
               placeholder={words.namePlaceholder}
               maxLength={40}
               className="ui-focus-ring"
-              style={STUDIO_FIELD_STYLE}
+              {...held}
               data-layout-studio-field="name"
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur();

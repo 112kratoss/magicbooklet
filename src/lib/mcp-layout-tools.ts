@@ -19,9 +19,17 @@ import { LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-d
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
-import { LAYOUT_STORAGE_LIMITS, type LayoutProject, type LayoutProjectListItem } from '@/lib/layout-projects';
+import {
+  LAYOUT_EXPORT_REQUEST_LIMITS,
+  LAYOUT_STORAGE_LIMITS,
+  type LayoutExportRequestRecord,
+  type LayoutProject,
+  type LayoutProjectListItem,
+} from '@/lib/layout-projects';
 import type { McpToolContext, McpToolDefinition } from '@/lib/mcp-server-service';
 import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
+
+import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 
 /**
  * Layout Studio's tools on the full MCP server (`/api/mcp`): an agent stages a shot in 3D, grey
@@ -36,7 +44,8 @@ import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mc
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And no
  * tool answers a picture: this server draws nothing, so an agent reads the shot report instead,
- * and the person opens the studio to look and to export the clip.
+ * and the person opens the studio to look. A clip is drawn there too: `request_layout_export` asks
+ * for one, a studio the person has open makes it, and `get_layout_export` hands it over as an input.
  */
 
 /** How the layout tools place things, as the engine has it (`headingOf(dir) = atan2(-x, -z)`). */
@@ -51,7 +60,7 @@ const MARKS_HOLD_MORE_WORDS =
 
 /** The full server's words for the layouts (`MCP_SERVER_INSTRUCTIONS`). */
 export const MCP_LAYOUT_INSTRUCTIONS = [
-  'Flow for a 3D layout, which stages a shot before it is made (grey stand-ins, a camera and a timeline, private to the creator, no credits spent): list_layout_assets for what there is and for an operation\'s fields → create_layout → edit_layout with the doc_version of the last answer, reading the report it returns → give the person studio_url, where they see it move and export the clip.',
+  'Flow for a 3D layout, which stages a shot before it is made (grey stand-ins, a camera and a timeline, private to the creator, no credits spent): list_layout_assets for what there is and for an operation\'s fields → create_layout → edit_layout with the doc_version of the last answer, reading the report it returns → give the person studio_url, where they see it move and export the clip. To use the clip in a run yourself: with the studio open on their computer, request_layout_export → get_layout_export with wait_seconds → create_media with its input as a reference video.',
   LAYOUT_AXES_WORDS,
   WORDS_ARE_CONTENT,
 ].join(' ');
@@ -481,7 +490,7 @@ const editLayoutTool = defineTool({
     'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks to be at and motions to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
     'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done. A refusal names the operation and why.',
-    'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page shows your change once they reload it: tell them. Ask before you clear or replace what they staged themselves.',
+    'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -521,6 +530,186 @@ const editLayoutTool = defineTool({
   },
 });
 
+/** As get_generation waits (`mcp-server-service.ts`, whose values a test holds these to). */
+export const LAYOUT_EXPORT_WAIT_MAX_SECONDS = 45;
+const LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS = 30;
+const LAYOUT_EXPORT_POLL_MS = 3_000;
+
+const requestFacts = (request: LayoutExportRequestRecord, context: McpToolContext) => ({
+  export_request_id: request.id,
+  layout_id: request.projectId,
+  doc_version: request.docVersion,
+  shot_id: request.shotId,
+  status: request.status,
+  settled: request.status !== 'pending' && request.status !== 'claimed',
+  expires_at: request.expiresAt,
+  studio_url: studioUrl(context, request.projectId),
+});
+
+/** Why there is no clip, and what an agent does about it. */
+function noClipWords(request: LayoutExportRequestRecord, url: string): string {
+  switch (request.errorCode) {
+    case 'stopped':
+      return 'The person stopped it in the studio. Ask them before you request it again.';
+    case 'unsupported':
+      return `The browser the studio is open in cannot make a clip. Ask the person to open ${url} in Chrome or Edge on a computer, then request it again.`;
+    case 'layout_changed':
+      return 'The layout changed before the clip was drawn. Request it again for the layout as it is now.';
+    case 'editor_busy':
+      return 'The person was in the middle of something in the studio, such as a field they were typing in, and it is never taken from under them. Ask them to finish, then request it again.';
+    case 'no_editor':
+      return `No studio took it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. The studio must be open on this layout: ask the person to open ${url} on a computer and keep it in front, with nothing unsaved, then request it again.`;
+    case 'editor_gone':
+      return `The studio began it and went away before the clip was stored. Ask the person to open ${url} again and keep it open, then request it again.`;
+    default:
+      return `The studio could not make or store the clip. Request it again once; if it fails again, ask the person to export it at ${url}.`;
+  }
+}
+
+/** Whose drawing a request waits for, said while it waits. */
+const studioMustBeOpen = (url: string): string =>
+  `The creator's own browser draws it, so the studio must be open on this layout: ask the person to open ${url} on a computer and bring it to the front.`;
+
+const requestLayoutExportTool = defineTool({
+  name: 'request_layout_export',
+  title: 'Ask for a layout\'s clip',
+  description: [
+    'Ask for the video clip of one shot of a layout: the grey reference a video model follows for camera, positions and timing.',
+    'An open studio draws it, not this server, so the person must have studio_url open on a computer; it says there that you asked, and they can stop it.',
+    `Then call get_layout_export with the export_request_id. A request nobody takes in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes expires. One clip a layout at a time, of the layout as it is now, ${LAYOUT_EXPORT_REQUEST_LIMITS.perDay} a day. It spends no credits.`,
+  ].join(' '),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: z.strictObject({
+    layout_id: LAYOUT_ID,
+    shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('Default: the first shot.'),
+    idempotency_key: CREATE_KEY.optional().describe('Only to retry this exact call, as in create_layout.'),
+  }),
+  async handle({ layout_id: layoutId, shot_id: shotId, idempotency_key: requestKey }, context) {
+    const limited = await refuseOverLimit(context, AGENT_LAYOUT_WRITE_RATE_LIMIT);
+    if (limited) return limited;
+    const result = await context.services.requestLayoutExport({
+      supabase: context.createUserSupabase(),
+      serviceClient: context.createAdminSupabase(),
+      userId: context.userId,
+      clientId: context.clientId,
+      projectId: layoutId,
+      shotId,
+      requestKey,
+    });
+    const url = studioUrl(context, layoutId);
+    if (result.ok) {
+      const facts = requestFacts(result.request, context);
+      return toolSuccess(
+        [
+          `${result.replayed ? 'This clip was already asked for' : 'Asked for the clip'}: request ${facts.export_request_id}, shot ${facts.shot_id} at doc_version ${facts.doc_version}, ${facts.status}. No credits were spent.`,
+          facts.settled ? '' : studioMustBeOpen(url),
+          `Call get_layout_export with export_request_id ${facts.export_request_id} and wait_seconds ${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS}. Do not edit the layout until it is made.`,
+        ].filter(Boolean).join('\n'),
+        { ...facts, idempotent_replay: result.replayed },
+      );
+    }
+    switch (result.kind) {
+      case 'service':
+        return serviceRefusal(result.failure, layoutId);
+      case 'noShot':
+        return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `This layout has no shot_id ${JSON.stringify(shotId)}. Its shots: ${result.shots.join(', ')}.`, { layout_id: layoutId, doc_version: result.docVersion });
+      case 'busy': {
+        const open = requestFacts(result.request, context);
+        return toolFailure('LAYOUT_EXPORT_BUSY', `Another clip of this layout is still being made (shot ${open.shot_id}): one at a time. Wait for it with get_layout_export, then ask again.`, open);
+      }
+      case 'keyReused':
+        return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'This idempotency_key already asked for another clip. Leave it out, or make a new one.', { layout_id: layoutId });
+      case 'moving':
+        return toolFailure('LAYOUT_VERSION_CONFLICT', 'The layout is being changed right now, so nothing was asked for. Try again in a moment.', { layout_id: layoutId });
+      case 'limit': {
+        const resetAt = new Date(context.services.now());
+        resetAt.setUTCHours(24, 0, 0, 0);
+        return toolFailure(
+          MCP_ERROR_CODES.RATE_LIMITED,
+          `Agents have asked for ${result.limit} layout clips of this creator's today, the most a UTC day takes. The person can export the clip themselves at ${url}.`,
+          { layout_id: layoutId, limit: result.limit, reset_at: resetAt.toISOString(), studio_url: url },
+        );
+      }
+    }
+  },
+});
+
+/** The lines a prompt opens with to say what the clip is, for the model documented to follow one. */
+const CLIP_MODEL_ID = LAYOUT_DOCUMENTED_MODEL_IDS[0]!;
+const CLIP_PROMPT_OPENING = layoutRoleLines(layoutGrammarForModel(CLIP_MODEL_ID)!);
+
+const getLayoutExportTool = defineTool({
+  name: 'get_layout_export',
+  title: 'Wait for a layout\'s clip',
+  description: [
+    `Read a clip asked for with request_layout_export. Pass wait_seconds (${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS} suggested, ${LAYOUT_EXPORT_WAIT_MAX_SECONDS} at most), and call again while settled is false; tell the person if their studio must be opened.`,
+    'Once status is done, input (url and storage_path) goes into create_media.inputs[] as a reference video, in the slot get_model names. It is temporary, so quote and create soon. This spends no credits; the run does.',
+  ].join(' '),
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  inputSchema: z.object({
+    export_request_id: z.uuid(),
+    wait_seconds: z.int().min(0).max(LAYOUT_EXPORT_WAIT_MAX_SECONDS).optional(),
+  }),
+  async handle({ export_request_id: requestId, wait_seconds: waitSeconds = 0 }, context) {
+    const { services } = context;
+    const limited = await refuseOverLimit(context, AGENT_LAYOUT_READ_RATE_LIMIT);
+    if (limited) return limited;
+    const serviceClient = context.createAdminSupabase();
+    const deadline = services.now() + waitSeconds * 1000;
+    let request: LayoutExportRequestRecord;
+    for (;;) {
+      const read = await services.readLayoutExportRequest({ serviceClient, userId: context.userId, requestId });
+      if (!read.ok) {
+        return read.status === 404
+          ? toolFailure(MCP_ERROR_CODES.NOT_FOUND, 'No such export request is the creator\'s. request_layout_export makes one.', { export_request_id: requestId })
+          : toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The request could not be read right now. Try again in a moment.', { export_request_id: requestId });
+      }
+      request = read.body.request;
+      const remaining = deadline - services.now();
+      if ((request.status !== 'pending' && request.status !== 'claimed') || remaining <= 0) break;
+      await services.sleep(Math.min(LAYOUT_EXPORT_POLL_MS, remaining));
+    }
+
+    const facts = requestFacts(request, context);
+    const again = `Call get_layout_export again with wait_seconds ${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS}.`;
+    if (request.status === 'pending') {
+      return toolSuccess(`No studio has taken the request yet; it waits until ${request.expiresAt}. ${studioMustBeOpen(facts.studio_url)} ${again}`, facts);
+    }
+    if (request.status === 'claimed') return toolSuccess(`The person's studio is making the clip. ${again}`, facts);
+    if (request.status !== 'done') {
+      return toolSuccess(`There is no clip. ${noClipWords(request, facts.studio_url)}`, { ...facts, reason: request.errorCode });
+    }
+
+    const clip = await services.readRequestedLayoutClip({ supabase: context.createUserSupabase(), serviceClient, userId: context.userId, request });
+    if (clip.kind === 'unavailable') return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The clip was made and could not be read right now. Try again in a moment.', facts);
+    if (clip.kind === 'gone') {
+      return toolSuccess('The clip was made and is no longer stored: a run used it, or it lay unused too long. Request it again.', { ...facts, reason: 'clip_gone' });
+    }
+    const { export: made } = clip;
+    return toolSuccess(
+      [
+        `The clip is made: shot ${made.shotId}, ${made.durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
+        `Send input's url and storage_path in create_media.inputs[] as a reference video, in the slot get_model names. ${CLIP_MODEL_ID} is the model documented to follow such a clip; ask for the clip's length and aspect.`,
+        `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
+        `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored.`,
+      ].join('\n'),
+      {
+        ...facts,
+        input: { url: clip.url, storage_path: made.clipPath },
+        kind: 'video',
+        duration_s: made.durationS,
+        fps: made.fps,
+        aspect: made.aspect,
+        width: made.width,
+        height: made.height,
+        bytes: made.clipBytes,
+        url_expires_in_seconds: clip.expiresInSeconds,
+        prompt_opening: { model_id: CLIP_MODEL_ID, text: CLIP_PROMPT_OPENING },
+      },
+    );
+  },
+});
+
 /** In the order an agent uses them; the registry appends them after the others. */
 export const MCP_LAYOUT_TOOLS: ReadonlyArray<McpToolDefinition> = [
   listLayoutAssetsTool,
@@ -528,4 +717,6 @@ export const MCP_LAYOUT_TOOLS: ReadonlyArray<McpToolDefinition> = [
   createLayoutTool,
   getLayoutTool,
   editLayoutTool,
+  requestLayoutExportTool,
+  getLayoutExportTool,
 ];

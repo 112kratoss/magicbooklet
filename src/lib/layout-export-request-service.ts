@@ -1,0 +1,312 @@
+import 'server-only';
+
+import { randomUUID } from 'node:crypto';
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import { findAgentOAuthClient } from '@/lib/agent-oauth-store';
+import { logBackendError } from '@/lib/backend-logger';
+import { readLayoutExport } from '@/lib/layout-export-service';
+import { isLayoutRowId, readLayoutProject, type LayoutServiceResult } from '@/lib/layout-project-service';
+import {
+  LAYOUT_EXPORT_FAILURES,
+  LAYOUT_EXPORT_REQUEST_LIMITS,
+  type LayoutExportFailure,
+  type LayoutExportRecord,
+  type LayoutExportRequestNotice,
+  type LayoutExportRequestRecord,
+  type LayoutExportRequestStatus,
+} from '@/lib/layout-projects';
+import { createTemporaryMediaReadUrl } from '@/lib/temporary-media-read-url';
+
+/**
+ * A layout clip an agent asks for (`layout_export_requests`). The server draws nothing: a request
+ * waits ten minutes for an open Layout Studio that holds the layout as it was asked for, which
+ * claims it, draws the shot as it draws a creator's own export, stores the clip the same way
+ * (`layout-export-service.ts`) and finishes the request with the clip's record. One request a
+ * layout at a time, a number a day for an account's agents together.
+ *
+ * The studio hears of a request in its question where the layout is (`openLayoutExportRequest`,
+ * a plain read), and the agent waits on `readLayoutExportRequest`. What has lapsed is settled in
+ * the database by whichever function looks next, so nothing runs on a clock.
+ */
+
+type RequestRow = {
+  id: string;
+  project_id: string;
+  doc_version: number;
+  scene_id: string;
+  shot_id: string;
+  status: LayoutExportRequestStatus;
+  error_code: string | null;
+  export_id: string | null;
+  created_at: string;
+  expires_at: string;
+};
+
+const toNotice = (row: Pick<RequestRow, 'id' | 'doc_version' | 'scene_id' | 'shot_id'>): LayoutExportRequestNotice => ({
+  id: row.id,
+  docVersion: row.doc_version,
+  sceneId: row.scene_id,
+  shotId: row.shot_id,
+});
+
+/** Without the claim's token, which is the studio's that holds it. */
+const toRecord = (row: RequestRow): LayoutExportRequestRecord => ({
+  ...toNotice(row),
+  projectId: row.project_id,
+  status: row.status,
+  errorCode: row.error_code,
+  exportId: row.export_id,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+});
+
+type FunctionAnswer = { status?: string; request?: RequestRow; replayed?: boolean; doc_version?: number; limit?: number };
+
+const failed = (what: string) =>
+  ({ ok: false, status: 500, body: { error: `Failed to ${what}.`, code: 'LAYOUT_STORAGE_FAILED' } }) as const;
+
+const NOT_FOUND = {
+  ok: false,
+  status: 404,
+  body: { error: 'Export request not found.', code: 'LAYOUT_EXPORT_REQUEST_NOT_FOUND' },
+} as const;
+
+/* ------------------------------------------- the agent's side ------------------------------------------- */
+
+export type LayoutExportRequestResult =
+  /** `replayed`: the key had made it, or the same clip was already asked for and is still open. */
+  | { ok: true; request: LayoutExportRequestRecord; replayed: boolean }
+  | { ok: false; kind: 'noShot'; docVersion: number; shots: string[] }
+  /** Another clip of this layout is still open: one at a time. */
+  | { ok: false; kind: 'busy'; request: LayoutExportRequestRecord }
+  | { ok: false; kind: 'keyReused' }
+  | { ok: false; kind: 'limit'; limit: number }
+  /** The layout kept moving under the request. */
+  | { ok: false; kind: 'moving' }
+  | { ok: false; kind: 'service'; failure: Extract<LayoutServiceResult<never>, { ok: false }> };
+
+/** Asks for a clip of a shot of the layout as it stands now. With no shot named, the first. */
+export async function requestLayoutExport({
+  supabase,
+  serviceClient,
+  userId,
+  clientId,
+  projectId,
+  shotId,
+  requestKey = randomUUID(),
+}: {
+  supabase: SupabaseClient;
+  serviceClient: SupabaseClient;
+  userId: string;
+  /** The OAuth client that asks, whose name the studio shows. */
+  clientId: string | null;
+  projectId: string;
+  shotId?: string;
+  requestKey?: string;
+}): Promise<LayoutExportRequestResult> {
+  // Twice at most: a save that lands between the read and the request is read once more.
+  for (let tries = 0; tries < 2; tries++) {
+    const read = await readLayoutProject({ supabase, userId, projectId });
+    if (!read.ok) return { ok: false, kind: 'service', failure: read };
+    const { doc, docVersion } = read.body.layout;
+    const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => ({ sceneId: scene.id, shotId: shot.id })));
+    const wanted = shotId === undefined ? shots[0] : shots.find((shot) => shot.shotId === shotId);
+    if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots: shots.map((shot) => shot.shotId) };
+
+    const { data, error } = await serviceClient.rpc('request_layout_export', {
+      p_user_id: userId,
+      p_project_id: projectId,
+      p_request_key: requestKey,
+      p_client_id: clientId,
+      p_doc_version: docVersion,
+      p_scene_id: wanted.sceneId,
+      p_shot_id: wanted.shotId,
+      p_per_day: LAYOUT_EXPORT_REQUEST_LIMITS.perDay,
+      p_keep: LAYOUT_EXPORT_REQUEST_LIMITS.kept,
+    });
+    const answer = data as FunctionAnswer | null;
+    if (error || !answer) {
+      logBackendError('failed_to_request_layout_export', { error });
+      return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+    }
+    if (answer.status === 'requested' && answer.request) {
+      return { ok: true, request: toRecord(answer.request), replayed: answer.replayed === true };
+    }
+    if (answer.status === 'busy' && answer.request) return { ok: false, kind: 'busy', request: toRecord(answer.request) };
+    if (answer.status === 'key_reused') return { ok: false, kind: 'keyReused' };
+    if (answer.status === 'limit') return { ok: false, kind: 'limit', limit: answer.limit ?? LAYOUT_EXPORT_REQUEST_LIMITS.perDay };
+    if (answer.status === 'not_found') {
+      return { ok: false, kind: 'service', failure: { ok: false, status: 404, body: { error: 'Layout not found.', code: 'LAYOUT_NOT_FOUND' } } };
+    }
+    if (answer.status !== 'version_moved') {
+      logBackendError('unexpected_request_layout_export_answer', { status: answer.status });
+      return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+    }
+  }
+  return { ok: false, kind: 'moving' };
+}
+
+/** A request as it stands now. */
+export async function readLayoutExportRequest({
+  serviceClient,
+  userId,
+  requestId,
+}: {
+  serviceClient: SupabaseClient;
+  userId: string;
+  requestId: string;
+}): Promise<LayoutServiceResult<{ request: LayoutExportRequestRecord }>> {
+  if (!isLayoutRowId(requestId)) return NOT_FOUND;
+  const { data, error } = await serviceClient.rpc('read_layout_export_request', { p_user_id: userId, p_request_id: requestId });
+  const answer = data as FunctionAnswer | null;
+  if (error || !answer) {
+    logBackendError('failed_to_read_layout_export_request', { error });
+    return failed('read the export request');
+  }
+  if (answer.status !== 'read' || !answer.request) return NOT_FOUND;
+  return { ok: true, status: 200, body: { request: toRecord(answer.request) } };
+}
+
+export type RequestedLayoutClip =
+  | { kind: 'ready'; export: LayoutExportRecord; url: string; expiresInSeconds: number }
+  /** The clip was made and is no longer stored: used by a run, reclaimed, or its record pruned. */
+  | { kind: 'gone' }
+  | { kind: 'unavailable' };
+
+/** The clip of a request that is done, as an input a run takes: its staged path and a signed URL. */
+export async function readRequestedLayoutClip({
+  supabase,
+  serviceClient,
+  userId,
+  request,
+  signReadUrl = createTemporaryMediaReadUrl,
+}: {
+  supabase: SupabaseClient;
+  serviceClient: SupabaseClient;
+  userId: string;
+  request: Pick<LayoutExportRequestRecord, 'exportId' | 'projectId'>;
+  signReadUrl?: typeof createTemporaryMediaReadUrl;
+}): Promise<RequestedLayoutClip> {
+  if (request.exportId === null) return { kind: 'gone' };
+  const read = await readLayoutExport({ supabase, serviceClient, userId, exportId: request.exportId, projectId: request.projectId });
+  if (!read.ok) return { kind: read.status === 404 || read.status === 410 ? 'gone' : 'unavailable' };
+  const record = read.body.export;
+  const signed = await signReadUrl({ body: { storagePath: record.clipPath }, userId, client: serviceClient as never });
+  if (!signed.ok) return { kind: signed.status === 404 ? 'gone' : 'unavailable' };
+  return { kind: 'ready', export: record, url: signed.response.signedUrl, expiresInSeconds: signed.response.expiresInSeconds };
+}
+
+/* ------------------------------------------ the studio's side ------------------------------------------ */
+
+/**
+ * The layout's open request, where a studio could take it: waiting, or left by a studio that has
+ * not been heard of for a lease. A read of one row and no more: claiming it is what decides. A
+ * read that fails says there is none, since it travels with the answer to another question.
+ */
+export async function openLayoutExportRequest({
+  supabase,
+  userId,
+  projectId,
+  now = Date.now(),
+}: {
+  supabase: SupabaseClient;
+  userId: string;
+  projectId: string;
+  now?: number;
+}): Promise<LayoutExportRequestNotice | null> {
+  if (!isLayoutRowId(projectId)) return null;
+  const { data, error } = await supabase
+    .from('layout_export_requests')
+    .select('id, doc_version, scene_id, shot_id, status, claimed_at, expires_at')
+    .eq('project_id', projectId)
+    .eq('user_id', userId)
+    .in('status', ['pending', 'claimed'])
+    .maybeSingle();
+  if (error) {
+    logBackendError('failed_to_read_open_layout_export_request', { error });
+    return null;
+  }
+  const row = data as (RequestRow & { claimed_at: string | null }) | null;
+  if (!row || Date.parse(row.expires_at) <= now) return null;
+  const held = row.status === 'claimed' && row.claimed_at !== null
+    && Date.parse(row.claimed_at) > now - LAYOUT_EXPORT_REQUEST_LIMITS.leaseSeconds * 1000;
+  return held ? null : toNotice(row);
+}
+
+const settled = {
+  ok: false,
+  status: 409,
+  body: { error: 'This export request is over.', code: 'LAYOUT_EXPORT_REQUEST_SETTLED' },
+} as const;
+
+const taken = {
+  ok: false,
+  status: 409,
+  body: { error: 'Another open studio is making this clip.', code: 'LAYOUT_EXPORT_REQUEST_TAKEN' },
+} as const;
+
+const invalid = (error: string) => ({ ok: false, status: 400, body: { error, code: 'LAYOUT_REQUEST_INVALID' } }) as const;
+
+/** The name of the agent that asked, or null where it has none to show. */
+async function askedBy(serviceClient: SupabaseClient, clientId: unknown): Promise<string | null> {
+  if (typeof clientId !== 'string') return null;
+  try {
+    return (await findAgentOAuthClient(serviceClient, clientId))?.clientName ?? null;
+  } catch (error) {
+    logBackendError('failed_to_read_layout_export_request_client', { error });
+    return null;
+  }
+}
+
+/**
+ * What an open studio says of a request. `claim` takes it, and sent again with the same token
+ * says the studio is still at it. `finish` ends it, with the clip's record or with why there is none.
+ */
+export async function updateLayoutExportRequest({
+  serviceClient,
+  userId,
+  projectId,
+  requestId,
+  input,
+}: {
+  serviceClient: SupabaseClient;
+  userId: string;
+  projectId: string;
+  requestId: string;
+  input: Record<string, unknown>;
+}): Promise<LayoutServiceResult<{ request: LayoutExportRequestNotice; askedBy: string | null } | { finished: true }>> {
+  if (!isLayoutRowId(projectId) || !isLayoutRowId(requestId)) return NOT_FOUND;
+  const { action, claimToken, exportId, failure } = input;
+  if (typeof claimToken !== 'string' || !isLayoutRowId(claimToken)) return invalid('A claim token is required.');
+  const of = { p_user_id: userId, p_project_id: projectId, p_request_id: requestId, p_claim_token: claimToken };
+
+  if (action === 'claim') {
+    const { data, error } = await serviceClient.rpc('claim_layout_export_request', of);
+    const answer = data as (FunctionAnswer & { request?: RequestRow & { client_id?: unknown } }) | null;
+    if (error || !answer) {
+      logBackendError('failed_to_claim_layout_export_request', { error });
+      return failed('take the export request');
+    }
+    if (answer.status === 'taken') return taken;
+    if (answer.status === 'settled') return settled;
+    if (answer.status !== 'claimed' || !answer.request) return NOT_FOUND;
+    return { ok: true, status: 200, body: { request: toNotice(answer.request), askedBy: await askedBy(serviceClient, answer.request.client_id) } };
+  }
+
+  if (action !== 'finish') return invalid('The action is not one this route takes.');
+  const made = typeof exportId === 'string' && isLayoutRowId(exportId) ? exportId : null;
+  const why = LAYOUT_EXPORT_FAILURES.includes(failure as LayoutExportFailure) ? (failure as LayoutExportFailure) : null;
+  if ((made === null) === (why === null)) return invalid('Say the export that was made, or why there is none.');
+  const { data, error } = await serviceClient.rpc('finish_layout_export_request', { ...of, p_export_id: made, p_error_code: why });
+  const answer = data as FunctionAnswer | null;
+  if (error || !answer) {
+    logBackendError('failed_to_finish_layout_export_request', { error });
+    return failed('finish the export request');
+  }
+  if (answer.status === 'not_claimed') return settled;
+  if (answer.status === 'export_mismatch') return invalid('That export is not of the shot and version that were asked for.');
+  if (answer.status !== 'finished') return NOT_FOUND;
+  return { ok: true, status: 200, body: { finished: true } };
+}

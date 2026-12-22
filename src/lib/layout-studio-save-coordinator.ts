@@ -8,6 +8,7 @@
 // whose answer was lost does not make a second layout. A save that was not stored keeps its reason
 // for the page to say. No React and no DOM: timers, keys and the API are handed in.
 import type { LayoutDoc } from './layout-doc-limits';
+import { layoutPlaceIn, type LayoutPlace } from './layout-studio-history';
 import {
   layoutSaveOutlivesPage,
   type LayoutLoadAnswer,
@@ -15,7 +16,7 @@ import {
   type LayoutSendOptions,
   type LayoutStudioApi,
 } from './layout-studio-api';
-import type { LayoutSaveProblem, LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
+import { layoutExportIsUnfinished, type LayoutSaveProblem, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 
 export const LAYOUT_SAVE_DEBOUNCE_MS = 1500;
 
@@ -32,6 +33,10 @@ export interface LayoutSaveCoordinatorOptions {
   onCreateKey?: (key: string) => void;
   /** Hands a loaded document to the document's owner, which starts its history over. */
   replaceDocument: (doc: LayoutDoc, patch: Partial<LayoutStudioState>) => void;
+  /** Hands over a newer version an agent made, for the document's owner to take as one undo step. */
+  takeDocument?: (doc: LayoutDoc, patch: Partial<LayoutStudioState>) => void;
+  /** Whether the creator is in the middle of something a new document would take from under them. */
+  isBusy?: () => boolean;
   /** What a copy kept beside a newer version is called. */
   copyTitle: (title: string) => string;
   /** A new UUID, for one new layout's creates. */
@@ -60,6 +65,14 @@ export interface LayoutSaveCoordinator {
    * did not load, and the choice is still open.
    */
   loadNewer(): Promise<'loaded' | 'missing' | 'failed'>;
+  /**
+   * An agent took the layout to `docVersion` on the server. With nothing unsaved here the newer
+   * version is loaded in place (`taken`). With something unsaved it is never replaced: the choice a
+   * refused save would have brought comes up now (`asked`). `later`: nothing could be done yet (a
+   * save in flight, a clip being drawn or stored, a drag, a load that failed), and it is to be told
+   * again.
+   */
+  takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later'>;
   /**
    * Stores what is open as a new layout: after a conflict, leaving the other as it is, or when the
    * layout was deleted elsewhere. False when the copy was not stored; the store says why.
@@ -232,7 +245,53 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     return answer;
   };
 
+  /**
+   * The scene and the shot that are open, where a newer version still has them: it may have been
+   * written by an agent, which can delete a shot or a scene.
+   */
+  const placeIn = (doc: LayoutDoc): LayoutPlace => layoutPlaceIn(doc, store.getState());
+
+  /** What can be done now about a version an agent made: take it, ask the creator, or neither yet. */
+  const standing = (): 'free' | 'unsaved' | 'later' => {
+    const state = store.getState();
+    // A save in flight may be what moved the layout on, and its own answer says whether it was refused.
+    if (disposed || inFlight || state.readOnly || layoutExportIsUnfinished(state) || options.isBusy?.()) return 'later';
+    if (state.saveState === 'unsaved' || (state.saveState === 'failed' && state.saveProblem?.kind !== 'missing')) return 'unsaved';
+    return state.saveState === 'saved' ? 'free' : 'later';
+  };
+  const askAboutNewer = (): 'asked' => {
+    cancelTimer();
+    store.setState({ saveState: 'conflict', saveProblem: null });
+    return 'asked';
+  };
+
   return {
+    async takeAgentChange(docVersion) {
+      const id = store.getState().layoutId;
+      if (id === null || !options.takeDocument) return 'later';
+      // Kept, so that what holds it back can say that it waits.
+      const heard = store.getState().agentChange;
+      if (heard?.layoutId !== id || heard.docVersion !== docVersion) store.setState({ agentChange: { layoutId: id, docVersion } });
+      const before = standing();
+      if (before === 'later') return 'later';
+      if (store.getState().docVersion >= docVersion) return 'taken';
+      if (before === 'unsaved') return askAboutNewer();
+      const answer = await api.load(id);
+      // The creator may have gone on working while it loaded, and what they did stays.
+      const after = standing();
+      if (!answer.ok || after === 'later' || store.getState().layoutId !== id) return 'later';
+      if (after === 'unsaved') return askAboutNewer();
+      // A save of their own landed meanwhile, or a version still older came back.
+      if (answer.docVersion <= store.getState().docVersion) return 'later';
+      options.takeDocument(answer.doc, {
+        title: answer.title,
+        docVersion: answer.docVersion,
+        saveState: 'saved',
+        saveProblem: null,
+        ...placeIn(answer.doc),
+      });
+      return 'taken';
+    },
     async flush(sendOptions) {
       const state = store.getState();
       if (sendOptions?.leaving && state.saveState === 'failed' && state.saveProblem?.kind === 'failed') {
@@ -268,18 +327,12 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' } });
         return 'missing';
       }
-      // The scene and the shot that were open, where the newer version still has them: it may have
-      // been written by an agent, which can delete a shot or a scene.
-      const before = store.getState();
-      const scene = answer.doc.scenes.find((candidate) => candidate.id === before.sceneId) ?? answer.doc.scenes[0];
-      const shot = scene?.shots.find((candidate) => candidate.id === before.shotId) ?? scene?.shots[0];
       options.replaceDocument(answer.doc, {
         title: answer.title,
         docVersion: answer.docVersion,
         saveState: 'saved',
         saveProblem: null,
-        sceneId: scene?.id ?? null,
-        shotId: shot?.id ?? null,
+        ...placeIn(answer.doc),
       });
       return 'loaded';
     },

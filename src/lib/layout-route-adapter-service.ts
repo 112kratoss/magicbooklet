@@ -2,16 +2,19 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 
+import { hasUsableFullAgentGrant } from '@/lib/agent-oauth-store';
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   BackendRateLimitError,
   LAYOUT_EXPORT_RATE_LIMIT,
+  LAYOUT_EXPORT_REQUEST_RATE_LIMIT,
   LAYOUT_PROJECT_MUTATION_RATE_LIMIT,
   LAYOUT_SAVE_RATE_LIMIT,
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { openLayoutExportRequest, updateLayoutExportRequest } from '@/lib/layout-export-request-service';
 import { listLayoutExports, readLayoutExport, recordLayoutExport } from '@/lib/layout-export-service';
 import {
   createLayoutProject,
@@ -42,15 +45,18 @@ export type LayoutRouteAdapterDependencies = {
   enforceBackendRateLimit?: typeof enforceBackendRateLimit;
   createLayoutProject?: typeof createLayoutProject;
   deleteLayoutProject?: typeof deleteLayoutProject;
+  hasUsableFullAgentGrant?: typeof hasUsableFullAgentGrant;
   listLayoutExports?: typeof listLayoutExports;
   listLayoutProjectHistory?: typeof listLayoutProjectHistory;
   listLayoutProjects?: typeof listLayoutProjects;
+  openLayoutExportRequest?: typeof openLayoutExportRequest;
   readLayoutExport?: typeof readLayoutExport;
   readLayoutProject?: typeof readLayoutProject;
   readLayoutProjectVersion?: typeof readLayoutProjectVersion;
   recordLayoutExport?: typeof recordLayoutExport;
   restoreLayoutProjectRevision?: typeof restoreLayoutProjectRevision;
   saveLayoutProject?: typeof saveLayoutProject;
+  updateLayoutExportRequest?: typeof updateLayoutExportRequest;
 };
 
 function resolveDependencies(dependencies: LayoutRouteAdapterDependencies | undefined) {
@@ -60,15 +66,18 @@ function resolveDependencies(dependencies: LayoutRouteAdapterDependencies | unde
     enforceBackendRateLimit: dependencies?.enforceBackendRateLimit ?? enforceBackendRateLimit,
     createLayoutProject: dependencies?.createLayoutProject ?? createLayoutProject,
     deleteLayoutProject: dependencies?.deleteLayoutProject ?? deleteLayoutProject,
+    hasUsableFullAgentGrant: dependencies?.hasUsableFullAgentGrant ?? hasUsableFullAgentGrant,
     listLayoutExports: dependencies?.listLayoutExports ?? listLayoutExports,
     listLayoutProjectHistory: dependencies?.listLayoutProjectHistory ?? listLayoutProjectHistory,
     listLayoutProjects: dependencies?.listLayoutProjects ?? listLayoutProjects,
+    openLayoutExportRequest: dependencies?.openLayoutExportRequest ?? openLayoutExportRequest,
     readLayoutExport: dependencies?.readLayoutExport ?? readLayoutExport,
     readLayoutProject: dependencies?.readLayoutProject ?? readLayoutProject,
     readLayoutProjectVersion: dependencies?.readLayoutProjectVersion ?? readLayoutProjectVersion,
     recordLayoutExport: dependencies?.recordLayoutExport ?? recordLayoutExport,
     restoreLayoutProjectRevision: dependencies?.restoreLayoutProjectRevision ?? restoreLayoutProjectRevision,
     saveLayoutProject: dependencies?.saveLayoutProject ?? saveLayoutProject,
+    updateLayoutExportRequest: dependencies?.updateLayoutExportRequest ?? updateLayoutExportRequest,
   };
 }
 
@@ -151,6 +160,7 @@ async function readBody(request: Request): Promise<Body> {
 }
 
 type ProjectContext = { params: Promise<{ id: string }> };
+type ExportRequestContext = { params: Promise<{ id: string; requestId: string }> };
 type RevisionContext = { params: Promise<{ id: string; entryId: string }> };
 type Options = { dependencies?: LayoutRouteAdapterDependencies };
 
@@ -179,16 +189,41 @@ export function createLayoutCollectionRouteHandlers({ dependencies }: Options = 
   };
 }
 
-/** `/api/layouts/[id]`: one layout (`?view=version` for where it is, without the document), a save, a delete. */
+/**
+ * `/api/layouts/[id]`: one layout, a save, a delete. `?view=version` is where the layout is and who
+ * took it there, without the document: what an open studio asks while an agent may be changing it.
+ * It says as well whether an agent waits for a clip of the version the layout is at (`exportRequest`).
+ * With `&agent=1` the answer also says whether an agent still can (`agentConnected`), left out when
+ * that cannot be read.
+ */
 export function createLayoutProjectRouteHandlers({ dependencies }: Options = {}) {
   return {
     GET(request: Request, context: ProjectContext) {
-      return handle(request, dependencies, null, async ({ auth }, resolved) => {
+      return handle(request, dependencies, null, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
-        const read = new URL(request.url).searchParams.get('view') === 'version'
-          ? resolved.readLayoutProjectVersion
-          : resolved.readLayoutProject;
-        return toResponse(await read({ supabase: auth.supabase, userId: auth.userId, projectId: id }));
+        const asked = new URL(request.url).searchParams;
+        const of = { supabase: auth.supabase, userId: auth.userId, projectId: id };
+        if (asked.get('view') !== 'version') return toResponse(await resolved.readLayoutProject(of));
+        const [version, exportRequest, agentConnected] = await Promise.all([
+          resolved.readLayoutProjectVersion(of),
+          resolved.openLayoutExportRequest(of),
+          asked.get('agent') === '1'
+            ? resolved.hasUsableFullAgentGrant(serviceClient, auth.userId).catch((error: unknown) => {
+                logBackendError('failed_to_read_agent_grant_for_layout', { error });
+                return undefined;
+              })
+            : undefined,
+        ]);
+        if (!version.ok) return toResponse(version);
+        return toResponse({
+          ...version,
+          body: {
+            ...version.body,
+            // One of an older version is nobody's to draw: no studio holds that version now.
+            ...(exportRequest && exportRequest.docVersion === version.body.layout.docVersion ? { exportRequest } : {}),
+            ...(agentConnected === undefined ? {} : { agentConnected }),
+          },
+        });
       });
     },
     PATCH(request: Request, context: ProjectContext) {
@@ -276,6 +311,25 @@ export function createLayoutExportsRouteHandlers({ dependencies }: Options = {})
         if (!body.ok) return body.response;
         return toResponse(
           await resolved.recordLayoutExport({ serviceClient, userId: auth.userId, projectId: id, input: body.value }),
+        );
+      });
+    },
+  };
+}
+
+/**
+ * `/api/layouts/[id]/export-requests/[requestId]`: an open studio takes a clip an agent asked for,
+ * says it is still at it, and finishes it (`layout-export-request-service.ts`).
+ */
+export function createLayoutExportRequestRouteHandlers({ dependencies }: Options = {}) {
+  return {
+    POST(request: Request, context: ExportRequestContext) {
+      return handle(request, dependencies, LAYOUT_EXPORT_REQUEST_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
+        const { id, requestId } = await context.params;
+        const body = await readBody(request);
+        if (!body.ok) return body.response;
+        return toResponse(
+          await resolved.updateLayoutExportRequest({ serviceClient, userId: auth.userId, projectId: id, requestId, input: body.value }),
         );
       });
     },

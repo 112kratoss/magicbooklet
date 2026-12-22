@@ -1185,6 +1185,15 @@ const READS = [
     answer: ({ wantsObject }) => json(wantsObject ? { show_mature: true } : [{ show_mature: true }], { 'content-range': '0-0/1' }),
   },
   {
+    // /create-layout with a studio open: whether an agent can act for the E2E user on the full MCP
+    // server (hasUsableFullAgentGrant, src/lib/agent-oauth-store.ts). None, as the failed read
+    // answered too, without its retries and its logged error on every studio a spec opens.
+    methods: ['GET'],
+    path: '/rest/v1/agent_oauth_grants',
+    filters: { user_id: 'eq.workflow-user', surface: 'eq.full', select: 'id' },
+    answer: () => json([]),
+  },
+  {
     // The shelf's trending read (loadTrendingPostIds, src/lib/home-shelf-server.ts): the posts acted
     // on in the last day and week, from the feed's counts. None, so the shelf the specs draw is its
     // pins, as before 2026-12-21; unanswered, the read fails offline after supabase-js's retries and

@@ -16,12 +16,14 @@ import { applyLayoutOps } from './layout-ops';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
+  layoutPlaceIn,
   recordLayoutEdit,
   redoLayoutEdit,
   undoLayoutEdit,
   type LayoutHistory,
+  type LayoutOpened,
 } from './layout-studio-history';
-import { enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
+import { creatorExportIsDrawing, enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame } from './layout-studio-timeline-math';
 import { LAYOUT_STUDIO_EDITS as EDITS, LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 import {
@@ -77,6 +79,11 @@ export interface LayoutStudioController {
   announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
   attachView(view: LayoutStudioViewPort | null): void;
+  /**
+   * Takes a document somebody else made of this layout, as one step that Undo takes back. What was
+   * selected, the tool and the playhead stay where the new document still has them.
+   */
+  takeDocument(doc: LayoutDoc, label: string, patch: Partial<LayoutStudioState>): void;
   /** Starts over on another document: a layout that was loaded. Its history is empty. */
   replaceDocument(doc: LayoutDoc, patch: Partial<LayoutStudioState>): void;
 
@@ -176,15 +183,29 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     store.setState({ notice: { text, tone, n: ++notices } });
   };
   const historyFlags = () => ({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+  /**
+   * What a step that changed more than the document puts back beside it. The title only where the
+   * layout still has the one the step left: a copy kept since has a name of its own.
+   */
+  const crossing = (from?: LayoutOpened, to?: LayoutOpened): Partial<LayoutOpened> | undefined => {
+    if (!from || !to) return undefined;
+    const { title, ...place } = to;
+    return store.getState().title === from.title ? { ...place, title } : place;
+  };
   /** A document that differs from the stored one is unsaved, whether or not it has ever been stored. */
-  const changed = (doc: LayoutDoc): Partial<LayoutStudioState> => {
+  const changed = (doc: LayoutDoc, opened: Partial<LayoutOpened> = {}): Partial<LayoutStudioState> => {
     // A layout that waits on its creator's answer about a newer copy stays waiting.
     const state = store.getState();
     const waiting = state.saveState === 'conflict';
+    // The shot that is open may not be in this document: an undo can cross an agent's change.
+    const place = layoutPlaceIn(doc, { sceneId: state.sceneId, shotId: state.shotId, ...opened });
     return {
       doc,
+      ...place,
+      ...(opened.title === undefined ? {} : { title: opened.title }),
+      time: Math.min(state.time, shotOf({ doc, ...place })?.duration ?? state.time),
       // An undo or a redo may have taken what was selected out of the layout.
-      selection: selectionIn({ doc, sceneId: state.sceneId, shotId: state.shotId, selection: state.selection }),
+      selection: selectionIn({ doc, ...place, selection: state.selection }),
       saveState: waiting ? 'conflict' : 'unsaved',
       // A change is a new try at storing the layout: what was wrong with the last one is no longer said.
       ...(waiting ? {} : { saveProblem: null }),
@@ -206,7 +227,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
    */
   const heldByExport = (): boolean => {
     if (!layoutExportIsDrawing(store.getState())) return false;
-    say(LAYOUT_STUDIO_WORDS.deliver.waitForExport, 'refused');
+    say(creatorExportIsDrawing(store.getState()) ? LAYOUT_STUDIO_WORDS.deliver.waitForExport : LAYOUT_STUDIO_WORDS.agentExport.wait, 'refused');
     return true;
   };
 
@@ -308,7 +329,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const step = undoLayoutEdit(history);
       if (!step) return;
       history = step.history;
-      store.setState(changed(step.entry.before));
+      store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
       say(EDITS.undid(step.entry.label), 'done');
     },
     redo() {
@@ -317,7 +338,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const step = redoLayoutEdit(history);
       if (!step) return;
       history = step.history;
-      store.setState(changed(step.entry.after));
+      store.setState(changed(step.entry.after, crossing(step.entry.opened?.before, step.entry.opened?.after)));
       say(EDITS.redid(step.entry.label), 'done');
     },
     enterMode(mode) {
@@ -330,6 +351,26 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     attachView(next) {
       view = next;
+    },
+    takeDocument(doc, label, patch) {
+      const state = store.getState();
+      liveEdit = null;
+      const open = { doc, sceneId: patch.sceneId ?? state.sceneId, shotId: patch.shotId ?? state.shotId };
+      if (state.doc) {
+        const opened = {
+          before: { sceneId: state.sceneId, shotId: state.shotId, title: state.title },
+          after: { sceneId: open.sceneId, shotId: open.shotId, title: patch.title ?? state.title },
+        };
+        history = recordLayoutEdit(history, { label, before: state.doc, after: doc, opened });
+      }
+      store.setState({
+        doc,
+        selection: selectionIn({ ...open, selection: state.selection }),
+        time: Math.min(state.time, shotOf(open)?.duration ?? 0),
+        ...historyFlags(),
+        ...patch,
+      });
+      say(label, 'done');
     },
     replaceDocument(doc, patch) {
       history = EMPTY_LAYOUT_HISTORY;
@@ -481,6 +522,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     snapToGround() {
       if (selectedEntityIds(store.getState().selection).length === 0) return say(EDITS.nothingSelected, 'refused');
+      if (heldByExport()) return;
       view?.snapSelectionToGround();
     },
     addMarkHere() {

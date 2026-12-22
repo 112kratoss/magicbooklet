@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import LayoutList from '@/app/create-layout/LayoutList';
 import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
+import { LAYOUT_FOLLOW_MS } from '@/lib/layout-studio-agent-follower';
 import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
 
 // The two pages hand their session to their requests: the clients' own tests give them a fetch.
@@ -92,4 +93,40 @@ it('a new layout left unsaved is not stored in the account that signed in from a
   expect(sent[0]).toEqual({ request: 'POST /api/layouts', bearer: null });
   await screen.findByText('Not saved');
   expect(sent.filter(({ bearer }) => bearer !== null)).toEqual([]);
+});
+
+it('an agent is followed with the page’s session, and again once an ended one is replaced', async () => {
+  vi.useFakeTimers();
+  try {
+    let version = 4;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const bearer = new Headers(init?.headers).get('Authorization');
+      sent.push({ request: `${init?.method ?? 'GET'} ${String(url)}`, bearer });
+      const signedIn = bearer === `Bearer ${auth.session?.access_token}`;
+      const body = signedIn ? { layout: { ...layout, docVersion: version, changedBy: 'agent' } } : { error: 'Unauthorized' };
+      return new Response(JSON.stringify(body), { status: signedIn ? 200 : 401, headers: { 'Content-Type': 'application/json' } });
+    });
+    const page = () => <LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} agentConnected />;
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const { rerender } = render(page());
+    await pass(0);
+    version = 5;
+    await pass(LAYOUT_FOLLOW_MS);
+    // The question, and the load of what the agent made: both signed.
+    expect(sent.slice(1)).toEqual([
+      { request: 'GET /api/layouts/layout-7?view=version', bearer: 'Bearer token-1' },
+      { request: 'GET /api/layouts/layout-7', bearer: 'Bearer token-1' },
+    ]);
+
+    // The token stops counting before the page has another: one refusal, and no more questions.
+    auth.session = sessionOf('token-2');
+    sent.length = 0;
+    await pass(LAYOUT_FOLLOW_MS * 5);
+    expect(sent).toEqual([{ request: 'GET /api/layouts/layout-7?view=version', bearer: 'Bearer token-1' }]);
+    rerender(page());
+    await pass(0);
+    expect(sent[1]).toEqual({ request: 'GET /api/layouts/layout-7?view=version&agent=1', bearer: 'Bearer token-2' });
+  } finally {
+    vi.useRealTimers();
+  }
 });

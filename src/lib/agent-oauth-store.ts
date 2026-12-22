@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { AgentOAuthAuthMethod, AgentOAuthClient } from '@/lib/agent-oauth-request';
+import { AGENT_REFRESH_TOKEN_TTL_SECONDS } from '@/lib/agent-oauth-tokens';
 import type { McpSurface } from '@/lib/mcp-surfaces';
 
 /**
@@ -399,6 +400,26 @@ export async function listLiveAgentOAuthGrants(admin: SupabaseClient, userId: st
       createdAt: String(row.created_at),
     };
   });
+}
+
+/**
+ * Whether an agent can act for the account on the full server now: a grant for it that is not
+ * revoked and was given or used within a refresh token's life, past which its tokens are dead
+ * though the grant is still listed. What an open Layout Studio asks before it watches for an
+ * agent's changes, so an account with no such agent is not watched for.
+ */
+export async function hasUsableFullAgentGrant(admin: SupabaseClient, userId: string, now: number = Date.now()): Promise<boolean> {
+  const alive = new Date(now - AGENT_REFRESH_TOKEN_TTL_SECONDS * 1000).toISOString();
+  const { data, error } = await admin
+    .from('agent_oauth_grants')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('surface', 'full')
+    .is('revoked_at', null)
+    .or(`last_used_at.gte.${alive},created_at.gte.${alive}`)
+    .limit(1);
+  if (error) throw error;
+  return Array.isArray(data) && data.length > 0;
 }
 
 export async function purgeExpiredAgentOAuthRows(admin: SupabaseClient): Promise<void> {

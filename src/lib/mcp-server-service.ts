@@ -67,6 +67,7 @@ import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
 import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
+import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
 import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
@@ -135,7 +136,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.3.0';
+export const MCP_SERVER_VERSION = '1.4.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -219,7 +220,9 @@ export type McpToolName =
   | 'list_layouts'
   | 'create_layout'
   | 'get_layout'
-  | 'edit_layout';
+  | 'edit_layout'
+  | 'request_layout_export'
+  | 'get_layout_export';
 
 export type McpToolCallRecord = {
   tool: McpToolName;
@@ -274,6 +277,10 @@ export type McpToolServices = {
   readLayoutProject: typeof readLayoutProject;
   createLayoutFromOps: typeof createLayoutFromOps;
   editLayoutWithOps: typeof editLayoutWithOps;
+  /** Clips of a layout an agent asks for and an open studio draws (`layout-export-request-service.ts`). */
+  requestLayoutExport: typeof requestLayoutExport;
+  readLayoutExportRequest: typeof readLayoutExportRequest;
+  readRequestedLayoutClip: typeof readRequestedLayoutClip;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -401,6 +408,9 @@ export function defaultMcpToolServices(): McpToolServices {
     readLayoutProject,
     createLayoutFromOps,
     editLayoutWithOps,
+    requestLayoutExport,
+    readLayoutExportRequest,
+    readRequestedLayoutClip,
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

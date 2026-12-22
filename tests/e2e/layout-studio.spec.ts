@@ -7,6 +7,9 @@ import ffmpegPath from 'ffmpeg-static';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import type { LayoutDoc } from '../../src/lib/layout-doc-limits';
+import { applyLayoutOps } from '../../src/lib/layout-ops';
+
 import { askStudio, studioHandle, type LayoutLook } from './support/layout-studio-handle';
 
 // Layout Studio (/create-layout): the page behind sign-in, its 3D view playing the sample layout,
@@ -40,11 +43,19 @@ type LayoutCall = { method: string; path: string; body: ({ title?: string; docVe
 const SESSION_BEARER = 'Bearer e2e-access-token';
 
 interface LayoutServer {
+  /** A clip an agent waits for, told with the version until a studio takes it; and what the studio said of it. */
+  exportRequest: { id: string; docVersion: number; sceneId: string | null; shotId: string | null } | null;
+  /** A claim is said again every 45 seconds for as long as the clip takes, so how it ended is looked for by its action. */
+  exportSaid: Record<string, unknown>[];
+  /** Set, a claim is answered when it settles. */
+  claiming: Promise<void> | null;
   calls: LayoutCall[];
   /** What the next PATCH is answered with, once: a newer version on the server. */
   conflictNext: boolean;
   /** Stored layouts by id: what a GET answers. */
-  stored: Map<string, { title: string; docVersion: number; doc: unknown }>;
+  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent' }>;
+  /** Where the page asked after a layout's version (`?view=version`), each question's address. */
+  versionAsked: string[];
 }
 
 /**
@@ -54,9 +65,25 @@ interface LayoutServer {
  * made from any other is refused with the stored one.
  */
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
-  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map() };
+  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map(), versionAsked: [], exportRequest: null, exportSaid: [], claiming: null };
   let created = 0;
   let exported = 0;
+  // An open studio taking a clip an agent asked for, and saying how it ended.
+  await page.route(/\/api\/layouts\/[^/?]+\/export-requests\/[^/?]+$/, async (route) => {
+    if (route.request().headers().authorization !== SESSION_BEARER) {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }) });
+    }
+    const said = route.request().postDataJSON() as Record<string, unknown>;
+    server.exportSaid.push(said);
+    const taken = server.exportRequest;
+    server.exportRequest = null;
+    if (said.action === 'claim') await server.claiming;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(said.action === 'claim' ? { request: taken, askedBy: 'Claude' } : { finished: true }),
+    });
+  });
   await page.route(/\/api\/layouts(\/[^/?]+(\/exports)?)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
@@ -66,6 +93,17 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
       return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }) });
     }
     const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
+    const asked = new URL(request.url());
+    // Where a layout is and who took it there: counted apart, as no other test asks it.
+    if (asked.searchParams.get('view') === 'version') {
+      server.versionAsked.push(`${asked.pathname}${asked.search}`);
+      const at = id ? server.stored.get(id) : undefined;
+      return route.fulfill({
+        status: at ? 200 : 404,
+        contentType: 'application/json',
+        body: JSON.stringify(at ? { layout: { id, docVersion: at.docVersion, changedBy: at.changedBy ?? 'user' }, ...(server.exportRequest ? { exportRequest: server.exportRequest } : {}), ...(asked.searchParams.has('agent') ? { agentConnected: true } : {}) } : { code: 'LAYOUT_NOT_FOUND' }),
+      });
+    }
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
 
@@ -115,6 +153,36 @@ async function openStudio(page: Page, address = '/create-layout?new=sample'): Pr
   // the page has hydrated and the studio's chunk has run.
   await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
   await studioHandle(page);
+}
+
+/**
+ * Waits for `there` while an agent's clip is drawn, for as long as the drawing moves. How long a clip
+ * takes is the machine's to say: about 150 frames a second on a GPU, and 4 on a CI runner, which
+ * draws in software. A bound in seconds failed a drawing that was at frame 460 of 480 and still going
+ * (2026-12-22). So a drawing that stands still fails here, and its time is not the test's. The ten
+ * minutes are for one that creeps on without end: eight seconds of clip at a frame every three seconds.
+ */
+async function whileItDraws(page: Page, there: () => boolean | Promise<boolean>): Promise<void> {
+  const STANDS_STILL_MS = 30_000;
+  const AT_MOST_MS = 10 * 60_000;
+  const began = Date.now();
+  let at: string | null = null;
+  let movedAt = Date.now();
+  while (!(await there())) {
+    const now = await askStudio(page, (studio) => {
+      const clip = studio.state().agentExport;
+      return clip ? `${clip.phase}, ${clip.done} of ${clip.total} frames` : 'no clip';
+    });
+    if (now !== at) {
+      test.setTimeout(test.info().timeout + Date.now() - movedAt);
+      at = now;
+      movedAt = Date.now();
+    } else if (Date.now() - movedAt > STANDS_STILL_MS) {
+      throw new Error(`The agent's clip has stood still for ${STANDS_STILL_MS / 1000} s: ${now}.`);
+    }
+    if (Date.now() - began > AT_MOST_MS) throw new Error(`The agent's clip is still not done after ${AT_MOST_MS / 60_000} minutes: ${now}.`);
+    await page.waitForTimeout(50);
+  }
 }
 
 /**
@@ -752,6 +820,250 @@ test.describe('Layout Studio', () => {
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
     await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => askStudio(page, (studio) => studio.state());
+    const counts = () => askStudio(page, (studio) => studio.counts());
+    // Stored by a first change, so there is a layout an agent could reach.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('MINE');
+    await name.press('Enter');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    const { layoutId } = await state();
+    // No agent is connected to this account: nothing is asked.
+    await page.waitForTimeout(4_000);
+    expect(server.versionAsked).toEqual([]);
+
+    // One is allowed in this browser, and the tab is come back to: the page follows from then on.
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(() => server.versionAsked).toEqual([`/api/layouts/${layoutId}?view=version&agent=1`]);
+
+    const before = await counts();
+    const layout = server.stored.get(layoutId!)!;
+    const doc = structuredClone(layout.doc) as { scenes: { entities: Record<string, unknown>[] }[] };
+    doc.scenes[0]!.entities.push({
+      id: 'agents-sedan', assetId: 'vehicle.sedan', name: 'Sedan', label: { text: 'AGENT CAR', color: '#e5484d' },
+      transform: { position: { x: 0, y: 0, z: 3 }, rotationY: 0, scale: 1 },
+    });
+    server.stored.set(layoutId!, { ...layout, doc, docVersion: layout.docVersion + 1, changedBy: 'agent' });
+
+    const notice = page.locator('[data-layout-studio-notice]');
+    await expect(notice).toHaveText('Updated by your agent', { timeout: 10_000 });
+    // The view built one subject more, and only that one.
+    await expect.poll(async () => (await counts()).entities).toBe(before.entities + 1);
+    await expect(page.locator('[data-layout-studio-outline]')).toContainText('AGENT CAR');
+    expect(await state()).toMatchObject({ saveState: 'saved', docVersion: layout.docVersion + 1 });
+    await saveEvidence(page, '20-updated-by-your-agent');
+
+    await page.locator('[data-layout-studio-action="undo"]').click();
+    await expect(page.locator('[data-layout-studio-outline]')).not.toContainText('AGENT CAR');
+    expect(JSON.stringify((await state()).doc)).not.toContain('agents-sedan');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    expect(server.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { docVersion: layout.docVersion + 1 } });
+  });
+
+  test('a clip an agent asks for is made where the creator is, says whose it is, and can be stopped', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => askStudio(page, (studio) => studio.state());
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('MINE');
+    await name.press('Enter');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    const { layoutId, docVersion, sceneId, shotId, selection } = await state();
+    expect(selection).toMatchObject({ kind: 'entity' });
+    // Not in the field any more: a creator who is typing is not held.
+    await name.blur();
+
+    // The browser of this spec has no session to upload under. An upload is kept, and waits to be let go.
+    await askStudio(page, (studio) => {
+      const held = { files: [] as File[], release: [] as (() => void)[] };
+      (window as unknown as { __held: typeof held }).__held = held;
+      studio.deliver.useUploader(async (file) => {
+        held.files.push(file);
+        if (file.type === 'video/mp4') await new Promise<void>((resolve) => held.release.push(resolve));
+        return `uploads/e2e-user/${held.files.length}-${file.name}`;
+      });
+    });
+    const ask = (id: string) => {
+      server.exportRequest = { id, docVersion, sceneId, shotId };
+    };
+    ask('request-1');
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // Drawn with the creator still in Stage and their subject still selected.
+    const notice = page.locator('[data-layout-studio-agent-export]');
+    await expect(notice).toBeVisible({ timeout: 15_000 });
+    await expect(notice).toContainText('Claude asked for a clip of shot');
+    await whileItDraws(page, async () => (await state()).agentExport?.phase === 'storing');
+    await expect(notice).toHaveAttribute('data-layout-studio-agent-export', 'storing');
+    expect(await state()).toMatchObject({ mode: 'stage', selection, sceneId, shotId, agentExport: { askedBy: 'Claude', done: 168, total: 168 } });
+    await saveEvidence(page, '21-agent-asked-for-a-clip');
+    await page.evaluate(() => (window as unknown as { __held: { release: (() => void)[] } }).__held.release.shift()!());
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip made for Claude.');
+    const [claimed] = server.exportSaid;
+    const finished = server.exportSaid.find((said) => said.action === 'finish');
+    expect(claimed).toMatchObject({ action: 'claim' });
+    expect(finished).toEqual({ action: 'finish', claimToken: claimed!.claimToken, exportId: 'e2e-export-1' });
+    expect(server.calls.at(-1)).toMatchObject({ method: 'POST', path: `/api/layouts/${layoutId}/exports`, body: { docVersion, shotId, frameCount: 168, width: 1280, height: 720 } });
+
+    // The first frame it sent is the clean frame: no selection, mark or grid of the view it was drawn beside.
+    const difference = await askStudio(page, async (studio) => {
+      const pixels = async (source: Blob): Promise<Uint8ClampedArray> => {
+        const bitmap = await createImageBitmap(source);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      };
+      const { files } = (window as unknown as { __held: { files: File[] } }).__held;
+      const clean = await studio.cleanFrame({ time: 0, look: 'flat', width: 1280, height: 720 });
+      const [sent, wanted] = [await pixels(files.find((file) => file.name.endsWith('-first.png'))!), await pixels(await (await fetch(clean.png)).blob())];
+      let total = 0;
+      for (let index = 0; index < wanted.length; index++) total += Math.abs(wanted[index]! - sent[index]!);
+      return { size: sent.length === wanted.length, mean: total / wanted.length };
+    });
+    expect(difference).toEqual({ size: true, mean: 0 });
+
+    // Another, stopped by the person as it is sent: the agent is told, and nothing is recorded.
+    const recorded = server.calls.length;
+    ask('request-2');
+    await whileItDraws(page, async () => (await state()).agentExport?.phase === 'storing');
+    await notice.getByRole('button', { name: 'Stop' }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Clip stopped. Claude will be told.');
+    expect(server.exportSaid.findLast((said) => said.action === 'finish')).toMatchObject({ failure: 'stopped' });
+    expect(server.calls).toHaveLength(recorded);
+  });
+
+  test('what the creator has in hand when an agent asks for a clip is neither lost nor drawn into it', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // The sample at eight seconds, which leaves a machine with a GPU time to take hold of something while it is drawn, and a second shot.
+    const sample = await askStudio(page, (studio) => studio.state());
+    const staged = applyLayoutOps(sample.doc as LayoutDoc, [
+      { op: 'update_shot', shotId: sample.shotId, durationS: 8 },
+      { op: 'create_shot', sceneId: sample.sceneId, shotId: 'closer', name: '1B', durationS: 6 },
+      { op: 'frame_subject', shotId: 'closer', subjectIds: ['kenji'], size: 'MS' },
+    ]);
+    if (!staged.ok) throw new Error(JSON.stringify(staged.errors));
+    const { doc } = staged;
+    server.stored.set('stored-2', { title: 'Two shots', docVersion: 4, doc });
+    await openStudio(page, '/create-layout?id=stored-2');
+    const state = () => askStudio(page, (studio) => studio.state());
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    await askStudio(page, (studio) => {
+      const files: File[] = [];
+      (window as unknown as { __sent: File[] }).__sent = files;
+      studio.deliver.useUploader(async (file) => `uploads/e2e-user/${files.push(file)}-${file.name}`);
+    });
+    const { sceneId, shotId } = await state();
+    const ask = async (id: string, of = shotId) => {
+      server.exportRequest = { id, docVersion: (await state()).docVersion, sceneId, shotId: of };
+    };
+    const lastSaid = () => server.exportSaid.at(-1);
+    const notice = page.locator('[data-layout-studio-agent-export]');
+    /** Takes hold of the gizmo on KENJI, and carries it off. The button stays down. */
+    const drag = async () => {
+      const { page: at } = await kenji();
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    };
+    const settled = () => expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+
+    // First with nobody asking: the drag is one that moves him.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const start = await kenji();
+    expect(start.gizmo).toBe(true);
+    await drag();
+    expect((await kenji()).x).not.toBeCloseTo(start.x, 1);
+    await page.mouse.up();
+    await expect.poll(async () => (await state()).docVersion, { timeout: 15_000 }).toBe(5);
+    expect((await kenji()).x).not.toBeCloseTo(start.x, 1);
+
+    // Begun while the request is being claimed: the clip waits for the hand, and the move is kept.
+    let answered!: () => void;
+    server.claiming = new Promise((resolve) => (answered = resolve));
+    await ask('request-1');
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(() => lastSaid()?.action, { timeout: 15_000 }).toBe('claim');
+    const before = await kenji();
+    await drag();
+    answered();
+    server.claiming = null;
+    await expect(notice).toHaveAttribute('data-layout-studio-agent-export', 'waiting');
+    const carried = await kenji();
+    expect(carried.x).not.toBeCloseTo(before.x, 1);
+    await page.mouse.up();
+    await expect.poll(lastSaid).toMatchObject({ action: 'finish', failure: 'layout_changed' });
+    await expect(notice).toHaveCount(0);
+    expect((await kenji()).x).toBeCloseTo(carried.x, 1);
+    await settled();
+
+    // Begun while the frames are drawn: there is nothing to take hold of, and he stays where the layout has him.
+    const mean = (name: string, of: { shotId: string | null; time: number }) =>
+      askStudio(page, async (studio, given) => {
+        const pixels = async (source: Blob): Promise<Uint8ClampedArray> => {
+          const bitmap = await createImageBitmap(source);
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          context.drawImage(bitmap, 0, 0);
+          return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        };
+        const open = studio.state().shotId;
+        studio.setState({ shotId: given.shotId });
+        const clean = await studio.cleanFrame({ time: given.time, look: 'flat', width: 1280, height: 720 });
+        studio.setState({ shotId: open });
+        const file = (window as unknown as { __sent: File[] }).__sent.findLast((sent) => sent.name.endsWith(given.name))!;
+        const [sent, wanted] = [await pixels(file), await pixels(await (await fetch(clean.png)).blob())];
+        let total = 0;
+        for (let index = 0; index < wanted.length; index++) total += Math.abs(wanted[index]! - sent[index]!);
+        return total / wanted.length;
+      }, { name, ...of });
+    await ask('request-2');
+    await whileItDraws(page, async () => ((await state()).agentExport?.done ?? 0) > 0);
+    expect((await kenji()).gizmo).toBe(false);
+    await drag();
+    // The whole drag was made during the drawing: it takes about 0.3 s, and the 192 frames 1.3 s on a GPU.
+    // A machine too fast for that fails here, and the shot wants to be longer.
+    expect((await state()).agentExport?.phase).toBe('drawing');
+    // To its end with the button still down.
+    await whileItDraws(page, () => lastSaid()?.action === 'finish');
+    expect(lastSaid()).toMatchObject({ exportId: 'e2e-export-1' });
+    await page.mouse.up();
+    // The last still is the shot's very end.
+    expect(await mean('-last.png', { shotId, time: 8 })).toBe(0);
+    expect((await kenji()).gizmo).toBe(true);
+
+    // A shot that is not the open one: its own frames, from a view that shows it, beside a studio that has not moved.
+    const { selection } = await state();
+    await ask('request-3', 'closer');
+    await whileItDraws(page, async () => (await state()).agentExport?.phase === 'drawing');
+    await expect(page.locator('[data-layout-studio-field="name"]')).toHaveAttribute('readonly', '');
+    expect(await state()).toMatchObject({ shotId, selection });
+    await whileItDraws(page, () => lastSaid()?.action === 'finish');
+    expect(lastSaid()).toMatchObject({ exportId: 'e2e-export-2' });
+    expect(server.calls.at(-1)).toMatchObject({ body: { shotId: 'closer', frameCount: 144 } });
+    expect(await mean('-first.png', { shotId: 'closer', time: 0 })).toBe(0);
+    expect(await mean('-first.png', { shotId, time: 0 })).toBeGreaterThan(1);
+    await expect(page.locator('[data-layout-studio-field="name"]')).not.toHaveAttribute('readonly', '');
   });
 
   test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {

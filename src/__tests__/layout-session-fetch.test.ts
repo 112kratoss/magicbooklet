@@ -28,6 +28,9 @@ const STUDIO: { [Name in keyof LayoutStudioApi]: (api: LayoutStudioApi) => Promi
   create: (api) => api.create({ title: 'T', doc }, { idempotencyKey: 'key' }),
   save: (api) => api.save('layout-1', { docVersion: 1, doc }, { leaving: true }),
   load: (api) => api.load('layout-1'),
+  version: (api) => api.version('layout-1', { agent: true }),
+  claimExportRequest: (api) => api.claimExportRequest('layout-1', 'request-1', 'claim'),
+  finishExportRequest: (api) => api.finishExportRequest('layout-1', 'request-1', 'claim', { exportId: 'export-1' }),
   recordExport: (api) => api.recordExport('layout-1', {} as LayoutExportReport),
   findExport: (api) => api.findExport('layout-1', 'uploads/user-1/clip.mp4'),
 };

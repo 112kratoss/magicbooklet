@@ -80,11 +80,55 @@ export interface LayoutDeliverState {
 }
 
 /**
- * Whether a clip is being drawn. While it is, the layout stands still and Deliver stays open: a
- * frame drawn after an edit would be of another document than the frames before it.
+ * A clip an agent asked for, while this studio makes it. `waiting`: the request is this studio's,
+ * and the creator is in the middle of something, so the layout is not held yet. It is kept apart
+ * from Deliver's clip, which is the creator's own and stays as it is.
  */
-export function layoutExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
+export interface LayoutAgentExportState {
+  phase: 'waiting' | 'drawing' | 'storing';
+  /** The shot the clip is of, which need not be the one that is open. */
+  sceneId: string;
+  shotId: string;
+  /** The agent's name, or null where it has none to show. */
+  askedBy: string | null;
+  /** The shot's own name, as the creator reads it on the timeline. */
+  shotName: string;
+  done: number;
+  total: number;
+}
+
+/** Whether the creator's own export is being drawn. */
+export function creatorExportIsDrawing(state: { deliver: Pick<LayoutDeliverState, 'phase'> }): boolean {
   return state.deliver.phase === 'checking' || state.deliver.phase === 'drawing';
+}
+
+/** Whether an agent's clip is being drawn, in whichever step the creator is on. */
+export function agentClipIsDrawing(state: { agentExport?: Pick<LayoutAgentExportState, 'phase'> | null }): boolean {
+  return state.agentExport?.phase === 'drawing';
+}
+
+/**
+ * Whether a clip is being drawn, for the creator or for an agent. While it is, the layout stands
+ * still and the step stays open: a frame drawn after an edit would be of another document than the
+ * frames before it.
+ */
+export function layoutExportIsDrawing(state: {
+  deliver: Pick<LayoutDeliverState, 'phase'>;
+  agentExport?: Pick<LayoutAgentExportState, 'phase'> | null;
+}): boolean {
+  return creatorExportIsDrawing(state) || agentClipIsDrawing(state);
+}
+
+/**
+ * Whether a clip is being drawn, or one of the creator's own is on its way to their account, or
+ * failed to get there and can be sent again from Deliver. The creator may edit meanwhile, but
+ * nothing else puts another document under it: what is stored is recorded as a clip of the
+ * document that is open.
+ */
+export function layoutExportIsUnfinished(state: Pick<LayoutStudioState, 'agentExport' | 'deliver' | 'doc' | 'mode'>): boolean {
+  const { storing, clip } = state.deliver;
+  const canBeSentAgain = storing === 'failed' && state.mode === 'deliver' && clip?.doc === state.doc;
+  return layoutExportIsDrawing(state) || storing === 'storing' || canBeSentAgain;
 }
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
@@ -92,6 +136,10 @@ export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0,
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
   deliver: LayoutDeliverState;
+  /** The clip being made for an agent, or null. */
+  agentExport: LayoutAgentExportState | null;
+  /** The newest change of an agent's the server told of: past `docVersion`, it is still to be taken. */
+  agentChange: { layoutId: string; docVersion: number } | null;
   /** The model the clip is being made for, once one is chosen in Deliver. */
   deliverModelId: string | null;
   loadState: LayoutLoadState;
@@ -132,6 +180,8 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
   return {
     title: '',
     deliver: IDLE_LAYOUT_DELIVER,
+    agentExport: null,
+    agentChange: null,
     deliverModelId: null,
     loadState: 'ready',
     gizmo: 'translate',
@@ -217,6 +267,19 @@ export function selectionAfterPick(
 }
 
 /**
+ * What the view is told is open. While an agent's clip is drawn that is the clip's own shot, at
+ * rest and with nothing to take hold of: the frames come from the view's one scene, where a
+ * subject under the hand is drawn where the hand has it. The studio around the view keeps the
+ * shot, the selection and the clock the creator left.
+ */
+function stateForView(state: LayoutStudioState): LayoutStudioState {
+  if (!agentClipIsDrawing(state)) return state;
+  const { sceneId, shotId } = state.agentExport!;
+  const still = { ...state, readOnly: true, playing: false };
+  return state.sceneId === sceneId && state.shotId === shotId ? still : { ...still, sceneId, shotId, selection: null, time: 0 };
+}
+
+/**
  * The host the 3D view is handed. A press that picks something is a session write and is made here.
  * Every other gesture would change the document, which only its owner may do, so it goes to
  * `onGesture`.
@@ -225,9 +288,19 @@ export function createViewportHost(
   store: LayoutStudioStore,
   onGesture: (gesture: Exclude<ViewportGesture, { kind: 'picked' }>) => void = () => {},
 ): ViewportHost {
+  // The view asks many times a frame, and most answers are the store's own state.
+  let asked: LayoutStudioState | null = null;
+  let told: LayoutStudioState | null = null;
+  const forView = (state: LayoutStudioState): LayoutStudioState => {
+    if (state !== asked || !told) {
+      told = stateForView(state);
+      asked = state;
+    }
+    return told;
+  };
   return {
-    getState: store.getState,
-    subscribe: store.subscribe,
+    getState: () => forView(store.getState()),
+    subscribe: (listener) => store.subscribe((state, previous) => listener(forView(state), stateForView(previous))),
     setClock(patch) {
       const state = store.getState();
       store.setState({
@@ -237,6 +310,9 @@ export function createViewportHost(
     },
     report(gesture) {
       if (gesture.kind === 'picked') {
+        const state = store.getState();
+        // A press meant for a tool, or on another shot than the creator's, picks nothing of theirs.
+        if (agentClipIsDrawing(state) && (state.tool || forView(state).shotId !== state.shotId || forView(state).sceneId !== state.sceneId)) return;
         store.setState({ selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive) });
         return;
       }

@@ -92,12 +92,19 @@ describe('reading', () => {
 
   it('says where a layout is without sending its document', async () => {
     const { client, tableCalls } = fakeLayoutSupabase({
-      tables: { layout_projects: () => ({ data: [row({ doc: undefined })] }) },
+      tables: { layout_project_revisions: () => ({ data: [{ doc_version: 4, actor: 'agent', updated_at: '2026-12-20T09:00:00+00:00' }] }) },
     });
     const result = await readLayoutProjectVersion({ supabase: client, userId: USER, projectId: PROJECT });
-    expect(result.ok && result.body.layout).toMatchObject({ id: PROJECT, docVersion: 4 });
-    expect(result.ok && 'doc' in result.body.layout).toBe(false);
-    expect(tableCalls[0]!.columns).toBe('id, title, doc_version, summary, created_at, updated_at');
+    expect(result.ok && result.body).toEqual({
+      layout: { id: PROJECT, docVersion: 4, changedBy: 'agent', changedAt: '2026-12-20T09:00:00+00:00' },
+    });
+    // Asked every few seconds: one row, by the history's own key, and never a document.
+    expect(tableCalls).toEqual([
+      {
+        table: 'layout_project_revisions', operation: 'select', columns: 'doc_version, actor, updated_at',
+        filters: [['project_id', PROJECT], ['user_id', USER]], order: ['doc_version', { ascending: false }], limit: 1, single: true,
+      },
+    ]);
   });
 
   it('answers 404 for a layout that is not there, and for an id that is no id without asking the database', async () => {

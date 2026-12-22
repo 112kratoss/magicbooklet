@@ -12,6 +12,7 @@ import { createLayoutProject } from '@/lib/layout-project-service';
 import { LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
 import {
   createLayoutCollectionRouteHandlers,
+  createLayoutExportRequestRouteHandlers,
   createLayoutExportsRouteHandlers,
   createLayoutHistoryRestoreRouteHandlers,
   createLayoutHistoryRouteHandlers,
@@ -50,15 +51,18 @@ function setup(overrides: LayoutRouteAdapterDependencies = {}) {
     enforceBackendRateLimit: mock('enforceBackendRateLimit', async () => ({ allowed: true }) as never),
     createLayoutProject: mock('createLayoutProject', async () => okResult({ layout: { id: PROJECT } }, 201)),
     deleteLayoutProject: mock('deleteLayoutProject', async () => okResult({ deleted: true })),
+    hasUsableFullAgentGrant: mock('hasUsableFullAgentGrant', async () => true),
     listLayoutExports: mock('listLayoutExports', async () => okResult({ exports: [] })),
     listLayoutProjectHistory: mock('listLayoutProjectHistory', async () => okResult({ history: [] })),
     listLayoutProjects: mock('listLayoutProjects', async () => okResult({ layouts: [] })),
+    openLayoutExportRequest: mock('openLayoutExportRequest', async () => null),
     readLayoutExport: mock('readLayoutExport', async () => okResult({ export: {} })),
     readLayoutProject: mock('readLayoutProject', async () => okResult({ layout: { id: PROJECT, doc: {} } })),
     readLayoutProjectVersion: mock('readLayoutProjectVersion', async () => okResult({ layout: { id: PROJECT } })),
     recordLayoutExport: mock('recordLayoutExport', async () => okResult({ export: {} }, 201)),
     restoreLayoutProjectRevision: mock('restoreLayoutProjectRevision', async () => okResult({ layout: { id: PROJECT } })),
     saveLayoutProject: mock('saveLayoutProject', async () => okResult({ layout: { id: PROJECT } })),
+    updateLayoutExportRequest: mock('updateLayoutExportRequest', async () => okResult({ finished: true })),
   } satisfies LayoutRouteAdapterDependencies;
   // An override is a mock too, so the calls of whichever was used can be read off `dependencies`.
   const dependencies = Object.assign(mocks, overrides) as typeof mocks;
@@ -69,6 +73,7 @@ function setup(overrides: LayoutRouteAdapterDependencies = {}) {
     history: createLayoutHistoryRouteHandlers({ dependencies }),
     restore: createLayoutHistoryRestoreRouteHandlers({ dependencies }),
     exports: createLayoutExportsRouteHandlers({ dependencies }),
+    exportRequest: createLayoutExportRequestRouteHandlers({ dependencies }),
   };
 }
 
@@ -112,6 +117,7 @@ describe('who is asking', () => {
       '/api/layouts/[id]/history': 'createLayoutHistoryRouteHandlers',
       '/api/layouts/[id]/history/[entryId]/restore': 'createLayoutHistoryRestoreRouteHandlers',
       '/api/layouts/[id]/exports': 'createLayoutExportsRouteHandlers',
+      '/api/layouts/[id]/export-requests/[requestId]': 'createLayoutExportRequestRouteHandlers',
     };
     for (const [route, factory] of Object.entries(routes)) {
       expect(routeIdentityPolicy(route), route).toBe('registered');
@@ -220,6 +226,41 @@ describe('what is passed on', () => {
     await project.GET(request(`/${PROJECT}?view=version`), ofProject);
     expect(dependencies.readLayoutProjectVersion.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
     expect(dependencies.readLayoutProject).toHaveBeenCalledTimes(1);
+    expect(dependencies.hasUsableFullAgentGrant).not.toHaveBeenCalled();
+  });
+
+  it('says with a version whether an agent can still change the layout, only when asked and only when known', async () => {
+    const { dependencies, project } = setup();
+    const answer = await project.GET(request(`/${PROJECT}?view=version&agent=1`), ofProject);
+    expect(await answer.json()).toEqual({ layout: { id: PROJECT }, agentConnected: true });
+    expect(dependencies.hasUsableFullAgentGrant.mock.calls).toEqual([[serviceClient, USER]]);
+
+    const unread = setup({ hasUsableFullAgentGrant: mock('hasUsableFullAgentGrant', async () => { throw new Error('boom'); }) });
+    const without = await unread.project.GET(request(`/${PROJECT}?view=version&agent=1`), ofProject);
+    expect(without.status).toBe(200);
+    expect(await without.json()).toEqual({ layout: { id: PROJECT } });
+  });
+
+  it('says with a version that an agent waits for a clip of it, and nothing of a clip of an older one', async () => {
+    const waiting = { id: REVISION, docVersion: 4, sceneId: 'sc1', shotId: 'sh1' };
+    const at = (docVersion: number) => setup({
+      openLayoutExportRequest: mock('openLayoutExportRequest', async () => waiting),
+      readLayoutProjectVersion: mock('readLayoutProjectVersion', async () => okResult({ layout: { id: PROJECT, docVersion } })),
+    });
+    const now = at(4);
+    expect(await (await now.project.GET(request(`/${PROJECT}?view=version`), ofProject)).json()).toEqual({ layout: { id: PROJECT, docVersion: 4 }, exportRequest: waiting });
+    expect(now.dependencies.openLayoutExportRequest.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
+    expect(await (await at(5).project.GET(request(`/${PROJECT}?view=version`), ofProject)).json()).toEqual({ layout: { id: PROJECT, docVersion: 5 } });
+  });
+
+  it('passes on what a studio says of an agent’s request, counted on a limit of its own', async () => {
+    const { dependencies, exportRequest } = setup();
+    const said = { action: 'claim', claimToken: REVISION, userId: 'somebody-else' };
+    const answer = await exportRequest.POST(request(`/${PROJECT}/export-requests/${REVISION}`, 'POST', said), { params: Promise.resolve({ id: PROJECT, requestId: REVISION }) });
+    expect(await answer.json()).toEqual({ finished: true });
+    isPrivate(answer);
+    expect(dependencies.updateLayoutExportRequest.mock.calls).toEqual([[{ serviceClient, userId: USER, projectId: PROJECT, requestId: REVISION, input: said }]]);
+    expect(dependencies.enforceBackendRateLimit.mock.calls[0]![1]).toMatchObject({ scope: 'layout:export-request', key: USER });
   });
 
   it('restores a revision of a layout from the version the caller names', async () => {

@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, SegmentedControl, StatusCallout, type SegmentedControlOption } from '@/components/DesignSystem';
-import { createViewportHost } from '@/lib/layout-studio-store';
+import { createViewportHost, layoutExportIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { layoutClipSize } from '@/lib/layout-export-plan';
@@ -134,8 +134,8 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       const was = previous.mode === 'deliver';
       if (on !== was) showClip(on);
       // While an export draws, the canvas is the export's.
-      if (!on || state.deliver.phase === 'drawing') return;
-      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || previous.deliver.phase === 'drawing') {
+      if (!on || layoutExportIsDrawing(state)) return;
+      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || layoutExportIsDrawing(previous)) {
         drawClip();
       }
     });
