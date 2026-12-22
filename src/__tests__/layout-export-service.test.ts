@@ -240,6 +240,8 @@ describe('recording an export', () => {
     });
     expect(rpcCalls).toEqual([]);
     expect(await run(input(), () => ({ error: { message: 'boom' } }) as never).result).toMatchObject({ status: 500 });
+    // The clip's record kept changing under the function: nothing was written, and a 500 is what the studio sends again.
+    expect(await run(input(), () => ({ error: { code: 'LAY02', message: 'try again' } }) as never).result).toMatchObject({ status: 500, body: { code: 'LAYOUT_STORAGE_FAILED' } });
   });
 });
 
