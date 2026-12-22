@@ -404,7 +404,7 @@ describe("the page's two faces", () => {
     render(<LayoutStudioEntry />);
     expect(screen.getByRole('heading', { level: 1, name: 'Your layouts' })).toBeTruthy();
     expect(screen.queryByTestId('studio')).toBeNull();
-    await waitFor(() => expect(fetched).toHaveBeenCalledWith('/api/layouts', { method: 'GET' }));
+    await waitFor(() => expect(fetched).toHaveBeenCalledWith('/api/layouts', expect.objectContaining({ method: 'GET' })));
   });
 
   it('is the studio, told what to open, at an address that names a layout or asks for a new one', () => {

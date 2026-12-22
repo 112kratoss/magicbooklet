@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
+import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-mark';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
+import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
   forgetLayoutCreateKey,
@@ -65,6 +67,8 @@ export interface LayoutStudio {
   deliver: LayoutDeliver;
   /** Follows an agent's changes to the open layout, for an account an agent can act for. */
   follower: LayoutAgentFollower;
+  /** Carries the session on the studio's requests, for the account it was opened by. */
+  requests: LayoutSessionFetch;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
@@ -126,7 +130,7 @@ function creatorIsMidGesture(): boolean {
  * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
  * the first change they make to it.
  */
-function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?: (id: string) => void): LayoutStudio {
+function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, agentConnected: boolean, onStored?: (id: string) => void): LayoutStudio {
   const openId = open.kind === 'layout' ? open.id : null;
   const start = open.kind === 'new' ? open.from : null;
   // The entry of a new layout that was changed on an earlier visit (before a reload, or before
@@ -137,7 +141,8 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
-  const api = createLayoutStudioApi();
+  const requests = createLayoutSessionFetch(session);
+  const api = createLayoutStudioApi(requests.fetch);
   const saves = createLayoutSaveCoordinator({
     store,
     api,
@@ -161,7 +166,7 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
       window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href);
     },
   });
-  const deliver = createLayoutDeliver({ store, api, saves });
+  const deliver = createLayoutDeliver({ store, api, saves, accountId: session?.user.id });
   const follower = createLayoutAgentFollower({
     store,
     api,
@@ -171,7 +176,7 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
     // On a screen too small for the studio the page shows a notice in its place.
     isVisible: () => document.visibilityState === 'visible' && screenIsRoomy(),
   });
-  return { store, controller, saves, deliver, follower, openId, start, resume };
+  return { store, controller, saves, deliver, follower, requests, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -190,7 +195,9 @@ export default function LayoutStudioClient({
 }) {
   // One studio for this page, made once, from what the address asked for as the page opened:
   // nothing about it lives at module level. The page gives each layout a studio of its own (a key).
-  const [studio] = useState(() => createStudio(open, agentConnected, onStored));
+  const { session } = useAuth();
+  const [studio] = useState(() => createStudio(open, session, agentConnected, onStored));
+  useEffect(() => studio.requests.hold(session), [studio, session]);
   const { store, saves, follower, openId } = studio;
 
   // Leaving for another page of the app, by a link or by Back, asks first where it would lose
