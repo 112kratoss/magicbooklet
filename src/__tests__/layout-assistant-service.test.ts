@@ -752,7 +752,7 @@ describe('a call that was given up', () => {
   // for its allowance.
   it('is counted and not charged, by the owner\'s "We absorb it": the message costs what the call that answered used', async () => {
     expect(LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS).toBe(false);
-    const { credits, dependencies } = world([fails(TERRA, 'timeout'), says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, 0.5)]);
+    const { credits, models, dependencies } = world([fails(TERRA, 'timeout'), says(GEMINI, { reply: 'Done.', ops: [moveKenji] }, 0.5)]);
     const result = await message({ dependencies });
     if (!result.ok) throw new Error('refused');
     expect(result.body.outcome).toBe('applied');
@@ -761,6 +761,12 @@ describe('a call that was given up', () => {
     // 0.5 Kie credits at three times, rounded up.
     expect(credits.state.kept).toEqual([2]);
     expect(result.body.charge).toEqual({ credits: 2, remainingCredits: 498 });
+    // What we absorbed is written down, as the estimate the owner decided on: the call's line and the message's.
+    const { logBackendError, logBackendInfo } = await import('@/lib/backend-logger');
+    const absorbed = layoutAssistantGivenUpCallKieCredits(TERRA, { promptBytes: layoutAssistantPromptBytes(models.asked[0].system, models.asked[0].user), waitedSeconds: 45 });
+    expect(absorbed).toBeGreaterThan(3);
+    expect(logBackendError).toHaveBeenCalledWith('layout_assistant_call_failed', expect.objectContaining({ writer: TERRA, failure: 'timeout', countedAs: 0, absorbedKieCredits: absorbed }));
+    expect(logBackendInfo).toHaveBeenCalledWith('layout_assistant_message', expect.objectContaining({ givenUp: 1, absorbedKieCredits: absorbed, kieCredits: 0.5, credits: 2 }));
   });
 
   it('with the switch on is charged to the message at what it can have cost in the time it was waited for, and counted', async () => {
