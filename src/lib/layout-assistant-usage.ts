@@ -19,7 +19,8 @@ import { AiUsageLedgerError, readAiUsageEventStatusByKey, refundAiUsageLedger, s
  *    was asked with; give the rest back, and say what was kept and the balance after it. The
  *    answer stored with it replays under the same key. A settle that fails is sent again, never
  *    answered with a release: the change is saved by then, and giving the hold back would give
- *    the message away. "Already refunded" and "invalid" are final.
+ *    the message away. "Already refunded" and "no such hold" are final. An amount the ledger
+ *    cannot charge is not: the hold is still out, and the service settles for one it can.
  * 3. `release`: give all of it back.
  *
  * What the ledger does that the service counts on:
@@ -71,12 +72,17 @@ export type LayoutAssistantSettlement =
   | { ok: true; chargedCredits: number; remainingCredits: number | null }
   /**
    * Final, whatever is sent again, and nothing was charged. `already_refunded`: the hold was given
-   * back whole before this settle came (the ledger's `AI_USAGE_ALREADY_REFUNDED`). `invalid`: the
-   * amount is not one the ledger can charge, or it has no held charge of that id
-   * (`INVALID_AI_USAGE_REQUEST`). Neither is followed by a release: a hold that is still out comes
-   * back with the sweep of pending charges.
+   * back whole before this settle came (the ledger's `AI_USAGE_ALREADY_REFUNDED`). `no_hold`: the
+   * ledger has no held charge of that id (its `INVALID_AI_USAGE_REQUEST` for an amount it can
+   * take). Neither is followed by a release: there is nothing of this message's to give back.
    */
-  | { ok: false; reason: 'already_refunded' | 'invalid' };
+  | { ok: false; reason: 'already_refunded' | 'no_hold' }
+  /**
+   * The amount is not one a ledger can charge (not a whole number of credits from 0 up). Nothing
+   * was settled and the hold is still out: not an end. The service settles for an amount it can
+   * take, or gives the hold back where nothing was applied.
+   */
+  | { ok: false; reason: 'invalid_amount' };
 
 export interface LayoutAssistantUsage {
   /**
@@ -125,6 +131,9 @@ export interface LayoutAssistantUsage {
 /** The feature a message is recorded under in the ledger. */
 export const LAYOUT_ASSISTANT_USAGE_FEATURE = 'layout_assistant';
 
+/** The most credits the ledger counts: Postgres's `integer`, as ai-usage-ledger.ts has it. */
+const MAX_LEDGER_CREDITS = 2_147_483_647;
+
 /** The ledger's refusals of a start that are the page's to act on. Any other is a failure, and thrown. */
 const START_REFUSALS = {
   AI_USAGE_IN_PROGRESS: 'in_progress',
@@ -164,6 +173,9 @@ export const LAYOUT_ASSISTANT_USAGE: LayoutAssistantUsage = {
     }
   },
   async settle(client, hold, { credits, summary, answer }) {
+    // Judged here, by the ledger's own rule, so that its "invalid request" below can only mean
+    // the other thing it says with that code: no held charge has this id.
+    if (!Number.isInteger(credits) || credits < 0 || credits > MAX_LEDGER_CREDITS) return { ok: false, reason: 'invalid_amount' };
     try {
       const settled = await settleHeldAiUsageLedger(client, { eventId: hold.id, heldCredits: hold.heldCredits }, { actualCost: credits, outputText: summary, responsePayload: answer });
       return { ok: true, chargedCredits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
@@ -171,12 +183,19 @@ export const LAYOUT_ASSISTANT_USAGE: LayoutAssistantUsage = {
       // Final, whatever is sent again. Everything else (`USAGE_EVENT_FAILED`: the ledger did not
       // say what became of it) is thrown, and the service sends the same settle again.
       if (error instanceof AiUsageLedgerError && error.code === 'AI_USAGE_ALREADY_REFUNDED') return { ok: false, reason: 'already_refunded' };
-      if (error instanceof AiUsageLedgerError && error.code === 'INVALID_AI_USAGE_REQUEST') return { ok: false, reason: 'invalid' };
+      if (error instanceof AiUsageLedgerError && error.code === 'INVALID_AI_USAGE_REQUEST') return { ok: false, reason: 'no_hold' };
       throw error;
     }
   },
   async release(client, hold, reason) {
-    // An Error, not its words: the refund records a bare string as "Unknown error".
-    await refundAiUsageLedger(client, { eventId: hold.id }, new Error(reason));
+    try {
+      // An Error, not its words: the refund records a bare string as "Unknown error".
+      await refundAiUsageLedger(client, { eventId: hold.id }, new Error(reason));
+    } catch (error) {
+      // The charge settled before this came: there is nothing to give back, and that is an end.
+      // Read by its name, so this holds before the ledger has the code and after.
+      if (error instanceof AiUsageLedgerError && (error.code as string) === 'AI_USAGE_ALREADY_SETTLED') return;
+      throw error;
+    }
   },
 };

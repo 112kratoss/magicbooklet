@@ -125,8 +125,19 @@ describe('settling a message', () => {
   it('answers the two final refusals as results, so the service stops there', async () => {
     vi.mocked(settleHeldAiUsageLedger).mockRejectedValueOnce(refusal('AI_USAGE_ALREADY_REFUNDED'));
     expect(await LAYOUT_ASSISTANT_USAGE.settle(client, hold, settlement)).toEqual({ ok: false, reason: 'already_refunded' });
+    // With an amount the ledger can take, its "invalid request" can only mean that it has no held charge of that id.
     vi.mocked(settleHeldAiUsageLedger).mockRejectedValueOnce(refusal('INVALID_AI_USAGE_REQUEST', 500));
-    expect(await LAYOUT_ASSISTANT_USAGE.settle(client, hold, settlement)).toEqual({ ok: false, reason: 'invalid' });
+    expect(await LAYOUT_ASSISTANT_USAGE.settle(client, hold, settlement)).toEqual({ ok: false, reason: 'no_hold' });
+  });
+
+  it('says so itself when the amount is not one a ledger can charge, without asking it: that is not the end of the message', async () => {
+    for (const credits of [1.5, -1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
+      expect(await LAYOUT_ASSISTANT_USAGE.settle(client, hold, { ...settlement, credits }), String(credits)).toEqual({ ok: false, reason: 'invalid_amount' });
+    }
+    expect(settleHeldAiUsageLedger).not.toHaveBeenCalled();
+    // Nothing used is a whole number too, and the ledger's to take.
+    vi.mocked(settleHeldAiUsageLedger).mockResolvedValueOnce({ status: 'succeeded', eventId: 'usage-1', settled: true, heldCredits: 109, chargedCredits: 0, returnedCredits: 109, remainingCredits: 500 });
+    expect(await LAYOUT_ASSISTANT_USAGE.settle(client, hold, { ...settlement, credits: 0 })).toMatchObject({ ok: true, chargedCredits: 0 });
   });
 
   it('throws where the ledger did not say what became of it, which is what the service sends again', async () => {
@@ -144,6 +155,12 @@ describe('releasing a hold', () => {
     await LAYOUT_ASSISTANT_USAGE.release(client, hold, 'no writer answered');
     expect(refundAiUsageLedger).toHaveBeenCalledWith(client, { eventId: 'usage-1' }, expect.any(Error));
     expect((vi.mocked(refundAiUsageLedger).mock.calls[0][2] as Error).message).toBe('no writer answered');
+  });
+
+  it('is done when the ledger says the charge was settled already: there is nothing to give back', async () => {
+    // A code the ledger is about to have for a refund of a held charge that settled: read by its name, so this holds with or without it.
+    vi.mocked(refundAiUsageLedger).mockRejectedValueOnce(refusal('AI_USAGE_ALREADY_SETTLED' as AiUsageLedgerError['code']));
+    await expect(LAYOUT_ASSISTANT_USAGE.release(client, hold, 'the message failed')).resolves.toBeUndefined();
   });
 
   it('throws when the ledger does, for the service to log: the sweep of pending charges gives the hold back', async () => {

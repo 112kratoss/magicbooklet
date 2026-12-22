@@ -456,33 +456,56 @@ export async function answerLayoutAssistantMessage({
       docVersion: changed ? changed.docVersion : layout.docVersion,
       problems: changed ? problemsOf(changed.doc, view.shotId) : [],
     };
-    let charge: LayoutAssistantAnswer['charge'] = null;
-    // The answer is stored without its price: the ledger knows that only once this has settled,
-    // and says it itself to a repeat of the message.
-    // The layout it answered for is stored with it: a key is one message to one layout.
-    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer: { ...answer, layoutId: projectId } };
-    // Sent again when it fails, a few times and no more: the change is already saved, a settle the
-    // ledger never heard would make it free, and a repeat of one it did hear answers the first
-    // one's figures and moves nothing. It is never answered with a release, which would give the
-    // message away.
-    for (let attempt = 1; attempt <= SETTLE_TRIES && charge === null; attempt++) {
-      // A moment between tries: a ledger that is away for a second would otherwise use all three at once.
-      if (attempt > 1) await wait(SETTLE_PAUSES_MS[attempt - 2] ?? 1_000);
-      try {
-        const settled = await usage.settle(serviceClient, hold, settlement);
-        if (settled.ok) {
-          charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
-        } else {
+    type Settled = { kind: 'done'; charge: NonNullable<LayoutAssistantAnswer['charge']> } | { kind: 'amount' } | { kind: 'unknown' };
+    /**
+     * Settles the hold for an amount. The answer is stored without its price: the ledger knows
+     * that only once this has settled, and says it itself to a repeat of the message. The layout
+     * it answered for is stored with it: a key is one message to one layout.
+     *
+     * Sent again when it fails, a few times and no more: the change is already saved, a settle the
+     * ledger never heard would make it free, and a repeat of one it did hear answers the first
+     * one's figures and moves nothing. It is never answered with a release, which would give the
+     * message away.
+     */
+    const settleFor = async (credits: number): Promise<Settled> => {
+      const settlement = { credits, summary: `${answer.outcome}: ${answer.reply}`, answer: { ...answer, layoutId: projectId } };
+      for (let attempt = 1; attempt <= SETTLE_TRIES; attempt++) {
+        // A moment between tries: a ledger that is away for a second would otherwise use all three at once.
+        if (attempt > 1) await wait(SETTLE_PAUSES_MS[attempt - 2] ?? 1_000);
+        try {
+          const settled = await usage.settle(serviceClient, hold, settlement);
+          if (settled.ok) return { kind: 'done', charge: { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits } };
+          if (settled.reason === 'invalid_amount') return { kind: 'amount' };
           // Final, and nothing was charged: the hold was given back before this came, or the
-          // ledger cannot charge this at all. Sending it again changes nothing, and no release
-          // follows it.
-          logBackendError('layout_assistant_settle_refused', { reason: settled.reason, holdId: hold.id, credits: cost });
-          charge = { credits: 0, remainingCredits: null };
+          // ledger has no hold of this message's. Sending it again changes nothing, and no
+          // release follows it.
+          logBackendError('layout_assistant_settle_refused', { reason: settled.reason, holdId: hold.id, credits });
+          return { kind: 'done', charge: { credits: 0, remainingCredits: null } };
+        } catch (error) {
+          logBackendError('layout_assistant_settle_failed', { error, holdId: hold.id, credits, attempt });
         }
-      } catch (error) {
-        logBackendError('layout_assistant_settle_failed', { error, holdId: hold.id, credits: cost, attempt });
+      }
+      return { kind: 'unknown' };
+    };
+    let settled = await settleFor(cost);
+    if (settled.kind === 'amount') {
+      // The ledger cannot take the figure, and the hold is still out, up to the whole balance.
+      // It is not left there: the message is settled for the flat figure a call with no cost is
+      // counted as (not the worst case, which is wrong for the creator), never above the ceiling.
+      const flat = Math.min(layoutAssistantCredits(pricing.fallbackKieCredits, pricing), layoutAssistantHoldCredits(pricing));
+      logBackendError('layout_assistant_settle_amount_refused', { holdId: hold.id, credits: cost, settledFor: flat });
+      settled = await settleFor(flat);
+      if (settled.kind === 'amount') {
+        if (changed === null) {
+          // Nothing was applied, so giving the hold back gives nothing away.
+          await release(hold, 'no amount could be settled, and nothing was applied');
+          settled = { kind: 'done', charge: { credits: 0, remainingCredits: null } };
+        } else {
+          settled = { kind: 'unknown' };
+        }
       }
     }
+    const charge = settled.kind === 'done' ? settled.charge : null;
     // What was kept of the hold is not known here: the page says no price, the sweep of pending
     // charges gives a hold that is still pending back, and this line is what says a message may
     // have gone unpaid.

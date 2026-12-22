@@ -452,7 +452,7 @@ describe('a message that changes the layout', () => {
 
   it('takes a settle the ledger will never apply as final: one settle, no release, and the answer says the message was free', async () => {
     const { logBackendError } = await import('@/lib/backend-logger');
-    for (const reason of ['already_refunded', 'invalid'] as const) {
+    for (const reason of ['already_refunded', 'no_hold'] as const) {
       const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
       credits.usage.settle = vi.fn(async () => ({ ok: false as const, reason }));
       const result = await message({ dependencies });
@@ -623,6 +623,60 @@ describe('a ledger that cannot say whether it knows a key', () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Kenji is by the door.', ops: [] })]);
     await message({ dependencies });
     expect(credits.usage.find).not.toHaveBeenCalled();
+  });
+});
+
+describe('a settle the ledger refuses for its amount', () => {
+  // The hold is out, up to the whole balance, and stays out until the ten-minute sweep if the
+  // message stops here; and the change it made is then free.
+  const refuseFirst = (credits: ReturnType<typeof ledger>, times: number) => {
+    const settle = credits.usage.settle;
+    let tries = 0;
+    credits.usage.settle = vi.fn(async (...args: Parameters<typeof settle>) => (++tries <= times ? { ok: false as const, reason: 'invalid_amount' as const } : settle(...args)));
+  };
+
+  it('is settled again for the flat figure, so the hold does not stay out and the change is not free', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    refuseFirst(credits, 1);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(layouts.state.version).toBe(5);
+    expect(credits.usage.settle).toHaveBeenCalledTimes(2);
+    // The flat figure a call with no cost is counted as (2 Kie credits here), marked up: never the worst case.
+    expect(vi.mocked(credits.usage.settle).mock.calls[1][2].credits).toBe(6);
+    expect(result.body.charge).toEqual({ credits: 6, remainingCredits: 494 });
+    expect(credits.state).toMatchObject({ held: 0, kept: [6], released: [] });
+    const { logBackendError } = await import('@/lib/backend-logger');
+    expect(logBackendError).toHaveBeenCalledWith('layout_assistant_settle_amount_refused', expect.objectContaining({ holdId: 'hold-1', credits: 3, settledFor: 6 }));
+  });
+
+  it('never settles for more than the message\'s ceiling, whatever the flat figure is', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    dependencies.pricing = { markup: 3, minimumCredits: 1, fallbackKieCredits: 1_000 };
+    refuseFirst(credits, 1);
+    await message({ dependencies });
+    expect(vi.mocked(credits.usage.settle).mock.calls[1][2].credits).toBe(layoutAssistantHoldCredits(dependencies.pricing));
+  });
+
+  it('gives the hold back where nothing was applied and no amount is taken', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Kenji is by the door.', ops: [] })]);
+    refuseFirst(credits, 2);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body).toMatchObject({ outcome: 'answered', reply: 'Kenji is by the door.', charge: { credits: 0, remainingCredits: null } });
+    expect(layouts.state.version).toBe(4);
+    expect(credits.state).toMatchObject({ balance: 500, held: 0, kept: [], released: ['no amount could be settled, and nothing was applied'] });
+  });
+
+  it('says loudly, and gives nothing away by a refund, where the change was applied and no amount is taken', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    refuseFirst(credits, 2);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5, charge: null });
+    expect(credits.usage.release).not.toHaveBeenCalled();
+    const { logBackendError } = await import('@/lib/backend-logger');
+    expect(logBackendError).toHaveBeenCalledWith('layout_assistant_settle_gave_up', expect.objectContaining({ holdId: 'hold-1' }));
   });
 });
 
