@@ -1233,8 +1233,112 @@ describe('a recipe with a reference clip sent as a plain URL', () => {
       sourceGenerationId: null,
       url: 'https://signed.example/dance.mp4',
       durationSeconds: 9.4,
+      runPlace: 0,
     }]);
     expect(bundle.restoreIssues.filter((issue) => issue.startsWith('input-media-not-kept'))).toEqual([]);
+  });
+});
+
+// A layout run's prompt names its first clip ("Video 1 is the layout reference…"), so a remix has
+// to know which clip was the run's first, not which is first among those that came back
+// (2026-12-22 re-review: the server leaves a clip out of the list, and the next one moved up).
+describe('the place each reference clip had in its run', () => {
+  const OWNER_ACCESS = { allowed: true, basis: 'owner', post: null, includeSharedInputMedia: true, recipeEntitled: false };
+  const RECIPE = { id: 'bundle-verified', ownerUserId: 'creator-1', published: true, viewerHasPurchased: true };
+  const signed = (name: string) => `https://project.supabase.co/storage/v1/object/sign/uploads/creator-1/${name}.mp4?token=provider`;
+
+  /** The rows a video start keeps for these clips, made by the start's own collector, after one picture. */
+  const keptClips = (names: string[]) => collectReferenceMediaCandidates({
+    mediaType: 'video',
+    sources: names.map((name) => `uploads/creator-1/${name}.mp4`),
+    resolvedUrls: names.map(signed),
+    descriptors: names.map((name) => ({ kind: 'video' as const, label: name, storagePath: `uploads/creator-1/${name}.mp4`, sourceGenerationId: null, durationSeconds: 5 })),
+  }).map((clip, index) => ({
+    id: `row-${names[index]}`,
+    generationId: 'gen-1',
+    mediaType: 'video',
+    role: 'reference_video',
+    label: clip.label ?? '',
+    url: `https://signed.example/${names[index]}.mp4`,
+    storagePath: `generation_inputs/creator-1/gen-1/0${index + 1}-reference_video.mp4`,
+    sourceGenerationId: null,
+    sortOrder: index + 1,
+    // As `persistGenerationInputMedia` writes a row's metadata.
+    metadata: { ...clip.metadata, sourceStoragePath: clip.sourceStoragePath ?? null, sourceUrl: clip.sourceUrl ?? null } as Record<string, unknown>,
+  }));
+  const [LAYOUT, STYLE, THIRD] = keptClips(['layout', 'style', 'third']);
+  const places = async (postId?: string) => {
+    const bundle = await loadRemixSourceBundle(request(postId), 'gen-1');
+    return bundle.inputs.video?.referenceVideos?.map((clip) => [clip.label, clip.runPlace]);
+  };
+  const keep = (...rows: unknown[]) => mocks.loadGenerationInputMediaMap.mockResolvedValue(new Map([['gen-1', rows]]));
+
+  beforeEach(() => {
+    mocks.resolveRemixAccess.mockResolvedValue(OWNER_ACCESS);
+    mocks.generation = {
+      ...mocks.generation,
+      category: 'video',
+      model: 'seedance-2-5',
+      workflow_settings: { model: 'seedance-2-5', referenceMode: 'elements', referenceVideoUrls: ['layout', 'style', 'third'].map(signed) },
+    };
+  });
+
+  it('is said with each clip when all came back', async () => {
+    keep(LAYOUT, STYLE, THIRD);
+    expect(await places()).toEqual([['layout', 0], ['style', 1], ['third', 2]]);
+  });
+
+  it('is still the run’s when a clip was never kept', async () => {
+    keep(STYLE, THIRD);
+    expect(await places()).toEqual([['style', 1], ['third', 2]]);
+    keep(LAYOUT, THIRD);
+    expect(await places()).toEqual([['layout', 0], ['third', 2]]);
+  });
+
+  it('is still the run’s when a clip is held back from the remix', async () => {
+    // The first clip is a file of someone else's recipe: the remix gets an empty slot in its place.
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, basis: 'public', post: EXPOSED_POST, includeSharedInputMedia: true, recipeEntitled: false, recipe: null });
+    keep({ ...LAYOUT, metadata: { ...LAYOUT.metadata, sourceKind: 'recipe-file' } }, STYLE, THIRD);
+    const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1');
+    expect(bundle.inputSlots).toHaveLength(1);
+    expect(bundle.inputs.video?.referenceVideos?.map((clip) => [clip.label, clip.runPlace])).toEqual([['style', 1], ['third', 2]]);
+  });
+
+  it('is still the run’s when an unlocked recipe has no copy of a clip', async () => {
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, basis: 'unlocked', post: EXPOSED_POST, includeSharedInputMedia: false, recipeEntitled: false, recipe: RECIPE });
+    keep(LAYOUT, STYLE, THIRD);
+    mocks.loadGenerationRecipeReferenceCopies.mockResolvedValue(new Map([
+      ['row-style', { storagePath: 'post_resource_files/creator-1/gen-1/copy-style.mp4', url: 'https://signed.example/copy-style.mp4' }],
+    ]));
+    expect(await places('post-verified')).toEqual([['style', 1]]);
+    // And where the first clip was never kept either, so the rows alone read as a whole run.
+    keep(STYLE, THIRD);
+    expect(await places('post-verified')).toEqual([['style', 1]]);
+  });
+
+  it('is read off the catalog path’s own list of inputs', async () => {
+    mocks.generation = {
+      ...mocks.generation,
+      workflow_settings: {
+        model: 'wan-3.0',
+        inputs: [{ slot: 'imageReferences', kind: 'image' }, { slot: 'videoReferences', kind: 'video' }, { slot: 'videoReferences', kind: 'video' }],
+      },
+    };
+    const [, , second] = buildCatalogInputMediaCandidates('video', [
+      { slot: 'imageReferences', kind: 'image', url: 'https://signed.example/a.png' },
+      { slot: 'videoReferences', kind: 'video', url: signed('layout'), label: 'layout' },
+      { slot: 'videoReferences', kind: 'video', url: signed('style'), label: 'style' },
+    ] as Parameters<typeof buildCatalogInputMediaCandidates>[1]);
+    keep({ ...STYLE, sortOrder: second.sortOrder, metadata: second.metadata });
+    expect(await places()).toEqual([['style', 1]]);
+  });
+
+  it('is left out where the run does not say, rather than guessed', async () => {
+    keep({ ...STYLE, metadata: {} }, THIRD);
+    expect(await places()).toEqual([['style', undefined], ['third', 2]]);
+    mocks.generation = { ...mocks.generation, workflow_settings: { model: 'seedance-2-5' } };
+    keep(STYLE);
+    expect(await places()).toEqual([['style', undefined]]);
   });
 });
 

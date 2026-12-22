@@ -1413,6 +1413,62 @@ export function findUncapturedInputMediaTypes(
   });
 }
 
+/**
+ * The place each of a run's plain reference clips had among the clips the run was sent, counted
+ * from 0, by the item's id. A remix is not always handed every clip (one can never have been kept,
+ * be held back, or have no copy in the recipe), and the ones it is handed close up, so a clip's
+ * place in the answer is not its place in the run, which a prompt that names "Video 1" goes by
+ * (2026-12-22 re-review). `items` are the run's inputs as read, before anything is held back or cut
+ * down: matching one to the run's own list reads where it came from. An item the run's settings do
+ * not place is left out, never guessed.
+ */
+export function referenceVideoRunPlaces(
+  items: readonly GenerationInputMediaItem[],
+  workflowSettings: Record<string, unknown>,
+): Map<string, number> {
+  const clips = items
+    .filter((item) => item.mediaType === 'video' && item.role === 'reference_video')
+    .sort((left, right) => left.sortOrder - right.sortOrder);
+  const places = new Map<string, number>();
+  const inOrder = () => clips.forEach((clip, place) => places.set(clip.id, place));
+
+  // The video start records the links its clips were sent by, and each kept row the one it was read
+  // from (`collectReferenceMediaCandidates`). Two of the same file take their places in order.
+  if (Array.isArray(workflowSettings.referenceVideoUrls)) {
+    const sent = workflowSettings.referenceVideoUrls.map((url) => (typeof url === 'string' ? mediaSourceKey(url) : null));
+    if (sent.length === clips.length) {
+      inOrder();
+      return places;
+    }
+    const taken = new Set<number>();
+    for (const clip of clips) {
+      const sources = new Set([clip.metadata?.sourceUrl, clip.metadata?.sourceStoragePath, clip.storagePath]
+        .filter((source): source is string => typeof source === 'string' && Boolean(source.trim()))
+        .map(mediaSourceKey));
+      const place = sent.findIndex((source, index) => source !== null && sources.has(source) && !taken.has(index));
+      if (place < 0) continue;
+      taken.add(place);
+      places.set(clip.id, place);
+    }
+    return places;
+  }
+
+  // The catalog path records its inputs as a list, and a kept row's order is its index in it
+  // (`buildCatalogInputMediaCandidates`).
+  if (Array.isArray(workflowSettings.inputs)) {
+    const isClip = (input: unknown) => (input as { kind?: unknown } | null)?.kind === 'video';
+    const inputs: unknown[] = workflowSettings.inputs;
+    if (inputs.filter(isClip).length === clips.length) {
+      inOrder();
+      return places;
+    }
+    for (const clip of clips) {
+      if (isClip(inputs[clip.sortOrder])) places.set(clip.id, inputs.slice(0, clip.sortOrder).filter(isClip).length);
+    }
+  }
+  return places;
+}
+
 export function toRemixAssetDescriptor(
   item: GenerationInputMediaItem,
 ): RemixMediaAssetDescriptor & { url: string | null; durationSeconds?: number; handle?: string } {
