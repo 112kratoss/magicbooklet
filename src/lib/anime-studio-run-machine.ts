@@ -144,9 +144,10 @@ export function sortStartFailure(
  * a frame that was made is never drawn again, which would charge a second one. A template may film
  * without a frame that was itself refused twice, in place of a third try at drawing it.
  *
- * A photo of a real person goes to each model once. Neither the image model nor the film model says
- * when it is the person it refuses, only that something was flagged, so any refusal of what was made
- * from one ends the run. Our own check of the words sent nothing, and they are written again.
+ * What is made from a photo of a real person is not sent again once a model has refused it. Neither
+ * the image model nor the film model says when it is the person it refuses, only that something was
+ * flagged, so any refusal ends the run. Our own check, which reads the words and the pictures, sent
+ * nothing: the scene is written again once, and never as far as a film made without the person.
  */
 export function rewriteAfterRefusal(
   state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'filmsWithoutRefusedFrame' | 'photographed'>,
@@ -154,7 +155,7 @@ export function rewriteAfterRefusal(
   refusal: AnimeStudioRewrite['refusal'],
 ): AnimeStudioRewrite | null {
   if (state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
-  if (state.photographed && refusal !== 'prompt_gate') return null;
+  if (state.photographed && (refusal !== 'prompt_gate' || state.rewritesUsed > 0)) return null;
   const level = (state.rewritesUsed + 1) as 1 | 2;
   const ownFrame = !state.givenFrame && state.drawsFrame === true;
   const frameGivenUp = level === 2 && refusedStep === 'frame' && state.filmsWithoutRefusedFrame === true;

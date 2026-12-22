@@ -382,19 +382,19 @@ describe('making a run of another template', () => {
     expect(shown).toEqual([[2, false], [2, false], [0, true]]);
   });
 
-  /** What is sent to the models when `refusedStep` is refused once: each start's kind and pictures. */
-  const sentAfterRefusal = async (template: 'test-drawn' | 'test-direct', scene: Partial<AnimeStudioScene>, refusedStep: 'frame' | 'film', refusal: string) => {
+  /** What is sent to the models when `refusedStep` is refused, as often as given: each start's kind and pictures. */
+  const sentAfterRefusal = async (template: 'test-drawn' | 'test-direct', scene: Partial<AnimeStudioScene>, refusedStep: 'frame' | 'film', refusal: string, times = 1) => {
     const db = fakeStudioDatabase();
     await create(db, template, { pictures: [PICTURE] });
     vi.mocked(template === 'test-direct' ? recipes.direct.write : recipes.drawn.write).mockResolvedValue({ ...SCENE, ...scene });
     const deps = passDeps(db);
     let run = await drive(db, deps);
-    if (template === 'test-drawn') {
-      settle(db, 'frame-1', refusedStep === 'frame' ? { status: 'failed', error_message: refusal } : { status: 'succeeded', output_url: 'https://x/frame.png' });
+    if (template === 'test-drawn' && refusedStep === 'film') {
+      settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
       run = await drive(db, deps);
     }
-    if (refusedStep === 'film') {
-      settle(db, 'film-1', { status: 'failed', error_message: refusal });
+    for (let time = 1; time <= times; time += 1) {
+      settle(db, `${refusedStep}-${time}`, { status: 'failed', error_message: refusal });
       run = await drive(db, deps);
     }
     const sent = deps.start.mock.calls.map(([{ body }]) => `${body.kind} ${(body.inputs as unknown[]).length}`);
@@ -415,11 +415,17 @@ describe('making a run of another template', () => {
     expect(await sentAfterRefusal('test-direct', { photographed: true }, 'film', refusal)).toEqual({ sent: ['video 1'], ...ended });
   });
 
-  it('writes again after a refusal of anything else, and after our own check of the words, which sent nothing', async () => {
+  it('writes such a scene again once after our own check, which sent nothing, and never films it without the person', async () => {
+    for (const [step, sent] of [['frame', ['image 1', 'image 1']], ['film', ['image 1', 'video 1', 'video 1']]] as const) {
+      expect((await sentAfterRefusal('test-drawn', { photographed: true }, step, GENERATION_PROMPT_BLOCKED_MESSAGE)).sent).toEqual(sent);
+      expect(await sentAfterRefusal('test-drawn', { photographed: true }, step, GENERATION_PROMPT_BLOCKED_MESSAGE, 2)).toEqual({ sent, status: 'failed', reason: 'refused' });
+    }
+  });
+
+  it('writes again after a refusal of anything that is not a photo of a person', async () => {
     expect((await sentAfterRefusal('test-drawn', {}, 'film', REFUSAL)).sent).toEqual(['image 1', 'video 1', 'video 1']);
     // The photo was left out, so the frame was drawn from words.
     expect((await sentAfterRefusal('test-drawn', { photographed: true, withoutPictures: true }, 'film', REFUSAL)).sent).toEqual(['image 0', 'video 1', 'video 1']);
-    expect((await sentAfterRefusal('test-drawn', { photographed: true }, 'film', GENERATION_PROMPT_BLOCKED_MESSAGE)).sent).toEqual(['image 1', 'video 1', 'video 1']);
   });
 
   it('draws from none of the pictures once its scene leaves them out, and says somebody was replaced', async () => {
