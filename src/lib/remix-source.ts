@@ -81,7 +81,10 @@ export interface RemixSourceBundle {
       referenceVideo: RemixResolvedAsset | null;
     };
   };
-  /** The owner's remix only: the kept rows, with where each input was staged. */
+  /**
+   * The owner's remix only: the kept rows, with where each input was staged. That they are here says
+   * the settings are the owner's, whole: the video creator pairs a prepared clip by it (`remixClipAssetIndex`).
+   */
   inputMedia?: GenerationInputMediaItem[];
   /**
    * The inputs this remix is not given, as empty slots for the remixer's own

@@ -555,18 +555,16 @@ export async function deleteLayoutProject({
   projectId: string;
 }): Promise<LayoutServiceResult<{ deleted: true }>> {
   if (!isLayoutRowId(projectId)) return NOT_FOUND;
-  const { data, error } = await serviceClient
-    .from('layout_projects')
-    .delete()
-    .eq('id', projectId)
-    .eq('user_id', userId)
-    .select('id');
+  // Not a delete of the row: the function takes the account's lock first, as a create and a save
+  // do, so a delete and another write's pruning cannot wait on each other.
+  const { data, error } = await serviceClient.rpc('delete_layout_project', { p_user_id: userId, p_project_id: projectId });
+  const status = (data as { status?: string } | null)?.status;
 
-  if (error) {
-    logBackendError('failed_to_delete_layout_project', { error });
+  if (error || (status !== 'deleted' && status !== 'not_found')) {
+    logBackendError('failed_to_delete_layout_project', { error, status });
     return failed('delete the layout');
   }
-  if (!data || data.length === 0) return NOT_FOUND;
+  if (status === 'not_found') return NOT_FOUND;
   return { ok: true, status: 200, body: { deleted: true } };
 }
 

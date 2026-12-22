@@ -31,6 +31,7 @@ import { supabase } from '@/lib/supabase';
 import { TemporaryMediaReadUrlError } from '@/lib/temporary-media-upload';
 // What the server quotes when it starts a run: for "the price of the run the page sends".
 import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
+import { layoutRoleLines, withLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 import { quoteStandIn } from './fixtures/web-quote-stand-in';
 import { priceListStandIn, pricedBy } from './fixtures/quote-prices-stand-in';
 import { chooseSetting as chooseAspectRatio, costShown, generateButton, openSettings, queryGenerateButton } from './fixtures/creator-column-bar';
@@ -2961,6 +2962,134 @@ describe('CreateVideoClient Kling video elements', () => {
           [LEAD.url, 'asset-lead'],
           [PROP.url, 'asset-prop'],
         ]);
+      });
+
+      // The provider is sent a prepared clip by its asset's id, never by the link beside it, so a clip
+      // paired with another's asset goes out as that other clip.
+      describe('of a Seedance run with prepared clips', () => {
+        const prepared = (assetId: string | null) => ({
+          assetId, assetType: 'Video' as const, status: assetId ? 'active' as const : 'idle' as const, sourceUrl: null, error: null, lastCheckedAt: null,
+        });
+        const clip = (name: string, runPlace?: number) => ({ ...keptMedia('video', `${name}.mp4`, name, 5), ...(runPlace === undefined ? {} : { runPlace }) });
+        /** The clips the run goes out with, each with the asset it is sent as, once the remix is on the form. */
+        async function sentClips(answer: { clips: ReturnType<typeof clip>[]; assets: ReturnType<typeof prepared>[]; owner: boolean }) {
+          stubRemix({
+            ...referenceRun('seedance-2-5', {
+              prompt: 'Two dancers cross the stage.',
+              settings: { seedanceAssets: { images: [], videos: answer.assets, audios: [] } },
+              video: { elements: [], referenceVideos: answer.clips },
+            }),
+            // The kept rows go to the run's owner alone.
+            ...(answer.owner ? { inputMedia: [] } : {}),
+          });
+          render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+          await screen.findByRole('button', { name: `Use as layout: ${answer.clips[0].label}` });
+          fireEvent.click(generateButton());
+          await waitFor(() => expect(postedRun()).toBeDefined());
+          return (postedRun().inputs as Array<{ slot: string; label: string; url: string; assetId?: string | null }>)
+            .filter((input) => input.slot === 'videoReferences')
+            .map((input) => [input.label, input.url.endsWith(`/${input.label}.mp4`), input.assetId]);
+        }
+
+        it('sends each clip of the owner’s run as its own asset when an earlier clip was never kept', async () => {
+          // The owner's settings hold the run's whole list: the lost first clip's asset is still in it.
+          expect(await sentClips({
+            owner: true, clips: [clip('second', 1), clip('third', 2)], assets: [prepared('asset-first'), prepared('asset-second'), prepared('asset-third')],
+          })).toEqual([['second', true, 'asset-second'], ['third', true, 'asset-third']]);
+        });
+
+        it('reads anyone else’s list by the clips they were handed, which it was cut to', async () => {
+          expect(await sentClips({
+            owner: false, clips: [clip('second', 1), clip('third', 2)], assets: [prepared('asset-second'), prepared('asset-third')],
+          })).toEqual([['second', true, 'asset-second'], ['third', true, 'asset-third']]);
+        });
+
+        it.each([['the owner’s', true], ['anyone else’s', false]])('sends %s run with every clip kept as it was sent', async (_whose, owner) => {
+          expect(await sentClips({
+            owner, clips: [clip('first', 0), clip('second', 1), clip('third', 2)], assets: [prepared('asset-first'), prepared(null), prepared('asset-third')],
+          })).toEqual([['first', true, 'asset-first'], ['second', true, null], ['third', true, 'asset-third']]);
+        });
+
+        it('sends a clip of the owner’s whose place the run does not say by its own link, never as another clip’s asset', async () => {
+          // A finished preview that lost its first clip: the answer has the second alone, and the list has both.
+          expect(await sentClips({
+            owner: true, clips: [clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
+          })).toEqual([['second', true, null]]);
+        });
+
+        it('sends anyone else’s clip as its own asset where the run does not say its place, their list being in the answer’s order', async () => {
+          expect(await sentClips({
+            owner: false, clips: [clip('first'), clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
+          })).toEqual([['first', true, 'asset-first'], ['second', true, 'asset-second']]);
+        });
+      });
+
+      // The layout role (owner, 2026-12-20). Its rules have unit tests of their own
+      // (`creator-layout-reference.test.ts`, `use-remix-source-read.test.tsx`): these hold the page to them.
+      describe('of a layout run, or with a clip marked as the layout', () => {
+        const WORDS = 'A courier runs through a night market, handheld.';
+        const LINES = layoutRoleLines('numbered');
+
+        // The answer leaves out a clip that was never kept, so a run's second clip can come first in it.
+        it.each([
+          ['Seedance 2.5', 'seedance-2-5', 'numbered'],
+          ['Wan 2.7', 'wan-2.7', 'lowercase'],
+        ] as const)('marks a %s run’s first clip by its place in the run, and no other clip', async (_name, model, grammar) => {
+          const prompt = withLayoutBlock(WORDS, grammar);
+          const run = (runPlace: number) => referenceRun(model, { prompt, video: { elements: [], referenceVideos: [{ ...CLIP, runPlace }] } });
+
+          const second = renderRemix(run(1));
+          expect(await screen.findByRole('button', { name: 'Use as layout: Camera move' })).toBeInTheDocument();
+          expect(promptBox()).toHaveValue(WORDS);
+          second.unmount();
+
+          renderRemix(run(0));
+          expect(await screen.findByRole('button', { name: 'Unmark layout: Camera move' })).toBeInTheDocument();
+          expect(promptBox()).toHaveValue(prompt);
+        });
+
+        /** A form whose remix has not answered, on a model the creator picked, their own clip marked as its layout. */
+        async function markWhileItLoads() {
+          modelCatalogState.summaries = [{ id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Test multimodal video model' }];
+          let release: () => void = () => undefined;
+          stubRemix(
+            referenceRun('seedance-2-5', { prompt: WORDS, video: { elements: [], referenceVideos: [{ ...CLIP, runPlace: 0 }] } }),
+            { hold: new Promise<void>((resolve) => { release = resolve; }) },
+          );
+          const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+          await waitFor(() => expect(remixReads()).toHaveLength(1));
+          chooseModel(view.container, 'Seedance 2.5');
+          await chooseInputs('References');
+          fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="file"][accept="video/*"]')!, {
+            target: { files: [new File(['video'], 'blocking.mp4', { type: 'video/mp4' })] },
+          });
+          fireEvent.click(await screen.findByRole('button', { name: 'Use as layout: Video reference 1' }));
+          await waitFor(() => expect(promptBox()).toHaveValue(`${LINES}\n\n`));
+          return {
+            /** The remix answers, and its own clip joins the creator's. */
+            answer: async () => {
+              await act(async () => release());
+              expect(await screen.findByRole('button', { name: 'Use as layout: Camera move' })).toBeInTheDocument();
+              expect(screen.getByRole('button', { name: 'Unmark layout: Video reference 1' })).toBeInTheDocument();
+            },
+          };
+        }
+
+        it('brings the original’s words in under the lines of a clip marked while it loads', async () => {
+          const { answer } = await markWhileItLoads();
+          await answer();
+          expect(promptBox()).toHaveValue(`${LINES}\n\n${WORDS}`);
+        });
+
+        it.each([
+          ['over the lines', `${LINES}\n\nA rooftop chase at dawn.`],
+          ['in place of the lines, which stay deleted', 'A rooftop chase at dawn.'],
+        ])('leaves the creator’s own words as they typed them, %s', async (_case, typed) => {
+          const { answer } = await markWhileItLoads();
+          fireEvent.change(promptBox(), { target: { value: typed } });
+          await answer();
+          expect(promptBox()).toHaveValue(typed);
+        });
       });
 
       it('restores no image reference into a multi-shot run, where the page shows no reference card and sends none', async () => {

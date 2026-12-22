@@ -247,6 +247,21 @@ describe('an agent that was just allowed', () => {
     expect(version.mock.calls).toEqual([['layout-1', { agent: true }], ['layout-1', { agent: true }]]);
   });
 
+  it('is asked about for ten minutes and no longer while the server cannot say, and again when the tab is come back to', async () => {
+    const { version, allow, show, pass } = allowing();
+    version.mockResolvedValue({ ok: false, reason: 'failed' });
+    await pass(1000);
+    allow();
+    await show(true);
+    await pass(LAYOUT_FOLLOW_CONNECTING_FOR_MS + LAYOUT_FOLLOW_QUIET_MS);
+    version.mockClear();
+    await pass(HOUR);
+    expect(version).not.toHaveBeenCalled();
+    await show(false);
+    await show(true);
+    expect(version).toHaveBeenCalledTimes(1);
+  });
+
   it('is not believed from a note of a time still to come', async () => {
     const { version, allow, show } = allowing();
     allow(Date.now() + HOUR);
@@ -279,6 +294,19 @@ describe('a tab that stays in front', () => {
     version.mockResolvedValue(same);
     await show(false);
     await show(true);
+    await pass(LAYOUT_FOLLOW_MS);
+    expect(version).toHaveBeenCalledTimes(3);
+  });
+
+  it('begins again when the page is handed another session, with no return to the tab', async () => {
+    const { version, follower, pass } = studio();
+    follower.sessionChanged();
+    expect(version).not.toHaveBeenCalled();
+    version.mockResolvedValueOnce({ ok: false, reason: 'signedOut' });
+    await pass(LAYOUT_FOLLOW_MS);
+    await pass(HOUR);
+    expect(version).toHaveBeenCalledTimes(1);
+    follower.sessionChanged();
     await pass(LAYOUT_FOLLOW_MS);
     expect(version).toHaveBeenCalledTimes(3);
   });

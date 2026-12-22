@@ -1,9 +1,11 @@
 // The studio's calls to the layout routes (`/api/layouts`, `/api/layouts/[id]`), from the browser.
-// Same-origin requests on the session's own cookie. An answer is read without throwing and turned
-// into what the save coordinator acts on: stored, a newer copy exists, or not stored and why.
+// Each goes through the fetch it is given, which carries the session (layout-session-fetch.ts). An
+// answer is read without throwing and turned into what the save coordinator acts on: stored, a
+// newer copy exists, or not stored and why.
 import { createLayoutAssistantClient, type LayoutAssistantSend } from './layout-assistant-client';
 import type { LayoutDoc } from './layout-doc-limits';
 import { layoutUtf8Bytes } from './layout-projects';
+import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 
 export type LayoutSaveAnswer =
@@ -17,8 +19,8 @@ export type LayoutSaveAnswer =
   | { ok: false; reason: 'conflict'; docVersion: number }
   /**
    * `missing`: the layout is gone. `refused`: the server turned this request down, and `code` says
-   * which rule did. `failed`: nothing is known, or the server asked for fewer requests; the same
-   * request may go through later.
+   * which rule did. `failed`: nothing is known, the session has ended, or the server asked for
+   * fewer requests; the same request may go through later.
    */
   | { ok: false; reason: 'missing' | 'refused' | 'failed'; code: string | null; message: string };
 
@@ -114,8 +116,6 @@ export function layoutSaveOutlivesPage(payload: unknown): boolean {
   return body.length <= LAYOUT_LEAVING_SAVE_BYTES && layoutUtf8Bytes(body) <= LAYOUT_LEAVING_SAVE_BYTES;
 }
 
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-
 interface SavedBody {
   layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown };
   replayed?: unknown;
@@ -124,7 +124,7 @@ interface SavedBody {
   docVersion?: unknown;
 }
 
-export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(input, init)): LayoutStudioApi {
+export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
   const send = async (
     url: string,
     method: 'POST' | 'PATCH',
@@ -162,8 +162,10 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
       return { ok: false, reason: 'conflict', docVersion: typeof answer.docVersion === 'number' ? answer.docVersion : 0 };
     }
     if (response.status === 404) return { ok: false, reason: 'missing', code, message };
-    // Too many requests is no judgement of the layout: it is the same request, later.
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) return { ok: false, reason: 'refused', code, message };
+    // A session that ended, or too many requests, is no judgement of the layout: it is the same
+    // request, later.
+    const unjudged = response.status === 401 || response.status === 429;
+    if (response.status >= 400 && response.status < 500 && !unjudged) return { ok: false, reason: 'refused', code, message };
     return { ok: false, reason: 'failed', code, message };
   };
 

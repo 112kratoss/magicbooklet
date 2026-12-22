@@ -7,6 +7,8 @@ import ffmpegPath from 'ffmpeg-static';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { askStudio, studioHandle, type LayoutLook } from './support/layout-studio-handle';
+
 // Layout Studio (/create-layout): the page behind sign-in, its 3D view playing the sample layout,
 // the four defects of the vendored viewport that only a real WebGL canvas can show fixed, and
 // editing: Stage and Shoot through the panels, undo, and autosave against the layout routes.
@@ -23,42 +25,8 @@ const EVIDENCE_DIR = process.env.LAYOUT_STUDIO_EVIDENCE_DIR;
 
 test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off' });
 
-type Look = 'editor' | 'flat';
-type Handle = {
-  state(): {
-    time: number;
-    playing: boolean;
-    lookThrough: boolean;
-    doc: unknown;
-    selection: unknown;
-    mode: string;
-    saveState: string;
-    layoutId: string | null;
-    docVersion: number;
-    title: string;
-    notice: { text: string; tone: string } | null;
-    deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
-  };
-  setState(patch: Record<string, unknown>): void;
-  counts(): { entities: number; labels: number; overlays: number; environments: number; frames: number };
-  atRest(): boolean;
-  contexts(): number;
-  rendererSettings(): { view: Record<string, unknown>; cleanFrame: Record<string, unknown> | null };
-  cleanFrame(request: { time: number; width: number; height: number; look: Look }): Promise<{
-    sha256: string;
-    colours: number;
-    mean: number;
-    png: string;
-  }>;
-  cleanFrameDifference(a: { time: number; look: Look }, b: { time: number; look: Look }, size: { width: number; height: number }): number;
-  snapSelectionToGround(): void;
-  gestures(): { kind: string }[];
-  gesture(gesture: Record<string, unknown>): void;
-  deliver: { useUploader(upload: (file: File) => Promise<string>): void };
-};
 declare global {
   interface Window {
-    __layoutStudioTest?: Handle;
     __layoutShift?: number;
   }
 }
@@ -67,6 +35,9 @@ const FRAME = { width: 640, height: 360 };
 
 /** One request the page made to the layout routes, as the stand-in server saw it. */
 type LayoutCall = { method: string; path: string; body: ({ title?: string; docVersion?: number; doc?: unknown } & Record<string, unknown>) | null };
+
+/** What the page sends of the bypass session (`createE2ESession`). */
+const SESSION_BEARER = 'Bearer e2e-access-token';
 
 interface LayoutServer {
   calls: LayoutCall[];
@@ -92,6 +63,10 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
     const exportsRoute = new URL(request.url()).pathname.endsWith('/exports');
+    // As the real routes: they know the account by this header alone, and read no cookie.
+    if (request.headers().authorization !== SESSION_BEARER) {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }) });
+    }
     const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
     const asked = new URL(request.url());
     // Where a layout is and who took it there: counted apart, as no other test asks it.
@@ -152,7 +127,7 @@ async function openStudio(page: Page, address = '/create-layout?new=sample'): Pr
   // Set by the view after its first frame: only the page's script can, so it is also the sign that
   // the page has hydrated and the studio's chunk has run.
   await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
-  await page.waitForFunction(() => window.__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+  await studioHandle(page);
 }
 
 /**
@@ -352,13 +327,13 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-timecode]')).toHaveText('00:00.0 / 00:07.0');
 
     // The scene is on the canvas: a set, two labelled people and a car, built once each.
-    const counts = await page.evaluate(() => window.__layoutStudioTest!.counts());
+    const counts = await askStudio(page, (studio) => studio.counts());
     expect(counts.entities).toBe(4);
     expect(counts.labels).toBe(2);
     expect(counts.frames).toBeGreaterThan(0);
-    const editorFrame = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 0, look: 'editor', ...size }), FRAME);
+    const editorFrame = await askStudio(page, (studio, size) => studio.cleanFrame({ time: 0, look: 'editor', ...size }), FRAME);
     expect(editorFrame.colours, 'the clean frame is one colour: nothing was drawn').toBeGreaterThan(8);
-    const flatFrame = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 3.5, look: 'flat', ...size }), FRAME);
+    const flatFrame = await askStudio(page, (studio, size) => studio.cleanFrame({ time: 3.5, look: 'flat', ...size }), FRAME);
     expect(flatFrame.colours).toBeGreaterThan(4);
 
     // The studio took the placeholder's place: nothing on the page moved.
@@ -376,7 +351,7 @@ test.describe('Layout Studio', () => {
 
   test('plays, pauses and scrubs', async ({ page }) => {
     await openStudio(page);
-    const time = () => page.evaluate(() => window.__layoutStudioTest!.state().time);
+    const time = () => askStudio(page, (studio) => studio.state().time);
     const timecode = page.locator('[data-layout-studio-timecode]');
 
     // Before anything in the studio has the focus a key goes to the page's body, and is heard.
@@ -420,32 +395,31 @@ test.describe('Layout Studio', () => {
     await page.keyboard.press('Shift+ArrowRight');
     expect(await time()).toBeCloseTo(1 + 1 / 24, 6);
     await page.keyboard.press('k');
-    await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing)).toBe(true);
+    await expect.poll(() => askStudio(page, (studio) => studio.state().playing)).toBe(true);
     await page.keyboard.press('k');
-    await expect.poll(() => page.evaluate(() => window.__layoutStudioTest!.state().playing)).toBe(false);
+    await expect.poll(() => askStudio(page, (studio) => studio.state().playing)).toBe(false);
     await page.keyboard.press('c');
-    expect(await page.evaluate(() => window.__layoutStudioTest!.state().lookThrough)).toBe(true);
+    expect(await askStudio(page, (studio) => studio.state().lookThrough)).toBe(true);
     await expect(page.getByRole('radio', { name: 'Camera' })).toBeChecked();
-    await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 3.5 }));
+    await askStudio(page, (studio) => studio.setState({ time: 3.5 }));
     await twoFrames(page);
     await saveEvidence(page, '05-camera-view-t3.5');
   });
 
   test('an edit rebuilds only what it changed', async ({ page }) => {
     await openStudio(page);
-    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const counts = () => askStudio(page, (studio) => studio.counts());
     type Change = 'none' | 'move' | 'relabel' | 'params';
     const edit = (change: Change) =>
-      page.evaluate((kind) => {
-        const handle = window.__layoutStudioTest!;
+      askStudio(page, (studio, kind) => {
         type Subject = { transform: { position: { x: number } }; label?: { text: string }; params?: Record<string, number> };
         // What every committed edit does: a whole new document, every object in it new.
-        const doc = structuredClone(handle.state().doc) as { scenes: { entities: Subject[] }[] };
+        const doc = structuredClone(studio.state().doc) as { scenes: { entities: Subject[] }[] };
         const entities = doc.scenes[0].entities;
         if (kind === 'move') entities[1].transform.position.x += 0.5;
         if (kind === 'relabel') entities[1].label!.text = 'AMARA B';
         if (kind === 'params') entities[2].params = { height: 1.1 };
-        handle.setState({ doc });
+        studio.setState({ doc });
       }, change);
     const before = await counts();
 
@@ -479,32 +453,32 @@ test.describe('Layout Studio', () => {
 
   test('a selection never reaches a clean frame, and a clean frame is drawn as the view is', async ({ page }) => {
     await openStudio(page);
-    const frame = (look: Look) =>
-      page.evaluate(([chosen, size]) => window.__layoutStudioTest!.cleanFrame({ time: 2.5, look: chosen, ...size }), [look, FRAME] as const);
+    const frame = (look: LayoutLook) =>
+      askStudio(page, (studio, [chosen, size]) => studio.cleanFrame({ time: 2.5, look: chosen, ...size }), [look, FRAME] as const);
 
     const flatAlone = await frame('flat');
     const editorAlone = await frame('editor');
     // Three subjects selected: upstream drew a box around all but the last into exported frames.
-    await page.evaluate(() => window.__layoutStudioTest!.setState({ selection: { kind: 'entities', entityIds: ['amara', 'kenji', 'car'] } }));
+    await askStudio(page, (studio) => studio.setState({ selection: { kind: 'entities', entityIds: ['amara', 'kenji', 'car'] } }));
     await twoFrames(page);
     await saveEvidence(page, '06-three-selected');
     expect((await frame('flat')).sha256).toBe(flatAlone.sha256);
     expect((await frame('editor')).sha256).toBe(editorAlone.sha256);
     // The detector sees a difference when there is one: another moment is another frame.
-    const later = await page.evaluate((size) => window.__layoutStudioTest!.cleanFrame({ time: 4, look: 'flat', ...size }), FRAME);
+    const later = await askStudio(page, (studio, size) => studio.cleanFrame({ time: 4, look: 'flat', ...size }), FRAME);
     expect(later.sha256).not.toBe(flatAlone.sha256);
 
     // The clean frame's renderer is set up from the same table as the view's: in the editor's look
     // the two agree on every setting (upstream's export renderer had no tone mapping at all).
     await frame('editor');
-    const settings = await page.evaluate(() => window.__layoutStudioTest!.rendererSettings());
+    const settings = await askStudio(page, (studio) => studio.rendererSettings());
     expect(settings.cleanFrame).toEqual(settings.view);
     // The same frame asked for twice is the same picture.
     expect(
-      await page.evaluate((size) => window.__layoutStudioTest!.cleanFrameDifference({ time: 2.5, look: 'flat' }, { time: 2.5, look: 'flat' }, size), FRAME),
+      await askStudio(page, (studio, size) => studio.cleanFrameDifference({ time: 2.5, look: 'flat' }, { time: 2.5, look: 'flat' }, size), FRAME),
     ).toBe(0);
     // Two WebGL contexts and no more: the view's and the clean frame's.
-    expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
+    expect(await askStudio(page, (studio) => studio.contexts())).toBe(2);
   });
 
   test('placing and dropping to the ground work beside a labelled subject', async ({ page }) => {
@@ -515,25 +489,24 @@ test.describe('Layout Studio', () => {
     // Upstream issue 8: both rays below run through entity roots that hold label sprites, and
     // three.js throws on a sprite when the ray has no camera. The sample has two labelled people.
     await standInLayoutServer(page);
-    await page.evaluate(() => {
-      const handle = window.__layoutStudioTest!;
+    await askStudio(page, (studio) => {
       // Lifted a metre first, so that there is a way down for the ray to find.
-      handle.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 0, dy: 1, dz: 0, dRotationY: 0 }] });
-      handle.setState({ selection: { kind: 'entity', entityId: 'amara' } });
-      handle.snapSelectionToGround();
-      handle.setState({ selection: null, tool: { kind: 'place', assetId: 'person.child' } });
+      studio.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 0, dy: 1, dz: 0, dRotationY: 0 }] });
+      studio.setState({ selection: { kind: 'entity', entityId: 'amara' } });
+      studio.snapSelectionToGround();
+      studio.setState({ selection: null, tool: { kind: 'place', assetId: 'person.child' } });
     });
     const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.7);
     await twoFrames(page);
 
-    const gestures = await page.evaluate(() => window.__layoutStudioTest!.gestures());
+    const gestures = await askStudio(page, (studio) => studio.gestures());
     expect(gestures.map((gesture) => gesture.kind)).toEqual(['moved', 'placed']);
     expect(pageErrors).toEqual([]);
     // Both became edits: she is back on the ground she was lifted from, and the child is in the scene.
-    const scene = await page.evaluate(() => {
+    const scene = await askStudio(page, (studio) => {
       type Subject = { id: string; transform: { position: { y: number } } };
-      const doc = window.__layoutStudioTest!.state().doc as { scenes: { entities: Subject[] }[] };
+      const doc = studio.state().doc as { scenes: { entities: Subject[] }[] };
       return doc.scenes[0].entities.map((entity) => ({ id: entity.id, y: entity.transform.position.y }));
     });
     expect(scene.find((entity) => entity.id === 'amara')!.y).toBeCloseTo(0.2, 2);
@@ -542,7 +515,7 @@ test.describe('Layout Studio', () => {
 
   test('a press that drags the view picks nothing, and a click picks what it lands on', async ({ page }) => {
     await openStudio(page);
-    const selection = () => page.evaluate(() => window.__layoutStudioTest!.state().selection);
+    const selection = () => askStudio(page, (studio) => studio.state().selection);
     // Pick from the list: the way in without a pointer.
     await page.getByRole('button', { name: 'KENJI' }).click();
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
@@ -560,10 +533,10 @@ test.describe('Layout Studio', () => {
 
   test('draws nothing while nothing changes', async ({ page }) => {
     await openStudio(page);
-    const frames = () => page.evaluate(() => window.__layoutStudioTest!.counts().frames);
+    const frames = () => askStudio(page, (studio) => studio.counts().frames);
     // The view says when it has stopped drawing: nothing asked for, its camera neither held nor
     // gliding. Waited for, never guessed at: how long a frame takes is the machine's.
-    const rest = () => page.waitForFunction(() => window.__layoutStudioTest!.atRest(), null, { timeout: 15_000 });
+    const rest = async () => page.waitForFunction((studio) => studio.atRest(), await studioHandle(page), { timeout: 15_000 });
     await rest();
     const atRest = await frames();
     await page.waitForTimeout(1500);
@@ -615,8 +588,8 @@ test.describe('Layout Studio', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message));
     const server = await standInLayoutServer(page);
     await openStudio(page);
-    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
-    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const state = () => askStudio(page, (studio) => studio.state());
+    const counts = () => askStudio(page, (studio) => studio.counts());
     const outline = page.locator('[data-layout-studio-outline]');
     const saved = page.locator('[data-layout-studio-save]');
     const notice = page.locator('[data-layout-studio-notice]');
@@ -653,8 +626,8 @@ test.describe('Layout Studio', () => {
     expect((await state()).selection).toEqual({ kind: 'entity', entityId: 'child-1' });
 
     // A drag in the view arrives as a distance and moves her whole walk.
-    await page.evaluate(() =>
-      window.__layoutStudioTest!.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 1, dy: 0, dz: 0, dRotationY: 0 }] }),
+    await askStudio(page, (studio) =>
+      studio.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 1, dy: 0, dz: 0, dRotationY: 0 }] }),
     );
     await expect(notice).toHaveText('Moved AMARA');
 
@@ -772,8 +745,8 @@ test.describe('Layout Studio', () => {
     const server = await standInLayoutServer(page);
     await openStudio(page);
     // A layout to store: the sample, with one subject renamed so it is not mistaken for the sample.
-    const doc = await page.evaluate(() => {
-      const copy = structuredClone(window.__layoutStudioTest!.state().doc) as { scenes: { entities: { id: string; label?: { text: string } }[] }[] };
+    const doc = await askStudio(page, (studio) => {
+      const copy = structuredClone(studio.state().doc) as { scenes: { entities: { id: string; label?: { text: string } }[] }[] };
       copy.scenes[0].entities.find((entity) => entity.id === 'kenji')!.label!.text = 'STORED';
       return copy;
     });
@@ -783,7 +756,7 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('A stored layout');
     await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'STORED' })).toBeVisible();
     await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
-    expect(await page.evaluate(() => window.__layoutStudioTest!.state())).toMatchObject({ layoutId: 'stored-1', docVersion: 4, saveState: 'saved' });
+    expect(await askStudio(page, (studio) => studio.state())).toMatchObject({ layoutId: 'stored-1', docVersion: 4, saveState: 'saved' });
     // Opening is not an edit: nothing was sent back.
     await page.waitForTimeout(2500);
     expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
@@ -797,8 +770,8 @@ test.describe('Layout Studio', () => {
   test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
     const server = await standInLayoutServer(page);
     await openStudio(page);
-    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
-    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    const state = () => askStudio(page, (studio) => studio.state());
+    const counts = () => askStudio(page, (studio) => studio.counts());
     // Stored by a first change, so there is a layout an agent could reach.
     await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
     const name = page.getByLabel('Name', { exact: true });
@@ -849,15 +822,15 @@ test.describe('Layout Studio', () => {
     await openStudio(page);
     // The spec's browser holds no session to upload under: the upload path is stood in for, and
     // what was handed to it is kept.
-    await page.evaluate(() => {
+    await askStudio(page, (studio) => {
       const kept: { name: string; type: string; size: number }[] = [];
       (window as unknown as { __uploaded: typeof kept }).__uploaded = kept;
-      window.__layoutStudioTest!.deliver.useUploader(async (file) => {
+      studio.deliver.useUploader(async (file) => {
         kept.push({ name: file.name, type: file.type, size: file.size });
         return `uploads/e2e-user/${file.name}`;
       });
     });
-    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+    const state = () => askStudio(page, (studio) => studio.state());
 
     // A shape no clip model offers, set in Shoot.
     await page.locator('canvas[data-layout-studio-canvas]').focus();
@@ -893,15 +866,15 @@ test.describe('Layout Studio', () => {
     await expect(planLine).toContainText('It fits ');
 
     // What is on screen is what is exported: the view's canvas holds the very frame the export draws.
-    await page.evaluate(() => window.__layoutStudioTest!.setState({ time: 3.5 }));
+    await askStudio(page, (studio) => studio.setState({ time: 3.5 }));
     await twoFrames(page);
     const shown = await clipCanvas.evaluate((canvas: HTMLCanvasElement) => ({ width: canvas.width, height: canvas.height, png: canvas.toDataURL('image/png') }));
     expect(shown).toMatchObject({ width: 1280, height: 720 });
-    const exportFrame = await page.evaluate(() => window.__layoutStudioTest!.cleanFrame({ time: 3.5, look: 'flat', width: 1280, height: 720 }));
+    const exportFrame = await askStudio(page, (studio) => studio.cleanFrame({ time: 3.5, look: 'flat', width: 1280, height: 720 }));
     expect(shown.png).toBe(exportFrame.png);
     expect(exportFrame.colours).toBeGreaterThan(4);
     // One context for the live view and one for the clip, whatever draws into it.
-    expect(await page.evaluate(() => window.__layoutStudioTest!.contexts())).toBe(2);
+    expect(await askStudio(page, (studio) => studio.contexts())).toBe(2);
     await saveEvidence(page, '14-deliver-fits');
     // The column holds whatever the text's height (CI's fonts are taller than a Mac's, and a reader
     // may have set theirs larger): Export is whole and in sight under the cards, which scroll.
@@ -919,21 +892,22 @@ test.describe('Layout Studio', () => {
     // drawn, Undo, a step key and Redo are pressed, and what they left is read in that same turn.
     // A turn later the export could be over, and Undo would be an edit like any other.
     await expect(card.getByRole('button', { name: 'Export layout clip' })).toBeEnabled();
-    const pressedWhileDrawing = page.evaluate(
-      () =>
+    // The handle is in hand first: asked for here, the wait for it would let the press go ahead.
+    const studioInHand = await studioHandle(page);
+    const pressedWhileDrawing = studioInHand.evaluate(
+      (studio) =>
         new Promise<{ mode: string; sameDoc: boolean; notice: string | null } | null>((resolve) => {
-          const handle = window.__layoutStudioTest!;
           const began = Date.now();
           const look = () => {
-            const phase = handle.state().deliver.phase;
+            const phase = studio.state().deliver.phase;
             if (phase === 'drawing') {
-              const before = handle.state().doc;
+              const before = studio.state().doc;
               const press = (key: string, more: KeyboardEventInit = {}) =>
                 document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
               press('z', { ctrlKey: true });
               press('1');
               press('z', { ctrlKey: true, shiftKey: true });
-              const after = handle.state();
+              const after = studio.state();
               resolve({ mode: after.mode, sameDoc: after.doc === before, notice: after.notice?.text ?? null });
             } else if (['ready', 'unsupported', 'failed', 'cancelled'].includes(phase) || Date.now() - began > 60_000) {
               resolve(null);
@@ -1198,15 +1172,15 @@ test.describe('Layout Studio', () => {
     };
     // A scrub at the display's rate: one clock write a frame, back and forth across the shot.
     const scrub = () =>
-      page.evaluate(
-        () =>
+      askStudio(
+        page,
+        (studio) =>
           new Promise<void>((done) => {
-            const handle = window.__layoutStudioTest!;
             const began = performance.now();
             const tick = (now: number) => {
               const elapsed = (now - began) / 1000;
               if (elapsed >= 4) return done();
-              handle.setState({ playing: false, time: 3.5 + 3.5 * Math.sin(elapsed * 2) });
+              studio.setState({ playing: false, time: 3.5 + 3.5 * Math.sin(elapsed * 2) });
               requestAnimationFrame(tick);
             };
             requestAnimationFrame(tick);
@@ -1214,23 +1188,22 @@ test.describe('Layout Studio', () => {
       );
     // Plays the shot once from its start and answers how long that took, timed inside the page.
     const play = () =>
-      page.evaluate(
-        () =>
+      askStudio(
+        page,
+        (studio) =>
           new Promise<number>((done) => {
-            const handle = window.__layoutStudioTest!;
-            handle.setState({ time: 0, loop: false, playing: true });
+            studio.setState({ time: 0, loop: false, playing: true });
             const began = performance.now();
-            const watch = (now: number) => (handle.state().playing ? requestAnimationFrame(watch) : done(Math.round(now - began)));
+            const watch = (now: number) => (studio.state().playing ? requestAnimationFrame(watch) : done(Math.round(now - began)));
             requestAnimationFrame(watch);
           }),
       );
     let playedInMs = 0;
-    const cleanFrameMs = (look: Look) =>
-      page.evaluate(async ([chosen, size]) => {
-        const handle = window.__layoutStudioTest!;
-        await handle.cleanFrame({ time: 0, look: chosen, ...size });
+    const cleanFrameMs = (look: LayoutLook) =>
+      askStudio(page, async (studio, [chosen, size]) => {
+        await studio.cleanFrame({ time: 0, look: chosen, ...size });
         const began = performance.now();
-        for (let frame = 0; frame < 48; frame++) handle.cleanFrameDifference({ time: frame / 24, look: chosen }, { time: frame / 24, look: chosen }, size);
+        for (let frame = 0; frame < 48; frame++) studio.cleanFrameDifference({ time: frame / 24, look: chosen }, { time: frame / 24, look: chosen }, size);
         // Each call draws the frame twice and reads both back.
         return Math.round(((performance.now() - began) / 96) * 100) / 100;
       }, [look, { width: 1280, height: 720 }] as const);
@@ -1243,7 +1216,7 @@ test.describe('Layout Studio', () => {
       }),
       playSevenSecondShotMs: playedInMs,
       cleanFrame720pMs: { flat: await cleanFrameMs('flat'), editor: await cleanFrameMs('editor') },
-      counts: await page.evaluate(() => window.__layoutStudioTest!.counts()),
+      counts: await askStudio(page, (studio) => studio.counts()),
     });
 
     const renderer = await page.evaluate(() => {
@@ -1254,8 +1227,7 @@ test.describe('Layout Studio', () => {
     const sample = await measure();
 
     // Thirty subjects: the sample's four and twenty-six more, half of them walking.
-    await page.evaluate(() => {
-      const handle = window.__layoutStudioTest!;
+    await askStudio(page, (studio) => {
       type Mark = { id: string; time: number; position: { x: number; y: number; z: number } };
       type Doc = {
         scenes: {
@@ -1263,7 +1235,7 @@ test.describe('Layout Studio', () => {
           blocking: { tracks: { entityId: string; marks: Mark[] }[] }[];
         }[];
       };
-      const doc = structuredClone(handle.state().doc) as Doc;
+      const doc = structuredClone(studio.state().doc) as Doc;
       const scene = doc.scenes[0];
       const walk = scene.blocking[0].tracks[0].marks;
       const assets = ['person.man', 'person.woman', 'person.child', 'person.elderly', 'vehicle.sedan', 'vehicle.bicycle'];
@@ -1291,7 +1263,7 @@ test.describe('Layout Studio', () => {
           });
         }
       }
-      handle.setState({ doc, time: 0, playing: false, loop: true, selection: null });
+      studio.setState({ doc, time: 0, playing: false, loop: true, selection: null });
     });
     await twoFrames(page);
     await saveEvidence(page, '09-thirty-subjects');

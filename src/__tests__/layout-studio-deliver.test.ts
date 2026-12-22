@@ -14,6 +14,9 @@ import type { LayoutCleanFrameSource } from '@/lib/layout-view-host';
 
 import { sampleStudioStore } from './layout-studio-test-support';
 
+const uploads = vi.hoisted(() => ({ uploadMediaToTemporaryStorage: vi.fn() }));
+vi.mock('@/lib/temporary-media-upload', () => uploads);
+
 const plan = planLayoutExport({ duration: 7, fps: 24, aspect: '16:9' });
 const made = (): LayoutExportOutcome => ({
   ok: true,
@@ -128,6 +131,25 @@ describe('making and handing on a layout clip', () => {
       firstFramePath: 'uploads/user-1/street-crossing-layout-first.png',
       lastFramePath: 'uploads/user-1/street-crossing-layout-last.png',
     });
+  });
+
+  it('uploads as the account the studio was opened by, and records nothing where another has signed in since', async () => {
+    const { store, exporter, recordExport, findExport, ensureSaved, urls, frames } = studio();
+    // What the upload client does with a session that is not the one named.
+    uploads.uploadMediaToTemporaryStorage.mockRejectedValue(new Error('cancelled'));
+    const deliver = createLayoutDeliver({
+      store,
+      api: { recordExport, findExport },
+      saves: { ensureSaved },
+      loadExporter: async () => exporter as unknown as typeof import('@/lib/layout-export'),
+      urls,
+      accountId: 'user-1',
+    });
+    deliver.attachFrames(frames);
+    await deliver.start(plan);
+    expect(uploads.uploadMediaToTemporaryStorage).toHaveBeenCalledWith(expect.any(File), { userId: 'user-1' });
+    expect(store.getState().deliver).toMatchObject({ phase: 'ready', storing: 'failed' });
+    expect(recordExport).not.toHaveBeenCalled();
   });
 
   it('shows the frames done while it draws', async () => {
