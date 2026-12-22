@@ -1,30 +1,67 @@
 /**
- * Manga to anime: a person's comic pages in, an anime clip out (owner, 2026-12-22). The person
- * adds up to four pages and types nothing; the server reads the panels in order, picks the ones
- * the clip has room for, gives the characters their lines and films it on Kling 4.5 Preview, by the
- * run Anime Studio's scenes are made by.
+ * Manga to anime: a person's comic pages in, an anime clip out (owner, 2026-12-22). The person adds
+ * one to four pages, and may add a note; the server reads the panels in order, picks the ones the
+ * clip has room for, gives the characters their lines, colours the first panel and films it on
+ * Kling 4.5 Preview, by the run Anime Studio's scenes are made by (`src/lib/studio-recipe-manga-to-anime.ts`).
  *
- * What the server and both clients share: the pages' rules, the template's words and what the
- * result says was changed. Shared with the web by relative import: keep it free of React Native,
- * Expo and Node imports. The folder keeps its own self-contained tsconfig.json.
+ * What the server and both clients share: the pages' rules and the template's words. Its lengths,
+ * price and run are the studio's own (`anime-studio-policy/`). Shared with the web by relative
+ * import: keep it free of React Native, Expo and Node imports. The folder keeps its own
+ * self-contained tsconfig.json.
  */
 
-import type { AnimeStudioChanges, AnimeStudioFrame, AnimeStudioStatus } from '../anime-studio-policy/anime-studio-policy';
-
-export const MANGA_TO_ANIME_ID = 'manga-to-anime';
+export const MANGA_TO_ANIME_TEMPLATE_ID = 'manga-to-anime';
 export const MANGA_TO_ANIME_NAME = 'Manga to anime';
 export const MANGA_TO_ANIME_TAGLINE = 'Add your pages. We read them, colour them and bring them to life.';
 /** Under the pages, in place of the template consent line, which speaks of people in a photo. */
 export const MANGA_TO_ANIME_CONSENT = 'Use pages you drew or have the right to use.';
+/** The note's field: nothing needs typing, so it says what a note is for. */
+export const MANGA_NOTE_LABEL = 'Note (optional)';
+export const MANGA_NOTE_PLACEHOLDER = 'Who is who, or the moment to end on';
 
 /** Enough for a scene; more pages than this say more than the longest clip can film. */
 export const MANGA_MAX_PAGES = 4;
+/** Said to a start with no page. */
+export const MANGA_NOTHING_GIVEN = 'Add a page.';
 
-/** What Kling and the picture model read. Both clients turn any other picture into a JPEG first. */
-export const MANGA_PAGE_TYPES = ['image/jpeg', 'image/png'] as const;
+/** The stages of a first try, where the studio's words do not fit. */
+export const MANGA_STAGES = {
+  writing: 'Reading your pages',
+  drawing: 'Colouring the first panel',
+} as const;
+/** The change note's part on a film made without its coloured panel, as it follows "We ". */
+export const MANGA_FRAME_DROPPED = 'filmed it from your pages\' story alone, since the model would not use the coloured panel';
+/** How a run ends without a clip, where the studio's words speak of an idea. */
+export const MANGA_FAILURES = {
+  refused: 'The model refused every version of these pages we wrote. Try different pages. You were charged only for what was made.',
+  writer: 'We could not read these pages just now. Try again in a minute. You were charged only for what was made.',
+} as const;
+
+/** Pictures that are not drawn: a photo, a screenshot of an app, a page of plain text. */
+export const MANGA_NOT_A_COMIC = 'not-a-comic';
+/** Pages with sexual content, which are never filmed, in any version. */
+export const MANGA_SEXUAL_PAGES = 'sexual-pages';
+/** What is said of pages the reader turned down. The writer is refunded, and nothing else was made. */
+export const MANGA_PAGE_REFUSALS = {
+  [MANGA_NOT_A_COMIC]: 'These do not look like comic pages. Add a drawn page and try again. You were not charged.',
+  [MANGA_SEXUAL_PAGES]: 'We do not film pages with sexual content. Try different pages. You were not charged.',
+} as const;
 
 /** A page as a client holds it before it is sent. */
 export type MangaPageChoice<T> = Readonly<{ id: string; page: T }>;
+
+/**
+ * Pages picked together, in the order their file names count up ("page 2" before "page 10"), which
+ * is the story's for scans and for photos of a book alike. Kept as picked when any has no name.
+ */
+export function inPageNameOrder<T>(picked: readonly T[], nameOf: (page: T) => string | null | undefined): T[] {
+  const names = picked.map((page) => nameOf(page)?.trim() ?? '');
+  if (names.some((name) => !name)) return [...picked];
+  return picked
+    .map((page, index) => ({ page, name: names[index] }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' }))
+    .map(({ page }) => page);
+}
 
 /** The pages with more added after them, in the order they were picked, up to the most a run takes. */
 export function addMangaPages<T>(
@@ -55,47 +92,7 @@ export function mangaPagesLeftOutNote(leftOut: number): string | null {
   return `A clip takes ${MANGA_MAX_PAGES} pages. ${leftOut === 1 ? 'The last one was' : `The last ${leftOut} were`} left out.`;
 }
 
-/** The pages as a start sends them, in story order. */
-export function mangaPagesBody(pages: readonly AnimeStudioFrame[]): Array<Record<string, unknown>> {
-  return pages.slice(0, MANGA_MAX_PAGES).map((page) => ({ url: page.url, ...(page.storagePath ? { storagePath: page.storagePath } : {}) }));
+/** The line under the pages: what to add, then whose pages may be used. */
+export function mangaPagesHint(pageCount: number): string {
+  return pageCount === 0 ? `Add 1 to ${MANGA_MAX_PAGES} pages, in story order.` : MANGA_TO_ANIME_CONSENT;
 }
-
-/** The progress line's words. */
-export function mangaStageLabel(status: AnimeStudioStatus, rewritesUsed: number): string {
-  const again = rewritesUsed > 0;
-  switch (status) {
-    case 'writing':
-      return again ? 'Adjusting the scene' : 'Reading your pages';
-    case 'drawing':
-      return again ? 'Colouring the first panel again' : 'Colouring the first panel';
-    case 'filming':
-      return again ? 'Adjusting the scene and filming again' : 'Filming';
-    case 'succeeded':
-      return 'Ready';
-    case 'needs_credits':
-      return 'Top up to continue';
-    case 'failed':
-    default:
-      return 'This one could not be made';
-  }
-}
-
-/** The result's one line on what was changed, or null when nothing worth saying was. */
-export function mangaChangeNote(changes: AnimeStudioChanges): string | null {
-  const parts: string[] = [];
-  if (changes.realPeopleReplaced) parts.push('turned real people into original characters');
-  if (changes.softened) parts.push('softened a few details the model would not film');
-  if (changes.frameDropped) parts.push('filmed it from the story alone, since the model would not film from the picture');
-  return parts.length ? `We ${parts.join('; ')}.` : null;
-}
-
-/** What the person reads when a run ends without a clip, by why it ended. */
-export const MANGA_FAILURE_WORDS = {
-  refused: 'The model refused every version of these pages we wrote. Try different pages. You were charged only for what was made.',
-  writer: 'We could not read these pages just now. Try again in a minute. You were charged only for what was made.',
-  provider: 'The video service could not make this one. Try again in a few minutes. You were charged only for what was made.',
-  priceChanged: 'The price changed while this was being made. Start it again to see the new price. You were charged only for what was made.',
-  not_a_comic: 'These pictures do not look like comic pages. Add a drawn page and try again. You were not charged.',
-  sexual: 'We do not film pages with sexual content. Try different pages. You were not charged.',
-} as const;
-export type MangaFailureReason = keyof typeof MANGA_FAILURE_WORDS;

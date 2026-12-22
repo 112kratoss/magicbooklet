@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { AnimeStudioWriterError } from '@/lib/anime-studio-writer';
+import { AnimeStudioWriterError, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
   applyMangaRewrite,
   buildMangaFramePrompt,
@@ -12,9 +13,10 @@ import {
   MANGA_READING_SCHEMA,
   mangaEnhancerContext,
   mangaNameGuard,
-  MangaPagesRefusedError,
+  mangaReadingRequest,
   parseMangaReading,
   writeMangaScene,
+  writeMangaToAnimeScene,
   type MangaOpening,
   type MangaScene,
   type MangaWriteInput,
@@ -81,14 +83,20 @@ describe('reading the pages', () => {
   });
 
   it('never films pages that are sexual, or that are not drawn', () => {
-    for (const problem of ['sexual', 'not_a_comic'] as const) {
-      expect(() => parseMangaReading(answer({ problem, panels: [] }), 1)).toThrow(MangaPagesRefusedError);
-    }
+    const refusal = (text: string) => {
+      try {
+        parseMangaReading(text, 1);
+      } catch (error) {
+        return error instanceof StudioPicturesRefusedError ? error.reason : 'another error';
+      }
+      return 'read';
+    };
+    expect(refusal(answer({ problem: 'sexual', panels: [] }))).toBe('sexual-pages');
+    expect(refusal(answer({ problem: 'not_a_comic', panels: [] }))).toBe('not-a-comic');
     // The model saw nothing wrong, but what it read off the page fails the check every prompt passes.
     const [panel] = PAGE.panels;
-    expect(() => parseMangaReading(answer({ panels: [panel, { ...panel, moment: 'THE RAIN SWORDSWOMAN stands naked in the river.' }] }), 1))
-      .toThrow(MangaPagesRefusedError);
-    expect(() => parseMangaReading(answer({ panels: [{ ...panel, leaveOut: true }] }), 1)).toThrow(MangaPagesRefusedError);
+    expect(refusal(answer({ panels: [panel, { ...panel, moment: 'THE RAIN SWORDSWOMAN stands naked in the river.' }] }))).toBe('sexual-pages');
+    expect(refusal(answer({ panels: [{ ...panel, leaveOut: true }] }))).toBe('sexual-pages');
   });
 
   it('asks again, and does not refuse the pages, when the answer is unusable', () => {
@@ -214,7 +222,7 @@ describe('writing the film', () => {
   });
 
   it('lets the refusal of the pages through as it is, so the run can end on it', async () => {
-    await expect(write({}, answer({ problem: 'sexual' }))).rejects.toBeInstanceOf(MangaPagesRefusedError);
+    await expect(write({}, answer({ problem: 'sexual' }))).rejects.toBeInstanceOf(StudioPicturesRefusedError);
     await expect(write({}, 'not json')).rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 
@@ -288,5 +296,55 @@ describe('the brief\'s settings', () => {
     const at = (opening: MangaOpening) => mangaEnhancerContext({ durationSeconds: 10, quality: '1080p', aspectRatio: '9:16', opening });
     expect(at('panel')).toMatchObject({ hasStartImage: true, aspectRatio: '9:16', resolution: '1080p', duration: 10, sound: true });
     expect([at('page').hasStartImage, at('words').hasStartImage]).toEqual([false, false]);
+  });
+});
+
+describe('the person\'s note', () => {
+  it('goes to the reading beside the pages, and nowhere when there is none', async () => {
+    expect(mangaReadingRequest(1, '  ')).toBe('The page is attached.');
+    expect(mangaReadingRequest(3, 'The girl with the sword is the hero.'))
+      .toBe('The 3 pages are attached, page 1 first.\n\nThe person\'s note: The girl with the sword is the hero.');
+    const { asks } = await write({ note: 'End on the slash.' });
+    expect(asks[0].user).toContain('The person\'s note: End on the slash.');
+    expect(asks[1].user).not.toContain('End on the slash.');
+  });
+});
+
+describe('the recipe\'s write', () => {
+  const run = (change: Partial<AnimeStudioWriteInput> = {}, first = answer()) => {
+    const asks: Ask[] = [];
+    const call = vi.fn(async (system: string, user: string, options: { imageUrls?: string[]; deadlineMs: number }) => {
+      asks.push({ system, user, imageUrls: options.imageUrls, deadlineMs: options.deadlineMs });
+      return { enhancedPrompt: asks.length === 1 ? first : PLAN };
+    });
+    const written = writeMangaToAnimeScene({
+      idea: 'Ren wins.', durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png', 'https://s/2.png'],
+      ideaRefused: false, rewrite: null, answerBy: Date.now() + 100_000, ...change,
+    }, { call: call as never });
+    return { written, asks };
+  };
+
+  it('reads the run\'s pictures as the pages, with the note, and opens on the coloured first panel', async () => {
+    const { written, asks } = run();
+    expect(await written).toMatchObject({ opening: 'panel', drawsFrame: true });
+    expect(asks[0].imageUrls).toEqual(['https://s/1.png', 'https://s/2.png']);
+    expect(asks[0].user).toContain('The person\'s note: Ren wins.');
+  });
+
+  it('leaves out a note the prompt check refused', async () => {
+    const { written, asks } = run({ idea: 'something the check refused', ideaRefused: true });
+    await written;
+    expect(asks[0].user).toBe('The 2 pages are attached, page 1 first.');
+  });
+
+  it('rewrites from the reading the first write kept, and asks again of a scene without one', async () => {
+    const first = await run().written;
+    const refusal = { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } as const;
+    const { written, asks } = run({ rewrite: { ...refusal, previous: first }, runHasFrame: true }, JSON.stringify({ moments: [{ moment: 'She leaps.', spoken: [], sounds: [] }] }));
+    expect(await written).toMatchObject({ opening: 'panel', drawsFrame: false });
+    expect(asks[0].imageUrls).toBeUndefined();
+    const { title, cast, sourceWorks, scene, drawsFrame, framePrompt, brief } = first;
+    await expect(run({ rewrite: { ...refusal, previous: { title, cast, sourceWorks, scene, drawsFrame, framePrompt, brief } } }).written)
+      .rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 });

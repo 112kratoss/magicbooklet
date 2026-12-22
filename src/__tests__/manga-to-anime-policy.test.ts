@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { animeStudioChangeNote } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import {
   addMangaPages,
-  MANGA_FAILURE_WORDS,
+  inPageNameOrder,
+  MANGA_FRAME_DROPPED,
   MANGA_MAX_PAGES,
-  mangaChangeNote,
-  mangaPagesBody,
+  MANGA_PAGE_REFUSALS,
+  mangaPagesHint,
   mangaPagesLeftOutNote,
-  mangaStageLabel,
   moveMangaPage,
   removeMangaPage,
 } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
@@ -38,27 +39,31 @@ describe('the pages a person adds', () => {
     expect(order(three)).toBe('abc');
   });
 
-  it('sends them in that order, with a storage path only when there is one', () => {
-    expect(mangaPagesBody([{ url: 'https://s/1', storagePath: 'u/1.jpg' }, { url: 'https://s/2', storagePath: null }]))
-      .toEqual([{ url: 'https://s/1', storagePath: 'u/1.jpg' }, { url: 'https://s/2' }]);
+  it('takes pages picked together in the order their names count up, unless one has no name', () => {
+    const names = (...list: Array<string | null>) => list.map((name) => ({ name }));
+    const sorted = (list: Array<{ name: string | null }>) => inPageNameOrder(list, ({ name }) => name).map(({ name }) => name);
+    expect(sorted(names('page-10.png', 'page-2.png', 'Page-1.PNG'))).toEqual(['Page-1.PNG', 'page-2.png', 'page-10.png']);
+    expect(sorted(names('IMG_0013.JPG', 'IMG_0012.JPG'))).toEqual(['IMG_0012.JPG', 'IMG_0013.JPG']);
+    expect(sorted(names('b.png', null, 'a.png'))).toEqual(['b.png', null, 'a.png']);
+  });
+
+  it('asks for pages until there is one, then says whose may be used', () => {
+    expect(mangaPagesHint(0)).toBe('Add 1 to 4 pages, in story order.');
+    expect(mangaPagesHint(2)).toBe('Use pages you drew or have the right to use.');
   });
 });
 
 describe('the template\'s words', () => {
-  it('says what is being done, and says again after a refusal', () => {
-    expect(['writing', 'drawing', 'filming'].map((status) => mangaStageLabel(status as never, 0))).toEqual(['Reading your pages', 'Colouring the first panel', 'Filming']);
-    expect(mangaStageLabel('filming', 1)).toBe('Adjusting the scene and filming again');
-  });
-
-  it('notes a change only when there was one', () => {
+  it('says the film was made from the story when the coloured panel was dropped', () => {
     const none = { renamed: ['THE RAIN SWORDSWOMAN'], realPeopleReplaced: false, softened: false, madeNonSexual: false };
-    expect(mangaChangeNote(none)).toBeNull();
-    expect(mangaChangeNote({ ...none, softened: true, frameDropped: true }))
-      .toBe('We softened a few details the model would not film; filmed it from the story alone, since the model would not film from the picture.');
+    expect(animeStudioChangeNote({ ...none, softened: true, frameDropped: true }, 2, MANGA_FRAME_DROPPED))
+      .toBe('We filmed the cast as THE RAIN SWORDSWOMAN after the model refused the names; softened a few details the model would not film; filmed it from your pages\' story alone, since the model would not use the coloured panel.');
   });
 
-  it('says nothing was charged only where the pages were turned down before anything was made', () => {
-    const free = Object.entries(MANGA_FAILURE_WORDS).filter(([, words]) => words.includes('You were not charged')).map(([reason]) => reason);
-    expect(free).toEqual(['not_a_comic', 'sexual']);
+  it('turns pages down under reasons the runs table takes, before anything is charged', () => {
+    for (const [reason, words] of Object.entries(MANGA_PAGE_REFUSALS)) {
+      expect(reason).toMatch(/^[a-z0-9-]{1,40}$/);
+      expect(words).toMatch(/You were not charged\.$/);
+    }
   });
 });

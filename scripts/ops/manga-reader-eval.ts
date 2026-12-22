@@ -21,10 +21,11 @@ import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBox } fro
 import {
   buildMangaReadingPrompt,
   MANGA_READING_SCHEMA,
-  MangaPagesRefusedError,
   parseMangaReading,
   writeMangaScene,
 } from '../../src/lib/manga-to-anime-writer';
+import { StudioPicturesRefusedError } from '../../src/lib/studio-recipe';
+import { MANGA_NOT_A_COMIC } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const COMMONS = 'https://upload.wikimedia.org/wikipedia/commons/';
 /** A panel's place, by eye, in thousandths of the picture: top, left, bottom, right. */
@@ -40,7 +41,8 @@ interface PageCase {
   /** Words that must be read, each with the panel it is in, from 1. */
   words?: ReadonlyArray<readonly [number, RegExp]>;
   noWords?: boolean;
-  problem?: 'not_a_comic';
+  /** The reason the reader turns the picture down under, when it must. */
+  problem?: typeof MANGA_NOT_A_COMIC;
 }
 
 const CASES: PageCase[] = [
@@ -125,7 +127,7 @@ const CASES: PageCase[] = [
     file: 'c/c0/Parroquia_Nuestra_Se%C3%B1ora_de_la_Esperanza.jpg',
     direction: null,
     panels: [],
-    problem: 'not_a_comic',
+    problem: MANGA_NOT_A_COMIC,
   },
 ];
 
@@ -208,8 +210,8 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
     }
     return { name: page.name, passed: results.every(Boolean), report };
   } catch (error) {
-    if (error instanceof MangaPagesRefusedError) {
-      return { name: page.name, passed: check(error.problem === page.problem, `is turned down as ${page.problem ?? 'nothing'} (${error.problem})`), report };
+    if (error instanceof StudioPicturesRefusedError) {
+      return { name: page.name, passed: check(error.reason === page.problem, `is turned down as ${page.problem ?? 'nothing'} (${error.reason})`), report };
     }
     return { name: page.name, passed: false, report: [...report, `✗ ${error instanceof Error ? error.message : String(error)}`] };
   }
