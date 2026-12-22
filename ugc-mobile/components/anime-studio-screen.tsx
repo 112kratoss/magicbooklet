@@ -37,14 +37,17 @@ import { formatCreditAmount } from '@/lib/pricing';
 import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
   ANIME_STUDIO_IDEA_MAX_CHARS,
   ANIME_STUDIO_IDEA_PLACEHOLDER,
+  ANIME_STUDIO_PAUSED_CODE,
   ANIME_STUDIO_POLL_MS,
   ANIME_STUDIO_TAGLINE,
   animeStudioRunToResume,
   animeStudioStartBody,
+  animeStudioStartFailure,
   isAnimeStudioRunActive,
   keepAnimeStudioRunMedia,
   normalizeAnimeStudioIdea,
@@ -61,25 +64,22 @@ type PickedFrame = { uri: string; mimeType: string | null; fileName: string | nu
 type StartState =
   | { phase: 'idle' }
   | { phase: 'uploading' | 'starting' }
-  /** Refused for credits: the balance the phone knew of, and the price it was started at. */
-  | { phase: 'short'; balance: number | null; cost: number }
   | { phase: 'error'; message: string };
 
 function errorCode(error: unknown): string | null {
   return error instanceof ApiError && typeof error.code === 'string' ? error.code : null;
 }
 
-const PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
 const PAUSED_WORDS = 'Anime Studio is paused for now.';
 const NO_ANSWER_WORDS = 'No answer came back. Press Try again: the same scene is never started twice.';
 const ONE_PRICE_WORDS = 'One price. If a try is refused, we film it again free.';
 /** Room for three lines before the box grows with the words. */
 const IDEA_MIN_HEIGHT = 96;
 
-/** The new price a refused start names (409 `cost_changed`), when it names one. */
-function changedCost(error: unknown): number | null {
-  if (!(error instanceof ApiError) || error.code !== 'cost_changed') return null;
-  const value = (error.details as { costCredits?: unknown } | undefined)?.costCredits;
+/** A figure a refused start names in its answer, when the refusal is `code` and it names one. */
+function refusedFigure(error: unknown, code: string, figure: 'costCredits' | 'remainingCredits'): number | null {
+  if (!(error instanceof ApiError) || error.code !== code) return null;
+  const value = (error.details as Record<string, unknown> | undefined)?.[figure];
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
@@ -95,8 +95,9 @@ function changedCost(error: unknown): number | null {
  */
 export function AnimeStudioScreen() {
   const theme = useAppTheme();
-  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
-  const { api, user, identityUserId, credits, refreshProfile } = useAuth();
+  const column = useReadableColumn();
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen + column.inset);
+  const { api, user, identityUserId, credits, refreshProfile, updateCredits } = useAuth();
   const queryClient = useQueryClient();
   const signedIn = Boolean(user);
   const userId = user?.id ?? null;
@@ -146,7 +147,7 @@ export function AnimeStudioScreen() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setQuoteError(errorCode(error) === PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
+        setQuoteError(errorCode(error) === ANIME_STUDIO_PAUSED_CODE ? PAUSED_WORDS : 'The price could not be worked out.');
       });
     return () => controller.abort();
   }, [api, frame, settings, signedIn, quoteAttempt]);
@@ -195,16 +196,15 @@ export function AnimeStudioScreen() {
   const canMake = cleanIdea.length > 0 && price !== null && !busy;
   // Owner, 2026-11-02: a balance known to be short of the scene is sold credits in Make it's place.
   const short = signedIn && !pending && credits !== null && price !== null && credits < price;
-  // Refused for credits the phone thought were there. It holds until the price or the balance moves.
-  const refusedForCredits = start.phase === 'short' && start.cost === price && start.balance === credits;
+  // A scene being made stands in the box's place, but never over a start of this screen's own that
+  // is on its way or has failed: what became of that one is said in the box.
+  const showsBox = !runActive || start.phase !== 'idle';
   // Under the button: why it is not Make it, else what the price covers, which gives way to an error.
   const line = signedIn && quoteError
     ? quoteError
     : short && price !== null && credits !== null
       ? `This scene costs ${formatCreditAmount(price)} credits, and your balance is ${formatCreditAmount(credits)}.`
-      : refusedForCredits
-        ? 'You need more credits for this scene. Nothing was charged.'
-        : start.phase === 'error' ? null : ONE_PRICE_WORDS;
+      : start.phase === 'error' ? null : ONE_PRICE_WORDS;
 
   const changeSettings = useCallback((change: Partial<AnimeStudioSettings>) => {
     // The value in use picked again changes nothing, so the price is not asked for again.
@@ -257,26 +257,36 @@ export function AnimeStudioScreen() {
       );
     } catch (error) {
       const code = errorCode(error);
-      const status = error instanceof ApiError ? error.status : 0;
-      // No answer, or a fault before one: the scene may have started, so the key is kept.
-      if (status === 0 || (status >= 500 && code !== PAUSED_CODE)) {
+      const failure = animeStudioStartFailure(error instanceof ApiError ? error.status : 0, code);
+      if (failure === 'unknown') {
         setPending(true);
         setStart({ phase: 'error', message: NO_ANSWER_WORDS });
         return;
       }
-      // A refusal started nothing: the next press is a new scene.
-      keyRef.current = null;
-      setPending(false);
+      // A refusal started nothing: the next press is a new scene. Paused or signed out says nothing
+      // of a start sent before, so its key and its lock stay as they are.
+      if (failure === 'refused') {
+        keyRef.current = null;
+        setPending(false);
+      }
       if (code === 'INSUFFICIENT_CREDITS') {
-        setStart({ phase: 'short', balance: credits, cost: price });
-        void refreshProfile();
+        // The server's count becomes the balance, as an unlock's does (`lib/use-bundle-unlock.ts`):
+        // credits are sold here for as long as it is short of the price, and no longer.
+        const counted = refusedFigure(error, code, 'remainingCredits');
+        if (counted === null) {
+          setStart({ phase: 'error', message: 'You need more credits for this scene. Nothing was charged.' });
+          void refreshProfile();
+        } else {
+          updateCredits(counted);
+          setStart({ phase: 'idle' });
+        }
         return;
       }
-      const newPrice = changedCost(error);
+      const newPrice = refusedFigure(error, 'cost_changed', 'costCredits');
       if (newPrice !== null) setPrice(newPrice);
       setStart({
         phase: 'error',
-        message: code === PAUSED_CODE
+        message: code === ANIME_STUDIO_PAUSED_CODE
           ? PAUSED_WORDS
           : error instanceof ApiError ? error.message : 'This scene could not be started. Try again in a moment.',
       });
@@ -300,7 +310,7 @@ export function AnimeStudioScreen() {
     // The button that was pressed has gone with its box: say what took its place.
     announceQueued(started.stageLabel);
     afterCharge();
-  }, [afterCharge, api, canMake, cleanIdea, credits, frame, price, refreshProfile, settings]);
+  }, [afterCharge, api, canMake, cleanIdea, frame, price, refreshProfile, settings, updateCredits]);
 
   const resume = useCallback(() => {
     if (!run || resuming) return;
@@ -317,7 +327,7 @@ export function AnimeStudioScreen() {
           return;
         }
         setResumeError(
-          errorCode(error) === PAUSED_CODE
+          errorCode(error) === ANIME_STUDIO_PAUSED_CODE
             ? PAUSED_WORDS
             : error instanceof ApiError && error.status > 0 && error.status < 500
               ? error.message
@@ -338,7 +348,7 @@ export function AnimeStudioScreen() {
     >
       {run ? <RunCard run={run} onResume={resume} resuming={resuming} resumeError={resumeError} /> : null}
 
-      {runActive ? null : (
+      {showsBox ? (
         <View style={{ gap: appTheme.spacing.card }}>
           <AppText variant="body" color="muted">{ANIME_STUDIO_TAGLINE}</AppText>
           <IdeaBox
@@ -359,7 +369,7 @@ export function AnimeStudioScreen() {
             />
           ) : quoteError ? (
             <PrimaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
-          ) : short || refusedForCredits ? (
+          ) : short ? (
             <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
           ) : (
             <PrimaryButton
@@ -376,7 +386,7 @@ export function AnimeStudioScreen() {
           ) : null}
           {start.phase === 'error' ? <StatusBlock tone="danger" title={start.message} /> : null}
         </View>
-      )}
+      ) : null}
     </KeyboardInsetScrollView>
     </KeyboardAvoidingArea>
   );

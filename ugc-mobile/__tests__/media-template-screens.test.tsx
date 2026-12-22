@@ -171,6 +171,8 @@ vi.mock('@/lib/env', () => ({
 }));
 vi.mock('@/lib/media', () => ({ pickMedia: vi.fn(), uploadTemplateRunInput: vi.fn() }));
 vi.mock('@/lib/template-run-resume', () => resumeState);
+// A tablet's window: 120pt of margin on each side of the readable column.
+vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 120 }) }));
 
 import { MediaTemplateCatalogScreen, MediaTemplateDetailScreen, MediaTemplateRunScreen } from '../components/media-template-screens';
 import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
@@ -818,6 +820,16 @@ describe('the catalog (01-5)', () => {
     const [loop, ...rest] = hosts(tree, 'bundled-clip-loop');
     expect(rest).toHaveLength(0);
     expect(loop.props).toMatchObject({ clip: animeStudioLoop, firstFrame: animeStudioPoster });
+  });
+
+  it('keeps to the readable column on a wide window, where the preview is a shape and not a height', async () => {
+    authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    const tree = await mountCatalog();
+    expect(list(tree).props.contentContainerStyle).toMatchObject({ paddingHorizontal: 16 + 120 });
+    // The clip fills the view it sits in, so that view's style is the preview's shape.
+    const strip = hosts(tree, 'bundled-clip-loop')[0].parent?.parent;
+    expect(strip?.props.style).toMatchObject({ aspectRatio: 2.5, overflow: 'hidden' });
+    expect(strip?.props.style).not.toHaveProperty('height');
   });
 
   it('keeps every card and its poster when a read signs the posters again', async () => {

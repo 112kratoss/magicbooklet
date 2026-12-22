@@ -738,8 +738,11 @@ export function PresetCatalogCard({ preset }: { preset: PresetSummary }) {
   );
 }
 
-/** How tall the preview on Anime Studio's card is: a strip, so the card stays short. */
-const ANIME_STUDIO_PREVIEW_HEIGHT = 140;
+/**
+ * The shape of the preview on Anime Studio's card: a strip, about 140pt tall on a phone, so the card
+ * stays short. A shape and not a height, so a wider card never cuts the clip down to its middle.
+ */
+const ANIME_STUDIO_PREVIEW_ASPECT_RATIO = 2.5;
 
 /**
  * Anime Studio's card on Templates: it has no catalog row, so it is drawn on its own. Its preview
@@ -757,7 +760,7 @@ export function AnimeStudioCatalogCard() {
       style={({ pressed }) => ({ opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
       <Card padding="sm" style={{ gap: 10 }}>
-        <View style={{ height: ANIME_STUDIO_PREVIEW_HEIGHT, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong }}>
+        <View style={{ aspectRatio: ANIME_STUDIO_PREVIEW_ASPECT_RATIO, borderRadius: appTheme.radii.md, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: theme.colors.surfaceStrong }}>
           <BundledClipLoop clip={animeStudioLoop} firstFrame={animeStudioPoster} />
         </View>
         <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>

@@ -240,6 +240,23 @@ export function animeStudioStartBody(input: {
   };
 }
 
+/** The code of every answer while the kill switch is on (`ANIME_STUDIO_DISABLED_CODE` on the server). */
+export const ANIME_STUDIO_PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
+
+/**
+ * What a failed start says of the scene its key asked for, which decides whether the key is kept.
+ * - `refused`: the server looked at the key and turned the scene down. Nothing was started under it.
+ * - `unread`: paused, signed out, not let in or asked too often, answered before the key was looked
+ *   at. This press started nothing, but one before it, whose answer was lost, may have.
+ * - `unknown`: no answer (status 0), one that cannot be read, or a fault. The scene may have started.
+ * Only `refused` lets the key go: a new one after either of the others could film, and charge, the
+ * same scene twice (review of PR 1140).
+ */
+export function animeStudioStartFailure(status: number, code: string | null): 'refused' | 'unread' | 'unknown' {
+  if (code === ANIME_STUDIO_PAUSED_CODE || [401, 403, 429].includes(status)) return 'unread';
+  return status >= 400 && status < 500 ? 'refused' : 'unknown';
+}
+
 /**
  * A run read again, with the addresses already on screen kept: the server signs the frame and
  * the clip afresh on every read, and a picture keyed on its address would load again every poll

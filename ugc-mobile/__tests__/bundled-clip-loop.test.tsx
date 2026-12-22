@@ -11,11 +11,12 @@ const player = vi.hoisted(() => ({
   showNowPlayingNotification: true,
   staysActiveInBackground: true,
   audioMixingMode: 'doNotMix',
+  keepScreenOnWhilePlaying: true,
   play: vi.fn(),
   pause: vi.fn(),
 }));
 const made = vi.hoisted(() => ({ sources: [] as unknown[] }));
-const seen = vi.hoisted(() => ({ focused: true, inView: true, reducedMotion: false as boolean | null }));
+const seen = vi.hoisted(() => ({ focused: true, inView: true, reducedMotion: false as boolean | null, previews: true }));
 
 vi.mock('expo-video', () => ({
   useVideoPlayer: (source: unknown, setup: (instance: typeof player) => void) => {
@@ -33,6 +34,7 @@ vi.mock('react-native', () => ({
 vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => seen.focused }));
 vi.mock('@/lib/app-foreground', () => ({ useWindowInView: () => seen.inView }));
 vi.mock('@/lib/motion', () => ({ useReducedMotionAnswer: () => seen.reducedMotion }));
+vi.mock('@/lib/autoplay-preference', () => ({ useAutoplayPreviewsEnabled: () => seen.previews }));
 
 import { BundledClipLoop } from '../components/bundled-clip-loop';
 
@@ -50,7 +52,7 @@ function mount() {
 describe('a clip shipped with the app, playing by itself', () => {
   beforeEach(() => {
     made.sources = [];
-    Object.assign(seen, { focused: true, inView: true, reducedMotion: false });
+    Object.assign(seen, { focused: true, inView: true, reducedMotion: false, previews: true });
     vi.clearAllMocks();
   });
   afterEach(() => vi.clearAllMocks());
@@ -63,7 +65,10 @@ describe('a clip shipped with the app, playing by itself', () => {
     });
     expect(player.play).toHaveBeenCalledTimes(1);
     expect(hosts(tree, 'image')[0].props).toMatchObject({ source: FIRST_FRAME, contentFit: 'cover' });
+    // It loops for as long as the screen is open: decoration never keeps a phone awake.
+    expect(player.keepScreenOnWhilePlaying).toBe(false);
     // Drawn over the frame, taking no touch from the card it sits in.
+    expect(tree.root.findAll((node) => ['image', 'video-view'].includes(String(node.type))).map((node) => String(node.type))).toEqual(['image', 'video-view']);
     expect(hosts(tree, 'video-view')[0].props).toMatchObject({ contentFit: 'cover', pointerEvents: 'none', nativeControls: false });
   });
 
@@ -77,12 +82,25 @@ describe('a clip shipped with the app, playing by itself', () => {
     expect(player.play).toHaveBeenCalledTimes(2);
   });
 
-  it.each([true, null])('keeps to the first frame, with no player, while Reduce Motion reads %s', (answer) => {
-    seen.reducedMotion = answer;
+  it.each([
+    ['Reduce Motion is on', { reducedMotion: true }],
+    ['the phone has not said whether Reduce Motion is on', { reducedMotion: null }],
+    ['Autoplay previews is Never', { previews: false }],
+  ])('keeps to the first frame, with no player, while %s', (_when, answer) => {
+    Object.assign(seen, answer);
     const tree = mount();
     expect(hosts(tree, 'image')).toHaveLength(1);
     expect(hosts(tree, 'video-view')).toHaveLength(0);
     expect(made.sources).toHaveLength(0);
+  });
+
+  it.each([{ reducedMotion: true }, { previews: false }])('gives its player up for the frame when %o is set while it plays', (answer) => {
+    const tree = mount();
+    expect(hosts(tree, 'video-view')).toHaveLength(1);
+    Object.assign(seen, answer);
+    renderer.act(() => { tree.update(element()); });
+    expect(hosts(tree, 'video-view')).toHaveLength(0);
+    expect(hosts(tree, 'image')).toHaveLength(1);
   });
 });
 

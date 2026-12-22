@@ -17,7 +17,7 @@ import { Button, Kicker, MediaFrame, SegmentedControl, StatusCallout, Surface, T
 import InlineMediaVideo from '@/components/InlineMediaVideo';
 import { TemplatePageShell } from '@/components/templates/TemplatePrimitives';
 import { openCreditTopUp } from '@/lib/credit-top-up';
-import { isUnconfirmedOutcome, readJsonResponse } from '@/lib/read-json-response';
+import { readJsonResponse } from '@/lib/read-json-response';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
@@ -31,6 +31,7 @@ import {
   ANIME_STUDIO_QUALITIES,
   ANIME_STUDIO_TAGLINE,
   animeStudioStartBody,
+  animeStudioStartFailure,
   isAnimeStudioRunActive,
   normalizeAnimeStudioIdea,
   keepAnimeStudioRunMedia,
@@ -196,7 +197,7 @@ export default function AnimeStudioClient() {
       setStart({ phase: 'error', message: 'No answer came back. Press Make it again: the same scene is never started twice.' });
       return;
     }
-    const body = await readJsonResponse<{ run?: unknown; code?: string; error?: string; costCredits?: number }>(response);
+    const body = await readJsonResponse<{ run?: unknown; code?: string; error?: string; costCredits?: number; remainingCredits?: number }>(response);
     const started = response.ok ? readAnimeStudioRunView(body.run) : null;
     if (started) {
       keyRef.current = null;
@@ -206,15 +207,17 @@ export default function AnimeStudioClient() {
       setFrameFile(null);
       return;
     }
-    if (isUnconfirmedOutcome(response, body)) {
+    const failure = animeStudioStartFailure(response.status, typeof body.code === 'string' ? body.code : null);
+    if (failure === 'unknown') {
       setStart({ phase: 'error', message: 'We could not confirm the start. Press Make it again: the same scene is never started twice.' });
       return;
     }
-    // A refusal ends this key: the next press is a new scene.
-    keyRef.current = null;
+    // A refusal ends this key: the next press is a new scene. Paused or signed out says nothing of
+    // a start sent before, so the key stays.
+    if (failure === 'refused') keyRef.current = null;
     if (body.code === 'INSUFFICIENT_CREDITS') {
       setStart({ phase: 'idle' });
-      openCreditTopUp({ cost: price, balance: credits ?? 0 });
+      openCreditTopUp({ cost: price, balance: typeof body.remainingCredits === 'number' ? body.remainingCredits : credits ?? 0 });
       return;
     }
     if (body.code === 'cost_changed' && typeof body.costCredits === 'number') setPrice(body.costCredits);

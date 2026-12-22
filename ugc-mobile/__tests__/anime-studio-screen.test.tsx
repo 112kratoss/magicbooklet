@@ -12,8 +12,16 @@ const api = vi.hoisted(() => ({
   resumeAnimeStudioRun: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({
-  state: { api: null as unknown, user: { id: 'user-1' } as { id: string } | null, identityUserId: 'user-1', credits: 500 as number | null, refreshProfile: vi.fn(async () => undefined) },
+  state: {
+    api: null as unknown,
+    user: { id: 'user-1' } as { id: string } | null,
+    identityUserId: 'user-1',
+    credits: 500 as number | null,
+    refreshProfile: vi.fn(async () => undefined),
+    updateCredits: vi.fn((credits: number | null) => { auth.state.credits = credits; }),
+  },
 }));
+const runs = vi.hoisted(() => ({ invalidateActiveGenerations: vi.fn() }));
 const routes = vi.hoisted(() => ({ push: vi.fn() }));
 const sheets = vi.hoisted(() => ({ showActionSheet: vi.fn() }));
 const said = vi.hoisted(() => ({ announceQueued: vi.fn() }));
@@ -60,7 +68,7 @@ vi.mock('@/components/ui', () => ({
 }));
 vi.mock('@/lib/accessibility-announcement', () => said);
 vi.mock('@/lib/action-sheet', () => sheets);
-vi.mock('@/lib/active-generations', () => ({ invalidateActiveGenerations: vi.fn() }));
+vi.mock('@/lib/active-generations', () => runs);
 vi.mock('@/lib/ai-data-consent', () => ({ withAiDataConsent: async (action: () => void) => action() }));
 vi.mock('@/lib/api-client', () => ({
   ApiError: class ApiError extends Error {
@@ -74,7 +82,8 @@ vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), success: vi.fn() } }
 vi.mock('@/lib/media', () => media);
 vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => `key-${++keys.made}` }));
 vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => value.toLocaleString('en-US') }));
-vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: () => ({}) }));
+vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number) => ({ paddingHorizontal: base }) }));
+vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 120 }) }));
 
 import { AnimeStudioScreen } from '../components/anime-studio-screen';
 import {
@@ -86,6 +95,15 @@ import {
 import { ApiError } from '../lib/api-client';
 
 const ONE_PRICE = 'One price. If a try is refused, we film it again free.';
+const NO_ANSWER = 'No answer came back. Press Try again: the same scene is never started twice.';
+const PAUSED = 'Anime Studio is paused for now.';
+
+/** A refusal for credits as the server sends it, with the balance it counted (contracts/mobile-api-v1.json). */
+const refusedForCredits = (counted: { remainingCredits?: number }) => new ApiError(
+  'This scene costs 100 credits and you have less.', 402, { costCredits: 100, ...counted }, undefined, 'INSUFFICIENT_CREDITS',
+);
+/** The key each start was sent under. */
+const sentKeys = () => api.startAnimeStudioRun.mock.calls.map((call) => call[1]);
 
 function runAnswer(overrides: Record<string, unknown> = {}) {
   return {
@@ -120,6 +138,11 @@ const secondary = (tree: renderer.ReactTestRenderer, label: string) => hosts(tre
 const words = (tree: renderer.ReactTestRenderer) => hosts(tree, 'text').map((node) => node.props.children).filter((value) => typeof value === 'string');
 const errors = (tree: renderer.ReactTestRenderer) => hosts(tree, 'status-block').filter((node) => node.props.tone === 'danger').map((node) => node.props.title);
 
+/** The screen drawn again, as a change in who is signed in or what they hold draws it. */
+async function redraw(tree: renderer.ReactTestRenderer) {
+  await renderer.act(async () => { tree.update(<AnimeStudioScreen />); });
+  await settle();
+}
 async function type(tree: renderer.ReactTestRenderer, idea: string) {
   await renderer.act(async () => { field(tree).props.onChangeText(idea); });
 }
@@ -154,6 +177,8 @@ describe('Anime Studio', () => {
     expect(field(tree).props).toMatchObject({ accessibilityLabel: 'Your idea', placeholder: ANIME_STUDIO_IDEA_PLACEHOLDER });
     expect(hosts(tree, 'secondary-button').map((node) => node.props.label)).toEqual(['Start frame', '10 s · 480p']);
     expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: true });
+    // On a tablet it all stays in the readable column (docs/design/design-mobile.md).
+    expect(hosts(tree, 'scroll')[0].props.contentContainerStyle).toMatchObject({ paddingHorizontal: 16 + 120 });
   });
 
   it('can be made once there is an idea and a price', async () => {
@@ -217,6 +242,9 @@ describe('Anime Studio', () => {
     expect(words(tree)).toEqual(['a ronin vs a mecha', 'Writing the scene']);
     // The button pressed has gone, so what took its place is said.
     expect(said.announceQueued).toHaveBeenCalledWith('Writing the scene');
+    // The scene took its credits: the balance and the running ring are read again.
+    expect(auth.state.refreshProfile).toHaveBeenCalledTimes(1);
+    expect(runs.invalidateActiveGenerations).toHaveBeenCalledTimes(1);
 
     api.getAnimeStudioRun.mockResolvedValue({ run: runAnswer({ status: 'succeeded', stageLabel: 'Ready', video: { generationId: 'gen-1', url: 'https://cdn.test/clip.mp4' } }) });
     await renderer.act(async () => { await vi.advanceTimersByTimeAsync(ANIME_STUDIO_POLL_MS); });
@@ -249,23 +277,31 @@ describe('Anime Studio', () => {
     expect(routes.push).toHaveBeenCalledWith('/(tabs)/pricing');
   });
 
-  it('sells credits after a start refused for them, until the balance or the price moves', async () => {
-    api.startAnimeStudioRun.mockRejectedValue(new ApiError('Not enough credits', 402, undefined, undefined, 'INSUFFICIENT_CREDITS'));
+  it('sells credits after a start refused for them, for as long as the balance is short and no longer', async () => {
+    // The phone reads 500, and a scene started elsewhere has left 50: the server's count is the balance.
+    api.startAnimeStudioRun.mockRejectedValueOnce(refusedForCredits({ remainingCredits: 50 }));
     const tree = await open();
     await type(tree, 'a ronin vs a mecha');
     await press(button(tree).onPress);
-    expect(auth.state.refreshProfile).toHaveBeenCalled();
+    expect(auth.state.updateCredits).toHaveBeenCalledWith(50);
     expect(button(tree).label).toBe('Get credits');
-    expect(words(tree)).toContain('You need more credits for this scene. Nothing was charged.');
+    expect(words(tree)).toContain('This scene costs 100 credits, and your balance is 50.');
     expect(field(tree).props).toMatchObject({ value: 'a ronin vs a mecha', editable: true });
 
-    // The balance as read again: short of the scene, so the line says by how much.
-    auth.state.credits = 40;
-    await renderer.act(async () => { tree.update(<AnimeStudioScreen />); });
-    expect(words(tree)).toContain('This scene costs 100 credits, and your balance is 40.');
+    // The other scene failed and gave its credits back, so the balance is the one it was refused at.
+    auth.state.credits = 500;
+    await redraw(tree);
+    expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: false });
+    expect(words(tree)).toContain(ONE_PRICE);
+  });
 
-    auth.state.credits = 900;
-    await renderer.act(async () => { tree.update(<AnimeStudioScreen />); });
+  it('says why, and reads the balance again, when a refusal for credits carries no count', async () => {
+    api.startAnimeStudioRun.mockRejectedValueOnce(refusedForCredits({}));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    expect(errors(tree)).toEqual(['You need more credits for this scene. Nothing was charged.']);
+    expect(auth.state.refreshProfile).toHaveBeenCalledTimes(1);
     expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: false });
   });
 
@@ -283,22 +319,79 @@ describe('Anime Studio', () => {
   it('says it is paused', async () => {
     api.quoteAnimeStudio.mockRejectedValue(new ApiError('Paused', 503, undefined, undefined, 'ANIME_STUDIO_DISABLED'));
     const tree = await open();
-    expect(words(tree)).toContain('Anime Studio is paused for now.');
+    expect(words(tree)).toContain(PAUSED);
   });
 
-  it('holds everything after a lost answer, and sends the same scene again under the same key', async () => {
-    api.startAnimeStudioRun.mockRejectedValueOnce(new ApiError('Network request failed', 0));
+  it.each([
+    ['no answer', () => Promise.reject(new ApiError('Network request failed', 0))],
+    ['a fault on the way back', () => Promise.reject(new ApiError('Bad gateway', 502))],
+    ['an answer it cannot read', () => Promise.resolve({})],
+  ])('holds everything after %s, and sends the same scene again under the same key', async (_what, lost) => {
+    api.startAnimeStudioRun.mockImplementationOnce(lost);
     const tree = await open();
     await type(tree, 'a ronin vs a mecha');
     await press(button(tree).onPress);
-    expect(errors(tree)).toEqual(['No answer came back. Press Try again: the same scene is never started twice.']);
+    expect(errors(tree)).toEqual([NO_ANSWER]);
     expect(words(tree)).not.toContain(ONE_PRICE);
     expect(field(tree).props.editable).toBe(false);
     expect(hosts(tree, 'secondary-button').map((node) => node.props.disabled)).toEqual([true, true]);
     expect(button(tree)).toMatchObject({ label: 'Try again · 100 credits', disabled: false });
     await press(button(tree).onPress);
-    expect(api.startAnimeStudioRun.mock.calls.map((call) => call[1])).toEqual(['key-1', 'key-1']);
+    expect(sentKeys()).toEqual(['key-1', 'key-1']);
     expect(field(tree)).toBeUndefined();
+  });
+
+  // Paused and signed out are answered before the server looks at the key, so they say nothing of
+  // the start whose answer was lost: a new key after one could film, and charge, the scene twice.
+  it.each([
+    ['paused', new ApiError('Paused', 503, undefined, undefined, 'ANIME_STUDIO_DISABLED'), PAUSED],
+    ['signed out', new ApiError('Sign in to use Anime Studio.', 401, undefined, undefined, 'UNAUTHORIZED'), 'Sign in to use Anime Studio.'],
+  ])('keeps a lost start under its key when the next answer is %s', async (_what, refusal, shown) => {
+    api.startAnimeStudioRun
+      .mockRejectedValueOnce(new ApiError('Network request failed', 0))
+      .mockRejectedValueOnce(refusal);
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    await press(button(tree).onPress);
+    expect(errors(tree)).toEqual([shown]);
+    expect(field(tree).props.editable).toBe(false);
+    await press(button(tree).onPress);
+    expect(sentKeys()).toEqual(['key-1', 'key-1', 'key-1']);
+  });
+
+  it('says what became of a start while a scene from before is being made', async () => {
+    let list!: (value: unknown) => void;
+    api.listAnimeStudioRuns.mockReturnValueOnce(new Promise((resolve) => { list = resolve; }));
+    let fail!: (error: unknown) => void;
+    api.startAnimeStudioRun.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    const tree = await open();
+    await type(tree, 'the next one');
+    await press(button(tree).onPress);
+    await press(() => list({ runs: [runAnswer({ id: 'run-0', status: 'filming', stageLabel: 'Filming' })] }));
+    expect(words(tree)).toContain('Filming');
+    expect(button(tree)).toMatchObject({ loading: true, loadingLabel: 'Starting…' });
+    await press(() => fail(new ApiError('Network request failed', 0)));
+    expect(errors(tree)).toEqual([NO_ANSWER]);
+    expect(field(tree).props.value).toBe('the next one');
+  });
+
+  it('leaves nothing of the last account behind when another signs in', async () => {
+    api.startAnimeStudioRun.mockRejectedValueOnce(new ApiError('Network request failed', 0));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    expect(field(tree).props.editable).toBe(false);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    expect(errors(tree)).toEqual([]);
+    expect(field(tree).props.editable).toBe(true);
+    await press(button(tree).onPress);
+    expect(sentKeys()).toEqual(['key-1', 'key-2']);
+    expect(words(tree)).toContain('Writing the scene');
+    auth.state.user = { id: 'user-3' };
+    await redraw(tree);
+    expect(words(tree)).not.toContain('Writing the scene');
   });
 
   it('says what it is doing while a start is on its way, and holds the box', async () => {

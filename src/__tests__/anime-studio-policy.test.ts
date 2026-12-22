@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
   animeStudioChangeNote,
   animeStudioRunToResume,
   animeStudioStartBody,
+  animeStudioStartFailure,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
   type AnimeStudioRunView,
@@ -38,6 +40,31 @@ describe('animeStudioStartBody', () => {
     expect(animeStudioStartBody({
       idempotencyKey: 'k', idea: 'x', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: { url: 'https://s/f', storagePath: 'u/f.png' }, expectedCostCredits: null,
     })).toMatchObject({ startFrame: { url: 'https://s/f', storagePath: 'u/f.png' } });
+  });
+});
+
+describe('animeStudioStartFailure', () => {
+  it('lets a key go only for a refusal made after the server looked at it', () => {
+    const pinned = Object.entries(mobileApiContract.endpoints.startAnimeStudioRun.errors)
+      .map(([name, { status, body }]) => [name, animeStudioStartFailure(status, body.code)]);
+    expect(Object.fromEntries(pinned)).toEqual({
+      signedOut: 'unread',
+      paused: 'unread',
+      keyRequired: 'refused',
+      ideaRequired: 'refused',
+      costChanged: 'refused',
+      insufficientCredits: 'refused',
+    });
+    expect(animeStudioStartFailure(403, 'REGISTRATION_REQUIRED')).toBe('unread');
+    expect(animeStudioStartFailure(429, 'RATE_LIMITED')).toBe('unread');
+  });
+
+  it('counts no answer, one that cannot be read and any fault as a scene that may have started', () => {
+    expect(animeStudioStartFailure(0, null)).toBe('unknown');
+    expect(animeStudioStartFailure(200, null)).toBe('unknown');
+    expect(animeStudioStartFailure(500, 'ANIME_STUDIO_FAILED')).toBe('unknown');
+    expect(animeStudioStartFailure(502, null)).toBe('unknown');
+    expect(animeStudioStartFailure(503, 'IDENTITY_CHECK_UNAVAILABLE')).toBe('unknown');
   });
 });
 
