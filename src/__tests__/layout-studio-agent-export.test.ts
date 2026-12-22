@@ -175,6 +175,19 @@ describe('a clip an agent asked for', () => {
       expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
     });
 
+    it('waits for a message the creator sent to the assistant after it was claimed, and is drawn once its answer is in', async () => {
+      const h = await begun((studioOf) => studioOf.store.setState({ assistantBusy: true }));
+      await vi.waitFor(() => expect(h.store.getState().agentExport).toMatchObject({ phase: 'waiting' }));
+      await h.look();
+      expect(h.exportLayoutClip).not.toHaveBeenCalled();
+      h.store.setState({ assistantBusy: false });
+      await h.look();
+      await h.drawing();
+      expect(h.store.getState().agentExport?.phase).toBe('drawing');
+      h.finishDrawing();
+      await h.done;
+    });
+
     it('waits for the creator’s own export too', async () => {
       const own = (h: ReturnType<typeof studio>, phase: 'drawing' | 'ready') => h.store.setState({ deliver: { ...h.store.getState().deliver, phase } });
       const h = await begun((studioOf) => own(studioOf, 'drawing'));
@@ -245,6 +258,19 @@ describe('a clip an agent asked for', () => {
     h.deliver.attachFrames(null);
     await h.agentExport.offer(h.request());
     expect(h.claimExportRequest).not.toHaveBeenCalled();
+  });
+
+  // Each waits for the other: the assistant's answer is a change to the version a clip would be of.
+  it('does not begin while the assistant is answering a message, and is drawn once the answer is in', async () => {
+    const h = studio({ assistantBusy: true });
+    await h.agentExport.offer(h.request());
+    expect(h.claimExportRequest).not.toHaveBeenCalled();
+    expect(h.store.getState().agentExport).toBeNull();
+    h.store.setState({ assistantBusy: false });
+    void h.agentExport.offer(h.request());
+    await h.drawing();
+    expect(h.store.getState().agentExport).toMatchObject({ phase: 'drawing' });
+    h.finishDrawing();
   });
 
   it('is not made here when another studio has it or it is over, and nothing is said', async () => {

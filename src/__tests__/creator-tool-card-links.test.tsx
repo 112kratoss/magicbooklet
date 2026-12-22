@@ -6,12 +6,6 @@ import CreateHubPage from '@/app/create/page';
 
 const getServerAuthStateMock = vi.fn();
 const getShowcaseFeedPageMock = vi.fn();
-/** Whether /templates lists a template, as the launchpad's read answers. */
-const catalog = vi.hoisted(() => ({ templatesLive: true }));
-
-vi.mock('@/lib/live-media-templates', () => ({
-  loadTemplatesLive: async () => catalog.templatesLive,
-}));
 
 vi.mock('@/components/AuthProvider', () => ({
   AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -123,7 +117,6 @@ describe('creator tool card links', () => {
       session: { user: { id: 'user-1' } },
       credits: 12,
     });
-    catalog.templatesLive = true;
 
     getShowcaseFeedPageMock.mockImplementation(async (options?: { category?: string }) => {
       const category = options?.category ?? 'all';
@@ -194,37 +187,20 @@ describe('creator tool card links', () => {
     expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/templates')).toHaveLength(1);
   });
 
-  // "Explore templates" led to "No templates are live yet" (web sweep, 2026-11-17), as the
-  // creators' Templates tile did: it is offered while the catalog lists a template, and the way
-  // to publish one stays.
-  it('offers the templates only while one is live, and publishing one always', async () => {
-    const templatesLinks = () => screen.queryAllByRole('link').filter((link) => link.getAttribute('href') === '/templates');
-    const publishCard = () => screen.getByText('Create a template').closest('a')!;
-
-    const live = render(await CreateHubPage());
-    expect(templatesLinks()).toHaveLength(1);
-    expect(templatesLinks()[0]).toHaveTextContent('Explore templates');
-    // As it was: the pitch for using a template, over the two cards side by side.
-    expect(screen.getByText('Viral templates')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'Bring your photo. Keep the format.' })).toBeInTheDocument();
-    expect(screen.getByText(/^Use a published format with your own media/)).toBeInTheDocument();
-    expect(publishCard().parentElement!.className).toContain('lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.75fr)]');
-    live.unmount();
-
-    catalog.templatesLive = false;
+  // The section said "No templates are live yet." while Anime Studio was (owner, 2026-12-22).
+  it('leads to the templates, naming Anime Studio, with publishing one beside it', async () => {
     render(await CreateHubPage());
-    expect(templatesLinks()).toHaveLength(0);
-    expect(screen.queryByText('Explore templates')).not.toBeInTheDocument();
-    expect(publishCard()).toHaveAttribute('href', '/templates/new');
-    // With none to use, the section is headed for making one (the owner's rules, review of #840):
-    // no pitch for using templates, not the card's own title again, and the card the whole row.
-    expect(screen.queryByText('Viral templates')).not.toBeInTheDocument();
-    expect(screen.queryByText('Bring your photo. Keep the format.')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Use a published format/)).not.toBeInTheDocument();
-    const sectionTitle = screen.getByRole('heading', { level: 2, name: 'Package your workflow for everyone to reuse.' });
-    expect(sectionTitle).not.toHaveTextContent('Publish your own format');
-    expect(screen.getByText('No templates are live yet.')).toBeInTheDocument();
-    expect(publishCard().parentElement!.className).not.toMatch(/grid-cols/);
+
+    const templatesLinks = screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/templates');
+    expect(templatesLinks).toHaveLength(1);
+    expect(templatesLinks[0]).toHaveTextContent('Explore templates');
+    expect(templatesLinks[0]).toHaveTextContent('Anime Studio and more');
+    expect(screen.getByRole('heading', { level: 2, name: 'Bring an idea. Get the finished scene.' })).toBeInTheDocument();
+    expect(screen.getByText(/^Start with Anime Studio/)).toBeInTheDocument();
+    expect(screen.queryByText(/No templates are live/)).not.toBeInTheDocument();
+    const publishCard = screen.getByText('Create a template').closest('a')!;
+    expect(publishCard).toHaveAttribute('href', '/templates/new');
+    expect(publishCard.parentElement).toBe(templatesLinks[0].parentElement);
   });
 
   it('prefetches neither the video nor the workflow page from its card', async () => {

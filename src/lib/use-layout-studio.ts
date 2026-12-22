@@ -6,6 +6,7 @@ import type { LayoutStart } from './layout-list';
 import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutAgentExport } from './layout-studio-agent-export';
 import type { LayoutDeliver } from './layout-studio-deliver';
+import type { LayoutStudioAssistant } from './layout-studio-assistant';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
 
@@ -49,6 +50,8 @@ export interface LayoutStudioActions {
    * only on a yes. Absent where nothing guards the page: the caller navigates.
    */
   leaveStudio?: (navigate: () => void) => void;
+  /** The chat assistant, where the studio offers it. */
+  assistant?: LayoutStudioAssistant;
 }
 
 const LayoutStudioActionsContext = createContext<LayoutStudioActions | null>(null);

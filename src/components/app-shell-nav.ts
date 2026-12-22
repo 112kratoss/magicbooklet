@@ -4,6 +4,7 @@ import {
   Gift,
   Home,
   Layers3,
+  LayoutTemplate,
   Search,
   Sparkles,
   Store,
@@ -17,7 +18,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { CREATOR_PAGE_PATHS } from '@/lib/creator-pages';
 
 export interface AppNavItem {
-  id: 'home' | 'create' | 'studio' | 'showcase' | 'search' | 'marketplace' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
+  id: 'home' | 'create' | 'studio' | 'templates' | 'showcase' | 'search' | 'marketplace' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
   label: string;
   shortLabel: string;
   href: string;
@@ -85,9 +86,7 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     icon: Sparkles,
     match: (pathname) =>
       isExactOrChild(pathname, '/create') ||
-      CREATOR_PAGE_PATHS.some((path) => pathname.startsWith(path)) ||
-      isExactOrChild(pathname, '/templates') ||
-      isExactOrChild(pathname, '/template-runs'),
+      CREATOR_PAGE_PATHS.some((path) => pathname.startsWith(path)),
   },
   {
     id: 'studio',
@@ -97,6 +96,17 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     description: 'Your generations, posts, and media library',
     icon: Layers3,
     match: (pathname) => isExactOrChild(pathname, '/creations') || isExactOrChild(pathname, '/post'),
+  },
+  {
+    // Anime Studio, the one-tap templates and the community's: until 2026-12-22 nothing in the
+    // shell led here, and the owner could not find it.
+    id: 'templates',
+    label: 'Templates',
+    shortLabel: 'Templates',
+    href: '/templates',
+    description: 'Anime Studio and other ready-made formats',
+    icon: LayoutTemplate,
+    match: (pathname) => isExactOrChild(pathname, '/templates') || isExactOrChild(pathname, '/template-runs'),
   },
   {
     id: 'showcase',
@@ -335,23 +345,30 @@ export function isHomeRoutePathname(pathname: string) {
 }
 
 export interface CreateMenuItem {
-  id: 'create' | 'post';
+  id: 'create' | 'post' | 'templates';
   label: string;
   body: string;
 }
 
 /**
  * The shell's Create menu, in the app's words: its centre + offers the same two
- * choices (`ugc-mobile/lib/create-menu-view-model.ts`) under the same heading
+ * choices and the same Templates row under them
+ * (`ugc-mobile/lib/create-menu-view-model.ts`), under the same heading
  * (`ugc-mobile/components/magic-create-menu.tsx`). `create-menu-parity.test.ts`
  * holds the two to one wording.
  */
 export const CREATE_MENU_TITLE = 'Create or publish';
 export const CREATE_MENU_SUBTITLE = 'Start with AI, or share work you already have.';
-export const CREATE_MENU_ITEMS: readonly CreateMenuItem[] = [
+export const CREATE_MENU_ITEMS: ReadonlyArray<CreateMenuItem & { id: 'create' | 'post' }> = [
   { id: 'create', label: 'Generate', body: 'Image, Video, and Motion' },
   { id: 'post', label: 'Post', body: 'Share finished media' },
 ];
+/** A place to choose from rather than a verb, so a row of its own under the two, as in the app. */
+export const CREATE_MENU_TEMPLATES: CreateMenuItem = {
+  id: 'templates',
+  label: 'Templates',
+  body: 'Anime Studio and more',
+};
 
 /**
  * The page a post was started on, for the composer: its `from` decides where
@@ -370,6 +387,7 @@ const POST_COMPOSER_SOURCES: ReadonlyArray<{ matches: (pathname: string) => bool
 
 export function getCreateMenuHref(id: CreateMenuItem['id'], pathname: string): string {
   if (id === 'create') return '/create';
+  if (id === 'templates') return '/templates';
   const source = POST_COMPOSER_SOURCES.find((entry) => entry.matches(pathname));
   return source ? `/post/new?${new URLSearchParams({ from: source.from })}` : '/post/new';
 }

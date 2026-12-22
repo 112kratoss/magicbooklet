@@ -37,27 +37,17 @@ describe('sitemap routes (SEO audit, 2026-11-13)', () => {
         expect(await sitemapPaths()).toContain('/marketplace');
     });
 
-    // "/templates" showed "No templates are live yet" while the sitemap asked
-    // for it daily at priority 0.75.
-    it('leaves the templates catalog out while no template is live', async () => {
-        expect(await sitemapPaths()).not.toContain('/templates');
-    });
-
-    it('lists the templates catalog and each template once one is live', async () => {
-        mocks.templates.mockResolvedValue([{ slug: 'product-reveal', updated_at: null }]);
-
+    // Anime Studio is part of the site, so the catalog is never empty (2026-12-22).
+    it('lists the templates catalog and Anime Studio with nothing stored', async () => {
         const paths = await sitemapPaths();
 
-        expect(paths).toContain('/templates');
-        expect(paths).toContain('/templates/product-reveal');
+        expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', '/templates/anime-studio']);
     });
 
-    // A failed read says nothing about the catalog: the page stays indexable,
-    // so the sitemap keeps listing it (review of #792).
-    it('keeps the templates catalog when the read fails', async () => {
-        mocks.templates.mockResolvedValue(null);
+    it('lists each stored template beside them', async () => {
+        mocks.templates.mockResolvedValue([{ slug: 'product-reveal', updated_at: null }]);
 
-        expect(await sitemapPaths()).toContain('/templates');
+        expect(await sitemapPaths()).toContain('/templates/product-reveal');
     });
 });
 

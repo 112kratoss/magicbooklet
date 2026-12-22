@@ -72,7 +72,9 @@ export function createLayoutAgentExport(options: LayoutAgentExportOptions): Layo
       shotOf({ doc: state.doc, sceneId: request.sceneId, shotId: request.shotId }) !== null
     );
   };
-  const creatorIsFree = (): boolean => !layoutExportIsDrawing(store.getState()) && !options.isBusy?.();
+  // At work: a clip being drawn, the creator in the middle of something, or the assistant
+  // answering a message of theirs, whose answer is a change to the version the clip would be of.
+  const creatorIsFree = (): boolean => !layoutExportIsDrawing(store.getState()) && !store.getState().assistantBusy && !options.isBusy?.();
   const show = (patch: Partial<LayoutAgentExportState>): void => {
     const now = store.getState().agentExport;
     if (now) store.setState({ agentExport: { ...now, ...patch } });

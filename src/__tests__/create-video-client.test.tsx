@@ -141,6 +141,10 @@ const setPersistedSubjectRecordsMock = vi.hoisted(() => vi.fn(
     void _subjects;
   }
 ));
+const setPersistedValueMock = vi.hoisted(() => vi.fn(async (_key: string, _value: unknown): Promise<void> => {
+  void _key;
+  void _value;
+}));
 const uploadMock = vi.fn(async () => ({ error: null }));
 const createSignedUrlMock = vi.fn(async () => ({
   data: { signedUrl: 'https://signed.example.com/uploads/user-1/kling-ref.mp4' },
@@ -271,7 +275,7 @@ vi.mock('@/lib/persisted-media', () => ({
   setPersistedImageElementRecords: setPersistedImageElementRecordsMock,
   setPersistedMediaRecords: setPersistedMediaRecordsMock,
   setPersistedSubjectRecords: setPersistedSubjectRecordsMock,
-  setPersistedValue: vi.fn(async () => undefined),
+  setPersistedValue: setPersistedValueMock,
 }));
 
 vi.mock('@/lib/supabase', () => ({
@@ -585,6 +589,7 @@ describe('CreateVideoClient Kling video elements', () => {
     getPersistedSubjectRecordsMock.mockReset();
     getPersistedSubjectRecordsMock.mockResolvedValue([]);
     setPersistedSubjectRecordsMock.mockClear();
+    setPersistedValueMock.mockClear();
 
     let objectUrlSequence = 0;
     URL.createObjectURL = vi.fn((value: Blob) => {
@@ -658,16 +663,9 @@ describe('CreateVideoClient Kling video elements', () => {
       .at(-1);
   }
 
-  // The tile led to "No templates are live yet" (web sweep, 2026-11-17): Enhance takes its row alone then.
-  it('puts the Templates tile beside Enhance only while a template is live', async () => {
+  it('puts the Templates tile beside Enhance', async () => {
     const lastLeading = () => (enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { leading?: React.ReactNode } | undefined)?.leading;
-    const view = render(<CreateVideoClient prefill={{}} />);
-    await waitFor(() => expect(enhanceButtonPropsMock).toHaveBeenCalled());
-    expect(lastLeading() ?? null).toBeNull();
-    view.unmount();
-
-    enhanceButtonPropsMock.mockClear();
-    render(<CreateVideoClient prefill={{}} templatesLive />);
+    render(<CreateVideoClient prefill={{}} />);
     await waitFor(() => expect(enhanceButtonPropsMock).toHaveBeenCalled());
     expect((lastLeading() as React.ReactElement | undefined)?.type).toBe(CreatorTemplatesTile);
   });
@@ -1065,15 +1063,16 @@ describe('CreateVideoClient Kling video elements', () => {
     const picture = (name: string) => new File([name], `${name}.png`, { type: 'image/png' });
     const promptField = () => screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/);
 
-    async function attachStart(container: HTMLElement, file: File) {
+    async function attachFrame(container: HTMLElement, frame: 'start' | 'end', file: File) {
       const field = await waitFor(() => {
-        const found = container.querySelector<HTMLInputElement>('#video-start-frame-input');
+        const found = container.querySelector<HTMLInputElement>(`#video-${frame}-frame-input`);
         expect(found).not.toBeNull();
         return found!;
       });
       fireEvent.change(field, { target: { files: [file] } });
-      await screen.findByAltText('Start image');
+      await screen.findByAltText(frame === 'start' ? 'Start image' : 'End image');
     }
+    const attachStart = (container: HTMLElement, file: File) => attachFrame(container, 'start', file);
 
     async function attachPictures(container: HTMLElement, files: File[]) {
       const field = await waitFor(() => {
@@ -1119,12 +1118,15 @@ describe('CreateVideoClient Kling video elements', () => {
     // pick itself. Either took the pick's place, and the new preview's address took down the question
     // asked about it (`creator-inputs.spec.ts` on CI, 2026-12-22).
     describe('while the saved files are still being read', () => {
-      /** Holds the read of the saved start image; the answer is given by calling what it returns. */
-      function holdSavedStart() {
+      type Frame = 'start' | 'end';
+      const frameName = { start: 'Start image', end: 'End image' };
+
+      /** Holds the read of a saved frame; the answer is given by calling what it returns. */
+      function holdSavedFrame(frame: Frame) {
         let answer: (file: File) => void = () => undefined;
         const read = new Promise<File>((resolve) => { answer = resolve; });
         getPersistedFileMock.mockImplementation((key: string) => (
-          key === 'create-video:start-image:user-1' ? read : Promise.resolve(null)
+          key === `create-video:${frame}-image:user-1` ? read : Promise.resolve(null)
         ));
         return (file: File) => act(async () => {
           answer(file);
@@ -1132,48 +1134,558 @@ describe('CreateVideoClient Kling video elements', () => {
         });
       }
 
-      it.each([
-        ['the picture saved before it', 'earlier'],
-        ['the pick itself, saved by then', 'start'],
-      ])('keeps the start image picked, and its question up, when they bring %s', async (_, saved) => {
-        const answerSavedStart = holdSavedStart();
+      it.each<[Frame, string, string]>([
+        ['start', 'the picture saved before it', 'earlier'],
+        ['start', 'the pick itself, saved by then', 'start'],
+        ['end', 'the picture saved before it', 'earlier'],
+        ['end', 'the pick itself, saved by then', 'end'],
+      ])('keeps the %s image picked, and its question up, when they bring %s', async (frame, _, saved) => {
+        const answerSavedFrame = holdSavedFrame(frame);
         const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
-        await attachStart(view.container, picture('start'));
-        const preview = screen.getByAltText('Start image').getAttribute('src');
+        await attachFrame(view.container, frame, picture(frame));
+        const preview = screen.getByAltText(frameName[frame]).getAttribute('src');
         await chooseInputs('References');
         const dialog = await question('Switch to references?');
 
-        await answerSavedStart(picture(saved));
+        await answerSavedFrame(picture(saved));
 
         expect(dialog).toBeInTheDocument();
-        expect(screen.getByAltText('Start image')).toHaveAttribute('src', preview);
+        expect(screen.getByAltText(frameName[frame])).toHaveAttribute('src', preview);
         expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(preview);
       });
 
-      it('leaves the start image off when it was picked and taken off meanwhile', async () => {
-        const answerSavedStart = holdSavedStart();
+      it.each<[Frame]>([['start'], ['end']])('leaves the %s image off when it was picked and taken off meanwhile', async (frame) => {
+        const answerSavedFrame = holdSavedFrame(frame);
         const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
-        await attachStart(view.container, picture('start'));
-        fireEvent.click(screen.getByRole('button', { name: 'Remove Start image' }));
-        await waitFor(() => expect(screen.queryByAltText('Start image')).toBeNull());
+        await attachFrame(view.container, frame, picture(frame));
+        fireEvent.click(screen.getByRole('button', { name: `Remove ${frameName[frame]}` }));
+        await waitFor(() => expect(screen.queryByAltText(frameName[frame])).toBeNull());
 
-        await answerSavedStart(picture('earlier'));
+        await answerSavedFrame(picture('earlier'));
 
-        expect(screen.queryByAltText('Start image')).toBeNull();
+        expect(screen.queryByAltText(frameName[frame])).toBeNull();
       });
 
-      it('still brings back the frame the creator has not touched', async () => {
-        const answerSavedStart = holdSavedStart();
+      it.each<[Frame, Frame]>([['start', 'end'], ['end', 'start']])('still brings back the %s image when only the %s image was picked', async (saved, picked) => {
+        const answerSavedFrame = holdSavedFrame(saved);
         const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
-        fireEvent.change(await waitFor(() => view.container.querySelector<HTMLInputElement>('#video-end-frame-input')!), {
-          target: { files: [picture('end')] },
+        await attachFrame(view.container, picked, picture(picked));
+
+        await answerSavedFrame(picture('earlier'));
+
+        expect(screen.getByAltText(frameName[saved]).getAttribute('src')).toMatch(/^blob:earlier\.png:/);
+        expect(screen.getByAltText(frameName[picked]).getAttribute('src')).toMatch(new RegExp(`^blob:${picked}\\.png:`));
+      });
+
+      // A reference picked then is added to the saved ones, where a frame takes the saved one's place.
+      // Each kind is one list in the store: the pick's write replaced the saved list there, and the
+      // saved list, read back, replaced the pick on the page (2026-12-22).
+      describe('and references are picked', () => {
+        type SavedReferences = {
+          pictures?: PersistedImageElementRecord[];
+          clips?: PersistedMediaRecord[];
+          tracks?: PersistedMediaRecord[];
+          klingClips?: PersistedMediaRecord[];
+          subjects?: PersistedSubjectRecord[];
+          assets?: unknown;
+        };
+
+        /** Holds the read of the saved references; what it brings is given by calling what this returns. */
+        function holdSavedReferences() {
+          let saved: SavedReferences | Error = {};
+          let tell: () => void = () => undefined;
+          const answered = new Promise<void>((resolve) => { tell = resolve; });
+          const bring = async <T,>(of: (lists: SavedReferences) => T) => {
+            await answered;
+            if (saved instanceof Error) throw saved;
+            return of(saved);
+          };
+          getPersistedImageElementRecordsMock.mockImplementation(() => bring((lists) => lists.pictures ?? []));
+          getPersistedMediaRecordsMock.mockImplementation((key: string) => bring((lists) => ({
+            'reference-videos': lists.clips, 'reference-audios': lists.tracks, 'kling-video-elements': lists.klingClips,
+          }[key.split(':')[1]] ?? [])));
+          getPersistedSubjectRecordsMock.mockImplementation(() => bring((lists) => lists.subjects ?? []));
+          getPersistedValueMock.mockImplementation(() => bring((lists) => lists.assets ?? null));
+          return (lists: SavedReferences | Error) => act(async () => {
+            saved = lists;
+            tell();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+        }
+
+        const field = (container: HTMLElement, selector: string) => waitFor(() => {
+          const found = container.querySelector<HTMLInputElement>(selector);
+          expect(found).not.toBeNull();
+          return found!;
         });
-        await screen.findByAltText('End image');
+        /** Picks one file under References, and waits for its card. */
+        const pickReference = (accept: string, file: File, card: string) => async (container: HTMLElement) => {
+          await chooseInputs('References');
+          fireEvent.change(await field(container, `input[type="file"][accept="${accept}"][multiple]`), { target: { files: [file] } });
+          await screen.findByRole('button', { name: `Remove ${card}` });
+        };
+        /** Every reference card's name, in the order of the page. */
+        const shown = () => screen.queryAllByRole('button', { name: /^Remove (?!subject image)/ })
+          .map((button) => button.getAttribute('aria-label')?.replace('Remove ', ''));
+        const namesOf = (records: ReadonlyArray<{ displayName: string }>) => records.map((record) => record.displayName);
+        const handleOf = (name: string) => `@${name.toLowerCase().replaceAll(' ', '_')}`;
+        const savedPictures = (...names: string[]): SavedReferences => ({
+          pictures: names.map((name) => ({ id: `saved-${name}`, displayName: name, handle: handleOf(name), file: picture(name) })),
+        });
+        const savedMedia = (type: string) => (...names: string[]): PersistedMediaRecord[] => names.map((name) => ({
+          id: `saved-${name}`, displayName: name, durationSeconds: 5, file: new File([name], name, { type }),
+        }));
+        const savedClips = savedMedia('video/mp4');
+        const savedTracks = savedMedia('audio/mpeg');
+        const writtenMedia = (list: string) => setPersistedMediaRecordsMock.mock.calls
+          .filter(([key]) => key === `create-video:${list}:user-1`)
+          .map(([, records]) => namesOf(records));
 
-        await answerSavedStart(picture('earlier'));
+        const KLING_CLIPS_FIELD = 'input[type="file"][accept="video/mp4,video/quicktime,.mp4,.mov"][multiple]';
+        const KINDS = {
+          picture: {
+            model: 'seedance-2-5', name: 'Element 1',
+            pick: pickReference('image/*', picture('picked'), 'Element 1'),
+            saved: savedPictures,
+            written: () => setPersistedImageElementRecordsMock.mock.calls.map(([, records]) => namesOf(records)),
+            capped: { model: 'seedance-1.5-pro', limit: 2, says: '2 reference images' },
+          },
+          clip: {
+            model: 'seedance-2-5', name: 'Video reference 1',
+            pick: pickReference('video/*', new File(['picked'], 'picked.mp4', { type: 'video/mp4' }), 'Video reference 1'),
+            saved: (...names: string[]): SavedReferences => ({ clips: savedClips(...names) }),
+            written: () => writtenMedia('reference-videos'),
+            capped: { model: 'minimax-h3', limit: 3, says: '3 reference videos' },
+          },
+          track: {
+            model: 'seedance-2-5', name: 'Audio reference 1',
+            pick: pickReference('audio/*', new File(['picked'], 'picked.mp3', { type: 'audio/mpeg' }), 'Audio reference 1'),
+            saved: (...names: string[]): SavedReferences => ({ tracks: savedTracks(...names) }),
+            written: () => writtenMedia('reference-audios'),
+            capped: { model: 'minimax-h3', limit: 3, says: '3 reference audio files' },
+          },
+          'Kling 3.0 clip': {
+            model: 'kling-3.0-video', name: 'Video element 1',
+            pick: async (container: HTMLElement) => {
+              fireEvent.change(await field(container, KLING_CLIPS_FIELD), { target: { files: [new File(['picked'], 'picked.mp4', { type: 'video/mp4' })] } });
+              await screen.findByRole('button', { name: 'Remove Video element 1' });
+            },
+            saved: (...names: string[]): SavedReferences => ({ klingClips: savedClips(...names).map((clip) => ({ ...clip, handle: handleOf(clip.displayName) })) }),
+            written: () => writtenMedia('kling-video-elements'),
+            capped: { model: 'kling-3.0-video', limit: 3, says: '3 video elements' },
+          },
+          'named subject': {
+            model: 'kling-o3', name: 'Subject 1',
+            pick: async (container: HTMLElement) => {
+              fireEvent.click(await screen.findByText('Add subject'));
+              await screen.findByPlaceholderText('Subject name');
+              // The pictures' own field, in the Inputs card above, comes first on the page.
+              const fields = container.querySelectorAll<HTMLInputElement>('input[type="file"][accept="image/*"][multiple]');
+              fireEvent.change(fields[fields.length - 1], { target: { files: [picture('front'), picture('side')] } });
+              await screen.findByText('2/4 images');
+            },
+            saved: (...names: string[]): SavedReferences => ({
+              subjects: names.map((name) => ({
+                id: `saved-${name}`, displayName: name, handle: handleOf(name),
+                images: ['front', 'side'].map((side) => ({ id: `${name}-${side}`, file: picture(`${name}-${side}`) })),
+              })),
+            }),
+            written: () => setPersistedSubjectRecordsMock.mock.calls.map(([, records]) => namesOf(records)),
+            capped: { model: 'kling-o3', limit: 3, says: '3 named subjects' },
+          },
+        } as const;
+        const EACH_KIND = Object.keys(KINDS) as Array<keyof typeof KINDS>;
 
-        expect(screen.getByAltText('Start image').getAttribute('src')).toMatch(/^blob:earlier\.png:/);
-        expect(screen.getByAltText('End image').getAttribute('src')).toMatch(/^blob:end\.png:/);
+        it.each(EACH_KIND)('keeps the saved ones and the %s picked meanwhile, and saves both', async (name) => {
+          const kind = KINDS[name];
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: kind.model }} />);
+          await kind.pick(view.container);
+          // Nothing is written over the saved ones before they have been read.
+          expect(kind.written()).toEqual([]);
+
+          await answerSaved(kind.saved('Harbour', 'Pier'));
+
+          expect(shown()).toEqual(['Harbour', 'Pier', kind.name]);
+          expect(kind.written()).toEqual([['Harbour', 'Pier', kind.name]]);
+        });
+
+        it.each(EACH_KIND)('leaves the last saved one past what the model takes, not the %s just picked, and says so', async (name) => {
+          const { capped, ...kind } = KINDS[name];
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: capped.model }} />);
+          await kind.pick(view.container);
+          const saved = ['Harbour', 'Pier', 'Quay'].slice(0, capped.limit);
+
+          await answerSaved(kind.saved(...saved));
+
+          expect(shown()).toEqual([...saved.slice(0, -1), kind.name, saved.at(-1)]);
+          expect(screen.getByText(`This model supports ${capped.says}. Your references are preserved; remove extras or choose another model.`)).toBeInTheDocument();
+          fireEvent.click(screen.getByRole('button', { name: `Remove ${saved.at(-1)}` }));
+          await confirmRemoval();
+          await waitFor(() => expect(screen.queryByText(/^This model supports /)).toBeNull());
+        });
+
+        it.each(EACH_KIND)('brings the saved ones back at once, and writes nothing, when no %s was picked', async (name) => {
+          const kind = KINDS[name];
+          // The draft's text is waited for only where something was.
+          loadCreatorDraftMock.mockReturnValue(new Promise(() => undefined));
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: kind.model }} />);
+          await field(view.container, 'input[type="file"]');
+
+          await answerSaved(kind.saved('Harbour', 'Pier'));
+
+          expect(shown()).toEqual(['Harbour', 'Pier']);
+          expect(kind.written()).toEqual([]);
+          expect(setPersistedValueMock).not.toHaveBeenCalled();
+        });
+
+        // A visit with no model in its link opens on one of the page's own, and the draft's comes with its text,
+        // which the store gives after the files.
+        it('goes by the limit of the model the saved draft brings, though its text comes after the files', async () => {
+          let bringDraft: (draft: unknown) => void = () => undefined;
+          loadCreatorDraftMock.mockReturnValue(new Promise((resolve) => { bringDraft = resolve; }));
+          const answerSaved = holdSavedReferences();
+          const opening = creatorOpeningFromCatalog(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }), 'video', {})!;
+          const view = render(<CreateVideoClient prefill={{}} opening={{ ...opening, costCredits: null }} />);
+          await KINDS.picture.pick(view.container);
+
+          await answerSaved(savedPictures('Harbour', 'Pier'));
+          await act(async () => bringDraft({ modelId: 'seedance-1.5-pro', prompt: 'A pier at dusk' }));
+
+          await waitFor(() => expect(shown()).toEqual(['Harbour', 'Element 1', 'Pier']));
+          expect(screen.getByText(/^This model supports 2 reference images\./)).toBeInTheDocument();
+          expect(KINDS.picture.written()).toEqual([['Harbour', 'Element 1', 'Pier']]);
+        });
+
+        it('marks the saved picture past the limit as the one not sent', async () => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-1.5-pro' }} />);
+          await KINDS.picture.pick(view.container);
+
+          await answerSaved(savedPictures('Harbour', 'Pier'));
+
+          const notSent = screen.getAllByText(/^Not sent: .+ takes 2$/);
+          expect(notSent).toHaveLength(1);
+          expect(notSent[0].closest('li')).toContainElement(screen.getByAltText('Pier'));
+        });
+
+        it.each([
+          ['the saved one, which the saved words name', null, ['@element_1', '@element_1_2']],
+          ['the one picked, which the words typed meanwhile name', '@element_1 crosses the bridge', ['@element_1_2', '@element_1']],
+        ])('leaves a handle both would hold to %s', async (_, typed, handles) => {
+          loadCreatorDraftMock.mockResolvedValue({ prompt: '@element_1 walks the pier', modelId: 'seedance-2-5' });
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          if (typed) fireEvent.change(promptField(), { target: { value: typed } });
+          await KINDS.picture.pick(view.container);
+
+          await answerSaved({ pictures: [{ id: 'saved', displayName: 'Element 1', handle: '@element_1', file: picture('saved') }] });
+
+          await waitFor(() => expect(promptField()).toHaveValue(typed ?? '@element_1 walks the pier'));
+          expect(setPersistedImageElementRecordsMock.mock.calls.at(-1)?.[1].map((record) => [record.file.name, record.handle])).toEqual([
+            ['saved.png', handles[0]],
+            ['picked.png', handles[1]],
+          ]);
+        });
+
+        it.each([
+          ['the saved one, which the saved words name', null, ['@video_element_1', '@video_element_1_2']],
+          ['the one picked, which the words typed meanwhile name', '@video_element_1 crosses the bridge', ['@video_element_1_2', '@video_element_1']],
+        ])('leaves a Kling 3.0 clip’s handle both would hold to %s', async (_, typed, handles) => {
+          loadCreatorDraftMock.mockResolvedValue({ prompt: '@video_element_1 walks the pier', modelId: 'kling-3.0-video' });
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'kling-3.0-video' }} />);
+          if (typed) fireEvent.change(promptField(), { target: { value: typed } });
+          await KINDS['Kling 3.0 clip'].pick(view.container);
+
+          await answerSaved(KINDS['Kling 3.0 clip'].saved('Video element 1'));
+
+          await waitFor(() => expect(promptField()).toHaveValue(typed ?? '@video_element_1 walks the pier'));
+          expect(setPersistedMediaRecordsMock.mock.calls.at(-1)?.[1].map((record) => [record.id === 'saved-Video element 1', record.handle])).toEqual([
+            [true, handles[0]],
+            [false, handles[1]],
+          ]);
+        });
+
+        // Saved shots take the place of ones typed before they were read, and come after the files.
+        it('leaves a Kling 3.0 clip’s handle to the saved one when the saved shots name it, though a shot typed meanwhile did too', async () => {
+          let bringDraft: (draft: unknown) => void = () => undefined;
+          loadCreatorDraftMock.mockReturnValue(new Promise((resolve) => { bringDraft = resolve; }));
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'kling-3.0-video' }} />);
+          await KINDS['Kling 3.0 clip'].pick(view.container);
+          chooseMultiShot();
+          fireEvent.change(screen.getByPlaceholderText('Describe shot 1...'), { target: { value: '@video_element_1 crosses the bridge' } });
+
+          await answerSaved(KINDS['Kling 3.0 clip'].saved('Video element 1'));
+          await act(async () => bringDraft({
+            modelId: 'kling-3.0-video', prompt: '', isMultiShot: true, shots: [{ prompt: '@video_element_1 walks the pier', duration: 5 }],
+          }));
+
+          await waitFor(() => expect(screen.getByPlaceholderText('Describe shot 1...')).toHaveValue('@video_element_1 walks the pier'));
+          await waitFor(() => expect(setPersistedMediaRecordsMock.mock.calls.at(-1)?.[1].map((record) => [record.id === 'saved-Video element 1', record.handle])).toEqual([
+            [true, '@video_element_1'],
+            [false, '@video_element_1_2'],
+          ]));
+        });
+
+        it('leaves a subject’s handle to the one picked when a shot typed meanwhile names it', async () => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'kling-o3' }} />);
+          await KINDS['named subject'].pick(view.container);
+          chooseMultiShot();
+          fireEvent.change(screen.getByPlaceholderText('Describe shot 1...'), { target: { value: '@subject_1 crosses the bridge' } });
+
+          await answerSaved(KINDS['named subject'].saved('Subject 1'));
+
+          expect(setPersistedSubjectRecordsMock.mock.calls.at(-1)?.[1].map((record) => [record.id === 'saved-Subject 1', record.handle])).toEqual([
+            [true, '@subject_1_2'],
+            [false, '@subject_1'],
+          ]);
+        });
+
+        it('keeps a clip marked as the layout first and the only one, with its lines in the prompt', async () => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.clip.pick(view.container);
+          fireEvent.click(await screen.findByRole('button', { name: 'Use as layout: Video reference 1' }));
+          await screen.findByRole('button', { name: 'Unmark layout: Video reference 1' });
+          const lines = (promptField() as HTMLTextAreaElement).value;
+          expect(lines).not.toBe('');
+
+          await answerSaved({ clips: savedClips('Harbour', 'Pier').map((clip, index) => (index === 0 ? { ...clip, role: 'layout' as const } : clip)) });
+
+          expect(shown()).toEqual(['Video reference 1', 'Harbour', 'Pier']);
+          expect(screen.getAllByRole('button', { name: /^Unmark layout/ })).toHaveLength(1);
+          expect(promptField()).toHaveValue(lines);
+          expect(setPersistedMediaRecordsMock.mock.calls.at(-1)?.[1].map((record) => record.role ?? null)).toEqual(['layout', null, null]);
+        });
+
+        it.each([
+          ['clip', 'input[type="file"][accept="video/*"][multiple]'],
+          ['Kling 3.0 clip', KLING_CLIPS_FIELD],
+        ] as const)('puts a %s whose length was still being read before the saved one that no longer fits', async (name, clips) => {
+          const kind = KINDS[name];
+          let measure: (seconds: number) => void = () => undefined;
+          readDurationMock.mockImplementationOnce(() => new Promise<number>((resolve) => { measure = resolve; }));
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: kind.capped.model }} />);
+          if (name === 'clip') await chooseInputs('References');
+          fireEvent.change(await field(view.container, clips), {
+            target: { files: [new File(['picked'], 'picked.mp4', { type: 'video/mp4' })] },
+          });
+
+          await answerSaved(kind.saved('Harbour', 'Pier', 'Quay'));
+          await act(async () => measure(4));
+
+          await waitFor(() => expect(shown()).toEqual(['Harbour', 'Pier', kind.name, 'Quay']));
+          await waitFor(() => expect(kind.written().at(-1)).toEqual(['Harbour', 'Pier', kind.name, 'Quay']));
+        });
+
+        it('keeps a start image moved to the references, and takes its saved copy off only once they are written', async () => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await attachStart(view.container, picture('start'));
+          await chooseInputs('References');
+          fireEvent.click(within(await question('Switch to references?')).getByRole('button', { name: 'Move start.png to references' }));
+          await screen.findByAltText('Element 1');
+          expect(removePersistedMediaMock).not.toHaveBeenCalled();
+
+          await answerSaved(savedPictures('Harbour'));
+
+          expect(shown()).toEqual(['Harbour', 'Element 1']);
+          await waitFor(() => expect(removePersistedMediaMock).toHaveBeenCalledWith('create-video:start-image:user-1'));
+          expect(KINDS.picture.written()).toEqual([['Harbour', 'Element 1']]);
+          expect(setPersistedImageElementRecordsMock.mock.invocationCallOrder[0])
+            .toBeLessThan(removePersistedMediaMock.mock.invocationCallOrder[0]);
+        });
+
+        // The store pairs a prepared asset with its file by place alone.
+        it.each([
+          ['its own kind', { pictures: savedPictures('Harbour', 'Pier').pictures }, { images: ['asset-1', 'asset-2', null], videos: [] }],
+          ['another kind', { clips: savedClips('Harbour', 'Pier') }, { images: [null], videos: ['asset-1', 'asset-2'] }],
+        ])('keeps each saved file its own prepared asset when a picture is picked beside %s', async (_, saved, kept) => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.picture.pick(view.container);
+          const assets = (assetType: 'Image' | 'Video') => ['asset-1', 'asset-2'].map((assetId) => ({
+            assetId, assetType, status: 'active', sourceUrl: null, error: null, lastCheckedAt: null,
+          }));
+
+          await answerSaved({
+            ...saved,
+            assets: { images: 'pictures' in saved ? assets('Image') : [], videos: 'clips' in saved ? assets('Video') : [], audios: [] },
+          });
+          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+          const written = setPersistedValueMock.mock.calls.map(([key, value]) => {
+            expect(key).toBe('create-video:seedance-assets:user-1');
+            const { images, videos } = value as Record<'images' | 'videos', Array<{ assetId: string | null }>>;
+            return { images: images.map((asset) => asset.assetId), videos: videos.map((asset) => asset.assetId) };
+          });
+          expect(written.length).toBeGreaterThan(0);
+          written.forEach((assetsWritten) => expect(assetsWritten).toEqual(kept));
+        });
+
+        it.each(EACH_KIND)('brings the saved ones back alone when the %s was taken off meanwhile', async (name) => {
+          const kind = KINDS[name];
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: kind.model }} />);
+          await kind.pick(view.container);
+          fireEvent.click(screen.getByRole('button', { name: `Remove ${kind.name}` }));
+          await confirmRemoval();
+          await waitFor(() => expect(shown()).toEqual([]));
+
+          await answerSaved(kind.saved('Harbour', 'Pier'));
+
+          expect(shown()).toEqual(['Harbour', 'Pier']);
+          kind.written().forEach((names) => expect(names).toEqual(['Harbour', 'Pier']));
+        });
+
+        it('leaves a question asked about the pick up when nothing was saved', async () => {
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.picture.pick(view.container);
+          fireEvent.click(screen.getByRole('button', { name: 'Remove Element 1' }));
+          const dialog = await screen.findByRole('alertdialog', { name: /^Remove / });
+
+          await answerSaved({});
+
+          expect(dialog).toBeInTheDocument();
+          expect(KINDS.picture.written()).toEqual([['Element 1']]);
+        });
+
+        it('saves the pick alone when the saved ones cannot be read', async () => {
+          const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.picture.pick(view.container);
+
+          await answerSaved(new Error('no store'));
+
+          expect(shown()).toEqual(['Element 1']);
+          expect(KINDS.picture.written()).toEqual([['Element 1']]);
+          logged.mockRestore();
+        });
+
+        it.each(['before they are read', 'with only the draft’s text still on its way'])('saves both for the next visit when the page is left %s', async (moment) => {
+          const answered = moment !== 'before they are read';
+          if (answered) loadCreatorDraftMock.mockReturnValue(new Promise(() => undefined));
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.picture.pick(view.container);
+          if (answered) await answerSaved(savedPictures('Harbour'));
+          expect(KINDS.picture.written()).toEqual([]);
+          vi.mocked(URL.createObjectURL).mockClear();
+
+          view.unmount();
+          if (!answered) await answerSaved(savedPictures('Harbour'));
+
+          await waitFor(() => expect(KINDS.picture.written()).toEqual([['Harbour', 'Element 1']]));
+          // A page that is gone draws nothing, so it makes no preview nobody would revoke.
+          expect(URL.createObjectURL).not.toHaveBeenCalled();
+        });
+
+        const own = (owner: string | null, keepsVisitorForm = false) => { draftOwnerOverride.current = { owner, carriedDraft: false, keepsVisitorForm }; };
+
+        it('saves a form kept through the sign-up as it stands, with nothing older of the account’s in it', async () => {
+          own('user-1', true);
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          await KINDS.picture.pick(view.container);
+
+          await answerSaved(savedPictures('Harbour'));
+
+          expect(shown()).toEqual(['Element 1']);
+          expect(KINDS.picture.written()).toEqual([['Element 1']]);
+        });
+
+        it('writes nothing once another account’s form has taken the page', async () => {
+          own('user-1');
+          const answerSaved = holdSavedReferences();
+          const page = () => <CreateVideoClient prefill={{ model: 'seedance-2-5' }} />;
+          const view = render(page());
+          await KINDS.picture.pick(view.container);
+          own('user-2');
+          view.rerender(page());
+
+          await answerSaved(savedPictures('Harbour'));
+
+          expect(shown()).toEqual(['Harbour']);
+          expect(KINDS.picture.written()).toEqual([]);
+        });
+
+        it.each(EACH_KIND)('waits for a session that lapsed meanwhile to come back, and then keeps the %s and the saved ones, once', async (name) => {
+          const kind = KINDS[name];
+          own('user-1');
+          const answerSaved = holdSavedReferences();
+          const page = () => <CreateVideoClient prefill={{ model: kind.model }} />;
+          const view = render(page());
+          await kind.pick(view.container);
+          own(null);
+          view.rerender(page());
+          await answerSaved(kind.saved('Harbour'));
+          expect(shown()).toEqual([kind.name]);
+          expect(kind.written()).toEqual([]);
+
+          own('user-1');
+          view.rerender(page());
+
+          await waitFor(() => expect(shown()).toEqual(['Harbour', kind.name]));
+          expect(kind.written()).toEqual([['Harbour', kind.name]]);
+          // The prepared assets of the kinds that have them are saved in the lists' new order.
+          const assets = setPersistedValueMock.mock.calls.map(([, value]) => Object.values(value as Record<string, unknown[]>).flat().length);
+          if (name === 'picture' || name === 'clip' || name === 'track') expect(assets.at(-1)).toBe(2);
+        });
+
+        it.each(EACH_KIND)('brings back neither twice nor again a %s the page held before a lapse', async (name) => {
+          const kind = KINDS[name];
+          own('user-1');
+          await holdSavedReferences()(kind.saved('Harbour', 'Pier'));
+          const page = () => <CreateVideoClient prefill={{ model: kind.model }} />;
+          const view = render(page());
+          await waitFor(() => expect(shown()).toEqual(['Harbour', 'Pier']));
+          own(null);
+          view.rerender(page());
+          fireEvent.click(screen.getByRole('button', { name: 'Remove Harbour' }));
+          await confirmRemoval();
+          await waitFor(() => expect(shown()).toEqual(['Pier']));
+
+          own('user-1');
+          view.rerender(page());
+
+          await waitFor(() => expect(kind.written()).toEqual([['Pier']]));
+          expect(shown()).toEqual(['Pier']);
+        });
+
+        it.each<[string, () => Promise<void> | void, string[]]>([
+          ['a new name', () => {
+            fireEvent.change(screen.getByPlaceholderText('Rename element'), { target: { value: 'Quay' } });
+            fireEvent.blur(screen.getByPlaceholderText('Rename element'));
+          }, ['Quay']],
+          ['the last one taken off', async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Remove Harbour' }));
+            await confirmRemoval();
+          }, []],
+        ])('saves what a lapse left unsaved once the session is back: %s', async (_, change, left) => {
+          own('user-1');
+          await holdSavedReferences()(savedPictures('Harbour'));
+          const page = () => <CreateVideoClient prefill={{ model: 'seedance-2-5' }} />;
+          const view = render(page());
+          await waitFor(() => expect(shown()).toEqual(['Harbour']));
+          own(null);
+          view.rerender(page());
+          await change();
+          await waitFor(() => expect(shown()).toEqual(left));
+
+          own('user-1');
+          view.rerender(page());
+
+          await waitFor(() => expect(KINDS.picture.written()).toEqual([left]));
+          expect(shown()).toEqual(left);
+        });
       });
     });
 

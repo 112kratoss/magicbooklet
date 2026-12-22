@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
-import { layoutStudioHearsKey } from '@/lib/layout-studio-keymap';
+import { layoutFieldTakesTyping, layoutStudioHearsKey } from '@/lib/layout-studio-keymap';
 
 // The bar's way back to the list asks for the router; nothing here goes anywhere.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -80,7 +80,38 @@ describe('layoutStudioHearsKey', () => {
     expect(layoutStudioHearsKey(document.documentElement, root)).toBe(false);
     expect(layoutStudioHearsKey(null, root)).toBe(false);
     expect(layoutStudioHearsKey(window, root)).toBe(false);
+    // The chat is inside the root and its keys are its own: Space in its log does not play the shot.
+    const chat = document.createElement('section');
+    chat.setAttribute('data-layout-studio-assistant', 'idle');
+    const log = document.createElement('div');
+    chat.append(log);
+    root.append(chat);
+    expect(layoutStudioHearsKey(log, root)).toBe(false);
+    expect(layoutStudioHearsKey(chat, root)).toBe(false);
     root.remove();
     outside.remove();
+  });
+});
+
+describe('layoutFieldTakesTyping', () => {
+  // Page review of 1153, round two: the assistant's box has the focus whenever its panel is open,
+  // and counted as typing, so an agent's clip was never begun and its request ran out unseen.
+  it('is true for the studio\'s own fields, and never for the assistant\'s box, typed in or not', () => {
+    const name = Object.assign(document.createElement('input'), { type: 'text' });
+    const seconds = Object.assign(document.createElement('input'), { type: 'number' });
+    const search = Object.assign(document.createElement('input'), { type: 'search' });
+    const slider = Object.assign(document.createElement('input'), { type: 'range' });
+    const notes = document.createElement('textarea');
+    const button = document.createElement('button');
+    for (const field of [name, seconds, search, notes]) expect(layoutFieldTakesTyping(field)).toBe(true);
+    for (const other of [slider, button, document.body, null]) expect(layoutFieldTakesTyping(other)).toBe(false);
+
+    const chat = document.createElement('section');
+    chat.setAttribute('data-layout-studio-assistant', 'idle');
+    const box = document.createElement('textarea');
+    chat.append(box);
+    expect(layoutFieldTakesTyping(box)).toBe(false);
+    box.value = 'Move June to the kerb';
+    expect(layoutFieldTakesTyping(box)).toBe(false);
   });
 });

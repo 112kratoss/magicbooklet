@@ -382,9 +382,8 @@ export function CreatorModelChip({
 }
 
 /**
- * The quiet tile beside Enhance: the templates, as the app's toolbar has them. A creator
- * draws it only while `/templates` lists one (`templatesLive`), so it never opens on
- * "No templates are live yet"; Enhance takes the row alone then.
+ * The quiet tile beside Enhance, as wide as its word: the templates. Always drawn: `/templates`
+ * lists Anime Studio, which is part of the site, whatever else is live.
  */
 export function CreatorTemplatesTile() {
   return (
@@ -392,7 +391,7 @@ export function CreatorTemplatesTile() {
       href="/templates"
       // On screen at every load, and most visits never open it: no prefetch of its page.
       prefetch={false}
-      className="ui-focus-ring flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] px-3 text-sm font-semibold text-[var(--ui-text-secondary)] transition-colors duration-150 hover:border-[var(--ui-border-default)] hover:text-[var(--ui-text-primary)] active:scale-[0.98]"
+      className="ui-focus-ring flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] px-3 text-sm font-semibold text-[var(--ui-text-secondary)] transition-colors duration-150 hover:border-[var(--ui-border-default)] hover:text-[var(--ui-text-primary)] active:scale-[0.98]"
     >
       <LayoutTemplate aria-hidden className="h-4 w-4 text-[var(--ui-text-muted)]" />
       Templates

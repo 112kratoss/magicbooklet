@@ -809,6 +809,53 @@ export const LAYOUT_EXPORT_RATE_LIMIT = {
 } as const;
 
 /**
+ * Messages to the layout assistant. Each may ask a model up to four times and is charged by use,
+ * so this is a brake on a loop, not the price: a creator at work sends a few a minute.
+ */
+export const LAYOUT_ASSISTANT_RATE_LIMIT = {
+  scope: 'layout:assistant',
+  limit: 30,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
+ * Messages to the layout assistant that asked a model and were charged nothing: no writer
+ * answered in time, the batch was refused twice, the layout moved on, or it failed. The sender
+ * pays nothing for those and Kie may bill each call, a given-up one included, so they have a much
+ * smaller allowance than messages have: the route counts one before it asks and gives it back when
+ * the message is charged or nobody was asked. A creator whose messages work never reaches it.
+ */
+export const LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT = {
+  scope: 'layout:assistant:unpaid',
+  limit: 5,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
+ * Calls of the layout assistant's that were given up at their timeout, whatever became of the
+ * message: Kie may write such a call on and bill it, and says nothing of what. Counted apart from
+ * the messages nobody paid for, because a message that is charged can hold one too (the first
+ * writer is given up, the second answers). Six calls in ten minutes is three messages in which
+ * both writers were given up, a bad patch at Kie after which waiting is the right thing anyway,
+ * and 24 a day; of 21 honest calls measured on 2026-12-22 none came near the 45 s a call is
+ * waited for. A given-up call that wrote on for four minutes would cost about 8.5 Kie credits, so
+ * an account can cost about 200 Kie credits a day this way at the most, about a dollar. The route
+ * counts one before anybody is asked, gives it back when no call was given up, and counts the
+ * second one of a message after it.
+ */
+export const LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT = {
+  scope: 'layout:assistant:given-up',
+  limit: 6,
+  windowSeconds: 10 * 60,
+} as const;
+
+export const LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT = {
+  scope: 'layout:assistant:given-up:day',
+  limit: 24,
+  windowSeconds: 24 * 60 * 60,
+} as const;
+
+/**
  * An open studio taking an agent's request for a clip, saying it is still at it (every 45 s while
  * it draws and sends) and finishing it. Requests themselves are counted by the table, by the day.
  */

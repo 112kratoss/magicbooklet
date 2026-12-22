@@ -93,18 +93,11 @@ export default function TemplateCatalogClient({
   mode = 'public',
   initialTemplates,
   initialNextCursor = null,
-  templatesLive = false,
   presets = [],
 }: {
   mode?: 'public' | 'owner';
   initialTemplates?: MediaTemplate[];
   initialNextCursor?: string | null;
-  /**
-   * Whether the public catalog lists a template (`loadTemplatesLive`, read by the owner's
-   * page): the owner's "Browse templates" is drawn only then, as it opened "No templates are
-   * live yet" (review of #840). The public catalog shows what it lists itself.
-   */
-  templatesLive?: boolean;
   /**
    * The one-tap templates live on the web (`loadLivePresets`), drawn above the community formats
    * (docs/plans/one-tap-templates-plan-2026-11-30.md, section 8). The owner's list has none.
@@ -243,9 +236,9 @@ export default function TemplateCatalogClient({
   });
 
   const shownPresets = isOwnerMode ? [] : presets;
-  const hasPresets = shownPresets.length > 0;
-  // With templates to offer, an empty list of community formats is left out rather than said.
-  const showFormats = !hasPresets || isLoading || Boolean(error) || templates.length > 0;
+  // The public catalog always has a template to offer, Anime Studio, so an empty list of
+  // community formats is left out rather than said, as in the app. The owner's list says so.
+  const showFormats = isOwnerMode || isLoading || Boolean(error) || templates.length > 0;
 
   return (
     <TemplatePageShell>
@@ -253,22 +246,20 @@ export default function TemplateCatalogClient({
         <div className="relative z-10 flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl">
             <Kicker icon={isOwnerMode ? LayoutTemplate : Sparkles}>
-              {isOwnerMode ? 'Creator studio' : hasPresets ? 'Templates' : 'Community formats'}
+              {isOwnerMode ? 'Creator studio' : 'Templates'}
             </Kicker>
             <Text as="h1" variant="pageTitle" className="mt-4">
-              {isOwnerMode ? 'Your workflow templates' : hasPresets ? 'Make it yours in one tap' : 'Make the format your own'}
+              {isOwnerMode ? 'Your workflow templates' : 'Make it yours in one tap'}
             </Text>
             <Text variant="body" className="mt-4 max-w-2xl">
               {isOwnerMode
                 ? 'Build and publish reusable image or video workflows from the shared canvas.'
-                : hasPresets
-                  ? 'Pick a template, add your photo or clip, see the price, and get the result.'
-                  : 'Choose a proven workflow, add its required media, and review each step before your final result.'}
+                : 'Pick a template, type your idea or add your photo or clip, see the price, and get the result.'}
             </Text>
           </div>
           <div className="flex flex-wrap gap-3">
             {isOwnerMode ? (
-              templatesLive ? <Button href="/templates" variant="secondary" icon={ArrowRight}>Browse templates</Button> : null
+              <Button href="/templates" variant="secondary" icon={ArrowRight}>Browse templates</Button>
             ) : session?.user ? (
               <Button href="/templates/mine" variant="secondary" icon={LayoutTemplate}>My templates</Button>
             ) : null}
@@ -291,7 +282,7 @@ export default function TemplateCatalogClient({
         </section>
       ) : null}
 
-      {showFormats && hasPresets ? (
+      {showFormats && !isOwnerMode ? (
         <Text as="h2" variant="sectionTitle" className="mt-12">Community formats</Text>
       ) : null}
       {posterRecovery.hasFailedPreviews ? (
@@ -370,15 +361,11 @@ export default function TemplateCatalogClient({
           <Surface variant="soft" padding="lg" className="py-14 text-center">
             <LayoutTemplate className="mx-auto h-10 w-10 text-zinc-500" aria-hidden />
             <Text as="h2" variant="cardTitle" className="mt-4">
-              {templates.length === 0
-                ? isOwnerMode ? 'Create your first template' : 'No templates are live yet'
-                : 'No matching templates'}
+              {templates.length === 0 ? 'Create your first template' : 'No matching templates'}
             </Text>
             <Text variant="bodySm" className="mx-auto mt-2 max-w-md">
               {templates.length === 0
-                ? isOwnerMode
-                  ? 'Open the workflow canvas, define the public inputs and output, test it, then publish.'
-                  : 'Creators have not published a template yet. Check back soon.'
+                ? 'Open the workflow canvas, define the public inputs and output, test it, then publish.'
                 : nextCursor
                   ? 'Search and filters look at the templates loaded so far. Load more to search the rest.'
                   : 'Try another search or media filter.'}
@@ -391,7 +378,7 @@ export default function TemplateCatalogClient({
                 onLoadMore={() => void loadMore()}
               />
             ) : null}
-            {isOwnerMode && templates.length === 0 ? (
+            {templates.length === 0 ? (
               <Button href="/templates/new" variant="primary" icon={Plus} className="mt-6">
                 Create template
               </Button>

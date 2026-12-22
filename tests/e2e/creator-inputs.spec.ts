@@ -1,4 +1,7 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { expect, test, type BrowserContext, type Page, type Request } from '@playwright/test';
 
 /**
  * The video creator's inputs as one choice, frames or references (the artboard Inputs, PR 4 of
@@ -8,7 +11,9 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
  *   and gives the focus back to the switch, and its yes brings the start image along as a
  *   reference, or the first pictures along as the frames;
  * - "@" in the prompt is offered only while References is on;
- * - a remix's references can be replaced in place, keeping their @handles.
+ * - a remix's references can be replaced in place, keeping their @handles;
+ * - what is picked while the saved files are still being read stays: a frame in its slot, and
+ *   references beside the saved ones.
  *
  * What vitest cannot see is checked here: a moved picture's preview still draws in a real
  * browser (a revoked object URL draws nothing), the question's focus and the inert page, and
@@ -30,6 +35,21 @@ const PICTURE = Buffer.from(
   'base64',
 );
 const png = (name: string) => ({ name, mimeType: 'image/png', buffer: PICTURE });
+const clip = (name: string, mimeType: string, fixture: string) => (
+  { name, mimeType, buffer: readFileSync(path.join(__dirname, 'fixtures', fixture)) }
+);
+/** A track of so many silent seconds: 8 kHz, one byte a sample. */
+const wav = (name: string, seconds: number) => {
+  const samples = 8000 * seconds;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + samples, 4);
+  header.write('WAVEfmt ', 8);
+  [[16, 16], [24, 8000], [28, 8000], [40, samples]].forEach(([at, value]) => header.writeUInt32LE(value, at));
+  [[20, 1], [22, 1], [32, 1], [34, 8]].forEach(([at, value]) => header.writeUInt16LE(value, at));
+  header.write('data', 36);
+  return { name, mimeType: 'audio/wav', buffer: Buffer.concat([header, Buffer.alloc(samples, 128)]) };
+};
 
 // The E2E user (src/lib/e2e-auth.ts) as Supabase's auth describes them to the browser.
 const user = {
@@ -98,60 +118,107 @@ async function answerApi(page: Page) {
 
 async function openCreator(page: Page, query: string) {
   // The creator's own first request: the server's HTML draws the inputs before the page's script
-  // has run, and a file given to them then is lost.
-  const mounted = page.waitForRequest((request) => request.url().includes('/api/generations/active?tool=video'), COLD_PAGE);
+  // has run, and a file given to them then is lost. Noted from before the page is asked for, and
+  // waited for after it: a slow compile spends the first wait's time, never this one's.
+  let mounted = false;
+  const note = (request: Request) => {
+    if (request.isNavigationRequest()) mounted = false;
+    else if (request.url().includes('/api/generations/active?tool=video')) mounted = true;
+  };
+  page.on('request', note);
   await page.goto(`/create-video?${query}`, COLD_PAGE);
-  await mounted;
   await expect(page.getByRole('group', { name: 'Inputs' })).toBeVisible(COLD_PAGE);
+  await expect.poll(() => mounted, { ...COLD_PAGE, message: 'the creator asks for its active run once its script has run' }).toBe(true);
+  page.off('request', note);
 }
 
 /**
- * Holds back the browser's word that the creators' media store has opened, as a slow disk does.
- * `openMediaStore` on the window gives it, and says whether the page's reads then brought it a
- * saved start image, once they are all answered and the page has had two frames to draw it.
+ * Makes the creators' media store slow for every page loaded after this, as a busy disk does: slow to
+ * open, or open and slow to answer the page's reads. Either is held until `answerMediaStore`.
  */
-async function holdMediaStore(page: Page) {
-  await page.addInitScript(() => {
-    let tellOpened: () => void = () => undefined;
-    const opened = new Promise<void>((resolve) => { tellOpened = resolve; });
+async function slowMediaStore(page: Page, slow: 'to open' | 'to answer') {
+  await page.addInitScript((held) => {
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const hold = (request: IDBRequest) => Object.defineProperty(request, 'onsuccess', {
+      set(tell: (event: Event) => void) {
+        request.addEventListener('success', (event) => void released.then(() => tell.call(request, event)));
+      },
+    });
+
     const open = IDBFactory.prototype.open;
     IDBFactory.prototype.open = function openHeld(...args: [name: string, version?: number]) {
       const request = open.apply(this, args);
-      if (args[0] === 'magicbooklet-persisted-media') {
-        Object.defineProperty(request, 'onsuccess', {
-          set(tell: (event: Event) => void) {
-            request.addEventListener('success', (event) => void opened.then(() => tell.call(request, event)));
-          },
-        });
-      }
+      if (held === 'to open' && args[0] === 'magicbooklet-persisted-media') hold(request);
       return request;
     };
 
+    let asked = 0;
     let reading = 0;
-    let startImageRead = false;
+    const brought = new Set<string>();
     const get = IDBObjectStore.prototype.get;
-    IDBObjectStore.prototype.get = function getWatched(key: IDBValidKey | IDBKeyRange) {
+    IDBObjectStore.prototype.get = function getHeld(key: IDBValidKey | IDBKeyRange) {
       const request = get.call(this, key);
+      const [form, saved] = String(key).split(':');
+      if (form !== 'create-video') return request;
+      asked += 1;
       reading += 1;
       request.addEventListener('success', () => {
         reading -= 1;
-        if (String(key).startsWith('create-video:start-image') && request.result) startImageRead = true;
+        if (request.result) brought.add(saved);
       });
+      if (held === 'to answer') hold(request);
       return request;
     };
 
     const frame = () => new Promise<void>((resolve) => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
     Object.assign(window, {
-      openMediaStore: async () => {
-        tellOpened();
-        for (let turn = 0; turn < 300 && (!startImageRead || reading > 0); turn += 1) await frame();
+      answerMediaStore: async () => {
+        release();
+        for (let turn = 0; turn < 300 && (asked === 0 || reading > 0); turn += 1) await frame();
         await frame();
         await frame();
-        return startImageRead;
+        return [...brought].sort();
       },
     });
-  });
+  }, slow);
 }
+
+/**
+ * Lets the slow store answer, and says which saved files the page's reads brought it, once they are
+ * all in and the page has had two frames to draw them.
+ */
+function answerMediaStore(page: Page) {
+  return page.evaluate(() => (window as unknown as { answerMediaStore: () => Promise<string[]> }).answerMediaStore());
+}
+
+/** What the store holds of the creator: the files in each list of references, by name, and the draft's model and prompt. */
+function savedForm(page: Page) {
+  return page.evaluate(() => new Promise<{ references: Record<string, string[]>; model: string; prompt: string }>((resolve, reject) => {
+    const open = indexedDB.open('magicbooklet-persisted-media');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const saved = { references: {} as Record<string, string[]>, model: '', prompt: '' };
+      const cursor = open.result.transaction('keyvaluepairs', 'readonly').objectStore('keyvaluepairs').openCursor();
+      cursor.onerror = () => reject(cursor.error);
+      cursor.onsuccess = () => {
+        const at = cursor.result;
+        if (!at) {
+          open.result.close();
+          resolve(saved);
+          return;
+        }
+        const [form, list] = String(at.key).split(':');
+        if (form === 'creator-draft') Object.assign(saved, { model: at.value.draft.modelId, prompt: at.value.draft.prompt });
+        else if (Array.isArray(at.value) && at.value.length > 0) saved.references[list] = at.value.map((item: { file?: File }) => item.file?.name ?? '');
+        at.continue();
+      };
+    };
+  }));
+}
+
+/** The files each list of references holds in the store, by name. */
+const savedReferences = async (page: Page) => (await savedForm(page)).references;
 
 function inputs(page: Page) {
   return page.getByRole('group', { name: 'Inputs' });
@@ -313,7 +380,7 @@ test('a start image picked while the saved files are still being read keeps its 
   await page.setViewportSize(PHONE);
   await signIn(context);
   await answerApi(page);
-  await holdMediaStore(page);
+  await slowMediaStore(page, 'to open');
   await openCreator(page, 'model=seedance-2-5');
   await page.locator('#video-start-frame-input').setInputFiles(png('start.png'));
   const startImage = page.getByAltText('Start image', { exact: true });
@@ -324,14 +391,117 @@ test('a start image picked while the saved files are still being read keeps its 
   const dialog = page.getByRole('alertdialog', { name: 'Switch to references?' });
   await expect(dialog).toBeVisible();
 
-  const broughtBack = await page.evaluate(() => (window as unknown as { openMediaStore: () => Promise<boolean> }).openMediaStore());
-  expect(broughtBack, 'the saved files brought the picture just picked back').toBe(true);
+  expect(await answerMediaStore(page), 'the saved files brought the picture just picked back').toContain('start-image');
 
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Keep frames' }).click();
   await expect(dialog).toHaveCount(0);
   expect(await startImage.getAttribute('src')).toBe(preview);
   expect(await drawn(page, 'Start image')).toBe(true);
+});
+
+// References picked then join the saved ones. Each kind is one list in the store, written whole at
+// every pick, so the saved ones went for good until 2026-12-22, and the order did not matter: a store
+// slow to open took the pick's list before it answered the reads, and one slow to answer gave the
+// page the older list, which took the pick's place there.
+for (const slow of ['to open', 'to answer'] as const) {
+  test(`references picked while the saved ones are still being read join them, in a store slow ${slow}`, async ({ page, context }) => {
+    await signIn(context);
+    await answerApi(page);
+    const add = async (picture: ReturnType<typeof png>, video: ReturnType<typeof clip>, track: ReturnType<typeof wav>) => {
+      await inputs(page).getByText('References', { exact: true }).click();
+      await inputs(page).locator('input[type="file"][accept="image/*"][multiple]').setInputFiles(picture);
+      await inputs(page).locator('input[type="file"][accept="video/*"][multiple]').setInputFiles(video);
+      await inputs(page).locator('input[type="file"][accept="audio/*"][multiple]').setInputFiles(track);
+    };
+    const pictures = inputs(page).getByAltText('Element 1', { exact: true });
+    const lengths = inputs(page).getByText(/^\d\.\ds clip$/);
+    const tracks = inputs(page).getByRole('button', { name: /^Remove Audio reference/ });
+    const both = { elements: ['saved.png', 'picked.png'], 'reference-videos': ['saved.mp4', 'picked.mov'], 'reference-audios': ['saved.wav', 'picked.wav'] };
+
+    await openCreator(page, 'model=seedance-2-5');
+    await add(png('saved.png'), clip('saved.mp4', 'video/mp4', 'clip-5s.mp4'), wav('saved.wav', 3));
+    await expect.poll(() => savedReferences(page)).toEqual({
+      elements: ['saved.png'], 'reference-videos': ['saved.mp4'], 'reference-audios': ['saved.wav'],
+    });
+
+    await slowMediaStore(page, slow);
+    await openCreator(page, 'model=seedance-2-5');
+    await add(png('picked.png'), clip('picked.mov', 'video/quicktime', 'clip-2s.mov'), wav('picked.wav', 4));
+    await expect(pictures).toHaveCount(1);
+    await expect(lengths).toHaveText(['2.0s clip']);
+    await expect(tracks).toHaveCount(1);
+
+    expect(await answerMediaStore(page)).toEqual(expect.arrayContaining(['elements', 'reference-videos', 'reference-audios']));
+
+    await expect(pictures).toHaveCount(2);
+    await expect(lengths).toHaveText(['5.0s clip', '2.0s clip']);
+    await expect(tracks).toHaveCount(2);
+    await expect.poll(() => savedReferences(page)).toEqual(both);
+
+    // The next visit has them all, and their files draw.
+    await openCreator(page, 'model=seedance-2-5');
+    await answerMediaStore(page);
+    await expect(pictures).toHaveCount(2);
+    await expect(lengths).toHaveText(['5.0s clip', '2.0s clip']);
+    await expect(tracks).toHaveCount(2);
+    await expect.poll(() => pictures.evaluateAll((images: HTMLImageElement[]) => images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+    expect(await savedReferences(page)).toEqual(both);
+  });
+}
+
+// Kling 3.0's clips are a list of their own, its named video elements.
+for (const slow of ['to open', 'to answer'] as const) {
+  test(`Kling 3.0’s clips picked while the saved ones are still being read join them, in a store slow ${slow}`, async ({ page, context }) => {
+    await signIn(context);
+    await answerApi(page);
+    const elements = page.getByRole('group', { name: 'Kling video elements' });
+    const clips = elements.locator('input[type="file"][multiple]');
+    const lengths = elements.getByText(/^\d\.\ds clip/);
+    const handles = elements.getByText(/^@video_element_/);
+    await openCreator(page, 'model=kling-3.0-video');
+    await clips.setInputFiles(clip('saved.mp4', 'video/mp4', 'clip-5s.mp4'));
+    await expect.poll(() => savedReferences(page)).toEqual({ 'kling-video-elements': ['saved.mp4'] });
+
+    await slowMediaStore(page, slow);
+    await openCreator(page, 'model=kling-3.0-video');
+    await clips.setInputFiles(clip('picked.mov', 'video/quicktime', 'clip-2s.mov'));
+    await expect(lengths).toHaveText([/^2\.0s clip/]);
+    expect(await answerMediaStore(page)).toContain('kling-video-elements');
+
+    await expect(lengths).toHaveText([/^5\.0s clip/, /^2\.0s clip/]);
+    await expect(handles).toHaveText(['@video_element_1', '@video_element_1_2']);
+    await expect.poll(() => savedReferences(page)).toEqual({ 'kling-video-elements': ['saved.mp4', 'picked.mov'] });
+  });
+}
+
+// A visit with no model in its link opens on the page's own, and the saved draft's comes with its text,
+// which the store gives after the files: how many of them fit is that model's to say. Gemini Omni takes one clip.
+test('where the saved draft’s model takes no more, the saved clip stands past its limit, not the one just picked', async ({ page, context }) => {
+  await signIn(context);
+  await answerApi(page);
+  const clips = inputs(page).locator('input[type="file"][accept="video/*"][multiple]');
+  const lengths = inputs(page).getByText(/^\d\.\ds clip$/);
+  const prompt = page.getByRole('textbox', { name: 'Prompt' });
+  await openCreator(page, 'model=gemini-omni-video');
+  await clips.setInputFiles(clip('saved.mp4', 'video/mp4', 'clip-5s.mp4'));
+  await prompt.fill('A pier at dusk');
+  await expect.poll(() => savedForm(page), COLD_PAGE).toEqual({
+    references: { 'reference-videos': ['saved.mp4'] }, model: 'gemini-omni-video', prompt: 'A pier at dusk',
+  });
+
+  await slowMediaStore(page, 'to open');
+  await openCreator(page, '');
+  await inputs(page).getByText('References', { exact: true }).click();
+  await clips.setInputFiles(clip('picked.mov', 'video/quicktime', 'clip-2s.mov'));
+  await expect(lengths).toHaveText(['2.0s clip']);
+  await expect(prompt).toHaveValue('');
+  expect(await answerMediaStore(page)).toContain('reference-videos');
+
+  await expect(prompt).toHaveValue('A pier at dusk');
+  await expect(lengths).toHaveText(['2.0s clip', '5.0s clip']);
+  await expect(page.getByText('This model supports 1 reference video. Your references are preserved; remove extras or choose another model.')).toBeVisible();
+  await expect.poll(() => savedReferences(page)).toEqual({ 'reference-videos': ['picked.mov', 'saved.mp4'] });
 });
 
 test('on a phone the switch fits its card and the question is a sheet along the bottom', async ({ page, context }) => {

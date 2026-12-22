@@ -57,12 +57,12 @@ describe('the sitemap\'s templates', () => {
     ]);
   });
 
-  it('says nothing of the catalog when either read fails', async () => {
+  it('lists none when either read fails, and says so in the log', async () => {
     mocks.results.generation_presets = { data: null, error: { message: 'down' } };
     mocks.results.templates = { data: [{ slug: 'product-reveal', updated_at: null }], error: null };
     const { getIndexableTemplates } = await import('@/lib/sitemap-entries');
 
-    await expect(getIndexableTemplates()).resolves.toBeNull();
+    await expect(getIndexableTemplates()).resolves.toEqual([]);
     expect(mocks.logBackendError).toHaveBeenCalledWith('failed_to_load_template_sitemap_entries', expect.anything());
   });
 });
