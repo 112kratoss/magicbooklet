@@ -64,8 +64,10 @@ export type AnimeStudioWriteInput = Readonly<{
   idea: string;
   durationSeconds: number;
   quality: AnimeStudioQuality;
-  /** A signed link to the person's own start frame, sent to both asks as vision input. */
+  /** A signed link to the person's own start frame, which the writers are shown. */
   givenFrameUrl: string | null;
+  /** The same for their end frame, which the clip ends on. Only ever beside a start frame. */
+  givenEndFrameUrl?: string | null;
   /** The prompt check refused the idea: the writer makes a version without sexual content. */
   ideaRefused: boolean;
   /** Set for a rewrite after a refused try, with the scene that was refused. */
@@ -124,7 +126,29 @@ export const ANIME_STUDIO_CASTING_SCHEMA: Record<string, unknown> = {
   },
 };
 
-export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'ideaRefused' | 'rewrite'>): string {
+/** The person's own pictures in the order the writers are told of them: the start, then the end. */
+function givenPictures(input: Pick<AnimeStudioWriteInput, 'givenFrameUrl' | 'givenEndFrameUrl'>): string[] {
+  if (!input.givenFrameUrl) return [];
+  return input.givenEndFrameUrl ? [input.givenFrameUrl, input.givenEndFrameUrl] : [input.givenFrameUrl];
+}
+
+/**
+ * How much of a scene to ask for. The brief films what the scene holds, so a long clip needs more
+ * beats than a fight's one exchange, and a shape to carry them.
+ */
+function sceneLength(durationSeconds: number): { sentences: string; shape: string } {
+  if (durationSeconds < 30) return { sentences: 'four to seven', shape: '' };
+  return {
+    sentences: durationSeconds < 45 ? 'eight to twelve' : 'twelve to sixteen',
+    shape: ' A clip this long tells a small story: an opening, a build, a turn where the upper hand changes, a peak and an ending.',
+  };
+}
+
+export function buildCastingSystemPrompt(
+  input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'givenEndFrameUrl' | 'ideaRefused' | 'rewrite'>,
+): string {
+  const length = sceneLength(input.durationSeconds);
+  const pictureCount = givenPictures(input).length;
   const lines = [
     'You write scenes for Anime Studio. A person types a short idea, often a matchup of famous characters ("one punch man vs luffy"), and you turn it into one anime scene that a video model will film.',
     `The clip is ${input.durationSeconds} seconds long, 16:9, in a polished anime style: clean line art, cel shading, dynamic camera, impact frames, speed lines and particle effects.`,
@@ -138,7 +162,7 @@ export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'dur
     '',
     'sourceWorks: the names of every franchise, show, game, team or brand the idea brings in ("One Piece", "One-Punch Man"). Empty when there are none.',
     '',
-    `scene: four to seven sentences, present tense, the action beat by beat across the ${input.durationSeconds} seconds, naming characters only by screenName. Describe every special move by what it looks like, never by its name. No franchise, team or brand names, no logos, no on-screen text, no dialogue captions.`,
+    `scene: ${length.sentences} sentences, present tense, the action beat by beat across the ${input.durationSeconds} seconds, naming characters only by screenName.${length.shape} Describe every special move by what it looks like, never by its name. No franchise, team or brand names, no logos, no on-screen text, no dialogue captions.`,
     'Keep every scene free of sexual content: no nudity, no sexual acts, no sexualised framing or poses.',
     '',
     'drawsFrame: true when the scene opens on its characters (a face-off, a duel, most fights), so a first frame fixes their designs before filming. False when it opens on an empty establishing shot, a character appearing from nothing, or the place changes in the first second.',
@@ -146,10 +170,15 @@ export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'dur
     'title: a short post title, at most 60 characters, in screen names or describing the scene, with no sourceName or sourceWork in it.',
   ];
 
-  if (input.givenFrameUrl) {
+  if (pictureCount === 1) {
     lines.push(
       '',
       'The person attached the start frame: it is the opening picture, the cast\'s look and the place. Describe the cast as the frame shows them, set drawsFrame to false and framePrompt to "".',
+    );
+  } else if (pictureCount === 2) {
+    lines.push(
+      '',
+      'The person attached two pictures. The first is the start frame: the opening picture, the cast\'s look and the place. The second is the end frame: the picture the clip ends on. Describe the cast as the pictures show them, and write the scene as the way from the first to the second, ending on what the second shows. Set drawsFrame to false and framePrompt to "".',
     );
   }
 
@@ -174,6 +203,11 @@ export function buildCastingSystemPrompt(input: Pick<AnimeStudioWriteInput, 'dur
     }
     if (rewrite.refusal === 'prompt_gate') {
       lines.push('- The scene read as sexual: remove anything sexual or suggestive from the scene, the looks and the frame prompt.');
+    }
+    if (rewrite.filmWithoutFrame && pictureCount > 0) {
+      lines.push(pictureCount === 2
+        ? '- The film is made from words alone this time, without the pictures: put the place and the opening the first one shows, and the ending the second one shows, into the scene.'
+        : '- The film is made from words alone this time, without the picture: put the place and the opening it shows into the scene.');
     }
     if (rewrite.level === 2) {
       lines.push('- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.');
@@ -312,7 +346,16 @@ export function findBannedNames(text: string, replacements: ReadonlyArray<Banned
   return replacements.filter((banned) => bannedNamePattern(banned, 'u').test(text)).map(({ name }) => name);
 }
 
-export function animeStudioEnhancerContext(input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'quality' | 'givenFrameUrl'>, hasFrame: boolean): EnhancerContext {
+/**
+ * What the brief's writer is told of the film. The person's pictures are attached only when the
+ * film is made from them: the writer leaves out what an attached frame shows, and a film made
+ * without it needs that in words.
+ */
+export function animeStudioEnhancerContext(
+  input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'quality' | 'givenFrameUrl' | 'givenEndFrameUrl'>,
+  hasFrame: boolean,
+): EnhancerContext {
+  const pictures = hasFrame ? givenPictures(input) : [];
   return {
     modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
     aspectRatio: ANIME_STUDIO_ASPECT_RATIO,
@@ -320,7 +363,8 @@ export function animeStudioEnhancerContext(input: Pick<AnimeStudioWriteInput, 'd
     duration: input.durationSeconds,
     sound: true,
     hasStartImage: hasFrame,
-    ...(input.givenFrameUrl ? { frameImageUrls: [input.givenFrameUrl] } : {}),
+    ...(pictures.length > 1 ? { hasEndImage: true } : {}),
+    ...(pictures.length > 0 ? { frameImageUrls: pictures } : {}),
   };
 }
 
@@ -334,7 +378,7 @@ export async function writeAnimeStudioScene(
   dependencies: Partial<AnimeStudioWriterDependencies> = {},
 ): Promise<AnimeStudioScene> {
   const { call, now } = { ...DEFAULT_DEPENDENCIES, ...dependencies };
-  const imageUrls = input.givenFrameUrl ? [input.givenFrameUrl] : undefined;
+  const pictures = givenPictures(input);
 
   const castingBudget = Math.max(MIN_ASK_MS, Math.floor((input.answerBy - now()) * CASTING_SHARE));
   let casting: CastingAnswer;
@@ -342,7 +386,7 @@ export async function writeAnimeStudioScene(
     const answer = await call(buildCastingSystemPrompt(input), `Idea: ${input.idea}`, {
       responseSchema: ANIME_STUDIO_CASTING_SCHEMA,
       deadlineMs: castingBudget,
-      ...(imageUrls ? { imageUrls } : {}),
+      ...(pictures.length ? { imageUrls: pictures } : {}),
     });
     casting = parseCastingAnswer(answer.enhancedPrompt);
   } catch (error) {
@@ -390,7 +434,7 @@ export async function writeAnimeStudioScene(
     const answer = await call(systemPrompt, sceneForBrief, {
       deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - now()),
       ...(responseSchema ? { responseSchema } : {}),
-      ...(imageUrls ? { imageUrls } : {}),
+      ...(context.frameImageUrls ? { imageUrls: context.frameImageUrls } : {}),
     });
     const artifacts = buildPromptEnhancementArtifacts('video', ANIME_STUDIO_VIDEO_MODEL_ID, answer.enhancedPrompt, context, sceneForBrief);
     brief = applyPromptEnhancementSafeguardsWithMetadata(sceneForBrief, artifacts.compiledPrompt, context, ANIME_STUDIO_VIDEO_MODEL_ID).enhancedPrompt;

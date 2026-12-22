@@ -51,9 +51,9 @@ export type AnimeStudioRewrite = Readonly<{
   /** Draw the frame again after the rewrite: only ever when the frame itself was refused. */
   redrawFrame: boolean;
   /**
-   * Film from the brief alone, without the start frame: a film refused again at the second
-   * rewrite, since the frame may be what was flagged. Drawing a new frame instead would charge a
-   * second one above the price shown (PR 1135's review).
+   * Film from the brief alone, without the start frame or the person's end frame: a film refused
+   * again at the second rewrite, since a frame may be what was flagged. Drawing a new frame instead
+   * would charge a second one above the price shown (PR 1135's review).
    */
   filmWithoutFrame?: boolean;
 }>;

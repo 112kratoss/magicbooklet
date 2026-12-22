@@ -684,6 +684,7 @@ const successCases: Array<{
         idea: 'one punch man vs luffy, rooftop at sunset',
         settings: { durationSeconds: 10, quality: '480p' },
         startFrame: { url: 'https://project.supabase.co/storage/v1/object/sign/uploads/user-1/frame.jpg?token=signed', storagePath: 'user-1/frame.jpg' },
+        endFrame: { url: 'https://project.supabase.co/storage/v1/object/sign/uploads/user-1/end.jpg?token=signed', storagePath: 'user-1/end.jpg' },
         expectedCostCredits: 100,
       }),
       '11111111-1111-4111-8111-111111111111',

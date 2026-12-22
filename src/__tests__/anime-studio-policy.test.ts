@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
+  ANIME_STUDIO_DURATIONS,
   animeStudioChangeNote,
   animeStudioRunToResume,
   animeStudioStartBody,
   animeStudioStartFailure,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
+  readAnimeStudioSettings,
   type AnimeStudioRunView,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
@@ -35,11 +37,28 @@ describe('readAnimeStudioRunView', () => {
 describe('animeStudioStartBody', () => {
   it('sends the key, the trimmed idea, the settings, a frame only when given and the price shown', () => {
     expect(animeStudioStartBody({
-      idempotencyKey: 'k', idea: '  luffy vs zoro  ', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: null, expectedCostCredits: 100,
+      idempotencyKey: 'k', idea: '  luffy vs zoro  ', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: null, endFrame: null, expectedCostCredits: 100,
     })).toEqual({ idempotencyKey: 'k', idea: 'luffy vs zoro', settings: { durationSeconds: 10, quality: '480p' }, expectedCostCredits: 100 });
     expect(animeStudioStartBody({
-      idempotencyKey: 'k', idea: 'x', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: { url: 'https://s/f', storagePath: 'u/f.png' }, expectedCostCredits: null,
-    })).toMatchObject({ startFrame: { url: 'https://s/f', storagePath: 'u/f.png' } });
+      idempotencyKey: 'k', idea: 'x', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: { url: 'https://s/f', storagePath: 'u/f.png' }, endFrame: null, expectedCostCredits: null,
+    })).toEqual({ idempotencyKey: 'k', idea: 'x', settings: { durationSeconds: 10, quality: '480p' }, startFrame: { url: 'https://s/f', storagePath: 'u/f.png' } });
+  });
+
+  it('sends an end frame beside a start frame, and never alone: the model refuses one', () => {
+    const base = { idempotencyKey: 'k', idea: 'x', settings: { durationSeconds: 45, quality: '1080p' } as const, expectedCostCredits: 1595 };
+    const start = { url: 'https://s/a', storagePath: 'u/a.png' };
+    const end = { url: 'https://s/b', storagePath: null };
+    expect(animeStudioStartBody({ ...base, startFrame: start, endFrame: end })).toMatchObject({ startFrame: start, endFrame: { url: 'https://s/b' } });
+    expect(animeStudioStartBody({ ...base, startFrame: null, endFrame: end })).not.toHaveProperty('endFrame');
+  });
+});
+
+describe('readAnimeStudioSettings', () => {
+  it('takes every length offered, and opens on 10 seconds for one that is not', () => {
+    for (const durationSeconds of ANIME_STUDIO_DURATIONS) {
+      expect(readAnimeStudioSettings({ durationSeconds, quality: '480p' })).toEqual({ durationSeconds, quality: '480p' });
+    }
+    expect(readAnimeStudioSettings({ durationSeconds: 20, quality: '480p' })).toEqual(ANIME_STUDIO_DEFAULT_SETTINGS);
   });
 });
 
@@ -52,6 +71,7 @@ describe('animeStudioStartFailure', () => {
       paused: 'unread',
       keyRequired: 'refused',
       ideaRequired: 'refused',
+      startFrameRequired: 'refused',
       costChanged: 'refused',
       insufficientCredits: 'refused',
     });
@@ -81,6 +101,13 @@ describe('animeStudioStartFailure', () => {
 describe('animeStudioChangeNote', () => {
   it('says nothing for a first try that only used descriptive names', () => {
     expect(animeStudioChangeNote({ renamed: ['THE RUBBER PIRATE'], realPeopleReplaced: false, softened: false, madeNonSexual: false }, 0)).toBeNull();
+  });
+
+  it('says which of the person\'s pictures a refused film was made without', () => {
+    const changes = { renamed: [], realPeopleReplaced: false, softened: false, madeNonSexual: false, frameDropped: true };
+    expect(animeStudioChangeNote(changes, 2)).toBe('We filmed it without the start frame, which the model would not film from.');
+    expect(animeStudioChangeNote({ ...changes, endFrameDropped: true }, 2))
+      .toBe('We filmed it without the start and end frames, which the model would not film from.');
   });
 });
 
