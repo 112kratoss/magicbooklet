@@ -850,12 +850,15 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   budgets, the 50 layouts of an account and the version counter hold as they do for the studio
   (`layout-agent-service.ts` over `layout-project-service.ts`).
 - **An agent's changes are its own in the history** (`layout_project_revisions.actor = 'agent'`).
-  One agent's edits within a minute share a revision (`agentCoalesceSeconds`). That slows how fast
-  an agent fills a layout's history and protects none of it: the newest 50 revisions (and 32 MB)
-  are kept whoever wrote them, so an agent that edits for fifty minutes, or about twelve on a
-  layout of 2.5 MB, leaves no revision of the creator's. Keeping the creator's newest own revision
-  is work for the next migration of these tables. An agent's edits never join the creator's. They
-  are kept from another agent's as far as the audit table shows one: a revision does not name its
+  One agent's edits within a minute share a revision (`agentCoalesceSeconds`), which slows how
+  fast an agent fills a layout's history. While the layout exists, its history holds the newest
+  revision the creator made, however many changes agents make after it (migration
+  `20261222082658`). The creator's older ones are not kept that way: the newest 50 revisions (and
+  32 MB) stay whoever wrote them, so an agent that edits for fifty minutes, or about twelve on a
+  layout of 2.5 MB, leaves that one alone of the creator's. Nor does it stay free of an agent's
+  work: a save the creator makes over an agent's change holds that change and becomes the newest.
+  A layout an agent made and the creator never saved has none. An agent's edits never join the
+  creator's. They are kept from another agent's as far as the audit table shows one: a revision does not name its
   agent, so the edit asks whether another client called `create_layout` or `edit_layout` within the
   last 90 seconds, and stands alone when one did or when that cannot be read. An audit row is
   written after its answer, so a call still being answered, or a row that failed to be written, is
