@@ -2,6 +2,7 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 
+import { hasUsableFullAgentGrant } from '@/lib/agent-oauth-store';
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { logBackendError } from '@/lib/backend-logger';
 import {
@@ -42,6 +43,7 @@ export type LayoutRouteAdapterDependencies = {
   enforceBackendRateLimit?: typeof enforceBackendRateLimit;
   createLayoutProject?: typeof createLayoutProject;
   deleteLayoutProject?: typeof deleteLayoutProject;
+  hasUsableFullAgentGrant?: typeof hasUsableFullAgentGrant;
   listLayoutExports?: typeof listLayoutExports;
   listLayoutProjectHistory?: typeof listLayoutProjectHistory;
   listLayoutProjects?: typeof listLayoutProjects;
@@ -60,6 +62,7 @@ function resolveDependencies(dependencies: LayoutRouteAdapterDependencies | unde
     enforceBackendRateLimit: dependencies?.enforceBackendRateLimit ?? enforceBackendRateLimit,
     createLayoutProject: dependencies?.createLayoutProject ?? createLayoutProject,
     deleteLayoutProject: dependencies?.deleteLayoutProject ?? deleteLayoutProject,
+    hasUsableFullAgentGrant: dependencies?.hasUsableFullAgentGrant ?? hasUsableFullAgentGrant,
     listLayoutExports: dependencies?.listLayoutExports ?? listLayoutExports,
     listLayoutProjectHistory: dependencies?.listLayoutProjectHistory ?? listLayoutProjectHistory,
     listLayoutProjects: dependencies?.listLayoutProjects ?? listLayoutProjects,
@@ -179,16 +182,30 @@ export function createLayoutCollectionRouteHandlers({ dependencies }: Options = 
   };
 }
 
-/** `/api/layouts/[id]`: one layout (`?view=version` for where it is, without the document), a save, a delete. */
+/**
+ * `/api/layouts/[id]`: one layout, a save, a delete. `?view=version` is where the layout is and who
+ * took it there, without the document: what an open studio asks while an agent may be changing it.
+ * With `&agent=1` the answer also says whether an agent still can (`agentConnected`), left out when
+ * that cannot be read.
+ */
 export function createLayoutProjectRouteHandlers({ dependencies }: Options = {}) {
   return {
     GET(request: Request, context: ProjectContext) {
-      return handle(request, dependencies, null, async ({ auth }, resolved) => {
+      return handle(request, dependencies, null, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
-        const read = new URL(request.url).searchParams.get('view') === 'version'
-          ? resolved.readLayoutProjectVersion
-          : resolved.readLayoutProject;
-        return toResponse(await read({ supabase: auth.supabase, userId: auth.userId, projectId: id }));
+        const asked = new URL(request.url).searchParams;
+        const of = { supabase: auth.supabase, userId: auth.userId, projectId: id };
+        if (asked.get('view') !== 'version') return toResponse(await resolved.readLayoutProject(of));
+        const [version, agentConnected] = await Promise.all([
+          resolved.readLayoutProjectVersion(of),
+          asked.get('agent') === '1'
+            ? resolved.hasUsableFullAgentGrant(serviceClient, auth.userId).catch((error: unknown) => {
+                logBackendError('failed_to_read_agent_grant_for_layout', { error });
+                return undefined;
+              })
+            : undefined,
+        ]);
+        return toResponse(version.ok ? { ...version, body: { ...version.body, ...(agentConnected === undefined ? {} : { agentConnected }) } } : version);
       });
     },
     PATCH(request: Request, context: ProjectContext) {

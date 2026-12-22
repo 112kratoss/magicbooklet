@@ -64,7 +64,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
   const user = fakeLayoutSupabase({
     tables: {
       layout_projects: () => ({ data: missing ? [] : [row] }),
-      layout_project_revisions: (query) => ({ data: query.order ? [{ actor: lastActor, updated_at: '2026-12-22T10:00:00+00:00' }] : history }),
+      layout_project_revisions: (query) => ({ data: query.order ? [{ doc_version: 4, actor: lastActor, updated_at: '2026-12-22T10:00:00+00:00' }] : history }),
     },
   });
   const service = fakeLayoutSupabase({

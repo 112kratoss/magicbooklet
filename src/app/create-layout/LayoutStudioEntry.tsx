@@ -63,7 +63,7 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
  * that is the studio's own, a new layout first stored and named in the address, keeps its studio:
  * the studio says so (`onStored`) before the address changes.
  */
-export default function LayoutStudioEntry() {
+export default function LayoutStudioEntry({ agentConnected = false }: { agentConnected?: boolean }) {
   const open = readLayoutStudioOpen(useSearchParams());
   const [mounted, tell] = useReducer(nextInstance, null);
   // The instance for this address, kept in state so the next address is judged against it.
@@ -74,7 +74,7 @@ export default function LayoutStudioEntry() {
   if (!open || !instance) return <LayoutList />;
   return (
     <LayoutStudioLoadBoundary fallback={<LoadFailed />}>
-      <LayoutStudioClient key={instance.key} open={open} onStored={stored} />
+      <LayoutStudioClient key={instance.key} open={open} agentConnected={agentConnected} onStored={stored} />
     </LayoutStudioLoadBoundary>
   );
 }

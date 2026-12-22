@@ -257,7 +257,20 @@ export async function readLayoutProject({
   return { ok: true, status: 200, body: { layout: { ...toListItem(row), doc: row.doc as LayoutDoc } } };
 }
 
-/** Where a layout is, without its document: what an open editor asks to learn that someone else saved. */
+/** Where a layout is and who took it there. */
+export interface LayoutVersionInfo {
+  id: string;
+  docVersion: number;
+  /** Who made the newest change. Which agent, the history does not say. */
+  changedBy: LayoutRevisionActor;
+  changedAt: string;
+}
+
+/**
+ * Where a layout is, without its document: what an open editor asks to learn that someone else
+ * saved. One row by its key: a layout's newest revision always stands at the layout's own version
+ * (every write makes or moves it, and no pruning takes it), and says who wrote it.
+ */
 export async function readLayoutProjectVersion({
   supabase,
   userId,
@@ -266,14 +279,27 @@ export async function readLayoutProjectVersion({
   supabase: SupabaseClient;
   userId: string;
   projectId: string;
-}): Promise<LayoutServiceResult<{ layout: LayoutProjectListItem }>> {
-  const { row, error } = await readProjectRow(supabase, userId, projectId, LIST_COLUMNS);
+}): Promise<LayoutServiceResult<{ layout: LayoutVersionInfo }>> {
+  if (!isLayoutRowId(projectId)) return NOT_FOUND;
+  const { data, error } = await supabase
+    .from('layout_project_revisions')
+    .select('doc_version, actor, updated_at')
+    .eq('project_id', projectId)
+    .eq('user_id', userId)
+    .order('doc_version', { ascending: false })
+    .limit(1)
+    .maybeSingle();
   if (error) {
     logBackendError('failed_to_read_layout_project_version', { error });
     return failed('load the layout');
   }
+  const row = data as { doc_version: number; actor: LayoutRevisionActor; updated_at: string } | null;
   if (!row) return NOT_FOUND;
-  return { ok: true, status: 200, body: { layout: toListItem(row) } };
+  return {
+    ok: true,
+    status: 200,
+    body: { layout: { id: projectId, docVersion: row.doc_version, changedBy: row.actor, changedAt: row.updated_at } },
+  };
 }
 
 /* ---------------------------------------------- writes ---------------------------------------------- */

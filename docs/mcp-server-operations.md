@@ -864,8 +864,21 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   names its version.
 - **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
   renderer: the agent reads the report, and the person opens `studio_url` to look and to export
-  the clip. A page of the studio that is already open shows an agent's change once it is
-  reloaded; a save from it meets a 409 and offers the newer version or a copy.
+  the clip.
+- **An open studio follows the agent** (`layout-studio-agent-follower.ts`). It asks where the
+  layout is and who wrote last (`GET /api/layouts/<id>?view=version`, one row), only for an account
+  with a usable grant on the full server (`hasUsableFullAgentGrant`, read as the page opens,
+  again when its tab comes back to the front, and every ten minutes, so a grant taken back ends the
+  questions), only in a tab that is in front, every 3 seconds and every 15 once two minutes were
+  quiet. A 401 ends them until the tab is come back to. An account with no agent asks nothing; one
+  connected in the same browser while a studio is open is noticed by a note the consent page leaves
+  in `localStorage` (`agent-connected-mark.ts`), one connected anywhere else when the page is next
+  loaded. The note is written when Allow is answered and the grant when the client exchanges its
+  code, so for ten minutes after a note the studio asks again every 15 seconds though the answer is
+  no. With nothing unsaved the change is taken in place, as one step of Undo, which also gives back
+  the shot and the title; with something unsaved the choice between the newer version and a copy
+  comes up at once. It waits while the creator drags, has typed something a field has not written
+  yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 29 operations and
   passes their fields through; the server's own parser judges them.

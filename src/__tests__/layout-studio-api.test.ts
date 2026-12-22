@@ -26,6 +26,25 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ docVersion: 1, doc });
   });
 
+  it('asks where a layout is and who took it there, and whether an agent still can only when told to', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 5, changedBy: 'agent', changedAt: 'x' } }))
+      .mockResolvedValueOnce(json(200, { layout: { id: 'layout-1', docVersion: 5, changedBy: 'user' }, agentConnected: false }))
+      .mockResolvedValueOnce(json(404, { error: 'Layout not found.' }))
+      .mockResolvedValueOnce(json(200, { layout: { docVersion: 5, changedBy: 'nobody' } }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(json(401, { error: 'Unauthorized' }));
+    const api = createLayoutStudioApi(fetchImpl);
+    expect(await api.version('layout-1')).toEqual({ ok: true, docVersion: 5, changedBy: 'agent' });
+    expect(await api.version('layout-1', { agent: true })).toEqual({ ok: true, docVersion: 5, changedBy: 'user', agentConnected: false });
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(['/api/layouts/layout-1?view=version', '/api/layouts/layout-1?view=version&agent=1']);
+    expect(await api.version('gone')).toEqual({ ok: false, reason: 'missing' });
+    expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'signedOut' });
+  });
+
   it('reads a stale save as a conflict with the server version, and tells the other refusals apart', async () => {
     const fetchImpl = vi
       .fn()

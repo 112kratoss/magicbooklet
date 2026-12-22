@@ -1,11 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
+import { createLayoutDoc } from '@/lib/layout-doc';
+import { SAMPLE_LAYOUT_SCENE_ID } from '@/lib/layout-studio-sample-scene';
+import { shotOf } from '@/lib/layout-view-host';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { applyLayoutOps } from '@/lib/layout-ops';
 import type { LayoutLoadAnswer, LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS } from '@/lib/layout-studio-save-coordinator';
-import type { LayoutStudioState } from '@/lib/layout-studio-store';
+import { IDLE_LAYOUT_DELIVER, type LayoutStudioState } from '@/lib/layout-studio-store';
 
 import { sampleStudioStore } from './layout-studio-test-support';
 
@@ -28,17 +32,20 @@ function studio(more: Partial<LayoutStudioState> = {}) {
     load: vi.fn<LayoutStudioApi['load']>(async () => ({ ok: false, reason: 'missing' })),
   };
   const onStored = vi.fn();
+  const busy = { now: false };
   const saves = createLayoutSaveCoordinator({
     store,
     api,
     onStored,
     replaceDocument: controller.replaceDocument,
+    takeDocument: (doc, patch) => controller.takeDocument(doc, 'Updated by your agent', patch),
+    isBusy: () => busy.now,
     copyTitle: (title) => `${title} (copy)`,
     newKey: () => 'a-key',
   });
   const stop = saves.start();
   const wait = () => vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS);
-  return { store, controller, api, saves, onStored, stop, wait };
+  return { store, controller, api, saves, onStored, stop, wait, busy };
 }
 
 describe("the layout studio's autosave", () => {
@@ -290,5 +297,188 @@ describe("the layout studio's autosave", () => {
     saves.start();
     await wait();
     expect(api.save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an agent's change to the open layout", () => {
+  const stored = { layoutId: 'layout-1', docVersion: 4, saveState: 'saved' as const };
+  /** What the agent left: the open layout with one more person in it, two versions on. */
+  const newer = (doc: LayoutDoc, more: Partial<Extract<LayoutLoadAnswer, { ok: true }>> = {}): LayoutLoadAnswer => {
+    const added = applyLayoutOps(doc, [{ op: 'add_entity', sceneId: doc.scenes[0]!.id, entityId: 'agents-own', assetId: 'person.man', x: 4, z: 4 }]);
+    if (!added.ok) throw new Error(JSON.stringify(added.errors));
+    return { ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc: added.doc, ...more };
+  };
+
+  it('is taken in place when nothing is unsaved: said, one step of undo, with the place and the selection kept', async () => {
+    const { store, controller, api, saves, wait } = studio(stored);
+    const before = store.getState().doc!;
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' }, time: 2 });
+    const answer = newer(before);
+    api.load.mockResolvedValue(answer);
+    const { sceneId, shotId } = store.getState();
+
+    expect(await saves.takeAgentChange(6)).toBe('taken');
+    expect(store.getState()).toMatchObject({
+      doc: answer.ok && answer.doc, docVersion: 6, title: 'Named by the agent', saveState: 'saved', sceneId, shotId, time: 2,
+      selection: { kind: 'entity', entityId: 'kenji' }, canUndo: true, notice: { text: 'Updated by your agent', tone: 'done' },
+    });
+    // Nothing is sent for it: the server has it already.
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+
+    // Undo gives the layout back as it was, and that is stored from the agent's version on.
+    controller.undo();
+    expect(store.getState()).toMatchObject({ doc: before, saveState: 'unsaved', notice: { text: 'Undid: Updated by your agent' } });
+    await wait();
+    expect(api.save.mock.calls[0]![1]).toMatchObject({ docVersion: 6 });
+    controller.redo();
+    expect(store.getState().doc).toBe(answer.ok && answer.doc);
+  });
+
+  it('keeps the steps made before it: undo goes on to them', async () => {
+    const { store, controller, api, saves, wait } = studio(stored);
+    const first = store.getState().doc!;
+    controller.setLabel('kenji', 'K');
+    await wait();
+    api.load.mockResolvedValue(newer(store.getState().doc!));
+    await saves.takeAgentChange(6);
+    controller.undo();
+    controller.undo();
+    expect(store.getState().doc).toBe(first);
+  });
+
+  it('is never put over something unsaved: the choice comes up at once, before any save is refused', async () => {
+    const { store, controller, api, saves, wait } = studio(stored);
+    controller.setLabel('kenji', 'Mine');
+    const mine = store.getState().doc;
+    expect(await saves.takeAgentChange(6)).toBe('asked');
+    expect(store.getState()).toMatchObject({ doc: mine, saveState: 'conflict', docVersion: 4 });
+    expect(api.load).not.toHaveBeenCalled();
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('is not put over an edit made while it loaded', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const loading = held<LayoutLoadAnswer>();
+    api.load.mockReturnValue(loading.promise);
+    const taking = saves.takeAgentChange(6);
+    await vi.advanceTimersByTimeAsync(0);
+    const answer = newer(store.getState().doc!);
+    controller.setLabel('kenji', 'Mine');
+    const mine = store.getState().doc;
+    loading.settle(answer);
+    expect(await taking).toBe('asked');
+    expect(store.getState()).toMatchObject({ doc: mine, saveState: 'conflict' });
+  });
+
+  it('waits while a save is on its way, a clip is drawn, or something is held in the hand', async () => {
+    const saving = studio(stored);
+    const answered = held<LayoutSaveAnswer>();
+    saving.api.save.mockReturnValue(answered.promise);
+    saving.controller.setLabel('kenji', 'Mine');
+    await saving.wait();
+    // Its own save may be what took the layout on; an edit made meanwhile changes nothing of that.
+    saving.controller.setLabel('kenji', 'Mine too');
+    expect(await saving.saves.takeAgentChange(5)).toBe('later');
+    expect(saving.store.getState().saveState).toBe('unsaved');
+    answered.settle({ ok: true, id: 'layout-1', docVersion: 5, replayed: false });
+
+    const drawing = studio({ ...stored, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing' } });
+    expect(await drawing.saves.takeAgentChange(6)).toBe('later');
+
+    const dragging = studio(stored);
+    dragging.busy.now = true;
+    dragging.api.load.mockResolvedValue(newer(dragging.store.getState().doc!));
+    expect(await dragging.saves.takeAgentChange(6)).toBe('later');
+    dragging.busy.now = false;
+    expect(await dragging.saves.takeAgentChange(6)).toBe('taken');
+  });
+
+  it('opens on what is left when the agent took away the shot, the selection and the end of the shot', async () => {
+    const { store, api, saves } = studio(stored);
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' }, time: 999 });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'T', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    expect(store.getState()).toMatchObject({ sceneId: 'elsewhere', shotId: 'other', selection: null, time: 8 });
+  });
+
+  it('gives Undo the shot, the time and the title that were open before it, and Redo the ones it opened', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const before = store.getState();
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    store.setState({ time: 7.9 });
+    controller.undo();
+    expect(store.getState()).toMatchObject({ doc: before.doc, sceneId: before.sceneId, shotId: before.shotId, title: before.title, time: 7 });
+    expect(shotOf(store.getState())).not.toBeNull();
+    // The layout can be worked on again.
+    controller.setShot({ durationS: 9 });
+    expect(shotOf(store.getState())!.duration).toBe(9);
+    controller.undo();
+    controller.redo();
+    expect(store.getState()).toMatchObject({ sceneId: before.sceneId, shotId: before.shotId });
+    controller.undo();
+    controller.undo();
+    expect(store.getState().doc).toBe(before.doc);
+  });
+
+  it('gives Redo the shot it opened, after Undo went back to the one before', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    controller.undo();
+    controller.redo();
+    expect(store.getState()).toMatchObject({ doc, sceneId: 'elsewhere', shotId: 'other', title: 'Named by the agent' });
+  });
+
+  it('leaves the name of a copy kept since when Undo crosses it', async () => {
+    const { store, controller, api, saves } = studio(stored);
+    const doc = createLayoutDoc({ sceneId: 'elsewhere', shotId: 'other' });
+    api.load.mockResolvedValue({ ok: true, id: 'layout-1', title: 'Named by the agent', docVersion: 6, doc });
+    await saves.takeAgentChange(6);
+    store.setState({ title: 'Named by the agent (copy)' });
+    controller.undo();
+    expect(store.getState()).toMatchObject({ title: 'Named by the agent (copy)', sceneId: SAMPLE_LAYOUT_SCENE_ID });
+  });
+
+  it('waits while a clip is being stored, so that the clip is still of the layout that is open', async () => {
+    const { store, api, saves } = studio({ ...stored, deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'storing' } });
+    api.load.mockResolvedValue(newer(store.getState().doc!));
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    expect(api.load).not.toHaveBeenCalled();
+    store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'stored' } });
+    expect(await saves.takeAgentChange(6)).toBe('taken');
+  });
+
+  it('waits while a clip that was not stored can be sent again from Deliver, and no longer once the creator is elsewhere', async () => {
+    const { store, api, saves } = studio({ ...stored, mode: 'deliver' });
+    const doc = store.getState().doc!;
+    store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', storing: 'failed', clip: { doc } as LayoutStudioState['deliver']['clip'] } });
+    api.load.mockResolvedValue(newer(doc));
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    store.setState({ mode: 'stage' });
+    expect(await saves.takeAgentChange(6)).toBe('taken');
+  });
+
+  it('does not bring the choice up in the middle of a drag', async () => {
+    const { controller, saves, busy } = studio(stored);
+    controller.setLabel('kenji', 'Mine');
+    busy.now = true;
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    busy.now = false;
+    expect(await saves.takeAgentChange(6)).toBe('asked');
+  });
+
+  it('is asked for again when it could not be loaded, and not loaded when it is here already', async () => {
+    const { api, saves } = studio(stored);
+    api.load.mockResolvedValue({ ok: false, reason: 'failed' });
+    expect(await saves.takeAgentChange(6)).toBe('later');
+    api.load.mockClear();
+    expect(await saves.takeAgentChange(4)).toBe('taken');
+    expect(api.load).not.toHaveBeenCalled();
   });
 });

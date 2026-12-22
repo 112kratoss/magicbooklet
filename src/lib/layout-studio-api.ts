@@ -27,6 +27,18 @@ export type LayoutLoadAnswer =
   | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc }
   | { ok: false; reason: 'missing' | 'failed' };
 
+/** Where the layout is on the server and who took it there. */
+export type LayoutVersionAnswer =
+  | {
+      ok: true;
+      docVersion: number;
+      changedBy: 'user' | 'assistant' | 'agent';
+      /** Whether an agent can act for the account; only when it was asked, and only when it could be read. */
+      agentConnected?: boolean;
+    }
+  /** `signedOut`: the session has ended, and no later try of the page's own is answered better. */
+  | { ok: false; reason: 'missing' | 'signedOut' | 'failed' };
+
 export interface LayoutSendOptions {
   /** True for a save sent as the page is left: the browser finishes it after the page is gone. */
   leaving?: boolean;
@@ -74,6 +86,8 @@ export interface LayoutStudioApi {
   create(input: { title: string; doc: LayoutDoc }, options?: LayoutCreateOptions): Promise<LayoutSaveAnswer>;
   save(id: string, input: { docVersion: number; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
   load(id: string): Promise<LayoutLoadAnswer>;
+  /** Where the layout is, without its document. `agent` asks as well whether an agent can still change it. */
+  version(id: string, options?: { agent?: boolean }): Promise<LayoutVersionAnswer>;
   recordExport(id: string, report: LayoutExportReport): Promise<LayoutExportAnswer>;
   /**
    * The record of the clip stored at `clipPath`, if the layout has one. A record has no key of
@@ -182,6 +196,23 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
       } catch {
         return { ok: false };
       }
+    },
+    async version(id, options) {
+      let response: Response;
+      try {
+        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}?view=version${options?.agent ? '&agent=1' : ''}`, { method: 'GET' });
+      } catch {
+        return { ok: false, reason: 'failed' };
+      }
+      const answer = await readJsonResponse<{ layout?: { docVersion?: unknown; changedBy?: unknown }; agentConnected?: unknown }>(response);
+      if (response.status === 401) return { ok: false, reason: 'signedOut' };
+      if (!response.ok) return { ok: false, reason: response.status === 404 || response.status === 400 ? 'missing' : 'failed' };
+      const docVersion = answer.layout?.docVersion;
+      const changedBy = answer.layout?.changedBy;
+      if (typeof docVersion !== 'number' || (changedBy !== 'user' && changedBy !== 'assistant' && changedBy !== 'agent')) {
+        return { ok: false, reason: 'failed' };
+      }
+      return { ok: true, docVersion, changedBy, ...(typeof answer.agentConnected === 'boolean' ? { agentConnected: answer.agentConnected } : {}) };
     },
     async load(id) {
       let response: Response;
