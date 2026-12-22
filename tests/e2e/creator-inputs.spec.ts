@@ -97,8 +97,60 @@ async function answerApi(page: Page) {
 }
 
 async function openCreator(page: Page, query: string) {
+  // The creator's own first request: the server's HTML draws the inputs before the page's script
+  // has run, and a file given to them then is lost.
+  const mounted = page.waitForRequest((request) => request.url().includes('/api/generations/active?tool=video'), COLD_PAGE);
   await page.goto(`/create-video?${query}`, COLD_PAGE);
+  await mounted;
   await expect(page.getByRole('group', { name: 'Inputs' })).toBeVisible(COLD_PAGE);
+}
+
+/**
+ * Holds back the browser's word that the creators' media store has opened, as a slow disk does.
+ * `openMediaStore` on the window gives it, and says whether the page's reads then brought it a
+ * saved start image, once they are all answered and the page has had two frames to draw it.
+ */
+async function holdMediaStore(page: Page) {
+  await page.addInitScript(() => {
+    let tellOpened: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => { tellOpened = resolve; });
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function openHeld(...args: [name: string, version?: number]) {
+      const request = open.apply(this, args);
+      if (args[0] === 'magicbooklet-persisted-media') {
+        Object.defineProperty(request, 'onsuccess', {
+          set(tell: (event: Event) => void) {
+            request.addEventListener('success', (event) => void opened.then(() => tell.call(request, event)));
+          },
+        });
+      }
+      return request;
+    };
+
+    let reading = 0;
+    let startImageRead = false;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function getWatched(key: IDBValidKey | IDBKeyRange) {
+      const request = get.call(this, key);
+      reading += 1;
+      request.addEventListener('success', () => {
+        reading -= 1;
+        if (String(key).startsWith('create-video:start-image') && request.result) startImageRead = true;
+      });
+      return request;
+    };
+
+    const frame = () => new Promise<void>((resolve) => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
+    Object.assign(window, {
+      openMediaStore: async () => {
+        tellOpened();
+        for (let turn = 0; turn < 300 && (!startImageRead || reading > 0); turn += 1) await frame();
+        await frame();
+        await frame();
+        return startImageRead;
+      },
+    });
+  });
 }
 
 function inputs(page: Page) {
@@ -251,6 +303,35 @@ test('a double-click on the switch leaves its question up', async ({ page, conte
   await dialog.getByRole('button', { name: 'Keep frames' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByAltText('Start image', { exact: true })).toBeVisible();
+});
+
+// The creator reads its saved files back as it opens. Where the browser is slow to open their store,
+// a picture picked meanwhile is saved first and comes back with them: drawn again under a new
+// address, it took down the question asked about it, between the double-click's two clicks or a
+// moment after them (the test above, on CI, 2026-12-22).
+test('a start image picked while the saved files are still being read keeps its place, and its question stays up', async ({ page, context }) => {
+  await page.setViewportSize(PHONE);
+  await signIn(context);
+  await answerApi(page);
+  await holdMediaStore(page);
+  await openCreator(page, 'model=seedance-2-5');
+  await page.locator('#video-start-frame-input').setInputFiles(png('start.png'));
+  const startImage = page.getByAltText('Start image', { exact: true });
+  await expect(startImage).toBeVisible();
+  const preview = await startImage.getAttribute('src');
+
+  await inputs(page).getByRole('radio', { name: 'References' }).dblclick();
+  const dialog = page.getByRole('alertdialog', { name: 'Switch to references?' });
+  await expect(dialog).toBeVisible();
+
+  const broughtBack = await page.evaluate(() => (window as unknown as { openMediaStore: () => Promise<boolean> }).openMediaStore());
+  expect(broughtBack, 'the saved files brought the picture just picked back').toBe(true);
+
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Keep frames' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await startImage.getAttribute('src')).toBe(preview);
+  expect(await drawn(page, 'Start image')).toBe(true);
 });
 
 test('on a phone the switch fits its card and the question is a sheet along the bottom', async ({ page, context }) => {
