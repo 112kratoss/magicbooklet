@@ -9,6 +9,7 @@ import {
   SIZE_FILL,
   buildLayoutReport,
   buildLayoutShotReport,
+  layoutProblemSubject,
   projectPoint,
   renderLayoutReport,
   sizeFromFill,
@@ -161,9 +162,48 @@ describe('problems', () => {
     expect(overlap.t).toBeGreaterThan(2.5);
     expect(overlap.t).toBeLessThan(3.5);
     expect(overlap.entityIds).toEqual(['a', 'car']);
-    // Said by the label where there is one, else by the name it has, and by its id last: the car
-    // was placed with no label, and a creator reads "Sedan", not the id an agent gave it.
-    expect(overlap.message).toMatch(/^a and Sedan overlap at \d+(\.\d)?s$/);
+    // The car has no label: it is said by what it is, with the id an edit names it by.
+    expect(overlap.message).toMatch(/^a and Sedan \(car\) overlap at \d+(\.\d)?s$/);
+  });
+
+  // A problem's line is the only place an agent, or the assistant's own model, learns which entity
+  // is meant: the report it is sent keeps the kind, the severity and this line, and the view gives
+  // ids, assets and labels, never a name. So a line says a label, or what the thing is and its id.
+  describe('how a problem says which entity it means', () => {
+    const lines = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message);
+
+    it('tells two of a kind apart by their ids', () => {
+      const man = (entityId: string, x: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z: 0 });
+      const said = lines(build([person('a', 0, 0), man('m1', 0.1), man('m2', -0.1), cameraAt(0, 1.6, 6, { entityId: 'a' })]));
+      expect(said).toContain('a and Man (m1) overlap at 0s');
+      expect(said).toContain('a and Man (m2) overlap at 0s');
+      expect(said).toContain('Man (m1) and Man (m2) overlap at 0s');
+    });
+
+    it('says a labelled entity by its label alone, as it always did', () => {
+      const said = lines(build([person('a', 0, 0, { label: 'AMARA' }), person('b', 0.1, 0, { label: 'KENJI' }), cameraAt(0, 1.6, 6, { entityId: 'a' })]));
+      expect(said).toContain('AMARA and KENJI overlap at 0s');
+    });
+
+    it('says one whose label was cleared by its asset and id, not by the name it was placed under', () => {
+      const doc = build([
+        person('a', 0, 0),
+        person('june', 0.1, 0, { label: 'JUNE', assetId: 'person.woman' }),
+        { op: 'set_label', entityId: 'june', label: null },
+        cameraAt(0, 1.6, 6, { entityId: 'a' }),
+      ]);
+      // The name stays "JUNE", and nothing an agent or a model is shown says so.
+      expect(doc.scenes[0]!.entities[1]).toMatchObject({ id: 'june', name: 'JUNE' });
+      expect(doc.scenes[0]!.entities[1]!.label).toBeUndefined();
+      expect(lines(doc)).toContain('a and Woman (june) overlap at 0s');
+    });
+
+    it('says the id alone where there is no such entity', () => {
+      expect(layoutProblemSubject(undefined, 'gone')).toBe('gone');
+      const [labelled, plain] = build([person('a', 0, 0, { label: 'AMARA' }), { op: 'add_entity', sceneId: 'sc1', entityId: 'table', assetId: 'furniture.diningTable', x: 4, z: 0 }]).scenes[0]!.entities;
+      expect(layoutProblemSubject(labelled, 'a')).toBe('AMARA');
+      expect(layoutProblemSubject(plain, 'table')).toBe('Dining table (table)');
+    });
   });
 
   it('below the floor: a mark and a camera key under y = 0', () => {

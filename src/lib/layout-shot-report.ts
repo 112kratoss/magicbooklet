@@ -369,6 +369,20 @@ function subjectView(camera: CameraState, aspect: number, entity: Entity, positi
   return { inFrame, screen, fill, facing, facingDeg, distance, height: h };
 }
 
+/**
+ * How a problem's line says which entity it means. The line is the only place an agent, or the
+ * assistant's own model, learns that: the report they are sent keeps a problem's kind, severity
+ * and this line, and the view gives ids, assets and labels, never an entity's `name`. So: the
+ * label drawn over it, as a creator reads it; with no label, what it is (its asset's name in the
+ * catalog) and its id, which tells two chairs apart and is what an edit names it by; and the id
+ * alone where there is no such entity. Not its `name`: that is the label it was placed under,
+ * which stays when the label is cleared and is shown nowhere.
+ */
+export function layoutProblemSubject(entity: Pick<Entity, 'assetId' | 'label'> | undefined, id: string): string {
+  if (!entity) return id;
+  return entity.label?.text ?? `${assetSpec(entity.assetId).name} (${id})`;
+}
+
 export function buildLayoutShotReport(
   doc: LayoutDoc,
   shotId: string,
@@ -484,12 +498,7 @@ export function buildLayoutShotReport(
     }
   }
 
-  // By the label drawn over it, else by the name it has (its asset's, when it was placed with no
-  // label: "Dining table"), and by its id only where it has neither: an id is an agent's word.
-  const name = (eid: string) => {
-    const entity = byId.get(eid);
-    return entity?.label?.text ?? (entity?.name?.trim() || eid);
-  };
+  const name = (eid: string) => layoutProblemSubject(byId.get(eid), eid);
   for (const [k, t] of overlapSeen) {
     const [a, b] = k.split('|') as [string, string];
     problems.push({
