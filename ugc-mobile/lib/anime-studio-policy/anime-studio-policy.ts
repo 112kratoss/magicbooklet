@@ -11,8 +11,13 @@
  * their words, and the note that says what the agent changed. Shared with the web by relative
  * import: keep it free of React Native, Expo and Node imports. The folder keeps its own
  * self-contained tsconfig.json.
+ *
+ * Other templates are made by the same engine (`src/lib/studio-recipe.ts`), so what is said of a
+ * run here holds for theirs too. Their own names and words are in a policy module each.
  */
 
+/** Anime Studio among the templates its engine makes: what a run that names none is of. */
+export const ANIME_STUDIO_TEMPLATE_ID = 'anime-studio';
 export const ANIME_STUDIO_NAME = 'Anime Studio';
 export const ANIME_STUDIO_TAGLINE = 'Type a matchup or a moment. We write it, draw it and film it.';
 export const ANIME_STUDIO_IDEA_PLACEHOLDER = 'one punch man vs luffy, rooftop at sunset';
@@ -131,9 +136,10 @@ export type AnimeStudioChanges = Readonly<{
 /**
  * The result's one-line note on what the agent changed, or null when nothing worth saying did.
  * Renames alone are said only after a refused try: the first try's descriptive names are how the
- * writer always works (owner, 2026-12-21), not a change.
+ * writer always works (owner, 2026-12-21), not a change. `frameDropped` is a template's own way to
+ * say its film was made without the frame.
  */
-export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed: number): string | null {
+export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed: number, frameDropped?: string): string | null {
   const parts: string[] = [];
   if (changes.madeNonSexual) parts.push('made a version of your idea without sexual content');
   if (changes.realPeopleReplaced) parts.push('turned real people into original characters');
@@ -142,7 +148,7 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed:
   }
   if (changes.softened) parts.push('softened a few details the model would not film');
   if (changes.frameDropped) {
-    parts.push(`filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
+    parts.push(frameDropped ?? `filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
   }
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
@@ -169,6 +175,12 @@ export const ANIME_STUDIO_POLL_MS = 4000;
 /** A run as its owner's clients see it (GET /api/anime-studio/runs/:id): never the brief. */
 export type AnimeStudioRunView = Readonly<{
   id: string;
+  /** The template it is of. */
+  template: string;
+  /** The shape its clip is made in: the template's own, or the one the writer picked. */
+  aspectRatio: string;
+  /** The pictures the person gave to make it from, in their order. */
+  pictures: ReadonlyArray<{ url: string | null }>;
   status: AnimeStudioStatus;
   stageLabel: string;
   idea: string;
@@ -205,6 +217,13 @@ export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | nul
   const rewritesUsed = typeof record.rewritesUsed === 'number' ? record.rewritesUsed : 0;
   return {
     id: record.id,
+    template: typeof record.template === 'string' ? record.template : ANIME_STUDIO_TEMPLATE_ID,
+    aspectRatio: typeof record.aspectRatio === 'string' ? record.aspectRatio : ANIME_STUDIO_ASPECT_RATIO,
+    pictures: Array.isArray(record.pictures)
+      ? record.pictures.flatMap((picture) => (picture && typeof picture === 'object'
+        ? [{ url: typeof (picture as { url?: unknown }).url === 'string' ? (picture as { url: string }).url : null }]
+        : []))
+      : [],
     status,
     stageLabel: typeof record.stageLabel === 'string' ? record.stageLabel : animeStudioStageLabel(status, rewritesUsed),
     idea: typeof record.idea === 'string' ? record.idea : '',
@@ -228,31 +247,53 @@ export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | nul
   };
 }
 
-/** A frame a person gave, the start or the end, as both clients send it once it is uploaded. */
+/**
+ * A scene's shape in numbers, and whether it stands taller than it is wide. Both clients draw a wide
+ * scene across its card, and a tall one so that all of it is on screen at once.
+ */
+export function studioSceneShape(aspectRatio: string): Readonly<{ width: number; height: number; tall: boolean }> {
+  const [width, height] = (/^[1-9]\d?:[1-9]\d?$/.test(aspectRatio) ? aspectRatio : ANIME_STUDIO_ASPECT_RATIO).split(':').map(Number);
+  return { width, height, tall: height > width };
+}
+
+/**
+ * A studio route as a template's client asks for it: the template is named in the address of every
+ * request, reads and writes alike. Anime Studio's name none, as those of installed apps never have.
+ */
+export function studioPath(path: string, template: string): string {
+  return template === ANIME_STUDIO_TEMPLATE_ID ? path : `${path}?template=${encodeURIComponent(template)}`;
+}
+
+/** A picture a person gave, a frame or one to draw from, as both clients send it once it is uploaded. */
 export type AnimeStudioFrame = Readonly<{ url: string; storagePath: string | null }>;
 
 function frameBody(frame: AnimeStudioFrame): Record<string, unknown> {
   return { url: frame.url, ...(frame.storagePath ? { storagePath: frame.storagePath } : {}) };
 }
 
-/**
- * The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. An
- * end frame goes only beside a start frame: the model refuses one alone, and so does the server.
- */
-export function animeStudioStartBody(input: {
-  idempotencyKey: string;
+/** What a person gives a template to make a scene from, beside its length and quality. */
+export type StudioGiven = Readonly<{
   idea: string;
+  startFrame?: AnimeStudioFrame | null;
+  /** Goes only beside a start frame: the model refuses one alone, and so does the server. */
+  endFrame?: AnimeStudioFrame | null;
+  /** To write and draw from, in order, in the templates that take them; Anime Studio takes none. */
+  pictures?: readonly AnimeStudioFrame[];
+}>;
+
+/** The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. */
+export function animeStudioStartBody(input: StudioGiven & Readonly<{
+  idempotencyKey: string;
   settings: AnimeStudioSettings;
-  startFrame: AnimeStudioFrame | null;
-  endFrame: AnimeStudioFrame | null;
   expectedCostCredits: number | null;
-}): Record<string, unknown> {
+}>): Record<string, unknown> {
   return {
     idempotencyKey: input.idempotencyKey,
     idea: normalizeAnimeStudioIdea(input.idea),
     settings: { durationSeconds: input.settings.durationSeconds, quality: input.settings.quality },
     ...(input.startFrame ? { startFrame: frameBody(input.startFrame) } : {}),
     ...(input.startFrame && input.endFrame ? { endFrame: frameBody(input.endFrame) } : {}),
+    ...(input.pictures?.length ? { pictures: input.pictures.map(frameBody) } : {}),
     ...(input.expectedCostCredits !== null ? { expectedCostCredits: input.expectedCostCredits } : {}),
   };
 }
@@ -265,6 +306,10 @@ const START_REFUSED_CODES: ReadonlySet<string> = new Set([
   'IDEMPOTENCY_KEY_REQUIRED',
   'IDEA_REQUIRED',
   'START_FRAME_REQUIRED',
+  'PICTURE_REQUIRED',
+  'TOO_MANY_PICTURES',
+  'PICTURE_UNREADABLE',
+  'UNKNOWN_TEMPLATE',
   'cost_changed',
   'INSUFFICIENT_CREDITS',
 ]);
@@ -287,7 +332,8 @@ export function animeStudioStartFailure(status: number, code: string | null): 'r
 /**
  * A run read again, with the addresses already on screen kept: the server signs the frame and
  * the clip afresh on every read, and a picture keyed on its address would load again every poll
- * (the app's review of PR 1136). A step keeps its address while its generation is the same one.
+ * (the app's review of PR 1136). A step keeps its address while its generation is the same one, and
+ * the person's own pictures keep theirs, since a run's never change.
  */
 export function keepAnimeStudioRunMedia(previous: AnimeStudioRunView | null, next: AnimeStudioRunView): AnimeStudioRunView {
   if (!previous || previous.id !== next.id) return next;
@@ -299,7 +345,8 @@ export function keepAnimeStudioRunMedia(previous: AnimeStudioRunView | null, nex
   );
   const frame = keep(previous.frame, next.frame);
   const video = keep(previous.video, next.video);
-  return frame === next.frame && video === next.video ? next : { ...next, frame, video };
+  if (!next.pictures.length) return frame === next.frame && video === next.video ? next : { ...next, frame, video };
+  return { ...next, frame, video, pictures: next.pictures.map((picture, index) => ({ url: previous.pictures[index]?.url ?? picture.url })) };
 }
 
 /** The run a screen picks up as it opens: one still being made or waiting on credits, never a finished one. */

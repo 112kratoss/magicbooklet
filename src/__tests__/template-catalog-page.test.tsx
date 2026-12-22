@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
+
 const mocks = vi.hoisted(() => ({
   createServiceClient: vi.fn(),
   listActiveMediaTemplates: vi.fn(),
@@ -102,7 +104,7 @@ describe('TemplatesPage server bootstrap', () => {
   });
 
   // It asked not to be indexed whenever no template was stored, with Anime Studio on it (2026-12-22).
-  it('is always indexable, and lists Anime Studio first, with nothing stored', async () => {
+  it('is always indexable, and lists the studio\'s templates, with nothing stored', async () => {
     mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
     mocks.listActiveMediaTemplates.mockResolvedValue([]);
     const { default: TemplatesPage, metadata } = await import('@/app/templates/page');
@@ -111,7 +113,10 @@ describe('TemplatesPage server bootstrap', () => {
     expect(metadata.alternates?.canonical).toBe('/templates');
     const { container } = render(await TemplatesPage());
     const listed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent!);
-    expect(JSON.stringify(listed)).toContain('/templates/anime-studio');
+    const items = [listed].flat().find((entry) => entry['@type'] === 'ItemList').itemListElement as Array<{ name: string; url: string }>;
+    expect(items.map(({ name, url }) => [name, new URL(url).pathname]))
+      .toEqual(STUDIO_TEMPLATE_PAGES.map(({ name, slug }) => [name, `/templates/${slug}`]));
+    expect(items[0].name).toBe('Anime Studio');
   });
 
   it('hands the catalog the one-tap templates, and none when they could not be read', async () => {

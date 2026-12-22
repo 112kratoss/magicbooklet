@@ -23,9 +23,12 @@ import { tabRouteCoversNavigation } from '../lib/app-shell-layout';
 
 const ROOT = join(__dirname, '..');
 
-/** What reads the insets: `Screen`, a root that stands inside them, or one of the hooks that read them. */
+/**
+ * What reads the insets: `Screen`, the screen every studio template is drawn on, a root that stands
+ * inside them, or one of the hooks that read them.
+ */
 const READER =
-  /<Screen\b|<SideInsetArea\b|useScreenSideInsets\(|useScreenSidePadding\(|useSideInsets\(|useReelStageSides\(|useSheetPanelFrame\(|<SheetPanel\b/;
+  /<Screen\b|<StudioTemplateScreen\b|<SideInsetArea\b|useScreenSideInsets\(|useScreenSidePadding\(|useSideInsets\(|useReelStageSides\(|useSheetPanelFrame\(|<SheetPanel\b/;
 
 /**
  * Routes drawn by a screen component: the file, and each function in it that
@@ -172,6 +175,12 @@ describe("screens keep clear of the window's side insets", () => {
     expect(listed.filter((route) => !ROUTES.includes(route))).toEqual([]);
     // A route that reads the insets itself, or a tab scene, needs no entry.
     expect(listed.filter((route) => READER.test(source(route)) || isTabScene(route))).toEqual([]);
+  });
+
+  it('takes the studio templates\' own screen for a reader because it reads them', () => {
+    const body = functionBody(source('components/studio-template-screen.tsx'), 'StudioTemplateScreen');
+    expect(body).toMatch(/useScreenSidePadding\(/);
+    expect(body).toMatch(/\.\.\.sidePadding/);
   });
 
   it('tells a reader from a root that reads nothing', () => {

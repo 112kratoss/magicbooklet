@@ -9,6 +9,7 @@ import {
     getIndexableShowcasePosts,
     getIndexableTemplates,
 } from '@/lib/sitemap-entries';
+import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
 
 const INDEXABLE_ROUTES: Array<{
     path: string;
@@ -24,9 +25,9 @@ const INDEXABLE_ROUTES: Array<{
     { path: '/ai-motion-transfer', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/ai-workflow-builder', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/marketplace', changeFrequency: 'daily', priority: 0.75 },
-    // Never empty: Anime Studio is part of the site, whatever templates are stored.
+    // Never empty: the studio's templates are part of the site, whatever is stored.
     { path: '/templates', changeFrequency: 'daily', priority: 0.75 },
-    { path: '/templates/anime-studio', changeFrequency: 'weekly', priority: 0.75 },
+    ...STUDIO_TEMPLATE_PAGES.map(({ slug }) => ({ path: `/templates/${slug}`, changeFrequency: 'weekly' as const, priority: 0.75 })),
     { path: '/models', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/alternatives', changeFrequency: 'monthly', priority: 0.7 },
     { path: '/developers/mcp', changeFrequency: 'monthly', priority: 0.6 },

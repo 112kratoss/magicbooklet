@@ -39,6 +39,10 @@ export type AnimeStudioRunState = Readonly<{
   resendsUsed: number;
   /** Set when a rewrite is due: the next write is a rewrite at this level, not a first write. */
   pendingRewrite: AnimeStudioRewrite | null;
+  /** The template's own choice (`StudioRecipe.filmsWithoutRefusedFrame`). */
+  filmsWithoutRefusedFrame?: boolean;
+  /** The frame or the film is made from a photo of a real person (`AnimeStudioScene.photographed`). */
+  photographed?: boolean;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -53,7 +57,8 @@ export type AnimeStudioRewrite = Readonly<{
   /**
    * Film from the brief alone, without the start frame or the person's end frame: a film refused
    * again at the second rewrite, since a frame may be what was flagged. Drawing a new frame instead
-   * would charge a second one above the price shown (PR 1135's review).
+   * would charge a second one above the price shown (PR 1135's review). In a template that films
+   * without a refused frame, also a frame the image model turned down twice.
    */
   filmWithoutFrame?: boolean;
 }>;
@@ -132,22 +137,30 @@ export function sortStartFailure(
 }
 
 /**
- * The rewrite due after a refusal, or null when the run has used its rewrites. A frame that was
+ * The rewrite due after a refusal, or null when the run ends with it. A frame that was
  * refused is drawn again (it was refunded, so the run still pays for one frame). A film refused at
  * the second rewrite is filmed without its start frame, the person's or the run's own, since two
  * of the three refusals of 2026-12-17 started from a frame and the frame may be what was flagged;
- * a frame that was made is never drawn again, which would charge a second one.
+ * a frame that was made is never drawn again, which would charge a second one. A template may film
+ * without a frame that was itself refused twice, in place of a third try at drawing it.
+ *
+ * What is made from a photo of a real person is not sent again once a model has refused it. Neither
+ * the image model nor the film model says when it is the person it refuses, only that something was
+ * flagged, so any refusal ends the run. Our own check, which reads the words and the pictures, sent
+ * nothing: the scene is written again once, and never as far as a film made without the person.
  */
 export function rewriteAfterRefusal(
-  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame'>,
+  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'filmsWithoutRefusedFrame' | 'photographed'>,
   refusedStep: AnimeStudioStep,
   refusal: AnimeStudioRewrite['refusal'],
 ): AnimeStudioRewrite | null {
   if (state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
+  if (state.photographed && (refusal !== 'prompt_gate' || state.rewritesUsed > 0)) return null;
   const level = (state.rewritesUsed + 1) as 1 | 2;
   const ownFrame = !state.givenFrame && state.drawsFrame === true;
-  const redrawFrame = ownFrame && refusedStep === 'frame';
-  const filmWithoutFrame = level === 2 && refusedStep === 'video' && (ownFrame || state.givenFrame);
+  const frameGivenUp = level === 2 && refusedStep === 'frame' && state.filmsWithoutRefusedFrame === true;
+  const redrawFrame = ownFrame && refusedStep === 'frame' && !frameGivenUp;
+  const filmWithoutFrame = frameGivenUp || (level === 2 && refusedStep === 'video' && (ownFrame || state.givenFrame));
   return { level, refusedStep, refusal, redrawFrame, ...(filmWithoutFrame ? { filmWithoutFrame: true } : {}) };
 }
 
