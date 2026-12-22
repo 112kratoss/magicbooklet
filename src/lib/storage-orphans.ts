@@ -190,6 +190,7 @@ const SUPPORT_ROADMAP = 'the operator\'s roadmap: short titles and lines typed i
 const SUPPORT_UPDATE_BROADCASTS = 'an announced update\'s alert words and how far its alerts have gone: never a stored path';
 const QUEUED_PROVIDER_REQUEST = 'a queued start: signed links to inputs that are recorded elsewhere, kept only while the start waits';
 const LAYOUT_DOCUMENT = 'a 3D layout document held to a validator with no path or link field (layout-doc-validator.ts), megabytes each: too large to read whole';
+const LAYOUT_EXPORT_REQUEST = 'a clip an agent asked for: ids, a shot and scene id and a reason word; the clip itself is named by layout_exports, which is read';
 const UPLOAD_BOOKKEEPING = 'upload bookkeeping: read for the exclusions, never a reference';
 const RECIPE_SWEEP = "the recipe-copy sweep's own bookkeeping: its folders are excluded";
 const RECIPE_COPY_SOURCES = 'where passed-on recipe copies came from: it names only copies, whose folders are excluded';
@@ -228,6 +229,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   generation_queued_submissions: QUEUED_PROVIDER_REQUEST,
   generation_share_events: TELEMETRY,
   // Layout Studio: a layout and its history. Their clips are named by layout_exports, which is read.
+  layout_export_requests: LAYOUT_EXPORT_REQUEST,
   layout_project_revisions: LAYOUT_DOCUMENT,
   layout_projects: LAYOUT_DOCUMENT,
   media_upload_intents: UPLOAD_BOOKKEEPING,

@@ -6,7 +6,8 @@
 // module level: the studio's own chunk holds this file, and the encoder arrives when it is asked for.
 import type { LayoutExportReport, LayoutStudioApi } from './layout-studio-api';
 import type { LayoutClipModel } from './layout-deliver-models';
-import { layoutClipProblems, type LayoutExportPlan } from './layout-export-plan';
+import { layoutClipProblems, planLayoutExport, type LayoutExportPlan } from './layout-export-plan';
+import type { LayoutExportFailure } from './layout-projects';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import {
   IDLE_LAYOUT_DELIVER,
@@ -15,7 +16,7 @@ import {
   type LayoutDeliverState,
   type LayoutStudioStore,
 } from './layout-studio-store';
-import type { LayoutCleanFrameSource } from './layout-view-host';
+import { shotOf, type LayoutCleanFrameSource } from './layout-view-host';
 
 /** Sends one file up the upload path and answers the staged path it was kept under. */
 export type LayoutUploader = (file: File) => Promise<string>;
@@ -29,10 +30,24 @@ export interface LayoutDeliverOptions {
   /** The encoder's module, fetched when first needed. */
   loadExporter?: () => Promise<LayoutExporter>;
   upload?: LayoutUploader;
+  /** The wait before a clip for an agent is sent again. */
+  pause?: (ms: number) => Promise<void>;
   /** Whose clips these are: they are not uploaded under a session another account has taken since. */
   accountId?: string | null;
   /** Object URLs, for a test without a browser. */
   urls?: { create(blob: Blob): string; revoke(url: string): void };
+}
+
+/** A clip to make for an agent: a shot of the stored version that is open. */
+export interface LayoutAgentClip {
+  sceneId: string;
+  shotId: string;
+  /** The version the open document is stored as. */
+  docVersion: number;
+  signal: AbortSignal;
+  onProgress(done: number, total: number): void;
+  /** The clip is drawn and only has to be sent: the layout is the creator's to change again. */
+  onDrawn(): void;
 }
 
 export interface LayoutDeliver {
@@ -51,6 +66,14 @@ export interface LayoutDeliver {
   cancel(): void;
   /** Stores the clip that was made: for the retry after a failure. */
   store(): Promise<void>;
+  /**
+   * Draws a shot for an agent and records the clip as an export of the version named. It touches
+   * nothing of the creator's: not the step they are on, what they selected or the clip Deliver
+   * holds; and a shot that is not the open one is put before the 3D view alone. The caller says
+   * the clip is being drawn (`agentExport` in the store, which holds the layout still and shows the
+   * view the clip's shot) until `onDrawn`, or until this ends without one.
+   */
+  makeForAgent(clip: LayoutAgentClip): Promise<{ ok: true; exportId: string } | { ok: false; reason: LayoutExportFailure }>;
   /** For the E2E spec, whose browser holds no session to upload under. */
   useUploader(upload: LayoutUploader): void;
   /** Lets the clip go, with its object URLs. */
@@ -84,14 +107,20 @@ interface HeldClip {
   recordUnanswered: boolean;
 }
 
+/** How long a clip made for an agent waits before it is sent again: nobody is there to press "Try again". */
+const AGENT_SEND_AGAIN_MS = [2_000, 8_000] as const;
+
 export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDeliver {
   const { store, api, saves } = options;
   const loadExporter = options.loadExporter ?? (() => import('./layout-export'));
   const urls = options.urls ?? { create: (blob: Blob) => URL.createObjectURL(blob), revoke: (url: string) => URL.revokeObjectURL(url) };
   let upload = options.upload ?? uploaderFor(options.accountId);
+  const pause = options.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let source: LayoutCleanFrameSource | null = null;
   /** The making of a clip, for Cancel. */
   let making: AbortController | null = null;
+  /** The making of a clip for an agent, ended here only when there is no view left to draw it with. */
+  let agentView: AbortController | null = null;
   /** The storing of a clip: ended by another export or by letting the clip go, never by Cancel. */
   let storing: AbortController | null = null;
   // Object URLs cannot be read back into the bytes to upload.
@@ -107,7 +136,10 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
     attachFrames(next) {
       source = next;
       // The view taken down (the studio left, a 3D context lost): nothing can draw the rest.
-      if (!next) making?.abort();
+      if (!next) {
+        making?.abort();
+        agentView?.abort();
+      }
     },
     frames: () => source,
     warm() {
@@ -207,6 +239,92 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       });
       // The clip plays and downloads while it is stored.
       await deliver.store();
+    },
+
+    async makeForAgent({ sceneId, shotId, docVersion, signal, onProgress, onDrawn }) {
+      const { doc, layoutId, title } = store.getState();
+      const shot = shotOf({ doc, sceneId, shotId });
+      if (!doc || !layoutId || !shot || !source || agentView) return { ok: false, reason: 'export_failed' };
+      const view = new AbortController();
+      agentView = view;
+      // One signal for both ends, joined by hand: `AbortSignal.any` is newer than the encoder in Safari.
+      signal.addEventListener('abort', () => view.abort(), { once: true });
+      if (signal.aborted) view.abort();
+      const stop = view.signal;
+      let replaced = false;
+      /** Why it ended, where it was ended: by the person, or by the studio being left. */
+      const ended = (otherwise: LayoutExportFailure): { ok: false; reason: LayoutExportFailure } => ({
+        ok: false,
+        reason: signal.aborted ? 'stopped' : view.signal.aborted && !replaced ? 'editor_gone' : otherwise,
+      });
+      /** What is waited for, or a throw as soon as the person stops it: an upload cannot be called back. */
+      const orStopped = <T>(work: Promise<T>): Promise<T> =>
+        Promise.race([
+          work,
+          new Promise<never>((_, reject) => {
+            if (signal.aborted) reject(signal.reason);
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+        ]);
+      const plan = planLayoutExport(shot);
+      let made: Extract<Awaited<ReturnType<LayoutExporter['exportLayoutClip']>>, { ok: true }>;
+      // The view is on this shot already and lets nothing be taken hold of (`stateForView` in the
+      // store), and the controller lets no edit through. A layout replaced whole ends it.
+      const unwatch = store.subscribe((state) => {
+        if (state.doc === doc) return;
+        replaced = true;
+        view.abort();
+      });
+      try {
+        const exporter = await loadExporter();
+        if (stop.aborted) return ended('export_failed');
+        const outcome = await exporter.exportLayoutClip(source, plan, { signal: stop, onProgress });
+        if (stop.aborted) return ended('export_failed');
+        if (!outcome.ok) return { ok: false, reason: outcome.reason === 'unsupported' ? 'unsupported' : 'export_failed' };
+        made = outcome;
+      } catch {
+        return ended('export_failed');
+      } finally {
+        unwatch();
+        if (agentView === view) agentView = null;
+      }
+      onDrawn();
+
+      // From here the clip needs no view, and the creator may go on: it is of the version it was drawn from.
+      const stem = layoutClipFileName(title).replace(/\.mp4$/, '');
+      const sent: HeldClip['sent'] = {};
+      for (let tries = 0; ; tries++) {
+        try {
+          sent.clip ??= await orStopped(upload(new File([made.clip], `${stem}.mp4`, { type: 'video/mp4' })));
+          if (made.firstFrame) sent.firstFrame ??= await orStopped(upload(new File([made.firstFrame], `${stem}-first.png`, { type: 'image/png' })));
+          if (made.lastFrame) sent.lastFrame ??= await orStopped(upload(new File([made.lastFrame], `${stem}-last.png`, { type: 'image/png' })));
+          // Sent again as it is: a clip recorded already is answered with the record it has.
+          const answer = await orStopped(api.recordExport(layoutId, {
+            docVersion,
+            sceneId,
+            shotId,
+            durationS: plan.durationS,
+            fps: plan.fps,
+            aspect: plan.aspect,
+            width: plan.width,
+            height: plan.height,
+            frameCount: made.frames,
+            clipPath: sent.clip,
+            clipContentType: 'video/mp4',
+            clipBytes: made.clip.size,
+            firstFramePath: sent.firstFrame ?? null,
+            lastFramePath: sent.lastFrame ?? null,
+          }));
+          if (answer.ok) return { ok: true, exportId: answer.exportId };
+          if (answer.reason !== 'failed') return ended('store_failed');
+        } catch {
+          // Stopped, or a file that did not go, which is sent again below.
+        }
+        const wait = AGENT_SEND_AGAIN_MS[tries];
+        if (signal.aborted || wait === undefined) return ended('store_failed');
+        await orStopped(pause(wait)).catch(() => {});
+        if (signal.aborted) return ended('stopped');
+      }
     },
 
     async store() {

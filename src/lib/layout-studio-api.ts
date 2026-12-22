@@ -4,7 +4,7 @@
 // newer copy exists, or not stored and why.
 import { createLayoutAssistantClient, type LayoutAssistantSend } from './layout-assistant-client';
 import type { LayoutDoc } from './layout-doc-limits';
-import { layoutUtf8Bytes } from './layout-projects';
+import { layoutUtf8Bytes, type LayoutExportFailure, type LayoutExportRequestNotice } from './layout-projects';
 import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 
@@ -34,6 +34,10 @@ export type LayoutVersionAnswer =
       ok: true;
       docVersion: number;
       changedBy: 'user' | 'assistant' | 'agent';
+      /** When it was changed last, by the server's clock, where the answer said. */
+      changedAt?: number;
+      /** A clip of this version that an agent asked for and no studio is making. */
+      exportRequest?: LayoutExportRequestNotice;
       /** Whether an agent can act for the account; only when it was asked, and only when it could be read. */
       agentConnected?: boolean;
     }
@@ -83,6 +87,15 @@ export type LayoutExportAnswer =
 /** Whether a clip is already on record: `exportId` is null when it is not. Not ok when that could not be read. */
 export type LayoutExportLookup = { ok: true; exportId: string | null } | { ok: false };
 
+/** `taken`: another open studio has it. `over`: done, failed, past its time, or not there. */
+export type LayoutExportClaimAnswer = { ok: true; askedBy: string | null } | { ok: false; reason: 'taken' | 'over' | 'failed' };
+
+/** How a request ended: the export's record, or why there is none. */
+export type LayoutExportRequestEnd = { exportId: string } | { failure: LayoutExportFailure };
+
+/** A claim holds the layout still while it is asked: past this it is given up, and asked again later. */
+const CLAIM_TIMEOUT_MS = 8_000;
+
 export interface LayoutStudioApi {
   create(input: { title: string; doc: LayoutDoc }, options?: LayoutCreateOptions): Promise<LayoutSaveAnswer>;
   save(id: string, input: { docVersion: number; doc: LayoutDoc }, options?: LayoutSendOptions): Promise<LayoutSaveAnswer>;
@@ -101,6 +114,10 @@ export interface LayoutStudioApi {
    * (the session's sign-in) it carries too: the studio has no second way to reach its routes.
    */
   assistant: LayoutAssistantSend;
+  /** Takes a clip an agent asked for, or with the same token says this studio is still at it. */
+  claimExportRequest(id: string, requestId: string, claimToken: string): Promise<LayoutExportClaimAnswer>;
+  /** `over`: the request is not this studio's to finish any more, so trying again changes nothing. */
+  finishExportRequest(id: string, requestId: string, claimToken: string, end: LayoutExportRequestEnd): Promise<'finished' | 'over' | 'failed'>;
 }
 
 /**
@@ -122,6 +139,17 @@ interface SavedBody {
   error?: unknown;
   code?: unknown;
   docVersion?: unknown;
+}
+
+const exportRequestUrl = (id: string, requestId: string): string =>
+  `/api/layouts/${encodeURIComponent(id)}/export-requests/${encodeURIComponent(requestId)}`;
+
+/** A request as the version's answer carries it, or null for anything else. */
+function exportRequestIn(value: unknown): LayoutExportRequestNotice | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { id, docVersion, sceneId, shotId } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof docVersion !== 'number' || typeof sceneId !== 'string' || typeof shotId !== 'string') return null;
+  return { id, docVersion, sceneId, shotId };
 }
 
 export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
@@ -205,6 +233,37 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
         return { ok: false };
       }
     },
+    async claimExportRequest(id, requestId, claimToken) {
+      try {
+        const response = await fetchImpl(exportRequestUrl(id, requestId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'claim', claimToken }),
+          signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS),
+        });
+        const answer = await readJsonResponse<{ askedBy?: unknown; code?: unknown }>(response);
+        if (response.ok) return { ok: true, askedBy: typeof answer.askedBy === 'string' && answer.askedBy.trim() ? answer.askedBy : null };
+        if (answer.code === 'LAYOUT_EXPORT_REQUEST_TAKEN') return { ok: false, reason: 'taken' };
+        return { ok: false, reason: response.status === 404 || response.status === 409 ? 'over' : 'failed' };
+      } catch {
+        return { ok: false, reason: 'failed' };
+      }
+    },
+    async finishExportRequest(id, requestId, claimToken, end) {
+      try {
+        const response = await fetchImpl(exportRequestUrl(id, requestId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'finish', claimToken, ...end }),
+          // Said as the studio is left, too: the browser sends it after the page is gone.
+          keepalive: true,
+        });
+        if (response.ok) return 'finished';
+        return response.status >= 400 && response.status < 500 && response.status !== 429 ? 'over' : 'failed';
+      } catch {
+        return 'failed';
+      }
+    },
     async version(id, options) {
       let response: Response;
       try {
@@ -212,7 +271,11 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
       } catch {
         return { ok: false, reason: 'failed' };
       }
-      const answer = await readJsonResponse<{ layout?: { docVersion?: unknown; changedBy?: unknown }; agentConnected?: unknown }>(response);
+      const answer = await readJsonResponse<{
+        layout?: { docVersion?: unknown; changedBy?: unknown; changedAt?: unknown };
+        exportRequest?: unknown;
+        agentConnected?: unknown;
+      }>(response);
       if (response.status === 401) return { ok: false, reason: 'signedOut' };
       if (!response.ok) return { ok: false, reason: response.status === 404 || response.status === 400 ? 'missing' : 'failed' };
       const docVersion = answer.layout?.docVersion;
@@ -220,7 +283,16 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
       if (typeof docVersion !== 'number' || (changedBy !== 'user' && changedBy !== 'assistant' && changedBy !== 'agent')) {
         return { ok: false, reason: 'failed' };
       }
-      return { ok: true, docVersion, changedBy, ...(typeof answer.agentConnected === 'boolean' ? { agentConnected: answer.agentConnected } : {}) };
+      const changedAt = typeof answer.layout?.changedAt === 'string' ? Date.parse(answer.layout.changedAt) : NaN;
+      const exportRequest = exportRequestIn(answer.exportRequest);
+      return {
+        ok: true,
+        docVersion,
+        changedBy,
+        ...(Number.isFinite(changedAt) ? { changedAt } : {}),
+        ...(exportRequest ? { exportRequest } : {}),
+        ...(typeof answer.agentConnected === 'boolean' ? { agentConnected: answer.agentConnected } : {}),
+      };
     },
     async load(id) {
       let response: Response;

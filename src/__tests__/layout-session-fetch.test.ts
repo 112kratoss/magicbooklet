@@ -29,6 +29,8 @@ const STUDIO: { [Name in keyof LayoutStudioApi]: (api: LayoutStudioApi) => Promi
   save: (api) => api.save('layout-1', { docVersion: 1, doc }, { leaving: true }),
   load: (api) => api.load('layout-1'),
   version: (api) => api.version('layout-1', { agent: true }),
+  claimExportRequest: (api) => api.claimExportRequest('layout-1', 'request-1', 'claim'),
+  finishExportRequest: (api) => api.finishExportRequest('layout-1', 'request-1', 'claim', { exportId: 'export-1' }),
   recordExport: (api) => api.recordExport('layout-1', {} as LayoutExportReport),
   findExport: (api) => api.findExport('layout-1', 'uploads/user-1/clip.mp4'),
   // A message to the assistant spends the creator's credits: it is theirs by the same session.

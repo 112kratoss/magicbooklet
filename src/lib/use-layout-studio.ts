@@ -4,6 +4,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import type { LayoutStart } from './layout-list';
 import type { LayoutStudioController } from './layout-studio-controller';
+import type { LayoutAgentExport } from './layout-studio-agent-export';
 import type { LayoutDeliver } from './layout-studio-deliver';
 import type { LayoutStudioAssistant } from './layout-studio-assistant';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
@@ -39,6 +40,8 @@ export interface LayoutStudioActions {
   controller: LayoutStudioController;
   saves: LayoutSaveCoordinator;
   deliver: LayoutDeliver;
+  /** Makes the clips an agent asks for. Absent where a panel is drawn by itself. */
+  agentExport?: Pick<LayoutAgentExport, 'stop'>;
   /** What a new layout began as: the sample or a blank one. Null or absent for a stored layout. */
   start?: LayoutStart | null;
   /**

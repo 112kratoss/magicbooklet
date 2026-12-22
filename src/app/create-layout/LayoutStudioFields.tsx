@@ -1,9 +1,11 @@
 'use client';
 
-import { useId, type ReactNode } from 'react';
+import { useId, type CSSProperties, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Text } from '@/components/DesignSystem';
+import { agentClipIsDrawing } from '@/lib/layout-studio-store';
+import { useLayoutStudio } from '@/lib/use-layout-studio';
 
 import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_STYLE, STUDIO_PRESSED_STYLE } from './layout-studio-styles';
 
@@ -20,6 +22,16 @@ export function StudioField({ label, children }: { label: string; children: (id:
       {children(id)}
     </div>
   );
+}
+
+/**
+ * For a field that is written to the layout when it is left. While an agent's clip is drawn no
+ * edit goes through, so it takes no typing: what was typed would be turned down as it is left, and
+ * gone. It keeps its place and its focus, which a disabled field would lose.
+ */
+export function useHeldField(): { readOnly: boolean; style: CSSProperties } {
+  const readOnly = useLayoutStudio(agentClipIsDrawing);
+  return { readOnly, style: readOnly ? { ...STUDIO_FIELD_STYLE, ...STUDIO_DISABLED_STYLE } : STUDIO_FIELD_STYLE };
 }
 
 /**
@@ -45,6 +57,7 @@ export function StudioNumberField({
   dataName?: string;
 }) {
   const shown = String(Math.round(value * 100) / 100);
+  const held = useHeldField();
   return (
     <StudioField label={label}>
       {(id) => (
@@ -58,7 +71,7 @@ export function StudioNumberField({
           max={max}
           step={step ?? 'any'}
           className="ui-focus-ring"
-          style={STUDIO_FIELD_STYLE}
+          {...held}
           data-layout-studio-field={dataName}
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.currentTarget.blur();

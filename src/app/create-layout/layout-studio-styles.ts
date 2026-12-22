@@ -78,6 +78,16 @@ export const STUDIO_ASSISTANT_OWN_ENTRY_STYLE: CSSProperties = {
 export const STUDIO_ASSISTANT_COMPOSER_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end', padding: '0 0.75rem 0.75rem' };
 export const STUDIO_ASSISTANT_FIELD_STYLE: CSSProperties = { ...STUDIO_FIELD_STYLE, height: 'auto', minHeight: '2.75rem', maxHeight: '8rem', padding: '0.625rem 0.75rem', resize: 'none', lineHeight: 1.4 };
 
+/** A clip being made for an agent: at the foot of the view, clear of what a save has to say at its top. */
+export const STUDIO_AGENT_EXPORT_STYLE: CSSProperties = {
+  position: 'absolute',
+  bottom: '0.75rem',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  width: 'min(26rem, calc(100% - 1.5rem))',
+  zIndex: 5,
+};
+
 export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   display: 'block',
   width: '100%',
