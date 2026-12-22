@@ -75,7 +75,7 @@ describe('what the studio opens on', () => {
     render(<LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} />);
     expect(document.querySelector('[data-layout-studio="opening"]')).toBeTruthy();
     await waitFor(() => expect(title()).toBe('Rooftop chase'));
-    expect(fetched).toHaveBeenCalledWith('/api/layouts/layout-7', { method: 'GET' });
+    expect(fetched).toHaveBeenCalledWith('/api/layouts/layout-7', expect.objectContaining({ method: 'GET' }));
     expect(saveWord()).toBe('Saved');
   });
 

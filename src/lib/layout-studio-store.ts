@@ -112,12 +112,15 @@ export function layoutExportIsDrawing(state: {
 }
 
 /**
- * Whether a clip is being drawn, or one of the creator's own is on its way to the creator's account. The creator may edit
- * while it is sent, but nothing else puts another document under it: what is stored is recorded as
- * a clip of the document that is open.
+ * Whether a clip is being drawn, or one of the creator's own is on its way to their account, or
+ * failed to get there and can be sent again from Deliver. The creator may edit meanwhile, but
+ * nothing else puts another document under it: what is stored is recorded as a clip of the
+ * document that is open.
  */
-export function layoutExportIsUnfinished(state: { deliver: Pick<LayoutDeliverState, 'phase' | 'storing'> }): boolean {
-  return layoutExportIsDrawing(state) || state.deliver.storing === 'storing';
+export function layoutExportIsUnfinished(state: Pick<LayoutStudioState, 'agentExport' | 'deliver' | 'doc' | 'mode'>): boolean {
+  const { storing, clip } = state.deliver;
+  const canBeSentAgain = storing === 'failed' && state.mode === 'deliver' && clip?.doc === state.doc;
+  return layoutExportIsDrawing(state) || storing === 'storing' || canBeSentAgain;
 }
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
