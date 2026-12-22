@@ -484,7 +484,12 @@ export function buildLayoutShotReport(
     }
   }
 
-  const name = (eid: string) => byId.get(eid)?.label?.text ?? eid;
+  // By the label drawn over it, else by the name it has (its asset's, when it was placed with no
+  // label: "Dining table"), and by its id only where it has neither: an id is an agent's word.
+  const name = (eid: string) => {
+    const entity = byId.get(eid);
+    return entity?.label?.text ?? (entity?.name?.trim() || eid);
+  };
   for (const [k, t] of overlapSeen) {
     const [a, b] = k.split('|') as [string, string];
     problems.push({

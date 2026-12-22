@@ -161,6 +161,9 @@ describe('problems', () => {
     expect(overlap.t).toBeGreaterThan(2.5);
     expect(overlap.t).toBeLessThan(3.5);
     expect(overlap.entityIds).toEqual(['a', 'car']);
+    // Said by the label where there is one, else by the name it has, and by its id last: the car
+    // was placed with no label, and a creator reads "Sedan", not the id an agent gave it.
+    expect(overlap.message).toMatch(/^a and Sedan overlap at \d+(\.\d)?s$/);
   });
 
   it('below the floor: a mark and a camera key under y = 0', () => {
