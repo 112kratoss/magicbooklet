@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { ANIME_STUDIO_DURATIONS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+const endFrameSql = readFileSync('supabase/migrations/20261222061736_anime_studio_end_frame_and_lengths.sql', 'utf8');
 const sql = readFileSync('supabase/migrations/20261220211609_anime_studio_runs.sql', 'utf8');
 
 // What the table does is proved against a real database by
@@ -19,7 +22,8 @@ describe('anime studio runs migration', () => {
   });
 
   it('holds the choices to the shared policy\'s values', () => {
-    expect(sql).toContain('CHECK (duration_seconds IN (5, 10, 15))');
+    // The newest file to write the check says which lengths a run may have.
+    expect(endFrameSql).toContain(`CHECK (duration_seconds IN (${ANIME_STUDIO_DURATIONS.join(', ')}))`);
     expect(sql).toContain("CHECK (quality IN ('480p', '1080p'))");
     expect(sql).toContain('CHECK (rewrites_used BETWEEN 0 AND 2)');
   });
@@ -42,5 +46,21 @@ describe('anime studio runs migration: the wake', () => {
     expect(sql).toContain("NEW.status IN ('succeeded', 'failed')");
     expect(sql).toContain('(frame_generation_id = NEW.id OR video_generation_id = NEW.id)');
     expect(sql).toContain('REVOKE ALL ON FUNCTION public.wake_anime_studio_runs_after_generation_settled() FROM anon, authenticated');
+  });
+});
+
+describe('anime studio end frame migration', () => {
+  it('keeps an end frame only beside a start frame, as the model takes one', () => {
+    expect(endFrameSql).toContain('ADD COLUMN IF NOT EXISTS given_end_frame jsonb');
+    expect(endFrameSql).toContain('CHECK (given_end_frame IS NULL OR given_frame IS NOT NULL)');
+  });
+
+  it('can be sent twice, waits briefly for its lock and gives nobody new a way in', () => {
+    for (const constraint of ['anime_studio_runs_duration_seconds_check', 'anime_studio_runs_end_frame_check']) {
+      expect(endFrameSql.indexOf(`DROP CONSTRAINT IF EXISTS ${constraint}`)).toBeGreaterThan(-1);
+      expect(endFrameSql.indexOf(`DROP CONSTRAINT IF EXISTS ${constraint}`)).toBeLessThan(endFrameSql.indexOf(`ADD CONSTRAINT ${constraint}`));
+    }
+    expect(endFrameSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(endFrameSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
   });
 });

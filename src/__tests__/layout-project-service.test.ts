@@ -465,6 +465,34 @@ describe('saving', () => {
     expect(await save(moved, sent)).toMatchObject({ ok: false, status: 409, body: { docVersion: 4 } });
   });
 
+  // Another tab changed the document and this one, still at the version before, sends only a name.
+  // The document of a rename is read from the stored row, so the function, which calls a save it
+  // finds already stored a repeat, would compare that document with itself and answer saved. This
+  // tab would then hold the new version with its old document, and its next save would put the
+  // old document over the other tab's work.
+  it('refuses a rename from a version behind, even to the name the layout already has, and calls nothing', async () => {
+    for (const title of ['Jetty at dawn', 'Jetty at dusk']) {
+      const both = clients(() => ({ data: { ...saved(4), replayed: true } }));
+      expect(await save(both, { docVersion: 3, title })).toEqual({
+        ok: false,
+        status: 409,
+        body: {
+          error: 'The layout has newer changes. Reload it and try again.',
+          code: 'LAYOUT_VERSION_CONFLICT',
+          docVersion: 4,
+          updatedAt: '2026-12-20T09:00:00+00:00',
+        },
+      });
+      expect(both.service.rpcCalls).toEqual([]);
+    }
+  });
+
+  it('still lets the function judge a save that carries its document, from whatever version', async () => {
+    const both = clients(() => ({ data: { ...saved(4), replayed: true } }));
+    expect(await save(both, { docVersion: 3, doc: staged() })).toMatchObject({ ok: true, body: { replayed: true } });
+    expect(both.service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 3 });
+  });
+
   it('gives a document the title sent with it', async () => {
     const both = clients(() => ({ data: saved(5) }));
     await save(both, { docVersion: 4, doc: staged('Old name'), title: 'New name' });

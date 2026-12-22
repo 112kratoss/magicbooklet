@@ -112,6 +112,7 @@ import {
 } from '../../../ugc-mobile/lib/layout-reference/layout-reference';
 import {
     layoutClipOf,
+    layoutLengthFollowed,
     layoutLengthOnSwitch,
     layoutLengthOutcome,
     layoutPromptOnModel,
@@ -1186,15 +1187,12 @@ function referenceMediaLimits(modelId: VideoModelId): { videos: number; audios: 
  * The Seedance 2 family builds its own, which pair each one with its prepared asset.
  */
 function keptReferenceSeeds(kept: RemixResolvedAsset[] | undefined): SeedanceMediaReferenceSeed[] {
-    return keptReferencePlaces(kept).filter((seed): seed is SeedanceMediaReferenceSeed => seed !== null);
+    return (kept ?? []).flatMap((item) => keptReferenceSeed(item) ?? []);
 }
 
-/**
- * The same seeds, each in the place the run sent it in, null where one has no link to come
- * back by: a layout run's remix reads which clip was the run's first (`remixOriginalClips`).
- */
-function keptReferencePlaces(kept: RemixResolvedAsset[] | undefined): Array<SeedanceMediaReferenceSeed | null> {
-    return (kept ?? []).map((item) => item.url ? {
+/** One of them, or null where it has no link to come back by. */
+function keptReferenceSeed(item: RemixResolvedAsset): SeedanceMediaReferenceSeed | null {
+    return item.url ? {
         displayName: item.label ?? undefined,
         file: null,
         previewUrl: item.url,
@@ -1204,7 +1202,7 @@ function keptReferencePlaces(kept: RemixResolvedAsset[] | undefined): Array<Seed
         sourceGenerationId: item.sourceGenerationId ?? null,
         // The quote is told each clip's length, and only a fresh upload is measured here.
         durationSeconds: item.durationSeconds ?? null,
-    } : null);
+    } : null;
 }
 
 /**
@@ -1377,7 +1375,7 @@ function VideoCreator({
     const [singleDuration, setSingleDuration] = useState<number>(drawnForm.duration);
     // What marking a clip as the layout did to the run's length, said under the clips while the
     // length is still the one the mark left.
-    const [layoutLength, setLayoutLength] = useState<{ clipId: string; duration: number; note: string } | null>(null);
+    const [layoutLength, setLayoutLength] = useState<{ clipId: string; duration: number | null; note: string } | null>(null);
     const [multiPrompts, setMultiPrompts] = useState<MultiShot[]>(openingShots);
     const [elements, setElements] = useState<VideoElementDraft[]>([]);
     const [referenceVideos, setReferenceVideos] = useState<SeedanceMediaReferenceDraft[]>([]);
@@ -2271,7 +2269,7 @@ function VideoCreator({
             VIDEO_MODELS[LAYOUT_DOCUMENTED_MODEL_IDS[0] as VideoModelId]?.displayName ?? LAYOUT_DOCUMENTED_MODEL_IDS[0],
         ),
         // The length's line goes once the creator sets another length.
-        ...(layoutLength && layoutLength.clipId === layoutClip.id && layoutLength.duration === currentDuration ? [layoutLength.note] : []),
+        ...(layoutLength && layoutLength.clipId === layoutClip.id && layoutLength.duration === currentDuration && layoutLength.note ? [layoutLength.note] : []),
     ] : [];
     // Enhance rewrites the creator's words, never lines the app wrote and still owns: they are
     // kept out of what it is sent and put back on top of what it answers.
@@ -2692,6 +2690,9 @@ function VideoCreator({
         pageToken: session?.access_token ?? null,
         formAccount,
         promptRef,
+        // A clip marked as the layout while it loads puts the app's lines in the prompt: the
+        // original's words still arrive, under them (2026-12-22 re-review).
+        creatorWordsOf: withoutLayoutBlock,
         onSource: (bundle, edits) => {
             setRemixTitle(bundle.generation.title);
             setRemixSourcePost(bundle.sourcePost ?? null);
@@ -2895,7 +2896,18 @@ function VideoCreator({
                     carriesClips: formAffordances.referenceVideos.max > 0,
                 });
                 commitReferenceVideos(remix.clips);
-                if (formTakesPrompt) setPrompt(remix.prompt);
+                if (formTakesPrompt) {
+                    setPrompt(remix.prompt);
+                } else {
+                    // Over words the creator typed, their marked clip's lines are the form's model's too.
+                    setPrompt((current) => layoutPromptOnModel(current, {
+                        hasLayoutClip: layoutClipOf(remix.clips) !== null,
+                        modelId: formModelId,
+                        carriesClips: formAffordances.referenceVideos.max > 0,
+                    }));
+                }
+                // What was said of its length named the model the remix has replaced.
+                if (formModelId !== selectedModel) setLayoutLength(null);
             };
             const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios([
                 ...hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
@@ -2949,12 +2961,12 @@ function VideoCreator({
                 const restoredReferenceVideos = restoredVideoInputs?.referenceVideos ?? [];
                 const restoredReferenceAudios = restoredVideoInputs?.referenceAudios ?? [];
                 let unrestorableReferences = 0;
-                // Each clip in the place the run sent it in, null where it cannot come back: a
-                // layout run's first clip is its layout again, and no clip that moves up into
-                // its place is (`remixOriginalClips`).
-                const referenceVideoPlaces: Array<SeedanceMediaReferenceSeed | null> = restoredReferenceVideos.length > 0
+                // Each clip with its place in the run, as the answer says it, and no seed where it
+                // cannot come back: a layout run's first clip is its layout again, and no clip that
+                // moves up into its place is (`remixOriginalClips`).
+                const referenceVideoPlaces: Array<{ place: number | null; seed: SeedanceMediaReferenceSeed | null }> = restoredReferenceVideos.length > 0
                     ? restoredReferenceVideos
-                        .map((item, index) => item.url ? {
+                        .map((item, index) => ({ place: item.runPlace ?? null, seed: item.url ? {
                             displayName: item.label ?? `Video reference ${index + 1}`,
                             file: null,
                             previewUrl: item.url,
@@ -2966,7 +2978,7 @@ function VideoCreator({
                             // fresh upload is measured here.
                             durationSeconds: item.durationSeconds ?? null,
                             seedanceAsset: restoredSeedanceAssets?.videos?.[index] ?? undefined,
-                        } : null)
+                        } : null }))
                     : (settings?.referenceVideoUrls ?? []).map((value, index) => {
                         // An older run kept a prepared clip's asset id in its list. The
                         // link it was prepared from is the one that can be measured, and
@@ -2974,14 +2986,15 @@ function VideoCreator({
                         const asset = restoredSeedanceAssets?.videos?.[index];
                         const url = measurableRemixLink(value, asset);
                         if (!url) unrestorableReferences += 1;
-                        return url ? {
+                        // The run's own list, so each clip's place in it is its place in the run.
+                        return { place: index, seed: url ? {
                             displayName: `Video reference ${index + 1}`,
                             file: null,
                             previewUrl: url,
                             providerUrl: url,
                             source: 'remix' as const,
                             seedanceAsset: asset ?? undefined,
-                        } : null;
+                        } : null };
                     });
                 const referenceVideoSeeds = remixOriginalClips(referenceVideoPlaces, bundle.generation.prompt);
                 const referenceAudioSeeds = restoredReferenceAudios.length > 0
@@ -3033,7 +3046,10 @@ function VideoCreator({
                 // them. Kling 3.0's clips are its video elements, restored below.
                 const mediaLimits = referenceMediaLimits(originalModelId);
                 commitClips(mediaLimits.videos > 0
-                    ? remixOriginalClips(keptReferencePlaces(restoredVideoInputs?.referenceVideos), bundle.generation.prompt)
+                    ? remixOriginalClips(
+                        (restoredVideoInputs?.referenceVideos ?? []).map((item) => ({ place: item.runPlace ?? null, seed: keptReferenceSeed(item) })),
+                        bundle.generation.prompt,
+                    )
                     : []);
                 commitTracks(mediaLimits.audios > 0 ? keptReferenceSeeds(restoredVideoInputs?.referenceAudios) : []);
                 const restoredReferenceVideos = restoredVideoInputs?.referenceVideos ?? [];
@@ -5194,7 +5210,7 @@ function VideoCreator({
             ).referenceVideos.max > 0;
             setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId, carriesClips }));
             const followed = layoutLengthOnSwitch({
-                followed: layoutLength?.clipId === markedLayout.id && layoutLength.duration === currentDuration,
+                followed: layoutLengthFollowed({ said: layoutLength, clip: markedLayout, duration: currentDuration, lengths: lengthOptions }),
                 carried: carriesClips && layoutGrammarForModel(modelId) !== null,
                 clipSeconds: markedLayout.durationSeconds,
                 lengths: videoLengthOptions(getVideoDurationRange(modelId), nextModel.durations),
@@ -5203,7 +5219,8 @@ function VideoCreator({
                 note: layoutLength?.note ?? '',
             });
             if (followed) setSingleDuration(followed.duration);
-            setLayoutLength(followed ? { clipId: markedLayout.id, ...followed } : null);
+            // A length the creator set is remembered as theirs, for the switches after this one.
+            setLayoutLength({ clipId: markedLayout.id, ...(followed ?? { duration: null, note: '' }) });
         }
 
         // A model that takes no end frame drops the one the form holds: its catalog descriptor

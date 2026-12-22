@@ -1,9 +1,10 @@
 /**
  * Anime Studio: one idea in, a finished anime clip out (owner, 2026-12-21). The person types a
- * line ("one punch man vs luffy, rooftop at sunset") and may add a start frame; the server writes
- * the scene, draws a first frame when one is needed, films it on Kling 4.5 Preview and, when the
- * provider refuses a try, rewrites the scene and films it again. There is no chat (owner,
- * 2026-12-21: "we dont need the chat right now the agent should be doing those automatically").
+ * line ("one punch man vs luffy, rooftop at sunset") and may add a start frame, and an end frame
+ * beside it (owner, 2026-12-22); the server writes the scene, draws a first frame when one is
+ * needed, films it on Kling 4.5 Preview and, when the provider refuses a try, rewrites the scene
+ * and films it again. There is no chat (owner, 2026-12-21: "we dont need the chat right now the
+ * agent should be doing those automatically").
  * Plan: docs/plans/anime-studio-plan-2026-12-21.md.
  *
  * What the server and both clients share: the run's choices and their defaults, its stages and
@@ -25,8 +26,11 @@ export const ANIME_STUDIO_FRAME_MODEL_ID = 'gpt-image-2';
 export const ANIME_STUDIO_FRAME_RESOLUTION = '2K';
 export const ANIME_STUDIO_ASPECT_RATIO = '16:9';
 
-/** Length chips; 10 s is the default (owner, 2026-12-21, "Accept all"). The model takes 3 to 45 s. */
-export const ANIME_STUDIO_DURATIONS = [5, 10, 15] as const;
+/**
+ * The lengths offered, up to the model's longest (owner, 2026-12-22: "we can go up to 45 right");
+ * 10 s is the default (owner, 2026-12-21, "Accept all"). The runs table holds the same list.
+ */
+export const ANIME_STUDIO_DURATIONS = [5, 10, 15, 30, 45] as const;
 export type AnimeStudioDuration = (typeof ANIME_STUDIO_DURATIONS)[number];
 export const ANIME_STUDIO_DEFAULT_DURATION: AnimeStudioDuration = 10;
 
@@ -120,6 +124,8 @@ export type AnimeStudioChanges = Readonly<{
   madeNonSexual: boolean;
   /** A refused film was made again without its start frame. */
   frameDropped?: boolean;
+  /** It was made without the person's end frame as well: the two go together. */
+  endFrameDropped?: boolean;
 }>;
 
 /**
@@ -135,7 +141,9 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed:
     parts.push(`filmed the cast as ${joinNames(changes.renamed)} after the model refused the names`);
   }
   if (changes.softened) parts.push('softened a few details the model would not film');
-  if (changes.frameDropped) parts.push('filmed it without the start frame, which the model would not film from');
+  if (changes.frameDropped) {
+    parts.push(`filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
+  }
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;
@@ -220,22 +228,31 @@ export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | nul
   };
 }
 
-/** The start frame a person gave, as both clients send it once it is uploaded. */
-export type AnimeStudioStartFrame = Readonly<{ url: string; storagePath: string | null }>;
+/** A frame a person gave, the start or the end, as both clients send it once it is uploaded. */
+export type AnimeStudioFrame = Readonly<{ url: string; storagePath: string | null }>;
 
-/** The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. */
+function frameBody(frame: AnimeStudioFrame): Record<string, unknown> {
+  return { url: frame.url, ...(frame.storagePath ? { storagePath: frame.storagePath } : {}) };
+}
+
+/**
+ * The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. An
+ * end frame goes only beside a start frame: the model refuses one alone, and so does the server.
+ */
 export function animeStudioStartBody(input: {
   idempotencyKey: string;
   idea: string;
   settings: AnimeStudioSettings;
-  startFrame: AnimeStudioStartFrame | null;
+  startFrame: AnimeStudioFrame | null;
+  endFrame: AnimeStudioFrame | null;
   expectedCostCredits: number | null;
 }): Record<string, unknown> {
   return {
     idempotencyKey: input.idempotencyKey,
     idea: normalizeAnimeStudioIdea(input.idea),
     settings: { durationSeconds: input.settings.durationSeconds, quality: input.settings.quality },
-    ...(input.startFrame ? { startFrame: { url: input.startFrame.url, ...(input.startFrame.storagePath ? { storagePath: input.startFrame.storagePath } : {}) } } : {}),
+    ...(input.startFrame ? { startFrame: frameBody(input.startFrame) } : {}),
+    ...(input.startFrame && input.endFrame ? { endFrame: frameBody(input.endFrame) } : {}),
     ...(input.expectedCostCredits !== null ? { expectedCostCredits: input.expectedCostCredits } : {}),
   };
 }
@@ -247,6 +264,7 @@ export const ANIME_STUDIO_PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
 const START_REFUSED_CODES: ReadonlySet<string> = new Set([
   'IDEMPOTENCY_KEY_REQUIRED',
   'IDEA_REQUIRED',
+  'START_FRAME_REQUIRED',
   'cost_changed',
   'INSUFFICIENT_CREDITS',
 ]);
