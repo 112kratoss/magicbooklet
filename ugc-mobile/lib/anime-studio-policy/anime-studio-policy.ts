@@ -248,6 +248,15 @@ export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | nul
 }
 
 /**
+ * A scene's shape in numbers, and whether it stands taller than it is wide. Both clients draw a wide
+ * scene across its card, and a tall one so that all of it is on screen at once.
+ */
+export function studioSceneShape(aspectRatio: string): Readonly<{ width: number; height: number; tall: boolean }> {
+  const [width, height] = (/^[1-9]\d?:[1-9]\d?$/.test(aspectRatio) ? aspectRatio : ANIME_STUDIO_ASPECT_RATIO).split(':').map(Number);
+  return { width, height, tall: height > width };
+}
+
+/**
  * A studio route as a template's client asks for it: the template is named in the address of every
  * request, reads and writes alike. Anime Studio's name none, as those of installed apps never have.
  */
@@ -262,20 +271,22 @@ function frameBody(frame: AnimeStudioFrame): Record<string, unknown> {
   return { url: frame.url, ...(frame.storagePath ? { storagePath: frame.storagePath } : {}) };
 }
 
-/**
- * The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. An
- * end frame goes only beside a start frame: the model refuses one alone, and so does the server.
- * Pictures to write and draw from are for the templates that take them; Anime Studio sends none.
- */
-export function animeStudioStartBody(input: {
-  pictures?: readonly AnimeStudioFrame[];
-  idempotencyKey: string;
+/** What a person gives a template to make a scene from, beside its length and quality. */
+export type StudioGiven = Readonly<{
   idea: string;
+  startFrame?: AnimeStudioFrame | null;
+  /** Goes only beside a start frame: the model refuses one alone, and so does the server. */
+  endFrame?: AnimeStudioFrame | null;
+  /** To write and draw from, in order, in the templates that take them; Anime Studio takes none. */
+  pictures?: readonly AnimeStudioFrame[];
+}>;
+
+/** The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. */
+export function animeStudioStartBody(input: StudioGiven & Readonly<{
+  idempotencyKey: string;
   settings: AnimeStudioSettings;
-  startFrame: AnimeStudioFrame | null;
-  endFrame: AnimeStudioFrame | null;
   expectedCostCredits: number | null;
-}): Record<string, unknown> {
+}>): Record<string, unknown> {
   return {
     idempotencyKey: input.idempotencyKey,
     idea: normalizeAnimeStudioIdea(input.idea),

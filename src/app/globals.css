@@ -134,12 +134,15 @@
 @source "../components/templates/AnimeStudioClient.tsx";
 @source "../components/templates/CreateTemplateRunClient.tsx";
 @source "../components/templates/PresetPageClient.tsx";
+@source "../components/templates/StudioTemplatePage.tsx";
 @source "../components/templates/TemplateCatalogClient.tsx";
 @source "../components/templates/TemplateDetailClient.tsx";
 @source "../components/templates/TemplatePrimitives.tsx";
 @source "../components/templates/TemplateRunMedia.tsx";
 @source "../components/templates/api.ts";
+@source "../components/templates/studio-template-cards.ts";
 @source "../components/templates/types.ts";
+@source "../components/templates/useStudioRun.ts";
 @source "../components/templates/useTemplatePosterRecovery.ts";
 @source "../components/useAnchoredMenu.ts";
 @source "../components/useConfirmation.ts";

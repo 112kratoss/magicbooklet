@@ -153,7 +153,7 @@ import type {
   presetQuoteBody,
   presetStartBody,
 } from './preset-policy/preset-policy';
-import type { AnimeStudioSettings } from './anime-studio-policy/anime-studio-policy';
+import { ANIME_STUDIO_TEMPLATE_ID, studioPath, type AnimeStudioSettings } from './anime-studio-policy/anime-studio-policy';
 
 export class ApiError extends Error {
   constructor(
@@ -2172,25 +2172,26 @@ export function createApiClient({
       ),
     // Anime Studio (`anime-studio-policy/`, docs/plans/anime-studio-plan-2026-12-21.md): the price of
     // a scene, a person's recent scenes, the start (its key in the body and the header), one run
-    // and its resume after a top-up. Answers are read with `readAnimeStudioRunView`.
-    quoteAnimeStudio: (body: { settings: AnimeStudioSettings; hasStartFrame: boolean }, signal?: AbortSignal) =>
-      request<{ quote?: { total?: number } }>('/api/anime-studio/quote', {
+    // and its resume after a top-up. Answers are read with `readAnimeStudioRunView`. The other
+    // templates of its engine are asked for by their name, last (`lib/use-studio-run.ts`).
+    quoteAnimeStudio: (body: { settings: AnimeStudioSettings; hasStartFrame?: boolean; pictureCount?: number }, signal?: AbortSignal, template: string = ANIME_STUDIO_TEMPLATE_ID) =>
+      request<{ quote?: { total?: number } }>(studioPath('/api/anime-studio/quote', template), {
         method: 'POST',
         body: JSON.stringify(body),
         signal,
       }),
-    listAnimeStudioRuns: (signal?: AbortSignal) =>
-      request<{ runs?: unknown[] }>('/api/anime-studio/runs', { signal }),
-    startAnimeStudioRun: (body: Record<string, unknown>, idempotencyKey: string) =>
+    listAnimeStudioRuns: (signal?: AbortSignal, template: string = ANIME_STUDIO_TEMPLATE_ID) =>
+      request<{ runs?: unknown[] }>(studioPath('/api/anime-studio/runs', template), { signal }),
+    startAnimeStudioRun: (body: Record<string, unknown>, idempotencyKey: string, template: string = ANIME_STUDIO_TEMPLATE_ID) =>
       request<{ run?: unknown }>(
-        '/api/anime-studio/runs',
+        studioPath('/api/anime-studio/runs', template),
         generationStartInit(body, 'anime-studio', idempotencyKey),
         GENERATION_START_REQUEST_OPTIONS,
       ),
-    getAnimeStudioRun: (runId: string, signal?: AbortSignal) =>
-      request<{ run?: unknown }>(`/api/anime-studio/runs/${encodeURIComponent(runId)}`, { signal }),
-    resumeAnimeStudioRun: (runId: string) =>
-      request<{ run?: unknown }>(`/api/anime-studio/runs/${encodeURIComponent(runId)}/resume`, { method: 'POST' }),
+    getAnimeStudioRun: (runId: string, signal?: AbortSignal, template: string = ANIME_STUDIO_TEMPLATE_ID) =>
+      request<{ run?: unknown }>(studioPath(`/api/anime-studio/runs/${encodeURIComponent(runId)}`, template), { signal }),
+    resumeAnimeStudioRun: (runId: string, template: string = ANIME_STUDIO_TEMPLATE_ID) =>
+      request<{ run?: unknown }>(studioPath(`/api/anime-studio/runs/${encodeURIComponent(runId)}/resume`, template), { method: 'POST' }),
     ...(catalogSchemaVersion >= 2
       ? {
           startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string) =>

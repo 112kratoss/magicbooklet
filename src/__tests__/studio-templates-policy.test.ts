@@ -13,6 +13,7 @@ import {
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
   studioPath,
+  studioSceneShape,
   type AnimeStudioRunView,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
@@ -53,6 +54,14 @@ describe('asking for a template', () => {
     for (const { status, body } of Object.values(mobileApiContract.endpoints.startAnimeStudioRun.templateErrors)) {
       expect(animeStudioStartFailure(status, body.code), body.code).toBe('refused');
     }
+  });
+});
+
+describe('drawing a scene', () => {
+  it('tells a tall one from a wide one, and draws a shape it cannot read as Anime Studio\'s', () => {
+    expect(studioSceneShape('9:16')).toEqual({ width: 9, height: 16, tall: true });
+    expect(studioSceneShape('1:1')).toEqual({ width: 1, height: 1, tall: false });
+    for (const odd of ['16:9', '', 'auto', '16:0', '16/9', '9:16:1']) expect(studioSceneShape(odd), odd).toEqual({ width: 16, height: 9, tall: false });
   });
 });
 
