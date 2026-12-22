@@ -16,6 +16,7 @@ import { thumbHashToDataURL } from 'thumbhash';
 import { buildOptimizedPreviewImageUrl } from '@/lib/preview-images';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import UnavailableMediaNote from '@/components/UnavailableMediaNote';
+import { CreationChip } from '@/app/showcase/CreationRail';
 import { holdTilePicture, releaseTilePicture, type TilePictureStandIn } from '@/app/showcase/tile-pictures';
 
 interface ShowcaseMediaCarouselProps {
@@ -80,6 +81,16 @@ interface ShowcaseMediaCarouselProps {
    * sit under it, and above the media dots when there are several. Feed mode only.
    */
   footerStart?: ReactNode;
+  /**
+   * Detail mode: drawn under the media in place of the plain thumbnail strip, and told which item
+   * is in view and how to show another. A multi-creation post draws its creation rail here
+   * (`CreationRail`), so the rail, the dots and the arrows move one index.
+   */
+  renderDetailFooter?: (state: {
+    items: ShowcaseMediaItem[];
+    activeIndex: number;
+    selectIndex: (index: number) => void;
+  }) => ReactNode;
 }
 
 const MEDIA_LOAD_TIMEOUT_MS = 15_000;
@@ -221,6 +232,7 @@ export default function ShowcaseMediaCarousel({
   onVideoProgress,
   standIn = null,
   footerStart = null,
+  renderDetailFooter,
 }: ShowcaseMediaCarouselProps) {
   const items = useMemo(
     () => mediaItems.slice().sort((left, right) => left.sortOrder - right.sortOrder),
@@ -1030,7 +1042,18 @@ export default function ShowcaseMediaCarousel({
 
         {items.length > 1 || allowFullscreen ? (
           <div className="absolute right-3 top-3 z-[5] flex items-center gap-2">
-            {items.length > 1 ? (
+            {items.length > 1 && !isDetail && renderedActiveItem.creation ? (
+              // A post of several creations names the one in view where a gallery counts its
+              // place: its model, then "2/3". The post page's rail names it instead.
+              <div role="status" aria-live="polite" className="pointer-events-none flex min-w-0 max-w-xs">
+                <CreationChip
+                  key={renderedActiveItem.creation.generationId}
+                  creation={renderedActiveItem.creation}
+                  index={activeIndex}
+                  total={items.length}
+                />
+              </div>
+            ) : items.length > 1 ? (
               <div
                 role="status"
                 aria-live="polite"
@@ -1113,7 +1136,8 @@ export default function ShowcaseMediaCarousel({
         ) : null}
       </div>
 
-      {isDetail && items.length > 1 ? (
+      {isDetail && renderDetailFooter ? renderDetailFooter({ items, activeIndex, selectIndex }) : null}
+      {isDetail && !renderDetailFooter && items.length > 1 ? (
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="Media thumbnails">
           {items.map((item, index) => (
             <button

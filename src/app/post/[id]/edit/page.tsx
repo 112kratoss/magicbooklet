@@ -9,6 +9,10 @@ import { AuthProvider } from '@/components/AuthProvider';
 import { composerHeading } from '@/app/post/new/composer-heading';
 import type { EditablePostDraft } from '@/app/post/new/post-editor-types';
 import NewPostClient from '@/app/post/new/NewPostClient';
+import PostTogetherComposer from '@/app/post/new/PostTogetherComposer';
+import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
+import { MULTI_CREATION_WORDS } from '../../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { readPostVisibilityChoice } from '../../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 type EditPostPageProps = {
   params: Promise<{ id: string }>;
@@ -67,6 +71,24 @@ function toEditablePostDraft(post: NonNullable<Awaited<ReturnType<typeof getOwne
   };
 }
 
+/**
+ * A multi-creation post's media as its editor's strip draws it (owner, 2026-12-22): each place
+ * with its picture and the creation it holds. A place whose creation was deleted keeps its
+ * picture or clip and is named as that.
+ */
+function toCreationStripItems(post: NonNullable<Awaited<ReturnType<typeof getOwnerPostDetail>>>): CreationPostDraftItem[] {
+  return post.mediaItems.map((item) => ({
+    generationId: item.creation?.generationId ?? item.id,
+    mediaKind: item.mediaKind === 'video' ? 'video' : 'image',
+    previewUrl: item.previewUrl ?? (item.mediaKind === 'image' ? item.displayUrl ?? item.url : null),
+    creation: item.creation ?? {
+      generationId: item.id,
+      model: '',
+      modelLabel: MULTI_CREATION_WORDS.removedCreation,
+    },
+  }));
+}
+
 export default async function EditPostPage({ params, searchParams }: EditPostPageProps) {
   const { id } = await params;
   const resolvedSearchParams = await searchParams;
@@ -94,6 +116,30 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
 
   if (!post) {
     notFound();
+  }
+
+  // A post of several creations (its media rows name them; the post links none itself) has an
+  // editor of its own: its words and who sees it. The post composer would offer it uploads and a
+  // priced recipe, which the save refuses for such a post.
+  if (!post.generationId && post.mediaItems.some((item) => item.creation)) {
+    return (
+      <AuthProvider
+        initialSession={auth.session}
+        initialCredits={auth.credits}
+        hasResolvedInitialState
+      >
+        <PostTogetherComposer
+          initialItems={toCreationStripItems(post)}
+          initialTitle={post.rawTitle ?? post.title ?? ''}
+          returnTo={`/showcase/${post.id}`}
+          editing={{
+            postId: post.id,
+            description: post.description ?? '',
+            visibility: readPostVisibilityChoice(post.visibility),
+          }}
+        />
+      </AuthProvider>
+    );
   }
 
   return (

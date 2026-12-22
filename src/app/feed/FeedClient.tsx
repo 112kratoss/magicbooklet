@@ -1097,7 +1097,7 @@ export default function FeedClient({
     }, [pendingRemoval]);
     // Remix starts from the card, as it does in the app and on the showcase
     // grid; the pill used to be a link to the post page, one page short.
-    const handleRemix = useCallback(async (postId: string) => {
+    const handleRemix = useCallback(async (postId: string, generationId?: string) => {
         if (!user || !accessToken) {
             router.push(`/login?returnUrl=${encodeURIComponent(getCurrentInternalPath(laneDetailContext.returnTo))}`);
             return;
@@ -1111,7 +1111,8 @@ export default function FeedClient({
             // tap takes the recipe on its way, as the app's Remix does. A paid
             // one is the card's link to the recipe, never this tap.
             if (card?.remixAccess === 'free-unlock') await claimFreeRecipe(postId, accessToken);
-            const { redirectTo } = await requestShowcaseRemix({ accessToken, postId });
+            // Of a post of several creations, the one the card had in view.
+            const { redirectTo } = await requestShowcaseRemix({ accessToken, postId, ...(generationId ? { generationId } : {}) });
             if (card) {
                 void sendShowcaseFeedEvent({
                     item: card.item,
