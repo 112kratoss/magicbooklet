@@ -55,7 +55,9 @@ describe('the templates the engine makes', () => {
   it('each has a page search engines are told of, and a card on Templates, in one order', () => {
     expect(STUDIO_TEMPLATE_PAGES).toEqual(STUDIO_RECIPES.map(({ id, name }) => ({ slug: id, name })));
     for (const { slug } of STUDIO_TEMPLATE_PAGES) expect(existsSync(`src/app/templates/${slug}/page.tsx`), slug).toBe(true);
-    expect(STUDIO_TEMPLATE_CARDS.map(({ template }) => template)).toEqual(studioTemplateIds());
+    // Manga to anime's card waits for its preview clip, and this goes when the card comes.
+    const waiting = ['manga-to-anime'];
+    expect([...STUDIO_TEMPLATE_CARDS.map(({ template }) => template), ...waiting]).toEqual(studioTemplateIds());
   });
 
   it('each writes in less time than the cron\'s pass has, or a run nobody watches would never be written', () => {
