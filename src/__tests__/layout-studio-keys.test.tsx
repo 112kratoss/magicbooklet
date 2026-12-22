@@ -80,6 +80,14 @@ describe('layoutStudioHearsKey', () => {
     expect(layoutStudioHearsKey(document.documentElement, root)).toBe(false);
     expect(layoutStudioHearsKey(null, root)).toBe(false);
     expect(layoutStudioHearsKey(window, root)).toBe(false);
+    // The chat is inside the root and its keys are its own: Space in its log does not play the shot.
+    const chat = document.createElement('section');
+    chat.setAttribute('data-layout-studio-assistant', 'idle');
+    const log = document.createElement('div');
+    chat.append(log);
+    root.append(chat);
+    expect(layoutStudioHearsKey(log, root)).toBe(false);
+    expect(layoutStudioHearsKey(chat, root)).toBe(false);
     root.remove();
     outside.remove();
   });

@@ -2,7 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { AiUsageLedgerError, refundAiUsageLedger, settleHeldAiUsageLedger, startHeldAiUsageLedger } from '@/lib/ai-usage-ledger';
+import { AiUsageLedgerError, readAiUsageEventStatusByKey, refundAiUsageLedger, settleHeldAiUsageLedger, startHeldAiUsageLedger } from '@/lib/ai-usage-ledger';
 
 /**
  * What the layout assistant needs of the credit ledger, in one place: the service is written
@@ -79,6 +79,13 @@ export type LayoutAssistantSettlement =
   | { ok: false; reason: 'already_refunded' | 'invalid' };
 
 export interface LayoutAssistantUsage {
+  /**
+   * Whether the ledger has a message under this key, read without holding anything: `pending`
+   * while it runs, `settled` once it was charged or given back, null where there is none. For a
+   * message that comes with an older version of the layout than the stored one: a repeat of a
+   * message that already changed the layout comes exactly so, from a page that never heard.
+   */
+  find(client: SupabaseClient, input: { userId: string; idempotencyKey: string }): Promise<'pending' | 'settled' | null>;
   hold(
     client: SupabaseClient,
     input: {
@@ -127,6 +134,7 @@ const START_REFUSALS = {
 
 /** The port, made of the AI usage ledger's held charges. */
 export const LAYOUT_ASSISTANT_USAGE: LayoutAssistantUsage = {
+  find: (client, { userId, idempotencyKey }) => readAiUsageEventStatusByKey(client, { userId, feature: LAYOUT_ASSISTANT_USAGE_FEATURE, idempotencyKey }),
   async hold(client, { userId, credits, idempotencyKey, message, model }) {
     try {
       const started = await startHeldAiUsageLedger(client, {

@@ -137,9 +137,21 @@ describe('one ask of one writer', () => {
     for (const [name, writer, response, failure, status] of cases) {
       fetchWithProviderTimeout.mockReset();
       fetchWithProviderTimeout.mockResolvedValueOnce(response);
-      expect(await askLayoutAssistantWriter(writer, ASK), name).toEqual({ ok: false, writer, failure, status });
+      const result = await askLayoutAssistantWriter(writer, ASK);
+      expect(result, name).toMatchObject({ ok: false, writer, failure, status });
+      // What a refusal cost is said only where Kie's answer says it.
+      if (!result.ok && failure === 'provider' && status !== 200) expect(result, name).not.toHaveProperty('creditsConsumed');
       expect(fetchWithProviderTimeout, name).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('keeps what Kie says a cut-short answer cost: it is billed, whoever answers after', async () => {
+    fetchWithProviderTimeout.mockResolvedValueOnce(json({ ...terraAnswer('{"reply":"Do', { status: 'incomplete' }), credits_consumed: 1.8 }));
+    expect(await askLayoutAssistantWriter('gpt-6-1-terra', ASK)).toMatchObject({ ok: false, failure: 'empty', creditsConsumed: 1.8 });
+    fetchWithProviderTimeout.mockResolvedValueOnce(
+      json({ ...geminiAnswer('{"reply":"Do', { choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: '{"reply":"Do' } }] }), credits_consumed: 2.7 }),
+    );
+    expect(await askLayoutAssistantWriter('gemini-3.6-flash', ASK)).toMatchObject({ ok: false, failure: 'empty', creditsConsumed: 2.7 });
   });
 
   it('is a failure when Kie cannot be reached or does not answer in time', async () => {

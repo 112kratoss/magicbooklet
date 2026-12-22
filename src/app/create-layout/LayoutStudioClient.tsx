@@ -31,6 +31,7 @@ import {
   SAMPLE_LAYOUT_TITLE,
 } from '@/lib/layout-studio-sample-scene';
 import { createLayoutStudioApi } from '@/lib/layout-studio-api';
+import { useLayoutAssistantStart } from '@/lib/use-layout-assistant-start';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
@@ -326,8 +327,9 @@ export default function LayoutStudioClient({
   const assistantOffered = layoutAssistantIsOffered(process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_E2E_AUTH_BYPASS === '1');
   const { assistant } = studio;
   const { updateCredits } = useAuth();
-  // The app's own count of the balance is told what a message left of it.
-  useEffect(() => assistant.start({ balance: (remainingCredits) => updateCredits(remainingCredits) }), [assistant, updateCredits]);
+  // The app's own count of the balance is told what a message left of it. Started once for the
+  // studio: `updateCredits` is new on every render of the app's provider, and is no reason to stop.
+  useLayoutAssistantStart(assistant, updateCredits);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const assistantButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeAssistant = useCallback(() => {

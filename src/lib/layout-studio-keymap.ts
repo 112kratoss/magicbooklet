@@ -133,5 +133,8 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
  */
 export function layoutStudioHearsKey(target: EventTarget | null, root: Element): boolean {
   if (target === null || !(target instanceof Node)) return false;
+  // The chat is drawn inside the root and is not the shot: Space in its log scrolls it and does
+  // not play, and Backspace there removes nobody.
+  if (target instanceof Element && target.closest('[data-layout-studio-assistant]') !== null) return false;
   return target === root.ownerDocument.body || root.contains(target);
 }

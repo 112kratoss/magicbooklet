@@ -21,7 +21,20 @@ import {
 
 const WORDS = LAYOUT_STUDIO_WORDS.assistant;
 
-function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEntry; assistant: LayoutStudioAssistant; canUndo: boolean; onUndo: () => void }) {
+function Entry({
+  entry,
+  assistant,
+  canUndo,
+  onUndo,
+  onActed,
+}: {
+  entry: LayoutAssistantEntry;
+  assistant: LayoutStudioAssistant;
+  canUndo: boolean;
+  onUndo: () => void;
+  /** A button of the entry was pressed and is gone with the press: the focus needs somewhere to be. */
+  onActed: () => void;
+}) {
   const own = entry.role === 'user';
   return (
     <li style={own ? STUDIO_ASSISTANT_OWN_ENTRY_STYLE : STUDIO_ASSISTANT_ENTRY_STYLE} data-layout-assistant-entry={entry.role} data-tone={entry.tone}>
@@ -75,12 +88,24 @@ function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEn
             </Text>
           ) : null}
           {entry.undoable && canUndo ? (
-            <Button variant="ghost" onClick={onUndo}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                onUndo();
+                onActed();
+              }}
+            >
               {WORDS.undo}
             </Button>
           ) : null}
           {entry.retry ? (
-            <Button variant="secondary" onClick={() => assistant.retry()}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                assistant.retry();
+                onActed();
+              }}
+            >
               {WORDS.retry}
             </Button>
           ) : null}
@@ -203,7 +228,9 @@ function Panel({
         ) : (
           <ul className="flex flex-col gap-2">
             {entries.map((entry) => (
-              <Entry key={entry.id} entry={entry} assistant={assistant} canUndo={canUndo} onUndo={onUndo} />
+              // "Undo this" and "Try again" take themselves away when pressed: the focus goes to the
+              // field, not to the page's body, where the studio's single keys are heard.
+              <Entry key={entry.id} entry={entry} assistant={assistant} canUndo={canUndo} onUndo={onUndo} onActed={() => fieldRef.current?.focus()} />
             ))}
           </ul>
         )}
@@ -213,6 +240,14 @@ function Panel({
           </Text>
         ) : null}
       </div>
+      {tooLong ? (
+        // The design system's text takes no attribute of ours: the role and the id are on a box of their own.
+        <div id={`${fieldId}-limit`} role="status" className="px-3 pb-1" data-layout-assistant-too-long>
+          <Text as="p" variant="caption" className="text-[var(--ui-text-secondary)]">
+            {WORDS.tooLong(LAYOUT_ASSISTANT_LIMITS.messageCharacters)}
+          </Text>
+        </div>
+      ) : null}
       <form onSubmit={onSubmit} style={STUDIO_ASSISTANT_COMPOSER_STYLE}>
         <label htmlFor={fieldId} className="sr-only">
           {WORDS.field}
@@ -227,6 +262,7 @@ function Panel({
           className="ui-focus-ring"
           style={STUDIO_ASSISTANT_FIELD_STYLE}
           aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? `${fieldId}-limit` : undefined}
         />
         <Button type="submit" variant="primary" disabled={pending || said === '' || tooLong}>
           <ArrowUp className="h-4 w-4" aria-hidden />

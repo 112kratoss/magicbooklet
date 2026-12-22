@@ -58,6 +58,16 @@ export const LAYOUT_ASSISTANT_LIMITS = {
   modelCalls: 4,
 } as const;
 
+/**
+ * Operations the assistant is not offered and may not send, though the parser knows them: the
+ * studio shows one shot of one scene and has no way to open another, so a shot or a scene made by
+ * a message would be charged for and seen by nobody. An agent over MCP may make them: it is not
+ * sold to the creator in the studio's own panel. To be given back when the studio can switch shots.
+ */
+export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = ['create_shot', 'create_scene'];
+export const LAYOUT_ASSISTANT_WITHHELD_WORDS =
+  'The studio shows one shot of one scene: making another shot or scene is not available here yet. Send no operations for it, and say so in reply, with what can be done in the open shot instead.';
+
 export interface LayoutAssistantTurn {
   role: 'user' | 'assistant';
   text: string;
@@ -287,11 +297,27 @@ export function layoutAssistantHoldCredits(pricing: Pick<LayoutAssistantPricing,
   return layoutAssistantCredits(layoutAssistantWorstKieCredits(), pricing);
 }
 
+/**
+ * What a call that was given up at its timeout is counted as: Kie may write on and bill it, and
+ * says nothing of what. The request as it was sent, every byte a token, and writing at the fastest
+ * a writer writes for as long as the call was waited for. A message that is charged is charged
+ * this for each such call; one that ends unpaid charges nobody for it.
+ */
+export function layoutAssistantGivenUpCallKieCredits(writer: LayoutAssistantWriterId, call: { promptBytes: number; waitedSeconds: number }): number {
+  const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];
+  const read = Math.min(Math.max(0, call.promptBytes), LAYOUT_ASSISTANT_LIMITS.promptBytes);
+  const written = Math.min(Math.max(0, call.waitedSeconds), LAYOUT_ASSISTANT_LIMITS.callSeconds) * LAYOUT_ASSISTANT_LIMITS.outputTokensPerSecond;
+  return (read * rate.input + written * rate.output) / 1e6;
+}
+
 /** What a call used at Kie, and how that is known. */
 export interface LayoutAssistantCallUse {
   kieCredits: number;
-  /** `provider`: Kie's `credits_consumed`. `fallback`: the answer gave none, and the flat figure was taken. */
-  source: 'provider' | 'fallback';
+  /**
+   * `provider`: Kie's `credits_consumed`. `fallback`: the answer gave none, and the flat figure
+   * was taken. `given_up`: the call was not waited out, and is counted at what it can have cost.
+   */
+  source: 'provider' | 'fallback' | 'given_up';
 }
 
 /**

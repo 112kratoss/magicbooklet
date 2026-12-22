@@ -154,6 +154,21 @@ test.describe('Layout Studio: the assistant', () => {
     expect(asked[1].body).toEqual({ message: 'Move Kenji two metres to the right.', docVersion: 1, shotId: 'shot-1', history: [] });
     expect(asked[1].key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
+    // The app's provider renders again while the message is still being answered: its balance is
+    // told a new figure, as it is when the tab comes back or a purchase lands. The studio stays
+    // held and goes on saying so. (Page review of 1153: that render stopped and restarted the
+    // assistant, so "Working on it…" went and every edit was open again mid-message.)
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: 432 } }));
+      window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: 433 } }));
+    });
+    // Nothing is waited for but the render itself: two frames after the events.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(panel).toHaveAttribute('data-layout-studio-assistant', 'working');
+    await expect(panel.getByText('Working on it…')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveAttribute('aria-disabled', 'true');
+
     release();
     await expect(panel).toHaveAttribute('data-layout-studio-assistant', 'idle');
     const answer = panel.locator('[data-layout-assistant-entry="assistant"]').last();

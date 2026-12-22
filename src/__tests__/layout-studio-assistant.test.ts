@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
-import type { LayoutAssistantAnswer, LayoutAssistantRequest } from '@/lib/layout-assistant';
+import { LAYOUT_ASSISTANT_PRICING, isLayoutAssistantPricing, type LayoutAssistantAnswer, type LayoutAssistantRequest } from '@/lib/layout-assistant';
 import type { LayoutAssistantSendAnswer } from '@/lib/layout-assistant-client';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -45,6 +45,11 @@ function studio(more: Partial<LayoutStudioState> = {}, answers: Array<LayoutAssi
     return next;
   });
   const saves = {
+    // As the save coordinator opens the server's newer version: here it only moves the version on.
+    loadNewer: vi.fn(async (): Promise<'loaded' | 'missing' | 'failed'> => {
+      store.setState({ docVersion: store.getState().docVersion + 1 });
+      return 'loaded';
+    }),
     ensureSaved: vi.fn(async () => store.getState().saveState === 'saved' && store.getState().layoutId !== null),
     // As the save coordinator takes it, when nothing is in the way.
     takeAssistantChange: vi.fn(async (change: { docVersion: number; title?: string; doc?: LayoutDoc }): Promise<'taken' | 'asked' | 'later'> => {
@@ -165,6 +170,96 @@ describe('a message to the assistant, from the studio', () => {
     expect(late.saves.takeAssistantChange).toHaveBeenCalledTimes(asked);
   });
 
+  // Page review of 1153: a pointer held down in the view as the answer lands makes the studio say
+  // "later", and letting go changes nothing in its state, so nothing asked again: the change was
+  // charged, promised, and never shown.
+  it('shows a waiting change once the studio is free, also when nothing in its state says so', async () => {
+    vi.useFakeTimers();
+    try {
+      const held = studio({}, [answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null })]);
+      let pointerDown = true;
+      const take = held.saves.takeAssistantChange.getMockImplementation()!;
+      held.saves.takeAssistantChange.mockImplementation(async (change) => (pointerDown ? 'later' : take(change)));
+      held.assistant.send('Move Kenji.');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held.store.getState().docVersion).toBe(5);
+      expect(held.assistant.getState().entries.at(-1)?.text).toBe('The change is made and will show here as soon as the studio is free.');
+      // The pointer is let go. No state of the studio changes.
+      pointerDown = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(held.store.getState().docVersion).toBe(6);
+      // The promise is kept, so it is no longer made; and the change is the assistant's step of Undo.
+      expect(held.assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Moved.']);
+      expect(held.assistant.getState().entries[1].undoable).toBe(true);
+      // And it ends: nothing is asked once it was taken.
+      const asked = held.saves.takeAssistantChange.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(held.saves.takeAssistantChange).toHaveBeenCalledTimes(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops asking after a while when the studio stays busy, and still takes the change at its next change of state', async () => {
+    vi.useFakeTimers();
+    try {
+      const held = studio({}, [answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null })]);
+      let busy = true;
+      const take = held.saves.takeAssistantChange.getMockImplementation()!;
+      held.saves.takeAssistantChange.mockImplementation(async (change) => (busy ? 'later' : take(change)));
+      held.assistant.send('Move Kenji.');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const asked = held.saves.takeAssistantChange.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(held.saves.takeAssistantChange).toHaveBeenCalledTimes(asked);
+      busy = false;
+      held.store.setState({ time: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held.store.getState().docVersion).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Page review of 1153: told "Send it again" while the page stayed a version behind, every
+  // further try was refused the same way until a reload.
+  it('opens the newer version when the layout had moved on, so that sending again can work', async () => {
+    const { assistant, saves, sent, store } = studio({}, [{ ok: false, reason: 'moved', docVersion: 6 }, answer({ reply: 'Done.' })]);
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(saves.loadNewer).toHaveBeenCalledTimes(1);
+    expect(store.getState().docVersion).toBe(6);
+    assistant.retry();
+    await settled();
+    expect(sent.map((ask) => ask.request.docVersion)).toEqual([5, 6]);
+    expect(assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Done.']);
+  });
+
+  it('says only that it moved when the newer version could not be opened', async () => {
+    const { assistant, saves } = studio({}, [{ ok: false, reason: 'moved', docVersion: 6 }]);
+    saves.loadNewer.mockResolvedValueOnce('failed');
+    assistant.send('Move Kenji.');
+    await settled();
+    expect(assistant.getState().entries.at(-1)?.text).toBe('The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.');
+  });
+
+  it('does not offer "Undo this" for a change the page already had: the newest step of Undo is then somebody else\'s', async () => {
+    // An agent's later change was taken while the answer was on its way, and holds the assistant's.
+    let land!: (answer: LayoutAssistantSendAnswer) => void;
+    const onItsWay = new Promise<LayoutAssistantSendAnswer>((resolve) => {
+      land = resolve;
+    });
+    const { assistant, store } = studio({}, [onItsWay]);
+    assistant.send('Move Kenji.');
+    await settled();
+    store.setState({ docVersion: 7 });
+    land(answer({ outcome: 'applied', reply: 'Moved.', docVersion: 6, layout: null }));
+    await settled();
+    await settled();
+    expect(assistant.getState().entries.at(-1)).toMatchObject({ text: 'Moved.', undoable: false });
+  });
+
   it('sends the conversation so far, without what was refused, the newest eight turns at most', async () => {
     const answers = Array.from({ length: 6 }, (_, index) => answer({ reply: `Answer ${index}` }));
     const { assistant, sent } = studio({}, [{ ok: false, reason: 'failed' }, ...answers]);
@@ -243,7 +338,48 @@ describe('a message that is not answered', () => {
     expect(assistant.getState().entries[1].text).toBe('Something of yours is still running. Try again when it finishes, or top up 1 credit to send this now.');
   });
 
-  it('can be sent again: under a new key when it was answered no, under the same key when nothing came back', async () => {
+  // Money review of 1153: the page dropped a message's key on every answer but "unreachable",
+  // so a message that was applied and charged, and then refused for another reason on its retry,
+  // was sent again under a new key and applied and charged twice.
+  it('keeps a message\'s key for every retry of the same words, whatever the refusal: the server knows what the key did', async () => {
+    const refusals: Array<Extract<LayoutAssistantSendAnswer, { ok: false }>> = [
+      { ok: false, reason: 'unreachable' },
+      { ok: false, reason: 'moved', docVersion: 9 },
+      { ok: false, reason: 'coolingDown', retryAfterSeconds: 420 },
+      { ok: false, reason: 'limited', retryAfterSeconds: 60 },
+      { ok: false, reason: 'failed' },
+      { ok: false, reason: 'busy' },
+      { ok: false, reason: 'accountBusy', creditShortfall: null },
+      { ok: false, reason: 'credits', requiredCredits: 1, remainingCredits: 0 },
+    ];
+    const { assistant, sent } = studio({}, [...refusals, answer({ reply: 'Done at last.' })]);
+    assistant.send('Move Kenji.');
+    await settled();
+    for (const refusal of refusals) {
+      expect(assistant.retry(), refusal.reason).toBe(true);
+      await settled();
+    }
+    expect(new Set(sent.map((ask) => ask.key))).toEqual(new Set([KEYS[0]]));
+    expect(sent).toHaveLength(refusals.length + 1);
+  });
+
+  it('sends a message again under a new key by itself when the server says its key is spent and nothing was charged', async () => {
+    const { assistant, sent } = studio({}, [{ ok: false, reason: 'keyUsed' }, answer({ reply: 'Done.' })]);
+    assistant.send('Move Kenji.');
+    await settled();
+    await settled();
+    expect(sent.map((ask) => ask.key)).toEqual([KEYS[0], KEYS[1]]);
+    expect(assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Done.']);
+    // Once: a second spent key is said, and left to the creator.
+    const twice = studio({}, [{ ok: false, reason: 'keyUsed' }, { ok: false, reason: 'keyUsed' }]);
+    twice.assistant.send('Move Kenji.');
+    await settled();
+    await settled();
+    expect(twice.sent).toHaveLength(2);
+    expect(twice.assistant.getState().entries.at(-1)).toMatchObject({ tone: 'refused', retry: true });
+  });
+
+  it('can be sent again: under the same key when it was refused or nothing came back', async () => {
     const { assistant, sent } = studio({}, [{ ok: false, reason: 'failed' }, { ok: false, reason: 'unreachable' }, answer({ reply: 'Done at last.' })]);
     assistant.send('Move Kenji.');
     await settled();
@@ -254,7 +390,7 @@ describe('a message that is not answered', () => {
     await settled();
     expect(assistant.retry()).toBe(true);
     await settled();
-    expect(sent.map((ask) => ask.key)).toEqual([KEYS[0], KEYS[1], KEYS[1]]);
+    expect(sent.map((ask) => ask.key)).toEqual([KEYS[0], KEYS[0], KEYS[0]]);
     expect(sent.every((ask) => ask.request.message === 'Move Kenji.' && ask.request.history.length === 0)).toBe(true);
     expect(assistant.getState().entries.map((entry) => entry.text)).toEqual(['Move Kenji.', 'Done at last.']);
     // Nothing is left to send again.
@@ -263,10 +399,16 @@ describe('a message that is not answered', () => {
 
   it('says why, in the studio\'s words', async () => {
     const cases: Array<[LayoutAssistantSendAnswer, string, boolean]> = [
-      [{ ok: false, reason: 'moved', docVersion: 9 }, 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.', true],
+      [
+        { ok: false, reason: 'moved', docVersion: 9 },
+        'The layout was changed somewhere else while this was being worked on, and the newer version is open here now. This message changed nothing and no credits were charged. Send it again.',
+        true,
+      ],
       [{ ok: false, reason: 'limited', retryAfterSeconds: 150 }, 'That is a lot of messages. Try again in 3 minutes.', true],
       [{ ok: false, reason: 'limited', retryAfterSeconds: 20 }, 'That is a lot of messages. Try again in a minute.', true],
       [{ ok: false, reason: 'coolingDown', retryAfterSeconds: 420 }, 'The assistant could not answer several times running, so it is taking a break. Try again in 7 minutes.', true],
+      // The day's allowance of given-up calls can be hours from its end.
+      [{ ok: false, reason: 'coolingDown', retryAfterSeconds: 7 * 3600 }, 'The assistant could not answer several times running, so it is taking a break. Try again in about 7 hours.', true],
       [{ ok: false, reason: 'busy' }, 'This message is still being answered.', true],
       [{ ok: false, reason: 'accountBusy', creditShortfall: null }, 'Something of yours is still running. Try again when it finishes.', true],
       [{ ok: false, reason: 'notReady' }, 'The assistant is not available yet.', false],
@@ -307,8 +449,9 @@ describe('a message that is not answered', () => {
 });
 
 describe('whether the studio offers the assistant', () => {
-  it('does not, until its price is set; the E2E server\'s studio does', () => {
-    expect(layoutAssistantIsOffered()).toBe(false);
+  it('does exactly when its price is set; the E2E server\'s studio does either way', () => {
+    // It follows the one switch, so setting the price changes nothing here.
+    expect(layoutAssistantIsOffered()).toBe(isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING));
     expect(layoutAssistantIsOffered(true)).toBe(true);
   });
 });

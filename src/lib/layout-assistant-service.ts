@@ -9,11 +9,14 @@ import {
   LAYOUT_ASSISTANT_KEY_PATTERN,
   LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_PRICING,
+  LAYOUT_ASSISTANT_WITHHELD_OPS,
+  LAYOUT_ASSISTANT_WITHHELD_WORDS,
   LAYOUT_ASSISTANT_WRITERS,
   isLayoutAssistantPricing,
   layoutAssistantAppliedLine,
   layoutAssistantCallUse,
   layoutAssistantCredits,
+  layoutAssistantGivenUpCallKieCredits,
   layoutAssistantHoldCredits,
   layoutAssistantReplyText,
   layoutAssistantWorstKieCredits,
@@ -35,7 +38,7 @@ import {
   readLayoutAssistantAnswer,
   viewLayoutForAssistant,
 } from '@/lib/layout-assistant-prompt';
-import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
+import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
 import { askLayoutAssistantWriter, type LayoutAssistantAskFunction } from '@/lib/layout-assistant-writer';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutOpError } from '@/lib/layout-ops';
@@ -56,9 +59,18 @@ import type { LayoutProject } from '@/lib/layout-projects';
  * batch the parser refuses is sent back once with the refusals; refused again, nothing is changed
  * and nothing is charged.
  *
- * What is charged is what the answered calls used at Kie, marked up (layout-assistant.ts), never
- * more than was held. A message that changes nothing because no model could be read, or because
- * its batch was refused twice, or because the layout moved on meanwhile, is not charged.
+ * What is charged is what the message's calls used at Kie, marked up (layout-assistant.ts): Kie's
+ * own figure for each call that named one, and for a call given up at its timeout what it can have
+ * cost in the time it was waited for. Never more than the ceiling the hold was asked with, the
+ * message's worst case; a hold smaller than the charge is made up from the balance by the ledger.
+ * A message that changes nothing because no model could be read, or because its batch was refused
+ * twice, or because the layout moved on meanwhile, is not charged. One whose batch was refused
+ * and which then answered in words is: both calls were answered.
+ *
+ * A message is known by its key. A repeat of one that already changed the layout comes from a
+ * page that never heard the answer, with the version it had before: so a message made for an
+ * older version is first asked after at the ledger, and only a key the ledger does not know is
+ * told that the layout has moved on.
  */
 
 type Refusal = {
@@ -73,6 +85,14 @@ export type LayoutAssistantServiceResult = ({ ok: true; status: 200; body: Layou
    * same, so the route counts these against an allowance of their own. Not part of the answer.
    */
   unpaidAsk?: true;
+  /**
+   * How many calls were given up at their timeout, whatever became of the message: Kie may write
+   * such a call on and bill it. The route counts them against an allowance of their own. Not part
+   * of the answer.
+   */
+  abandonedCalls?: number;
+  /** Asked for a repeat only (`repeatOnly`), and the ledger has no message under this key. Not an answer. */
+  notARepeat?: true;
 };
 
 export interface LayoutAssistantServiceDependencies {
@@ -83,14 +103,17 @@ export interface LayoutAssistantServiceDependencies {
   usage?: LayoutAssistantUsage | null;
   pricing?: LayoutAssistantPricing | null;
   now?: () => number;
+  /** Waits between two tries of a settle. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 /** How long one message may take, every call included; the route's own limit is above it. */
 export const LAYOUT_ASSISTANT_BUDGET_MS = LAYOUT_ASSISTANT_LIMITS.messageSeconds * 1000;
 /** How long one call is waited for: the worst case of a call is this long at the fastest a writer writes. */
 export const LAYOUT_ASSISTANT_CALL_MS = LAYOUT_ASSISTANT_LIMITS.callSeconds * 1000;
-/** How often a settle is sent before the answer goes without a price. */
+/** How often a settle is sent before the answer goes without a price, and how long is waited before the second and the third. */
 const SETTLE_TRIES = 3;
+const SETTLE_PAUSES_MS = [250, 1_000];
 /** No call is begun with less than this left: it could not answer. */
 const MIN_CALL_MS = 5_000;
 
@@ -103,6 +126,8 @@ const refuse = (status: Refusal['status'], code: LayoutAssistantErrorCode | 'LAY
 const NOT_APPLIED_WORDS = 'I could not make that change. Nothing was changed, and this message was not charged. Try saying it another way.';
 const FAILED_WORDS = 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.';
 const CONFLICT_WORDS = 'The layout has changed since this was asked. Nothing was changed and no credits were charged.';
+/** Where what became of the message is not known: it claims nothing about the layout or the charge. */
+const UNKNOWN_WORDS = 'The assistant could not answer. Try again.';
 
 /** The earlier turns that fit beside everything else in one request, the newest kept. */
 function historyThatFits(history: readonly LayoutAssistantTurn[], build: (turns: readonly LayoutAssistantTurn[]) => string, system: string): { turns: readonly LayoutAssistantTurn[]; user: string } | null {
@@ -129,15 +154,17 @@ function problemsOf(doc: LayoutDoc, shotId: string): LayoutAssistantProblem[] {
 }
 
 /** A stored answer as it is replayed: only what an answer holds, whatever the row holds. */
-function replayedAnswer(stored: Record<string, unknown>, docVersion: number, charge: { credits: number; remainingCredits: number | null }): LayoutAssistantAnswer {
+function replayedAnswer(stored: Record<string, unknown>, layout: LayoutProject, charge: { credits: number; remainingCredits: number | null }): LayoutAssistantAnswer {
   const outcome: LayoutAssistantOutcome = stored.outcome === 'applied' || stored.outcome === 'not_applied' ? stored.outcome : 'answered';
+  const docVersion = typeof stored.docVersion === 'number' ? stored.docVersion : layout.docVersion;
   return {
     outcome,
     reply: layoutAssistantReplyText(stored.reply),
     applied: Array.isArray(stored.applied) ? stored.applied.filter((line): line is string => typeof line === 'string').map(layoutAssistantAppliedLine) : [],
-    docVersion: typeof stored.docVersion === 'number' ? stored.docVersion : docVersion,
-    // The page reads the layout itself: a stored answer does not carry a document.
-    layout: null,
+    docVersion,
+    // A stored answer does not carry a document. The layout as it stands is the one this change
+    // left where nothing has changed it since; otherwise the page reads the layout itself.
+    layout: outcome === 'applied' && layout.docVersion === docVersion ? layout : null,
     problems: [],
     // What the ledger charged, by the ledger's own word: the stored answer was written before it had.
     charge,
@@ -152,6 +179,7 @@ export async function answerLayoutAssistantMessage({
   projectId,
   body,
   idempotencyKey,
+  repeatOnly = false,
   dependencies = {},
 }: {
   supabase: SupabaseClient;
@@ -161,6 +189,12 @@ export async function answerLayoutAssistantMessage({
   body: unknown;
   /** The `Idempotency-Key` header: a UUID the page made for this message and sends with every retry of it. */
   idempotencyKey: string | null;
+  /**
+   * Answer only if the ledger already has this message (its stored answer, or that it is still
+   * being answered), and ask nobody otherwise (`notARepeat`). For the route, when an allowance is
+   * used up: a creator must still be able to fetch the answer of a message they paid for.
+   */
+  repeatOnly?: boolean;
   dependencies?: LayoutAssistantServiceDependencies;
 }): Promise<LayoutAssistantServiceResult> {
   const read = dependencies.readLayoutProject ?? readLayoutProject;
@@ -169,6 +203,7 @@ export async function answerLayoutAssistantMessage({
   const usage = dependencies.usage === undefined ? LAYOUT_ASSISTANT_USAGE : dependencies.usage;
   const pricing = dependencies.pricing === undefined ? LAYOUT_ASSISTANT_PRICING : dependencies.pricing;
   const now = dependencies.now ?? (() => Date.now());
+  const wait = dependencies.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const began = now();
 
   const parsed = readLayoutAssistantRequest(body);
@@ -184,8 +219,84 @@ export async function answerLayoutAssistantMessage({
   const found = await read({ supabase, userId, projectId });
   if (!found.ok) return found;
   const { layout } = found.body;
-  if (layout.docVersion !== request.docVersion) {
-    return refuse(409, 'LAYOUT_VERSION_CONFLICT', CONFLICT_WORDS, { docVersion: layout.docVersion });
+
+  const release = async (hold: LayoutAssistantHold, reason: string): Promise<void> => {
+    try {
+      await usage.release(serviceClient, hold, reason);
+    } catch (error) {
+      // The stale-charge job gives a pending hold back within ten minutes.
+      logBackendError('layout_assistant_release_failed', { error, holdId: hold.id });
+    }
+  };
+  type Started = { held: LayoutAssistantHold } | { ended: LayoutAssistantServiceResult };
+  /**
+   * Asks the ledger for the message's hold. A key it already has is answered here and holds
+   * nothing: its stored answer, that it is still being answered, or that it was given back.
+   */
+  const start = async (failedWords: string): Promise<Started> => {
+    let held: Awaited<ReturnType<LayoutAssistantUsage['hold']>>;
+    try {
+      held = await usage.hold(serviceClient, {
+        userId,
+        credits: layoutAssistantHoldCredits(pricing),
+        idempotencyKey,
+        message: request.message,
+        model: LAYOUT_ASSISTANT_WRITERS[0],
+      });
+    } catch (error) {
+      // The ledger could not be reached, or the account has no profile: nothing is held, nobody is asked.
+      logBackendError('layout_assistant_hold_failed', { error });
+      return { ended: refuse(500, 'LAYOUT_ASSISTANT_FAILED', failedWords) };
+    }
+    if (!held.ok) {
+      if (held.reason === 'insufficient_credits') {
+        return { ended: refuse(402, 'INSUFFICIENT_CREDITS', 'You are out of credits.', { requiredCredits: pricing.minimumCredits, remainingCredits: held.remainingCredits }) };
+      }
+      if (held.reason === 'in_progress') return { ended: refuse(409, 'LAYOUT_ASSISTANT_IN_PROGRESS', 'This message is still being answered.') };
+      if (held.reason === 'pending_elsewhere') {
+        // Not a lack of credits: with `creditShortfall` more, the same message would go through now.
+        return {
+          ended: refuse(409, 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', 'Something of yours is still running. Try again when it finishes.', {
+            remainingCredits: held.remainingCredits,
+            creditShortfall: held.creditShortfall,
+          }),
+        };
+      }
+      if (held.reason === 'key_used') return { ended: refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was not answered and was not charged. Send it again.') };
+      return { ended: refuse(400, 'LAYOUT_ASSISTANT_REQUEST_INVALID', 'An Idempotency-Key header holding a UUID is required.') };
+    }
+    if ('replay' in held) {
+      // A key is one message to one layout: what it did to another is not this layout's answer.
+      if (typeof held.replay.layoutId === 'string' && held.replay.layoutId !== projectId) {
+        return { ended: refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was sent before, to another layout. Send it again.') };
+      }
+      return { ended: { ok: true, status: 200, body: replayedAnswer(held.replay, layout, { credits: held.chargedCredits, remainingCredits: held.remainingCredits }) } };
+    }
+    return { held: held.hold };
+  };
+
+  // A message made for an older version than the stored one is either new, and then the layout has
+  // moved on under it, or the repeat of a message that itself moved the layout: the page that
+  // sends it never heard the answer, and still has the version from before. The ledger knows which.
+  const behind = layout.docVersion !== request.docVersion;
+  const movedOn = (): Refusal => refuse(409, 'LAYOUT_VERSION_CONFLICT', CONFLICT_WORDS, { docVersion: layout.docVersion });
+  const notARepeat = (): LayoutAssistantServiceResult => ({ ...refuse(409, 'LAYOUT_ASSISTANT_COOLING_DOWN', 'Not a repeat.'), notARepeat: true });
+  if (behind || repeatOnly) {
+    let known: Awaited<ReturnType<LayoutAssistantUsage['find']>>;
+    try {
+      known = await usage.find(serviceClient, { userId, idempotencyKey });
+    } catch (error) {
+      logBackendError('layout_assistant_key_lookup_failed', { error });
+      return refuse(500, 'LAYOUT_ASSISTANT_FAILED', UNKNOWN_WORDS);
+    }
+    if (known === null) return repeatOnly ? notARepeat() : movedOn();
+    const repeated = await start(UNKNOWN_WORDS);
+    if ('ended' in repeated) return repeated.ended;
+    // The ledger held for a key it had just said it knew, which it does not do: nothing of this
+    // message is known to it after all. The hold goes back, and the message is a new one.
+    logBackendError('layout_assistant_known_key_was_held', { holdId: repeated.held.id });
+    await release(repeated.held, 'held for a key that was thought known');
+    return repeatOnly ? notARepeat() : movedOn();
   }
 
   const view = viewLayoutForAssistant(layout.doc, request.shotId);
@@ -199,62 +310,49 @@ export async function answerLayoutAssistantMessage({
     return refuse(422, 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE', 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.');
   }
 
-  let held: Awaited<ReturnType<LayoutAssistantUsage['hold']>>;
-  try {
-    held = await usage.hold(serviceClient, {
-      userId,
-      credits: layoutAssistantHoldCredits(pricing),
-      idempotencyKey,
-      message: request.message,
-      model: LAYOUT_ASSISTANT_WRITERS[0],
-    });
-  } catch (error) {
-    // The ledger could not be reached, or the account has no profile: nothing is held, nobody is asked.
-    logBackendError('layout_assistant_hold_failed', { error });
-    return refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS);
-  }
-  if (!held.ok) {
-    if (held.reason === 'insufficient_credits') {
-      return refuse(402, 'INSUFFICIENT_CREDITS', 'You are out of credits.', { requiredCredits: pricing.minimumCredits, remainingCredits: held.remainingCredits });
-    }
-    if (held.reason === 'in_progress') return refuse(409, 'LAYOUT_ASSISTANT_IN_PROGRESS', 'This message is still being answered.');
-    if (held.reason === 'pending_elsewhere') {
-      // Not a lack of credits: with `creditShortfall` more, the same message would go through now.
-      return refuse(409, 'LAYOUT_ASSISTANT_ACCOUNT_BUSY', 'Something of yours is still running. Try again when it finishes.', {
-        remainingCredits: held.remainingCredits,
-        creditShortfall: held.creditShortfall,
-      });
-    }
-    if (held.reason === 'key_used') return refuse(409, 'LAYOUT_ASSISTANT_KEY_USED', 'This message was not answered and was not charged. Send it again.');
-    return refuse(400, 'LAYOUT_ASSISTANT_REQUEST_INVALID', 'An Idempotency-Key header holding a UUID is required.');
-  }
-  if ('replay' in held) {
-    return { ok: true, status: 200, body: replayedAnswer(held.replay, layout.docVersion, { credits: held.chargedCredits, remainingCredits: held.remainingCredits }) };
-  }
-  const { hold } = held;
+  const started = await start(FAILED_WORDS);
+  if ('ended' in started) return started.ended;
+  const hold = started.held;
 
   const uses: Array<LayoutAssistantCallUse & { writer: LayoutAssistantWriterId }> = [];
   let calls = 0;
+  /** Calls given up at their timeout: Kie may write them on, and bill them. */
+  let abandoned = 0;
   /** Asks the writers in order until one answers, within the message's calls and time. */
   const askInOrder = async (order: readonly LayoutAssistantWriterId[], user: string) => {
     for (const writer of order) {
       const left = LAYOUT_ASSISTANT_BUDGET_MS - (now() - began);
       if (calls >= LAYOUT_ASSISTANT_LIMITS.modelCalls || left < MIN_CALL_MS) return null;
       calls++;
-      const answered = await ask(writer, { system, user, timeoutMs: Math.min(LAYOUT_ASSISTANT_CALL_MS, left) });
+      const timeoutMs = Math.min(LAYOUT_ASSISTANT_CALL_MS, left);
+      const answered = await ask(writer, { system, user, timeoutMs });
       if (!answered.ok) {
-        // A call that was given up may still be written, and billed, at Kie: nobody is charged for it.
-        logBackendError('layout_assistant_call_failed', { writer, failure: answered.failure, status: answered.status, call: calls });
+        const named = answered.creditsConsumed ?? null;
+        let countedAs = 0;
+        if (named !== null) {
+          // An answer that could not be used (cut short, no text) and that Kie names a cost for: it is billed.
+          const use = layoutAssistantCallUse({ writer, creditsConsumed: named, pricing });
+          uses.push({ writer, ...use });
+          countedAs = use.kieCredits;
+        } else if (answered.failure === 'timeout') {
+          // Given up, not ended: Kie may write it on and bill it, and says nothing of what. A
+          // message that is charged is charged what the call can have cost while it was waited for.
+          abandoned++;
+          countedAs = layoutAssistantGivenUpCallKieCredits(writer, { promptBytes: layoutAssistantPromptBytes(system, user), waitedSeconds: timeoutMs / 1000 });
+          uses.push({ writer, kieCredits: countedAs, source: 'given_up' });
+        }
+        logBackendError('layout_assistant_call_failed', { writer, failure: answered.failure, status: answered.status, call: calls, creditsConsumed: named, countedAs });
         continue;
       }
       const use = layoutAssistantCallUse({ writer, creditsConsumed: answered.creditsConsumed, pricing });
-      // The worst case rests on how fast a writer writes: one billed above it says that figure is too low.
+      // The worst case rests on how fast a writer writes: one billed above it says that figure is
+      // too low. (`written` and `read` are counts: the logger hides any field named for a token.)
       if (answered.creditsConsumed !== null && answered.creditsConsumed > use.kieCredits) {
-        logBackendError('layout_assistant_call_above_worst_case', { writer, creditsConsumed: answered.creditsConsumed, countedAs: use.kieCredits, outputTokens: answered.outputTokens });
+        logBackendError('layout_assistant_call_above_worst_case', { writer, creditsConsumed: answered.creditsConsumed, countedAs: use.kieCredits, written: answered.outputTokens, read: answered.inputTokens });
       }
       // Kie's answers say what they used. One that does not is counted at the flat figure, and said.
       if (use.source === 'fallback') {
-        logBackendError('layout_assistant_cost_not_given', { writer, inputTokens: answered.inputTokens, outputTokens: answered.outputTokens, countedAs: use.kieCredits });
+        logBackendError('layout_assistant_cost_not_given', { writer, read: answered.inputTokens, written: answered.outputTokens, countedAs: use.kieCredits });
       }
       uses.push({ writer, ...use });
       return answered;
@@ -262,21 +360,19 @@ export async function answerLayoutAssistantMessage({
     return null;
   };
 
-  /** Marks an ending that charged nothing after a model was asked. */
-  const unpaid = (result: LayoutAssistantServiceResult): LayoutAssistantServiceResult => (calls > 0 ? { ...result, unpaidAsk: true } : result);
-  const release = async (reason: string): Promise<void> => {
-    try {
-      await usage.release(serviceClient, hold, reason);
-    } catch (error) {
-      // The stale-charge job gives a pending hold back within ten minutes.
-      logBackendError('layout_assistant_release_failed', { error, holdId: hold.id });
-    }
-  };
+  /** What the route counts of an ending: the calls that were given up, and whether a model was asked for nothing. */
+  const counted = (result: LayoutAssistantServiceResult, charged: boolean): LayoutAssistantServiceResult => ({
+    ...result,
+    ...(!charged && calls > 0 ? { unpaidAsk: true as const } : {}),
+    ...(abandoned > 0 ? { abandonedCalls: abandoned } : {}),
+  });
+  const unpaid = (result: LayoutAssistantServiceResult): LayoutAssistantServiceResult => counted(result, false);
   const record = (outcome: string, credits: number) =>
     logBackendInfo('layout_assistant_message', {
       outcome,
       calls,
-      answeredBy: uses.map((use) => use.writer),
+      givenUp: abandoned,
+      countedFor: uses.map((use) => use.writer),
       kieCredits: uses.reduce((sum, use) => sum + use.kieCredits, 0),
       costKnownBy: uses.map((use) => use.source),
       credits,
@@ -293,7 +389,18 @@ export async function answerLayoutAssistantMessage({
       const answer = readLayoutAssistantAnswer(answered.text);
       if (!answer.ok) return { writer, round: { kind: 'refused', raw: answered.text, unreadable: answer.error } };
       if (answer.ops.length === 0) return { writer, round: { kind: 'answered', reply: answer.reply } };
-      const edited = await edit({ supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' });
+      // What the assistant is not offered it may not send either: the studio could not show it.
+      const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
+        const name = typeof op === 'object' && op !== null ? (op as { op?: unknown }).op : undefined;
+        return typeof name === 'string' && LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name) ? [{ index, op: name, message: LAYOUT_ASSISTANT_WITHHELD_WORDS }] : [];
+      });
+      if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, errors: withheld } };
+      const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };
+      let edited = await edit(change);
+      // A save that landed and whose answer was lost comes back as the service's failure, and
+      // giving the hold back for it would give the change away. Sent once more, it is known as
+      // its own repeat and answered as saved; one that had not landed is saved now.
+      if (!edited.ok && edited.kind === 'service' && edited.failure.status >= 500) edited = await edit(change);
       if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
       if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };
       if (edited.kind === 'conflict') {
@@ -316,18 +423,18 @@ export async function answerLayoutAssistantMessage({
     }
 
     if (last === null) {
-      await release('no writer answered');
+      await release(hold, 'no writer answered');
       record('failed', 0);
       return unpaid(refuse(502, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
     }
     const result = last.round;
     if (result.kind === 'stop') {
-      await release(`stopped: ${result.refusal.body.code}`);
+      await release(hold, `stopped: ${result.refusal.body.code}`);
       record(result.refusal.body.code, 0);
       return unpaid(result.refusal);
     }
     if (result.kind === 'refused') {
-      await release('the batch was refused twice');
+      await release(hold, 'the batch was refused twice');
       record('not_applied', 0);
       return unpaid({
         ok: true,
@@ -352,12 +459,15 @@ export async function answerLayoutAssistantMessage({
     let charge: LayoutAssistantAnswer['charge'] = null;
     // The answer is stored without its price: the ledger knows that only once this has settled,
     // and says it itself to a repeat of the message.
-    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer };
+    // The layout it answered for is stored with it: a key is one message to one layout.
+    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer: { ...answer, layoutId: projectId } };
     // Sent again when it fails, a few times and no more: the change is already saved, a settle the
     // ledger never heard would make it free, and a repeat of one it did hear answers the first
     // one's figures and moves nothing. It is never answered with a release, which would give the
     // message away.
     for (let attempt = 1; attempt <= SETTLE_TRIES && charge === null; attempt++) {
+      // A moment between tries: a ledger that is away for a second would otherwise use all three at once.
+      if (attempt > 1) await wait(SETTLE_PAUSES_MS[attempt - 2] ?? 1_000);
       try {
         const settled = await usage.settle(serviceClient, hold, settlement);
         if (settled.ok) {
@@ -378,10 +488,10 @@ export async function answerLayoutAssistantMessage({
     // have gone unpaid.
     if (charge === null) logBackendError('layout_assistant_settle_gave_up', { holdId: hold.id, credits: cost, tries: SETTLE_TRIES });
     record(answer.outcome, charge?.credits ?? cost);
-    return { ok: true, status: 200, body: { ...answer, layout: changed, charge } };
+    return counted({ ok: true, status: 200, body: { ...answer, layout: changed, charge } }, true);
   } catch (error) {
     logBackendError('layout_assistant_message_failed', { error });
-    await release('the message failed');
+    await release(hold, 'the message failed');
     return unpaid(refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
   }
 }

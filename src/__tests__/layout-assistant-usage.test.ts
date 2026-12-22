@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AiUsageLedgerError, refundAiUsageLedger, settleHeldAiUsageLedger, startHeldAiUsageLedger } from '@/lib/ai-usage-ledger';
+import { AiUsageLedgerError, readAiUsageEventStatusByKey, refundAiUsageLedger, settleHeldAiUsageLedger, startHeldAiUsageLedger } from '@/lib/ai-usage-ledger';
 import { LAYOUT_ASSISTANT_USAGE, LAYOUT_ASSISTANT_USAGE_FEATURE } from '@/lib/layout-assistant-usage';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendInfo: vi.fn(), logBackendWarning: vi.fn() }));
 vi.mock('@/lib/ai-usage-ledger', async (original) => ({
   ...(await original<typeof import('@/lib/ai-usage-ledger')>()),
+  readAiUsageEventStatusByKey: vi.fn(),
   startHeldAiUsageLedger: vi.fn(),
   settleHeldAiUsageLedger: vi.fn(),
   refundAiUsageLedger: vi.fn(),
@@ -24,6 +25,23 @@ const refusal = (code: AiUsageLedgerError['code'], status = 409, more: Partial<P
   Object.assign(new AiUsageLedgerError('refused', status, code), more);
 
 beforeEach(() => vi.clearAllMocks());
+
+describe('asking after a key', () => {
+  it('reads what the ledger has under the message\'s key and feature, and holds nothing', async () => {
+    for (const status of ['pending', 'settled', null] as const) {
+      vi.mocked(readAiUsageEventStatusByKey).mockResolvedValueOnce(status);
+      expect(await LAYOUT_ASSISTANT_USAGE.find(client, { userId: 'user-1', idempotencyKey: KEY })).toBe(status);
+    }
+    expect(readAiUsageEventStatusByKey).toHaveBeenCalledWith(client, { userId: 'user-1', feature: 'layout_assistant', idempotencyKey: KEY });
+    expect(startHeldAiUsageLedger).not.toHaveBeenCalled();
+  });
+
+  it('throws when the ledger cannot be read: the service then claims nothing about the message', async () => {
+    const thrown = refusal('USAGE_EVENT_FAILED', 500);
+    vi.mocked(readAiUsageEventStatusByKey).mockRejectedValueOnce(thrown);
+    await expect(LAYOUT_ASSISTANT_USAGE.find(client, { userId: 'user-1', idempotencyKey: KEY })).rejects.toBe(thrown);
+  });
+});
 
 describe('holding for a message', () => {
   it('asks the ledger to hold the message\'s worst case as its maximum, under the feature and the key', async () => {

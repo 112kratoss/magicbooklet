@@ -4,7 +4,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { NextResponse } from 'next/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { BackendRateLimitError, LAYOUT_ASSISTANT_RATE_LIMIT, LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT } from '@/lib/backend-rate-limit';
+import {
+  BackendRateLimitError,
+  LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT,
+  LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT,
+  LAYOUT_ASSISTANT_RATE_LIMIT,
+  LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT,
+} from '@/lib/backend-rate-limit';
 import {
   LAYOUT_ASSISTANT_REQUEST_BYTES,
   createLayoutAssistantRouteHandlers,
@@ -46,6 +52,8 @@ const request = (body: unknown, headers: Record<string, string> = { 'Idempotency
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 const isPrivate = (response: Response) => expect(response.headers.get('cache-control')).toMatch(/private, no-store/u);
+/** The service, asked for a repeat only, when the ledger has no message under the key. */
+const notARepeat = vi.fn(async () => ({ ok: false, status: 409, body: { error: 'Not a repeat.', code: 'LAYOUT_ASSISTANT_COOLING_DOWN' }, notARepeat: true }));
 
 describe('the one switch: LAYOUT_ASSISTANT_PRICING', () => {
   const priced = isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING);
@@ -77,8 +85,8 @@ describe('the one switch: LAYOUT_ASSISTANT_PRICING', () => {
     // Neither client was used: no layout read, no hold, no edit.
     expect(rpc).not.toHaveBeenCalled();
     expect(from).not.toHaveBeenCalled();
-    // Nobody was asked, so the count for asks nobody paid for is given back.
-    expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(1);
+    // Nobody was asked, so the three counts made for the message are given back.
+    expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -192,7 +200,7 @@ describe('POST /api/layouts/[id]/assistant', () => {
         answerLayoutAssistantMessage: vi.fn(async () => ({ ok: false, status: 402, body: { error: 'You are out of credits.', code: 'INSUFFICIENT_CREDITS' } })) as never,
       });
       expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(402);
-      expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(1);
+      expect(dependencies.refundBackendRateLimit).toHaveBeenCalledWith(serviceClient, unpaidCount);
     });
 
     it('keep the count when a model was asked and nothing was charged, and never say so in the answer', async () => {
@@ -204,7 +212,7 @@ describe('POST /api/layouts/[id]/assistant', () => {
         const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
         expect(response.status).toBe(ending.status);
         expect(await response.json()).toEqual(ending.body);
-        expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
+        expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalledWith(serviceClient, unpaidCount);
       }
     });
 
@@ -225,6 +233,7 @@ describe('POST /api/layouts/[id]/assistant', () => {
           if (options.scope === LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.scope) throw used;
           return { allowed: true, resetAt: RESET_AT };
         }) as never,
+        answerLayoutAssistantMessage: notARepeat as never,
       });
       const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
       expect(response.status).toBe(429);
@@ -235,17 +244,114 @@ describe('POST /api/layouts/[id]/assistant', () => {
         retryAfterSeconds: 420,
       });
       isPrivate(response);
-      expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+      // The service was asked only whether the ledger already has this message, and it has not.
+      expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledTimes(1);
+      expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledWith(expect.objectContaining({ repeatOnly: true, idempotencyKey: KEY }));
       expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
     });
 
-    it('answer the message all the same when the count cannot be given back', async () => {
+    it('still answer a message that was already answered and paid for, from the ledger, through the cool-down', async () => {
+      const used = new BackendRateLimitError({ allowed: false, limit: 5, remaining: 0, resetAt: RESET_AT, retryAfterSeconds: 420 } as never);
+      const replay = { ok: true, status: 200, body: { outcome: 'applied', reply: 'Moved June.', docVersion: 5, replayed: true, charge: { credits: 3, remainingCredits: 497 } } };
+      const { dependencies, route } = setup({
+        enforceBackendRateLimit: vi.fn(async (_client: unknown, options: { scope: string }) => {
+          if (options.scope === LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT.scope) throw used;
+          return { allowed: true, resetAt: RESET_AT };
+        }) as never,
+        answerLayoutAssistantMessage: vi.fn(async () => replay) as never,
+      });
+      const response = await route.POST(request({ message: 'x', docVersion: 4 }), context);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(replay.body);
+      expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledTimes(1);
+      expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledWith(expect.objectContaining({ repeatOnly: true }));
+    });
+
+    it('answer the message all the same when a count cannot be given back', async () => {
       const { route } = setup({
         refundBackendRateLimit: vi.fn(async () => {
           throw new Error('the database is away');
         }) as never,
       });
       expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(200);
+    });
+
+    describe('and calls that were given up at their timeout', () => {
+      const tenMinutes = { scope: LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT.scope, key: USER, windowSeconds: 600, resetAt: RESET_AT };
+      const day = { scope: LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT.scope, key: USER, windowSeconds: 86_400, resetAt: RESET_AT };
+
+      it('have an allowance of their own, in ten minutes and in a day', () => {
+        expect(LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT).toEqual({ scope: 'layout:assistant:given-up', limit: 6, windowSeconds: 600 });
+        expect(LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT).toEqual({ scope: 'layout:assistant:given-up:day', limit: 24, windowSeconds: 86_400 });
+      });
+
+      it('are counted before anybody is asked, and the counts given back when no call was given up', async () => {
+        const { dependencies, route } = setup();
+        await route.POST(request({ message: 'Move June.', docVersion: 3 }), context);
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenNthCalledWith(3, serviceClient, { ...LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT, key: USER });
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenNthCalledWith(4, serviceClient, { ...LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT, key: USER });
+        expect(vi.mocked(dependencies.enforceBackendRateLimit).mock.invocationCallOrder[3]).toBeLessThan(
+          vi.mocked(dependencies.answerLayoutAssistantMessage).mock.invocationCallOrder[0],
+        );
+        expect(dependencies.refundBackendRateLimit).toHaveBeenCalledWith(serviceClient, tenMinutes);
+        expect(dependencies.refundBackendRateLimit).toHaveBeenCalledWith(serviceClient, day);
+      });
+
+      // Money review of 1153: the first writer is given up, the second answers, the message is
+      // charged, and the given-up call was counted nowhere.
+      it('stay counted when the message was charged all the same, and are never said in the answer', async () => {
+        const charged = { ok: true, status: 200, body: { outcome: 'applied', reply: 'Done.', charge: { credits: 16, remainingCredits: 484 } }, abandonedCalls: 1 };
+        const { dependencies, route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => charged) as never });
+        const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+        expect(await response.json()).toEqual(charged.body);
+        expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(1);
+        expect(dependencies.refundBackendRateLimit).toHaveBeenCalledWith(serviceClient, unpaidCount);
+        // One call, counted once in each window: nothing more to count.
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledTimes(4);
+      });
+
+      it('count each call: the second one of a message is counted after it', async () => {
+        const failed = { ok: false, status: 502, body: { error: 'The assistant could not answer.', code: 'LAYOUT_ASSISTANT_FAILED' }, unpaidAsk: true, abandonedCalls: 2 };
+        const { dependencies, route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => failed) as never });
+        expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(502);
+        expect(dependencies.refundBackendRateLimit).not.toHaveBeenCalled();
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledTimes(6);
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenNthCalledWith(5, serviceClient, { ...LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT, key: USER });
+        expect(dependencies.enforceBackendRateLimit).toHaveBeenNthCalledWith(6, serviceClient, { ...LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT, key: USER });
+      });
+
+      it('answer the message when the second call\'s count is over the allowance: it is counted to it', async () => {
+        const failed = { ok: false, status: 502, body: { error: 'The assistant could not answer.', code: 'LAYOUT_ASSISTANT_FAILED' }, unpaidAsk: true, abandonedCalls: 2 };
+        let asked = 0;
+        const { route } = setup({
+          answerLayoutAssistantMessage: vi.fn(async () => failed) as never,
+          enforceBackendRateLimit: vi.fn(async () => {
+            if (++asked > 4) throw new BackendRateLimitError({ allowed: false, limit: 6, remaining: 0, resetAt: RESET_AT, retryAfterSeconds: 60 } as never);
+            return { allowed: true, resetAt: RESET_AT };
+          }) as never,
+        });
+        expect((await route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(502);
+      });
+
+      it('refuse the next message with the cool-down once either allowance is used, and give back what was counted for it', async () => {
+        for (const scope of [LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT.scope, LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT.scope]) {
+          const used = new BackendRateLimitError({ allowed: false, limit: 6, remaining: 0, resetAt: RESET_AT, retryAfterSeconds: 7_200 } as never);
+          const { dependencies, route } = setup({
+            enforceBackendRateLimit: vi.fn(async (_client: unknown, options: { scope: string }) => {
+              if (options.scope === scope) throw used;
+              return { allowed: true, resetAt: RESET_AT };
+            }) as never,
+            answerLayoutAssistantMessage: notARepeat as never,
+          });
+          const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+          expect(response.status, scope).toBe(429);
+          expect(await response.json()).toMatchObject({ code: 'LAYOUT_ASSISTANT_COOLING_DOWN', retryAfterSeconds: 7_200 });
+          // Nobody is asked: the counts made before the refusal go back.
+          expect(dependencies.refundBackendRateLimit, scope).toHaveBeenCalledWith(serviceClient, unpaidCount);
+          expect(dependencies.refundBackendRateLimit, scope).toHaveBeenCalledTimes(scope === LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT.scope ? 1 : 2);
+          expect(dependencies.answerLayoutAssistantMessage, scope).toHaveBeenCalledWith(expect.objectContaining({ repeatOnly: true }));
+        }
+      });
     });
 
     it('are not counted for a body that is refused unread', async () => {

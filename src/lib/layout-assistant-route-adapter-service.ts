@@ -6,12 +6,13 @@ import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   BackendRateLimitError,
+  LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT,
+  LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT,
   LAYOUT_ASSISTANT_RATE_LIMIT,
   LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT,
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
   refundBackendRateLimit,
-  type BackendRateLimitState,
 } from '@/lib/backend-rate-limit';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
 import { answerLayoutAssistantMessage } from '@/lib/layout-assistant-service';
@@ -34,7 +35,7 @@ export type LayoutAssistantRouteAdapterDependencies = {
   answerLayoutAssistantMessage?: typeof answerLayoutAssistantMessage;
 };
 
-/** Said while the allowance for messages that were charged nothing is used up. The page words it itself, with the minutes. */
+/** Said while an allowance (messages that were charged nothing, calls that were given up) is used up. The page words it itself, with the time. */
 const coolingDown = (error: BackendRateLimitError) =>
   NextResponse.json(
     {
@@ -92,38 +93,68 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
       const body = await readBody(request);
       if (!body.ok) return respond(body.response);
       const { id } = await context.params;
-      // A message that asks a model and is charged nothing costs its sender nothing and may cost
-      // us every call it made. One is counted for each message before anybody is asked, so that
-      // several at once are held to the allowance too, and given back unless that is how it ended.
-      const unpaid = { ...LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT, key: auth.userId };
-      let counted: BackendRateLimitState;
-      try {
-        counted = await resolved.enforceBackendRateLimit(serviceClient, unpaid);
-      } catch (error) {
-        if (error instanceof BackendRateLimitError) return respond(coolingDown(error));
-        logBackendError('failed_to_enforce_layout_assistant_unpaid_limit', { error });
-        return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
-      }
-      try {
-        const { unpaidAsk, ...result } = await resolved.answerLayoutAssistantMessage({
-          supabase: auth.supabase,
-          serviceClient,
-          userId: auth.userId,
-          projectId: id,
-          body: body.value,
-          idempotencyKey: request.headers.get('Idempotency-Key'),
-        });
-        if (unpaidAsk !== true) {
+      // Three counts of what a message can cost us without its sender paying, each made before
+      // anybody is asked, so that several messages at once are held to them too, and given back
+      // unless that is how the message ended:
+      // - a message that asks a model and is charged nothing (no writer answered, the batch was
+      //   refused twice, the layout moved on, it failed);
+      // - a call that was given up at its timeout, in ten minutes and in a day, whatever became of
+      //   the message: Kie may write such a call on and bill it.
+      const ask = { supabase: auth.supabase, serviceClient, userId: auth.userId, projectId: id, body: body.value, idempotencyKey: request.headers.get('Idempotency-Key') };
+      type Count = { limit: { scope: string; key: string; limit: number; windowSeconds: number }; resetAt: string };
+      const giveBack = async (counts: readonly Count[]): Promise<void> => {
+        for (const { limit, resetAt } of counts) {
           try {
-            await resolved.refundBackendRateLimit(serviceClient, { scope: unpaid.scope, key: unpaid.key, windowSeconds: unpaid.windowSeconds, resetAt: counted.resetAt });
+            await resolved.refundBackendRateLimit(serviceClient, { scope: limit.scope, key: limit.key, windowSeconds: limit.windowSeconds, resetAt });
           } catch (error) {
             // The count stays: a creator whose messages work is then nearer the cool-down than they should be.
-            logBackendError('failed_to_refund_layout_assistant_unpaid_limit', { error });
+            logBackendError('failed_to_refund_layout_assistant_allowance', { error, scope: limit.scope });
+          }
+        }
+      };
+      const counts: Count[] = [];
+      for (const allowance of [LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT, LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT, LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT]) {
+        const limit = { ...allowance, key: auth.userId };
+        try {
+          counts.push({ limit, resetAt: (await resolved.enforceBackendRateLimit(serviceClient, limit)).resetAt });
+        } catch (error) {
+          // This message asks nobody: what was counted for it is given back.
+          await giveBack(counts);
+          if (!(error instanceof BackendRateLimitError)) {
+            logBackendError('failed_to_enforce_layout_assistant_allowance', { error, scope: limit.scope });
+            return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+          }
+          // A message that was already answered and paid for is still answered, from the ledger:
+          // the cool-down is for asking a model, and this asks none.
+          try {
+            const repeat = await resolved.answerLayoutAssistantMessage({ ...ask, repeatOnly: true });
+            if (repeat.notARepeat !== true) return respond(NextResponse.json(repeat.body, { status: repeat.status }));
+          } catch (failure) {
+            logBackendError('layout_assistant_repeat_lookup_failed', { error: failure });
+          }
+          return respond(coolingDown(error));
+        }
+      }
+      const [unpaid, ...givenUp] = counts;
+      try {
+        const result = await resolved.answerLayoutAssistantMessage(ask);
+        if (result.unpaidAsk !== true) await giveBack([unpaid]);
+        const abandoned = result.abandonedCalls ?? 0;
+        if (abandoned === 0) await giveBack(givenUp);
+        // One was counted before the message: a second given-up call of it is counted now. Over
+        // the allowance it is counted to the allowance, which is all that is asked of it.
+        for (let more = 1; more < abandoned; more++) {
+          for (const { limit } of givenUp) {
+            try {
+              await resolved.enforceBackendRateLimit(serviceClient, limit);
+            } catch (error) {
+              if (!(error instanceof BackendRateLimitError)) logBackendError('failed_to_count_layout_assistant_given_up_call', { error, scope: limit.scope });
+            }
           }
         }
         return respond(NextResponse.json(result.body, { status: result.status }));
       } catch (error) {
-        // The count stays here too: what the message asked and cost is not known.
+        // The counts stay here too: what the message asked and cost is not known.
         // The service answers its own failures. One it did not foresee is still the assistant's to
         // say, in JSON the page reads, and not the platform's bare page: what became of the layout
         // and the hold is not known here, so it claims nothing about them.

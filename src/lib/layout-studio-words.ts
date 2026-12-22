@@ -67,6 +67,8 @@ export const LAYOUT_STUDIO_WORDS = {
     /** Under an answer once it is charged. */
     cost: (credits: number) => (credits === 1 ? '1 credit' : `${credits} credits`),
     undo: 'Undo this',
+    /** Under the field, while what is typed is longer than a message can be. */
+    tooLong: (limit: number) => `A message can be ${limit.toLocaleString('en-US')} characters at most. Shorten it to send.`,
     retry: 'Try again',
     topUp: 'Top up',
     you: 'You',
@@ -83,6 +85,9 @@ export const LAYOUT_STUDIO_WORDS = {
       exporting: 'A clip is being made. Send it when the export is done.',
       credits: 'You are out of credits. Top up, then send it again.',
       moved: 'The layout changed while this was being worked on. Nothing was changed and no credits were charged. Send it again.',
+      /** The same, where the page was behind the server and has now opened the newer version. */
+      movedLoaded:
+        'The layout was changed somewhere else while this was being worked on, and the newer version is open here now. This message changed nothing and no credits were charged. Send it again.',
       busy: 'This message is still being answered.',
       /**
        * Not a lack of credits: another charge or a render of the creator's is pending, and its
@@ -95,7 +100,9 @@ export const LAYOUT_STUDIO_WORDS = {
       limited: (minutes: number) => `That is a lot of messages. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
       /** Several messages in a row got no answer that could be used: nothing is wrong with the creator's account. */
       coolingDown: (minutes: number) =>
-        `The assistant could not answer several times running, so it is taking a break. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`,
+        `The assistant could not answer several times running, so it is taking a break. Try again in ${
+          minutes === 1 ? 'a minute' : minutes <= 90 ? `${minutes} minutes` : `about ${Math.round(minutes / 60)} hours`
+        }.`,
       notReady: 'The assistant is not available yet.',
       tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',
       failed: 'The assistant could not answer. Nothing was changed and no credits were charged.',

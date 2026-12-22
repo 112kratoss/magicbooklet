@@ -113,6 +113,30 @@ describe("the assistant's panel", () => {
     expect(field.getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('says why Send is held for a message that is too long', () => {
+    const { show, onClose } = studio();
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const field = screen.getByRole('textbox', { name: 'Message the assistant' });
+    expect(document.querySelector('[data-layout-assistant-too-long]')).toBeNull();
+    fireEvent.change(field, { target: { value: 'x'.repeat(2_001) } });
+    expect(screen.getByRole('status').textContent).toBe('A message can be 2,000 characters at most. Shorten it to send.');
+    expect(field.getAttribute('aria-describedby')).toBe(screen.getByRole('status').id);
+  });
+
+  it('gives the focus to the field when "Try again" or "Undo this" is pressed, since the button goes with the press', () => {
+    const { show, assistant, onClose } = studio([
+      { id: 1, role: 'user', text: 'Move June' },
+      { id: 2, role: 'assistant', tone: 'refused', text: 'The assistant could not answer.', retry: true },
+    ]);
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const field = screen.getByRole('textbox', { name: 'Message the assistant' });
+    const again = screen.getByRole('button', { name: 'Try again' });
+    again.focus();
+    fireEvent.click(again);
+    expect(assistant.retry).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
+  });
+
   it('writes what was said as a log, a model\'s words as text and never as markup', () => {
     const { show, onClose } = studio([
       { id: 1, role: 'user', text: 'Move June\nto the door' },

@@ -46,7 +46,17 @@ export type LayoutAssistantAskResult =
       inputTokens: number | null;
       outputTokens: number | null;
     }
-  | { ok: false; writer: LayoutAssistantWriterId; failure: LayoutAssistantAskFailure; status: number | null };
+  | {
+      ok: false;
+      writer: LayoutAssistantWriterId;
+      failure: LayoutAssistantAskFailure;
+      status: number | null;
+      /**
+       * Kie's `credits_consumed` where an answer that could not be used names one (an answer cut
+       * short, or with no text): it is billed all the same. Absent where there was no answer.
+       */
+      creditsConsumed?: number | null;
+    };
 
 export type LayoutAssistantAskFunction = (writer: LayoutAssistantWriterId, ask: LayoutAssistantAsk) => Promise<LayoutAssistantAskResult>;
 
@@ -80,7 +90,13 @@ function readAnswer(writer: LayoutAssistantWriterId, data: unknown): { text: str
 
 /** Asks one writer once. It never throws: a failure is an answer the service acts on. */
 export const askLayoutAssistantWriter: LayoutAssistantAskFunction = async (writer, ask) => {
-  const failed = (failure: LayoutAssistantAskFailure, status: number | null = null): LayoutAssistantAskResult => ({ ok: false, writer, failure, status });
+  const failed = (failure: LayoutAssistantAskFailure, status: number | null = null, creditsConsumed: number | null = null): LayoutAssistantAskResult => ({
+    ok: false,
+    writer,
+    failure,
+    status,
+    ...(creditsConsumed === null ? {} : { creditsConsumed }),
+  });
   const apiKey = process.env.KIE_AI_API_KEY;
   if (!apiKey) {
     logBackendError('layout_assistant_provider_key_missing', { writer });
@@ -105,8 +121,10 @@ export const askLayoutAssistantWriter: LayoutAssistantAskFunction = async (write
     const data: unknown = await response.json().catch(() => null);
     const answer = readAnswer(writer, data);
     if (answer.failure) {
-      logBackendError('layout_assistant_unexpected_answer', { writer, failure: answer.failure, answer: JSON.stringify(data).slice(0, 500) });
-      return failed(answer.failure, response.status);
+      const creditsConsumed = isRecord(data) ? count(data.credits_consumed) : null;
+      logBackendError('layout_assistant_unexpected_answer', { writer, failure: answer.failure, creditsConsumed, answer: JSON.stringify(data).slice(0, 500) });
+      // What it cost is kept where Kie says: an answer that was cut short is billed, whoever answers after.
+      return failed(answer.failure, response.status, creditsConsumed);
     }
     return {
       ok: true,

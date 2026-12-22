@@ -831,6 +831,30 @@ export const LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/**
+ * Calls of the layout assistant's that were given up at their timeout, whatever became of the
+ * message: Kie may write such a call on and bill it, and says nothing of what. Counted apart from
+ * the messages nobody paid for, because a message that is charged can hold one too (the first
+ * writer is given up, the second answers). Six calls in ten minutes is three messages in which
+ * both writers were given up, a bad patch at Kie after which waiting is the right thing anyway,
+ * and 24 a day; of 21 honest calls measured on 2026-12-22 none came near the 45 s a call is
+ * waited for. A given-up call that wrote on for four minutes would cost about 8.5 Kie credits, so
+ * an account can cost about 200 Kie credits a day this way at the most, about a dollar. The route
+ * counts one before anybody is asked, gives it back when no call was given up, and counts the
+ * second one of a message after it.
+ */
+export const LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT = {
+  scope: 'layout:assistant:given-up',
+  limit: 6,
+  windowSeconds: 10 * 60,
+} as const;
+
+export const LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT = {
+  scope: 'layout:assistant:given-up:day',
+  limit: 24,
+  windowSeconds: 24 * 60 * 60,
+} as const;
+
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {
   scope: 'workflow-assistant',
   limit: 30,

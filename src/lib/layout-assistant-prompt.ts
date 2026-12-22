@@ -17,9 +17,9 @@
 
 import { describeLayoutOperations, layoutCatalogueOverview, searchLayoutCatalogue, type LayoutCatalogueKind } from './layout-agent-catalogue';
 import { reportShots, viewLayout, type LayoutAgentReport } from './layout-agent-view';
-import { LAYOUT_ASSISTANT_LIMITS, layoutAssistantReplyText, type LayoutAssistantTurn } from './layout-assistant';
+import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_WITHHELD_OPS, layoutAssistantReplyText, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutDoc } from './layout-doc-limits';
-import { LAYOUT_LIMITS } from './layout-doc-limits';
+import { LAYOUT_COLOR_PATTERN, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOpError } from './layout-ops';
 import { LAYOUT_OP_NAMES } from './layout-op-schemas';
 
@@ -46,6 +46,8 @@ function brief(node: Json, depth = 0): string {
       return low !== undefined && high !== undefined ? `${low}..${high}` : node.type === 'integer' ? 'int' : 'num';
     }
     case 'string':
+      // A colour is said as what it must look like: "red" is refused, and costs the correction.
+      if (node.pattern === LAYOUT_COLOR_PATTERN.source) return '"#rrggbb"';
       return node.pattern === ID_PATTERN ? 'id' : typeof node.maxLength === 'number' ? `text<=${node.maxLength}` : 'text';
     case 'array':
       return `[${brief((node.items ?? {}) as Json, depth + 1)}]${typeof node.maxItems === 'number' ? `<=${node.maxItems}` : ''}`;
@@ -63,7 +65,7 @@ function brief(node: Json, depth = 0): string {
 
 /** Every operation on a line: `name(fields) - what it does. Notes.` */
 function operationLines(): string[] {
-  return describeLayoutOperations(LAYOUT_OP_NAMES).map((operation) => {
+  return describeLayoutOperations(LAYOUT_OP_NAMES.filter((name) => !LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name))).map((operation) => {
     const required = new Set(operation.required);
     const fields = Object.entries(operation.fields as Record<string, Json>).map(
       ([name, field]) => `${name}${required.has(name) ? '' : '?'}: ${brief(field, 1)}`,
@@ -132,7 +134,8 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'Marks: a mark says where an entity is at a time and how it gets there (gait). An entity with no marks stands where it is. If its first mark is after 0 s it waits until then. A person walks at about 1.4 m/s, jogs at 3 and runs at up to 9: give each move the time its distance takes at that gait, since a move nobody could make in the time is refused. The shots of a scene share its marks.',
     'Camera: set_camera for a camera that does not move, frame_subject to frame subjects by shot size, apply_camera_move for a classic move, or camera keys of your own (lookAt aims at an entity or a point). The camera stays above the ground.',
     'The open shot is named under REQUEST. "The shot" and "the camera" mean that one unless the creator names another.',
-    `Limits: ${LAYOUT_LIMITS.entitiesPerScene} entities a scene, ${LAYOUT_LIMITS.shotsPerScene} shots a scene, ${LAYOUT_LIMITS.scenes} scenes, a shot of ${LAYOUT_LIMITS.shotDurationMinS} to ${LAYOUT_LIMITS.shotDurationMaxS} s. If a request cannot fit, do the nearest thing that does and say what you left out.`,
+    'One shot: the studio shows the open shot of its scene and cannot open another yet, so you cannot make a new shot or a new scene. Asked for one (a second shot, a close-up as its own shot, a new scene), send no operations for it and say in reply that the studio shows one shot for now, and what you can do in this shot instead (reframe it, move its camera, change its length).',
+    `Limits: ${LAYOUT_LIMITS.entitiesPerScene} entities a scene, a shot of ${LAYOUT_LIMITS.shotDurationMinS} to ${LAYOUT_LIMITS.shotDurationMaxS} s. If a request cannot fit, do the nearest thing that does and say what you left out.`,
     'If REPORT shows a problem the request did not ask about, leave it alone, and mention it in reply only when your change caused it.',
     '',
     'OPERATIONS (name(fields) - what it does; "?" marks a field you may leave out; "id" is an id as above; a..b is a range)',
@@ -158,10 +161,13 @@ export interface LayoutAssistantView {
 }
 
 /**
- * The layout as one message can hold it. Whole with its marks where that fits; else the open
- * shot's scene with its marks and the other scenes as counts; else that scene with its marks
- * counted, not given. A model that needs a mark it was not given asks the creator: there is no
- * second question in a message.
+ * The layout as one message can hold it. The open scene's marks and camera keys come first: a
+ * message is nearly always about the open shot, and a model that is not shown a mark cannot move
+ * it (a view with none asked for gives none at all once the whole layout has more than 120). So:
+ * whole, where every mark fits; else whole with the open scene's marks; else the open scene alone
+ * with its marks; else that scene with the open shot's camera keys and its entities' marks; else
+ * with the camera keys alone; else with everything counted. A model that needs a mark it was not
+ * given asks the creator: there is no second question in a message.
  */
 export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string): LayoutAssistantView {
   const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === askedShotId)) ?? doc.scenes[0]!;
@@ -172,29 +178,45 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string): La
       ? `The other scenes are not shown: ${others.map((other) => `${other.id} (${other.entities.length} entities, ${other.shots.length} shots)`).join(', ')}.`
       : null;
   const fits = (json: string) => json.length <= LAYOUT_ASSISTANT_LIMITS.viewCharacters;
-  const marksLine = (view: ReturnType<typeof viewLayout>): string | null =>
-    view.marksOmitted > 0 || view.marksOnRequest ? 'Marks and camera keys are counted (mark_count, key_count) and not all given.' : null;
+  const entityIds = scene.entities.map((entity) => entity.id);
+  const sceneIds = [...entityIds, ...scene.shots.map((shot) => shot.id)];
+  const SOME = 'Marks and camera keys are counted (mark_count, key_count) and not all given.';
+  const OPEN_SHOT = 'Marks and camera keys are counted (mark_count, key_count); those of the open shot and of its scene\'s entities are given.';
+  const CAMERA = 'Marks and camera keys are counted (mark_count, key_count); only the open shot\'s camera keys are given.';
+  const NONE = 'Marks and camera keys are counted (mark_count, key_count) and not given.';
+  /** What a view says of its own marks: nothing where all it was asked for are in it. */
+  const short = (view: ReturnType<typeof viewLayout>, line: string): string | null => (view.marksOmitted > 0 || view.marksOnRequest ? line : null);
 
   let json: string | null = null;
   let leftOut: string[] = [];
-  const whole = viewLayout(doc);
-  const tries: Array<() => { view: ReturnType<typeof viewLayout>; lines: Array<string | null> }> = [
-    () => ({ view: whole, lines: [marksLine(whole), whole.scenesShortened.length > 0 ? othersLine : null] }),
+  const tries: Array<() => { view: ReturnType<typeof viewLayout>; lines: Array<string | null> } | null> = [
     () => {
-      const view = viewLayout(doc, { sceneId: scene.id });
-      return { view, lines: [marksLine(view), othersLine] };
+      const view = viewLayout(doc);
+      // A layout with more marks than a view gives unasked gives none: that is not this try.
+      return view.marksOnRequest ? null : { view, lines: [short(view, SOME), view.scenesShortened.length > 0 ? othersLine : null] };
     },
     () => {
-      const view = viewLayout(doc, { sceneId: scene.id, marksOf: [] });
-      return { view, lines: ['Marks and camera keys are counted (mark_count, key_count) and not given.', othersLine] };
+      // The scene whose marks are asked for is the one a view too large keeps whole.
+      const view = viewLayout(doc, { marksOf: sceneIds });
+      const shortened = view.scenesShortened.length > 0;
+      return { view, lines: [others.length > 0 ? 'Marks and camera keys are given for the open scene and counted for the others.' : short(view, SOME), shortened ? othersLine : null] };
     },
+    () => {
+      const view = viewLayout(doc, { sceneId: scene.id, marksOf: sceneIds });
+      return { view, lines: [short(view, SOME), othersLine] };
+    },
+    () => ({ view: viewLayout(doc, { sceneId: scene.id, marksOf: [shotId, ...entityIds] }), lines: [OPEN_SHOT, othersLine] }),
+    () => ({ view: viewLayout(doc, { sceneId: scene.id, marksOf: [shotId] }), lines: [CAMERA, othersLine] }),
+    () => ({ view: viewLayout(doc, { sceneId: scene.id, marksOf: [] }), lines: [NONE, othersLine] }),
   ];
   for (const attempt of tries) {
-    const { view, lines } = attempt();
-    const text = JSON.stringify(view.scenes);
+    const tried = attempt();
+    if (tried === null) continue;
+    const text = JSON.stringify(tried.view.scenes);
     if (!fits(text)) continue;
+    // A view that held none of the marks asked of it is the next try's to say.
     json = text;
-    leftOut = lines.filter((line): line is string => line !== null);
+    leftOut = tried.lines.filter((line): line is string => line !== null);
     break;
   }
   return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId]) };

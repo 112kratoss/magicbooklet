@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { searchLayoutCatalogue } from '@/lib/layout-agent-catalogue';
-import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
+import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_WITHHELD_OPS } from '@/lib/layout-assistant';
 import {
   LAYOUT_ASSISTANT_AXES_WORDS,
   buildLayoutAssistantRepairPrompt,
@@ -30,12 +30,30 @@ describe('what the layout assistant\'s model is told, once', () => {
 
   it('names every operation with its fields, as the server\'s parser has them', () => {
     const lines = system.split('\n');
-    for (const name of LAYOUT_OP_NAMES) expect(lines.some((line) => line.startsWith(`${name}(`)), name).toBe(true);
+    for (const name of LAYOUT_OP_NAMES) {
+      expect(lines.some((line) => line.startsWith(`${name}(`)), name).toBe(!LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name));
+    }
     const addMark = lines.find((line) => line.startsWith('add_mark('))!;
     expect(addMark).toContain('add_mark(shotId: id, entityId: id, mark: {time: 0..60, x: -500..500, z: -500..500, y?: 0..300, gait: stand|walk|jog|run|sit|lie|crouch|gesture|fall');
     // What a schema cannot say rides with it.
     expect(addMark).toContain('x and z are where the entity is at that time, not a distance to move.');
     expect(lines.find((line) => line.startsWith('set_camera('))).toContain('Give either lookAt or both panDeg and tiltDeg, not both.');
+  });
+
+  // Page review of 1153: "add a second shot" was applied, charged, and shown to nobody, since
+  // the studio has no way to open another shot or scene.
+  it('offers no operation that makes a shot or a scene, and says what to answer when asked for one', () => {
+    expect(LAYOUT_ASSISTANT_WITHHELD_OPS).toEqual(['create_shot', 'create_scene']);
+    expect(system).not.toContain('create_shot(');
+    expect(system).not.toContain('create_scene(');
+    expect(system).toContain('you cannot make a new shot or a new scene');
+    expect(system).toContain('say in reply that the studio shows one shot for now');
+    // No limit of shots or scenes is named: there is nothing to count up to.
+    expect(system).not.toMatch(/shots a scene|\d+ scenes/u);
+  });
+
+  it('says what a colour looks like, so "red" is not sent and refused', () => {
+    expect(system.split('\n').find((line) => line.startsWith('add_entity('))).toContain('color?: "#rrggbb"');
   });
 
   it('holds every id an operation can name, so nothing has to be looked up', () => {
@@ -94,6 +112,55 @@ describe('the layout as one message can hold it', () => {
     expect(viewLayoutForAssistant(buildSampleLayout()).shotId).toBe('shot-1');
   });
 
+  // Page review of 1153: past 120 marks in the whole layout the model was given no mark and no
+  // camera key at all, not even the open scene's, and could only replace a list it was never shown.
+  it('gives the open scene\'s marks and camera keys in a layout with more marks than a view gives unasked', () => {
+    let doc = createLayoutDoc({ name: 'Busy' });
+    for (let person = 0; person < 13; person++) {
+      doc = after(
+        doc,
+        { op: 'add_entity', sceneId: 'sc1', entityId: `p${person}`, assetId: 'person.man', x: person * 2, z: 0 },
+        {
+          op: 'set_marks',
+          shotId: 'sh1',
+          entityId: `p${person}`,
+          marks: Array.from({ length: 10 }, (_, index) => ({ time: index * 0.5, x: person * 2 + (index % 2) * 0.2, z: 0, gait: 'walk' })),
+        },
+      );
+    }
+    const view = viewLayoutForAssistant(doc, 'sh1');
+    expect(view.json!.length).toBeLessThanOrEqual(LAYOUT_ASSISTANT_LIMITS.viewCharacters);
+    const scenes = JSON.parse(view.json!) as Array<{ entities: Array<{ entity_id: string; mark_count?: number; marks?: Array<{ mark_id: string }> }> }>;
+    const people = scenes[0].entities.filter((entity) => entity.entity_id.startsWith('p'));
+    expect(people).toHaveLength(13);
+    // 130 marks: every one is there, with the id an operation names it by.
+    expect(people.every((entity) => entity.marks?.length === 10)).toBe(true);
+    expect(people[3].marks![2].mark_id).toMatch(/^p3\.m\d+$/u);
+    expect(view.leftOut).toEqual([]);
+  });
+
+  it('keeps the open shot\'s camera keys when the scene\'s marks do not all fit', () => {
+    let doc = createLayoutDoc({ name: 'Crowd' });
+    for (let person = 0; person < 12; person++) {
+      doc = after(
+        doc,
+        { op: 'add_entity', sceneId: 'sc1', entityId: `p${person}`, assetId: 'person.man', x: person * 2, z: 0 },
+        {
+          op: 'set_marks',
+          shotId: 'sh1',
+          entityId: `p${person}`,
+          marks: Array.from({ length: 60 }, (_, index) => ({ time: index * 0.1, x: person * 2 + (index % 2) * 0.05, z: 0, gait: 'walk' })),
+        },
+      );
+    }
+    doc = after(doc, { op: 'apply_camera_move', shotId: 'sh1', presetId: 'slow-push-in', subjectId: 'p0' });
+    const view = viewLayoutForAssistant(doc, 'sh1');
+    // The whole view, as text: the open shot's camera keys are in it by their ids, and the people's marks are counted.
+    expect(view.json).toMatch(/"mark_id":"sh1\.c\d+"/u);
+    expect(view.json).not.toMatch(/"mark_id":"p0\.m/u);
+    expect(view.leftOut.join(' ')).toContain('only the open shot\'s camera keys are given');
+  });
+
   it('counts the marks it cannot hold, and says so', () => {
     // Twelve people with sixty marks each: far past what one message holds.
     let doc = createLayoutDoc({ name: 'Crowd' });
@@ -114,7 +181,7 @@ describe('the layout as one message can hold it', () => {
     expect(view.json!.length).toBeLessThanOrEqual(LAYOUT_ASSISTANT_LIMITS.viewCharacters);
     expect(view.leftOut.join(' ')).toContain('Marks and camera keys are counted');
     const scenes = JSON.parse(view.json!) as Array<{ entities: Array<{ mark_count: number }> }>;
-    expect(scenes[0].entities.every((entity) => entity.mark_count === 60)).toBe(true);
+    expect(scenes[0].entities.filter((entity) => entity.mark_count !== undefined).every((entity) => entity.mark_count === 60)).toBe(true);
   });
 
   it('gives the open shot\'s scene and counts the others, when all of them do not fit', () => {
