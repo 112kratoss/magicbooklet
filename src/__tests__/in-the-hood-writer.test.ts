@@ -12,9 +12,12 @@ const INPUT: AnimeStudioWriteInput = {
   idea: 'Baron Teacup', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
 };
 const MEMBER = { sourceNames: ['Baron Teacup'], screenName: 'THE PORCELAIN LORD', look: 'A white porcelain head with blue glaze, a velvet coat, layered gold chains.', realPerson: false };
+const sceneAt = (place: number) => `At place ${place}, THE PORCELAIN LORD pours tea for a neighbour. It comes out cold.`;
 const CASTING = {
   title: 'THE PORCELAIN LORD on the block', sourceWorks: [], cast: [MEMBER],
+  // One field for a clip of one scene, and one for each scene of a longer clip.
   scene: 'THE PORCELAIN LORD strolls down a busy street at sunset and points at the lens.',
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`scene${index + 1}`, sceneAt(index + 1)])),
   drawsFrame: false, framePrompt: 'A real phone photo of THE PORCELAIN LORD on a busy street at sunset.',
 };
 
@@ -117,6 +120,31 @@ describe('In the Hood\'s writer', () => {
     for (const [seconds, count, each] of [[10, 3, '3 to 4'], [15, 4, '3 to 4'], [30, 7, '4 to 5'], [45, 10, '4 to 5']] as const) {
       expect(await asked(seconds)).toEqual([`${count} short scenes`, `${count} short scenes`, 'one shot for each scene', `${each} seconds`]);
     }
+  });
+
+  // Asked for seven scenes in one text, a real model wrote one (2026-12-23), and the film was planned
+  // as seven angles of it: thirty seconds of one peach, at the price of seven scenes.
+  it('asks for each scene in a field of its own, and again when one is left out', async () => {
+    const asked = async (durationSeconds: number, casting = {}) => {
+      const { scene, call } = await write(casting, { durationSeconds });
+      const { required, properties } = call.mock.calls[0][2]?.responseSchema as { required: string[]; properties: object };
+      const fields = required.filter((field) => field.startsWith('scene'));
+      expect(Object.keys(properties).filter((field) => field.startsWith('scene'))).toEqual(fields);
+      return { fields, scene: scene.scene, told: call.mock.calls[0][0], brief: call.mock.calls[1][1] };
+    };
+    const seven = [1, 2, 3, 4, 5, 6, 7];
+    const long = await asked(30);
+    expect(long.fields).toEqual(seven.map((place) => `scene${place}`));
+    expect(long.told).toMatch(/^scene1 to scene7: the 7 scenes in the order they are shown, each in its own field/m);
+    expect(long.scene).toBe(seven.map(sceneAt).join('\n'));
+    expect(long.brief.startsWith(long.scene)).toBe(true);
+    for (const left of ['', ' ', undefined]) {
+      expect(await write({ scene5: left }, { durationSeconds: 30 }).catch((error: unknown) => error), String(left)).toBeInstanceOf(AnimeStudioWriterError);
+    }
+    const short = await asked(5);
+    expect(short.fields).toEqual(['scene']);
+    expect(short.told).toMatch(/^scene: the scene, three sentences/m);
+    expect(short.scene).toBe(CASTING.scene);
   });
 
   it('puts every scene in a place of its own, and keeps the character the same in all of them', async () => {

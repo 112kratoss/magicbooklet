@@ -40,7 +40,7 @@ const REFUSED_BY = {
 async function open(body: StudioRow, casting: Record<string, unknown> = {}) {
   models.asked = [];
   models.casting = {
-    title: 'On the block', sourceWorks: [], scene: 'THE NEW FACE strolls down a busy street at sunset.', drawsFrame: true,
+    title: 'On the block', sourceWorks: [], scene1: 'THE NEW FACE strolls down a busy street at sunset.', scene2: 'THE NEW FACE gets a haircut.', scene3: 'THE NEW FACE loses at chess.', drawsFrame: true,
     framePrompt: 'THE NEW FACE on a busy street.', cast: [{ sourceNames: [], screenName: 'THE NEW FACE', look: 'Short hair, chains.', realPerson: false }],
     ...casting,
   };

@@ -139,7 +139,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     SOURCE_WORKS_RULE,
     '- Here it also takes the show, film or game the character comes from when nobody named it, and every artist, song, producer and clothes brand that was typed or is seen in the picture.',
     '',
-    `scene: ${several ? `the ${count} scenes in the order they are shown, two sentences each` : 'the scene, three sentences'}, present tense, naming the character only by screenName. ${several ? 'The first sentence of each' : 'It'} says where it is, who is there and what small thing is going on; ${several ? 'the second' : 'then'} what the character does about it and how that pays off.`,
+    `${several ? `scene1 to scene${count}: the ${count} scenes in the order they are shown, each in its own field, two sentences each` : 'scene: the scene, three sentences'}, present tense, naming the character only by screenName. ${several ? 'The first sentence of each' : 'It'} says where it is, who is there and what small thing is going on; ${several ? 'the second' : 'then'} what the character does about it and how that pays off.`,
     `- The places are ordinary ones, all on or near one block${several ? ', a different one each time' : ''}: a corner shop, a stoop, a court behind a fence, a barber's chair, a chess table in the park, a fruit stand, a laundromat, a bus stop, a kitchen, a rooftop with washing lines, a cookout in a back yard, an open hydrant on a hot day, a stairwell with a broken lift. Choose those that give this character the best thing to do. Signs, plates and prints are blurred or turned away: no words anyone could read, no brands, no logos.`,
     `- ${several ? 'Each scene is' : 'It is'} one gag, clear at a glance: something that goes on on any block (a haircut, washing day, a heat wave, a power cut, a cookout, a long wait for the bus, a game of cards or chess, a street game, moving a sofa, an afternoon with nothing to do), and what becomes of it because it is them. Build it on something the people who love them would name at once: a power, an appetite, a weakness, a habit, a look${several ? ', another one in every scene' : ''}. Then let it turn once more: it works too well, it backfires, or a neighbour gets the better of them. It harms nobody.`,
     '- Three of the kind meant, and never to be used: a vampire gets a haircut and the barber works from memory, since the mirror is empty; a thunder god sits on the stoop with everybody\'s radio plugged into him; a creature with eight arms plays four games of chess and loses them all. Reaching, lifting or fetching something for somebody is a chore, not a gag.',
@@ -219,6 +219,7 @@ export async function writeInTheHoodScene(
     aspectRatios: IN_THE_HOOD_ASPECT_RATIOS,
     ...(pictures.length ? { fields: { pictureShows: { type: 'string', enum: [...PICTURE_SHOWS] } }, read: readPicture } : {}),
     alwaysDraws: true,
+    scenes: count,
     // Told to the brief's writer as the creator's own wishes. Only what is there: a thing named to
     // be left out is a thing named to the video model.
     direction: [
