@@ -9,7 +9,6 @@ import { Button, StatusCallout } from '@/components/DesignSystem';
 import { openCreditTopUp } from '@/lib/credit-top-up';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-mark';
-import { createLayoutAssistantClient } from '@/lib/layout-assistant-client';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { createLayoutStudioAssistant, layoutAssistantIsOffered, type LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
@@ -183,7 +182,8 @@ function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?
   const assistant = createLayoutStudioAssistant({
     store,
     saves,
-    send: createLayoutAssistantClient(),
+    // By the studio's one api object, as every request of the studio's is.
+    send: api.assistant,
     // A short balance is sold credits on the page, as the creators do (owner, 2026-11-02). The sheet
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),

@@ -64,7 +64,12 @@ function readAnswer(body: Body): LayoutAssistantAnswer | null {
   };
 }
 
-export function createLayoutAssistantClient(fetchImpl: Fetch = (input, init) => fetch(input, init)) {
+/**
+ * The call, by the way of asking it is given. The studio gives it its api object's own
+ * (`createLayoutStudioApi`, which is where it is made): it is never made beside that with a
+ * `fetch` of its own, or it would not carry what the studio's other requests do.
+ */
+export function createLayoutAssistantClient(fetchImpl: Fetch) {
   return async function sendLayoutAssistantMessage(layoutId: string, request: LayoutAssistantRequest, idempotencyKey: string): Promise<LayoutAssistantSendAnswer> {
     if (!LAYOUT_ASSISTANT_KEY_PATTERN.test(idempotencyKey)) return { ok: false, reason: 'refused' };
     let response: Response;

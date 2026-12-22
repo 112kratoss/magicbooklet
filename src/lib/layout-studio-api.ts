@@ -1,6 +1,7 @@
 // The studio's calls to the layout routes (`/api/layouts`, `/api/layouts/[id]`), from the browser.
 // Same-origin requests on the session's own cookie. An answer is read without throwing and turned
 // into what the save coordinator acts on: stored, a newer copy exists, or not stored and why.
+import { createLayoutAssistantClient, type LayoutAssistantSend } from './layout-assistant-client';
 import type { LayoutDoc } from './layout-doc-limits';
 import { layoutUtf8Bytes } from './layout-projects';
 import { readJsonResponse } from './read-json-response';
@@ -92,6 +93,12 @@ export interface LayoutStudioApi {
    * its own, so a try whose answer was lost asks this before it records the clip again.
    */
   findExport(id: string, clipPath: string): Promise<LayoutExportLookup>;
+  /**
+   * A message to the layout's assistant (`POST /api/layouts/[id]/assistant`, layout-assistant-client.ts).
+   * It is here, and sent by this object's one way of asking, so whatever these requests carry
+   * (the session's sign-in) it carries too: the studio has no second way to reach its routes.
+   */
+  assistant: LayoutAssistantSend;
 }
 
 /**
@@ -161,6 +168,7 @@ export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(
   };
 
   return {
+    assistant: createLayoutAssistantClient(fetchImpl),
     create: (input, options) => send('/api/layouts', 'POST', input, options),
     save: (id, input, options) => send(`/api/layouts/${encodeURIComponent(id)}`, 'PATCH', input, options),
     async recordExport(id, report) {
