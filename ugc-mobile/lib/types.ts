@@ -23,6 +23,7 @@ export type {
 } from './public-search-policy/search-starter';
 import type { RemixInputSlot } from './remix-input-slots/remix-input-slots';
 import type { RemixCredit } from './remix-credit/remix-credit';
+import type { PostMediaCreation } from './multi-creation-post-policy/multi-creation-post-policy';
 
 export type CreatorToolId = 'image' | 'video' | 'motion';
 
@@ -1026,6 +1027,11 @@ export interface ShowcaseMediaItem {
   height: number | null;
   durationSeconds: number | null;
   sortOrder: number;
+  /**
+   * On a post of several creations (owner, 2026-12-22): the creation this place shows, with its
+   * model and settings. Absent on every other post, and on a place whose creation was deleted.
+   */
+  creation?: PostMediaCreation | null;
 }
 
 export interface ShowcaseRecommendationMetadata {

@@ -232,6 +232,8 @@ import { useViewerPlaybackGate } from '@/lib/use-viewer-playback-gate';
 import { useStableSignedUrl } from '@/lib/use-stable-signed-url';
 import { verticalHitSlop } from '@/lib/hit-target';
 import { buildReelList, closeReachedNoteSets } from '@/lib/reel-note-sets';
+import { immersiveItemForCreation } from '@/lib/post-creations';
+import type { PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { changeViewerPage, initialViewerPosition, isDetailsPageCovering, pickViewerItemAfterRemoval, resolveViewerPosition, settleViewerItem, slidePageKey, type ViewerPosition } from '@/lib/viewer-position';
 
 type ViewerParams = {
@@ -1550,6 +1552,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       const started = await startShowcaseRemix({
         api,
         postId: showcasePostId,
+        // Named for a post of several creations, where it is the one in view (the rail hands the
+        // post over read as that creation); a post with a creation of its own is read by the post.
+        generationId: item.generationId,
         claimFreeUnlock: item.remixAccess === 'free-unlock',
         onSourceReadable: remixLaunch.sourceReadable,
       });
@@ -2905,6 +2910,11 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
     if (!active) return;
     onActiveChromeShift?.(chromeShift);
   }, [active, chromeShift, onActiveChromeShift]);
+  // On a post of several creations the details page's Remix starts from the creation that was in
+  // view when it was opened: the media page the slide remembers (`lib/post-creations.ts`).
+  const rememberedMediaPage = pages.find((page) => slidePageKey(page) === mediaPageKey);
+  const rememberedMedia = rememberedMediaPage?.type === 'media' ? rememberedMediaPage.mediaItem : null;
+  const recreateFromDetails = (target: ImmersivePreviewItem) => onRecreate(immersiveItemForCreation(target, rememberedMedia));
   // Details pauses the remembered media page without discarding its frame.
   const preparedMediaIndex = currentPageIsDetails
     ? Math.max(0, pages.findIndex((page) => slidePageKey(page) === mediaPageKey))
@@ -3152,7 +3162,8 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             onActionsOpen={openActions}
             onComments={openComments}
             onCreatorOpen={onCreatorOpen}
-            onRecreate={onRecreate}
+            onRecreate={page.type === 'details' ? recreateFromDetails : onRecreate}
+            remixCreation={page.type === 'details' ? rememberedMedia?.creation ?? null : null}
             onSave={onSave}
             onDoubleTapSave={saveFromDoubleTap}
             onShare={onShare}
@@ -3352,6 +3363,7 @@ function MediaSlidePage({
   onCreatorOpen,
   onDoubleTapSave,
   onRecreate,
+  remixCreation = null,
   onSave,
   onShare,
   onShowMedia,
@@ -3387,6 +3399,8 @@ function MediaSlidePage({
   onCreatorOpen?: (item: ImmersivePreviewItem) => void;
   onDoubleTapSave: (position: DoubleTapSavePosition) => void;
   onRecreate: (item: ImmersivePreviewItem) => void;
+  /** For the details page of a post of several creations: the creation its Remix starts from. */
+  remixCreation?: PostMediaCreation | null;
   onSave: (item: ImmersivePreviewItem) => void;
   onShare: (item: ImmersivePreviewItem) => void;
   /** The details page's way back: the media page of the same slide. */
@@ -3424,6 +3438,7 @@ function MediaSlidePage({
           onComments={onComments}
           onCreatorOpen={onCreatorOpen}
           onRecreate={onRecreate}
+          remixCreation={remixCreation}
           onSave={onSave}
           onShare={onShare}
           remixLoading={remixLoading}

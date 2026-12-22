@@ -116,6 +116,7 @@ import {
   type TemplateReportReason,
 } from './media-templates';
 import type { CreatorPayoutMethod } from './creator-payout-policy/creator-payout-policy';
+import type { PostCreationDraftResponse } from './post-together-composer';
 import type {
   SupportConversationResponse,
   SupportMessageRequest,
@@ -2023,10 +2024,12 @@ export function createApiClient({
       }),
     recordSaverNotice: () =>
       request<SaverNoticeResponse>('/api/profile/saver-notice', { method: 'POST' }),
-    remixShowcasePost: (postId: string) =>
+    // `generationId` names the creation in view on a post of several creations; a post-only
+    // request to such a post starts from its first.
+    remixShowcasePost: (postId: string, generationId?: string | null) =>
       request<{ success: boolean; redirectTo?: string; prefill?: { prompt?: string; settings?: unknown } }>('/api/showcase/remix', {
         method: 'POST',
-        body: JSON.stringify({ postId }),
+        body: JSON.stringify(generationId ? { postId, generationId } : { postId }),
       }),
     getRemixSourceBundle: (generationId: string, options: { postId?: string | null } = {}) =>
       request<RemixSourceBundle>(`/api/remix-source${buildQuery({ id: generationId, postId: options.postId })}`),
@@ -2065,6 +2068,9 @@ export function createApiClient({
      * `idempotencyKey` is the composed post's key (`lib/post-create-key.ts`): the server makes the
      * post under it and answers a retry with that post, so a lost answer pressed again makes one.
      */
+    // The composer's read of the creations chosen for one post, through the publish's own checks.
+    getPostCreationDraft: (generationIds: readonly string[]) =>
+      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({ generationIds: generationIds.join(',') })}`),
     createPost: (body: FormData, idempotencyKey?: string) =>
       request<CreatePostResponse>('/api/posts', {
         method: 'POST',

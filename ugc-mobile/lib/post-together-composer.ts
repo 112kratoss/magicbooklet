@@ -1,0 +1,101 @@
+import {
+  MULTI_CREATION_FORM_FIELD,
+  MULTI_CREATION_MAX_ITEMS,
+  MULTI_CREATION_MIN_ITEMS,
+  MULTI_CREATION_WORDS,
+  suggestMultiCreationTitle,
+  type PostMediaCreation,
+} from './multi-creation-post-policy/multi-creation-post-policy';
+import { readPostVisibilityChoice, type PostVisibilityChoice } from './post-publish-policy/post-visibility';
+import type { ShowcaseMediaItem } from './types';
+
+/**
+ * The app's composer of a post of several creations (owner, 2026-12-22), as far as it can be
+ * worked out without a screen: the link it opens on, the strip it draws, and what it sends.
+ * Everything such a post is made of comes from the creations on the server (its media, its Made
+ * with, its recipe), so a create sends their ids and the words, and an edit the words alone.
+ */
+
+/** One creation of the strip: a picture where it has one, its kind, and its label. */
+export interface PostTogetherItem {
+  generationId: string;
+  mediaKind: 'image' | 'video';
+  previewUrl: string | null;
+  creation: PostMediaCreation;
+}
+
+/** The answer of `GET /api/posts/creation-draft`. */
+export interface PostCreationDraftResponse {
+  success: boolean;
+  items: PostTogetherItem[];
+  suggestedTitle: string;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The creations a composer link names (`?generationIds=a,b,c`): 2 to 5 different ids, or null. */
+export function readPostTogetherIds(param: string | string[] | undefined): string[] | null {
+  const raw = Array.isArray(param) ? param[0] : param;
+  if (!raw) return null;
+  const ids = raw.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean);
+  if (ids.length < MULTI_CREATION_MIN_ITEMS || ids.length > MULTI_CREATION_MAX_ITEMS) return null;
+  if (ids.some((id) => !UUID_PATTERN.test(id)) || new Set(ids).size !== ids.length) return null;
+  return ids;
+}
+
+/** The items with one moved a step earlier or later; unchanged at either end. */
+export function movePostTogetherItem<T>(items: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return [...items];
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item as T);
+  return next;
+}
+
+/** The title a composer suggests for the creations in this order. */
+export function suggestPostTogetherTitle(items: readonly PostTogetherItem[], maxLength: number): string {
+  return suggestMultiCreationTitle(items.map((item) => item.creation.modelLabel)).slice(0, maxLength);
+}
+
+/** What a create sends: the creations' ids in order, the words, and who can see the post. */
+export function buildPostTogetherFormData(draft: {
+  generationIds: readonly string[];
+  title: string;
+  description: string;
+  visibility: PostVisibilityChoice;
+}): FormData {
+  const formData = new FormData();
+  formData.append(MULTI_CREATION_FORM_FIELD, JSON.stringify(draft.generationIds));
+  formData.append('title', draft.title.trim());
+  if (draft.description.trim()) formData.append('description', draft.description.trim());
+  formData.append('visibility', draft.visibility);
+  formData.append('postFormat', 'media');
+  return formData;
+}
+
+/** What an edit sends: a missing key keeps what is stored, so the media and the recipe stay. */
+export function buildPostTogetherUpdate(draft: {
+  title: string;
+  description: string;
+  visibility: PostVisibilityChoice;
+}): { title: string; description: string | null; visibility: PostVisibilityChoice } {
+  return { title: draft.title.trim(), description: draft.description.trim() || null, visibility: draft.visibility };
+}
+
+/**
+ * A published post's media as the editor's strip: each place with its picture and the creation
+ * it holds. A place whose creation was deleted keeps its picture or clip and is named as that.
+ */
+export function postTogetherItemsFromPost(mediaItems: readonly ShowcaseMediaItem[] | null | undefined): PostTogetherItem[] {
+  return (mediaItems ?? []).map((media) => ({
+    generationId: media.creation?.generationId ?? media.id,
+    mediaKind: media.mediaKind === 'video' ? 'video' : 'image',
+    previewUrl: media.previewUrl ?? (media.mediaKind === 'image' ? media.displayUrl ?? media.url : null),
+    creation: media.creation ?? { generationId: media.id, model: '', modelLabel: MULTI_CREATION_WORDS.removedCreation },
+  }));
+}
+
+/** A stored visibility as one of the composer's three choices. */
+export function postTogetherVisibility(value: unknown): PostVisibilityChoice {
+  return readPostVisibilityChoice(value);
+}

@@ -27,6 +27,7 @@ import type { WarmImage } from './media-image-warmup';
 import { mediaItemAspectRatio } from './media-zoom-transition';
 import { POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from './pricing';
+import { creationSelectionRefusal, MULTI_CREATION_WORDS } from './multi-creation-post-policy/multi-creation-post-policy';
 import { postViewCountLabels, type ViewCountLabels } from './view-count/view-count';
 
 export type ProfilePreviewState = 'image' | 'videoPoster' | 'videoFallback' | 'text' | 'audio' | 'artFallback';
@@ -70,6 +71,11 @@ export interface ProfileMediaCard {
    * step of a run that ended without succeeding, which can never be posted.
    */
   templateNote?: string | null;
+  /**
+   * On a Creation: why it cannot go in a post with other creations ("Post together"), or null
+   * when it can (`creationSelectionRefusal`). The server checks again at publish.
+   */
+  postTogetherRefusal?: string | null;
   /**
    * How many files the run made, when it made more than one: the tile marks
    * it, and the details slide lists them all.
@@ -536,6 +542,14 @@ export function generationToProfileMediaCard(item: GenerationListItem): ProfileM
     runFailed: item.status === 'failed',
     moderationRemoved,
     templateNote: runStatus === 'cancelled' || runStatus === 'failed' ? `From template · run ${runStatus}` : null,
+    postTogetherRefusal: moderationRemoved || isArchived
+      ? MULTI_CREATION_WORDS.refusedUnavailable
+      : creationSelectionRefusal({
+        status: item.status,
+        isTemplateResult: isTemplate,
+        outputUnavailable: sourceUnavailable,
+        mediaKind: kind,
+      }),
     outputCount: getGenerationOutputCount(item),
     badge: label,
     detailLabel: label,

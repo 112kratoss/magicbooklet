@@ -3,6 +3,7 @@ import { Image, type ImageProps } from 'expo-image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Platform, Pressable, Text, View } from 'react-native';
 
+import { CreationChip } from '@/components/creation-chip';
 import { FeedMediaFrame } from '@/components/feed-media-frame';
 import { FeedMediaPlate } from '@/components/feed-media-plate';
 import { usePreviewPlaybackAllowed } from '@/lib/use-preview-playback-allowed';
@@ -33,6 +34,8 @@ type ShowcaseMediaPreviewProps = {
    * `getShowcasePreviewMediaItems(item)`.
    */
   mediaItems: ShowcaseMediaItem[];
+  /** Told which of several media is in view, once a swipe has settled on it. */
+  onIndexChange?: (index: number) => void;
   onPress?: () => void;
   onScrollToggle?: (scrolling: boolean) => void;
   /** Layout uses the cover only; carousel pages must not resize the card. */
@@ -86,6 +89,7 @@ export function ShowcaseMediaPreview({
   accent,
   height,
   mediaItems,
+  onIndexChange,
   onPress,
   onScrollToggle,
   onCoverLoad,
@@ -142,6 +146,7 @@ export function ShowcaseMediaPreview({
       accent={accent}
       height={height}
       mediaItems={mediaItems}
+      onIndexChange={onIndexChange}
       onPress={onPress}
       onScrollToggle={onScrollToggle}
       onCoverLoad={onCoverLoad}
@@ -165,6 +170,7 @@ function ShowcaseMediaCarousel({
   accent,
   height,
   mediaItems,
+  onIndexChange,
   onPress,
   onScrollToggle,
   onCoverLoad,
@@ -183,6 +189,8 @@ function ShowcaseMediaCarousel({
 }: ShowcaseMediaPreviewProps & { outlined: boolean }) {
   const theme = useAppTheme();
   const [currentIndex, setCurrentIndex] = useState(0);
+  // On a post of several creations the one in view is named, where a gallery counts its place.
+  const creationShown = mediaItems[currentIndex]?.creation ?? null;
   const reportDragging = useCarouselDragReporter(onScrollToggle);
 
   return (
@@ -234,36 +242,48 @@ function ShowcaseMediaCarousel({
         onScrollBeginDrag={() => reportDragging(true)}
         onScrollEndDrag={() => reportDragging(false)}
         onMomentumScrollEnd={(event) => {
-          const index = Math.round(event.nativeEvent.contentOffset.x / width);
-          setCurrentIndex(Math.max(0, Math.min(mediaItems.length - 1, index)));
+          const index = Math.max(0, Math.min(mediaItems.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
+          setCurrentIndex(index);
+          onIndexChange?.(index);
           reportDragging(false);
         }}
         style={{ flex: 1 }}
         windowSize={IMMERSIVE_HORIZONTAL_LIST_TUNING.windowSize}
       />
 
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          right: 10,
-          top: 10,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 4,
-          borderRadius: appTheme.radii.pill,
-          borderWidth: 1,
-          borderColor: hexWithAlpha(mediaColors.onMedia, 0.1),
-          backgroundColor: hexWithAlpha(mediaColors.mediaGround, 0.68),
-          paddingHorizontal: 8,
-          paddingVertical: 1,
-        }}
-      >
-        <Images size={appTheme.icon.xs} color={mediaColors.onMedia} />
-        <Text style={{ color: mediaColors.onMedia, ...appTheme.type.caption, fontWeight: '800' }}>
-          {currentIndex + 1}/{mediaItems.length}
-        </Text>
-      </View>
+      {creationShown ? (
+        <View pointerEvents="none" style={{ position: 'absolute', right: 10, top: 10 }}>
+          <CreationChip
+            creation={creationShown}
+            index={currentIndex}
+            total={mediaItems.length}
+            maxWidth={Math.max(0, width - 20)}
+          />
+        </View>
+      ) : (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            right: 10,
+            top: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
+            borderRadius: appTheme.radii.pill,
+            borderWidth: 1,
+            borderColor: hexWithAlpha(mediaColors.onMedia, 0.1),
+            backgroundColor: hexWithAlpha(mediaColors.mediaGround, 0.68),
+            paddingHorizontal: 8,
+            paddingVertical: 1,
+          }}
+        >
+          <Images size={appTheme.icon.xs} color={mediaColors.onMedia} />
+          <Text style={{ color: mediaColors.onMedia, ...appTheme.type.caption, fontWeight: '800' }}>
+            {currentIndex + 1}/{mediaItems.length}
+          </Text>
+        </View>
+      )}
 
       <View
         pointerEvents="none"
