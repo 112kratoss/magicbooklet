@@ -1378,6 +1378,14 @@ describe('the place each reference clip had in its run', () => {
       keep(...stepRun([TRIMMED, UPLOADED, PREPARED]));
       expect(await places()).toEqual([['Video reference 2', 1], ['Video reference 3', 2], ['Video reference 1', 0]]);
     });
+
+    // An owner's clip with no place is sent by its link, not as its asset (`remixClipAssetIndex`), so
+    // every prepared clip that was kept has to have one.
+    it('is still known for each prepared clip when an earlier one was never kept', async () => {
+      const [, ...kept] = stepRun([PREPARED, { ...UPLOADED, assetId: 'asset-20261222-own' }, TRIMMED]);
+      keep(...kept);
+      expect(await places()).toEqual([['Video reference 2', 1], ['Video reference 3', 2]]);
+    });
   });
 
   // What the video creator pairs a prepared clip by (`remixClipAssetIndex`).

@@ -207,24 +207,25 @@ describe('a remix whose model now takes fewer references', () => {
   });
 });
 
-// The image, video and motion creators each said whether the run held the original their own way
-// (its name, its link, its creation), and the image creator's name test lost it on a rename.
 describe('the prepared asset of a remixed Seedance clip', () => {
   it('is found by the clip’s place in the run in the owner’s list, which is the run’s own', () => {
     expect(remixClipAssetIndex({ inputMedia: [] }, { runPlace: 1 }, 0)).toBe(1);
     expect(remixClipAssetIndex({ inputMedia: [] }, { runPlace: 0 }, 1)).toBe(0);
   });
 
-  it('is found by the clip’s place in the answer in anyone else’s list, which was cut to it', () => {
-    expect(remixClipAssetIndex({}, { runPlace: 1 }, 0)).toBe(0);
+  it('is none in the owner’s list where the run does not say the clip’s place, never the entry at its index', () => {
+    expect(remixClipAssetIndex({ inputMedia: [] }, {}, 0)).toBe(-1);
+    expect(remixClipAssetIndex({ inputMedia: [] }, {}, 1)).toBe(-1);
   });
 
-  it('is found by its place in the answer where the run does not say its own', () => {
-    expect(remixClipAssetIndex({ inputMedia: [] }, {}, 1)).toBe(1);
+  it('is found by the clip’s place in the answer in anyone else’s list, which was cut to it', () => {
+    expect(remixClipAssetIndex({}, { runPlace: 1 }, 0)).toBe(0);
     expect(remixClipAssetIndex({}, {}, 1)).toBe(1);
   });
 });
 
+// The image, video and motion creators each said whether the run held the original their own way
+// (its name, its link, its creation), and the image creator's name test lost it on a rename.
 describe('isRemixResultReference', () => {
   it('knows the original by the creation it came from, held by its link alone', () => {
     expect(isRemixResultReference({ sourceGenerationId: 'gen-1', storagePath: null }, 'gen-1')).toBe(true);

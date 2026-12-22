@@ -3010,9 +3010,16 @@ describe('CreateVideoClient Kling video elements', () => {
           })).toEqual([['first', true, 'asset-first'], ['second', true, null], ['third', true, 'asset-third']]);
         });
 
-        it('pairs a clip whose place the run does not say by its place in the answer, as before', async () => {
+        it('sends a clip of the owner’s whose place the run does not say by its own link, never as another clip’s asset', async () => {
+          // A finished preview that lost its first clip: the answer has the second alone, and the list has both.
           expect(await sentClips({
-            owner: true, clips: [clip('first'), clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
+            owner: true, clips: [clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
+          })).toEqual([['second', true, null]]);
+        });
+
+        it('sends anyone else’s clip as its own asset where the run does not say its place, their list being in the answer’s order', async () => {
+          expect(await sentClips({
+            owner: false, clips: [clip('first'), clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
           })).toEqual([['first', true, 'asset-first'], ['second', true, 'asset-second']]);
         });
       });

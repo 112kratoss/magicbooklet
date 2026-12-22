@@ -112,11 +112,13 @@ export function createRestoredRemixAssetState(
 
 /**
  * Which entry of a remix's list of prepared Seedance clips (`seedanceAssets.videos` of its settings)
- * is the one of the clip at `index` of its answer. The owner's settings hold the run's own list, an
- * entry for each clip it was sent, so the clip's place in the run finds it: the answer leaves out a
- * clip that was never kept, and by its place in the answer the next clip went out as the lost one's
- * asset (PR 1142's review). Anyone else's list was cut to the clips they are handed, in the answer's
- * order (`preparedSeedanceAssetIdsFor`), and a clip whose place the run does not say has only that.
+ * is the one of the clip at `index` of its answer, or -1 where none is known to be. The owner's
+ * settings hold the run's own list, an entry for each clip it was sent, so the clip's place in the
+ * run finds it: the answer leaves out a clip that was never kept, and by its place in the answer the
+ * next clip went out as the lost one's asset (PR 1142's review). A clip of theirs whose place the run
+ * does not say (`referenceVideoRunPlaces`) goes out by its own link instead: the provider may refuse
+ * it, which is better than another file in a paid run. Anyone else's list was cut to the clips they
+ * are handed, in the answer's order (`preparedSeedanceAssetIdsFor`).
  */
 export function remixClipAssetIndex(
   bundle: Pick<RemixSourceBundle, 'inputMedia'>,
@@ -125,7 +127,7 @@ export function remixClipAssetIndex(
 ): number {
   // The kept rows go to the run's owner alone.
   const isOwners = bundle.inputMedia !== undefined;
-  return isOwners && clip.runPlace !== undefined ? clip.runPlace : index;
+  return isOwners ? clip.runPlace ?? -1 : index;
 }
 
 export function getRemixResultReferenceLabel(title: string): string {
