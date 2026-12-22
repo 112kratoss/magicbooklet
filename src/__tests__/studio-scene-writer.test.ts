@@ -153,6 +153,38 @@ describe('writeStudioScene', () => {
     expect(cast[0].sourceNames).toEqual(sourceNames.filter((name) => name === 'Bram Oates'));
   });
 
+  it('leaves in the word when what was typed is listed too, and the look says it with a word between', async () => {
+    const { scene, cast } = await write({}, writers({ ...CASTING, sourceWorks: [], cast: [{ sourceNames: ['Orange cat', 'cat'], screenName: 'THE ORANGE CAT', look: 'An orange tabby cat with a torn ear.', realPerson: false }], scene: 'THE ORANGE CAT naps in a box, as a cat will.' }));
+    expect([scene, cast[0].look]).toEqual(['THE MAIN CHARACTER naps in a box, as a cat will.', 'An orange tabby cat with a torn ear.']);
+  });
+
+  // Many names are ordinary words, and a look may say the word of somebody it does not name.
+  it('still renames whoever a plain word is spelled as the name of, through every rewrite', async () => {
+    const lord = (sourceNames: string[], look: string) => ({ sourceNames, screenName: 'THE RED LORD', look, realPerson: false });
+    const scene = 'The ember glows. Ember bows to the night baker, and the Night Baker laughs.';
+    const renamed = 'The ember glows. THE RED LORD bows to the night baker, and THE RED LORD laughs.';
+    const first = await write({}, writers({ ...CASTING, sourceWorks: [], cast: [lord(['ember', 'the night baker', 'Bram Oates'], 'Red hair, an ember in one hand, dressed as a night baker.')], scene }));
+    expect(first.scene).toBe(renamed);
+    const plain = { ...CASTING, sourceWorks: [], cast: [lord([], 'Red hair, a grey coat.')], scene };
+    const second = await write({}, writers(plain), { runHasFrame: true, ...rewriteOf(first) });
+    const third = await write({}, writers(plain), { runHasFrame: true, ...rewriteOf(second) });
+    expect([second.scene, third.scene]).toEqual([renamed, renamed]);
+  });
+
+  it('keeps the plain words it found when a later look explains another', async () => {
+    const lord = (sourceNames: string[], look: string) => ({ sourceNames, screenName: 'THE RED LORD', look, realPerson: false });
+    const first = await write({}, writers({ ...CASTING, sourceWorks: [], cast: [lord(['ember', 'night baker'], 'Red hair, an ember in one hand.')] }));
+    const { scene } = await write({}, writers({
+      ...CASTING, sourceWorks: [], cast: [lord([], 'Red hair, dressed as a night baker.')], scene: 'Ember bows. Night Baker laughs, as a night baker does.',
+    }), { runHasFrame: true, ...rewriteOf(first) });
+    expect(scene).toBe('THE RED LORD bows. THE RED LORD laughs, as a night baker does.');
+  });
+
+  it('holds a name of plain words to be a name where there is another beside it', async () => {
+    const baker = { sourceNames: ['Night Baker', 'Bram Oates'], screenName: 'THE NIGHT BAKER', look: 'Dressed as a night baker, white with flour.', realPerson: false };
+    expect((await write({}, writers({ ...CASTING, sourceWorks: [], cast: [baker] }))).cast[0].screenName).toBe('THE MAIN CHARACTER');
+  });
+
   it('leaves in a word that only one look of the run explains: another character\'s, or an earlier write\'s', async () => {
     const knight = (screenName: string, look: string) => ({ sourceNames: ['knight'], screenName, look, realPerson: false });
     const cast = [knight('THE BLACK KNIGHT', 'A knight in black armour.'), knight('THE SILVER KNIGHT', 'Silver plate, a long shield.')];
@@ -168,6 +200,7 @@ describe('writeStudioScene', () => {
 
   it.each([
     ['at the head of its look, in small letters', ['teacup'], 'teacup: a white porcelain head.'],
+    ['in small letters, and said only of a colour', ['teacup'], 'A head of teacup-white porcelain.'],
     ['with a capital, beside another name', ['Teacup', 'Bram Oates'], 'A head like a teacup, white and chipped.'],
     ['in small letters, where the look does not say it', ['teacup'], 'A white porcelain head.'],
     ['in small letters, where it is listed as it is spelled too', ['teacup', 'Baron Teacup'], 'A head like a teacup, white and chipped.'],
