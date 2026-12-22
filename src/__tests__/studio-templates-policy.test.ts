@@ -35,6 +35,8 @@ describe('the words of a scene that could not be made', () => {
     for (const message of own) {
       const { title, body } = studioFailureText(message);
       expect(title, message).not.toMatch(/charged/);
+      // Two lines of a phone's title type.
+      expect(title.length, title).toBeLessThanOrEqual(60);
       expect(body, message).toMatch(/charged/);
     }
   });

@@ -455,7 +455,7 @@ export function bannedNameReplacements(
 
 const ARTICLE = /^(?:the|an?)\s+/i;
 
-/** A word as written, capitalised, and in capitals. */
+/** A word as written, capitalised, as a name is spelled ("Lamp" of "LAMP"), and in capitals. */
 function spellings(word: string): string[] {
   return [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1), spelledAsName(word), word.toUpperCase()])];
 }

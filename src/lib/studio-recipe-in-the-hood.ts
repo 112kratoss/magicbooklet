@@ -44,9 +44,9 @@ export const IN_THE_HOOD_RECIPE: StudioRecipe = {
     },
     // Said before anything is made, so the writer's charge has been given back.
     pictureRefusals: {
-      [CHILD_IN_PICTURE]: 'Someone in this picture looks under 18, and we do not make clips from those. Use a picture with only grown-ups in it, or type a character\'s name. Nothing was charged.',
+      [CHILD_IN_PICTURE]: 'Someone in this picture looks under 18. We do not make clips from those: use a picture with only grown-ups in it, or type a character\'s name. Nothing was charged.',
       [SEXUAL_PICTURE]: 'We do not make clips from a picture like this one. Use a different picture, or type a character\'s name. Nothing was charged.',
-      [FAMOUS_PICTURE]: 'This looks like a picture of somebody famous, and we do not make clips of real people the public knows. Use a photo of yourself, or type a character\'s name. Nothing was charged.',
+      [FAMOUS_PICTURE]: 'This looks like a picture of somebody famous. We do not make clips of real people the public knows: use a photo of yourself, or type a character\'s name. Nothing was charged.',
       [NOBODY_IN_PICTURE]: 'We could not find anyone in this picture. Use one that shows the character clearly, or take it out and type their name. Nothing was charged.',
       [SEXUAL_WORDS]: 'We do not make clips from words like these. Type just the character\'s name. Nothing was charged.',
     },
