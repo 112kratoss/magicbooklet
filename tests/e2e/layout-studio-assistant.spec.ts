@@ -19,7 +19,9 @@ const EVIDENCE_DIR = process.env.LAYOUT_STUDIO_EVIDENCE_DIR;
 test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off' });
 
 type Doc = { scenes: Array<{ entities: Array<{ id: string; transform: { position: { x: number; y: number; z: number } } }> }> };
-type StudioWindow = Window & { __layoutStudioTest?: { state(): { doc: Doc | null; layoutId: string | null; docVersion: number; saveState: string; canUndo: boolean } } };
+// The handle the studio attaches for its specs (layout-studio.spec.ts declares all of it, on
+// `Window`): read here as the few fields this spec needs, with the document's shape.
+type StudioState = { doc: Doc | null; layoutId: string | null; docVersion: number; saveState: string; canUndo: boolean };
 type Call = { method: string; path: string; body: Record<string, unknown> | null; key?: string };
 
 interface Server {
@@ -76,7 +78,8 @@ function moveKenji(server: Server): { docVersion: number; doc: Doc; title: strin
   return { ...layout };
 }
 
-const state = (page: Page) => page.evaluate(() => (window as StudioWindow).__layoutStudioTest!.state());
+const state = (page: Page): Promise<StudioState> =>
+  page.evaluate(() => (window as unknown as { __layoutStudioTest: { state(): StudioState } }).__layoutStudioTest.state());
 const kenjiX = async (page: Page) => (await state(page)).doc!.scenes[0].entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
 
 async function saveEvidence(page: Page, name: string): Promise<void> {
@@ -97,7 +100,7 @@ test.describe('Layout Studio: the assistant', () => {
     await page.goto('/create-layout?new=sample', COLD_PAGE);
     // Set by the view after its first frame: the page has hydrated and the studio's chunk has run.
     await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible(COLD_PAGE);
-    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
+    await page.waitForFunction(() => '__layoutStudioTest' in window, null, { timeout: 30_000 });
 
     // The way in is a switch in the studio's bar; the panel is a region over the view, not a dialog.
     const toggle = page.getByRole('button', { name: 'Assistant', exact: true });
@@ -178,10 +181,19 @@ test.describe('Layout Studio: the assistant', () => {
     server.assistant.push(() => ({ status: 402, body: { error: 'You are out of credits.', code: 'INSUFFICIENT_CREDITS', requiredCredits: 1, remainingCredits: 0 } }));
     await field.fill('Now make him wave.');
     await panel.getByRole('button', { name: 'Send' }).click();
+    // The sheet is a dialog over the page: while it is open the studio behind it is not in the
+    // accessibility tree, so it is looked at first, and the panel once it is closed.
+    const topUp = page.getByRole('dialog', { name: 'Top up credits' });
+    await expect(topUp).toBeVisible({ timeout: 30_000 });
+    // Opened for no run: a message costs what it uses, which is not known before it is asked.
+    await expect(topUp).toContainText('Everything you set up stays on this page.');
+    await expect(topUp).not.toContainText('This run costs');
+    await saveEvidence(page, '33-assistant-out-of-credits');
+    await page.keyboard.press('Escape');
+    await expect(topUp).toHaveCount(0);
     const refused = panel.locator('[data-layout-assistant-entry="assistant"][data-tone="refused"]');
     await expect(refused).toContainText('You are out of credits. Top up, then send it again.');
     await expect(refused.getByRole('button', { name: 'Try again' })).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible({ timeout: 30_000 });
     // The second message carried the conversation: what was asked, and what was answered.
     const second = server.calls.filter((call) => call.path.endsWith('/assistant'))[1];
     expect(second.body).toMatchObject({
@@ -193,9 +205,7 @@ test.describe('Layout Studio: the assistant', () => {
       ],
     });
     expect(second.key).not.toBe(asked[1].key);
-    await saveEvidence(page, '33-assistant-out-of-credits');
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Top up credits' })).toHaveCount(0);
+    await saveEvidence(page, '34-assistant-refused-entry');
 
     // Escape in the panel closes it and gives the focus back to its switch.
     await field.focus();

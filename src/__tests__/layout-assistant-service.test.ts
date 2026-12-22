@@ -178,6 +178,18 @@ describe('a message that cannot be asked', () => {
     expect(credits.usage.hold).not.toHaveBeenCalled();
   });
 
+  it('is the assistant\'s own failure, not a bare one, when the ledger cannot be reached for the hold', async () => {
+    const { layouts, models, dependencies } = world([]);
+    dependencies.usage = { ...dependencies.usage!, hold: vi.fn(async () => { throw new Error('the database is away'); }) };
+    expect(await message({ dependencies })).toEqual({
+      ok: false,
+      status: 500,
+      body: { error: 'The assistant could not answer. Nothing was changed and no credits were charged. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' },
+    });
+    expect(models.ask).not.toHaveBeenCalled();
+    expect(layouts.state.version).toBe(4);
+  });
+
   it('opens the way to more credits for an account with none, and asks nobody', async () => {
     const { models, dependencies } = world([], { balance: 0 });
     expect(await message({ dependencies })).toMatchObject({ status: 402, body: { code: 'INSUFFICIENT_CREDITS', requiredCredits: 1, remainingCredits: 0 } });
@@ -250,6 +262,11 @@ describe('a message that changes the layout', () => {
     // 2.4 Kie credits at 3 is 8; the account had 2.
     expect(result.body.charge).toEqual({ credits: 2, remainingCredits: 0 });
     expect(credits.state.kept).toEqual([2]);
+    // The ledger is told what the message cost, not what could be kept of it: it caps by itself,
+    // and it is the one that records what a short balance left unpaid.
+    expect(credits.usage.settle).toHaveBeenCalledWith(clients.serviceClient, { id: 'hold-1', heldCredits: 2 }, expect.objectContaining({ credits: 8 }));
+    // What is stored for a repeat is what the creator was charged.
+    expect(credits.state.stored.get(KEY)).toMatchObject({ charge: { credits: 2 } });
   });
 
   it('charges a figure no call can have used as the call\'s worst case, not as given', async () => {
@@ -274,7 +291,24 @@ describe('a message that changes the layout', () => {
     expect(credits.state.kept).toEqual([2]);
   });
 
-  it('answers the change with no price when the ledger did not confirm one', async () => {
+  it('sends a settle that failed once more, which the ledger answers without charging twice', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const settle = credits.usage.settle;
+    let tries = 0;
+    credits.usage.settle = vi.fn(async (...args: Parameters<typeof settle>) => {
+      if (++tries === 1) throw new Error('the ledger did not answer');
+      return settle(...args);
+    });
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body).toMatchObject({ outcome: 'applied', charge: { credits: 3, remainingCredits: 497 } });
+    expect(credits.usage.settle).toHaveBeenCalledTimes(2);
+    // The same settle both times.
+    expect(vi.mocked(credits.usage.settle).mock.calls[1]).toEqual(vi.mocked(credits.usage.settle).mock.calls[0]);
+    expect(credits.state.kept).toEqual([3]);
+  });
+
+  it('answers the change with no price when the ledger did not confirm one, either time', async () => {
     const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     credits.usage.settle = vi.fn(async () => {
       throw new Error('the ledger is away');
@@ -284,6 +318,7 @@ describe('a message that changes the layout', () => {
     // The change is saved and is answered as saved.
     expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5, charge: null });
     expect(layouts.state.version).toBe(5);
+    expect(credits.usage.settle).toHaveBeenCalledTimes(2);
     expect(credits.usage.release).not.toHaveBeenCalled();
   });
 });

@@ -72,6 +72,18 @@ describe('POST /api/layouts/[id]/assistant', () => {
     isPrivate(response);
   });
 
+  it('answers a service that throws as the assistant\'s own failure, private too', async () => {
+    const { route } = setup({
+      answerLayoutAssistantMessage: vi.fn(async () => {
+        throw new Error('something nobody foresaw');
+      }) as never,
+    });
+    const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' });
+    isPrivate(response);
+  });
+
   it('gives the service no key when the page sent none: the service refuses it', async () => {
     const { dependencies, route } = setup();
     await route.POST(request({ message: 'x', docVersion: 1 }, {}), context);

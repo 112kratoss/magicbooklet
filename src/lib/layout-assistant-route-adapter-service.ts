@@ -76,15 +76,23 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
       const body = await readBody(request);
       if (!body.ok) return respond(body.response);
       const { id } = await context.params;
-      const result = await resolved.answerLayoutAssistantMessage({
-        supabase: auth.supabase,
-        serviceClient,
-        userId: auth.userId,
-        projectId: id,
-        body: body.value,
-        idempotencyKey: request.headers.get('Idempotency-Key'),
-      });
-      return respond(NextResponse.json(result.body, { status: result.status }));
+      try {
+        const result = await resolved.answerLayoutAssistantMessage({
+          supabase: auth.supabase,
+          serviceClient,
+          userId: auth.userId,
+          projectId: id,
+          body: body.value,
+          idempotencyKey: request.headers.get('Idempotency-Key'),
+        });
+        return respond(NextResponse.json(result.body, { status: result.status }));
+      } catch (error) {
+        // The service answers its own failures. One it did not foresee is still the assistant's to
+        // say, in JSON the page reads, and not the platform's bare page: what became of the layout
+        // and the hold is not known here, so it claims nothing about them.
+        logBackendError('layout_assistant_route_failed', { error });
+        return respond(NextResponse.json({ error: 'The assistant could not answer. Try again.', code: 'LAYOUT_ASSISTANT_FAILED' }, { status: 500 }));
+      }
     },
   };
 }

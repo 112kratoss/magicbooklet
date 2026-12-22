@@ -80,6 +80,8 @@ export interface LayoutAssistantServiceDependencies {
 
 /** How long one message may take, every call included; the route's own limit is above it. */
 export const LAYOUT_ASSISTANT_BUDGET_MS = 90_000;
+/** How often a settle is sent before the answer goes without a price. */
+const SETTLE_TRIES = 2;
 /** No call is begun with less than this left: it could not answer. */
 const MIN_CALL_MS = 5_000;
 
@@ -188,13 +190,20 @@ export async function answerLayoutAssistantMessage({
     return refuse(422, 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE', 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.');
   }
 
-  const held = await usage.hold(serviceClient, {
-    userId,
-    credits: layoutAssistantHoldCredits(pricing),
-    idempotencyKey,
-    message: request.message,
-    model: LAYOUT_ASSISTANT_WRITERS[0],
-  });
+  let held: Awaited<ReturnType<LayoutAssistantUsage['hold']>>;
+  try {
+    held = await usage.hold(serviceClient, {
+      userId,
+      credits: layoutAssistantHoldCredits(pricing),
+      idempotencyKey,
+      message: request.message,
+      model: LAYOUT_ASSISTANT_WRITERS[0],
+    });
+  } catch (error) {
+    // The ledger could not be reached, or the account has no profile: nothing is held, nobody is asked.
+    logBackendError('layout_assistant_hold_failed', { error });
+    return refuse(500, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS);
+  }
   if (!held.ok) {
     if (held.reason === 'insufficient_credits') {
       return refuse(402, 'INSUFFICIENT_CREDITS', 'You are out of credits.', { requiredCredits: pricing.minimumCredits, remainingCredits: held.remainingCredits });
@@ -300,7 +309,11 @@ export async function answerLayoutAssistantMessage({
     }
 
     const changed = result.kind === 'applied' ? result.layout : null;
-    const credits = Math.min(layoutAssistantCredits(uses.reduce((sum, use) => sum + use.kieCredits, 0), pricing), hold.heldCredits);
+    // What the message cost. The ledger is told this, and keeps no more than it held: where the
+    // balance was short it is the ledger that records what went unpaid.
+    const cost = layoutAssistantCredits(uses.reduce((sum, use) => sum + use.kieCredits, 0), pricing);
+    /** What the creator is charged, as it is stored for a repeat of the message. */
+    const credits = Math.min(cost, hold.heldCredits);
     const answer = {
       outcome: (changed ? 'applied' : 'answered') as LayoutAssistantOutcome,
       reply: result.reply,
@@ -309,17 +322,19 @@ export async function answerLayoutAssistantMessage({
       problems: changed ? problemsOf(changed.doc, view.shotId) : [],
     };
     let charge: LayoutAssistantAnswer['charge'] = null;
-    try {
-      const settled = await usage.settle(serviceClient, hold, {
-        credits,
-        summary: `${answer.outcome}: ${answer.reply}`,
-        answer: { ...answer, charge: { credits } },
-      });
-      charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
-    } catch (error) {
-      // The change is saved and stays. What was kept of the hold is not known here: the page says
-      // no price, and the stale-charge job gives a hold that is still pending back.
-      logBackendError('layout_assistant_settle_failed', { error, holdId: hold.id, credits });
+    const settlement = { credits: cost, summary: `${answer.outcome}: ${answer.reply}`, answer: { ...answer, charge: { credits } } };
+    // Sent once more when it fails: the change is already saved, and a settle the ledger never
+    // heard would make it free. A repeat of one it did hear answers the first one's figures and
+    // moves nothing.
+    for (let attempt = 1; attempt <= SETTLE_TRIES && charge === null; attempt++) {
+      try {
+        const settled = await usage.settle(serviceClient, hold, settlement);
+        charge = { credits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
+      } catch (error) {
+        // After the last try what was kept of the hold is not known here: the page says no price,
+        // and the stale-charge job gives a hold that is still pending back.
+        logBackendError('layout_assistant_settle_failed', { error, holdId: hold.id, credits: cost, attempt });
+      }
     }
     record(answer.outcome, credits);
     return { ok: true, status: 200, body: { ...answer, layout: changed, charge } };

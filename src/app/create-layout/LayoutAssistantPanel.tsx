@@ -34,9 +34,9 @@ function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEn
       </Text>
       {entry.applied ? (
         <details className="mt-1">
-          <summary className="ui-focus-ring cursor-pointer rounded">
+          <summary className="ui-focus-ring cursor-pointer">
             <Text as="span" variant="caption" className="text-[var(--ui-text-secondary)]">
-              {WORDS.whatChanged} ({entry.applied.length})
+              {WORDS.whatChanged(entry.applied.length)}
             </Text>
           </summary>
           <ul className="mt-1 list-disc pl-5">
@@ -69,8 +69,9 @@ function Entry({ entry, assistant, canUndo, onUndo }: { entry: LayoutAssistantEn
       {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {entry.credits !== undefined ? (
-            <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]" data-layout-assistant-cost>
-              {WORDS.cost(entry.credits)}
+            <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]">
+              {/* The design system's text takes no attribute of ours: the mark is on a span of its own. */}
+              <span data-layout-assistant-cost>{WORDS.cost(entry.credits)}</span>
             </Text>
           ) : null}
           {entry.undoable && canUndo ? (
@@ -202,8 +203,8 @@ function Panel({
           </ul>
         )}
         {pending ? (
-          <Text as="p" variant="caption" className="mt-2 text-[var(--ui-text-muted)]" data-layout-assistant-working>
-            {WORDS.working}…
+          <Text as="p" variant="caption" className="mt-2 text-[var(--ui-text-muted)]">
+            <span data-layout-assistant-working>{WORDS.working}</span>
           </Text>
         ) : null}
       </div>

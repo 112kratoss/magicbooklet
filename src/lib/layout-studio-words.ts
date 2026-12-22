@@ -59,7 +59,7 @@ export const LAYOUT_STUDIO_WORDS = {
     field: 'Message the assistant',
     placeholder: 'What should change?',
     send: 'Send',
-    working: 'Working on it',
+    working: 'Working on it…',
     /** What the studio took the change as, and what Undo names. */
     changed: 'Changed by the assistant',
     /** Said in the bar when something tries to change the layout while a message is answered. */
@@ -70,7 +70,7 @@ export const LAYOUT_STUDIO_WORDS = {
     retry: 'Try again',
     you: 'You',
     it: 'Assistant',
-    whatChanged: 'What changed',
+    whatChanged: (count: number) => `What changed (${count})`,
     toCheck: 'To check in this shot',
     /** A change taken with no words from the model. */
     changedNoWords: 'Done.',

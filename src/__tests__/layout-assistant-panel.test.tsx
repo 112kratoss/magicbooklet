@@ -129,7 +129,7 @@ describe("the assistant's panel", () => {
     expect(within(entries[1]).getByText('Moved JUNE')).toBeTruthy();
     expect(within(entries[1]).getByText('To check in this shot')).toBeTruthy();
     expect(within(entries[1]).getByText('JUNE leaves the frame at 3 s')).toBeTruthy();
-    expect(within(entries[1]).getByText('2 credits')).toBeTruthy();
+    expect(entries[1].querySelector('[data-layout-assistant-cost]')!.textContent).toBe('2 credits');
   });
 
   it('offers the newest change back, by the studio\'s own Undo, while there is something to undo', () => {
