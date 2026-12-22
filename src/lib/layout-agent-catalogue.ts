@@ -1,0 +1,198 @@
+/**
+ * What an operation can name, looked up a little at a time: what `list_layout_assets` answers an
+ * agent (mcp-layout-tools.ts), and what the in-app assistant can use for the same question.
+ *
+ * Nothing is written down twice. The assets, motions and moves are read from the vendored
+ * engine, and an operation's fields from the zod schema the server parses that operation with
+ * (layout-op-schemas.ts), so an answer here cannot promise what `applyLayoutOps` refuses. The
+ * notes add the two things a JSON schema of ours cannot say: which list an id comes from, and
+ * which fields exclude each other.
+ */
+
+import { z } from 'zod';
+
+import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
+import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
+import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
+import { choreoEndings, choreoFormations, choreoStyles } from '@/vendor/blockout/engine/choreography';
+import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
+
+import {
+  LAYOUT_ASPECT_IDS,
+  LAYOUT_FPS,
+  LAYOUT_GAIT_IDS,
+  LAYOUT_LIGHTING_IDS,
+  LAYOUT_LIMITS,
+  LAYOUT_RIG_IDS,
+  LAYOUT_SENSOR_IDS,
+} from './layout-doc-limits';
+import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
+import { libraryGroupOf } from './layout-studio-library';
+
+/** The kinds of thing to look up, in the order an agent staging a scene wants them. */
+export const LAYOUT_CATALOGUE_KINDS = [
+  'people',
+  'animals',
+  'vehicles',
+  'furniture',
+  'props',
+  'shapes',
+  'sets',
+  'motions',
+  'actions',
+  'camera_moves',
+  'operations',
+] as const;
+export type LayoutCatalogueKind = (typeof LAYOUT_CATALOGUE_KINDS)[number];
+
+export type LayoutCatalogueItem = { kind: LayoutCatalogueKind; id: string; name: string } & Record<string, unknown>;
+
+type Entry = { item: LayoutCatalogueItem; words: string };
+
+let entries: Entry[] | null = null;
+
+/** Every item with the text a search reads, in the kinds' order; built on the first question. */
+function catalogue(): Entry[] {
+  if (entries) return entries;
+  const found: Entry[] = [];
+  const add = (item: LayoutCatalogueItem, ...words: string[]) => {
+    found.push({ item, words: [item.id, item.name, ...words].join(' ').toLowerCase() });
+  };
+  for (const asset of ASSET_CATALOG) {
+    const kind = libraryGroupOf(asset);
+    if (kind === 'sets') add({ kind, id: asset.id, name: asset.name }, 'set environment');
+    else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height }, asset.promptNoun);
+  }
+  for (const preset of MOTION_PRESETS) {
+    add(
+      { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop },
+      preset.category,
+    );
+  }
+  for (const preset of ACTION_PRESETS) {
+    add(
+      { kind: 'actions', id: preset.id, name: preset.name, category: preset.category, description: preset.description, suggested_assets: preset.suggestedAssets },
+      preset.category,
+      preset.description,
+    );
+  }
+  for (const preset of CAMERA_MOVE_PRESETS) {
+    add(
+      { kind: 'camera_moves', id: preset.id, name: preset.name, category: preset.category, description: preset.description },
+      preset.category,
+      preset.description,
+    );
+  }
+  for (const name of LAYOUT_OP_NAMES) add({ kind: 'operations', id: name, name, does: LAYOUT_OP_DOCS[name] }, LAYOUT_OP_DOCS[name]);
+  entries = found.sort((a, b) => LAYOUT_CATALOGUE_KINDS.indexOf(a.item.kind) - LAYOUT_CATALOGUE_KINDS.indexOf(b.item.kind));
+  return entries;
+}
+
+/** The items of a kind, or of every kind, whose words hold every word of the search. */
+export function searchLayoutCatalogue({
+  kind,
+  search = '',
+  limit,
+  offset,
+}: {
+  kind?: LayoutCatalogueKind;
+  search?: string;
+  limit: number;
+  offset: number;
+}): { items: LayoutCatalogueItem[]; total: number; nextOffset: number | null } {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const matching = catalogue().filter(
+    (entry) => (kind === undefined || entry.item.kind === kind) && words.every((word) => entry.words.includes(word)),
+  );
+  const items = matching.slice(offset, offset + limit).map((entry) => entry.item);
+  const next = offset + items.length;
+  return { items, total: matching.length, nextOffset: items.length > 0 && next < matching.length ? next : null };
+}
+
+const FRAME = LAYOUT_OPS.frame_subject.shape;
+
+/** How much there is of each kind, and whole the lists short enough to give at once. */
+export function layoutCatalogueOverview() {
+  const counts = Object.fromEntries(LAYOUT_CATALOGUE_KINDS.map((kind) => [kind, 0])) as Record<LayoutCatalogueKind, number>;
+  for (const entry of catalogue()) counts[entry.item.kind]++;
+  const routine = (kind: 'dance' | 'fight' | 'chase') => ({
+    styles: choreoStyles(kind).map((style) => style.id),
+    endings: choreoEndings(kind).map((ending) => ending.id),
+    most_performers: LAYOUT_LIMITS.performers[kind],
+  });
+  return {
+    counts,
+    words: {
+      gaits: LAYOUT_GAIT_IDS,
+      rigs: LAYOUT_RIG_IDS,
+      sensors: LAYOUT_SENSOR_IDS,
+      aspects: LAYOUT_ASPECT_IDS,
+      lighting: LAYOUT_LIGHTING_IDS,
+      fps: LAYOUT_FPS,
+    },
+    framing: {
+      sizes: Object.fromEntries(Object.values(SHOT_SIZES).map((size) => [size.id, size.name])),
+      angles: FRAME.angle.unwrap().options,
+      heights: FRAME.height.unwrap().options,
+    },
+    routines: {
+      dance: { ...routine('dance'), formations: choreoFormations().map((formation) => formation.id) },
+      fight: routine('fight'),
+      chase: routine('chase'),
+      car_chase: { styles: ['straight', 'weaving'], endings: [], most_performers: LAYOUT_LIMITS.performers.car_chase },
+    },
+    limits: {
+      operations_per_edit: LAYOUT_LIMITS.opsPerBatch,
+      scenes: LAYOUT_LIMITS.scenes,
+      shots_per_scene: LAYOUT_LIMITS.shotsPerScene,
+      entities_per_scene: LAYOUT_LIMITS.entitiesPerScene,
+      shot_seconds: [LAYOUT_LIMITS.shotDurationMinS, LAYOUT_LIMITS.shotDurationMaxS],
+    },
+  };
+}
+
+const AIM_NOTE = 'Give either lookAt or both panDeg and tiltDeg, not both. lookAt is {entityId} or a point {x, y, z}.';
+const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
+  create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
+  create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
+  set_environment: ['kit is an id of kind sets, or "none".'],
+  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
+  add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
+  apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
+  apply_action_preset: ['presetId is an id of kind actions.'],
+  apply_camera_move: ['presetId is an id of kind camera_moves.'],
+  stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.'],
+  choreograph_entities: ['style and ending come from the overview\'s routines.'],
+  set_camera: [AIM_NOTE],
+  add_camera_mark: [AIM_NOTE],
+  set_camera_marks: [AIM_NOTE],
+  update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
+};
+
+export interface LayoutOperationDescription {
+  op: LayoutOpName;
+  does: string;
+  /** JSON Schema of each field but `op`. A key that is not here is refused. */
+  fields: Record<string, unknown>;
+  required: string[];
+  notes?: readonly string[];
+}
+
+/** The named operations with their fields, as the server's own parser takes them. */
+export function describeLayoutOperations(names: readonly LayoutOpName[]): LayoutOperationDescription[] {
+  return names.map((op) => {
+    const schema = z.toJSONSchema(LAYOUT_OPS[op], { io: 'input' }) as {
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    const fields = Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([name]) => name !== 'op'));
+    return {
+      op,
+      does: LAYOUT_OP_DOCS[op],
+      fields,
+      required: (schema.required ?? []).filter((name) => name !== 'op'),
+      ...(OP_NOTES[op] ? { notes: OP_NOTES[op] } : {}),
+    };
+  });
+}

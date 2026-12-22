@@ -335,6 +335,11 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     readCreationForPublish: vi.fn(async () => creation()),
     countAgentPublicPublishesSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentPublicPublishesSince'],
     sumAgentSpendSince: vi.fn(async () => 0) as unknown as McpToolServices['sumAgentSpendSince'],
+    // The layout tools have a test file of their own, over the real services.
+    listLayoutProjects: vi.fn() as unknown as McpToolServices['listLayoutProjects'],
+    readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
+    createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
+    editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
     isOwnOrLinkedAccountId: vi.fn(async (_admin: unknown, userId: string, ownerUserId: string | null | undefined) => ownerUserId === userId) as unknown as McpToolServices['isOwnOrLinkedAccountId'],
     promptEnhancementCost: () => 1,
     sleep: time.sleep,
@@ -371,26 +376,30 @@ function rateLimit(retryAfterSeconds: number) {
 
 describe('MCP tool registry', () => {
   it('holds every tool to a title, a description written for an agent, annotations and a schema', () => {
-    // Twelve tools since phase 4 added request_upload, and the registry entry versions with them
-    // (1.2.1 changed only the entry's repository, to the plugin's public one).
+    // Seventeen tools since Layout Studio's five (mcp-layout-tools.test.ts), and the registry entry
+    // versions with them (1.2.1 changed only the entry's repository, to the plugin's public one).
     expect(MCP_TOOLS.map((entry) => entry.name)).toEqual([
       'list_models', 'get_model', 'quote_generation', 'upload_input', 'request_upload', 'create_media', 'get_generation', 'list_creations',
       'publish_post', 'get_post', 'delete_post', 'enhance_prompt',
+      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout',
     ]);
-    expect(MCP_TOOLS).toHaveLength(12);
-    expect(MCP_SERVER_VERSION).toBe('1.2.1');
+    expect(MCP_TOOLS).toHaveLength(17);
+    expect(MCP_SERVER_VERSION).toBe('1.3.0');
     for (const entry of MCP_TOOLS) {
       expect(entry.title.length, entry.name).toBeGreaterThan(3);
       // A description says when to call the tool and what to do with the answer, so it names
       // at least one other tool or the person the agent works for.
       expect(entry.description.length, entry.name).toBeGreaterThan(120);
-      expect(entry.description, entry.name).toMatch(/list_models|get_model|quote_generation|create_media|get_generation|list_creations|publish_post|the person/);
+      expect(entry.description, entry.name).toMatch(/list_models|get_model|quote_generation|create_media|get_generation|list_creations|publish_post|edit_layout|the person/);
       expect(entry.inputSchema, entry.name).toBeInstanceOf(z.ZodObject);
       expect(typeof entry.annotations.readOnlyHint, entry.name).toBe('boolean');
       expect(typeof entry.annotations.openWorldHint, entry.name).toBe('boolean');
     }
     const readOnly = MCP_TOOLS.filter((entry) => entry.annotations.readOnlyHint).map((entry) => entry.name);
-    expect(readOnly).toEqual(['list_models', 'get_model', 'quote_generation', 'get_generation', 'list_creations', 'get_post']);
+    expect(readOnly).toEqual([
+      'list_models', 'get_model', 'quote_generation', 'get_generation', 'list_creations', 'get_post',
+      'list_layout_assets', 'list_layouts', 'get_layout',
+    ]);
     // Open world: a publish is seen by everyone, and an upload by URL reaches hosts outside Magicbooklet.
     const openWorld = MCP_TOOLS.filter((entry) => entry.annotations.openWorldHint).map((entry) => entry.name);
     expect(openWorld).toEqual(['upload_input', 'publish_post']);
@@ -3570,7 +3579,7 @@ describe('tool results', () => {
 
 describe('the posting-only server', () => {
   // The tools the full server has and the posting server must not, from the registry itself: each
-  // starts a run, prices one, reads the model catalog, follows a run or spends a credit.
+  // starts a run, prices one, reads the model catalog, follows a run, spends a credit or works on a layout.
   const ABSENT = MCP_TOOLS.map((entry) => entry.name).filter((name) => !MCP_POSTS_TOOL_NAMES.includes(name));
   const ABSENT_PATTERN = new RegExp(ABSENT.join('|'), 'u');
 
@@ -3578,7 +3587,10 @@ describe('the posting-only server', () => {
     const tools = mcpToolsFor('posts');
     expect(tools.map((entry) => entry.name)).toEqual(['upload_input', 'request_upload', 'list_creations', 'publish_post', 'get_post', 'delete_post']);
     expect([...MCP_POSTS_TOOL_NAMES].sort()).toEqual(tools.map((entry) => entry.name).sort());
-    expect(ABSENT).toEqual(['list_models', 'get_model', 'quote_generation', 'create_media', 'get_generation', 'enhance_prompt']);
+    expect(ABSENT).toEqual([
+      'list_models', 'get_model', 'quote_generation', 'create_media', 'get_generation', 'enhance_prompt',
+      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout',
+    ]);
     for (const name of ABSENT) expect(tools.map((entry) => entry.name)).not.toContain(name);
     // The full server is every tool, in the registry's order; no surface is the full one.
     expect(mcpToolsFor('full')).toEqual(MCP_TOOLS);

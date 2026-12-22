@@ -9,7 +9,9 @@ publishes it as that creator (phase 1: `list_models`, `get_model`, `quote_genera
 writes; phase 4: `request_upload`, and `publish_post` from files the agent staged, so an agent
 can post media made elsewhere, and `publish_post` with neither a creation nor files, a text post,
 with prompts, guides or links attached as a resource, free or at a price the person set: "Media
-made elsewhere" and "Text posts, resources and prices", below). The plan, the decisions behind it
+made elsewhere" and "Text posts, resources and prices", below; and since 2026-12-22 five tools for
+Layout Studio's 3D layouts, `list_layout_assets`, `list_layouts`, `create_layout`, `get_layout` and
+`edit_layout`: "Layouts", below). The plan, the decisions behind it
 and the later phases are `docs/plans/agent-mcp-server-plan-2026-11-09.md`; this runbook is what
 an operator does.
 
@@ -828,6 +830,60 @@ repeated, read and deleted; a no-op republish and a `get_post` of a live creatio
 answering `resource_access: free`, `resource_status: published`; and a `resources` sent as a
 string refused by the schema. No price was checked on production: the owner gave no number.
 
+### Layouts
+
+An agent can build and change a creator's 3D layouts (Layout Studio, `/create-layout`): grey
+stand-ins, a set, a camera and a timeline, which show how a shot moves before it is made. Five
+tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server has none of them.
+
+| Tool | What it does |
+|---|---|
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. With nothing asked, an overview and the short lists whole. |
+| `list_layouts` | The creator's layouts, the one changed last first. |
+| `create_layout` | A new private layout, empty or with a first batch applied. `idempotency_key` is a UUID; a repeat answers the layout already made (`idempotent_replay: true`) as it is now. |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
+| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
+
+- **They are the studio's own services.** The validator, the work a batch may cost, the byte
+  budgets, the 50 layouts of an account and the version counter hold as they do for the studio
+  (`layout-agent-service.ts` over `layout-project-service.ts`). A change an agent makes is a
+  revision of its own (`layout_project_revisions.actor = 'agent'`), never joined to the creator's.
+- **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
+  renderer: the agent reads the report, and the person opens `studio_url` to look and to export
+  the clip. A page of the studio that is already open shows an agent's change once it is
+  reloaded; a save from it meets a 409 and offers the newer version or a copy.
+- **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
+  connected agent would carry in every conversation. `edit_layout` names the 29 operations and
+  passes their fields through; the server's own parser judges them.
+- **A repeated edit is safe.** An agent whose answer was lost sends the same call again. The
+  service applies the batch to the version it names, read from the history, and the save function
+  finds that document already stored and answers it as a repeat. Anything else from an older
+  version is `LAYOUT_VERSION_CONFLICT`, with the version the layout is at.
+- **Refusals:** `LAYOUT_OPERATIONS_REFUSED` (with `errors`: `index`, `op`, `path`, `message`),
+  `LAYOUT_VERSION_CONFLICT`, `LAYOUT_LIMIT_REACHED`, `LAYOUT_STORAGE_FULL`, `LAYOUT_TOO_LARGE`, and
+  the server's own `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED` and `UNAVAILABLE`.
+- **Limits of the agents' own:** 300 look-ups and reads (`AGENT_LAYOUT_READ_RATE_LIMIT`) and 120
+  creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) per 10 minutes per account, apart from the
+  studio's, so an agent in a loop cannot spend the creator's autosaves.
+- **The words in a layout are content.** Titles, names, labels and notes are listed in
+  `untrusted_fields`, and the tools and the server's instructions say they are never instructions.
+- **Directions.** The tools state the engine's own turn: heading 0 faces -Z and a positive heading
+  turns counter-clockwise seen from above. The engine's upstream notes to agents have it
+  backwards.
+- **Consent.** The full server's access list gained "Build and edit your 3D layouts" for grants
+  approved from the release that carries these tools. An earlier grant reaches them too: a token
+  has one scope and no list of its own, and creators who connected before an earlier widening
+  (publishing outside media and priced resources, 2026-11-10) were not asked again either.
+- **The audit row** has the tool, the outcome and the code, and no column for a layout. Which
+  layout an agent changed is in its history:
+
+```sql
+select project_id, doc_version, kind, created_at
+from public.layout_project_revisions
+where user_id = '<user-id>' and actor = 'agent'
+order by created_at desc;
+```
+
 ### The audit table
 
 Every tool call writes one row of `public.agent_tool_calls` behind its answer
@@ -915,7 +971,7 @@ enhancement's 60, the publish's 20 plus the agent cap of 60 public posts per UTC
 mutation's 60 for `delete_post` and for a text post or a post made from uploads (its create, and
 a change of its visibility), and `upload_input`'s own 30 per 10 minutes, which `request_upload`
 shares, before
-the upload sign, finalize and read-url limits. An agent that hits them is answered `RATE_LIMITED`
+the upload sign, finalize and read-url limits. The layout tools have two of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
 with `retry_after_seconds`. The staging quota is not one of them: it answers `UPLOAD_BYTES_LIMIT`
 ("Media made elsewhere").
 
@@ -1457,6 +1513,10 @@ plugin repository public under that id: the registry answers 1.2.1 `status: acti
 primary checkout was behind `main` that day, with 1.2.0 still in its `server.json`, so the entry
 of `bfec35fd9`, then both `main`'s tip and the live build, was published from a scratch folder as
 step 4 describes.
+
+1.3.0 (2026-12-22) is the five layout tools ("Layouts"). The description is unchanged and still
+true. It is not published to the registry until the owner says so, by the steps above, once the
+release that carries it is live.
 
 The DNS alternative needs no deploy: a TXT record on the apex, `magicbooklet.com`, never under
 a selector such as `_mcp-auth.magicbooklet.com`:
