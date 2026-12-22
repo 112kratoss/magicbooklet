@@ -11,7 +11,7 @@ import {
 
 /**
  * The two questions asked of `post_media.generation_id`, the column that makes a post a
- * multi-creation post (migration 20261222163203): does this post hold creations as items, and does
+ * multi-creation post (migration 20261222231551): does this post hold creations as items, and does
  * it hold this one. Each is one indexed read. A database from before the column holds no such
  * post, so its refusal of the column reads as no; any other failed read throws.
  */

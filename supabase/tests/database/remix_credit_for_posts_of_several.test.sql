@@ -1,5 +1,5 @@
 -- A remix started through a post of several creations is credited to that post
--- (20261222192119_remix_credit_for_posts_of_several.sql).
+-- (20261222231553_remix_credit_for_posts_of_several.sql).
 --
 -- Such a post links no creation itself, so the credit and the remix ledger, which
 -- look for posts.generation_id, found the creation's own post or none. The run

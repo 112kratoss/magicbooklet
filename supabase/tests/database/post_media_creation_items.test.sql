@@ -1,4 +1,4 @@
--- Multi-creation posts (20261222163203): a post's media rows name the creations they were copied
+-- Multi-creation posts (20261222231551): a post's media rows name the creations they were copied
 -- from. A creation may sit in several posts and in a post of its own, sits in one post once, and
 -- leaves the post its media when it is deleted. No client role reads or writes the column.
 

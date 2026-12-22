@@ -2,7 +2,7 @@
 -- (multi-creation posts, owner 2026-12-22; max review of PR 1156, finding 4).
 --
 -- Such a post links no creation itself (posts.generation_id is null): its media
--- rows name them (post_media.generation_id, 20261222163203). The remix credit
+-- rows name them (post_media.generation_id, 20261222231551). The remix credit
 -- (20261105175340) and the remix ledger (20260830123000, last 20261202162302)
 -- find a remix's post by posts.generation_id alone, and a run records only the
 -- creation it came from. So a finished remix of a creation in such a post was

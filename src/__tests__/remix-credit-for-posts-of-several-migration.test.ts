@@ -23,7 +23,7 @@ const squeezed = (sql: string) => withoutComments(sql).replace(/\s+/g, ' ').trim
  * differs from its last definition by the one question asked first.
  */
 describe('remix credit for posts of several creations', () => {
-  const sql = readMigration('20261222192119_remix_credit_for_posts_of_several.sql');
+  const sql = readMigration('20261222231553_remix_credit_for_posts_of_several.sql');
   const body = withoutComments(sql);
 
   it('runs in a transaction of its own that gives up on a lock', () => {

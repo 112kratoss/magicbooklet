@@ -751,7 +751,7 @@ async function startGenerationRecord(
 
 /**
  * The post a remix was started through, written on the run once it is made
- * (`generations.remix_source_post_id`, migration 20261222192119). A run records the creation it
+ * (`generations.remix_source_post_id`, migration 20261222231553). A run records the creation it
  * came from; a post of several creations links none itself, so without this its remixes were
  * counted, announced and credited on the creation's own post, or on none. The database keeps the
  * post only where it holds the run's source as one of its creations and is shown, and then makes

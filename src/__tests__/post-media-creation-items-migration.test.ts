@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const sql = readFileSync('supabase/migrations/20261222163203_post_media_creation_items.sql', 'utf8');
+const sql = readFileSync('supabase/migrations/20261222231551_post_media_creation_items.sql', 'utf8');
 /** The statements alone: the header's prose names things the statements must not do. */
 const statements = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
 

@@ -2688,7 +2688,7 @@ describe('generation services', () => {
   // Max review of PR 1156, finding 4: a run recorded only the creation it came from, so a remix
   // started through a post of several creations was counted and credited on the creation's own
   // post, or on none. The start now writes the post it came through on the run, once it is made
-  // (`generations.remix_source_post_id`, 20261222192119: the database keeps it only for a post
+  // (`generations.remix_source_post_id`, 20261222231553: the database keeps it only for a post
   // that holds the source, and makes it the run's credit).
   describe('the post a remix was started through', () => {
     const mockProvider = () => vi.mocked(fetch).mockImplementation(async () => ({
