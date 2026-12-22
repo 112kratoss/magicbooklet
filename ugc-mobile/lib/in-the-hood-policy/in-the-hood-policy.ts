@@ -8,7 +8,8 @@
 
 export const IN_THE_HOOD_TEMPLATE_ID = 'in-the-hood';
 export const IN_THE_HOOD_NAME = 'In the Hood';
-export const IN_THE_HOOD_TAGLINE = 'Name a character or add a picture. See their life on the block.';
+/** Short enough for the two lines of the narrowest card on Templates. */
+export const IN_THE_HOOD_TAGLINE = 'Name a character. See their life on the block.';
 export const IN_THE_HOOD_PLACEHOLDER = 'goku, or anyone you like';
 
 /** One picture of the character, to draw them from. */
