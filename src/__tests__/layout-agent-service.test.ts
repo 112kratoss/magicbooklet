@@ -43,7 +43,7 @@ const V4 = stored(after(createLayoutDoc({ name: 'Jetty' }), place));
  * A database with one layout and its history, whose save function is the migration's rule: the
  * version named, or one behind with exactly what is stored.
  */
-function database(layout: { version: number; doc: LayoutDoc }, history: Record<number, LayoutDoc> = {}) {
+function database(layout: { version: number; doc: LayoutDoc }, history: Record<number, LayoutDoc> = {}, lastActor = 'agent') {
   const row = () => ({
     id: PROJECT, title: layout.doc.name, doc_version: layout.version, summary: { scenes: 1, shots: 1, subjects: 1 },
     created_at: '2026-12-20T08:00:00+00:00', updated_at: '2026-12-20T09:00:00+00:00', doc: layout.doc,
@@ -53,6 +53,8 @@ function database(layout: { version: number; doc: LayoutDoc }, history: Record<n
     tables: {
       layout_projects: () => ({ data: [row()] }),
       layout_project_revisions: (call) => {
+        // The newest revision: who changed the layout last, and when.
+        if (call.order) return { data: [{ actor: lastActor, updated_at: '2026-12-20T09:00:00+00:00' }] };
         const doc = history[only(call, 'doc_version') as number];
         return { data: doc ? [{ doc }] : [] };
       },
@@ -71,7 +73,7 @@ function database(layout: { version: number; doc: LayoutDoc }, history: Record<n
       },
     },
   });
-  const edit = (input: { docVersion: number; ops: unknown[]; title?: string }) =>
+  const edit = (input: { docVersion: number; ops: unknown[]; title?: string; joinSeconds?: number }) =>
     editLayoutWithOps({ supabase: user.client, serviceClient: service.client, userId: USER, projectId: PROJECT, actor: 'agent', ...input });
   return { user, service, edit };
 }
@@ -91,7 +93,7 @@ describe('an edit by operations', () => {
       p_doc: after(V4, walk),
       p_actor: 'agent',
       p_kind: 'save',
-      // Never joined to a revision, the creator's or its own.
+      // A revision of its own unless its caller says it may join the one before.
       p_coalesce_seconds: 0,
       p_account_bytes: LAYOUT_STORAGE_LIMITS.accountBytes,
     });
@@ -126,24 +128,41 @@ describe('an edit sent twice', () => {
     expect(service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 4 });
   });
 
-  it('is a conflict when it was another change that moved the layout on', async () => {
+  it('is a conflict when it was another change that moved the layout on, and says whose and when', async () => {
     const other = stored(after(V4, { op: 'move_entity', entityId: 'ana', x: 9 }));
-    const { edit } = database({ version: 5, doc: other }, { 4: V4, 5: other });
+    const { edit } = database({ version: 5, doc: other }, { 4: V4, 5: other }, 'user');
     for (const ops of [[walk], [tooFast]]) {
-      expect(await edit({ docVersion: 4, ops })).toMatchObject({
-        ok: false, kind: 'service', failure: { status: 409, body: { code: 'LAYOUT_VERSION_CONFLICT', docVersion: 5 } },
+      expect(await edit({ docVersion: 4, ops })).toEqual({
+        ok: false,
+        kind: 'conflict',
+        // The layout as it is, for its caller to see what it holds.
+        layout: expect.objectContaining({ id: PROJECT, docVersion: 5, doc: other }),
+        lastChange: { actor: 'user', at: '2026-12-20T09:00:00+00:00' },
       });
     }
   });
 
-  it('is a conflict from further back, from a version not reached, or when the history no longer holds it', async () => {
+  // Edits joined into one revision leave only the last document: the version the second was made
+  // for is gone, so it cannot be told from another change. It is still never applied twice.
+  it('is a conflict that shows the edit there, when the version it was made for has been joined away', async () => {
     const { edit, service } = database({ version: 5, doc: V5 }, { 5: V5 });
-    for (const docVersion of [2, 4, 6]) {
-      expect(await edit({ docVersion, ops: [walk] }), String(docVersion)).toMatchObject({
-        kind: 'service', failure: { status: 409, body: { docVersion: 5 } },
-      });
+    const result = await edit({ docVersion: 4, ops: [walk] });
+    expect(result).toMatchObject({ ok: false, kind: 'conflict', layout: { docVersion: 5, doc: V5 }, lastChange: { actor: 'agent' } });
+    expect(service.rpcCalls).toEqual([]);
+  });
+
+  it('is a conflict from further back, or from a version not reached', async () => {
+    const { edit, service } = database({ version: 5, doc: V5 }, { 5: V5 });
+    for (const docVersion of [2, 6]) {
+      expect(await edit({ docVersion, ops: [walk] }), String(docVersion)).toMatchObject({ kind: 'conflict', layout: { docVersion: 5 } });
     }
     expect(service.rpcCalls).toEqual([]);
+  });
+
+  it('asks to join the revision before only when its caller allows it', async () => {
+    const { edit, service } = database({ version: 4, doc: V4 });
+    await edit({ docVersion: 4, ops: [walk], joinSeconds: 60 });
+    expect(service.rpcCalls[0]!.args).toMatchObject({ p_actor: 'agent', p_coalesce_seconds: 60 });
   });
 });
 
@@ -153,6 +172,12 @@ describe('a layout made by operations', () => {
     const service = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ data: answer }) } });
     return { service, result: createLayoutFromOps({ serviceClient: service.client, userId: USER, createKey: KEY, actor: 'agent', ...input }) };
   };
+
+  it('needs no key: without one it is a new layout each time', async () => {
+    const service = fakeLayoutSupabase({ rpc: { create_layout_project: () => ({ data: created }) } });
+    expect(await createLayoutFromOps({ serviceClient: service.client, userId: USER, actor: 'agent' })).toMatchObject({ ok: true, replayed: false });
+    expect(service.rpcCalls[0]!.args).toMatchObject({ p_create_key: null });
+  });
 
   it('is stored with its first batch, its title and its key, as the agent’s', async () => {
     const { service, result } = create(created, { title: 'Jetty', ops: [place, walk] });

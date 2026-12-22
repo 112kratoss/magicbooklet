@@ -53,12 +53,22 @@ const staged = (...ops: unknown[]): LayoutDoc => {
 
 type Rpc = Record<string, (args: Record<string, unknown>) => { data?: unknown; error?: unknown }>;
 
-function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {}, limited = false, missing = false }: {
+function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {}, limited = false, missing = false, otherAgents = [], history = [], lastActor = 'user' }: {
   doc?: LayoutDoc; title?: string; rpc?: Rpc; limited?: boolean; missing?: boolean;
+  /** Audit rows of other agents' changes to layouts, or an error reading them. */
+  otherAgents?: unknown[] | 'fails';
+  history?: Array<{ doc: LayoutDoc }>;
+  lastActor?: string;
 } = {}) {
   const row = { id: LAYOUT, title, doc_version: 4, summary: { scenes: 1, shots: 1, subjects: 1 }, created_at: 'a', updated_at: 'b', doc };
-  const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: missing ? [] : [row] }) } });
+  const user = fakeLayoutSupabase({
+    tables: {
+      layout_projects: () => ({ data: missing ? [] : [row] }),
+      layout_project_revisions: (query) => ({ data: query.order ? [{ actor: lastActor, updated_at: '2026-12-22T10:00:00+00:00' }] : history }),
+    },
+  });
   const service = fakeLayoutSupabase({
+    tables: { agent_tool_calls: () => (otherAgents === 'fails' ? { error: { message: 'boom' } } : { data: otherAgents }) },
     rpc: {
       create_layout_project: () => ({ data: { status: 'created', id: LAYOUT, doc_version: 1, created_at: 'a', updated_at: 'a' } }),
       save_layout_project: () => ({ data: { status: 'saved', doc_version: 5, updated_at: 'c', revision_id: REVISION, coalesced: false } }),
@@ -77,7 +87,7 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
     kieApiKey: undefined,
     createUserSupabase: () => user.client,
     createAdminSupabase: () => service.client,
-    services: { ...defaultMcpToolServices(), enforceBackendRateLimit: enforce as never },
+    services: { ...defaultMcpToolServices(), enforceBackendRateLimit: enforce as never, now: () => Date.UTC(2026, 11, 22, 10, 0, 0) },
     onToolCall: (record) => records.push(record),
   };
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -212,7 +222,24 @@ describe('create_layout', () => {
     const { call } = harness({ rpc: { create_layout_project: () => ({ data: exists }) } });
     const again = await call('create_layout', { idempotency_key: KEY, ops: [place, walk] });
     expect(again.data).toMatchObject({ doc_version: 6, idempotent_replay: true, applied: [] });
+    expect(again.text).toMatch(/^This idempotency_key had already made a layout, .*, and here it is as it stands now/u);
     expect(again.text).toMatch(/none of this call's ops were applied/u);
+  });
+
+  it('asks for no key, and shows no value to copy: a well-known UUID would find someone’s older layout', async () => {
+    const { call, service } = harness();
+    expect((await call('create_layout')).data).toMatchObject({ layout_id: LAYOUT, idempotent_replay: false });
+    expect(service.rpcCalls[0]!.args.p_create_key).toBeNull();
+    const tool = MCP_LAYOUT_TOOLS.find((candidate) => candidate.name === 'create_layout')!;
+    const listed = z.toJSONSchema(tool.inputSchema, { io: 'input' }) as { required?: string[]; properties: Record<string, { description?: string }> };
+    expect(listed.required ?? []).toEqual([]);
+    expect(listed.properties.idempotency_key!.description).toMatch(/only to retry this exact call/iu);
+    expect(JSON.stringify(listed) + tool.description).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu);
+    for (const key of ['00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'jetty']) {
+      expect(tool.inputSchema.safeParse({ idempotency_key: key }).success, key).toBe(false);
+    }
+    // Two calls with no key are two layouts, so a client is not told the tool is safe to repeat.
+    expect(tool.annotations.idempotentHint).toBe(false);
   });
 
   it('says what stands in the way: the limit of layouts, or their storage', async () => {
@@ -233,7 +260,7 @@ describe('edit_layout', () => {
     const edited = await call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
     expect(edited.data).toMatchObject({ doc_version: 5, applied: ['Moved ana'], idempotent_replay: false, reports: [{ shot_id: 'sh1' }], untrusted_fields: ['title', 'applied', 'report'] });
     expect(edited.text).toContain('SHOT sh1');
-    expect(service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 4, p_actor: 'agent', p_kind: 'save', p_coalesce_seconds: 0 });
+    expect(service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 4, p_actor: 'agent', p_kind: 'save' });
     expect(records[0]).toMatchObject({ tool: 'edit_layout', outcome: 'ok', costCredits: null });
   });
 
@@ -252,9 +279,59 @@ describe('edit_layout', () => {
   it('writes nothing over a change it has not seen, and says where the layout is', async () => {
     const { call, service } = harness();
     const stale = await call('edit_layout', { layout_id: LAYOUT, doc_version: 2, ops: [move] });
-    expect(stale).toMatchObject({ failed: true, data: { error: { code: 'LAYOUT_VERSION_CONFLICT', doc_version: 4 } } });
+    expect(stale).toMatchObject({
+      failed: true,
+      data: { error: { code: 'LAYOUT_VERSION_CONFLICT', layout_id: LAYOUT, doc_version: 4, changed_by: 'creator', changed_at: '2026-12-22T10:00:00+00:00' } },
+    });
     expect(stale.text).toMatch(/get_layout/u);
+    expect(stale.text).toMatch(/the creator changed it last, at 2026-12-22T10:00:00\+00:00/u);
+    // What the layout shows now, so an agent whose answer was lost can see whether its edit is there.
+    expect(stale.text).toContain('SHOT sh1');
     expect(service.rpcCalls).toEqual([]);
+  });
+
+  it('answers a repeat as one where the history shows it had landed, and as a conflict where it cannot', async () => {
+    const before = staged(place);
+    const after = staged(place, walk);
+    const landed = harness({
+      doc: after,
+      history: [{ doc: before }],
+      rpc: { save_layout_project: () => ({ data: { status: 'saved', doc_version: 4, updated_at: 'c', revision_id: REVISION, coalesced: false, replayed: true } }) },
+    });
+    const again = await landed.call('edit_layout', { layout_id: LAYOUT, doc_version: 3, ops: [walk] });
+    expect(again.data).toMatchObject({ doc_version: 4, idempotent_replay: true });
+    expect(landed.service.rpcCalls[0]!.args).toMatchObject({ p_expected_version: 3, p_doc: after });
+
+    const joined = harness({ doc: after, history: [], lastActor: 'agent' });
+    const unknown = await joined.call('edit_layout', { layout_id: LAYOUT, doc_version: 3, ops: [walk] });
+    expect(unknown.data.error).toMatchObject({ code: 'LAYOUT_VERSION_CONFLICT', doc_version: 4, changed_by: 'agent' });
+    expect(unknown.text).toMatch(/if this call is a retry, that may be your own edit/iu);
+    expect(joined.service.rpcCalls).toEqual([]);
+  });
+
+  it('joins one agent’s edits within a minute, and never where another agent changed a layout or that cannot be told', async () => {
+    const asked = async (otherAgents: unknown[] | 'fails') => {
+      const { call, service } = harness({ otherAgents });
+      await call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
+      return { seconds: service.rpcCalls[0]!.args.p_coalesce_seconds, query: service.tableCalls.find((query) => query.table === 'agent_tool_calls')! };
+    };
+    const alone = await asked([]);
+    expect(alone.seconds).toBe(60);
+    expect(alone.query.filters).toEqual([
+      ['user_id', USER],
+      ['ok', true],
+      ['tool', ['create_layout', 'edit_layout']],
+      ['client_id is not', 'client-claude'],
+      // The minute an edit may join, and half of one for a row still being written.
+      ['created_at from', '2026-12-22T09:58:30.000Z'],
+    ]);
+    expect((await asked([{ id: 'x' }])).seconds).toBe(0);
+    expect((await asked('fails')).seconds).toBe(0);
+  });
+
+  it('says in its description what a lost answer is worth', () => {
+    const { description } = MCP_LAYOUT_TOOLS.find((tool) => tool.name === 'edit_layout')!;
+    expect(description).toMatch(/If an answer is lost, send the same call again: an edit is never applied twice, and you are answered either idempotent_replay true or LAYOUT_VERSION_CONFLICT with what the layout holds now/u);
   });
 
   it('asks for something to do, and answers another account’s layout as none', async () => {

@@ -126,6 +126,29 @@ export async function sumAgentSpendSince(
   throw new Error('The agents\' daily spend could not be summed: the day holds more rows than one sum reads.');
 }
 
+/**
+ * Whether an agent other than `clientId` made or changed one of the account's layouts since
+ * `since`. A layout's revision says an agent wrote it and not which, so the layout tools ask this
+ * before they let an edit join the revision before it (`mcp-layout-tools.ts`). It asks of every
+ * layout of the account, since a row names none, which can only keep two revisions apart.
+ */
+export async function hasOtherAgentChangedLayoutsSince(
+  admin: SupabaseClient,
+  { userId, clientId, since }: { userId: string; clientId: string; since: Date },
+): Promise<boolean> {
+  const { data, error } = await admin
+    .from(AGENT_TOOL_CALLS_TABLE)
+    .select('id')
+    .eq('user_id', userId)
+    .eq('ok', true)
+    .in('tool', ['create_layout', 'edit_layout'])
+    .neq('client_id', clientId)
+    .gte('created_at', since.toISOString())
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
 export type AgentToolCallRow = {
   user_id: string;
   client_id: string;

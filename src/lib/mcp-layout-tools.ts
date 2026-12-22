@@ -19,7 +19,7 @@ import { LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-d
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
-import type { LayoutProject, LayoutProjectListItem } from '@/lib/layout-projects';
+import { LAYOUT_STORAGE_LIMITS, type LayoutProject, type LayoutProjectListItem } from '@/lib/layout-projects';
 import type { McpToolContext, McpToolDefinition } from '@/lib/mcp-server-service';
 import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
 
@@ -30,7 +30,7 @@ import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mc
  *
  * Each is a thin layer over the services the studio's routes use, so the validator, the work a
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
- * revision of the agent's own. Nothing here spends a credit, publishes, or deletes a layout.
+ * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
  * Two things are kept out of the tool list on purpose. The fields of the 29 operations are 18 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
@@ -56,6 +56,12 @@ type AnySchema = z.ZodObject<z.ZodRawShape>;
 const defineTool = <Schema extends AnySchema>(definition: McpToolDefinition<Schema>): McpToolDefinition => definition;
 
 const LAYOUT_ID = z.uuid().describe('The layout_id create_layout or list_layouts gave.');
+/**
+ * A create's key. Written out rather than `z.uuid()`, whose JSON schema spells out the all-zero and
+ * all-f UUIDs as values it takes: a model asked for a UUID would have one there to copy, and the
+ * second layout made under it would be answered with the first. Neither is taken here.
+ */
+const CREATE_KEY = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/u, 'a UUID');
 const PLAIN = (max: number) => z.string().trim().refine((value) => isLayoutPlainText(value, max), `1 to ${max} characters of plain text`);
 const TITLE = PLAIN(LAYOUT_LIMITS.nameLength);
 /** An operation as the tool list has it: its name, and fields the server's own parser judges. */
@@ -90,6 +96,27 @@ const layoutFacts = (layout: LayoutProjectListItem, context: McpToolContext) => 
   studio_url: studioUrl(context, layout.id),
 });
 
+/** An audit row is written behind its answer: how much longer than the window one may be looked for. */
+const AUDIT_ROW_SLACK_SECONDS = 30;
+
+/**
+ * How old a revision this agent's edit may join: a minute, so an agent at work leaves one revision
+ * and not one an edit, and nothing where the revision before may be another agent's. The history
+ * says only that an agent wrote it, so the audit is asked whether another one has changed a layout
+ * within the window; where that cannot be read, the edit stands alone.
+ */
+async function joinSecondsFor(context: McpToolContext): Promise<number> {
+  const { services, userId, clientId } = context;
+  const window = LAYOUT_STORAGE_LIMITS.agentCoalesceSeconds;
+  try {
+    const since = new Date(services.now() - (window + AUDIT_ROW_SLACK_SECONDS) * 1000);
+    return (await services.hasOtherAgentChangedLayoutsSince(context.createAdminSupabase(), { userId, clientId, since })) ? 0 : window;
+  } catch (error) {
+    logBackendError('mcp_layout_join_check_failed', { error });
+    return 0;
+  }
+}
+
 type ServiceFailure = Extract<LayoutServiceResult<never>, { ok: false }>;
 
 /** The layout services' refusals in this server's codes, with the next step an agent can take. */
@@ -98,12 +125,6 @@ function serviceRefusal({ status, body }: ServiceFailure, layoutId?: string): Ca
   switch (body.code) {
     case 'LAYOUT_NOT_FOUND':
       return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `No layout ${layoutId ?? ''} is the creator's. list_layouts names theirs.`.replace('  ', ' '), id);
-    case 'LAYOUT_VERSION_CONFLICT':
-      return toolFailure(
-        body.code,
-        `The layout is at doc_version ${body.docVersion} now: it was changed since the version you named, in the studio or by another agent. Nothing was written. Call get_layout, work out your change again from what it holds, and send it with that doc_version.`,
-        { ...id, doc_version: body.docVersion },
-      );
     case 'LAYOUT_LIMIT_REACHED':
     case 'LAYOUT_STORAGE_FULL':
       return toolFailure(body.code, `${body.error} Nothing was written. Which layout goes is the person's to choose, in the studio: no tool here deletes one.`, { ...id, limit: body.limit });
@@ -160,6 +181,33 @@ function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly stri
     ...reports.map((report) => report.report),
     others.length ? `Not reported here: ${others.join(', ')}. get_layout with shot_id reports on one.` : '',
   ].filter(Boolean).join('\n');
+}
+
+const CHANGED_BY = { user: 'creator', assistant: 'assistant', agent: 'agent' } as const;
+
+/**
+ * The layout has moved on. Where it is, who moved it and what it shows now, so that an agent whose
+ * answer was lost can see whether its edit is there before it does anything more.
+ */
+function versionConflict(
+  { layout, lastChange }: Extract<LayoutOpsResult, { kind: 'conflict' }>,
+  shotIds: readonly string[],
+): CallToolResult {
+  const by = lastChange ? CHANGED_BY[lastChange.actor] : null;
+  return toolFailure(
+    'LAYOUT_VERSION_CONFLICT',
+    [
+      `Nothing was written now: the layout is at doc_version ${layout.docVersion}, not the one you named.`,
+      by === 'agent'
+        ? `An agent changed it last, at ${lastChange!.at}; if this call is a retry, that may be your own edit: look for it below before you send anything again.`
+        : by
+          ? `You did not make the last change: the ${by} changed it last, at ${lastChange!.at}.`
+          : '',
+      'Call get_layout, work out your change again from what the layout holds, and send it with that doc_version.',
+      reportWords(reportsOf(layout.doc, shotIds), shotIds),
+    ].filter(Boolean).join('\n'),
+    { layout_id: layout.id, doc_version: layout.docVersion, changed_by: by, changed_at: lastChange?.at ?? null },
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -268,19 +316,26 @@ function writtenLayout(
   );
 }
 
+function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], layoutId?: string): CallToolResult {
+  if (result.kind === 'operations') return operationsRefusal(result.errors, layoutId);
+  if (result.kind === 'service') return serviceRefusal(result.failure, layoutId);
+  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc));
+}
+
 const createLayoutTool = defineTool({
   name: 'create_layout',
   title: 'Make a new layout',
   description: [
     'Make a new 3D layout for the creator: a scene staged with grey stand-ins, a camera and a timeline, which shows how a shot moves before it is made. Private to them, and it spends no credits.',
     'A new layout has one scene, sc1, with one 8 second shot, sh1, and nothing in it. Give ops to stage it in the same call; if any is refused, no layout is made.',
-    'Make a new idempotency_key for each layout the person wants and send the same one when you retry: a repeat answers the layout already made (idempotent_replay true), as it is now, whatever the repeat carried.',
+    'Each call makes another layout, unless it carries an idempotency_key a layout was already made with: then that layout is the answer (idempotent_replay true), as it stands now, and nothing is made.',
     'Then change it with edit_layout, naming the doc_version the last answer gave. Give the person studio_url to see it move.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: z.strictObject({
-    idempotency_key: z.uuid().describe('A UUID you make once for this layout and send again on a retry.'),
+    idempotency_key: CREATE_KEY.optional()
+      .describe('Leave it out unless you can make a random UUID of your own. Only to retry this exact call: send one with the first call and the same one with its retry, never with another layout.'),
     title: TITLE.optional().describe(`What to call it, at most ${LAYOUT_LIMITS.nameLength} characters.`),
     ops: OPERATIONS.optional().describe(OPERATIONS_WORDS),
   }),
@@ -295,13 +350,13 @@ const createLayoutTool = defineTool({
       ops,
       actor: 'agent',
     });
-    if (!result.ok) return result.kind === 'operations' ? operationsRefusal(result.errors) : serviceRefusal(result.failure);
+    if (!result.ok) return refusalOf(result, []);
     const { layout } = result;
     return writtenLayout(
       result,
       shotsTouchedBy(result.replayed ? [] : ((ops ?? []) as LayoutOp[]), layout.doc),
       result.replayed
-        ? `This key already made layout ${layout.id}, which is at doc_version ${layout.docVersion} now. Nothing was made again and none of this call's ops were applied: read it with get_layout before you change it.`
+        ? `This idempotency_key had already made a layout, ${layout.id}, and here it is as it stands now, at doc_version ${layout.docVersion}. No layout was made and none of this call's ops were applied. If you meant a new layout, call again without the key; to change this one, read it with get_layout first.`
         : `Made layout ${layout.id}, at doc_version ${layout.docVersion}${result.applied.length ? `, with ${result.applied.length} operations applied` : ''}. No credits were spent.`,
       context,
     );
@@ -393,7 +448,7 @@ const editLayoutTool = defineTool({
     'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks to be at and motions to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
     'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done. A refusal names the operation and why.',
-    'Sending the same call again after a lost answer is safe (idempotent_replay true). If the person has this layout open in the studio, their page shows your change once they reload it: tell them. Ask before you clear or replace what they staged themselves.',
+    'If an answer is lost, send the same call again: an edit is never applied twice, and you are answered either idempotent_replay true or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page shows your change once they reload it: tell them. Ask before you clear or replace what they staged themselves.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -418,8 +473,9 @@ const editLayoutTool = defineTool({
       title,
       ops,
       actor: 'agent',
+      joinSeconds: await joinSecondsFor(context),
     });
-    if (!result.ok) return result.kind === 'operations' ? operationsRefusal(result.errors, layoutId) : serviceRefusal(result.failure, layoutId);
+    if (!result.ok) return refusalOf(result, ops as LayoutOp[], layoutId);
     const { layout } = result;
     return writtenLayout(
       result,

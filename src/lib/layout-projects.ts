@@ -44,10 +44,16 @@ export const LAYOUT_STORAGE_LIMITS = {
   /**
    * The creator's saves share a revision for this long, counted from the revision's first save.
    * The studio autosaves after every gesture, so without it the history would hold a few minutes;
-   * with it 50 revisions are four hours of steady work. An assistant's or an agent's change is
-   * always a revision of its own.
+   * with it 50 revisions are four hours of steady work.
    */
   revisionCoalesceSeconds: 300,
+  /**
+   * The same for one agent's edits, which come a few a minute: joined to each other and to nobody
+   * else's (mcp-layout-tools.ts asks for it only where no other agent has changed a layout), so an
+   * agent at work does not push the creator's own history out of the 50. The assistant's change is
+   * always a revision of its own.
+   */
+  agentCoalesceSeconds: 60,
   /** Exports kept for a layout. */
   exportsKept: 20,
   /** A staged upload's storage path. */

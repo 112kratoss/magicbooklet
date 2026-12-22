@@ -840,14 +840,19 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 |---|---|
 | `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
-| `create_layout` | A new private layout, empty or with a first batch applied. `idempotency_key` is a UUID; a repeat answers the layout already made (`idempotent_replay: true`) as it is now. |
+| `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
   budgets, the 50 layouts of an account and the version counter hold as they do for the studio
-  (`layout-agent-service.ts` over `layout-project-service.ts`). A change an agent makes is a
-  revision of its own (`layout_project_revisions.actor = 'agent'`), never joined to the creator's.
+  (`layout-agent-service.ts` over `layout-project-service.ts`).
+- **An agent's changes are its own in the history** (`layout_project_revisions.actor = 'agent'`).
+  One agent's edits within a minute share a revision (`agentCoalesceSeconds`), so an agent at work
+  does not push the creator's own history out of the 50 a layout keeps. They never join the
+  creator's, nor another agent's: a revision does not name its agent, so the edit asks the audit
+  table whether another client changed any of the account's layouts within the last 90 seconds, and
+  stands alone when one did or when that cannot be read.
 - **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
   renderer: the agent reads the report, and the person opens `studio_url` to look and to export
   the clip. A page of the studio that is already open shows an agent's change once it is
@@ -855,10 +860,13 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 29 operations and
   passes their fields through; the server's own parser judges them.
-- **A repeated edit is safe.** An agent whose answer was lost sends the same call again. The
-  service applies the batch to the version it names, read from the history, and the save function
-  finds that document already stored and answers it as a repeat. Anything else from an older
-  version is `LAYOUT_VERSION_CONFLICT`, with the version the layout is at.
+- **An edit is never applied twice.** It names the version it was made for and applies to no other.
+  An agent whose answer was lost sends the same call again. Where the history still holds that
+  version, the service applies the batch to it, the save function finds that document already
+  stored, and the answer is `idempotent_replay: true`. Where it does not (the edit joined the
+  revision before it, or the version was pruned), the answer is `LAYOUT_VERSION_CONFLICT`, as for any
+  change since: with the version the layout is at, who changed it last and when (`changed_by`,
+  `changed_at`), and the shot report, so the agent can see whether its edit is there.
 - **Refusals:** `LAYOUT_OPERATIONS_REFUSED` (with `errors`: `index`, `op`, `path`, `message`),
   `LAYOUT_VERSION_CONFLICT`, `LAYOUT_LIMIT_REACHED`, `LAYOUT_STORAGE_FULL`, `LAYOUT_TOO_LARGE`, and
   the server's own `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED` and `UNAVAILABLE`.

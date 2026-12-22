@@ -45,6 +45,7 @@ import {
 import {
   AGENT_PUBLISH_RECORD_CODES,
   countAgentPublicPublishesSince,
+  hasOtherAgentChangedLayoutsSince,
   nextUtcMidnight,
   startOfUtcDay,
   sumAgentSpendSince,
@@ -266,6 +267,8 @@ export type McpToolServices = {
   countAgentPublicPublishesSince: typeof countAgentPublicPublishesSince;
   /** The credits agents spent for the account since the day began: the daily spend cap's count. */
   sumAgentSpendSince: typeof sumAgentSpendSince;
+  /** Whether another agent changed the account's layouts lately: whether an edit may join the one before. */
+  hasOtherAgentChangedLayoutsSince: typeof hasOtherAgentChangedLayoutsSince;
   /** The creator's 3D layouts, read and written as the studio's routes do (`mcp-layout-tools.ts`). */
   listLayoutProjects: typeof listLayoutProjects;
   readLayoutProject: typeof readLayoutProject;
@@ -393,6 +396,7 @@ export function defaultMcpToolServices(): McpToolServices {
     readCreationForPublish,
     countAgentPublicPublishesSince,
     sumAgentSpendSince,
+    hasOtherAgentChangedLayoutsSince,
     listLayoutProjects,
     readLayoutProject,
     createLayoutFromOps,

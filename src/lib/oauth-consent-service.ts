@@ -36,7 +36,7 @@ export const AGENT_ACCESS = [
   },
   {
     title: 'Build and edit your 3D layouts',
-    detail: 'Make layouts in Layout Studio, and read and change the ones you have. Only you can see them, and none of it spends credits.',
+    detail: 'Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.',
   },
 ] as const;
 

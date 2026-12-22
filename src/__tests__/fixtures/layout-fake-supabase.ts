@@ -53,6 +53,14 @@ export function fakeLayoutSupabase(
           call.filters.push([column, values]);
           return query;
         },
+        neq(column: string, value: unknown) {
+          call.filters.push([`${column} is not`, value]);
+          return query;
+        },
+        gte(column: string, value: unknown) {
+          call.filters.push([`${column} from`, value]);
+          return query;
+        },
         order(column: string, options: unknown) {
           call.order = [column, options];
           return query;

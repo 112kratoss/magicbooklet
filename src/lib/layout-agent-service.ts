@@ -21,11 +21,13 @@ import type { LayoutProject, LayoutRevisionActor } from '@/lib/layout-projects';
  * result saved, through the same services, so the same validator, work budget, byte budgets and
  * version counter hold.
  *
- * Sent twice, both are safe. A create carries its key (layout-project-service.ts). An edit names
- * the version it was made for, and a repeat of one that landed is known by its result: the batch is
- * applied again to that version, read from the history, and the same operations on the same
- * document always give the same document, so the save function finds it already stored and answers
- * it as a repeat. Anything else from an older version is a conflict.
+ * Neither is done twice. A create may carry a key (layout-project-service.ts). An edit names the
+ * version it was made for, and never applies to another. A repeat of an edit that landed is known
+ * by its result where the history still holds that version: the batch is applied to it again, the
+ * same operations on the same document always give the same document, so the save function finds
+ * it already stored and answers it as a repeat. Where the version has been joined into a later
+ * revision or pruned, a repeat cannot be told from another change and is a conflict; so a conflict
+ * carries the layout as it is and who changed it last, for the caller to see what is there.
  */
 
 type Failure = Extract<LayoutServiceResult<never>, { ok: false }>;
@@ -41,7 +43,15 @@ export type LayoutOpsResult =
     }
   /** The batch was refused, whole: which operation, and why. Nothing was written. */
   | { ok: false; kind: 'operations'; errors: LayoutOpError[] }
+  /** The layout has moved on from the version named. Nothing was written; here is what it holds. */
+  | { ok: false; kind: 'conflict'; layout: LayoutProject; lastChange: LayoutLastChange | null }
   | { ok: false; kind: 'service'; failure: Failure };
+
+/** Who wrote a layout's newest revision, and when. Which agent, a revision does not say. */
+export interface LayoutLastChange {
+  actor: LayoutRevisionActor;
+  at: string;
+}
 
 type Author = Exclude<LayoutRevisionActor, 'user'>;
 
@@ -60,7 +70,8 @@ export async function createLayoutFromOps({
 }: {
   serviceClient: SupabaseClient;
   userId: string;
-  createKey: string;
+  /** Without one, every call makes a layout. */
+  createKey?: string;
   title?: string;
   ops?: readonly unknown[];
   actor: Author;
@@ -92,6 +103,21 @@ async function readDocumentAt(
   return { ok: true, doc: (data as { doc: LayoutDoc } | null)?.doc ?? null };
 }
 
+/** Who changed the layout last, or null when that cannot be read: it is told, never decided on. */
+async function readLastChange(supabase: SupabaseClient, userId: string, projectId: string): Promise<LayoutLastChange | null> {
+  const { data, error } = await supabase
+    .from('layout_project_revisions')
+    .select('actor, updated_at')
+    .eq('project_id', projectId)
+    .eq('user_id', userId)
+    .order('doc_version', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) logBackendError('failed_to_read_layout_last_change', { error });
+  const row = data as { actor: LayoutRevisionActor; updated_at: string } | null;
+  return row ? { actor: row.actor, at: row.updated_at } : null;
+}
+
 /** Applies a batch to a layout at the version its caller saw, and saves the result as `actor`'s. */
 export async function editLayoutWithOps({
   supabase,
@@ -102,6 +128,7 @@ export async function editLayoutWithOps({
   title,
   ops,
   actor,
+  joinSeconds,
 }: {
   supabase: SupabaseClient;
   serviceClient: SupabaseClient;
@@ -111,37 +138,35 @@ export async function editLayoutWithOps({
   title?: string;
   ops: readonly unknown[];
   actor: Author;
+  /** How old a revision this edit may join (`saveLayoutProject`); none unless the caller says. */
+  joinSeconds?: number;
 }): Promise<LayoutOpsResult> {
+  const conflictWith = async (current: LayoutProject): Promise<LayoutOpsResult> => ({
+    ok: false,
+    kind: 'conflict',
+    layout: current,
+    lastChange: await readLastChange(supabase, userId, projectId),
+  });
   const read = await readLayoutProject({ supabase, userId, projectId });
   if (!read.ok) return refusedBy(read);
   const { layout } = read.body;
 
   let base = layout.doc;
   const behind = layout.docVersion !== docVersion;
-  const conflict = refusedBy({
-    ok: false,
-    status: 409,
-    body: {
-      error: 'The layout has newer changes. Reload it and try again.',
-      code: 'LAYOUT_VERSION_CONFLICT',
-      docVersion: layout.docVersion,
-      updatedAt: layout.updatedAt,
-    },
-  });
   if (behind) {
-    if (docVersion !== layout.docVersion - 1) return conflict;
+    if (docVersion !== layout.docVersion - 1) return conflictWith(layout);
     const before = await readDocumentAt(supabase, userId, projectId, docVersion);
     if (!before.ok) {
       logBackendError('failed_to_read_layout_revision_for_repeat', { error: before.error });
       return refusedBy({ ok: false, status: 500, body: { error: 'Failed to load the layout.', code: 'LAYOUT_STORAGE_FAILED' } });
     }
-    if (!before.doc) return conflict;
+    if (!before.doc) return conflictWith(layout);
     base = before.doc;
   }
 
   const applied = applyLayoutOps(base, ops, { onInternalError });
   // A batch the version named refuses never landed on it: what moved the layout was something else.
-  if (!applied.ok) return behind ? conflict : { ok: false, kind: 'operations', errors: applied.errors };
+  if (!applied.ok) return behind ? conflictWith(layout) : { ok: false, kind: 'operations', errors: applied.errors };
   const saved = await saveLayoutProject({
     supabase,
     serviceClient,
@@ -149,8 +174,14 @@ export async function editLayoutWithOps({
     projectId,
     input: { docVersion, doc: applied.doc, ...(title === undefined ? {} : { title }) },
     actor,
+    joinSeconds,
   });
-  if (!saved.ok) return refusedBy(saved);
+  if (!saved.ok) {
+    if (saved.body.code !== 'LAYOUT_VERSION_CONFLICT') return refusedBy(saved);
+    // Someone saved between the read above and this save: answer with what they left.
+    const now = await readLayoutProject({ supabase, userId, projectId });
+    return now.ok ? conflictWith(now.body.layout) : refusedBy(now);
+  }
   return {
     ok: true,
     layout: { ...saved.body.layout, doc: title === undefined ? applied.doc : { ...applied.doc, name: saved.body.layout.title } },

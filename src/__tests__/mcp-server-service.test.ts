@@ -336,6 +336,7 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     countAgentPublicPublishesSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentPublicPublishesSince'],
     sumAgentSpendSince: vi.fn(async () => 0) as unknown as McpToolServices['sumAgentSpendSince'],
     // The layout tools have a test file of their own, over the real services.
+    hasOtherAgentChangedLayoutsSince: vi.fn(async () => false) as unknown as McpToolServices['hasOtherAgentChangedLayoutsSince'],
     listLayoutProjects: vi.fn() as unknown as McpToolServices['listLayoutProjects'],
     readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],

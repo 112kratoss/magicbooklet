@@ -63,7 +63,7 @@ describe('consent gate', () => {
     expect(AGENT_ACCESS[1].detail).toContain('free or at a price you approve');
     expect(AGENT_ACCESS[1].detail).toContain('in the Marketplace');
     // The layout tools (mcp-layout-tools.ts) make, read and change the creator's own, and delete none.
-    expect(AGENT_ACCESS[3].detail).toBe('Make layouts in Layout Studio, and read and change the ones you have. Only you can see them, and none of it spends credits.');
+    expect(AGENT_ACCESS[3].detail).toBe('Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.');
     // Prompt enhancement charges with no price step; the consent screen says so with the service's own cost.
     expect(AGENT_ACCESS[0].detail).toContain(`except prompt enhancement, a fixed ${getPromptEnhancementCost()} credit`);
   });
