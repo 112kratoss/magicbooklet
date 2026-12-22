@@ -5,6 +5,7 @@ import { ArrowUp, X } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
+import { layoutAssistantExamples } from '@/lib/layout-assistant-examples';
 import type { LayoutAssistantEntry, LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -180,6 +181,12 @@ function Panel({
     if (log) log.scrollTop = log.scrollHeight;
   }, [entries.length, pending, logRef]);
 
+  // The ways to begin are of the layout that is open: who is in the shot's scene, by name.
+  const doc = useLayoutStudio((state) => state.doc);
+  const sceneId = useLayoutStudio((state) => state.sceneId);
+  const shotId = useLayoutStudio((state) => state.shotId);
+  const examples = entries.length === 0 ? layoutAssistantExamples({ doc, sceneId, shotId }) : [];
+
   const said = draft.trim();
   const tooLong = [...said].length > LAYOUT_ASSISTANT_LIMITS.messageCharacters;
   // While an agent's clip is drawn nothing changes the layout, and the box takes no typing, as
@@ -225,7 +232,7 @@ function Panel({
             <Text variant="caption" className="text-[var(--ui-text-muted)]">
               <span data-layout-assistant-price>{WORDS.price}</span>
             </Text>
-            {WORDS.examples.map((example) => (
+            {examples.map((example) => (
               // The app's secondary button with a look only this panel has (a sentence over two
               // lines, set left): an inline style, as the studio's other own looks are, so that no
               // utility is added to the signed-in sheet for it.

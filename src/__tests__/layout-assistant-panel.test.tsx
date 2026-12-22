@@ -66,9 +66,13 @@ describe("the assistant's panel", () => {
     expect(within(panel).getByText('Say what should happen in the shot, or what to change. Every change can be undone.')).toBeTruthy();
     // Before the first message: what one costs, in the owner's figure.
     expect(panel.querySelector('[data-layout-assistant-price]')?.textContent).toBe('A message is charged by what it uses, usually about 4 credits. More is set aside while it works, and the rest comes back.');
+    // The ways to begin are of the layout that is open: the sample has Amara and Kenji in it.
+    expect(within(panel).queryByRole('button', { name: /June|them/ })).toBeNull();
+    expect(within(panel).getByRole('button', { name: 'Move Amara two metres to the left.' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Have Amara walk over to Kenji and stop.' })).toBeTruthy();
     // An example fills the field, for the creator to send or to change.
-    fireEvent.click(within(panel).getByRole('button', { name: 'Make the camera circle them slowly.' }));
-    expect((field as HTMLTextAreaElement).value).toBe('Make the camera circle them slowly.');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Make the camera circle Amara and Kenji slowly.' }));
+    expect((field as HTMLTextAreaElement).value).toBe('Make the camera circle Amara and Kenji slowly.');
     expect(document.activeElement).toBe(field);
   });
 
