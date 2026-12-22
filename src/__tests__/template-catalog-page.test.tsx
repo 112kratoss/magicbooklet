@@ -6,17 +6,12 @@ const mocks = vi.hoisted(() => ({
   createServiceClient: vi.fn(),
   listActiveMediaTemplates: vi.fn(),
   catalogProps: vi.fn(),
-  templatesLive: false,
   livePresets: [] as unknown[] | null,
 }));
 
 // The one-tap templates the page lists above the community formats (generation-preset-pages.ts).
 vi.mock('@/lib/generation-preset-pages', () => ({
   loadLivePresets: async () => mocks.livePresets,
-}));
-
-vi.mock('@/lib/live-media-templates', () => ({
-  loadTemplatesLive: async () => mocks.templatesLive,
 }));
 
 vi.mock('@/lib/server-helpers', () => ({
@@ -106,62 +101,31 @@ describe('TemplatesPage server bootstrap', () => {
     );
   });
 
-  // An empty catalog is a page that says "No templates are live yet": nothing
-  // to index until a template is live (SEO audit, 2026-11-13).
-  it('keeps an empty catalog out of the index', async () => {
+  // It asked not to be indexed whenever no template was stored, with Anime Studio on it (2026-12-22).
+  it('is always indexable, and lists Anime Studio first, with nothing stored', async () => {
     mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
     mocks.listActiveMediaTemplates.mockResolvedValue([]);
-    const { generateMetadata } = await import('@/app/templates/page');
+    const { default: TemplatesPage, metadata } = await import('@/app/templates/page');
 
-    const metadata = await generateMetadata();
-
-    expect(metadata.robots).toMatchObject({ index: false, follow: true });
+    expect(metadata.robots).toBeUndefined();
     expect(metadata.alternates?.canonical).toBe('/templates');
+    const { container } = render(await TemplatesPage());
+    const listed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent!);
+    expect(JSON.stringify(listed)).toContain('/templates/anime-studio');
   });
 
-  it('lists the one-tap templates for the catalog, and indexes a page that has only them', async () => {
+  it('hands the catalog the one-tap templates, and none when they could not be read', async () => {
     const preset = { slug: 'cosplay-transition', name: 'Cosplay transition' };
-    mocks.livePresets = [preset];
-    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
-    mocks.listActiveMediaTemplates.mockResolvedValue([]);
-    const { default: TemplatesPage, generateMetadata } = await import('@/app/templates/page');
-
-    render(await TemplatesPage());
-    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [preset] }));
-    expect((await generateMetadata()).robots).toBeUndefined();
-    mocks.livePresets = [];
-  });
-
-  // #992's review: a failed preset read turned an empty canvas list into a noindex for five minutes.
-  it('leaves an empty catalog indexable when the one-tap templates could not be read', async () => {
-    mocks.livePresets = null;
-    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
-    mocks.listActiveMediaTemplates.mockResolvedValue([]);
-    const { default: TemplatesPage, generateMetadata } = await import('@/app/templates/page');
-
-    expect((await generateMetadata()).robots).toBeUndefined();
-    render(await TemplatesPage());
-    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [] }));
-    mocks.livePresets = [];
-  });
-
-  it('indexes the catalog once a template is live', async () => {
     mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
     mocks.listActiveMediaTemplates.mockResolvedValue([ACTIVE_TEMPLATE]);
-    const { generateMetadata } = await import('@/app/templates/page');
+    const { default: TemplatesPage } = await import('@/app/templates/page');
 
-    expect((await generateMetadata()).robots).toBeUndefined();
-  });
-
-  // A failed read says nothing about the catalog, so the page stays indexable.
-  it('leaves the catalog indexable when the read fails', async () => {
-    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
-    mocks.listActiveMediaTemplates.mockRejectedValue(new Error('database unavailable'));
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { generateMetadata } = await import('@/app/templates/page');
-
-    expect((await generateMetadata()).robots).toBeUndefined();
-    consoleError.mockRestore();
+    for (const [presets, drawn] of [[[preset], [preset]], [null, []]] as const) {
+      mocks.livePresets = presets as unknown[] | null;
+      render(await TemplatesPage());
+      expect(mocks.catalogProps).toHaveBeenLastCalledWith(expect.objectContaining({ presets: drawn }));
+    }
+    mocks.livePresets = [];
   });
 
   it('falls back to the existing client fetch when the server bootstrap fails', async () => {
@@ -186,19 +150,12 @@ describe('TemplatesPage server bootstrap', () => {
   });
 });
 
-// The owner's "Browse templates" opened "No templates are live yet" (review of #840): the page
-// tells the catalog's client whether a template is live, as the creators' pages tell theirs.
 describe('MyTemplatesPage', () => {
-  it('tells the owner\'s catalog whether a template is live', async () => {
+  it('offers the owner the public catalog, which always lists a template', async () => {
     const { default: MyTemplatesPage } = await import('@/app/templates/mine/page');
 
-    for (const templatesLive of [true, false]) {
-      mocks.templatesLive = templatesLive;
-      mocks.catalogProps.mockClear();
-      const view = render(await MyTemplatesPage());
-      expect(screen.getByTestId('require-auth')).toHaveAttribute('data-return-to', '/templates/mine');
-      expect(mocks.catalogProps).toHaveBeenLastCalledWith({ mode: 'owner', templatesLive });
-      view.unmount();
-    }
+    render(MyTemplatesPage());
+    expect(screen.getByTestId('require-auth')).toHaveAttribute('data-return-to', '/templates/mine');
+    expect(mocks.catalogProps).toHaveBeenLastCalledWith({ mode: 'owner', templatesLive: true });
   });
 });

@@ -129,7 +129,7 @@ test('on a creator the top bar\'s menu reaches every page the bottom navigation 
   await page.setViewportSize({ width: 390, height: 844 });
   const pathnames = (links: Locator) => links.evaluateAll((elements) => elements.map((link) => new URL((link as HTMLAnchorElement).href).pathname));
 
-  // What the navigation reaches on Explore: its tabs, and the two choices of the Create menu its + opens.
+  // What the navigation reaches on Explore: its tabs, and what the Create menu its + opens leads to.
   await open(page, '/showcase');
   const nav = bottomNav(page);
   await expect(nav).toBeVisible(COLD_PAGE);
@@ -139,7 +139,7 @@ test('on a creator the top bar\'s menu reaches every page the bottom navigation 
   const createMenu = page.getByRole('dialog', { name: 'Create or publish' });
   await expect(createMenu).toBeVisible();
   const choices = await pathnames(createMenu.getByRole('link'));
-  expect(choices).toEqual(['/create', '/post/new']);
+  expect(choices).toEqual(['/create', '/post/new', '/templates']);
 
   // The drawer is the same on the three creators (app-shell-client.test.tsx): one is drawn.
   await open(page, '/create-video');

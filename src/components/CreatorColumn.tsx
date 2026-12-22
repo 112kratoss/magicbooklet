@@ -382,9 +382,8 @@ export function CreatorModelChip({
 }
 
 /**
- * The quiet tile beside Enhance: the templates, as the app's toolbar has them. A creator
- * draws it only while `/templates` lists one (`templatesLive`), so it never opens on
- * "No templates are live yet"; Enhance takes the row alone then.
+ * The quiet tile beside Enhance: the templates, as the app's toolbar has them. Always drawn:
+ * `/templates` lists Anime Studio, which is part of the site, whatever else is live.
  */
 export function CreatorTemplatesTile() {
   return (

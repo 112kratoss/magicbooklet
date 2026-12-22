@@ -471,6 +471,7 @@ describe('AppShellClient', () => {
       'Explore',
       'Marketplace',
       'Studio',
+      'Templates',
       'Workflow Canvas',
       'AI agents',
       'Profile',
@@ -514,6 +515,7 @@ describe('AppShellClient', () => {
       'Explore',
       'Marketplace',
       'Studio',
+      'Templates',
       'Workflow Canvas',
       'AI agents',
       'Profile',
@@ -547,6 +549,7 @@ describe('AppShellClient', () => {
         'Explore',
         'Marketplace',
         'Studio',
+        'Templates',
         'Workflow Canvas',
         'AI agents',
         'Profile',
@@ -580,16 +583,19 @@ describe('AppShellClient', () => {
       expect(menu).toHaveAttribute('popover', 'auto');
       expect(topBarCreate).toHaveAttribute('popovertarget', menu.id);
       expect(bottomCreate).toHaveAttribute('popovertarget', menu.id);
-      // Generate and Post, in that order, the post started with a Back to Home.
+      // Generate and Post, in that order, the post started with a Back to Home; Templates under them.
       expect(within(menu).getAllByRole('link', { hidden: true }).map((link) => [
         link.getAttribute('aria-label'),
         link.getAttribute('href'),
       ])).toEqual([
         ['Generate', '/create'],
         ['Post', '/post/new?from=home'],
+        ['Templates', '/templates'],
       ]);
       const post = within(menu).getByRole('link', { name: 'Post', hidden: true });
       expect(document.getElementById(post.getAttribute('aria-describedby')!)).toHaveTextContent('Share finished media');
+      const templates = within(menu).getByRole('link', { name: 'Templates', hidden: true });
+      expect(document.getElementById(templates.getAttribute('aria-describedby')!)).toHaveTextContent('Anime Studio and more');
     });
 
     it('closes when one of its choices is clicked, before the page hears the click', () => {
@@ -644,7 +650,7 @@ describe('AppShellClient', () => {
       const menu = createMenu();
       const hidePopover = standMenuOpen(menu);
 
-      expect(within(menu).getAllByRole('link', { hidden: true }).map((link) => link.getAttribute('href'))).toEqual(['/create']);
+      expect(within(menu).getAllByRole('link', { hidden: true }).map((link) => link.getAttribute('href'))).toEqual(['/create', '/templates']);
       const post = within(menu).getByRole('button', { name: 'Post', hidden: true });
       expect(post).toHaveAttribute('aria-current', 'page');
       fireEvent.click(post);
@@ -1245,6 +1251,7 @@ describe('AppShellClient', () => {
         ['Generate', '/create', null],
         ['Post', '/post/new', null],
         ['Studio', '/creations', null],
+        ['Templates', '/templates', null],
         ['Workflow Canvas', '/create-workflow', null],
         ['AI agents', '/developers/mcp', null],
         ['Alerts', '/notifications', null],
@@ -1306,7 +1313,7 @@ describe('AppShellClient', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
 
       expect(drawerLinks().map(([label]) => label)).toEqual([
-        'Magic Booklet', 'Home', 'Explore', 'Marketplace', 'Studio', 'Workflow Canvas', 'AI agents', 'Profile', 'Help & feedback',
+        'Magic Booklet', 'Home', 'Explore', 'Marketplace', 'Studio', 'Templates', 'Workflow Canvas', 'AI agents', 'Profile', 'Help & feedback',
       ]);
     });
   });
