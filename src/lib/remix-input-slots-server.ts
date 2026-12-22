@@ -6,6 +6,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import {
   buildLegacyGenerationInputMedia,
   loadGenerationInputMediaMap,
+  referenceVideoRunPlaces,
   toRemixerInputMedia,
   type GenerationInputMediaItem,
 } from '@/lib/generation-input-media';
@@ -203,13 +204,15 @@ export interface WithheldRemixInputs {
    * copy's location and a short-lived link to it in place of the creator's own.
    */
   restoredFromCopies: GenerationInputMediaItem[];
+  /** The place each of the run's reference clips had in it, by row (`referenceVideoRunPlaces`), read before the rows are cut down. */
+  referenceVideoPlaces: ReadonlyMap<string, number>;
   /** An empty slot for each of the rest. Never a restore failure. */
   inputSlots: RemixInputSlot[];
   /** `WITHHELD_INPUTS_RESTORE_ISSUE` where a read failed, and then no slots; null otherwise. */
   restoreIssue: string | null;
 }
 
-const UNREAD: WithheldRemixInputs = { restoredFromCopies: [], inputSlots: [], restoreIssue: WITHHELD_INPUTS_RESTORE_ISSUE };
+const UNREAD: WithheldRemixInputs = { restoredFromCopies: [], referenceVideoPlaces: new Map(), inputSlots: [], restoreIssue: WITHHELD_INPUTS_RESTORE_ISSUE };
 
 /**
  * What a remix given none of the run's inputs gets in their place (owner,
@@ -243,7 +246,7 @@ export async function resolveWithheldRemixInputs(params: {
     return UNREAD;
   }
   if (inputs.items.length === 0) {
-    return { restoredFromCopies: [], inputSlots: [], restoreIssue: null };
+    return { restoredFromCopies: [], referenceVideoPlaces: new Map(), inputSlots: [], restoreIssue: null };
   }
 
   // Only kept rows have copies: a recipe copies what `generation_input_media` holds.
@@ -273,6 +276,7 @@ export async function resolveWithheldRemixInputs(params: {
       const copy = copies.get(item.id);
       return copy ? [{ ...toRemixerInputMedia(item), storagePath: copy.storagePath, url: copy.url }] : [];
     }),
+    referenceVideoPlaces: referenceVideoRunPlaces(inputs.items, params.workflowSettings),
     inputSlots: remixInputSlotsOf(withheld, {
       tool: params.tool,
       words: remixSlotWords(params.generation.prompt, params.workflowSettings),
