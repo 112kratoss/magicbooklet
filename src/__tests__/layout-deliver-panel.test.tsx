@@ -10,6 +10,7 @@ import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { IDLE_LAYOUT_DELIVER, type LayoutDeliveredClip, type LayoutStudioState } from '@/lib/layout-studio-store';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 import { shotOf } from '@/lib/layout-view-host';
 
@@ -243,7 +244,7 @@ describe("Deliver's panel", () => {
     const { store, deliver, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'storing' } }));
-    expect(store.getState().notice?.text).toBe('Export finished, 168 frames.');
+    expect(store.getState().notice?.text).toBe('Exported 168 frames.');
     const shown = document.querySelector('[data-layout-studio-clip]') as HTMLElement;
     expect((shown.querySelector('video') as HTMLVideoElement).getAttribute('src')).toBe('blob:clip');
     expect(within(shown).getByAltText('First frame').getAttribute('src')).toBe('blob:first');
@@ -260,11 +261,18 @@ describe("Deliver's panel", () => {
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
     // Stored a moment after it was made, as it mostly is: the line that takes the first one's
-    // place still says the clip was made, so neither fact is lost to the other.
-    expect(store.getState().notice).toMatchObject({
-      text: 'Export finished, 168 frames. The clip is saved to your account. It can be used in the video creator.',
-      tone: 'done',
-    });
+    // place still says the clip was made, so neither fact is lost to the other. Short enough for
+    // the bar's one line: at its first length the bar cut it before "saved" at 125% text.
+    expect(store.getState().notice).toMatchObject({ text: 'Exported 168 frames. Saved to your account.', tone: 'done' });
+    for (const line of [
+      LAYOUT_STUDIO_WORDS.deliver.finishedStored(168),
+      LAYOUT_STUDIO_WORDS.deliver.finishedNotStored(168),
+      LAYOUT_STUDIO_WORDS.deliver.stored,
+      LAYOUT_STUDIO_WORDS.deliver.notStored,
+      LAYOUT_STUDIO_WORDS.deliver.clipInUseNotice,
+    ]) {
+      expect(line.length, line).toBeLessThanOrEqual(50);
+    }
     expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
@@ -349,10 +357,9 @@ describe("Deliver's panel", () => {
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'failed' } }));
     // Said in the studio's live region: nothing else on the page announces it. Both facts, in
     // the order they happened: the clip was made, and it was not saved.
-    expect(store.getState().notice).toMatchObject({
-      text: 'Export finished, 168 frames. The clip was not saved to your account, so the video creator cannot open it yet.',
-      tone: 'refused',
-    });
+    expect(store.getState().notice).toMatchObject({ text: 'Exported 168 frames. Not saved to your account.', tone: 'refused' });
+    // Why, and what to do, is with the actions, where there is room for the whole sentence.
+    expect(within(card).getByText('The clip was not saved to your account, so the video creator cannot open it yet.')).toBeTruthy();
 
     const again = screen.getByRole('button', { name: 'Try again' });
     again.focus();
@@ -361,12 +368,12 @@ describe("Deliver's panel", () => {
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'storing' } }));
     expect(document.activeElement).toBe(card);
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
-    expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account. It can be used in the video creator.', tone: 'done' });
+    expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account.', tone: 'done' });
     expect(document.activeElement).toBe(card);
 
     // Another export beginning beside the stored clip says nothing more of the first one's storing.
     act(() => store.setState({ deliver: { ...store.getState().deliver, phase: 'drawing', done: 1, total: 168 } }));
-    expect(store.getState().notice?.text).toBe('The clip is saved to your account. It can be used in the video creator.');
+    expect(store.getState().notice?.text).toBe('The clip is saved to your account.');
     const said = store.getState().notice?.n;
     act(() => store.setState({ deliver: { ...store.getState().deliver, phase: 'cancelled' } }));
     expect(store.getState().notice?.text).toBe('The export was cancelled.');
@@ -375,7 +382,12 @@ describe("Deliver's panel", () => {
 
     // On record with another layout: that sentence, not the general one.
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', storeProblem: 'clipInUse', exportId: null } }));
-    expect(store.getState().notice?.text).toBe('This clip is stored with another layout. Try again to store it with this one.');
+    expect(store.getState().notice?.text).toBe('Not saved: the clip is stored with another layout.');
+    expect(within(card).getByText('This clip is stored with another layout. Try again to store it with this one.')).toBeTruthy();
+    // A later try that fails says so alone, in the bar's length.
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'storing', storeProblem: null } }));
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed' } }));
+    expect(store.getState().notice).toMatchObject({ text: 'The clip was not saved to your account.', tone: 'refused' });
   });
 
   it('keeps the focus in the card when the pressed button goes away, so the studio still hears its keys', () => {
@@ -465,6 +477,10 @@ describe('Deliver in the studio', () => {
     expect(store.getState().mode).toBe('deliver');
     expect(steps[2].getAttribute('aria-checked')).toBe('true');
     expect(document.querySelector('[data-layout-studio-notice]')!.textContent).toBe('The clip is being made. Cancel the export to change the layout.');
+    // A line longer than the bar is cut there: its title holds the whole of it.
+    expect(document.querySelector('[data-layout-studio-notice] [title]')!.getAttribute('title')).toBe(
+      'The clip is being made. Cancel the export to change the layout.',
+    );
     expect(store.getState().doc).toBe(before);
 
     // The clip made, or the export cancelled, and they are back.

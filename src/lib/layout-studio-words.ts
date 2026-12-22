@@ -121,7 +121,15 @@ export const LAYOUT_STUDIO_WORDS = {
     /** Said when something tries to change the layout, or leave Deliver, while a clip is drawn. */
     waitForExport: 'The clip is being made. Cancel the export to change the layout.',
     failed: 'The clip could not be made. Try again.',
-    finished: (frames: number) => `Export finished, ${frames} frames.`,
+    /**
+     * The bar's notice is one line, about fifty characters wide at 125% text, and is cut past
+     * that: each line said there of a clip fits it (`layout-deliver-panel.test.tsx` holds them
+     * to fifty). The whole sentences, with what to do, are with Deliver's actions.
+     */
+    finished: (frames: number) => `Exported ${frames} frames.`,
+    /** Storing mostly ends a moment after the clip is made, and its line takes the first one's place: it says both. */
+    finishedStored: (frames: number) => `Exported ${frames} frames. Saved to your account.`,
+    finishedNotStored: (frames: number) => `Exported ${frames} frames. Not saved to your account.`,
     stale: 'The layout has changed since this clip was made.',
     player: 'The exported layout clip',
     firstFrame: 'First frame',
@@ -130,7 +138,10 @@ export const LAYOUT_STUDIO_WORDS = {
     download: 'Download',
     storing: 'Saving the clip to your account',
     /** Said in the studio's live region as storing ends: the button that appears is not announced by itself. */
-    stored: 'The clip is saved to your account. It can be used in the video creator.',
+    stored: 'The clip is saved to your account.',
+    notStored: 'The clip was not saved to your account.',
+    clipInUseNotice: 'Not saved: the clip is stored with another layout.',
+    /** Under the clip, with "Try again", where there is room to say why. */
     storeFailed: 'The clip was not saved to your account, so the video creator cannot open it yet.',
     /** The staged clip is on record with another layout (this one became a copy): the same press sends it afresh. */
     storeClipInUse: 'This clip is stored with another layout. Try again to store it with this one.',

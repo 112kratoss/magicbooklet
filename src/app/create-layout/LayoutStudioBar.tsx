@@ -111,7 +111,10 @@ export default function LayoutStudioBar({
           // The key says a repeat of the same words again.
           key={notice?.n ?? 0}
         >
-          <span style={notice?.tone === 'refused' ? STUDIO_REFUSED_STYLE : undefined}>{notice?.text ?? ''}</span>
+          {/* One line, cut where the bar ends: the title has the whole of a line that is cut. */}
+          <span title={notice?.text} style={notice?.tone === 'refused' ? STUDIO_REFUSED_STYLE : undefined}>
+            {notice?.text ?? ''}
+          </span>
         </Text>
       </div>
       <div className="flex shrink-0 items-center gap-2" data-layout-studio-save={saveState}>

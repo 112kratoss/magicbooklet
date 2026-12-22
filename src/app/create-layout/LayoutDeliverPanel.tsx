@@ -106,8 +106,17 @@ export default function LayoutDeliverPanel() {
     if (storing !== 'stored' && storing !== 'failed') return;
     const first = clipUrl !== null && outcomeSaidOf.current !== clipUrl && phase === 'ready';
     outcomeSaidOf.current = clipUrl;
-    const outcome = storing === 'stored' ? words.stored : storeProblem === 'clipInUse' ? words.storeClipInUse : words.storeFailed;
-    controller.announce(first ? `${words.finished(frames)} ${outcome}` : outcome, storing === 'stored' ? 'done' : 'refused');
+    // In the bar's one line: the sentence with the reason and what to do is with the actions.
+    const outcome = first
+      ? storing === 'stored'
+        ? words.finishedStored(frames)
+        : words.finishedNotStored(frames)
+      : storing === 'stored'
+        ? words.stored
+        : storeProblem === 'clipInUse'
+          ? words.clipInUseNotice
+          : words.notStored;
+    controller.announce(outcome, storing === 'stored' ? 'done' : 'refused');
   }, [storing, storeProblem, controller, clipUrl, phase, frames]);
 
   const busy = phase === 'checking' || phase === 'drawing';

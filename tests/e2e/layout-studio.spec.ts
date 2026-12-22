@@ -851,7 +851,7 @@ test.describe('Layout Studio', () => {
       expect(standing, `Deliver's column at ${scale}% text`).toMatchObject(STANDS);
       expect(standing.actions, `Deliver's actions at ${scale}% text`).toEqual([{ name: 'Export layout clip', whole: true, onTop: true }]);
       expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
-      if (scale === 125) await saveEvidence(page, '14b-deliver-fits-125-percent-text');
+      if (scale !== 100) await saveEvidence(page, `14b-deliver-fits-${scale}-percent-text`);
     }
     await setTextScale(page, 100);
 
@@ -906,7 +906,7 @@ test.describe('Layout Studio', () => {
     // The bar's notice says the clip was made, and, once it is stored (which here follows at
     // once), that it is saved too, in the one line: neither fact gives way to the other. Matched
     // from its start, so this holds whichever of the two the notice shows when it is looked at.
-    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(/^Export finished, 168 frames\./);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(/^Exported 168 frames\./);
     // The clip remembers the model it was held to, which the hand-off below opens.
     await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for Seedance 2.5.');
 
@@ -955,9 +955,22 @@ test.describe('Layout Studio', () => {
     // up the upload path, then the record, against the version the layout was stored at.
     const handOff = page.getByRole('link', { name: 'Use in the video creator' });
     await expect(handOff).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(
-      'Export finished, 168 frames. The clip is saved to your account. It can be used in the video creator.',
-    );
+    const notice = page.locator('[data-layout-studio-notice]');
+    await expect(notice).toHaveText('Exported 168 frames. Saved to your account.');
+    // The bar has one line for it, and cuts what does not fit: both facts are in sight, whole.
+    // (At its first length the line was cut before "saved" at 125% text.) Held at 100 and 110%;
+    // at 125% the room is a few letters more than the line on a Mac, and a runner's fonts are
+    // wider, so there it is measured for the record and not held.
+    const noticeCutBy = () => notice.locator('p').evaluate((line) => line.scrollWidth - line.clientWidth);
+    const noticeRoom: Record<string, number> = {};
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      noticeRoom[`${scale}%`] = -(await noticeCutBy());
+      if (scale < 125) expect(await noticeCutBy(), `the notice's line at ${scale}% text`).toBeLessThanOrEqual(0);
+    }
+    await setTextScale(page, 100);
+    if (EVIDENCE_DIR) fs.writeFileSync(path.join(EVIDENCE_DIR, 'notice-line.json'), JSON.stringify({ line: await notice.innerText(), cutByPx: Object.fromEntries(Object.entries(noticeRoom).map(([scale, room]) => [scale, -room])) }, null, 1));
+    await saveEvidence(page, '15a-deliver-finished-and-saved-notice');
     await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&layoutOf=e2e-layout-1&model=seedance-2-5&aspectRatio=16%3A9');
     const uploaded = await page.evaluate(() => (window as unknown as { __uploaded: { name: string; type: string; size: number }[] }).__uploaded);
     expect(uploaded.map((file) => `${file.name} ${file.type}`)).toEqual([
@@ -998,13 +1011,34 @@ test.describe('Layout Studio', () => {
         { name: 'Download', whole: true, onTop: true },
       ]);
       expect(standing.cardsHeight, `room for the cards at ${scale}% text`).toBeGreaterThan(160);
-      if (scale === 125) await saveEvidence(page, '15b-deliver-exported-125-percent-text');
+      if (scale !== 100) await saveEvidence(page, `15b-deliver-exported-${scale}-percent-text`);
     }
     await setTextScale(page, 100);
 
-    // An edit makes the clip an old one: the creator is told, and the way on is to export again.
+    // An edit makes the clip an old one: the creator is told, and the way to the video creator
+    // goes. The edit here is Undo, which takes back the shape's fix, so the shot no longer fits
+    // the model either: Export again is there and waits, with the line that says for what.
     await page.keyboard.press('ControlOrMeta+z');
     await expect(card).toContainText('The layout has changed since this clip was made.');
+    await expect(handOff).toHaveCount(0);
+    const again = card.getByRole('button', { name: 'Export again' });
+    await expect(again).toBeDisabled();
+    await expect(card).toContainText('Make the shot fit Seedance 2.5 to export it.');
+    await saveEvidence(page, '15c-deliver-changed-and-does-not-fit');
+    // Both actions are whole in the column. (A disabled button takes no pointer, so it is not
+    // what a point at its centre finds: `onTop` is asked of it once it can be pressed.)
+    expect((await deliverStanding(page)).actions.map((action) => ({ name: action.name, whole: action.whole }))).toEqual([
+      { name: 'Export again', whole: true },
+      { name: 'Download', whole: true },
+    ]);
+    await expect(card.getByRole('link', { name: 'Download' })).toBeVisible();
+
+    // The shape fixed once more: a layout changed since the clip was made, which fits its model.
+    // The way on is to export again, and it can be pressed.
+    await problem.getByRole('button', { name: 'Set the shape to 16:9' }).click();
+    await expect(problem).toHaveCount(0);
+    await expect(card).toContainText('The layout has changed since this clip was made.');
+    await expect(again).toBeEnabled();
     await expect(handOff).toHaveCount(0);
     expect((await deliverStanding(page)).actions).toEqual([
       { name: 'Export again', whole: true, onTop: true },
