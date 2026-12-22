@@ -7,12 +7,12 @@ import { JsonLd } from '@/components/JsonLd';
 import { loadLivePresets } from '@/lib/generation-preset-pages';
 import { listActiveMediaTemplatesPage } from '@/lib/media-template-service';
 import { createServiceClient } from '@/lib/server-helpers';
+import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
 import {
   buildBreadcrumbSchema,
   buildItemListSchema,
   createMetadata,
 } from '@/lib/seo';
-import { ANIME_STUDIO_NAME } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
 export const revalidate = 300;
 
@@ -53,9 +53,9 @@ export default async function TemplatesPage() {
   const [initialPage, presets] = await Promise.all([loadInitialTemplates(), loadLivePresets()]);
 
   const listedTemplates = [
-    // In the order the page draws them: Anime Studio, then the one-tap templates
+    // In the order the page draws them: the studio's own, then the one-tap templates
     // (generation-preset-pages.ts), then the community's.
-    { name: ANIME_STUDIO_NAME, slug: 'anime-studio' },
+    ...STUDIO_TEMPLATE_PAGES,
     ...(presets ?? []).map((preset) => ({ name: preset.name, slug: preset.slug })),
     ...(initialPage?.templates ?? [])
       .filter((template): template is MediaTemplate & { slug: string } => Boolean(template.slug)),

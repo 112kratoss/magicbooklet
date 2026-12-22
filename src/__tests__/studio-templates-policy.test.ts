@@ -1,11 +1,14 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import { STUDIO_TEMPLATE_CARDS } from '@/components/templates/studio-template-cards';
 import { NameCorpus, isObjectNamed } from '@/lib/storage-orphans';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import { STUDIO_RECIPES, findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
+import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
 import {
   ANIME_STUDIO_DEFAULT_SETTINGS,
   animeStudioStartBody,
@@ -27,6 +30,14 @@ describe('the templates the engine makes', () => {
       // With no frame drawn, the film opens on a picture the person must then have given.
       if (!recipe.frame) expect(recipe.takes.pictures.min, recipe.id).toBeGreaterThan(0);
     }
+  });
+
+  it('each has a page search engines are told of, and a card on Templates, in one order', () => {
+    expect(STUDIO_TEMPLATE_PAGES).toEqual(STUDIO_RECIPES.map(({ id, name }) => ({ slug: id, name })));
+    for (const { slug } of STUDIO_TEMPLATE_PAGES) expect(existsSync(`src/app/templates/${slug}/page.tsx`), slug).toBe(true);
+    // In the Hood's card waits for its preview clip, and this goes when the card comes.
+    const waiting = ['in-the-hood'];
+    expect([...STUDIO_TEMPLATE_CARDS.map(({ template }) => template), ...waiting]).toEqual(studioTemplateIds());
   });
 
   it('knows no other', () => {

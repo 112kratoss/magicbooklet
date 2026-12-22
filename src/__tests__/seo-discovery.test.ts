@@ -22,6 +22,7 @@ vi.mock('@/lib/blog', () => ({
 import sitemap from '@/app/sitemap';
 import { DEFAULT_APP_STORE_URL, DEFAULT_PLAY_STORE_URL } from '@/lib/app-store-links';
 import { buildOrganizationSchema, buildSoftwareApplicationSchema, siteConfig } from '@/lib/seo';
+import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
 
 async function sitemapPaths() {
     return (await sitemap()).map((entry) => entry.url.replace(siteConfig.siteUrl, '') || '/');
@@ -37,11 +38,12 @@ describe('sitemap routes (SEO audit, 2026-11-13)', () => {
         expect(await sitemapPaths()).toContain('/marketplace');
     });
 
-    // Anime Studio is part of the site, so the catalog is never empty (2026-12-22).
-    it('lists the templates catalog and Anime Studio with nothing stored', async () => {
+    // The studio's templates are part of the site, so the catalog is never empty (2026-12-22).
+    it('lists the templates catalog and each of the studio\'s templates with nothing stored', async () => {
         const paths = await sitemapPaths();
 
-        expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', '/templates/anime-studio', '/templates/in-the-hood']);
+        expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', ...STUDIO_TEMPLATE_PAGES.map(({ slug }) => `/templates/${slug}`)]);
+        expect(paths).toContain('/templates/anime-studio');
     });
 
     it('lists each stored template beside them', async () => {
