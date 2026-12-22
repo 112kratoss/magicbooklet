@@ -1,7 +1,9 @@
 // The list's calls to the layout routes, from the browser: `GET /api/layouts`, a rename
 // (`PATCH /api/layouts/[id]` with a title and no document) and `DELETE /api/layouts/[id]`. Each
+// goes through the fetch it is given, which carries the session (layout-session-fetch.ts), and each
 // answer is read without throwing and turned into what the list acts on.
 import { readLayoutListPage, type LayoutListPage } from './layout-list';
+import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 
 export type LayoutListAnswer = { ok: true; page: LayoutListPage } | { ok: false };
@@ -24,8 +26,6 @@ export interface LayoutListApi {
   remove(id: string): Promise<LayoutDeleteAnswer>;
 }
 
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-
 interface RenameBody {
   layout?: { title?: unknown; docVersion?: unknown; updatedAt?: unknown };
   error?: unknown;
@@ -35,7 +35,7 @@ interface RenameBody {
 
 const layoutUrl = (id: string): string => `/api/layouts/${encodeURIComponent(id)}`;
 
-export function createLayoutListApi(fetchImpl: Fetch = (input, init) => fetch(input, init)): LayoutListApi {
+export function createLayoutListApi(fetchImpl: LayoutFetch): LayoutListApi {
   const sendRename = async (id: string, docVersion: number, title: string): Promise<{ response: Response; body: RenameBody } | null> => {
     try {
       const response = await fetchImpl(layoutUrl(id), {

@@ -126,6 +126,10 @@ async function answerApi(page: Page, exportAnswer: 'there' | 'gone' | 'missing')
     const { pathname, search } = new URL(request.url());
     if (pathname === '/api/layouts/layout-1/exports') {
       exportReads.push(search);
+      // As the real route: it knows the account by this header alone, and reads no cookie.
+      if (request.headers().authorization !== 'Bearer e2e-access-token') {
+        return route.fulfill({ status: 401, json: { error: 'Unauthorized', code: 'UNAUTHORIZED' } });
+      }
       if (exportAnswer === 'gone') {
         return route.fulfill({ status: 410, json: { error: 'This export’s clip is no longer stored. Export the shot again.', code: 'LAYOUT_EXPORT_CLIP_GONE', export: { ...exportRecord, clipAvailable: false } } });
       }
