@@ -903,9 +903,12 @@ test.describe('Layout Studio', () => {
     expect(phase).toBe('ready');
     const delivered = (await state()).deliver;
     expect(delivered.clip).toMatchObject({ frames: 168 });
-    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Export finished, 168 frames.');
+    // The bar's notice says the clip was made, and, once it is stored (which here follows at
+    // once), that it is saved too, in the one line: neither fact gives way to the other. Matched
+    // from its start, so this holds whichever of the two the notice shows when it is looked at.
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(/^Export finished, 168 frames\./);
     // The clip remembers the model it was held to, which the hand-off below opens.
-    await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for ');
+    await expect(page.locator('[data-layout-studio-clip]')).toContainText('Made for Seedance 2.5.');
 
     // The clip plays in the page at the size and length that were planned.
     const player = page.locator('[data-layout-studio-clip] video');
@@ -952,6 +955,9 @@ test.describe('Layout Studio', () => {
     // up the upload path, then the record, against the version the layout was stored at.
     const handOff = page.getByRole('link', { name: 'Use in the video creator' });
     await expect(handOff).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText(
+      'Export finished, 168 frames. The clip is saved to your account. It can be used in the video creator.',
+    );
     await expect(handOff).toHaveAttribute('href', '/create-video?layout=e2e-export-1&layoutOf=e2e-layout-1&model=seedance-2-5&aspectRatio=16%3A9');
     const uploaded = await page.evaluate(() => (window as unknown as { __uploaded: { name: string; type: string; size: number }[] }).__uploaded);
     expect(uploaded.map((file) => `${file.name} ${file.type}`)).toEqual([

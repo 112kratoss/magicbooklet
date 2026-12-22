@@ -21,7 +21,8 @@ test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 
 type StudioWindow = Window & { __layoutStudioTest?: { state(): { doc: unknown; layoutId: string | null; docVersion: number } } };
 
 type Stored = { title: string; docVersion: number; doc: unknown; updatedAt: string; summary: { scenes: number; shots: number; subjects: number } };
-type Call = { method: string; path: string; body: Record<string, unknown> | null; key: string | null };
+/** `key` is the request's Idempotency-Key, on the calls that sent one. */
+type Call = { method: string; path: string; body: Record<string, unknown> | null; key?: string };
 
 interface LayoutServer {
   calls: Call[];
@@ -47,7 +48,7 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
     const body = ['GET', 'DELETE'].includes(request.method()) ? null : (request.postDataJSON() as Record<string, unknown>);
     const key = request.headers()['idempotency-key'] ?? null;
-    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body, key });
+    server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body, ...(key ? { key } : {}) });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
     const now = () => new Date().toISOString();
 

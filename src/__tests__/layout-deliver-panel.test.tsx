@@ -259,6 +259,12 @@ describe("Deliver's panel", () => {
     expect(within(actions).getByText('Saving the clip to your account')).toBeTruthy();
 
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    // Stored a moment after it was made, as it mostly is: the line that takes the first one's
+    // place still says the clip was made, so neither fact is lost to the other.
+    expect(store.getState().notice).toMatchObject({
+      text: 'Export finished, 168 frames. The clip is saved to your account. It can be used in the video creator.',
+      tone: 'done',
+    });
     expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
@@ -341,8 +347,12 @@ describe("Deliver's panel", () => {
     render(show(<LayoutDeliverPanel />));
     const card = document.querySelector('[data-layout-studio-export]') as HTMLElement;
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'failed' } }));
-    // Said in the studio's live region: nothing else on the page announces it.
-    expect(store.getState().notice).toMatchObject({ text: 'The clip was not saved to your account, so the video creator cannot open it yet.', tone: 'refused' });
+    // Said in the studio's live region: nothing else on the page announces it. Both facts, in
+    // the order they happened: the clip was made, and it was not saved.
+    expect(store.getState().notice).toMatchObject({
+      text: 'Export finished, 168 frames. The clip was not saved to your account, so the video creator cannot open it yet.',
+      tone: 'refused',
+    });
 
     const again = screen.getByRole('button', { name: 'Try again' });
     again.focus();
@@ -353,6 +363,15 @@ describe("Deliver's panel", () => {
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
     expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account. It can be used in the video creator.', tone: 'done' });
     expect(document.activeElement).toBe(card);
+
+    // Another export beginning beside the stored clip says nothing more of the first one's storing.
+    act(() => store.setState({ deliver: { ...store.getState().deliver, phase: 'drawing', done: 1, total: 168 } }));
+    expect(store.getState().notice?.text).toBe('The clip is saved to your account. It can be used in the video creator.');
+    const said = store.getState().notice?.n;
+    act(() => store.setState({ deliver: { ...store.getState().deliver, phase: 'cancelled' } }));
+    expect(store.getState().notice?.text).toBe('The export was cancelled.');
+    expect(store.getState().notice?.n).toBe((said ?? 0) + 1);
+    act(() => store.setState({ deliver: { ...store.getState().deliver, phase: 'ready' } }));
 
     // On record with another layout: that sentence, not the general one.
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'failed', storeProblem: 'clipInUse', exportId: null } }));

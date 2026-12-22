@@ -89,12 +89,26 @@ export default function LayoutDeliverPanel() {
     if (phase === 'failed') controller.announce(words.failed, 'refused');
   }, [phase, frames, controller]);
   // And how storing ended: the sentence and the button that appear then are in no live region of
-  // their own (the "Saving" line, which is, has just been taken away).
+  // their own (the "Saving" line, which is, has just been taken away). The first time it is said
+  // of a clip it follows "Export finished" by a moment and takes its place in the one notice, so
+  // it says that too: the clip was made, and it is saved (or was not). A later try says its own
+  // outcome alone.
   const { storing, storeProblem } = state;
+  const clipUrl = state.clip?.url ?? null;
+  const outcomeSaidOf = useRef<string | null>(null);
+  const storingSeen = useRef<string | null>(null);
   useEffect(() => {
-    if (storing === 'stored') controller.announce(words.stored);
-    if (storing === 'failed') controller.announce(storeProblem === 'clipInUse' ? words.storeClipInUse : words.storeFailed, 'refused');
-  }, [storing, storeProblem, controller]);
+    // Said when storing changes, not when anything else here does: a second export beginning
+    // beside a stored clip is not that clip being saved again.
+    const seen = `${clipUrl} ${storing} ${storeProblem}`;
+    if (storingSeen.current === seen) return;
+    storingSeen.current = seen;
+    if (storing !== 'stored' && storing !== 'failed') return;
+    const first = clipUrl !== null && outcomeSaidOf.current !== clipUrl && phase === 'ready';
+    outcomeSaidOf.current = clipUrl;
+    const outcome = storing === 'stored' ? words.stored : storeProblem === 'clipInUse' ? words.storeClipInUse : words.storeFailed;
+    controller.announce(first ? `${words.finished(frames)} ${outcome}` : outcome, storing === 'stored' ? 'done' : 'refused');
+  }, [storing, storeProblem, controller, clipUrl, phase, frames]);
 
   const busy = phase === 'checking' || phase === 'drawing';
   const clip = state.clip;
@@ -113,7 +127,6 @@ export default function LayoutDeliverPanel() {
   // The cards scroll as one column, over the actions. A finished clip's card is brought into sight
   // as it arrives.
   const clipRef = useRef<HTMLDivElement | null>(null);
-  const clipUrl = clip?.url ?? null;
   useEffect(() => {
     if (clipUrl) clipRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
   }, [clipUrl]);

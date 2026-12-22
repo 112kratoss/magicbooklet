@@ -274,8 +274,8 @@ export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
     // The focus goes back to the button that opened the field, once the row is drawn again,
     // unless the creator is typing in another row's field by then.
     requestAnimationFrame(() => {
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && focused.closest('[data-layout-rename]')) return;
+      // `closest` is an Element's: the focus is asked as it is, not narrowed first.
+      if (document.activeElement?.closest('[data-layout-rename]')) return;
       renameButtons.current.get(layout.id)?.focus();
     });
   };
