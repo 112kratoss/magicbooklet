@@ -94,6 +94,15 @@ describe('starting a held AI charge', () => {
     expect(keyless.idempotencyKey).toBeNull();
   });
 
+  it.each([undefined, null, Number.NaN, 2.5, 0, -1, 2_147_483_648, Infinity])('asks for nothing with a worst case the ledger cannot hold, and says so for good: %s', async (maxCost) => {
+    const { client, rpc } = database({ status: 'started', event_id: 'usage-1', remaining_credits: 600, cost: 400 });
+
+    await expect(startHeldAiUsageLedger(client, { ...message, maxCost: maxCost as number })).rejects.toMatchObject({
+      name: 'AiUsageLedgerError', status: 500, code: 'INVALID_AI_USAGE_REQUEST',
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it('answers a repeat of a settled message with its charge and its reply', async () => {
     const { client } = database({
       status: 'succeeded_replay', event_id: 'usage-1', remaining_credits: 990, cost: 3, response_payload: { reply: 'Lowered.', remainingCredits: 997 },
@@ -229,6 +238,32 @@ describe('settling a held AI charge', () => {
     expect(rpc).toHaveBeenCalledWith('settle_ai_usage_event', expect.objectContaining({
       p_event_id: 'usage-1', p_outcome: 'refunded', p_error_message: 'provider timeout',
     }));
+  });
+
+  it.each([
+    ['it was settled first', { status: 'transition_conflict', current_status: 'succeeded', refunded: false }, 409, 'AI_USAGE_ALREADY_SETTLED'],
+    ['it was deleted with its account', { status: 'not_found' }, 500, 'INVALID_AI_USAGE_REQUEST'],
+  ])('has a code that ends the asking for its refund where %s', async (_name, refusal, status, code) => {
+    const answer = { settled: false, event_id: 'usage-1', ...refusal };
+
+    for (const ledger of [held, { eventId: 'usage-1' }]) {
+      await expect(refundAiUsageLedger(database(answer).client, ledger, new Error('provider timeout'))).rejects.toMatchObject({
+        name: 'AiUsageLedgerError', status, code,
+      });
+    }
+    // A fixed charge's callers still read the one code they know.
+    await expect(refundAiUsageLedger(database(answer).client, fixed, new Error('provider timeout'))).rejects.toMatchObject({ status: 500, code: 'USAGE_EVENT_FAILED' });
+  });
+
+  it.each([
+    ['the call is cut off', async () => { throw new Error('fetch failed'); }],
+    ['the database fails it', async () => ({ data: null, error: { message: 'deadlock detected' } })],
+    ['another charge was settled', async () => ({ data: { status: 'transition_conflict', event_id: 'usage-2' }, error: null })],
+    ['another charge is not found', async () => ({ data: { status: 'not_found', event_id: 'usage-2' }, error: null })],
+  ])('says it is not known to be refunded where %s', async (_name, rpc) => {
+    await expect(refundAiUsageLedger({ rpc } as never, held, new Error('provider timeout'))).rejects.toMatchObject({
+      name: 'AiUsageLedgerError', status: 500, code: 'USAGE_EVENT_FAILED',
+    });
   });
 
   it('cannot be marked succeeded whole, which would keep all it holds', () => {
