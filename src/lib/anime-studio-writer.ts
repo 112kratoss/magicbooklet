@@ -427,7 +427,8 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
  * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
  * character called "Light" never takes the word "light" out of a brief. A name of several words
- * is matched in any case, so a franchise's name never slips through in lower case. A screen name
+ * is matched in any case, so a franchise's name never slips through in lower case. An article
+ * does not make a name several words: "The Kid" goes, "the kid" stays. A screen name
  * that was dropped is matched only as it stood, in capitals: THE STORM is a name, the storm is not.
  * A plain word is matched only as a name is spelled: "Giant Crab", never "a giant crab".
  */
@@ -439,7 +440,8 @@ export function bannedNameReplacements(
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
     const caseSensitive = exact || !/\s/.test(trimmed.replace(ARTICLE, ''));
-    const key = caseSensitive ? trimmed : trimmed.toLowerCase();
+    // A dropped screen name must not stand in for a listed name of the same letters.
+    const key = `${exact ? '=' : ''}${caseSensitive ? trimmed : trimmed.toLowerCase()}`;
     if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive, ...(exact ? { exact } : {}) });
   };
   for (const member of answer.cast) {
@@ -455,7 +457,7 @@ const ARTICLE = /^(?:the|an?)\s+/i;
 
 /** A word as written, capitalised, and in capitals. */
 function spellings(word: string): string[] {
-  return [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1), word.toUpperCase()])];
+  return [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1), spelledAsName(word), word.toUpperCase()])];
 }
 
 function anyOf(words: readonly string[]): string {
