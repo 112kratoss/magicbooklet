@@ -10,8 +10,8 @@ writes; phase 4: `request_upload`, and `publish_post` from files the agent stage
 can post media made elsewhere, and `publish_post` with neither a creation nor files, a text post,
 with prompts, guides or links attached as a resource, free or at a price the person set: "Media
 made elsewhere" and "Text posts, resources and prices", below; and since 2026-12-22 five tools for
-Layout Studio's 3D layouts, `list_layout_assets`, `list_layouts`, `create_layout`, `get_layout` and
-`edit_layout`: "Layouts", below). The plan, the decisions behind it
+Layout Studio's 3D layouts, `list_layout_assets`, `list_layouts`, `create_layout`, `get_layout`,
+`edit_layout`, `request_layout_export` and `get_layout_export`: "Layouts", below). The plan, the decisions behind it
 and the later phases are `docs/plans/agent-mcp-server-plan-2026-11-09.md`; this runbook is what
 an operator does.
 
@@ -833,7 +833,7 @@ string refused by the schema. No price was checked on production: the owner gave
 ### Layouts
 
 An agent can build and change a creator's 3D layouts (Layout Studio, `/create-layout`): grey
-stand-ins, a set, a camera and a timeline, which show how a shot moves before it is made. Five
+stand-ins, a set, a camera and a timeline, which show how a shot moves before it is made. Seven
 tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server has none of them.
 
 | Tool | What it does |
@@ -843,6 +843,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
+| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
+| `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL and its `storage_path`) that `create_media` takes as a reference video, and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
   budgets, the 50 layouts of an account and the version counter hold as they do for the studio
@@ -863,14 +865,43 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   missed, and two agents then share a revision; no change is written over unseen, since each edit
   names its version.
 - **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
-  renderer: the agent reads the report, and the person opens `studio_url` to look and to export
-  the clip.
+  renderer: the agent reads the report, and the person opens `studio_url` to look.
+- **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
+  `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
+  one shot of the version the layout is at. The studio hears of it in the question where the layout is,
+  claims it when it holds that version with nothing unsaved and its creator is not in the middle of
+  something, draws and stores it as it does a creator's export, and finishes it with the export's id.
+  The claim holds nothing. What the creator began while it was on its way is waited for, up to ten
+  minutes, and an edit made meanwhile stays and ends the request. The layout is held still only while
+  the frames are drawn (a second or two for a short shot, longer for a long one): no gizmo, and the
+  fields take no typing. Another shot than the open one is shown to the 3D view alone, so what the
+  creator has selected stays. A notice names the agent (`agent_oauth_clients.client_name`) and has
+  Stop, and the creator's own clip in Deliver is untouched.
+  A claim is a two-minute lease, renewed every 45 seconds, so a studio that is closed gives the request
+  back. How a request ends (`error_code`): `stopped` by the person; `unsupported`, no encoder in that
+  browser; `export_failed` or `store_failed`; `layout_changed` before it was drawn; `editor_busy`, the
+  creator never let go of what they were doing in the studio that took it; `no_editor`,
+  nobody took it in ten minutes; `editor_gone`, a studio took it and went away. Each is answered with the
+  next step, and with `studio_url` where the studio must be open. What has lapsed is settled by the next
+  function that looks, so a request nobody asks about again keeps its last status:
+
+```sql
+select id, status, error_code, client_id, doc_version, shot_id, created_at, claimed_at, expires_at
+from public.layout_export_requests
+where user_id = '<user-id>'
+order by created_at desc;
+```
+
 - **An open studio follows the agent** (`layout-studio-agent-follower.ts`). It asks where the
-  layout is and who wrote last (`GET /api/layouts/<id>?view=version`, one row), only for an account
-  with a usable grant on the full server (`hasUsableFullAgentGrant`, read as the page opens,
-  again when its tab comes back to the front, and every ten minutes, so a grant taken back ends the
-  questions), only in a tab that is in front, every 3 seconds and every 15 once two minutes were
-  quiet. A 401 ends them until the tab is come back to. An account with no agent asks nothing; one
+  layout is, who wrote last and whether a clip is waited for (`GET /api/layouts/<id>?view=version`,
+  one row of the history and at most one request), only for an account with a usable grant on the full
+  server (`hasUsableFullAgentGrant`, read as the page opens, again when its tab comes back to the
+  front, and every ten minutes, so a grant taken back ends the questions). In front it asks every 3
+  seconds, and every 15 once two minutes were quiet. Behind another tab it asks every 30 (a browser
+  may stretch that to a minute), and only until ten minutes after an agent's last change to that very
+  layout: a studio put behind before any agent had changed its layout hears nothing until it is in
+  front again. A 401 ends the questions until the tab is come back to. An account with no agent asks
+  nothing; one
   connected in the same browser while a studio is open is noticed by a note the consent page leaves
   in `localStorage` (`agent-connected-mark.ts`), one connected anywhere else when the page is next
   loaded. The note is written when Allow is answered and the grant when the client exchanges its
@@ -1546,7 +1577,8 @@ primary checkout was behind `main` that day, with 1.2.0 still in its `server.jso
 of `bfec35fd9`, then both `main`'s tip and the live build, was published from a scratch folder as
 step 4 describes.
 
-1.3.0 (2026-12-22) is the five layout tools ("Layouts"). The description is unchanged and still
+1.4.0 (2026-12-22) adds `request_layout_export` and `get_layout_export` ("Layouts"), and 1.3.0 the same
+day is the five layout tools before them ("Layouts"). The description is unchanged and still
 true. It is not published to the registry until the owner says so, by the steps above, once the
 release that carries it is live.
 

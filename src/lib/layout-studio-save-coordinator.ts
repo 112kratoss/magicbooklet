@@ -269,6 +269,9 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     async takeAgentChange(docVersion) {
       const id = store.getState().layoutId;
       if (id === null || !options.takeDocument) return 'later';
+      // Kept, so that what holds it back can say that it waits.
+      const heard = store.getState().agentChange;
+      if (heard?.layoutId !== id || heard.docVersion !== docVersion) store.setState({ agentChange: { layoutId: id, docVersion } });
       const before = standing();
       if (before === 'later') return 'later';
       if (store.getState().docVersion >= docVersion) return 'taken';

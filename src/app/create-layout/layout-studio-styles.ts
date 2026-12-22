@@ -49,6 +49,16 @@ export const STUDIO_CONFLICT_STYLE: CSSProperties = {
   boxShadow: 'var(--ui-shadow-panel)',
 };
 
+/** A clip being made for an agent: at the foot of the view, clear of what a save has to say at its top. */
+export const STUDIO_AGENT_EXPORT_STYLE: CSSProperties = {
+  position: 'absolute',
+  bottom: '0.75rem',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  width: 'min(26rem, calc(100% - 1.5rem))',
+  zIndex: 5,
+};
+
 export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   display: 'block',
   width: '100%',

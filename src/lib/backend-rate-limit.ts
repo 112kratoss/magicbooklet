@@ -808,6 +808,16 @@ export const LAYOUT_EXPORT_RATE_LIMIT = {
   windowSeconds: 60 * 60,
 } as const;
 
+/**
+ * An open studio taking an agent's request for a clip, saying it is still at it (every 45 s while
+ * it draws and sends) and finishing it. Requests themselves are counted by the table, by the day.
+ */
+export const LAYOUT_EXPORT_REQUEST_RATE_LIMIT = {
+  scope: 'layout:export-request',
+  limit: 240,
+  windowSeconds: 60 * 60,
+} as const;
+
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {
   scope: 'workflow-assistant',
   limit: 30,

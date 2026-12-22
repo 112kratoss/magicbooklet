@@ -23,7 +23,7 @@ import {
   type LayoutHistory,
   type LayoutOpened,
 } from './layout-studio-history';
-import { enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
+import { creatorExportIsDrawing, enterLayoutMode, layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame } from './layout-studio-timeline-math';
 import { LAYOUT_STUDIO_EDITS as EDITS, LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 import {
@@ -227,7 +227,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
    */
   const heldByExport = (): boolean => {
     if (!layoutExportIsDrawing(store.getState())) return false;
-    say(LAYOUT_STUDIO_WORDS.deliver.waitForExport, 'refused');
+    say(creatorExportIsDrawing(store.getState()) ? LAYOUT_STUDIO_WORDS.deliver.waitForExport : LAYOUT_STUDIO_WORDS.agentExport.wait, 'refused');
     return true;
   };
 
@@ -522,6 +522,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     snapToGround() {
       if (selectedEntityIds(store.getState().selection).length === 0) return say(EDITS.nothingSelected, 'refused');
+      if (heldByExport()) return;
       view?.snapSelectionToGround();
     },
     addMarkHere() {

@@ -176,6 +176,45 @@ describe('the host the layout view is handed', () => {
     expect(store.getState().selection).toEqual({ kind: 'camera' });
   });
 
+  describe('while an agent’s clip is drawn', () => {
+    const clip = { phase: 'drawing', askedBy: null, sceneId: 'scene-1', shotName: '1A', done: 0, total: 0 } as const;
+    const selection = { kind: 'entity', entityId: 'kenji' } as const;
+
+    it('shows the view the clip’s shot at rest, with nothing to take hold of, and tells it as that begins and ends', () => {
+      const store = createLayoutStudioStore(initial({ selection, time: 3, playing: true }));
+      const host = createViewportHost(store);
+      const told: Array<[boolean, boolean, string | null]> = [];
+      host.subscribe((state, previous) => told.push([previous.readOnly, state.readOnly, state.shotId]));
+      expect(host.getState()).toBe(store.getState());
+      const open = store.getState().shotId!;
+      store.setState({ agentExport: { ...clip, shotId: open } });
+      expect(host.getState()).toMatchObject({ readOnly: true, playing: false, shotId: open, selection, time: 3 });
+      // Asked many times a frame: one answer for one state.
+      expect(host.getState()).toBe(host.getState());
+      store.setState({ agentExport: { ...clip, shotId: 'another' } });
+      expect(host.getState()).toMatchObject({ readOnly: true, playing: false, shotId: 'another', selection: null, time: 0 });
+      store.setState({ agentExport: { ...clip, shotId: 'another', phase: 'storing' } });
+      expect(host.getState()).toBe(store.getState());
+      expect(told).toEqual([[false, true, open], [true, true, 'another'], [true, false, open]]);
+      expect(store.getState()).toMatchObject({ readOnly: false, playing: true, shotId: open, selection, time: 3 });
+    });
+
+    it('keeps the creator’s selection from a press that lands on another shot, or that a tool was to have', () => {
+      const store = createLayoutStudioStore(initial({ selection }));
+      const host = createViewportHost(store);
+      const press = () => host.report({ kind: 'picked', target: { kind: 'camera' }, additive: false });
+      store.setState({ agentExport: { ...clip, shotId: 'another' } });
+      press();
+      expect(store.getState().selection).toEqual(selection);
+      store.setState({ agentExport: { ...clip, shotId: store.getState().shotId! }, tool: { kind: 'place', assetId: 'person.child' } });
+      press();
+      expect(store.getState().selection).toEqual(selection);
+      store.setState({ tool: null });
+      press();
+      expect(store.getState().selection).toEqual({ kind: 'camera' });
+    });
+  });
+
   it("moves the clock for the view's playback, held to the shot", () => {
     const store = createLayoutStudioStore(initial({ playing: true }));
     const host = createViewportHost(store);

@@ -15,11 +15,14 @@ export type LayoutStudioHandle = {
     lookThrough: boolean;
     doc: unknown;
     selection: unknown;
+    sceneId: string | null;
+    shotId: string | null;
     mode: string;
     saveState: string;
     layoutId: string | null;
     docVersion: number;
     title: string;
+    agentExport: { phase: string; askedBy: string | null; done: number; total: number } | null;
     notice: { text: string; tone: string } | null;
     deliver: { phase: string; done: number; total: number; storing: string; exportId: string | null; clip: { url: string; frames: number; ms: number; bytes: number } | null };
   };
@@ -36,6 +39,7 @@ export type LayoutStudioHandle = {
   }>;
   cleanFrameDifference(a: { time: number; look: LayoutLook }, b: { time: number; look: LayoutLook }, size: { width: number; height: number }): number;
   snapSelectionToGround(): void;
+  subject(id: string): { x: number; z: number; page: { x: number; y: number }; gizmo: boolean } | null;
   gestures(): { kind: string }[];
   gesture(gesture: Record<string, unknown>): void;
   deliver: { useUploader(upload: (file: File) => Promise<string>): void };

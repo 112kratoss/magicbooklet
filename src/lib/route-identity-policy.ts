@@ -234,6 +234,7 @@ const REGISTERED_ROUTES = [
   '/api/layouts/[id]/history',
   '/api/layouts/[id]/history/[entryId]/restore',
   '/api/layouts/[id]/exports',
+  '/api/layouts/[id]/export-requests/[requestId]',
   '/api/workflow-shares/[shareId]',
   '/api/workflow-shares/[shareId]/import',
   '/api/workflow-blueprint',
