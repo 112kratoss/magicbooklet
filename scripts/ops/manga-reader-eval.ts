@@ -11,10 +11,17 @@
  *   npm run eval:manga-reader -- --only strip    # only the cases whose name contains the text
  *   npm run eval:manga-reader -- --show          # print what was read as well
  *   npm run eval:manga-reader -- --write <url> --seconds 10 --opening panel   # a page's whole brief
+ *   npm run eval:manga-reader -- --pages pages.json   # pages on this computer, in place of the list
+ *
+ * A --pages file lists `{ name, path, direction, panels }`, each panel as in the list below. Its
+ * pictures go to the reader inline, in the request itself, so they are never stored anywhere.
  *
  * Not part of CI: it needs KIE_AI_API_KEY and spends provider credits. Like `eval:enhancer`, it
  * drops the database settings before the first call, so nothing it does is written anywhere.
  */
+
+import { readFileSync } from 'node:fs';
+import { extname } from 'node:path';
 
 import { callPromptEnhancer } from '../../src/lib/prompt-enhancer';
 import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBox } from '../../src/lib/manga-page-reading';
@@ -35,6 +42,8 @@ interface PageCase {
   name: string;
   /** Under upload.wikimedia.org/wikipedia/commons/; the file's page there has its author and licence. */
   file: string;
+  /** A picture on this computer, sent in its place (`--pages`). */
+  path?: string;
   direction: MangaDirection | null;
   /** The panels in the order they are read. Empty when only the rest is checked. */
   panels: readonly Place[];
@@ -153,6 +162,31 @@ function inOrder(numbers: readonly number[]): boolean {
   return seen.every((number, index) => index === 0 || number >= seen[index - 1]);
 }
 
+const INLINE_TYPES: Readonly<Record<string, string>> = {
+  '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+};
+
+/** A Commons page by its public link; a picture on this computer inline, so it is put nowhere. */
+function pictureUrl(page: PageCase): string {
+  if (!page.path) return COMMONS + page.file;
+  const type = INLINE_TYPES[extname(page.path).toLowerCase()];
+  if (!type) throw new Error(`${page.path}: only JPEG, PNG and WebP pages can be sent`);
+  return `data:${type};base64,${readFileSync(page.path).toString('base64')}`;
+}
+
+/** The pages a --pages file lists, in place of CASES. */
+function localCases(file: string): PageCase[] {
+  const listed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(listed)) throw new Error(`${file}: expected a list of pages`);
+  return listed.map((entry: Partial<PageCase>, index) => {
+    const { name, path, direction, panels } = entry;
+    if (typeof name !== 'string' || typeof path !== 'string' || !Array.isArray(panels)) {
+      throw new Error(`${file}: page ${index + 1} needs a name, a path and its panels`);
+    }
+    return { name, file: '', path, direction: direction ?? null, panels };
+  });
+}
+
 function runWithoutADatabase() {
   for (const name of ['SUPABASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']) delete process.env[name];
 }
@@ -177,7 +211,7 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
   let answer: string;
   try {
     answer = (await callPromptEnhancer(buildMangaReadingPrompt(1), 'The page is attached.', {
-      responseSchema: MANGA_READING_SCHEMA, deadlineMs: 58_000, imageUrls: [COMMONS + page.file],
+      responseSchema: MANGA_READING_SCHEMA, deadlineMs: 58_000, imageUrls: [pictureUrl(page)],
     })).enhancedPrompt;
   } catch (error) {
     return { name: page.name, passed: false, report: [`✗ no answer: ${error instanceof Error ? error.message : String(error)}`] };
@@ -237,7 +271,8 @@ async function main() {
   }
 
   const only = (argument('--only') ?? '').toLowerCase();
-  const waiting = CASES.filter((page) => page.name.toLowerCase().includes(only));
+  const pagesFile = argument('--pages');
+  const waiting = (pagesFile ? localCases(pagesFile) : CASES).filter((page) => page.name.toLowerCase().includes(only));
   const results: Awaited<ReturnType<typeof readCase>>[] = [];
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let page = waiting.shift(); page; page = waiting.shift()) results.push(await readCase(page));
