@@ -39,8 +39,15 @@ export interface NativeMenuProps {
   /** What VoiceOver reads for the iOS button, and TalkBack for Android's menu, e.g. "More options". */
   accessibilityLabel: string;
   accessibilityHint?: string;
-  /** The iOS button. */
-  trigger: NativeMenuTrigger;
+  /**
+   * The iOS button: the ••• SwiftUI draws from these values, or `'button'` for a
+   * button with words of its own, such as a chip that shows the value its menu
+   * picks. That one is drawn by `renderButton` on iOS too, and the menu's own
+   * button lies over it, clear and of the same size.
+   */
+  trigger: NativeMenuTrigger | 'button';
+  /** The button opens nothing for now. `renderButton` draws it so. */
+  disabled?: boolean;
   /**
    * Draws the React Native button around the press handler it is given. Android
    * draws it (the handler opens the menu), and so does an iOS build without

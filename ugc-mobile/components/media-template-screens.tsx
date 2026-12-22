@@ -43,6 +43,7 @@ import { withAiDataConsent } from '@/lib/ai-data-consent';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { haptic } from '@/lib/haptics';
 import {
@@ -230,8 +231,9 @@ function useTemplatePosterRecovery(templates: MediaTemplateSummary[]) {
 
 export function MediaTemplateCatalogScreen() {
   const theme = useAppTheme();
-  // The cards keep clear of the window's side insets (W8).
-  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
+  // The cards keep clear of the window's side insets (W8), and to the readable column on a wide one.
+  const column = useReadableColumn();
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen + column.inset);
   const { api, identityUserId } = useAuth();
   const queryClient = useQueryClient();
   // Set by a pull, so that one read of the first page goes past the API

@@ -98,6 +98,8 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 
 vi.mock('lucide-react-native', () => ({
+  ChevronRight: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
+  LayoutTemplate: (props: Record<string, unknown>) => React.createElement('layout-template-icon', props),
   ArrowLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   ChevronLeft: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
   Share: (props: Record<string, unknown>) => React.createElement('glyph-icon', props),
@@ -731,6 +733,20 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
     });
 
     expect(routerState.push).toHaveBeenCalledWith('/post/new');
+    expect(navigation.openTab).not.toHaveBeenCalled();
+  });
+
+  it('routes Templates to the Templates screen (owner, 2026-12-22)', () => {
+    const { tree, navigation } = renderTabBar();
+
+    renderer.act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.onPress();
+    });
+    renderer.act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Templates' }).props.onPress();
+    });
+
+    expect(routerState.push).toHaveBeenCalledWith('/templates');
     expect(navigation.openTab).not.toHaveBeenCalled();
   });
 });

@@ -3,8 +3,12 @@
  * of the button and shrinks back into it, and every frame of that is the
  * system's. `lib/native-menu.ts` explains the arrangement; Android's dropdown
  * is `native-menu.android.tsx`.
+ *
+ * A button with words of its own (`trigger="button"`) stays the app's: its size
+ * follows its words and the text size, which SwiftUI could tell React Native
+ * only after a layout of its own. The `Menu` lies over it with a clear label.
  */
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { NativeMenuProps, NativeMenuTrigger } from '@/components/native-menu-types';
 import { useResolvedColorScheme } from '@/lib/appearance';
@@ -35,19 +39,23 @@ function loadSwiftUI(): SwiftUIModules {
   return swiftUI;
 }
 
+/** The press a button under a menu is given: the menu over it takes the touch. */
+const pressedByTheMenu = () => undefined;
+
 export function NativeMenu(props: NativeMenuProps) {
   if (!isNativeMenuAvailable() || !hasNativeMenuItems(props.model)) {
     return <View style={props.style}>{props.renderButton(props.onFallbackPress)}</View>;
   }
+  if (props.disabled) return <View style={props.style}>{props.renderButton(pressedByTheMenu)}</View>;
   return <SwiftUIMenu {...props} />;
 }
 
-function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, style, trigger }: NativeMenuProps) {
+function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, renderButton, style, trigger }: NativeMenuProps) {
   // A menu is app UI: it follows the app's scheme even from the reel, which
   // stays dark (see `AppSchemeScope`). The glyph keeps the colour it is given.
   const scheme = useResolvedColorScheme();
   const { ui, modifiers } = loadSwiftUI();
-  const { Button, ControlGroup, Host, Image, Menu, Section, Toggle } = ui;
+  const { Button, ControlGroup, Host, Image, Menu, Rectangle, Section, Toggle } = ui;
   const menu = compactNativeMenu(model);
 
   // Rows are drawn from props only. A subtitle needs a label built from child
@@ -74,6 +82,65 @@ function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, style, trig
       />
     );
   };
+
+  const menuModifiers = [
+    // The default style tints the label with the accent colour, over the
+    // glyph's own; plain keeps the glyph's colour and the system's press
+    // dimming.
+    modifiers.buttonStyle('plain'),
+    modifiers.accessibilityLabel(accessibilityLabel),
+    ...(accessibilityHint ? [modifiers.accessibilityHint(accessibilityHint)] : []),
+  ];
+  const rows = (
+    <>
+      {menu.quickActions.length ? (
+        <ControlGroup>{menu.quickActions.map(renderAction)}</ControlGroup>
+      ) : null}
+      {menu.sections.map((section) => (
+        <Section key={section.id} title={section.title}>
+          {section.items.map((item) => (item.kind === 'submenu' ? (
+            <Menu
+              key={item.id}
+              label={item.label}
+              systemImage={item.systemImage}
+              modifiers={item.disabled ? [modifiers.disabled(true)] : undefined}
+            >
+              {item.items.map(renderAction)}
+            </Menu>
+          ) : renderAction(item)))}
+        </Section>
+      ))}
+    </>
+  );
+
+  if (trigger === 'button') {
+    return (
+      <View style={style} {...nativeMenuTriggerTouchProps}>
+        {/* Seen, and nothing else: the menu over it takes the touch, and is
+            what VoiceOver reads. */}
+        <View pointerEvents="none" accessibilityElementsHidden>
+          {renderButton(pressedByTheMenu)}
+        </View>
+        <Host colorScheme={scheme} ignoreSafeArea="all" style={StyleSheet.absoluteFill}>
+          <Menu
+            label={(
+              <Rectangle
+                modifiers={[
+                  modifiers.foregroundStyle('transparent'),
+                  modifiers.frame({ maxWidth: Infinity, maxHeight: Infinity }),
+                  // A clear shape takes no touch without this.
+                  modifiers.contentShape(modifiers.shapes.rectangle()),
+                ]}
+              />
+            )}
+            modifiers={menuModifiers}
+          >
+            {rows}
+          </Menu>
+        </Host>
+      </View>
+    );
+  }
 
   const slop = trigger.hitSlop ?? 0;
   return (
@@ -103,32 +170,9 @@ function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, style, trig
               modifiers={triggerModifiers(modifiers, trigger)}
             />
           )}
-          modifiers={[
-            // The default style tints the label with the accent colour, over the
-            // glyph's own; plain keeps the glyph's colour and the system's press
-            // dimming.
-            modifiers.buttonStyle('plain'),
-            modifiers.accessibilityLabel(accessibilityLabel),
-            ...(accessibilityHint ? [modifiers.accessibilityHint(accessibilityHint)] : []),
-          ]}
+          modifiers={menuModifiers}
         >
-          {menu.quickActions.length ? (
-            <ControlGroup>{menu.quickActions.map(renderAction)}</ControlGroup>
-          ) : null}
-          {menu.sections.map((section) => (
-            <Section key={section.id} title={section.title}>
-              {section.items.map((item) => (item.kind === 'submenu' ? (
-                <Menu
-                  key={item.id}
-                  label={item.label}
-                  systemImage={item.systemImage}
-                  modifiers={item.disabled ? [modifiers.disabled(true)] : undefined}
-                >
-                  {item.items.map(renderAction)}
-                </Menu>
-              ) : renderAction(item)))}
-            </Section>
-          ))}
+          {rows}
         </Menu>
       </Host>
     </View>
