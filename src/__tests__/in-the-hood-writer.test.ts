@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 import { AnimeStudioWriterError, type AnimeStudioScene, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
-import { IN_THE_HOOD_LOOKS, SEXUAL_WORDS, buildInTheHoodPrompt, writeInTheHoodScene } from '@/lib/in-the-hood-writer';
+import { IN_THE_HOOD_LOOK, SEXUAL_WORDS, buildInTheHoodPrompt, writeInTheHoodScene } from '@/lib/in-the-hood-writer';
 import { StudioPicturesRefusedError, studioFailureWords } from '@/lib/studio-recipe';
 import { IN_THE_HOOD_RECIPE } from '@/lib/studio-recipe-in-the-hood';
 
@@ -85,7 +85,7 @@ describe('In the Hood\'s writer', () => {
   });
 
   it('tells both models that everybody is a grown-up, whatever the writer wrote', async () => {
-    const grownUp = IN_THE_HOOD_LOOKS.real.everybody;
+    const grownUp = IN_THE_HOOD_LOOK.everybody;
     const { scene, call } = await write();
     expect(scene.framePrompt).toBe(`${CASTING.framePrompt} ${grownUp}`);
     expect(call.mock.calls[1][1]).toContain(grownUp);
@@ -105,7 +105,6 @@ describe('In the Hood\'s writer', () => {
 
   it('names nothing to leave out in what the brief is written from, since a video model draws what it reads', async () => {
     const leavesOut = /\bno\b|\bnot\b|\bnever\b|\bwithout\b|weapon|gun|drug|smok|gang/i;
-    for (const look of Object.values(IN_THE_HOOD_LOOKS)) expect(`${look.direction} ${'everybody' in look ? look.everybody : ''}`).not.toMatch(leavesOut);
     for (const durationSeconds of [5, 10]) expect(await direction(durationSeconds)).not.toMatch(leavesOut);
   });
 
@@ -161,11 +160,10 @@ describe('In the Hood\'s writer', () => {
     expect(await direction(5)).not.toMatch(/new place|from shot to shot/);
   });
 
-  it('films a real street of grown-ups in both looks', () => {
-    for (const [name, look] of Object.entries(IN_THE_HOOD_LOOKS)) {
-      for (const text of [look.clip, look.frame, look.direction]) expect(text, name).toMatch(/35mm.*real|real.*35mm/);
-      expect(look.everybody, name).toMatch(/is a grown-up, .*with an adult's face, height and build/);
-    }
+  it('films a real street of grown-ups, on film', () => {
+    const { clip, frame, direction: shot, everybody } = IN_THE_HOOD_LOOK;
+    for (const text of [clip, frame, shot]) expect(text).toMatch(/35mm.*real|real.*35mm/);
+    expect(everybody).toMatch(/is a grown-up, .*with an adult's face, height and build/);
   });
 });
 

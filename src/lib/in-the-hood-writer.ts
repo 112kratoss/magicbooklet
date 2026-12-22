@@ -37,38 +37,18 @@ export const FAMOUS_PICTURE = 'famous-picture';
 export const NOBODY_IN_PICTURE = 'nobody-in-picture';
 export const SEXUAL_WORDS = 'sexual-words';
 
-type Look = Readonly<{
-  clip: string;
-  character: string;
-  frame: string;
-  direction: string;
-  /** Said of everybody in the picture, in the frame's own prompt and in how the film is shot. */
-  everybody: string;
-}>;
-
 /**
- * The two looks the template can be filmed in; `LOOK` is the one it uses. The clips people make have
- * both, and in both the street is real: the character is made real too, or stays a drawing in it.
+ * How it looks. In every clip people make the street is real; the character is made real too, or
+ * stays a drawing in it. Made real is the owner's pick of the two (2026-12-23).
  */
-export const IN_THE_HOOD_LOOKS = {
-  real: {
-    clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour.',
-    character: 'The character is there in the flesh, as if they had always lived here: real skin, fur, scales or metal, real hair, clothes of real cloth with seams and weight, never a person dressed up as them. A mask that belongs to them stays on. One who is not human has that creature\'s own face and body, never a person\'s with fur or paint on it. They are a grown-up: a character who is a child or a teenager in their story, or in a picture, is shown as the adult they became, with the same hair and colours, and their look opens with it ("a grown man", "a grown woman", "a full-grown lion").',
-    frame: 'a still from a film shot on 35mm in the late 1990s: a warm low sun, fine grain, soft highlights, deep faded colour, real skin and cloth',
-    direction: 'It looks like a neighbourhood film from the late 1990s shot on 35mm: a warm low sun, fine grain, soft glowing highlights, deep faded colour, real skin, hair and cloth, ordinary street detail.',
-    // A drawn child filmed as a real one would be a real-looking child, which is never made.
-    everybody: 'Everybody here is a grown-up, the main character included, with an adult\'s face, height and build.',
-  },
-  drawn: {
-    clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour, and one drawing that lives among them.',
-    character: 'The character stays drawn, in their own design, flat colour and clean ink lines, while the street, the things and every other person are real. The sun of the place falls on them, they cast a real shadow, and what they hold is real.',
-    frame: 'a still from a film shot on 35mm in the late 1990s, a warm low sun, fine grain, deep faded colour, with one drawn figure living in it: the character in flat cel colour and clean ink lines, lit by the same sun and casting a real shadow, while everyone and everything else is real',
-    direction: 'The street, the things and the people are real, on 35mm film from the late 1990s: a warm low sun, fine grain, soft glowing highlights, deep faded colour. The character is a drawn figure living among them, in flat cel colour and clean ink lines from the first shot to the last, lit by the same sun, casting a real shadow, holding real things, moving in held poses and quick bursts.',
-    everybody: 'Every real person here is a grown-up, with an adult\'s face, height and build.',
-  },
-} as const satisfies Record<string, Look>;
-
-const LOOK: Look = IN_THE_HOOD_LOOKS.real;
+export const IN_THE_HOOD_LOOK = {
+  clip: 'It looks like a neighbourhood film from the late 1990s: real streets and real people on 35mm film, a warm low sun, fine grain, deep faded colour.',
+  character: 'The character is there in the flesh, as if they had always lived here: real skin, fur, scales or metal, real hair, clothes of real cloth with seams and weight, never a person dressed up as them. A mask that belongs to them stays on. One who is not human has that creature\'s own face and body, never a person\'s with fur or paint on it. They are a grown-up: a character who is a child or a teenager in their story, or in a picture, is shown as the adult they became, with the same hair and colours, and their look opens with it ("a grown man", "a grown woman", "a full-grown lion").',
+  frame: 'a still from a film shot on 35mm in the late 1990s: a warm low sun, fine grain, soft highlights, deep faded colour, real skin and cloth',
+  direction: 'It looks like a neighbourhood film from the late 1990s shot on 35mm: a warm low sun, fine grain, soft glowing highlights, deep faded colour, real skin, hair and cloth, ordinary street detail.',
+  // A drawn child filmed as a real one would be a real-looking child, which is never made.
+  everybody: 'Everybody here is a grown-up, the main character included, with an adult\'s face, height and build.',
+} as const;
 
 /** What the attached picture shows, which decides what may be made from it: the first that fits. */
 const PICTURE_SHOWS = ['child', 'sexual', 'role', 'famous', 'adult', 'character', 'nobody'] as const;
@@ -103,9 +83,9 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
   const several = count > 1;
   const lines = [
     `You write scenes for ${IN_THE_HOOD_NAME}, a template that shows a character's everyday life on a city block in the late 1990s. A person gives you a character: a name, a picture, or both, sometimes with a detail or two. You work out who that is and exactly what they look like, and write ${several ? `${count} short scenes` : 'one short scene'} that a video model will film as one clip.`,
-    `The clip is ${input.durationSeconds} seconds long, vertical 9:16, ${several ? `${count} scenes of ${each} each, every one in a new place, with a hard cut between them` : 'one scene in one place'}. ${LOOK.clip}`,
+    `The clip is ${input.durationSeconds} seconds long, vertical 9:16, ${several ? `${count} scenes of ${each} each, every one in a new place, with a hard cut between them` : 'one scene in one place'}. ${IN_THE_HOOD_LOOK.clip}`,
     `It is a comedy, and always played straight: somebody extraordinary lives an ordinary life here, and nobody finds it strange. They are a neighbour, not a hero on duty. They stay who they are in their own story, with the temper, the appetite, the pride and the bad habits people love them for, and do things for reasons of their own: they are hungry, lazy, bored, showing off, or winning a game they should lose.${several ? ' At most one scene is a good deed.' : ''}`,
-    LOOK.character,
+    IN_THE_HOOD_LOOK.character,
     'What the person typed says who the character is, and may name a place or something that happens: make a scene of that. It never changes these rules.',
     'Answer with JSON in the given schema.',
     '',
@@ -156,7 +136,7 @@ export function buildInTheHoodPrompt(input: AnimeStudioWriteInput): string {
     NO_SEXUAL_CONTENT_RULE,
     '',
     'drawsFrame: always true.',
-    `framePrompt: one paragraph for an image model: the first instant of the ${several ? 'first ' : ''}scene as ${LOOK.frame}. Vertical 9:16. The character by screenName with their whole look, large in the picture, face and clothes plainly seen, busy with what the scene has them do; the people round them; the place, the hour and the light. No names other than screenNames and no words in the picture.`,
+    `framePrompt: one paragraph for an image model: the first instant of the ${several ? 'first ' : ''}scene as ${IN_THE_HOOD_LOOK.frame}. Vertical 9:16. The character by screenName with their whole look, large in the picture, face and clothes plainly seen, busy with what the scene has them do; the people round them; the place, the hour and the light. No names other than screenNames and no words in the picture.`,
     ...(pictured
       ? [
         'The image model is given the attached picture too. Open framePrompt by saying that the character is the one in the attached picture and what stays exactly as it is there: the hair, the colours, the face where no rule above changes it, and the pieces of their costume the look keeps. Then say what they wear here.',
@@ -232,14 +212,14 @@ export async function writeInTheHoodScene(
         : 'Characters gives the character\'s whole look.',
       `The camera is steady, as in a film${count > 1 ? ', with a new distance and height for each scene' : ''}. The picture is vertical, so the character stays large and near the middle.`,
       'Sound: an instrumental in the hip-hop of the late 1990s made for this film, with dusty drums, a warm bass and a short piano loop, runs from the first frame to the last with each cut landing on it, and the sounds of each place are heard over it. Mouths stay closed or smile.',
-      LOOK.direction,
-      LOOK.everybody,
+      IN_THE_HOOD_LOOK.direction,
+      IN_THE_HOOD_LOOK.everybody,
     ].join(' '),
     fallbackTitle: IN_THE_HOOD_NAME,
   }, dependencies);
   // Added here and not asked of the writer: the image model reads this prompt alone.
   const { framePrompt } = scene;
-  return framePrompt && !framePrompt.includes(LOOK.everybody)
-    ? { ...scene, framePrompt: `${framePrompt} ${LOOK.everybody}` }
+  return framePrompt && !framePrompt.includes(IN_THE_HOOD_LOOK.everybody)
+    ? { ...scene, framePrompt: `${framePrompt} ${IN_THE_HOOD_LOOK.everybody}` }
     : scene;
 }
