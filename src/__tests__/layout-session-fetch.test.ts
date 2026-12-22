@@ -31,6 +31,8 @@ const STUDIO: { [Name in keyof LayoutStudioApi]: (api: LayoutStudioApi) => Promi
   version: (api) => api.version('layout-1', { agent: true }),
   recordExport: (api) => api.recordExport('layout-1', {} as LayoutExportReport),
   findExport: (api) => api.findExport('layout-1', 'uploads/user-1/clip.mp4'),
+  // A message to the assistant spends the creator's credits: it is theirs by the same session.
+  assistant: (api) => api.assistant('layout-1', { message: 'Move June.', docVersion: 1, history: [] }, '5e500000-0000-4000-8000-000000000005'),
 };
 const LIST: { [Name in keyof LayoutListApi]: (api: LayoutListApi) => Promise<unknown> } = {
   list: (api) => api.list(),

@@ -3,7 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { layoutAssistantCallWorstKieCredits, layoutAssistantHoldCredits, type LayoutAssistantWriterId } from '@/lib/layout-assistant';
+import {
+  LAYOUT_ASSISTANT_PRICING,
+  isLayoutAssistantPricing,
+  layoutAssistantCallWorstKieCredits,
+  layoutAssistantHoldCredits,
+  type LayoutAssistantWriterId,
+} from '@/lib/layout-assistant';
 import { answerLayoutAssistantMessage, type LayoutAssistantServiceDependencies } from '@/lib/layout-assistant-service';
 import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
 import type { LayoutAssistantAsk, LayoutAssistantAskResult } from '@/lib/layout-assistant-writer';
@@ -175,12 +181,16 @@ describe('a message that cannot be asked', () => {
     }
   });
 
-  it('is so as this branch ships: nothing is wired to a ledger or a price', async () => {
-    expect(LAYOUT_ASSISTANT_USAGE).toBeNull();
-    const { layouts, models } = world([]);
-    // The service's own defaults, with only the model and the storage stood in for.
-    const result = await message({ dependencies: { readLayoutProject: layouts.readLayoutProject as never, ask: models.ask } });
-    expect(result).toMatchObject({ status: 503, body: { code: 'LAYOUT_ASSISTANT_NOT_READY' } });
+  // The ledger is wired; the price is the one thing missing (LAYOUT_ASSISTANT_PRICING). Skipped
+  // once the owner has set it: then the service's defaults are open, and the tests above hold the rest.
+  it.skipIf(isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING))('is so with the service\'s own defaults while the price is not set, whatever else is ready', async () => {
+    expect(LAYOUT_ASSISTANT_USAGE).not.toBeNull();
+    const { layouts, credits, models } = world([]);
+    // The real price, with a ledger and a model that would both answer.
+    const result = await message({ dependencies: { readLayoutProject: layouts.readLayoutProject as never, ask: models.ask, usage: credits.usage } });
+    expect(result).toEqual({ ok: false, status: 503, body: { error: 'The layout assistant is not available yet.', code: 'LAYOUT_ASSISTANT_NOT_READY' } });
+    expect(layouts.readLayoutProject).not.toHaveBeenCalled();
+    expect(credits.usage.hold).not.toHaveBeenCalled();
     expect(models.ask).not.toHaveBeenCalled();
   });
 

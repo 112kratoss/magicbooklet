@@ -229,8 +229,11 @@ export interface LayoutAssistantPricing {
 }
 
 /**
- * The owner's to set from real numbers before anyone can reach the panel. While it is null the
- * route answers `LAYOUT_ASSISTANT_NOT_READY` before it asks a model or holds a credit.
+ * THE ONE SWITCH. The owner's to set (a markup, a minimum, a flat fallback) before anyone can
+ * reach the assistant, and nothing else has to change with it: while it is null the route answers
+ * `LAYOUT_ASSISTANT_NOT_READY` (503) before it reads a layout, asks a model or holds a credit, and
+ * the studio shows no way to the panel (`layoutAssistantIsOffered`). The ledger is wired
+ * (layout-assistant-usage.ts); only this is missing.
  */
 export const LAYOUT_ASSISTANT_PRICING: LayoutAssistantPricing | null = null;
 

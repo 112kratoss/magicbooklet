@@ -2,42 +2,40 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { AiUsageLedgerError, refundAiUsageLedger, settleHeldAiUsageLedger, startHeldAiUsageLedger } from '@/lib/ai-usage-ledger';
+
 /**
- * What the layout assistant needs of the credit ledger, in one place, so the service is written
- * against it before the ledger can do it.
+ * What the layout assistant needs of the credit ledger, in one place: the service is written
+ * against these three calls, and `LAYOUT_ASSISTANT_USAGE` below makes them of the AI usage ledger's
+ * held charges (ai-usage-ledger.ts: `startHeldAiUsageLedger`, `settleHeldAiUsageLedger`,
+ * `refundAiUsageLedger`).
  *
- * A message is charged by use: what its calls used at Kie, marked up. Today's AI usage ledger
- * (ai-usage-ledger.ts) charges a fixed amount at the start and then keeps it or gives all of it
- * back. Charging by use needs three things it does not have yet, being built beside this branch
- * (`feat/ai-usage-partial-settle`):
+ * A message is charged by use: what its calls used at Kie, marked up.
  *
  * 1. `hold`: set aside the most the message can cost, or the whole balance where that is less,
- *    and say how much was set aside. Refused only for an account with nothing (402).
+ *    and say how much was set aside. Refused for an account with under one credit (402).
  * 2. `settle`: told what the message cost, uncapped; keep that, from the hold and, where a short
  *    hold does not cover it, from the balance of that moment, never above the ceiling the hold
  *    was asked with; give the rest back, and say what was kept and the balance after it. The
  *    answer stored with it replays under the same key. A settle that fails is sent again, never
  *    answered with a release: the change is saved by then, and giving the hold back would give
- *    the message away. Only "already refunded" is final.
+ *    the message away. "Already refunded" and "invalid" are final.
  * 3. `release`: give all of it back.
  *
- * Assumed of that work, and to be checked against it when it lands:
+ * What the ledger does that the service counts on:
  * - a hold is one row of `ai_usage_events` under the feature `layout_assistant`, found again by
- *   the request's key (hashed with the account and the feature, as today);
+ *   the request's key (hashed with the account and the feature);
  * - a second request with a key whose first is still running is refused (`in_progress`), one
- *   whose first succeeded is answered with its stored answer (`replay`), and one whose first was
- *   released is refused for good (`key_used`), as `startAiUsageLedger` does today;
+ *   whose first settled is answered with its stored answer and what it was charged (`replay`),
+ *   and one whose first was released is refused for good (`key_used`);
  * - a hold left pending for ten minutes is released by the job that refunds stale charges
  *   (stale-ai-usage-refunds.ts), so a request that died mid-way keeps nothing;
- * - the credit history names the feature ("Layout assistant"), which its SQL does by a list.
+ * - the credit history names the feature "Layout Studio assistant", and lists a message once it
+ *   has settled, at what it charged.
  *
- * It is pull request 1149 (`startHeldAiUsageLedger`, `settleHeldAiUsageLedger`), read at
- * `95d4c8e9e`: the shapes below are its. Its adapter is a few lines (the ledger session's note has
- * them) and is placed when that branch is under this one.
- *
- * Until it lands there is no implementation: `LAYOUT_ASSISTANT_USAGE` is null, and the route
- * answers `LAYOUT_ASSISTANT_NOT_READY` before it asks a model. Nothing is charged by an
- * approximation in the meantime.
+ * The route is closed by the price and by nothing here: while `LAYOUT_ASSISTANT_PRICING`
+ * (layout-assistant.ts) is null it answers `LAYOUT_ASSISTANT_NOT_READY` before a model is asked
+ * or a credit held.
  */
 
 export interface LayoutAssistantHold {
@@ -117,8 +115,60 @@ export interface LayoutAssistantUsage {
   release(client: SupabaseClient, hold: LayoutAssistantHold, reason: string): Promise<void>;
 }
 
-/** The ledger's implementation, once it can settle by use. */
-export const LAYOUT_ASSISTANT_USAGE: LayoutAssistantUsage | null = null;
-
 /** The feature a message is recorded under in the ledger. */
 export const LAYOUT_ASSISTANT_USAGE_FEATURE = 'layout_assistant';
+
+/** The ledger's refusals of a start that are the page's to act on. Any other is a failure, and thrown. */
+const START_REFUSALS = {
+  AI_USAGE_IN_PROGRESS: 'in_progress',
+  AI_USAGE_KEY_ALREADY_USED: 'key_used',
+  INVALID_IDEMPOTENCY_KEY: 'invalid_key',
+} as const;
+
+/** The port, made of the AI usage ledger's held charges. */
+export const LAYOUT_ASSISTANT_USAGE: LayoutAssistantUsage = {
+  async hold(client, { userId, credits, idempotencyKey, message, model }) {
+    try {
+      const started = await startHeldAiUsageLedger(client, {
+        userId,
+        // The most the message can cost: what is held where the balance has it, and the ceiling of every settle.
+        maxCost: credits,
+        feature: LAYOUT_ASSISTANT_USAGE_FEATURE,
+        provider: 'kie',
+        model,
+        medium: null,
+        inputPrompt: message,
+        idempotencyKey,
+      });
+      if (started.idempotentReplay) {
+        return { ok: true, replay: started.responsePayload, chargedCredits: started.chargedCredits, remainingCredits: started.remainingCredits };
+      }
+      return { ok: true, hold: { id: started.eventId, heldCredits: started.heldCredits } };
+    } catch (error) {
+      if (!(error instanceof AiUsageLedgerError)) throw error;
+      if (error.code === 'INSUFFICIENT_CREDITS') return { ok: false, reason: 'insufficient_credits', remainingCredits: error.remainingCredits ?? null };
+      if (error.code === 'AI_USAGE_PENDING_ELSEWHERE') {
+        return { ok: false, reason: 'pending_elsewhere', remainingCredits: error.remainingCredits ?? null, creditShortfall: error.creditShortfall ?? null };
+      }
+      const reason = START_REFUSALS[error.code as keyof typeof START_REFUSALS];
+      if (!reason) throw error;
+      return { ok: false, reason };
+    }
+  },
+  async settle(client, hold, { credits, summary, answer }) {
+    try {
+      const settled = await settleHeldAiUsageLedger(client, { eventId: hold.id, heldCredits: hold.heldCredits }, { actualCost: credits, outputText: summary, responsePayload: answer });
+      return { ok: true, chargedCredits: settled.chargedCredits, remainingCredits: settled.remainingCredits };
+    } catch (error) {
+      // Final, whatever is sent again. Everything else (`USAGE_EVENT_FAILED`: the ledger did not
+      // say what became of it) is thrown, and the service sends the same settle again.
+      if (error instanceof AiUsageLedgerError && error.code === 'AI_USAGE_ALREADY_REFUNDED') return { ok: false, reason: 'already_refunded' };
+      if (error instanceof AiUsageLedgerError && error.code === 'INVALID_AI_USAGE_REQUEST') return { ok: false, reason: 'invalid' };
+      throw error;
+    }
+  },
+  async release(client, hold, reason) {
+    // An Error, not its words: the refund records a bare string as "Unknown error".
+    await refundAiUsageLedger(client, { eventId: hold.id }, new Error(reason));
+  },
+};

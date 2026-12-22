@@ -10,6 +10,8 @@ import {
   createLayoutAssistantRouteHandlers,
   type LayoutAssistantRouteAdapterDependencies,
 } from '@/lib/layout-assistant-route-adapter-service';
+import { LAYOUT_ASSISTANT_PRICING, isLayoutAssistantPricing } from '@/lib/layout-assistant';
+import { layoutAssistantIsOffered } from '@/lib/layout-studio-assistant';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendInfo: vi.fn() }));
@@ -44,6 +46,41 @@ const request = (body: unknown, headers: Record<string, string> = { 'Idempotency
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 const isPrivate = (response: Response) => expect(response.headers.get('cache-control')).toMatch(/private, no-store/u);
+
+describe('the one switch: LAYOUT_ASSISTANT_PRICING', () => {
+  const priced = isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING);
+
+  it('opens the panel in the studio exactly when it is set', () => {
+    expect(layoutAssistantIsOffered(false)).toBe(priced);
+  });
+
+  // The service as it ships, behind the route: nothing is stood in for but who is asking and the
+  // counts. Skipped once the owner has set the price, when the same request would go on to the layout.
+  it.skipIf(priced)('closes the route while it is null: 503 before a layout is read, a model asked or a credit held', async () => {
+    const rpc = vi.fn();
+    const from = vi.fn();
+    const untouched = { rpc, from } as never;
+    const { dependencies } = setup();
+    const route = createLayoutAssistantRouteHandlers({
+      dependencies: {
+        authenticateRequest: vi.fn(async () => ({ userId: USER, supabase: untouched })) as never,
+        createServiceClient: vi.fn(() => untouched) as never,
+        enforceBackendRateLimit: dependencies.enforceBackendRateLimit as never,
+        refundBackendRateLimit: dependencies.refundBackendRateLimit as never,
+        // answerLayoutAssistantMessage is the real one.
+      },
+    });
+    const response = await route.POST(request({ message: 'Move June half a metre to her left.', docVersion: 3, history: [] }), context);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'The layout assistant is not available yet.', code: 'LAYOUT_ASSISTANT_NOT_READY' });
+    isPrivate(response);
+    // Neither client was used: no layout read, no hold, no edit.
+    expect(rpc).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
+    // Nobody was asked, so the count for asks nobody paid for is given back.
+    expect(dependencies.refundBackendRateLimit).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('POST /api/layouts/[id]/assistant', () => {
   it('hands the service the message, the layout, the caller and the key, and answers what it answers', async () => {

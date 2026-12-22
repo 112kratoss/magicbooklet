@@ -136,8 +136,9 @@ describe('what a message costs', () => {
     }
   });
 
-  it('is not set: the owner sets it from real numbers, and until then nobody is asked', () => {
-    expect(LAYOUT_ASSISTANT_PRICING).toBeNull();
+  it('is the owner\'s to set: unset it is null, and set it is a price the arithmetic can use', () => {
+    // Whether the route is open follows from this one constant (layout-assistant-route-adapter-service.test.ts).
+    expect(LAYOUT_ASSISTANT_PRICING === null || isLayoutAssistantPricing(LAYOUT_ASSISTANT_PRICING)).toBe(true);
     expect(isLayoutAssistantPricing(null)).toBe(false);
     expect(isLayoutAssistantPricing({ markup: 3, minimumCredits: 1, fallbackKieCredits: 1 })).toBe(true);
     // A markup under 1 would sell a message for less than it costs; a minimum of none would give them away.
