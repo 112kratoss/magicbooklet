@@ -1,0 +1,326 @@
+/**
+ * What the Manga to anime template reads off a person's comic pages, and the plain rules that turn
+ * it into the moments of a clip: which panel comes first, which ones a clip of this length has room
+ * for, how long each runs, what can be said in it and what shape the clip takes.
+ *
+ * The vision model says what is in each panel and where it is (`manga-to-anime-writer.ts`). It is
+ * weakest at what a layout decides, so everything here is settled in code from the panels' places:
+ * nothing in this file calls a model, reads the database or spends a credit.
+ */
+
+/** Manga reads right to left, western comics left to right, webtoons straight down. */
+export type MangaDirection = 'right-to-left' | 'left-to-right' | 'top-to-bottom';
+
+/**
+ * How one picture is laid out. `rows` is a page read row by row. `columns` is a four-panel strip,
+ * each column read down before the next. `spread` is two facing pages in one picture.
+ */
+export type MangaPageLayout = 'rows' | 'columns' | 'spread';
+
+/** The picture's own proportions, which a panel's place alone does not give. */
+export type MangaPageShape = 'strip' | 'portrait' | 'square' | 'landscape';
+
+/** A panel's place on its picture, 0 to 1000 from the top left corner. */
+export type MangaBox = Readonly<{ top: number; left: number; bottom: number; right: number }>;
+
+export type MangaLine = Readonly<{
+  kind: 'speech' | 'thought' | 'narration';
+  /** Who says it, by screen name; empty when the page does not show. */
+  speaker: string;
+  /** What the balloon says, word for word. Kept with the run, never sent to a model that films. */
+  words: string;
+  /** What is said in the clip: the same line in the same language, short, with no name in it. */
+  spoken: string;
+}>;
+
+export type MangaPanel = Readonly<{
+  /** Which of the person's pictures it is on, from 1. */
+  page: number;
+  box: MangaBox | null;
+  /** What is seen and what moves, by screen name. */
+  moment: string;
+  /** The framing as drawn: "low wide shot", "extreme close-up of an eye". */
+  camera: string;
+  lines: readonly MangaLine[];
+  /** The page's lettered sound effects, as the sounds they stand for. */
+  sounds: readonly string[];
+  /** How much the story needs it, 1 to 5. */
+  weight: number;
+  /** Never filmed: a panel drawn to be suggestive, on a page that is otherwise fine. */
+  leaveOut: boolean;
+}>;
+
+export type MangaPage = Readonly<{ shape: MangaPageShape; layout: MangaPageLayout }>;
+
+/** A panel the clip films, with its share of the clip and the lines it has room for. */
+export type MangaMoment = MangaPanel & Readonly<{ seconds: number }>;
+
+/** The shapes both the picture model and Kling 4.5 Preview take. */
+export const MANGA_CLIP_SHAPES = ['16:9', '4:3', '1:1', '3:4', '9:16'] as const;
+export type MangaClipShape = (typeof MANGA_CLIP_SHAPES)[number];
+
+const DIRECTIONS: readonly MangaDirection[] = ['right-to-left', 'left-to-right', 'top-to-bottom'];
+const LAYOUTS: readonly MangaPageLayout[] = ['rows', 'columns', 'spread'];
+const PAGE_RATIOS: Record<MangaPageShape, number> = { strip: 0.42, portrait: 0.7, square: 1, landscape: 1.42 };
+
+export function readMangaDirection(value: unknown): MangaDirection {
+  return DIRECTIONS.find((direction) => direction === value) ?? 'right-to-left';
+}
+
+export function readMangaPage(value: unknown): MangaPage {
+  const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const shape = (Object.keys(PAGE_RATIOS) as MangaPageShape[]).find((option) => option === record.shape);
+  return { shape: shape ?? 'portrait', layout: LAYOUTS.find((option) => option === record.layout) ?? 'rows' };
+}
+
+/** A place as the model gave it, or null for one that has no area to read an order from. */
+export function readMangaBox(value: unknown): MangaBox | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const at = (key: string) => (typeof record[key] === 'number' && Number.isFinite(record[key])
+    ? Math.min(1000, Math.max(0, record[key] as number))
+    : NaN);
+  const box = { top: at('top'), left: at('left'), bottom: at('bottom'), right: at('right') };
+  return box.bottom - box.top >= 10 && box.right - box.left >= 10 ? box : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The reading order
+// ---------------------------------------------------------------------------------------------
+
+/** How far two panels may overlap and still count as one after the other: slanted borders, loose places. */
+const OVERLAP_ALLOWED = 45;
+
+type Placed = Readonly<{ panel: MangaPanel; box: MangaBox }>;
+
+/**
+ * Splits panels into groups with a clear cut between them along one side, or answers one group
+ * when no line can be drawn across without going through a panel.
+ */
+function cut(panels: readonly Placed[], from: 'top' | 'left', to: 'bottom' | 'right'): Placed[][] {
+  const sorted = [...panels].sort((a, b) => a.box[from] - b.box[from] || a.box[to] - b.box[to]);
+  const groups: Placed[][] = [];
+  let end = -Infinity;
+  for (const placed of sorted) {
+    // A small panel set inside a larger one's edge belongs to it, however little it overlaps.
+    const allowed = Math.min(OVERLAP_ALLOWED, (placed.box[to] - placed.box[from]) / 3);
+    if (groups.length && placed.box[from] < end - allowed) groups[groups.length - 1].push(placed);
+    else groups.push([placed]);
+    end = Math.max(end, placed.box[to]);
+  }
+  return groups;
+}
+
+/** Whether a panel runs over the fold between two facing pages. */
+function crossesFold({ box }: Placed): boolean {
+  return box.left < 500 - OVERLAP_ALLOWED && box.right > 500 + OVERLAP_ALLOWED;
+}
+
+/**
+ * Two facing pages in one picture. Each page is read whole, the first one first; a panel drawn
+ * across both parts what stands above it from what stands below.
+ */
+function readSpread(panels: readonly Placed[], direction: MangaDirection): Placed[] {
+  const sections: Array<{ across: boolean; panels: Placed[] }> = [];
+  for (const row of cut(panels, 'top', 'bottom')) {
+    const across = row.some(crossesFold);
+    const last = sections[sections.length - 1];
+    if (last && !last.across && !across) last.panels.push(...row);
+    else sections.push({ across, panels: [...row] });
+  }
+  return sections.flatMap(({ across, panels: section }) => {
+    if (across) return readGroup(section, direction, 'rows');
+    const isLeft = ({ box }: Placed) => box.left + box.right < 1000;
+    const halves = [section.filter(isLeft), section.filter((placed) => !isLeft(placed))];
+    // Once the pages are apart, each is read as a page of its own.
+    return (direction === 'right-to-left' ? halves.reverse() : halves).flatMap((half) => readGroup(half, direction, 'rows'));
+  });
+}
+
+function readGroup(panels: readonly Placed[], direction: MangaDirection, layout: MangaPageLayout): Placed[] {
+  if (panels.length <= 1) return [...panels];
+  const rightFirst = direction === 'right-to-left';
+  const rows = () => cut(panels, 'top', 'bottom');
+  const columns = () => {
+    const groups = cut(panels, 'left', 'right');
+    return rightFirst ? groups.reverse() : groups;
+  };
+
+  if (layout === 'spread') return readSpread(panels, direction);
+  for (const split of layout === 'columns' ? [columns, rows] : [rows, columns]) {
+    const groups = split();
+    if (groups.length > 1) return groups.flatMap((group) => readGroup(group, direction, layout));
+  }
+  // Panels locked together with no line between them (a pinwheel): by height, then by side.
+  return [...panels].sort((a, b) => (Math.abs(a.box.top - b.box.top) > OVERLAP_ALLOWED
+    ? a.box.top - b.box.top
+    : rightFirst ? b.box.right - a.box.right : a.box.left - b.box.left));
+}
+
+/** Whether a page's places can be read: one for every panel, and no two on top of each other. */
+function placesAreClear(panels: readonly MangaPanel[]): boolean {
+  if (panels.some((panel) => !panel.box)) return false;
+  const area = (box: MangaBox) => (box.bottom - box.top) * (box.right - box.left);
+  return panels.every((a, index) => panels.slice(index + 1).every((b) => {
+    const [one, two] = [a.box!, b.box!];
+    const height = Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top);
+    const width = Math.min(one.right, two.right) - Math.max(one.left, two.left);
+    return height <= 0 || width <= 0 || (height * width) / Math.min(area(one), area(two)) < 0.5;
+  }));
+}
+
+/**
+ * The panels in the order the comic reads: the person's pictures in the order they gave them, and
+ * each picture by its own layout. A page whose places cannot be read keeps the order the model
+ * listed its panels in.
+ */
+export function orderMangaPanels(
+  panels: readonly MangaPanel[],
+  direction: MangaDirection,
+  pages: readonly MangaPage[],
+): MangaPanel[] {
+  const numbers = [...new Set(panels.map((panel) => panel.page))].sort((a, b) => a - b);
+  return numbers.flatMap((number) => {
+    const onPage = panels.filter((panel) => panel.page === number);
+    if (!placesAreClear(onPage)) return onPage;
+    const placed = onPage.map((panel) => ({ panel, box: panel.box! }));
+    if (direction === 'top-to-bottom') {
+      return placed.sort((a, b) => a.box.top - b.box.top || a.box.left - b.box.left).map(({ panel }) => panel);
+    }
+    return readGroup(placed, direction, pages[number - 1]?.layout ?? 'rows').map(({ panel }) => panel);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The moments a clip has room for
+// ---------------------------------------------------------------------------------------------
+
+/** About three to four seconds a panel: long enough to see, short enough to keep the page moving. */
+const SECONDS_PER_MOMENT = 3.75;
+
+/** How many panels a clip of this length films, when the pages have that many. */
+export function mangaMomentCount(durationSeconds: number): number {
+  return Math.max(2, Math.round(durationSeconds / SECONDS_PER_MOMENT));
+}
+
+/** Every writing system without spaces between its words, where a line is measured in characters. */
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu;
+
+/** How long a line takes to say, at an actor's pace, with a breath after it. */
+export function mangaSpeechSeconds(line: string): number {
+  const characters = line.match(UNSPACED_SCRIPT)?.length ?? 0;
+  const words = line.replace(UNSPACED_SCRIPT, ' ').split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+  return characters === 0 && words === 0 ? 0 : characters / 6.5 + words / 2.6 + 0.3;
+}
+
+/** At most this share of a clip is speech: the rest is the picture's. */
+const SPEECH_SHARE = 0.65;
+const MAX_LINES_PER_MOMENT = 2;
+
+/** The heaviest panels, spread over the story, back in reading order. */
+function choosePanels(panels: readonly MangaPanel[], count: number): MangaPanel[] {
+  const open = panels.map((panel, index) => ({ panel, index })).filter(({ panel }) => !panel.leaveOut);
+  if (open.length <= count) return open.map(({ panel }) => panel);
+  const chosen: typeof open = [];
+  while (chosen.length < count) {
+    // Of equally heavy panels, the one furthest from what is already told: three moments of one
+    // page out of four would leave the other pages out.
+    const distance = (index: number) => (chosen.length
+      ? Math.min(...chosen.map((other) => Math.abs(other.index - index)))
+      : 0);
+    const next = open
+      .filter((candidate) => !chosen.includes(candidate))
+      .sort((a, b) => b.panel.weight - a.panel.weight || distance(b.index) - distance(a.index) || a.index - b.index)[0];
+    chosen.push(next);
+  }
+  return chosen.sort((a, b) => a.index - b.index).map(({ panel }) => panel);
+}
+
+/** Splits a length into half seconds by need, each at least one second, adding up to the length. */
+function shareSeconds(needs: readonly number[], total: number): number[] {
+  const units = Math.round(total * 2);
+  const least = units >= needs.length * 2 ? 2 : 1;
+  const spare = units - least * needs.length;
+  const sum = needs.reduce((all, need) => all + need, 0) || 1;
+  const exact = needs.map((need) => (need / sum) * spare);
+  const shares = exact.map((value) => Math.floor(value));
+  const byRemainder = exact.map((value, index) => ({ index, left: value - Math.floor(value) }))
+    .sort((a, b) => b.left - a.left || a.index - b.index);
+  for (let left = spare - shares.reduce((all, share) => all + share, 0), at = 0; left > 0; left -= 1, at += 1) {
+    shares[byRemainder[at % byRemainder.length].index] += 1;
+  }
+  return shares.map((share) => (share + least) / 2);
+}
+
+/**
+ * The moments a clip films, in reading order, with their seconds and the lines there is time to
+ * say. A long page's speech is cut from its lightest panels first: a clip whose actors talk
+ * through every second has no room for the drawing.
+ */
+export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number): MangaMoment[] {
+  const chosen = choosePanels(panels, mangaMomentCount(durationSeconds)).map((panel) => ({
+    ...panel,
+    lines: panel.lines.filter((line) => mangaSpeechSeconds(line.spoken) > 0).slice(0, MAX_LINES_PER_MOMENT),
+  }));
+  if (chosen.length === 0) return [];
+
+  const speech = (panel: MangaPanel) => panel.lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0);
+  while (chosen.reduce((all, panel) => all + speech(panel), 0) > durationSeconds * SPEECH_SHARE) {
+    const lightest = chosen.map((panel, index) => ({ panel, index })).filter(({ panel }) => panel.lines.length > 0)
+      .sort((a, b) => a.panel.weight - b.panel.weight || speech(b.panel) - speech(a.panel))[0];
+    chosen[lightest.index] = { ...lightest.panel, lines: lightest.panel.lines.slice(0, -1) };
+  }
+
+  const seconds = shareSeconds(chosen.map((panel) => panel.weight + speech(panel) * 1.5), durationSeconds);
+  return chosen.map((panel, index) => ({ ...panel, seconds: seconds[index] }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shapes and places
+// ---------------------------------------------------------------------------------------------
+
+function ratioOf(shape: MangaClipShape): number {
+  const [width, height] = shape.split(':').map(Number);
+  return width / height;
+}
+
+function nearestShape(ratio: number): MangaClipShape {
+  return [...MANGA_CLIP_SHAPES].sort((a, b) => (
+    Math.abs(Math.log(ratioOf(a) / ratio)) - Math.abs(Math.log(ratioOf(b) / ratio))
+  ))[0];
+}
+
+/** The shape nearest to what the filmed panels are, so the least has to be made up around them. */
+export function mangaShapeOfMoments(
+  moments: ReadonlyArray<Pick<MangaPanel, 'page' | 'box' | 'weight'>>,
+  pages: readonly MangaPage[],
+): MangaClipShape {
+  const pageRatio = (number: number) => PAGE_RATIOS[pages[number - 1]?.shape ?? 'portrait'];
+  const placed = moments.filter((moment) => moment.box);
+  if (!placed.length) return nearestShape(pageRatio(moments[0]?.page ?? 1));
+  const weights = placed.reduce((all, moment) => all + moment.weight, 0);
+  const mean = placed.reduce((all, moment) => {
+    const box = moment.box!;
+    return all + moment.weight * Math.log(((box.right - box.left) / (box.bottom - box.top)) * pageRatio(moment.page));
+  }, 0) / weights;
+  return nearestShape(Math.exp(mean));
+}
+
+/** The clip shape nearest to a whole page's. */
+export function mangaShapeOfPage(page: MangaPage | undefined): MangaClipShape {
+  return nearestShape(PAGE_RATIOS[page?.shape ?? 'portrait']);
+}
+
+/** Where a panel is, in the words a picture model finds it by: "at the top right". */
+export function mangaPanelPlace(box: MangaBox | null): string {
+  if (!box) return '';
+  const [width, height] = [box.right - box.left, box.bottom - box.top];
+  if (width >= 850 && height >= 850) return 'filling the whole page';
+  const middle = (box.top + box.bottom) / 2;
+  const row = middle < 340 ? 'at the top' : middle > 660 ? 'at the bottom' : 'in the middle';
+  if (width >= 700) return `running across the page ${row}`;
+  const centre = (box.left + box.right) / 2;
+  const side = centre < 400 ? 'left' : centre > 600 ? 'right' : 'centre';
+  if (height >= 850) return `down the whole ${side} side`;
+  return row === 'in the middle' ? `in the middle of the page, ${side === 'centre' ? 'at the centre' : `on the ${side}`}` : `${row} ${side}`;
+}
