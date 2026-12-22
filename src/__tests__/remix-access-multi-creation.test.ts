@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
+import { creationRemovalHideKey } from '@/lib/creation-removal-post-hides';
 import { resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
 
 vi.mock('server-only', () => ({}));
@@ -73,6 +74,7 @@ function ask(
     purchases = [] as Row[],
     generation = GENERATION,
     blocked = false,
+    moderationActions = [] as Row[],
   }: {
     posts?: Row[];
     postMedia?: Row[];
@@ -81,6 +83,8 @@ function ask(
     purchases?: Row[];
     generation?: RemixAccessGeneration;
     blocked?: boolean;
+    /** Moderation's audit rows for the posts: why a hidden one is down. */
+    moderationActions?: Row[];
   } = {},
   named: { requestedPostId?: string | null; sourcePostId?: string | null; purpose?: 'remix' | 'reuse' } = { requestedPostId: GROUP_POST },
 ) {
@@ -91,6 +95,7 @@ function ask(
     post_resource_bundles: recipes,
     post_resource_bundle_purchases: purchases,
     profiles: [],
+    admin_post_moderation_actions: moderationActions,
   });
   return resolveRemixAccess({
     adminSupabase: stored.client as unknown as SupabaseClient,
@@ -199,6 +204,24 @@ describe('resolveRemixAccess for a creation of a multi-creation post', () => {
   it('never opens a creation whose own post moderation took down', async () => {
     const posts = [post(GROUP_POST), post(OWN_POST, { generation_id: CREATION, review_status: 'hidden' })];
     expect(await ask({ posts })).toEqual(NOT_FOUND);
+  });
+
+  // Third review, finding 6: another post of several that holds this creation was hidden because
+  // an operator removed a different creation it holds. That hide is no ruling on this one.
+  it('still opens a creation that is also in a post hidden for another creation’s removal', async () => {
+    const OTHER_GROUP_POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddd09';
+    const REMOVED_CREATION = 'cccccccc-cccc-4ccc-8ccc-cccccccccc09';
+    const posts = [post(GROUP_POST), post(OTHER_GROUP_POST, { review_status: 'hidden' })];
+    const postMedia = [
+      { id: 'row-a', post_id: GROUP_POST, generation_id: CREATION, sort_order: 0 },
+      { id: 'row-b', post_id: OTHER_GROUP_POST, generation_id: CREATION, sort_order: 0 },
+      { id: 'row-c', post_id: OTHER_GROUP_POST, generation_id: REMOVED_CREATION, sort_order: 1 },
+    ];
+    const hide = (key: string) => [{ id: 'a1', post_id: OTHER_GROUP_POST, action: 'hide', idempotency_key: key, created_at: '2026-12-23T01:00:05Z' }];
+    const forRemoval = creationRemovalHideKey({ generationId: REMOVED_CREATION, removedAt: '2026-12-23T01:00:00Z', postId: OTHER_GROUP_POST, reviewedAt: null });
+    expect(await ask({ posts, postMedia, moderationActions: hide(forRemoval) })).toMatchObject({ allowed: true, post: { id: GROUP_POST } });
+    // The same post hidden by hand is a ruling on every creation it holds.
+    expect(await ask({ posts, postMedia, moderationActions: hide('by-hand') })).toEqual(NOT_FOUND);
   });
 
   it('closes new remixes where the post’s creator turned them off, and leaves a reuse open', async () => {
