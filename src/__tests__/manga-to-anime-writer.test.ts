@@ -84,6 +84,15 @@ describe('reading the pages', () => {
     expect(parseMangaReading(answer({ direction: 'left-to-right' }), 1).panels[0].camera).toBe('extreme close-up of an eye.');
   });
 
+  it('reads a page whose heights were measured past 1000 as the page it is', () => {
+    // A reader once measured a tall page as if it were 1000 wide and 1600 tall (2026-12-23). Cut off at
+    // 1000, its last row lost most of its height, and its middle row read as the bottom of the page.
+    const tall = [box(0, 0, 480, 480), box(0, 520, 480, 1000), box(528, 0, 896, 1000), box(944, 0, 1600, 1000)];
+    const measured = parseMangaReading(answer({ panels: PAGE.panels.map((panel, index) => ({ ...panel, box: tall[index] })) }), 1);
+    const drawn = parseMangaReading(answer(), 1);
+    expect(measured.panels.map(({ moment, box: place }) => [moment, place])).toEqual(drawn.panels.map(({ moment, box: place }) => [moment, place]));
+  });
+
   it('never films pages that are sexual, or that are not drawn', () => {
     const refusal = (text: string) => {
       try {

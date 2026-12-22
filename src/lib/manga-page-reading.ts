@@ -84,6 +84,43 @@ export function readMangaBox(value: unknown): MangaBox | null {
   return box.bottom - box.top >= 10 && box.right - box.left >= 10 ? box : null;
 }
 
+type MeasuredBox = Record<keyof MangaBox, number>;
+
+function measuredBox(value: unknown): MeasuredBox | null {
+  if (!value || typeof value !== 'object') return null;
+  const { top, left, bottom, right } = value as Record<string, unknown>;
+  const sides = [top, left, bottom, right];
+  return sides.every((side) => typeof side === 'number' && Number.isFinite(side)) ? { top, left, bottom, right } as MeasuredBox : null;
+}
+
+/**
+ * Each panel's place, read as readMangaBox reads one. A reader now and then measures a tall page in
+ * units of its own, as if it were 1000 wide and 1600 tall: a page whose places run past 1000 is
+ * scaled back onto 1000 whole, so its last row stays its last row. The reading order and the place
+ * the first frame is coloured from both go by them.
+ */
+export function readMangaBoxes(found: ReadonlyArray<Readonly<{ page: number; box: unknown }>>): (MangaBox | null)[] {
+  const measured = found.map(({ box }) => measuredBox(box));
+  const extents = new Map<number, Readonly<{ down: number; across: number }>>();
+  found.forEach(({ page }, index) => {
+    const box = measured[index];
+    if (!box) return;
+    const seen = extents.get(page) ?? { down: 1000, across: 1000 };
+    extents.set(page, { down: Math.max(seen.down, box.bottom), across: Math.max(seen.across, box.right) });
+  });
+  return found.map(({ page }, index) => {
+    const box = measured[index];
+    const extent = extents.get(page);
+    if (!box || !extent) return null;
+    return readMangaBox({
+      top: (box.top * 1000) / extent.down,
+      left: (box.left * 1000) / extent.across,
+      bottom: (box.bottom * 1000) / extent.down,
+      right: (box.right * 1000) / extent.across,
+    });
+  });
+}
+
 // ---------------------------------------------------------------------------------------------
 // The reading order
 // ---------------------------------------------------------------------------------------------

@@ -53,7 +53,7 @@ import {
   mangaShapeOfMoments,
   mangaShapeOfPage,
   orderMangaPanels,
-  readMangaBox,
+  readMangaBoxes,
   readMangaDirection,
   readMangaPage,
   type MangaClipShape,
@@ -246,7 +246,7 @@ export function buildMangaReadingPrompt(
     '',
     'panels: every panel, in the order the comic reads.',
     '- page: which picture it is on, from 1.',
-    '- box: where its borders are on that picture, each from 0 to 1000 counted from the top left corner.',
+    '- box: where its borders are on that picture, each from 0 to 1000 counted from the top left corner: 1000 is its right edge and its bottom edge, however tall the page is.',
     '- moment: one to three sentences in the present tense: who is where, what they do, the look on their face, and what else is moving. Name characters only by screenName. Say what a special move looks like, never what it is called. Say so when the place or the time has changed since the panel before.',
     '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it.',
     '- lines: every balloon and caption in reading order. kind: "speech", "thought", or "narration" for a caption with no speaker. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. words: exactly what it says. spoken: what an actor says in the film: the same line in the same language and script, in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out. "" when nothing is left to say.',
@@ -324,21 +324,24 @@ export function parseMangaReading(
 
   const listed = records(answer.pages);
   const pages = Array.from({ length: pageCount }, (_, index) => readMangaPage(listed[index]));
-  const panels = records(answer.panels).flatMap((panel): MangaPanel[] => {
-    const moment = stringOf(panel.moment);
-    if (!moment) return [];
+  const found = records(answer.panels).filter((panel) => stringOf(panel.moment)).map((panel) => {
     const page = Math.round(Number(panel.page));
+    return { panel, page: Number.isFinite(page) ? Math.min(pageCount, Math.max(1, page)) : 1, box: panel.box };
+  });
+  const boxes = readMangaBoxes(found);
+  const panels = found.map(({ panel, page }, index): MangaPanel => {
+    const moment = stringOf(panel.moment);
     const weight = Math.round(Number(panel.weight));
-    return [{
-      page: Number.isFinite(page) ? Math.min(pageCount, Math.max(1, page)) : 1,
-      box: readMangaBox(panel.box),
+    return {
+      page,
+      box: boxes[index],
       moment,
       camera: stringOf(panel.camera),
       lines: records(panel.lines).map(readLine),
       sounds: strings(panel.sounds),
       weight: Number.isFinite(weight) ? Math.min(5, Math.max(1, weight)) : 3,
       leaveOut: panel.leaveOut === true,
-    }];
+    };
   });
   if (panels.length === 0) throw new AnimeStudioWriterError('The reading had no panels.');
 

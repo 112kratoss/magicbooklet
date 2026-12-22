@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 
 import { callPromptEnhancer } from '../../src/lib/prompt-enhancer';
-import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBox } from '../../src/lib/manga-page-reading';
+import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBoxes } from '../../src/lib/manga-page-reading';
 import {
   buildMangaReadingPrompt,
   MANGA_READING_SCHEMA,
@@ -227,7 +227,7 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
     const reading = parseMangaReading(answer, 1);
     if (page.problem) return { name: page.name, passed: check(false, `is turned down as ${page.problem}`), report };
     const listed = (JSON.parse(answer.replace(/^```(?:json)?\s*|\s*```$/g, '')) as { panels: Array<{ box: unknown }> }).panels;
-    const asListed = matched(listed.map(({ box }) => readMangaBox(box)), page.panels);
+    const asListed = matched(readMangaBoxes(listed.map(({ box }) => ({ page: 1, box }))), page.panels);
     const ordered = matched(reading.panels.map(({ box }) => box), page.panels);
     const missing = page.panels.map((_, index) => index + 1).filter((number) => !ordered.includes(number));
     const results = [
@@ -241,6 +241,10 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
       page.noWords ? check(reading.panels.every((panel) => panel.lines.every((line) => !line.spoken)), 'invents no words') : true,
     ];
     report.push(`  as the model listed them: ${asListed.join(' ')}${inOrder(asListed) ? '' : ' (out of order)'}`);
+    if (process.argv.includes('--boxes')) {
+      // Where the model put each panel, top, left, bottom, right: what the app's own ordering goes by.
+      report.push(...listed.map(({ box }, index) => `    listed ${index + 1}: ${JSON.stringify(box)} → panel ${asListed[index] || 'none'}`));
+    }
     if (process.argv.includes('--show')) {
       report.push(`  ${reading.title} | ${reading.place} | ${reading.light} | ${reading.colours}`);
       report.push(...reading.cast.map((member) => `  ${member.screenName} [${member.sourceNames.join(', ')}]: ${member.look}`));
