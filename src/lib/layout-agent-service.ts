@@ -9,6 +9,7 @@ import { applyLayoutOps, type LayoutOpError } from '@/lib/layout-ops';
 import {
   createLayoutProject,
   readLayoutProject,
+  readLayoutProjectVersion,
   saveLayoutProject,
   type LayoutServiceResult,
 } from '@/lib/layout-project-service';
@@ -103,21 +104,6 @@ async function readDocumentAt(
   return { ok: true, doc: (data as { doc: LayoutDoc } | null)?.doc ?? null };
 }
 
-/** Who changed the layout last, or null when that cannot be read: it is told, never decided on. */
-async function readLastChange(supabase: SupabaseClient, userId: string, projectId: string): Promise<LayoutLastChange | null> {
-  const { data, error } = await supabase
-    .from('layout_project_revisions')
-    .select('actor, updated_at')
-    .eq('project_id', projectId)
-    .eq('user_id', userId)
-    .order('doc_version', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) logBackendError('failed_to_read_layout_last_change', { error });
-  const row = data as { actor: LayoutRevisionActor; updated_at: string } | null;
-  return row ? { actor: row.actor, at: row.updated_at } : null;
-}
-
 /** Applies a batch to a layout at the version its caller saw, and saves the result as `actor`'s. */
 export async function editLayoutWithOps({
   supabase,
@@ -141,12 +127,16 @@ export async function editLayoutWithOps({
   /** How old a revision this edit may join (`saveLayoutProject`); none unless the caller says. */
   joinSeconds?: number;
 }): Promise<LayoutOpsResult> {
-  const conflictWith = async (current: LayoutProject): Promise<LayoutOpsResult> => ({
-    ok: false,
-    kind: 'conflict',
-    layout: current,
-    lastChange: await readLastChange(supabase, userId, projectId),
-  });
+  const conflictWith = async (current: LayoutProject): Promise<LayoutOpsResult> => {
+    // Who changed it is told, never decided on: where it cannot be read, it is left out.
+    const last = await readLayoutProjectVersion({ supabase, userId, projectId });
+    return {
+      ok: false,
+      kind: 'conflict',
+      layout: current,
+      lastChange: last.ok ? { actor: last.body.layout.changedBy, at: last.body.layout.changedAt } : null,
+    };
+  };
   const read = await readLayoutProject({ supabase, userId, projectId });
   if (!read.ok) return refusedBy(read);
   const { layout } = read.body;

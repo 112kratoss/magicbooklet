@@ -50,6 +50,7 @@ function setup(overrides: LayoutRouteAdapterDependencies = {}) {
     enforceBackendRateLimit: mock('enforceBackendRateLimit', async () => ({ allowed: true }) as never),
     createLayoutProject: mock('createLayoutProject', async () => okResult({ layout: { id: PROJECT } }, 201)),
     deleteLayoutProject: mock('deleteLayoutProject', async () => okResult({ deleted: true })),
+    hasUsableFullAgentGrant: mock('hasUsableFullAgentGrant', async () => true),
     listLayoutExports: mock('listLayoutExports', async () => okResult({ exports: [] })),
     listLayoutProjectHistory: mock('listLayoutProjectHistory', async () => okResult({ history: [] })),
     listLayoutProjects: mock('listLayoutProjects', async () => okResult({ layouts: [] })),
@@ -220,6 +221,19 @@ describe('what is passed on', () => {
     await project.GET(request(`/${PROJECT}?view=version`), ofProject);
     expect(dependencies.readLayoutProjectVersion.mock.calls).toEqual([[{ supabase: userClient, userId: USER, projectId: PROJECT }]]);
     expect(dependencies.readLayoutProject).toHaveBeenCalledTimes(1);
+    expect(dependencies.hasUsableFullAgentGrant).not.toHaveBeenCalled();
+  });
+
+  it('says with a version whether an agent can still change the layout, only when asked and only when known', async () => {
+    const { dependencies, project } = setup();
+    const answer = await project.GET(request(`/${PROJECT}?view=version&agent=1`), ofProject);
+    expect(await answer.json()).toEqual({ layout: { id: PROJECT }, agentConnected: true });
+    expect(dependencies.hasUsableFullAgentGrant.mock.calls).toEqual([[serviceClient, USER]]);
+
+    const unread = setup({ hasUsableFullAgentGrant: mock('hasUsableFullAgentGrant', async () => { throw new Error('boom'); }) });
+    const without = await unread.project.GET(request(`/${PROJECT}?view=version&agent=1`), ofProject);
+    expect(without.status).toBe(200);
+    expect(await without.json()).toEqual({ layout: { id: PROJECT } });
   });
 
   it('restores a revision of a layout from the version the caller names', async () => {

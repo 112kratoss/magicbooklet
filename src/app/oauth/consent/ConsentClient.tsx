@@ -3,6 +3,7 @@
 import { Check, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
 
+import { markAgentConnected } from '@/lib/agent-connected-mark';
 import { Button, Kicker, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import {
   CONSENT_DECISION_FAILED_MESSAGE,
@@ -61,6 +62,8 @@ export default function ConsentClient({
       setState({ kind: 'error', message: result.message });
       return;
     }
+    // For a Layout Studio open in this browser, which follows an agent's changes once there is one.
+    if (decision === 'approve') markAgentConnected();
     setState({ kind: 'redirecting' });
     leaveFor(result.redirectUrl);
   }

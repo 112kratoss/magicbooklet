@@ -54,7 +54,7 @@ function database(layout: { version: number; doc: LayoutDoc }, history: Record<n
       layout_projects: () => ({ data: [row()] }),
       layout_project_revisions: (call) => {
         // The newest revision: who changed the layout last, and when.
-        if (call.order) return { data: [{ actor: lastActor, updated_at: '2026-12-20T09:00:00+00:00' }] };
+        if (call.order) return { data: [{ doc_version: layout.version, actor: lastActor, updated_at: '2026-12-20T09:00:00+00:00' }] };
         const doc = history[only(call, 'doc_version') as number];
         return { data: doc ? [{ doc }] : [] };
       },

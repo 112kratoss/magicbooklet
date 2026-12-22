@@ -45,6 +45,9 @@ export const LAYOUT_STUDIO_WORDS = {
     keepMine: 'Keep mine as a copy',
   },
 
+  /** An agent changed the open layout and the studio took the change (coordinator's words, 2026-12-22). Also what Undo names. */
+  updatedByAgent: 'Updated by your agent',
+
   outline: {
     title: 'In this scene',
     camera: 'Camera',

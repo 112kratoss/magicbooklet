@@ -5,6 +5,8 @@ import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { createLayoutDoc } from '@/lib/layout-doc';
+import { agentConnectedAfter } from '@/lib/agent-connected-mark';
+import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
@@ -61,6 +63,8 @@ export interface LayoutStudio {
   controller: LayoutStudioController;
   saves: LayoutSaveCoordinator;
   deliver: LayoutDeliver;
+  /** Follows an agent's changes to the open layout, for an account an agent can act for. */
+  follower: LayoutAgentFollower;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
@@ -102,12 +106,25 @@ function newLayoutState(from: LayoutStart) {
   };
 }
 
+let pointerIsDown = false;
+
+/**
+ * Whether the creator is holding something (a drag in the view, a slider) or has typed a number
+ * that is not in the layout yet: neither is an edit so far, and a new document would undo it
+ * under their hand.
+ */
+function creatorIsMidGesture(): boolean {
+  if (pointerIsDown) return true;
+  const field = document.activeElement;
+  return field instanceof HTMLInputElement && field.type === 'number' && field.value !== field.defaultValue;
+}
+
 /**
  * One studio: its store, the one writer of its document, and what stores it. It opens a stored
  * layout, or a new one (blank, or the sample), which is stored as a layout of the creator's own by
  * the first change they make to it.
  */
-function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): LayoutStudio {
+function createStudio(open: LayoutStudioOpen, agentConnected: boolean, onStored?: (id: string) => void): LayoutStudio {
   const openId = open.kind === 'layout' ? open.id : null;
   const start = open.kind === 'new' ? open.from : null;
   // The entry of a new layout that was changed on an earlier visit (before a reload, or before
@@ -123,6 +140,8 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
     store,
     api,
     replaceDocument: controller.replaceDocument,
+    takeDocument: (doc, patch) => controller.takeDocument(doc, LAYOUT_STUDIO_WORDS.updatedByAgent, patch),
+    isBusy: creatorIsMidGesture,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
     // first, so it knows this studio by the new address; and the address is written by a state
@@ -141,7 +160,15 @@ function createStudio(open: LayoutStudioOpen, onStored?: (id: string) => void): 
     },
   });
   const deliver = createLayoutDeliver({ store, api, saves });
-  return { store, controller, saves, deliver, openId, start, resume };
+  const follower = createLayoutAgentFollower({
+    store,
+    api,
+    saves,
+    connected: agentConnected,
+    connectedAfter: agentConnectedAfter,
+    isVisible: () => document.visibilityState === 'visible',
+  });
+  return { store, controller, saves, deliver, follower, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -149,16 +176,19 @@ const LEAVE_WAIT_MS = 4000;
 
 export default function LayoutStudioClient({
   open,
+  agentConnected = false,
   onStored,
 }: {
   open: LayoutStudioOpen;
+  /** Whether an agent can act for the account, read on the server as the page opened. Read once. */
+  agentConnected?: boolean;
   /** Told the id a new layout is first stored under. Read once, as the studio is made. */
   onStored?: (id: string) => void;
 }) {
   // One studio for this page, made once, from what the address asked for as the page opened:
   // nothing about it lives at module level. The page gives each layout a studio of its own (a key).
-  const [studio] = useState(() => createStudio(open, onStored));
-  const { store, saves, openId } = studio;
+  const [studio] = useState(() => createStudio(open, agentConnected, onStored));
+  const { store, saves, follower, openId } = studio;
 
   // Leaving for another page of the app, by a link or by Back, asks first where it would lose
   // work: a save that was not stored and will not be by leaving, or a clip being drawn. The
@@ -228,6 +258,33 @@ export default function LayoutStudioClient({
       stop();
     };
   }, [saves, store, openId, studio]);
+
+  // An agent's changes are followed while the tab is in front (layout-studio-agent-follower.ts).
+  useEffect(() => {
+    const stop = follower.start();
+    const onVisibility = () => follower.visibilityChanged();
+    const onDown = () => {
+      pointerIsDown = true;
+    };
+    const onUp = () => {
+      pointerIsDown = false;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    // Captured: the view stops some of its own presses on their way up.
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    window.addEventListener('blur', onUp);
+    return () => {
+      stop();
+      pointerIsDown = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      window.removeEventListener('blur', onUp);
+    };
+  }, [follower]);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const roomy = useSyncExternalStore(subscribeToScreen, screenIsRoomy, () => true);

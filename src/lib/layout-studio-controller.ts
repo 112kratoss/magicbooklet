@@ -77,6 +77,11 @@ export interface LayoutStudioController {
   announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
   attachView(view: LayoutStudioViewPort | null): void;
+  /**
+   * Takes a document somebody else made of this layout, as one step that Undo takes back. What was
+   * selected, the tool and the playhead stay where the new document still has them.
+   */
+  takeDocument(doc: LayoutDoc, label: string, patch: Partial<LayoutStudioState>): void;
   /** Starts over on another document: a layout that was loaded. Its history is empty. */
   replaceDocument(doc: LayoutDoc, patch: Partial<LayoutStudioState>): void;
 
@@ -330,6 +335,20 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     attachView(next) {
       view = next;
+    },
+    takeDocument(doc, label, patch) {
+      const state = store.getState();
+      liveEdit = null;
+      if (state.doc) history = recordLayoutEdit(history, { label, before: state.doc, after: doc });
+      const open = { doc, sceneId: patch.sceneId ?? state.sceneId, shotId: patch.shotId ?? state.shotId };
+      store.setState({
+        doc,
+        selection: selectionIn({ ...open, selection: state.selection }),
+        time: Math.min(state.time, shotOf(open)?.duration ?? 0),
+        ...historyFlags(),
+        ...patch,
+      });
+      say(label, 'done');
     },
     replaceDocument(doc, patch) {
       history = EMPTY_LAYOUT_HISTORY;

@@ -73,7 +73,9 @@ interface LayoutServer {
   /** What the next PATCH is answered with, once: a newer version on the server. */
   conflictNext: boolean;
   /** Stored layouts by id: what a GET answers. */
-  stored: Map<string, { title: string; docVersion: number; doc: unknown }>;
+  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent' }>;
+  /** Where the page asked after a layout's version (`?view=version`), each question's address. */
+  versionAsked: string[];
 }
 
 /**
@@ -83,7 +85,7 @@ interface LayoutServer {
  * made from any other is refused with the stored one.
  */
 async function standInLayoutServer(page: Page): Promise<LayoutServer> {
-  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map() };
+  const server: LayoutServer = { calls: [], conflictNext: false, stored: new Map(), versionAsked: [] };
   let created = 0;
   let exported = 0;
   await page.route(/\/api\/layouts(\/[^/?]+(\/exports)?)?(\?.*)?$/, async (route) => {
@@ -91,6 +93,17 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
     const exportsRoute = new URL(request.url()).pathname.endsWith('/exports');
     const body = request.method() === 'GET' ? null : (request.postDataJSON() as LayoutCall['body']);
+    const asked = new URL(request.url());
+    // Where a layout is and who took it there: counted apart, as no other test asks it.
+    if (asked.searchParams.get('view') === 'version') {
+      server.versionAsked.push(`${asked.pathname}${asked.search}`);
+      const at = id ? server.stored.get(id) : undefined;
+      return route.fulfill({
+        status: at ? 200 : 404,
+        contentType: 'application/json',
+        body: JSON.stringify(at ? { layout: { id, docVersion: at.docVersion, changedBy: at.changedBy ?? 'user' }, ...(asked.searchParams.has('agent') ? { agentConnected: true } : {}) } : { code: 'LAYOUT_NOT_FOUND' }),
+      });
+    }
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body });
     const json = (status: number, answer: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(answer) });
 
@@ -779,6 +792,53 @@ test.describe('Layout Studio', () => {
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
     await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => page.evaluate(() => window.__layoutStudioTest!.state());
+    const counts = () => page.evaluate(() => window.__layoutStudioTest!.counts());
+    // Stored by a first change, so there is a layout an agent could reach.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('MINE');
+    await name.press('Enter');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    const { layoutId } = await state();
+    // No agent is connected to this account: nothing is asked.
+    await page.waitForTimeout(4_000);
+    expect(server.versionAsked).toEqual([]);
+
+    // One is allowed in this browser, and the tab is come back to: the page follows from then on.
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(() => server.versionAsked).toEqual([`/api/layouts/${layoutId}?view=version&agent=1`]);
+
+    const before = await counts();
+    const layout = server.stored.get(layoutId!)!;
+    const doc = structuredClone(layout.doc) as { scenes: { entities: Record<string, unknown>[] }[] };
+    doc.scenes[0]!.entities.push({
+      id: 'agents-sedan', assetId: 'vehicle.sedan', name: 'Sedan', label: { text: 'AGENT CAR', color: '#e5484d' },
+      transform: { position: { x: 0, y: 0, z: 3 }, rotationY: 0, scale: 1 },
+    });
+    server.stored.set(layoutId!, { ...layout, doc, docVersion: layout.docVersion + 1, changedBy: 'agent' });
+
+    const notice = page.locator('[data-layout-studio-notice]');
+    await expect(notice).toHaveText('Updated by your agent', { timeout: 10_000 });
+    // The view built one subject more, and only that one.
+    await expect.poll(async () => (await counts()).entities).toBe(before.entities + 1);
+    await expect(page.locator('[data-layout-studio-outline]')).toContainText('AGENT CAR');
+    expect(await state()).toMatchObject({ saveState: 'saved', docVersion: layout.docVersion + 1 });
+    await saveEvidence(page, '20-updated-by-your-agent');
+
+    await page.locator('[data-layout-studio-action="undo"]').click();
+    await expect(page.locator('[data-layout-studio-outline]')).not.toContainText('AGENT CAR');
+    expect(JSON.stringify((await state()).doc)).not.toContain('agents-sedan');
+    await expect.poll(async () => (await state()).saveState, { timeout: 15_000 }).toBe('saved');
+    expect(server.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { docVersion: layout.docVersion + 1 } });
   });
 
   test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
