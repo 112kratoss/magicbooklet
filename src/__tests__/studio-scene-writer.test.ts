@@ -67,6 +67,9 @@ describe('writeStudioScene', () => {
     ['the whole name', ['Bram Oates', 'Night Baker'], 'THE NIGHT BAKER', [], 'THE MAIN CHARACTER'],
     ['the name of their show', ['Bram Oates'], 'THE BAKER OF MOON HARBOUR', ['Moon Harbour'], 'THE BAKER'],
     ['a name joined to a word', ['Bram Oates', 'Flour'], 'THE FLOUR-DUSTED GIANT', [], 'THE DUSTED GIANT'],
+    ['their name before what is theirs', ['Bram Oates', 'Teacup'], 'THE TEACUP\'S BUTLER', [], 'THE BUTLER'],
+    ['their name before a place', ['Teacup'], 'THE TEACUP OF THE NORTH', [], 'THE MAIN CHARACTER'],
+    ['two names and nothing else', ['Teacup', 'Saucer'], 'TEACUP AND SAUCER', [], 'THE MAIN CHARACTER'],
     ['nothing of theirs', ['Bram Oates'], 'THE FLOURED GIANT', ['Moon Harbour'], 'THE FLOURED GIANT'],
   ])('films a character under a name that hides theirs, when the writer\'s holds %s', async (_, sourceNames, screenName, sourceWorks, filmedAs) => {
     const call = writers({
@@ -94,6 +97,65 @@ describe('writeStudioScene', () => {
     expect(cast.map(({ screenName }) => screenName)).toEqual(['THE LORD', 'THE SECOND CHARACTER']);
     const beside = await write({}, writers({ ...CASTING, cast: [member('Teacup', 'THE TEACUP LORD'), member('Bram Oates', 'THE LORD')] }));
     expect(beside.cast.map(({ screenName }) => screenName)).toEqual(['THE MAIN CHARACTER', 'THE LORD']);
+    const plain = await write({}, writers({ ...CASTING, cast: [member('Teacup', 'THE TEACUP'), member('Bram Oates', 'THE MAIN CHARACTER')] }));
+    expect(plain.cast.map(({ screenName }) => screenName)).toEqual(['THE SECOND CHARACTER', 'THE MAIN CHARACTER']);
+  });
+
+  it('takes a screen name it dropped out as it stood, in capitals, and leaves the same words alone', async () => {
+    const ember = { sourceNames: ['Ember'], screenName: 'THE EMBER', look: 'Red hair, a grey coat.', realPerson: false };
+    const { scene } = await write({}, writers({ ...CASTING, cast: [ember], scene: 'The ember glows in the grate. THE EMBER lifts one hand, and Ember smiles.' }));
+    expect(scene).toBe('The ember glows in the grate. THE MAIN CHARACTER lifts one hand, and THE MAIN CHARACTER smiles.');
+  });
+
+  // Asked for "the name as typed", a writer lists "cat" for a cat. Taking that word out would leave
+  // a picture and a film that never say what the character is (the review of 2026-12-23).
+  it('leaves in a plain word for what a character is, though it was listed as a name', async () => {
+    const animals = {
+      ...CASTING, sourceWorks: [], title: 'THE ORANGE CAT vs THE GIANT CRAB',
+      cast: [
+        { sourceNames: ['cat'], screenName: 'THE ORANGE CAT', look: 'An orange tabby cat with a torn ear.', realPerson: false },
+        { sourceNames: ['giant crab', 'crab'], screenName: 'THE GIANT CRAB', look: 'A giant crab with a mossy shell.', realPerson: false },
+      ],
+      scene: 'THE ORANGE CAT circles THE GIANT CRAB on a pier, one cat against a giant crab.',
+      framePrompt: 'THE ORANGE CAT, a tabby cat, faces THE GIANT CRAB on a pier at dawn.',
+    };
+    const call = writers(animals);
+    const { title, scene, framePrompt, cast } = await write({}, call);
+    expect({ title, scene, framePrompt }).toEqual({ title: animals.title, scene: animals.scene, framePrompt: animals.framePrompt });
+    expect(cast.map(({ screenName, look }) => `${screenName}: ${look}`)).toEqual(animals.cast.map(({ screenName, look }) => `${screenName}: ${look}`));
+    expect(call.mock.calls[1][1]).toContain('Cast: THE ORANGE CAT: An orange tabby cat with a torn ear. THE GIANT CRAB: A giant crab');
+  });
+
+  it.each([
+    ['in small letters, where the look does not say it', ['teacup'], 'A white porcelain head.'],
+    ['in small letters, where it is listed as it is spelled too', ['teacup', 'Baron Teacup'], 'A head like a teacup, white and chipped.'],
+    ['in letters that have no capitals', ['茶碗男爵'], '茶碗男爵 has a white porcelain head.'],
+  ])('still takes a name out that was typed %s', async (_, sourceNames, look) => {
+    const spelled = `${sourceNames[0].charAt(0).toUpperCase()}${sourceNames[0].slice(1)}`;
+    const call = writers({
+      ...CASTING, sourceWorks: [], title: `${spelled} pours`, cast: [{ sourceNames, screenName: 'THE PORCELAIN LORD', look, realPerson: false }],
+      scene: `${spelled} pours for everybody, and ${sourceNames[0]} waits.`, framePrompt: `${spelled} with a pot.`,
+    });
+    const { title, scene, framePrompt } = await write({}, call);
+    expect([title, scene, framePrompt]).toEqual(['THE PORCELAIN LORD pours', 'THE PORCELAIN LORD pours for everybody, and THE PORCELAIN LORD waits.', 'THE PORCELAIN LORD with a pot.']);
+  });
+
+  it.each([
+    ['names them the same way again', ['Baron Teacup', 'Teacup'], 'THE TEACUP LORD', 'THE LORD'],
+    ['lists none of their names', [], 'THE TEACUP LORD', 'THE LORD'],
+    ['finds them a good name', [], 'THE PORCELAIN MAN', 'THE PORCELAIN MAN'],
+  ])('holds a rewrite to every name its run has had, from before this rule too, when it %s', async (_, sourceNames, screenName, filmedAs) => {
+    const first = await write();
+    const stored: AnimeStudioScene = { ...first, cast: [{ sourceNames: ['Baron Teacup', 'Teacup'], screenName: 'THE TEACUP LORD', look: 'A porcelain head.', realPerson: false }] };
+    const call = writers({ ...CASTING, sourceWorks: [], title: `${screenName} waits`, cast: [{ sourceNames, screenName, look: 'A white porcelain head.', realPerson: false }], scene: `${screenName} waits on the step. Baron Teacup nods.` });
+    const again = await write({}, call, { runHasFrame: true, ...rewriteOf(stored) });
+    expect(again.cast[0].screenName).toBe(filmedAs);
+    expect(again.scene).toBe(`${filmedAs} waits on the step. THE LORD nods.`);
+    expect(call.mock.calls[1][1]).toContain(`Cast: ${filmedAs}: A white porcelain head.`);
+    expect([again.title, again.scene, again.brief, call.mock.calls[1][1]].join('\n')).not.toMatch(/teacup/i);
+    // And the rewrite after that one, which is handed what this one stored.
+    const third = writers({ ...CASTING, sourceWorks: [], cast: [{ sourceNames: [], screenName: 'THE TEACUP LORD', look: 'A porcelain head.', realPerson: false }], scene: 'THE TEACUP LORD waits. Teacup nods.' });
+    expect((await write({}, third, { runHasFrame: true, ...rewriteOf(again) })).scene).toBe('THE LORD waits. THE LORD nods.');
   });
 
   it('tells the brief\'s writer how the template is filmed, and never the casting', async () => {
