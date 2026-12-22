@@ -291,10 +291,13 @@ function readLine(line: Record<string, unknown>): MangaLine {
 
 /**
  * Reads the reading's answer, its panels put in the order the comic reads. Throws on pages that
- * are not filmed, and on an answer with nothing in it to film.
+ * are not filmed, and on an answer with nothing in it to film. Pages read again for a rewrite were
+ * filmed once already, and paid for: there only what must never be made ends the run, and a reader
+ * that now calls them no comic is asked again.
  */
-export function parseMangaReading(text: string, pageCount: number): MangaReading {
+export function parseMangaReading(text: string, pageCount: number, options: Readonly<{ reread?: boolean }> = {}): MangaReading {
   const answer = readAnswer(text, 'reading');
+  if (answer.problem === 'not_a_comic' && options.reread) throw new AnimeStudioWriterError('The pages read again were not read as a comic.');
   if (answer.problem === 'sexual' || answer.problem === 'not_a_comic') throw refusePages(answer.problem);
 
   const listed = records(answer.pages);
@@ -677,7 +680,7 @@ export async function writeMangaScene(
         mangaReadingRequest(input.pageUrls.length, input.note ?? ''),
         { responseSchema: MANGA_READING_SCHEMA, deadlineMs: firstBudget, imageUrls: [...input.pageUrls] },
       );
-      const reading = parseMangaReading(answer.enhancedPrompt, input.pageUrls.length);
+      const reading = parseMangaReading(answer.enhancedPrompt, input.pageUrls.length, { reread: Boolean(rewrite) });
       told = { reading, moments: chooseMangaMoments(reading.panels, durationSeconds) };
     }
   } catch (error) {

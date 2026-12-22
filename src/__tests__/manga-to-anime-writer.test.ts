@@ -99,6 +99,12 @@ describe('reading the pages', () => {
     expect(refusal(answer({ panels: [{ ...panel, leaveOut: true }] }))).toBe('sexual-pages');
   });
 
+  it('ends a paid run on pages read again only for what must never be made', () => {
+    const reread = (text: string) => () => parseMangaReading(text, 1, { reread: true });
+    expect(reread(answer({ problem: 'not_a_comic', panels: [] }))).toThrow(AnimeStudioWriterError);
+    expect(reread(answer({ problem: 'sexual', panels: [] }))).toThrow(StudioPicturesRefusedError);
+  });
+
   it('asks again, and does not refuse the pages, when the answer is unusable', () => {
     for (const text of ['not json', '[]', answer({ panels: [] })]) {
       expect(() => parseMangaReading(text, 1)).toThrow(AnimeStudioWriterError);
