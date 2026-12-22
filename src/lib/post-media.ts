@@ -10,6 +10,8 @@ import { resolvePostVideoFeedStreamUrl } from '@/lib/post-video-limits';
 import { defaultPostMediaKey, normalizePostMediaKey } from '@/lib/post-media-key';
 import { getPostMediaKind, resolvePostMediaUrl, type PostMediaRow as LegacyPostMediaRow } from '@/lib/posts-server';
 import type { ShowcaseMediaKind, ShowcasePostFormat, ShowcaseItemCategory } from '@/lib/showcase';
+import { attachPostMediaCreations } from '@/lib/post-media-creations';
+import type { PostMediaCreation } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 
 export const MAX_POST_MEDIA_ITEMS = 5;
@@ -48,6 +50,12 @@ export interface PostMediaSummary {
   height: number | null;
   durationSeconds: number | null;
   sortOrder: number;
+  /**
+   * On a multi-creation post, the creation this item is: its model, the
+   * settings its creator chose and what it cost (`post-media-creations.ts`).
+   * Absent on every other item.
+   */
+  creation?: PostMediaCreation;
 }
 
 export interface PostMediaPersistInput {
@@ -78,6 +86,12 @@ export interface PostMediaPersistInput {
   height?: number | null;
   durationSeconds?: number | null;
   sortOrder: number;
+  /**
+   * The creation this row was copied from, on a multi-creation post
+   * (`multi-creation-post-service.ts`). Left out for every other row, so the
+   * insert names the column only where one is set.
+   */
+  generationId?: string | null;
 }
 
 interface PostMediaDbRow {
@@ -446,6 +460,9 @@ export async function loadPostMediaItemsMap(
     })
   );
 
+  // A multi-creation post's items name their creations (`post-media-creations.ts`).
+  await attachPostMediaCreations(supabase, result);
+
   return result;
 }
 
@@ -550,6 +567,8 @@ export async function insertPostMediaItems(params: {
       height: item.height ?? null,
       duration_seconds: item.durationSeconds ?? null,
       sort_order: item.sortOrder,
+      // Named only where set: every other insert keeps the columns it always sent.
+      ...(item.generationId ? { generation_id: item.generationId } : {}),
     }));
   let insertRows: Array<Record<string, unknown>> = rows;
   let { error } = await params.supabase.from('post_media').insert(insertRows);

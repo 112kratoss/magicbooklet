@@ -132,6 +132,45 @@ function resolveDependencies(dependencies: PostPublishDependencies | undefined):
   };
 }
 
+const PUBLIC_MEDIA_CACHE_HEADER = `max-age=${SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL}`;
+
+/**
+ * Copies one creation's stored output to the post's own path, for a multi-creation post
+ * (`multi-creation-post-service.ts`). The copy is made inside Storage where the output already
+ * carries the header and type a post's media is stored with (a creation written since 2026-11-04
+ * does, `persistGeneratedOutput`): `copy()` keeps the source's own and offers no override. An
+ * older output is read and written with them, as `createGenerationShowcaseDerivative` does. The
+ * creation's own file is never moved or changed.
+ */
+async function copyCreationOutputToPostMedia(
+  adminSupabase: SupabaseClient,
+  source: { bucket: string; filePath: string; contentType: string },
+  storagePath: string,
+): Promise<void> {
+  const sourceFiles = adminSupabase.storage.from(source.bucket);
+  const info = await sourceFiles.info(source.filePath);
+  if (info.error || !info.data) {
+    throw info.error ?? new Error('The creation\u2019s stored output could not be read.');
+  }
+  if (info.data.cacheControl === PUBLIC_MEDIA_CACHE_HEADER && info.data.contentType === source.contentType) {
+    const copied = await sourceFiles.copy(source.filePath, storagePath, {
+      destinationBucket: PRIVATE_POST_MEDIA_BUCKET,
+    });
+    if (copied.error) throw copied.error;
+    return;
+  }
+  const downloaded = await sourceFiles.download(source.filePath);
+  if (downloaded.error || !downloaded.data) {
+    throw downloaded.error ?? new Error('The creation\u2019s stored output could not be read.');
+  }
+  const uploaded = await adminSupabase.storage.from(PRIVATE_POST_MEDIA_BUCKET).upload(storagePath, downloaded.data, {
+    cacheControl: SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL,
+    contentType: source.contentType,
+    upsert: false,
+  });
+  if (uploaded.error) throw uploaded.error;
+}
+
 function getSubmissionSourceMediaKind(submission: PostCreationSubmission): 'image' | 'video' | null {
   if (submission.mediaMimeType.startsWith('image/')) {
     return 'image';
@@ -253,6 +292,88 @@ export async function publishPreparedPost({
       const extension = inferExtension(mediaItem.originalName, mediaItem.contentType);
       const storagePath = `private-posts/${postId}/${index}/${sanitizeFileStem(mediaItem.originalName)}.${extension}`;
       let mediaKind = getSubmittedMediaKind(mediaItem);
+
+      if (mediaItem.source === 'creation') {
+        // One of the creator's own creations: the post gets a copy of its stored output, so the
+        // post's media has the life of any gallery's and the creation's own files are untouched.
+        // Registered before the copy, as below: a copy that lands and then fails to answer would
+        // otherwise leave an object no cleanup knows about.
+        storagePathsToCleanup.push(storagePath);
+        await copyCreationOutputToPostMedia(adminSupabase, mediaItem, storagePath);
+
+        // A picture keeps an inline preview, as an uploaded one does: its thumbhash is what the
+        // feed draws first. A clip is not pulled into this function: its preview is made from the
+        // creation's own poster, a small picture, so the post shows the clip's first frame from
+        // its first view; the feed copy and teaser are left to the sweeps, as is the poster of a
+        // clip whose creation has none stored.
+        let preview: Awaited<ReturnType<typeof createPostMediaPreview>> = null;
+        const previewSource = mediaKind === 'image'
+          ? { bucket: mediaItem.bucket, filePath: mediaItem.filePath, contentType: mediaItem.contentType }
+          : mediaItem.poster
+            ? { ...mediaItem.poster, contentType: 'image/webp' }
+            : null;
+        if (previewSource) {
+          try {
+            const downloadedMedia = await adminSupabase.storage.from(previewSource.bucket).download(previewSource.filePath);
+            if (downloadedMedia.error || !downloadedMedia.data) {
+              throw downloadedMedia.error ?? new Error('Failed to load the creation.');
+            }
+            const downloadedType = downloadedMedia.data.type;
+            preview = await resolvedDependencies.createPostMediaPreview({
+              body: downloadedMedia.data,
+              // A poster is a picture whatever its stored name says; the path it is filed
+              // beside is the clip's.
+              contentType: mediaKind === 'image'
+                ? previewSource.contentType || downloadedType
+                : downloadedType.startsWith('image/') ? downloadedType : previewSource.contentType,
+              storagePath,
+              supabase: adminSupabase,
+            });
+            if (preview?.previewStoragePath) {
+              storagePathsToCleanup.push(preview.previewStoragePath);
+              if (preview.displayStoragePath) storagePathsToCleanup.push(preview.displayStoragePath);
+            }
+            if (preview && mediaKind === 'video') {
+              // A clip's row holds no display picture and keeps the clip's own size. One made
+              // from a large poster is taken back.
+              if (preview.displayStoragePath) {
+                await adminSupabase.storage
+                  .from(PRIVATE_POST_MEDIA_BUCKET)
+                  .remove([preview.displayStoragePath])
+                  .catch(() => undefined);
+              }
+              preview = { ...preview, displayStoragePath: null, width: null, height: null };
+            }
+          } catch (previewError) {
+            logBackendWarning('failed_to_create_post_media_preview', { error: previewError });
+          }
+        }
+
+        persistedMediaItems.push({
+          mediaKey: mediaItem.mediaKey,
+          storagePath,
+          ...(preview
+            ? {
+              previewStoragePath: preview.previewStoragePath,
+              displayStoragePath: preview.displayStoragePath ?? null,
+              previewThumbhash: preview.previewThumbhash,
+              previewStatus: preview.previewStatus,
+              previewAttemptCount: 1,
+              previewError: null,
+              previewGeneratedAt: new Date().toISOString(),
+            }
+            : {}),
+          mediaKind,
+          contentType: mediaItem.contentType,
+          originalName: mediaItem.originalName,
+          width: preview?.width ?? mediaItem.width,
+          height: preview?.height ?? mediaItem.height,
+          durationSeconds: null,
+          sortOrder: index,
+          generationId: mediaItem.generationId,
+        });
+        continue;
+      }
 
       if (mediaItem.source === 'uploaded') {
         // Staged bytes are already in Storage, so the object moves between

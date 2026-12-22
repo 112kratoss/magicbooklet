@@ -149,6 +149,8 @@ const REGISTERED_ROUTES = [
   '/api/posts/[postId]/archive',
   '/api/posts/[postId]/restore',
   '/api/posts/[postId]/report',
+  // The composer's read of the creations chosen for one post (multi-creation posts).
+  '/api/posts/creation-draft',
   '/api/posts/resource-files',
   '/api/posts/resource-files/sign',
   '/api/posts/resource-files/finalize',

@@ -572,6 +572,7 @@ const successCases: Array<{
   { key: 'shareCreatorProfile', call: (api) => api.shareCreatorProfile('nova', { sourceSurface: 'creator-profile' }) },
   { key: 'publishGeneration', call: (api) => api.publishGeneration({ generationId: 'generation-1', visibility: 'public' }) },
   { key: 'createPost', call: (api) => api.createPost(new FormData()) },
+  { key: 'getPostCreationDraft', call: (api) => api.getPostCreationDraft(['gen-1', 'gen-2']) },
   { key: 'listSourceTools', call: (api) => api.listSourceTools() },
   { key: 'listGenerationModels', call: (api) => api.listGenerationModels() },
   {

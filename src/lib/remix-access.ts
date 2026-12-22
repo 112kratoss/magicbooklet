@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
+import { postHoldsCreation } from '@/lib/post-creation-items';
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
 import { isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
 import { isPresetResultGeneration } from '@/lib/preset-result';
@@ -172,6 +173,31 @@ async function loadLinkOnlyCreation(
  */
 function linkOnlyCreationWithdrawn(creation: LinkOnlyCreationRow | null): boolean {
   return !creation || Boolean(creation.archived_at) || Boolean(creation.moderation_removed_at);
+}
+
+/**
+ * The post, of those the caller named, that holds the creation as one of its items
+ * (`post_media.generation_id`, a multi-creation post), or null where none does: the creation's own
+ * post, an unrelated one, or a database from before the column. The first named post that holds it
+ * answers. A failed read throws.
+ */
+async function loadNamedItemPost(
+  adminSupabase: SupabaseClient,
+  generationId: string,
+  namedPostIds: ReadonlyArray<string | null | undefined>,
+): Promise<RemixAccessPost | null> {
+  const postIds = [...new Set(namedPostIds.filter((id): id is string => typeof id === 'string' && id.length > 0))];
+  for (const postId of postIds) {
+    if (!(await postHoldsCreation(adminSupabase, postId, generationId))) continue;
+    const { data, error } = await adminSupabase
+      .from('posts')
+      .select(REMIX_POST_SELECT)
+      .eq('id', postId)
+      .maybeSingle();
+    if (error) throw error;
+    return data as RemixAccessPost | null;
+  }
+  return null;
 }
 
 const NOT_FOUND = { allowed: false, reason: 'not_found' } as const;
@@ -400,48 +426,79 @@ export async function resolveRemixAccess({
   if (!generation.user_id) {
     return NOT_FOUND;
   }
-  // A creation that is not public can only be a link-only post's, and a caller held to the post id
-  // who names none cannot reach one: refused before the post is read.
-  const mayReachLinkOnly = linkOnlyAccess === 'purchase' || Boolean(requestedPostId) || Boolean(sourcePostId);
-  if (generation.is_public !== true && !mayReachLinkOnly) {
-    return NOT_FOUND;
-  }
 
-  const { data: postData, error: postError } = await adminSupabase
-    .from('posts')
-    .select(REMIX_POST_SELECT)
-    .eq('generation_id', generation.id)
-    .maybeSingle();
-
-  if (postError) {
-    throw postError;
-  }
-
-  const post = postData as RemixAccessPost | null;
-  // A public post needs its creation's flag too (the flag may lag behind the post, and both must
-  // say public). A link-only post has no flag to agree with: it is reached by its link.
-  const openAsPublic = post?.visibility === 'public' && generation.is_public === true;
-  const openByLink = post?.visibility === 'unlisted'
-    && (linkOnlyAccess === 'purchase' || requestedPostId === post.id || sourcePostId === post.id);
-  if (
-    !post?.user_id
-    || !(openAsPublic || openByLink)
-    || post.archived_at
-    || post.review_status !== 'visible'
-    || (requestedPostId && requestedPostId !== post.id)
-  ) {
-    return NOT_FOUND;
-  }
-  // What `is_public` settles for a public post, a link-only one is asked directly: a mature post's
-  // recipe would hand its result over past the reveal its page asks, and a creation archived or
-  // removed lends nothing to anybody.
-  if (post.visibility === 'unlisted') {
-    if (post.is_nsfw === true) {
+  // A post that holds the creation as one of several (a multi-creation post, owner 2026-12-22) is
+  // reached by naming it, as a link-only post is: the creation may be on a post of its own and in
+  // several of these, so the post the caller came from is the one asked.
+  const itemPost = await loadNamedItemPost(adminSupabase, generation.id, [requestedPostId, sourcePostId]);
+  let post: RemixAccessPost & { user_id: string };
+  if (itemPost) {
+    if (
+      !itemPost.user_id
+      || (itemPost.visibility !== 'public' && itemPost.visibility !== 'unlisted')
+      || itemPost.archived_at
+      || itemPost.review_status !== 'visible'
+      // The caller's own post, where it named one, is this one or nothing.
+      || (requestedPostId && requestedPostId !== itemPost.id)
+    ) {
+      return NOT_FOUND;
+    }
+    // The creation's own flag says nothing of this post (it follows the creation's own post, where
+    // it has one), so what the flag settles there is asked directly, as of a link-only post: a
+    // mature post's recipe would hand its result over past the reveal its page asks, and a
+    // creation archived or removed lends nothing to anybody.
+    if (itemPost.is_nsfw === true) {
       return NOT_FOUND;
     }
     if (linkOnlyCreationWithdrawn(await loadLinkOnlyCreation(adminSupabase, generation.id))) {
       return NOT_FOUND;
     }
+    post = { ...itemPost, user_id: itemPost.user_id };
+  } else {
+    // A creation that is not public can only be a link-only post's, and a caller held to the post id
+    // who names none cannot reach one: refused before the post is read.
+    const mayReachLinkOnly = linkOnlyAccess === 'purchase' || Boolean(requestedPostId) || Boolean(sourcePostId);
+    if (generation.is_public !== true && !mayReachLinkOnly) {
+      return NOT_FOUND;
+    }
+
+    const { data: postData, error: postError } = await adminSupabase
+      .from('posts')
+      .select(REMIX_POST_SELECT)
+      .eq('generation_id', generation.id)
+      .maybeSingle();
+
+    if (postError) {
+      throw postError;
+    }
+
+    const ownPost = postData as RemixAccessPost | null;
+    // A public post needs its creation's flag too (the flag may lag behind the post, and both must
+    // say public). A link-only post has no flag to agree with: it is reached by its link.
+    const openAsPublic = ownPost?.visibility === 'public' && generation.is_public === true;
+    const openByLink = ownPost?.visibility === 'unlisted'
+      && (linkOnlyAccess === 'purchase' || requestedPostId === ownPost.id || sourcePostId === ownPost.id);
+    if (
+      !ownPost?.user_id
+      || !(openAsPublic || openByLink)
+      || ownPost.archived_at
+      || ownPost.review_status !== 'visible'
+      || (requestedPostId && requestedPostId !== ownPost.id)
+    ) {
+      return NOT_FOUND;
+    }
+    // What `is_public` settles for a public post, a link-only one is asked directly: a mature post's
+    // recipe would hand its result over past the reveal its page asks, and a creation archived or
+    // removed lends nothing to anybody.
+    if (ownPost.visibility === 'unlisted') {
+      if (ownPost.is_nsfw === true) {
+        return NOT_FOUND;
+      }
+      if (linkOnlyCreationWithdrawn(await loadLinkOnlyCreation(adminSupabase, generation.id))) {
+        return NOT_FOUND;
+      }
+    }
+    post = { ...ownPost, user_id: ownPost.user_id };
   }
 
   // The post must be the creator's: its owner made the generation under their
@@ -495,7 +552,8 @@ export async function resolveRemixAccess({
   // bought, and what a buyer got stays usable in their own runs: a reuse is not asked it. A remix of
   // a remix keeps its own post's switch.
   const { capability } = resolvePostRemixCapability({
-    generationId: post.generation_id,
+    // An item of a multi-creation post is the creation asked about: that post links none itself.
+    generationId: itemPost ? generation.id : post.generation_id,
     postFormat: post.post_format,
     category: post.category,
     sourceKind: post.source_kind,

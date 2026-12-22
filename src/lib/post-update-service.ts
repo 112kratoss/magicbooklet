@@ -1,3 +1,5 @@
+import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { postHasCreationItems } from '@/lib/post-creation-items';
 import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
@@ -1410,7 +1412,12 @@ export async function updateOwnerPostForRoute({
     // The creation the post's media is filed under: the one it links, or the
     // one whose delete unlinked it, which keeps the post's copy in its folder.
     const creationId = post.generation_id ?? post.deleted_generation_id ?? null;
-    const isGenerationBacked = Boolean(creationId);
+    // A multi-creation post links no creation itself: its media rows name theirs
+    // (`post_media.generation_id`). It keeps its creations' media, category and
+    // Made with as a single creation's post does; a save changes its words, who
+    // sees it and its recipe.
+    const holdsCreationItems = !creationId && await postHasCreationItems(adminSupabase, postId);
+    const isGenerationBacked = Boolean(creationId) || holdsCreationItems;
     // A post made from a creation keeps that creation's media; the only way to
     // change it is to publish a different creation. Both editors read a post
     // whose creation was deleted as an uploaded one and send its stored media
@@ -1444,6 +1451,16 @@ export async function updateOwnerPostForRoute({
       && await resolvedDependencies.isTemplateLinkedGeneration(adminSupabase, post.generation_id)
     ) {
       return { ok: false, status: 400, body: { error: TEMPLATE_RESULT_RECIPE_ERROR } };
+    }
+    // A multi-creation post's recipe is free for now: the terms a paid recipe puts on its
+    // remixes are recorded by the creation's own post (`record_generation_remix_terms`), which
+    // such a post is not. Neither Paid nor No recipe is taken until that is built.
+    if (holdsCreationItems && requestedAccessMode !== undefined && requestedAccessMode !== 'free') {
+      return {
+        ok: false,
+        status: 400,
+        body: { error: MULTI_CREATION_RECIPE_STAYS_FREE, field: 'resourceBundle' },
+      };
     }
 
     const {

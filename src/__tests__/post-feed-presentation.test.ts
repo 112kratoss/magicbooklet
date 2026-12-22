@@ -308,6 +308,22 @@ describe('post feed presentation', () => {
         // Owner, 2026-11-17 ("Yes, hide it"): a post with no creation has nothing to remix, and the
         // remix route refuses it. The card asks first, as the app's does, so a read that still
         // offers one (a page cached before, a server from before) draws no dead-end Remix.
+        // Owner, 2026-12-22: a post of several creations links none itself; its items are its
+        // creations, and its Remix is offered as a creation post's is.
+        it('offers Remix on a post of several creations, which links none itself', () => {
+            const group = {
+                generationId: null,
+                mediaItems: [
+                    { creation: { generationId: 'gen-a' } },
+                    { creation: { generationId: 'gen-b' } },
+                ],
+            } as unknown as Partial<ShowcaseFeedItem>;
+            expect(getPostFeedRemixAccess(locked(group))).toBe('free-unlock');
+            expect(getPostFeedRemixAccess(item({ ...group, canRemix: true, asset: recipe }))).toBe('open');
+            // Every creation deleted: its places keep their media and name none, so nothing to remix.
+            expect(getPostFeedRemixAccess(locked({ ...group, mediaItems: [{}, {}] } as unknown as Partial<ShowcaseFeedItem>))).toBeNull();
+        });
+
         it('offers no Remix on a post with no creation, whatever its read says', () => {
             const upload = { generationId: null, sourceKind: 'external' } as const;
 

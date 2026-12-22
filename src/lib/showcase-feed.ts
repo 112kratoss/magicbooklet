@@ -34,6 +34,7 @@ import {
   isMediaPostWithoutCreation,
   resolvePostRemixCapability,
 } from '@/lib/post-resource-bundles';
+import { loadPostCreationAnchors } from '@/lib/post-creation-items';
 import {
   coverNeedsGenerationPreview,
   graftGenerationPreviewOntoCover,
@@ -799,9 +800,12 @@ export async function resolvePostRowsToFeedItems(
   // recipe (the review of phase 2): its card's chips, its reel line and the
   // Remix filter leave it out, as the marketplace does. Nor does a post with
   // media and no creation, which has nothing to remix (owner, 2026-11-17).
+  // A post of several creations links none itself and has them to remix all the same
+  // (`post_media.generation_id`): one read, only on a page that could hold such a post.
+  const creationAnchors = await loadPostCreationAnchors(adminSupabase, rowsToHydrate);
   const remixesClosedPostIds = new Set(rowsToHydrate.flatMap((row) => (
     row.remixes_allowed === false || isMediaPostWithoutCreation({
-      generationId: row.generation_id,
+      generationId: row.generation_id ?? creationAnchors.get(row.id) ?? null,
       postFormat: row.post_format,
       category: row.category,
     })
@@ -889,7 +893,12 @@ export async function resolvePostRowsToFeedItems(
       const remixCredit = postRemixCredit(post, remixCreditParents, remixCreditCreatorOf);
 
       const remix = resolvePostRemixCapability({
-        generationId: post.generation_id,
+        // A post of several creations links none itself: its items are what Remix opens, each
+        // under the post's own recipe and switch (`mediaItems[n].creation`).
+        generationId: post.generation_id
+          ?? creationAnchors.get(post.id)
+          ?? mediaItems.find((media) => media.creation)?.creation?.generationId
+          ?? null,
         postFormat: post.post_format,
         category: post.category,
         creationMode: post.creation_mode,

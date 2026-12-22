@@ -3642,6 +3642,17 @@
           }
         }
       },
+      "creationInView": {
+        "rule": "On a post of several creations a request names the post and the creation in view (postId and generationId together); the answer opens that creation, credited to the post (redirectTo carries remix and remixPost). A request that names only such a post starts from its first creation. One that names a creation the post does not hold is refused with a 400. For a post with a creation of its own, generationId sent beside postId is ignored.",
+        "request": {
+          "postId": "post-1",
+          "generationId": "gen-2"
+        },
+        "response": {
+          "success": true,
+          "redirectTo": "/create-video?remix=gen-2&remixPost=post-1"
+        }
+      },
       "errors": {
         "templateResult": {
           "status": 400,
@@ -3857,6 +3868,24 @@
         "resourceBundlePath": "/marketplace/resources/resource-1",
         "message": "Post created."
       },
+      "severalCreations": {
+        "rule": "A create whose form carries generationIds (a JSON array of 2 to 5 different ids of the account's own finished creations) makes a post of several creations (multi-creation posts, owner 2026-12-22): the server copies each creation's stored output into the post, in the order given, the first as the cover, and builds its Made with and a free recipe that holds each creation's exact prompt. It sends no media, no recipe and no Made with of its own; title, description and visibility are read as on any create. Each media item of such a post names its creation (mediaItems[n].creation: generationId, model, modelLabel, setup and costCredits where known, and creationMode 'motion' on a motion run, whose Remix opens the motion creator); the post's own generationId is null. A creation that cannot go in such a post is refused with a 400 and one of the codes below.",
+        "request": {
+          "generationIds": "[\"gen-1\",\"gen-2\"]",
+          "title": "Kling 4.0 and Nano Banana 2.0",
+          "visibility": "public",
+          "postFormat": "media"
+        },
+        "codes": [
+          "CREATION_ITEMS_COUNT",
+          "CREATION_ITEM_NOT_FOUND",
+          "CREATION_ITEM_NOT_FINISHED",
+          "CREATION_ITEM_NOT_AVAILABLE",
+          "CREATION_ITEM_RECIPE_LOCKED",
+          "CREATION_ITEM_REMIX_OF_OTHERS",
+          "CREATION_ITEM_NEEDS_PAID_RECIPE"
+        ]
+      },
       "sharedByLink": {
         "rule": "A create that asks for unlisted makes a post shared by link (\"Anyone with the link\"), answered in the shape of any create with that visibility and the path its link opens. A replay of its key answers the post with the visibility it has, whichever of public and unlisted the retry asks for.",
         "request": {
@@ -3927,6 +3956,57 @@
             "error": "A recipe needs a title of at least 3 characters. Make the title longer.",
             "field": "title",
             "code": "RECIPE_TITLE_TOO_SHORT"
+          }
+        }
+      }
+    },
+    "getPostCreationDraft": {
+      "method": "GET",
+      "path": "/api/posts/creation-draft",
+      "auth": "required",
+      "cacheControl": "private, no-store",
+      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, and the title suggested from their models. Read through the publish's own checks, so a creation the publish would refuse is refused here with a 400 in the publish's words.",
+      "query": {
+        "generationIds": "gen-1,gen-2"
+      },
+      "response": {
+        "success": true,
+        "items": [
+          {
+            "generationId": "gen-1",
+            "mediaKind": "video",
+            "previewUrl": "https://example.supabase.co/storage/v1/object/sign/generated_images/user-1/gen-1.preview.webp",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "setup": [
+                {
+                  "label": "Aspect ratio",
+                  "value": "16:9"
+                }
+              ],
+              "costCredits": 143
+            }
+          },
+          {
+            "generationId": "gen-2",
+            "mediaKind": "image",
+            "previewUrl": null,
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          }
+        ],
+        "suggestedTitle": "Kling 4.0 and Nano Banana 2.0"
+      },
+      "errors": {
+        "refused": {
+          "status": 400,
+          "response": {
+            "error": "Choose 2 to 5 different creations to post together."
           }
         }
       }

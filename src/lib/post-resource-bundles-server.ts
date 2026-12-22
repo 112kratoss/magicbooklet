@@ -51,6 +51,7 @@ import {
   validatePostResourceBundleInput,
   withoutRecipeRemix,
 } from '@/lib/post-resource-bundles';
+import { loadPostCreationAnchors } from '@/lib/post-creation-items';
 import {
   assessMarketplaceListingQuality,
   CREATOR_PROFILE_CHECK_ERROR,
@@ -293,6 +294,12 @@ interface LinkedPostRead {
 interface PostResourceBundleLinkedPost {
   id: string;
   generationId: string | null;
+  /**
+   * The creation a Remix of this post starts from, where the post links none itself: the first
+   * creation a post of several holds (`post_media.generation_id`). Asked only where a read
+   * decides whether the post has something to remix; `generationId` stays the post's own link.
+   */
+  remixCreationId?: string;
   title: string;
   category: ShowcaseItemCategory;
   body: string;
@@ -2541,6 +2548,8 @@ async function loadLinkedPostMap(
       })
     : new Map();
 
+  const creationAnchors = await loadPostCreationAnchors(adminSupabase, rows);
+
   const linkedPosts = await Promise.all(
     rows.map(async (row) => {
       const coverMedia = mediaItemsMap.get(row.id)?.[0] ?? null;
@@ -2549,6 +2558,7 @@ async function loadLinkedPostMap(
       const post: PostResourceBundleLinkedPost = {
         id: row.id,
         generationId: row.generation_id,
+        ...(creationAnchors.has(row.id) ? { remixCreationId: creationAnchors.get(row.id) } : {}),
         title: row.title?.trim() || deriveTitleFromBody(row.body) || (row.post_format === 'text' ? 'Untitled note' : 'Untitled creation'),
         category: row.category,
         body: row.body?.trim() || '',
@@ -2704,7 +2714,7 @@ async function hydrateRecipes(
       const allowRemix = resolveRecipeAllowRemix({
         storedAllowRemix: row.allow_remix,
         status: row.status,
-        generationId: post?.generationId ?? null,
+        generationId: post?.generationId ?? post?.remixCreationId ?? null,
         postFormat: post?.postFormat ?? null,
         category: post?.category ?? null,
         remixesAllowed: post?.remixesAllowed,
@@ -2716,7 +2726,7 @@ async function hydrateRecipes(
         ? fullLockedPreview
         : sanitizePostResourceBundleLockedPreview(fullLockedPreview) ?? fullLockedPreview;
       const remix = resolvePostRemixCapability({
-        generationId: post?.generationId ?? null,
+        generationId: post?.generationId ?? post?.remixCreationId ?? null,
         postFormat: post?.postFormat ?? null,
         category: post?.category ?? null,
         sourceKind: post?.sourceKind ?? null,
@@ -2757,7 +2767,7 @@ async function hydrateRecipes(
       // and no creation, which has nothing to remix (owner, 2026-11-17), a read-time rule the
       // listing's SQL projection does not hold: its Remix filter is checked again on the page served.
       const sellsNoRemix = post?.remixesAllowed === false || isMediaPostWithoutCreation({
-        generationId: post?.generationId,
+        generationId: post?.generationId ?? post?.remixCreationId,
         postFormat: post?.postFormat,
         category: post?.category,
       });
@@ -3873,7 +3883,7 @@ export async function getPostResourceBundleDetailByPostId(
     ? addPostResourceItemCountsToLockedPreview(hydrated.lockedPreview, referenceCounts)
     : hydrated.lockedPreview;
   const remix = resolvePostRemixCapability({
-    generationId: hydrated.post?.generationId ?? null,
+    generationId: hydrated.post?.generationId ?? hydrated.post?.remixCreationId ?? null,
     postFormat: hydrated.post?.postFormat ?? null,
     category: hydrated.post?.category ?? null,
     sourceKind: hydrated.post?.sourceKind ?? null,

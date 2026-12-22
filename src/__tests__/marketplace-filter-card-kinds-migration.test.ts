@@ -134,7 +134,7 @@ describe('marketplace filter card kinds migration', () => {
     // What that rule says, against the function the app calls, called as
     // hydrateBundleRows calls it (no templateResult).
     expect(serverSource).toMatch(
-      /resolveRecipeAllowRemix\(\{\s+storedAllowRemix: row\.allow_remix,\s+status: row\.status,\s+generationId: post\?\.generationId \?\? null,\s+postFormat: post\?\.postFormat \?\? null,\s+category: post\?\.category \?\? null,\s+(?:remixesAllowed: post\?\.remixesAllowed,\s+)?\}\)/,
+      /resolveRecipeAllowRemix\(\{\s+storedAllowRemix: row\.allow_remix,\s+status: row\.status,\s+generationId: post\?\.generationId \?\? (?:post\?\.remixCreationId \?\? )?null,\s+postFormat: post\?\.postFormat \?\? null,\s+category: post\?\.category \?\? null,\s+(?:remixesAllowed: post\?\.remixesAllowed,\s+)?\}\)/,
     );
     const posts = [
       { generationId: 'generation-1', postFormat: 'media', category: 'image' },

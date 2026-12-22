@@ -265,6 +265,7 @@ const expectedEndpointKeys = [
   'publishGeneration',
   'reportClientError',
   'createPost',
+  'getPostCreationDraft',
   'listSourceTools',
   'listGenerationModels',
   'quoteGenerationModel',

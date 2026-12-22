@@ -1,0 +1,85 @@
+import 'server-only';
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { NextResponse } from 'next/server';
+
+import { isGuestUser } from '@/lib/account-identity';
+import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
+import { logBackendRouteError } from '@/lib/backend-logger';
+import {
+  CREATION_POST_DRAFT_COUNT_ERROR,
+  loadCreationPostDraft,
+  readDraftGenerationIds,
+  type CreationPostDraftItem,
+} from '@/lib/multi-creation-post-draft';
+import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
+import { createServiceClient, createUserClient } from '@/lib/server-helpers';
+
+/**
+ * `GET /api/posts/creation-draft?generationIds=a,b,c` (owner, 2026-12-22): what the app's composer
+ * draws of a post of several creations before it is published. Each chosen creation with a
+ * picture, its kind and its label, in the order asked, and the title suggested from their models.
+ *
+ * Read for the signed-in account through the publish's own checks (`loadCreationPostDraft`), so
+ * the composer opens only on creations the publish will take, and a refusal is said in the
+ * publish's words. The web's composer reads the same on the server as its page is drawn.
+ */
+
+type PostCreationDraftRouteDependencies = {
+  createServiceClient?: () => SupabaseClient;
+  createUserClient?: typeof createUserClient;
+  loadCreationPostDraft?: typeof loadCreationPostDraft;
+  logError?: typeof logBackendRouteError;
+};
+
+export type PostCreationDraftResponseBody =
+  | { success: true; items: CreationPostDraftItem[]; suggestedTitle: string }
+  | { error: string };
+
+function resolveDependencies(dependencies: PostCreationDraftRouteDependencies | undefined) {
+  return {
+    createServiceClient: dependencies?.createServiceClient ?? createServiceClient,
+    createUserClient: dependencies?.createUserClient ?? createUserClient,
+    loadCreationPostDraft: dependencies?.loadCreationPostDraft ?? loadCreationPostDraft,
+    logError: dependencies?.logError ?? logBackendRouteError,
+  };
+}
+
+function answer(body: PostCreationDraftResponseBody, status = 200) {
+  return NextResponse.json(body, { status });
+}
+
+async function handleGET(request: Request, dependencies: ReturnType<typeof resolveDependencies>) {
+  try {
+    const {
+      data: { user },
+      error,
+    } = await getVerifiedAuthUserResult(dependencies.createUserClient(request));
+    // A post is a registered account's to make: a guest has none.
+    if (error || !user || isGuestUser(user)) return answer({ error: 'Unauthorized' }, 401);
+
+    const raw = new URL(request.url).searchParams.get('generationIds');
+    const generationIds = readDraftGenerationIds(raw ?? '');
+    if (!generationIds || generationIds === 'invalid') {
+      return answer({ error: CREATION_POST_DRAFT_COUNT_ERROR }, 400);
+    }
+
+    const draft = await dependencies.loadCreationPostDraft({
+      adminSupabase: dependencies.createServiceClient(),
+      ownerUserId: user.id,
+      generationIds,
+    });
+    if (!draft.ok) return answer({ error: draft.error }, 400);
+    return answer({ success: true, items: draft.items, suggestedTitle: draft.suggestedTitle });
+  } catch (error) {
+    dependencies.logError('Post creation draft GET', error);
+    return answer({ error: 'These creations could not be read. Try again.' }, 500);
+  }
+}
+
+export function createPostCreationDraftRouteHandlers(dependencies?: PostCreationDraftRouteDependencies) {
+  const resolved = resolveDependencies(dependencies);
+  return {
+    GET: async (request: Request) => applyPrivateNoStoreApiResponseHeaders(await handleGET(request, resolved), request),
+  };
+}

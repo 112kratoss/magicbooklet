@@ -131,9 +131,12 @@ describe('showcase remix route adapter service', () => {
       success: true,
       redirectTo: '/create-image?remix=gen-1&remixPost=post-1',
     });
+    // The post is the reference; a creation sent with it is the one of that post to remix, which
+    // the service reads only where the post holds several (`itemGenerationId`).
     expect(remixShowcasePostForRoute).toHaveBeenCalledWith({
       actorUserId: 'user-1',
       referenceId: 'post-1',
+      itemGenerationId: 'gen-1',
       serviceClient: adminSupabase,
     });
   });

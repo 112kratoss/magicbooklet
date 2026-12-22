@@ -100,7 +100,7 @@ describe('posting defaults: allow remixes migration', () => {
   it('reports a recipe of a post with remixes off without Remix, in the app as in the marketplace', () => {
     const serverSource = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/post-resource-bundles-server.ts'), 'utf8');
     expect(serverSource).toMatch(
-      /resolveRecipeAllowRemix\(\{\s+storedAllowRemix: row\.allow_remix,\s+status: row\.status,\s+generationId: post\?\.generationId \?\? null,\s+postFormat: post\?\.postFormat \?\? null,\s+category: post\?\.category \?\? null,\s+remixesAllowed: post\?\.remixesAllowed,\s+\}\)/,
+      /resolveRecipeAllowRemix\(\{\s+storedAllowRemix: row\.allow_remix,\s+status: row\.status,\s+generationId: post\?\.generationId \?\? (?:post\?\.remixCreationId \?\? )?null,\s+postFormat: post\?\.postFormat \?\? null,\s+category: post\?\.category \?\? null,\s+remixesAllowed: post\?\.remixesAllowed,\s+\}\)/,
     );
     // And drops a Remix its items make (a Remix link or access), as the SQL's wrapper does; and on a
     // post with media and no creation too (owner, 2026-11-17), which the SQL does not.

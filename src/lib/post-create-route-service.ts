@@ -23,6 +23,13 @@ import {
 import type { SourceToolOption } from '@/lib/source-tools';
 import type { ShowcaseVisibility } from '@/lib/showcase';
 import type { PostResourceBundleStatus } from '@/lib/post-resource-bundles';
+import {
+  MULTI_CREATION_COUNT_REFUSAL,
+  readSubmittedGenerationIds,
+  resolveCreationItemsForPost,
+  type MultiCreationRefusal,
+} from '@/lib/multi-creation-post-service';
+import { MULTI_CREATION_FORM_FIELD } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 /**
  * A post an `Idempotency-Key` already names, as far as a repeated create needs it (audit
@@ -45,6 +52,7 @@ type CreateOwnerPostDependencies = {
   preparePostCreationSubmission?: typeof preparePostCreationSubmission;
   publishPreparedPost?: typeof publishPreparedPost;
   readExistingPostForCreate?: (adminSupabase: SupabaseClient, postId: string) => Promise<ExistingPostRead>;
+  resolveCreationItemsForPost?: typeof resolveCreationItemsForPost;
 };
 
 const IDEMPOTENCY_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -289,6 +297,7 @@ type CreateOwnerPostRouteResult =
   | typeof IDEMPOTENT_CREATE_CONFLICT
   | ReturnType<typeof savedAsDraft>
   | PostCreationSubmissionFailure
+  | MultiCreationRefusal
   | {
       ok: false;
       status: 429 | 500;
@@ -308,6 +317,7 @@ function resolveDependencies(dependencies: CreateOwnerPostDependencies | undefin
     preparePostCreationSubmission: dependencies?.preparePostCreationSubmission ?? preparePostCreationSubmission,
     publishPreparedPost: dependencies?.publishPreparedPost ?? publishPreparedPost,
     readExistingPostForCreate: dependencies?.readExistingPostForCreate ?? readExistingPostForCreate,
+    resolveCreationItemsForPost: dependencies?.resolveCreationItemsForPost ?? resolveCreationItemsForPost,
   };
 }
 
@@ -439,11 +449,34 @@ async function prepareAndPublish(
   } catch {
     return { ok: false, status: 400, body: { error: 'Invalid post form data.' } };
   }
+  // A multi-creation post (`generationIds`): its creations are read and checked here, before
+  // anything is copied, and stand in for the form's media, Made with and recipe.
+  const generationIds = readSubmittedGenerationIds(formData.get(MULTI_CREATION_FORM_FIELD));
+  if (generationIds === 'invalid') return MULTI_CREATION_COUNT_REFUSAL;
+  let creationPost: Extract<Awaited<ReturnType<typeof resolveCreationItemsForPost>>, { ok: true }> | null = null;
+  if (generationIds) {
+    const resolution = await resolvedDependencies.resolveCreationItemsForPost({
+      adminSupabase,
+      ownerUserId,
+      generationIds,
+    });
+    if (!resolution.ok) return resolution;
+    creationPost = resolution;
+  }
   const sourceToolCatalog = await resolvedDependencies.listSourceToolsCatalog();
   const preparedSubmission = await resolvedDependencies.preparePostCreationSubmission({
     formData,
     userId: ownerUserId,
     sourceToolCatalog,
+    ...(creationPost
+      ? {
+          creationPost: {
+            items: creationPost.items,
+            sourceTools: creationPost.sourceTools,
+            resourceBundle: creationPost.resourceBundle,
+          },
+        }
+      : {}),
   });
   if (!preparedSubmission.ok) {
     return preparedSubmission;

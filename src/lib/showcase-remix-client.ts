@@ -45,7 +45,8 @@ export async function requestShowcaseRemix({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify(postId ? { postId } : { generationId }),
+      // Both, for one creation of a post that holds several: the post, and which of its creations.
+      body: JSON.stringify(postId ? { postId, ...(generationId ? { generationId } : {}) } : { generationId }),
     });
   } catch {
     throw new ShowcaseRemixRequestError('Could not reach the server. Check your connection and try again.', 0);

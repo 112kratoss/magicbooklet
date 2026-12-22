@@ -508,7 +508,9 @@ export async function getPublicPostDetail(
   const description = publicContent.description;
 
   const openRemix = resolvePostRemixCapability({
-    generationId: row.generation_id,
+    // A post of several creations links none itself: its items are what Remix opens, each under
+    // the post's own recipe and switch (`mediaItems[n].creation`).
+    generationId: row.generation_id ?? mediaItems.find((media) => media.creation)?.creation?.generationId ?? null,
     postFormat: row.post_format,
     category: row.category,
     creationMode: row.creation_mode,

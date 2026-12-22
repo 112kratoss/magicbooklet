@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
+import { postHoldsCreation } from '@/lib/post-creation-items';
 import { resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration } from '@/lib/template-result';
@@ -106,7 +107,11 @@ export async function resolveSourceGenerationId(
   let sharedByLink = false;
   if (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id))) {
     const linkOnlyPostId = await loadLinkOnlyPostId(adminSupabase, sourceGenerationId);
-    if (!linkOnlyPostId || linkOnlyPostId !== sourcePostId) {
+    const namedByLink = Boolean(linkOnlyPostId) && linkOnlyPostId === sourcePostId;
+    // Or one of several creations on the post the start names (a multi-creation post, owner
+    // 2026-12-22): such a creation need not be public itself, and is reached through that post
+    // as a link-only one is through its link. The remix gate below asks the rest of that post.
+    if (!namedByLink && !(await namedPostHoldsCreation(adminSupabase, sourcePostId, sourceGenerationId))) {
       throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
     }
     sharedByLink = true;
@@ -180,6 +185,16 @@ async function loadLinkOnlyPostId(adminSupabase: SupabaseClient, generationId: s
   }
   const post = data as { id: string; visibility: string | null } | null;
   return post?.visibility === 'unlisted' ? post.id.toLowerCase() : null;
+}
+
+/** Whether the post a start names holds the creation as one of its items. A check that cannot be made fails the start. */
+async function namedPostHoldsCreation(adminSupabase: SupabaseClient, sourcePostId: string | null, generationId: string) {
+  try {
+    return await postHoldsCreation(adminSupabase, sourcePostId, generationId);
+  } catch (error) {
+    logBackendError('failed_to_read_named_post_of_source', { error });
+    throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
+  }
 }
 
 /**

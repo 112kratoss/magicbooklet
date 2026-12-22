@@ -1,0 +1,100 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createPostCreationDraftRouteHandlers } from '@/lib/post-creation-draft-route-adapter-service';
+import { MULTI_CREATION_REFUSALS } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+
+vi.mock('server-only', () => ({}));
+
+const getVerifiedAuthUserResult = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/server-auth-user', () => ({ getVerifiedAuthUserResult }));
+
+/**
+ * `GET /api/posts/creation-draft` (owner, 2026-12-22): what the app's composer draws of a post of
+ * several creations, read for the signed-in account through the publish's own checks.
+ */
+
+const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const DRAFT = {
+  ok: true as const,
+  items: [
+    { generationId: A, mediaKind: 'video' as const, previewUrl: 'https://signed.example/a', creation: { generationId: A, model: 'kling-4.0', modelLabel: 'Kling 4.0' } },
+    { generationId: B, mediaKind: 'image' as const, previewUrl: null, creation: { generationId: B, model: 'nano-banana-2', modelLabel: 'Nano Banana 2.0' } },
+  ],
+  suggestedTitle: 'Kling 4.0 and Nano Banana 2.0',
+};
+
+function handlers(loadCreationPostDraft = vi.fn(async () => DRAFT)) {
+  const serviceClient = {} as SupabaseClient;
+  return {
+    loadCreationPostDraft,
+    serviceClient,
+    ...createPostCreationDraftRouteHandlers({
+      createServiceClient: () => serviceClient,
+      createUserClient: (() => ({})) as never,
+      loadCreationPostDraft: loadCreationPostDraft as never,
+      logError: vi.fn(),
+    }),
+  };
+}
+
+const request = (query: string) => new Request(`http://localhost/api/posts/creation-draft${query}`);
+
+describe('GET /api/posts/creation-draft', () => {
+  beforeEach(() => {
+    getVerifiedAuthUserResult.mockReset();
+    getVerifiedAuthUserResult.mockResolvedValue({ data: { user: { id: 'user-1', is_anonymous: false } }, error: null });
+  });
+
+  it('answers the chosen creations in the order asked, with the suggested title, never cached', async () => {
+    const route = handlers();
+    const response = await route.GET(request(`?generationIds=${B},${A}`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({ success: true, items: DRAFT.items, suggestedTitle: DRAFT.suggestedTitle });
+    expect(route.loadCreationPostDraft).toHaveBeenCalledWith({
+      adminSupabase: route.serviceClient,
+      ownerUserId: 'user-1',
+      generationIds: [B, A],
+    });
+  });
+
+  it('refuses in the publish’s own words what the publish would refuse', async () => {
+    const refused = vi.fn(async () => ({ ok: false as const, error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE }));
+    const response = await handlers(refused as never).GET(request(`?generationIds=${A},${B}`));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: MULTI_CREATION_REFUSALS.CREATION_ITEM_NEEDS_PAID_RECIPE });
+  });
+
+  it.each([
+    ['no ids', ''],
+    ['one id', `?generationIds=${A}`],
+    ['the same id twice', `?generationIds=${A},${A}`],
+    ['something that is no id', `?generationIds=${A},nope`],
+  ])('refuses %s without reading anything', async (_name, query) => {
+    const route = handlers();
+    const response = await route.GET(request(query));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: MULTI_CREATION_REFUSALS.CREATION_ITEMS_COUNT });
+    expect(route.loadCreationPostDraft).not.toHaveBeenCalled();
+  });
+
+  it('is a registered account’s: a guest and a signed-out reader are told 401', async () => {
+    const route = handlers();
+    getVerifiedAuthUserResult.mockResolvedValueOnce({ data: { user: { id: 'guest-1', is_anonymous: true } }, error: null });
+    expect((await route.GET(request(`?generationIds=${A},${B}`))).status).toBe(401);
+    getVerifiedAuthUserResult.mockResolvedValueOnce({ data: { user: null }, error: null });
+    expect((await route.GET(request(`?generationIds=${A},${B}`))).status).toBe(401);
+    expect(route.loadCreationPostDraft).not.toHaveBeenCalled();
+  });
+
+  it('answers 500 in plain words when the read throws', async () => {
+    const failing = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    const response = await handlers(failing as never).GET(request(`?generationIds=${A},${B}`));
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: 'These creations could not be read. Try again.' });
+  });
+});
