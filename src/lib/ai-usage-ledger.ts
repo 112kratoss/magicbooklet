@@ -419,7 +419,7 @@ export async function markAiUsageSucceeded(
 /** Gives a charge back whole: a fixed one's cost, or all a held one holds. */
 export async function refundAiUsageLedger(
   client: SupabaseClient,
-  ledger: Pick<AiUsageLedger, 'eventId'>,
+  ledger: AiUsageLedger | Pick<HeldAiUsageLedger, 'eventId'>,
   error: unknown,
 ): Promise<AiUsageSettlementResult> {
   return settleAiUsageLedger(client, ledger, {
