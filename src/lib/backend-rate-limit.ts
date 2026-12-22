@@ -808,6 +808,16 @@ export const LAYOUT_EXPORT_RATE_LIMIT = {
   windowSeconds: 60 * 60,
 } as const;
 
+/**
+ * Messages to the layout assistant. Each may ask a model up to four times and is charged by use,
+ * so this is a brake on a loop, not the price: a creator at work sends a few a minute.
+ */
+export const LAYOUT_ASSISTANT_RATE_LIMIT = {
+  scope: 'layout:assistant',
+  limit: 30,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {
   scope: 'workflow-assistant',
   limit: 30,

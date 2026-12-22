@@ -1,0 +1,152 @@
+// @vitest-environment node
+import { existsSync, readFileSync } from 'node:fs';
+
+import { NextResponse } from 'next/server';
+import { describe, expect, it, vi } from 'vitest';
+
+import { BackendRateLimitError, LAYOUT_ASSISTANT_RATE_LIMIT } from '@/lib/backend-rate-limit';
+import {
+  LAYOUT_ASSISTANT_REQUEST_BYTES,
+  createLayoutAssistantRouteHandlers,
+  type LayoutAssistantRouteAdapterDependencies,
+} from '@/lib/layout-assistant-route-adapter-service';
+import { routeIdentityPolicy } from '@/lib/route-identity-policy';
+
+vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendInfo: vi.fn() }));
+
+// HTTP for the layout assistant: who is asking, how often, how large the body is, and an answer
+// that is private whatever it is. What a message is, and what it costs, is the service's.
+
+const USER = '11111111-1111-4111-8111-111111111111';
+const PROJECT = '22222222-2222-4222-8222-222222222222';
+const KEY = '5e500000-0000-4000-8000-000000000005';
+const userClient = { name: 'the caller’s client' } as never;
+const serviceClient = { name: 'the service role’s client' } as never;
+const context = { params: Promise.resolve({ id: PROJECT }) };
+
+function setup(overrides: LayoutAssistantRouteAdapterDependencies = {}) {
+  const dependencies = {
+    authenticateRequest: vi.fn(async () => ({ userId: USER, supabase: userClient })),
+    createServiceClient: vi.fn(() => serviceClient),
+    enforceBackendRateLimit: vi.fn(async () => ({ allowed: true })),
+    answerLayoutAssistantMessage: vi.fn(async () => ({ ok: true, status: 200, body: { outcome: 'answered', reply: 'Hi.' } })),
+    ...overrides,
+  };
+  return { dependencies, route: createLayoutAssistantRouteHandlers({ dependencies: dependencies as never }) };
+}
+
+const request = (body: unknown, headers: Record<string, string> = { 'Idempotency-Key': KEY }) =>
+  new Request(`https://magicbooklet.test/api/layouts/${PROJECT}/assistant`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+const isPrivate = (response: Response) => expect(response.headers.get('cache-control')).toMatch(/private, no-store/u);
+
+describe('POST /api/layouts/[id]/assistant', () => {
+  it('hands the service the message, the layout, the caller and the key, and answers what it answers', async () => {
+    const { dependencies, route } = setup();
+    const body = { message: 'Move June.', docVersion: 3, history: [] };
+    const response = await route.POST(request(body), context);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: 'answered', reply: 'Hi.' });
+    isPrivate(response);
+    expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledWith({
+      supabase: userClient,
+      serviceClient,
+      userId: USER,
+      projectId: PROJECT,
+      body,
+      idempotencyKey: KEY,
+    });
+    expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledWith(serviceClient, { ...LAYOUT_ASSISTANT_RATE_LIMIT, key: USER });
+  });
+
+  it('passes a refusal on with its status, private too', async () => {
+    const { route } = setup({
+      answerLayoutAssistantMessage: vi.fn(async () => ({ ok: false, status: 402, body: { error: 'You are out of credits.', code: 'INSUFFICIENT_CREDITS', requiredCredits: 1, remainingCredits: 0 } })) as never,
+    });
+    const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_CREDITS', requiredCredits: 1 });
+    isPrivate(response);
+  });
+
+  it('gives the service no key when the page sent none: the service refuses it', async () => {
+    const { dependencies, route } = setup();
+    await route.POST(request({ message: 'x', docVersion: 1 }, {}), context);
+    expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: null }));
+  });
+
+  it('answers what admission answered, and runs nothing, when the caller is not admitted', async () => {
+    const refused = NextResponse.json({ error: 'Sign in.', code: 'UNAUTHENTICATED' }, { status: 401 });
+    const { dependencies, route } = setup({ authenticateRequest: vi.fn(async () => refused) as never });
+    const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(response.status).toBe(401);
+    isPrivate(response);
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+    expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('counts every message against the account, and stops a loop before the service', async () => {
+    const spent = new BackendRateLimitError({
+      allowed: false,
+      limit: LAYOUT_ASSISTANT_RATE_LIMIT.limit,
+      remaining: 0,
+      resetAt: '2026-12-22T10:10:00.000Z',
+      retryAfterSeconds: 240,
+    } as never);
+    const { dependencies, route } = setup({
+      enforceBackendRateLimit: vi.fn(async () => {
+        throw spent;
+      }) as never,
+    });
+    const response = await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('240');
+    expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+    isPrivate(response);
+    expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+
+    // A limit that cannot be checked refuses too: an unchecked message could be the thousandth.
+    const broken = setup({
+      enforceBackendRateLimit: vi.fn(async () => {
+        throw new Error('the database is away');
+      }) as never,
+    });
+    expect((await broken.route.POST(request({ message: 'x', docVersion: 1 }), context)).status).toBe(500);
+    expect(broken.dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body that is not JSON, or larger than a message and its history can be', async () => {
+    const { dependencies, route } = setup();
+    const notJson = await route.POST(request('{"message":'), context);
+    expect(notJson.status).toBe(400);
+    expect(await notJson.json()).toMatchObject({ code: 'LAYOUT_ASSISTANT_REQUEST_INVALID' });
+    isPrivate(notJson);
+
+    // A message at its cap with a full history, every character four bytes, fits.
+    expect(LAYOUT_ASSISTANT_REQUEST_BYTES).toBe(44_000);
+    const full = { message: '🎬'.repeat(2_000), docVersion: 1, history: Array.from({ length: 8 }, () => ({ role: 'user', text: '🎬'.repeat(1_000) })) };
+    expect((await route.POST(request(full), context)).status).toBe(200);
+    // A document does not: it is never sent here.
+    const tooLarge = await route.POST(request({ message: 'x', docVersion: 1, doc: 'x'.repeat(LAYOUT_ASSISTANT_REQUEST_BYTES) }), context);
+    expect(tooLarge.status).toBe(413);
+    isPrivate(tooLarge);
+    const declared = await route.POST(request({ message: 'x', docVersion: 1 }, { 'content-length': String(LAYOUT_ASSISTANT_REQUEST_BYTES + 1) }), context);
+    expect(declared.status).toBe(413);
+    expect(dependencies.answerLayoutAssistantMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a route for registered accounts, and its file a thin shell over this adapter', () => {
+    const route = '/api/layouts/[id]/assistant';
+    expect(routeIdentityPolicy(route)).toBe('registered');
+    const file = `src/app${route}/route.ts`;
+    expect(existsSync(file)).toBe(true);
+    const source = readFileSync(file, 'utf8');
+    expect(source).toContain("import { createLayoutAssistantRouteHandlers } from '@/lib/layout-assistant-route-adapter-service';");
+    expect(source).toContain('export const { POST } = createLayoutAssistantRouteHandlers();');
+    // Longer than a message's own budget of 90 s, so the service ends a slow message itself.
+    expect(source).toContain('export const maxDuration = 120;');
+  });
+});

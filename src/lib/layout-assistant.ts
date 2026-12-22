@@ -1,0 +1,281 @@
+/**
+ * The chat assistant of Layout Studio (plan decision 5, Phase 3): what a message to it is, what
+ * its answer is, and what a message costs. Shared by the page and the server, so it imports
+ * nothing that exists on one side only.
+ *
+ * A creator says what to change; the server asks a model, which can answer only with the
+ * studio's own operations (layout-op-schemas.ts), applies them to the stored layout as one
+ * revision by `assistant`, and answers what was done. The page saves before it asks, so the
+ * server changes what the creator is looking at, and takes the answer as one step of Undo.
+ */
+
+import type { LayoutProject } from './layout-projects';
+
+export const LAYOUT_ASSISTANT_LIMITS = {
+  /** What a creator can type in one message. */
+  messageCharacters: 2_000,
+  /** Earlier turns the page sends with a message, newest kept, and the most of each that is read. */
+  historyTurns: 8,
+  historyTurnCharacters: 1_000,
+  /** The most of a model's reply that is shown. */
+  replyCharacters: 600,
+  /** One line of `applied`: it can name every subject of a routine by id. */
+  appliedLineCharacters: 200,
+  /** Problems of the open shot said with an answer. */
+  problems: 8,
+  /** The most characters of the layout's view a model is given (layout-assistant-prompt.ts). */
+  viewCharacters: 24_000,
+  /**
+   * The most bytes of one request to a model, system prompt included. A token is at least a byte,
+   * so this is also the most tokens a request can be counted as, whatever language it is in.
+   */
+  promptBytes: 72_000,
+  /** The most tokens a model is allowed to answer with: eighty operations fit in about five thousand. */
+  outputTokens: 6_000,
+  /**
+   * The most a model is asked for one message: the answer and, when its batch was refused, one
+   * correction, each asked of the second writer when the first one failed.
+   */
+  modelCalls: 4,
+} as const;
+
+export interface LayoutAssistantTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+/** `POST /api/layouts/[id]/assistant`, with an `Idempotency-Key` header the page made for this message. */
+export interface LayoutAssistantRequest {
+  message: string;
+  /** The version the page saved and is showing. A layout that has moved on is a conflict, and nothing is asked. */
+  docVersion: number;
+  /** The shot the creator has open: what "the camera" and "the shot" mean in the message. */
+  shotId?: string;
+  /** The conversation so far, oldest first. The page holds it; nothing of it is stored. */
+  history: LayoutAssistantTurn[];
+}
+
+export type LayoutAssistantOutcome =
+  /** The layout was changed: `layout` is it, at `docVersion`. */
+  | 'applied'
+  /** The model answered in words and sent no operations. */
+  | 'answered'
+  /** The model's operations were refused twice: nothing changed, and nothing was charged. */
+  | 'not_applied';
+
+export interface LayoutAssistantProblem {
+  shotId: string;
+  severity: string;
+  /** A sentence of ours with the creator's labels in it. */
+  message: string;
+}
+
+/** What a message cost, said once it is charged. */
+export interface LayoutAssistantCharge {
+  credits: number;
+  /** The balance after it, where the ledger said. */
+  remainingCredits: number | null;
+}
+
+export interface LayoutAssistantAnswer {
+  outcome: LayoutAssistantOutcome;
+  /** The model's words to the creator, as plain text; for `not_applied`, a sentence of ours. */
+  reply: string;
+  /** What each operation did, a short line each, in order. They repeat labels and names. */
+  applied: string[];
+  /** Where the layout is now: the request's version unless `outcome` is `applied`. */
+  docVersion: number;
+  /** The changed layout, for the page to take as one step of Undo. Null when nothing changed, and in a repeat's answer. */
+  layout: LayoutProject | null;
+  /** What the report of the open shot finds wrong after the change. */
+  problems: LayoutAssistantProblem[];
+  /** What the message cost. Null where the ledger did not confirm it: the page then says no price. */
+  charge: LayoutAssistantCharge | null;
+  /** This message was answered before (same `Idempotency-Key`): nothing was asked or charged now. */
+  replayed?: true;
+}
+
+export type LayoutAssistantErrorCode =
+  | 'LAYOUT_ASSISTANT_REQUEST_INVALID'
+  /** The price is not set, or the ledger cannot settle by use yet: nobody is asked, nothing is spent. */
+  | 'LAYOUT_ASSISTANT_NOT_READY'
+  | 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE'
+  /** No model gave an answer that could be read. Nothing changed and nothing was charged. */
+  | 'LAYOUT_ASSISTANT_FAILED'
+  /** A request with this key is still being answered. */
+  | 'LAYOUT_ASSISTANT_IN_PROGRESS'
+  /** This key's message failed and was refunded: the page sends the message again under a new key. */
+  | 'LAYOUT_ASSISTANT_KEY_USED'
+  | 'INSUFFICIENT_CREDITS';
+
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/gu;
+
+/** Text as one line a database and a prompt can hold: no control characters, no half of a pair. */
+const oneLine = (value: string): string => value.replace(LONE_SURROGATE, '').replace(CONTROL, ' ').replace(/\s+/gu, ' ').trim();
+
+const cut = (value: string, characters: number): string => {
+  const all = [...value];
+  return all.length <= characters ? value : all.slice(0, characters).join('');
+};
+
+export const LAYOUT_ASSISTANT_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
+
+/**
+ * A request body as the service takes it. The message is refused when it is empty or too long;
+ * the history is the page's own record and is cut to fit rather than refused, since a long
+ * conversation must not stop the next message.
+ */
+export function readLayoutAssistantRequest(
+  body: unknown,
+): { ok: true; request: LayoutAssistantRequest } | { ok: false; error: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false, error: 'The request body must be a JSON object.' };
+  const { message, docVersion, shotId, history } = body as Record<string, unknown>;
+  if (typeof message !== 'string') return { ok: false, error: 'message must be text.' };
+  // A message keeps its line breaks: a creator may write a shot as a list.
+  const said = message
+    .replace(LONE_SURROGATE, '')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]+/gu, ' ')
+    .replace(/[^\S\n]+/gu, ' ')
+    .trim();
+  if (said === '') return { ok: false, error: 'Say what to change.' };
+  if ([...said].length > LAYOUT_ASSISTANT_LIMITS.messageCharacters) {
+    return { ok: false, error: `A message is at most ${LAYOUT_ASSISTANT_LIMITS.messageCharacters} characters.` };
+  }
+  if (typeof docVersion !== 'number' || !Number.isInteger(docVersion) || docVersion < 1) {
+    return { ok: false, error: 'docVersion must be the version the layout was saved at.' };
+  }
+  if (shotId !== undefined && (typeof shotId !== 'string' || !ID_PATTERN.test(shotId))) return { ok: false, error: 'shotId must be a shot of the layout.' };
+  if (history !== undefined && !Array.isArray(history)) return { ok: false, error: 'history must be a list.' };
+  const turns: LayoutAssistantTurn[] = [];
+  for (const turn of (history as unknown[] | undefined) ?? []) {
+    if (typeof turn !== 'object' || turn === null) continue;
+    const { role, text } = turn as Record<string, unknown>;
+    if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string') continue;
+    const line = cut(oneLine(text), LAYOUT_ASSISTANT_LIMITS.historyTurnCharacters);
+    if (line !== '') turns.push({ role, text: line });
+  }
+  return {
+    ok: true,
+    request: {
+      message: said,
+      docVersion,
+      ...(shotId === undefined ? {} : { shotId }),
+      history: turns.slice(-LAYOUT_ASSISTANT_LIMITS.historyTurns),
+    },
+  };
+}
+
+/** A model's reply as the page shows it: one paragraph of plain text, no markup, bounded. */
+export function layoutAssistantReplyText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return cut(oneLine(value.replace(/[<>]/gu, '')), LAYOUT_ASSISTANT_LIMITS.replyCharacters);
+}
+
+export const layoutAssistantAppliedLine = (line: string): string => {
+  const all = [...line];
+  return all.length <= LAYOUT_ASSISTANT_LIMITS.appliedLineCharacters ? line : `${all.slice(0, LAYOUT_ASSISTANT_LIMITS.appliedLineCharacters - 1).join('')}…`;
+};
+
+// ---------------------------------------------------------------------------------------------
+// The price (owner, 2026-12-22: "can we make the credit drop based on how much kie credit is
+// depleted", and of a cap, "i dont think we need to cap").
+
+/** The models that can answer, in the order they are asked. Ids are Kie's. */
+export const LAYOUT_ASSISTANT_WRITERS = ['gpt-6-1-terra', 'gemini-3.6-flash'] as const;
+export type LayoutAssistantWriterId = (typeof LAYOUT_ASSISTANT_WRITERS)[number];
+
+/**
+ * Kie's list prices, in its credits a million tokens (read from its model pages, 2026-12-20; an
+ * app credit is a Kie credit, $0.005). Gemini's is its price without the half-price offer that
+ * ends 2026-12-31. Used for the worst case, and for a call whose answer does not say what it used.
+ */
+export const LAYOUT_ASSISTANT_WRITER_RATES: Record<LayoutAssistantWriterId, { input: number; output: number }> = {
+  'gpt-6-1-terra': { input: 60, output: 300 },
+  'gemini-3.6-flash': { input: 90, output: 450 },
+};
+
+export interface LayoutAssistantPricing {
+  /** What a message costs is what its calls used at Kie, times this. */
+  markup: number;
+  /** The least a charged message costs, 1 or more. */
+  minimumCredits: number;
+}
+
+/**
+ * The owner's to set from real numbers before anyone can reach the panel. While it is null the
+ * route answers `LAYOUT_ASSISTANT_NOT_READY` before it asks a model or holds a credit.
+ */
+export const LAYOUT_ASSISTANT_PRICING: LayoutAssistantPricing | null = null;
+
+export function isLayoutAssistantPricing(pricing: LayoutAssistantPricing | null): pricing is LayoutAssistantPricing {
+  return (
+    pricing !== null &&
+    Number.isFinite(pricing.markup) &&
+    pricing.markup >= 1 &&
+    Number.isInteger(pricing.minimumCredits) &&
+    pricing.minimumCredits >= 1
+  );
+}
+
+/** What a message that used `kieCredits` costs: marked up, rounded up, never under the minimum. */
+export function layoutAssistantCredits(kieCredits: number, pricing: LayoutAssistantPricing): number {
+  const used = Number.isFinite(kieCredits) && kieCredits > 0 ? kieCredits : 0;
+  // Rounded to a millionth first: ten times 0.1 + 0.2 is 3.0000000000000004, which is not a fourth credit.
+  const marked = Math.round(used * pricing.markup * 1e6) / 1e6;
+  return Math.max(pricing.minimumCredits, Math.ceil(marked));
+}
+
+/** What one call can use at most: every byte of the largest request a token, the answer at its cap. */
+export function layoutAssistantCallWorstKieCredits(writer: LayoutAssistantWriterId): number {
+  const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];
+  return (LAYOUT_ASSISTANT_LIMITS.promptBytes * rate.input + LAYOUT_ASSISTANT_LIMITS.outputTokens * rate.output) / 1e6;
+}
+
+/** What one message can use at most: every call it may make, at the dearest writer's worst. */
+export function layoutAssistantWorstKieCredits(): number {
+  return LAYOUT_ASSISTANT_LIMITS.modelCalls * Math.max(...LAYOUT_ASSISTANT_WRITERS.map(layoutAssistantCallWorstKieCredits));
+}
+
+/** What is held before a model is asked: the most the message can cost. The ledger holds less of a smaller balance. */
+export function layoutAssistantHoldCredits(pricing: LayoutAssistantPricing): number {
+  return layoutAssistantCredits(layoutAssistantWorstKieCredits(), pricing);
+}
+
+/** What a call used at Kie, and how that is known. */
+export interface LayoutAssistantCallUse {
+  kieCredits: number;
+  /** `provider`: Kie's `credits_consumed`. `usage`: its token counts at list price. `estimate`: neither was given. */
+  source: 'provider' | 'usage' | 'estimate';
+}
+
+/**
+ * What one answered call used. Kie's own figure where it gives one; else its token counts at the
+ * list price; else four bytes a token, the usual for prose, which errs toward the creator. Never
+ * more than the call's worst case, so no answer of a provider can charge past what was held for.
+ */
+export function layoutAssistantCallUse({
+  writer,
+  creditsConsumed,
+  inputTokens,
+  outputTokens,
+  promptBytes,
+  answerBytes,
+}: {
+  writer: LayoutAssistantWriterId;
+  creditsConsumed: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  promptBytes: number;
+  answerBytes: number;
+}): LayoutAssistantCallUse {
+  const rate = LAYOUT_ASSISTANT_WRITER_RATES[writer];
+  const worst = layoutAssistantCallWorstKieCredits(writer);
+  const real = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
+  if (real(creditsConsumed)) return { kieCredits: Math.min(creditsConsumed, worst), source: 'provider' };
+  if (real(inputTokens) && real(outputTokens)) {
+    return { kieCredits: Math.min((inputTokens * rate.input + outputTokens * rate.output) / 1e6, worst), source: 'usage' };
+  }
+  return { kieCredits: Math.min(((promptBytes / 4) * rate.input + (answerBytes / 4) * rate.output) / 1e6, worst), source: 'estimate' };
+}
