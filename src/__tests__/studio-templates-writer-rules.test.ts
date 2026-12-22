@@ -14,7 +14,7 @@ import {
   type AnimeStudioScene,
   type AnimeStudioWriteInput,
 } from '@/lib/anime-studio-writer';
-import type { StudioRecipe } from '@/lib/studio-recipe';
+import { StudioPicturesRefusedError, type StudioRecipe } from '@/lib/studio-recipe';
 import { STUDIO_RECIPES } from '@/lib/studio-recipes';
 
 const SCENE: AnimeStudioScene = {
@@ -22,14 +22,19 @@ const SCENE: AnimeStudioScene = {
   sourceWorks: [], scene: 'THE BLACK FOX draws a sword.', drawsFrame: true, framePrompt: 'THE BLACK FOX on a roof.', brief: 'SHOT 1: ...',
 };
 
-/** The instructions a template casts its scene by, whatever it asks the models before that. */
-async function castingAsk(recipe: StudioRecipe, input: Partial<AnimeStudioWriteInput> = {}): Promise<string> {
+/** Has a template write, and answers what stopped it, if anything did. */
+async function write(recipe: StudioRecipe, input: Partial<AnimeStudioWriteInput> = {}): Promise<unknown> {
   models.call.mockReset().mockResolvedValue({ enhancedPrompt: JSON.stringify(SCENE) });
-  await recipe.write({
+  return recipe.write({
     idea: 'a fox', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
     ...(recipe.takes.pictures.max ? { pictureUrls: ['https://x.supabase.co/1.png'] } : {}),
     ...input,
-  }).catch(() => undefined);
+  }).then(() => null, (error: unknown) => error);
+}
+
+/** The instructions a template casts its scene by, whatever it asks the models before that. */
+async function castingAsk(recipe: StudioRecipe, input: Partial<AnimeStudioWriteInput> = {}): Promise<string> {
+  await write(recipe, input);
   return models.call.mock.calls.map(([system]) => String(system)).find((system) => system.includes(CAST_RULES[0])) ?? '';
 }
 
@@ -42,7 +47,11 @@ describe.each(STUDIO_RECIPES.map((recipe) => [recipe.id, recipe] as const))('the
     for (const rule of [...CAST_RULES, SOURCE_WORKS_RULE, NO_SEXUAL_CONTENT_RULE]) expect(ask).toContain(rule);
   });
 
-  it('is told when the words asked for something sexual', async () => {
+  it('is told when the words asked for something sexual, or turns them down unasked', async () => {
+    if (await write(recipe, { ideaRefused: true }) instanceof StudioPicturesRefusedError) {
+      expect(models.call).not.toHaveBeenCalled();
+      return;
+    }
     const said = (text: string) => text.split('\n').filter((line) => /sexual/i.test(line)).length;
     expect(said(await castingAsk(recipe, { ideaRefused: true }))).toBeGreaterThan(said(await castingAsk(recipe)));
   });

@@ -129,18 +129,14 @@ describe('writeStudioScene', () => {
     expect(call.mock.calls[1][2]).not.toHaveProperty('imageUrls');
   });
 
-  it('leaves a photo out once what was made from it is refused as a real person\'s, and a drawing only when it was refused itself', async () => {
+  it('leaves pictures out once a frame drawn from them is refused as a real person\'s', async () => {
     const pictures = { pictureUrls: ['https://x/1.png'] };
-    const after = async (photographed: boolean, refusedStep: 'frame' | 'video', refusal: string) => {
-      const first = await write({ read: () => ({ photographed }) }, writers(), pictures);
-      return (await write({}, writers(), { ...pictures, ...rewriteOf(first, { refusedStep, refusal }) })).withoutPictures ?? false;
-    };
-    expect(await after(true, 'video', 'real_person')).toBe(true);
-    expect(await after(true, 'frame', 'real_person')).toBe(true);
-    expect(await after(false, 'frame', 'real_person')).toBe(true);
-    expect(await after(false, 'video', 'real_person')).toBe(false);
-    expect(await after(true, 'video', 'content_filter')).toBe(false);
-    expect(await after(true, 'frame', 'content_filter')).toBe(false);
+    const after = async (refusedStep: 'frame' | 'video', refusal: string) => (
+      await write({}, writers(), { ...pictures, ...rewriteOf(await write({}, writers(), pictures), { refusedStep, refusal }) })
+    ).withoutPictures ?? false;
+    expect(await after('frame', 'real_person')).toBe(true);
+    expect(await after('video', 'real_person')).toBe(false);
+    expect(await after('frame', 'content_filter')).toBe(false);
   });
 
   it('always draws where the template opens on its frame, and asks again when none was described', async () => {

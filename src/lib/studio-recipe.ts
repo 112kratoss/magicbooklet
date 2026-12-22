@@ -60,7 +60,7 @@ export type StudioRecipe = Readonly<{
     frameDropped?: string;
     /** Its own words for how a run ended without a clip, where the studio's do not fit. */
     failures?: Readonly<Partial<Record<AnimeStudioFailureReason, string>>>;
-    /** What is said of pictures its writer turned down, by the reason it gave. */
+    /** What is said when its writer turned down what it was given, by the reason it gave. */
     pictureRefusals?: Readonly<Record<string, string>>;
   }>;
 }>;
@@ -88,8 +88,8 @@ export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: 
 const REFUSAL_REASON = /^[a-z0-9-]{1,40}$/;
 
 /**
- * A writer's answer to pictures it will not work from: not what the template is for, or not
- * something to be made at all. The run ends at once, its writer refunded if this was its first
+ * A writer's answer to pictures (or words) it will not work from: not what the template is for, or
+ * not something to be made at all. The run ends at once, its writer refunded if this was its first
  * write, since asking again would be answered the same; it says the recipe's words for `reason`.
  */
 export class StudioPicturesRefusedError extends Error {

@@ -59,12 +59,15 @@ export type AnimeStudioScene = Readonly<{
   formerCast?: readonly Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>[];
   /** The film starts from no frame (a second rewrite after refused films); kept for the rest of the run. */
   filmWithoutFrame?: boolean;
-  /** The person's picture is a photo of a real person, where a template's writer says which it is. */
+  /**
+   * The person's picture is a photo of a real person, shown as they are: once a model refuses what
+   * was made from it, the run ends (`rewriteAfterRefusal`). Said by a template's writer.
+   */
   photographed?: boolean;
   /**
    * Nothing more is made from the person's pictures, nor from a frame drawn from them: they show
-   * somebody famous, or what was made from them was refused as a real person. Kept for the rest of
-   * the run, so no other wording of the scene sends them again.
+   * somebody who is not to be shown as themselves, or a frame drawn from them was refused as a real
+   * person. Kept for the rest of the run, so no other wording of the scene sends them again.
    */
   withoutPictures?: boolean;
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
@@ -517,12 +520,11 @@ export async function writeStudioScene(
   const title = stripBannedNames(casting.title, replacements);
   const cast = casting.cast.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
 
-  // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them. A
-  // photo refused as a real person's is not sent again in other words.
+  // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them.
+  // Pictures a frame was drawn from, and refused as a real person's, are not sent again.
   const photographed = photographedNow === true || previous?.photographed === true;
   const withoutPictures = leftOut === true || previous?.withoutPictures === true
-    || (input.rewrite?.refusal === 'real_person' && Boolean(input.pictureUrls?.length)
-      && (input.rewrite.refusedStep === 'frame' || photographed));
+    || (input.rewrite?.refusal === 'real_person' && input.rewrite.refusedStep === 'frame' && Boolean(input.pictureUrls?.length));
 
   // Pictures left out only now take with them what the film would open on: the person's own picture,
   // or the frame drawn from it. One drawn since they were left out is nobody's photo, and stays.
