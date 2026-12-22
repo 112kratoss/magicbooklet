@@ -2,6 +2,7 @@
 // `/create-video?layout=<export id>&layoutOf=<layout id>`; the creator reads that export from the
 // server, fetches its clip, and takes it as a reference video like one the creator had picked from
 // their own files. No engine, no three.js: the creator never loads the studio.
+import { createLayoutSessionFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 
 /** The words the creator says about a hand-off. Drafts of 2026-12-20: not yet read by the owner. */
@@ -126,13 +127,15 @@ export function layoutHandOffReadAddress(input: { exportId: string; layoutId: st
  * clip; an export whose clip is gone (it can be exported again); and no such export.
  */
 export async function readLayoutHandOff(
-  input: { exportId: string; layoutId: string },
+  input: { exportId: string; layoutId: string; accessToken: string | null },
   dependencies: LayoutHandOffDependencies = {},
 ): Promise<LayoutHandOffAnswer> {
   const fetchImpl = dependencies.fetchImpl ?? ((address: string, init?: RequestInit) => fetch(address, init));
   const readUrl = dependencies.readUrl ?? defaultReadUrl;
   try {
-    const response = await fetchImpl(layoutHandOffReadAddress(input), { method: 'GET' });
+    // The record is read with the session. The clip's link is signed, and another host's: it gets no token.
+    const session = createLayoutSessionFetch(input.accessToken, { send: fetchImpl });
+    const response = await session.fetch(layoutHandOffReadAddress(input), { method: 'GET' });
     const answer = await readJsonResponse<{ export?: unknown; code?: unknown }>(response);
     if (response.status === 410 || answer.code === 'LAYOUT_EXPORT_CLIP_GONE') return { ok: false, reason: 'gone' };
     if (response.status === 404) return { ok: false, reason: 'missing' };

@@ -3656,7 +3656,7 @@ function VideoCreator({
     const savedFilesAreBack = mediaRestoredFor !== null && mediaRestoredFor.owner === draftOwner;
     const takeLayoutHandOff = async (exportId: string, layoutId: string) => {
         setPickNotice(LAYOUT_HAND_OFF_WORDS.loading);
-        const answer = await readLayoutHandOff({ exportId, layoutId });
+        const answer = await readLayoutHandOff({ exportId, layoutId, accessToken: session?.access_token ?? null });
         if (!answer.ok) {
             setPickNotice(LAYOUT_HAND_OFF_WORDS[answer.reason]);
             return;

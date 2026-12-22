@@ -1,8 +1,10 @@
 // The studio's calls to the layout routes (`/api/layouts`, `/api/layouts/[id]`), from the browser.
-// Same-origin requests on the session's own cookie. An answer is read without throwing and turned
-// into what the save coordinator acts on: stored, a newer copy exists, or not stored and why.
+// Each goes through the fetch it is given, which carries the session (layout-session-fetch.ts). An
+// answer is read without throwing and turned into what the save coordinator acts on: stored, a
+// newer copy exists, or not stored and why.
 import type { LayoutDoc } from './layout-doc-limits';
 import { layoutUtf8Bytes } from './layout-projects';
+import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 
 export type LayoutSaveAnswer =
@@ -93,8 +95,6 @@ export function layoutSaveOutlivesPage(payload: unknown): boolean {
   return body.length <= LAYOUT_LEAVING_SAVE_BYTES && layoutUtf8Bytes(body) <= LAYOUT_LEAVING_SAVE_BYTES;
 }
 
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-
 interface SavedBody {
   layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown };
   replayed?: unknown;
@@ -103,7 +103,7 @@ interface SavedBody {
   docVersion?: unknown;
 }
 
-export function createLayoutStudioApi(fetchImpl: Fetch = (input, init) => fetch(input, init)): LayoutStudioApi {
+export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
   const send = async (
     url: string,
     method: 'POST' | 'PATCH',

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent 
 import Link from 'next/link';
 import { Pencil, Trash2, TriangleAlert } from 'lucide-react';
 
+import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { useConfirmation } from '@/components/useConfirmation';
@@ -19,6 +20,7 @@ import {
   type LayoutListPage,
 } from '@/lib/layout-list';
 import { createLayoutListApi, type LayoutListApi } from '@/lib/layout-list-client';
+import { createLayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled } from '@/lib/layout-saves-pending';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
@@ -199,7 +201,10 @@ function RenameForm({
  * page's frame at once and the rows arrive in it.
  */
 export default function LayoutList({ api: givenApi }: { api?: LayoutListApi }) {
-  const [api] = useState(() => givenApi ?? createLayoutListApi());
+  const accessToken = useAuth().session?.access_token ?? null;
+  const [session] = useState(() => createLayoutSessionFetch(accessToken));
+  useEffect(() => session.hold(accessToken), [session, accessToken]);
+  const [api] = useState(() => givenApi ?? createLayoutListApi(session.fetch));
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // Each row keeps its own: a second rename or delete does not take the first one's place.

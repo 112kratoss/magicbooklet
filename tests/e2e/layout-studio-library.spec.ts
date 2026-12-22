@@ -48,6 +48,10 @@ async function standInLayoutServer(page: Page): Promise<LayoutServer> {
   await page.route(/\/api\/layouts(\/[^/?]+)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    // As the real routes: they know the account by this header alone, and read no cookie.
+    if (request.headers().authorization !== 'Bearer e2e-access-token') {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Unauthorized', code: 'UNAUTHORIZED' }) });
+    }
     const body = ['GET', 'DELETE'].includes(request.method()) ? null : (request.postDataJSON() as Record<string, unknown>);
     const key = request.headers()['idempotency-key'] ?? null;
     server.calls.push({ method: request.method(), path: new URL(request.url()).pathname, body, ...(key ? { key } : {}) });
