@@ -74,6 +74,14 @@ describe('the studio\'s routes, asked for a template', () => {
     expect(await counted('test-template', 9)).toEqual(['test-template', 2]);
     for (const nonsense of [-1, 1.5, '2', undefined]) expect(await counted('test-template', nonsense)).toEqual(['test-template', 0]);
     expect(await counted(null, 3)).toEqual(['anime-studio', 0]);
+
+    // A start frame takes the drawn frame off the price only where the template takes one.
+    const given = async (template: string | null) => {
+      await quoteAnimeStudioForRoute(asked(template, { hasStartFrame: true }));
+      return runs.quoteAnimeStudioRun.mock.calls.at(-1)![0].hasGivenFrame;
+    };
+    expect(await given(null)).toBe(true);
+    expect(await given('test-template')).toBe(false);
   });
 
   it('start a run of it, leaving a template nobody makes to the service that looks at the key first', async () => {
@@ -95,6 +103,23 @@ describe('the studio\'s routes, asked for a template', () => {
     };
     expect(await listed(null)).toEqual(['anime-studio']);
     expect(await listed('test-template')).toEqual(['test-template']);
+  });
+
+  it('read and resume a run only as its own template\'s', async () => {
+    const db = fakeStudioDatabase();
+    const { data } = await db.client.from('anime_studio_runs').insert({
+      user_id: USER, idempotency_key: 'k', template: 'test-template', idea: 'x', given_pictures: null, quoted_credits: 1,
+      status: 'needs_credits', resume_status: 'filming',
+    }).single();
+    const { id } = data as unknown as { id: string };
+    for (const other of [null, 'nobody-makes-this']) {
+      for (const answer of [await getAnimeStudioRunForRoute(asked(other, {}, db.client), id), await resumeAnimeStudioRunForRoute(asked(other, {}, db.client), id)]) {
+        expect(answer).toMatchObject({ ok: false, status: 404, body: { code: 'RUN_NOT_FOUND' } });
+      }
+    }
+    expect(db.tables.anime_studio_runs[0].status).toBe('needs_credits');
+    expect(await getAnimeStudioRunForRoute(asked('test-template', {}, db.client), id)).toMatchObject({ ok: true, body: { run: { status: 'needs_credits' } } });
+    expect(await resumeAnimeStudioRunForRoute(asked('test-template', {}, db.client), id)).toMatchObject({ ok: true, body: { run: { status: 'filming' } } });
   });
 
   it('refuse to price or list a template nobody makes', async () => {

@@ -62,9 +62,9 @@ describe('writeStudioScene', () => {
 
   it('tells the brief\'s writer how the template is filmed, and never the casting', async () => {
     const call = writers();
-    await write({ direction: 'One unbroken take.' }, call);
-    expect(call.mock.calls[0].join(' ')).not.toContain('One unbroken take.');
-    expect(call.mock.calls[1][1]).toMatch(/One unbroken take\.$/);
+    await write({ direction: 'One unbroken take of Saitama.' }, call);
+    expect(call.mock.calls[0].join(' ')).not.toContain('unbroken take');
+    expect(call.mock.calls[1][1]).toMatch(/One unbroken take of THE BALD HERO\.$/);
   });
 
   it('asks for a template\'s own fields before the scene, and keeps what is read of them', async () => {
@@ -92,11 +92,36 @@ describe('writeStudioScene', () => {
     expect(call.mock.calls[1][0]).toContain('4:3');
     const second = await write(ask('9:16'), writers(), rewriteOf(first));
     expect(second.aspectRatio).toBe('4:3');
+    expect((await write(ask('9:16'), writers(), rewriteOf(second, { level: 2 }))).aspectRatio).toBe('4:3');
     expect((await write(ask('21:9'))).aspectRatio).toBe('9:16');
   });
 
-  it('stores no shape for a template that makes one, whatever is read', async () => {
-    expect(await write({ read: () => ({ aspectRatio: '4:3' }) })).not.toHaveProperty('aspectRatio');
+  it('stores the one shape of a template that makes one, whatever is read, and none for 16:9', async () => {
+    const read = () => ({ aspectRatio: '4:3' });
+    expect((await write({ read })).aspectRatio).toBe('9:16');
+    expect(await write({ read, aspectRatios: ['16:9'] })).not.toHaveProperty('aspectRatio');
+  });
+
+  it('keeps what the first write saw in the pictures through every rewrite, whatever is read of them then', async () => {
+    const first = await write({ read: () => ({ photographed: true, withoutPictures: true }) });
+    const second = await write({ read: () => ({}) }, writers(), rewriteOf(first));
+    const third = await write({}, writers(), rewriteOf(second, { level: 2 }));
+    for (const scene of [first, second, third]) expect(scene).toMatchObject({ photographed: true, withoutPictures: true });
+    expect(await write()).not.toHaveProperty('withoutPictures');
+  });
+
+  it('leaves a photo out once what was made from it is refused as a real person\'s, and a drawing only when it was refused itself', async () => {
+    const pictures = { pictureUrls: ['https://x/1.png'] };
+    const after = async (photographed: boolean, refusedStep: 'frame' | 'video', refusal: string) => {
+      const first = await write({ read: () => ({ photographed }) }, writers(), pictures);
+      return (await write({}, writers(), { ...pictures, ...rewriteOf(first, { refusedStep, refusal }) })).withoutPictures ?? false;
+    };
+    expect(await after(true, 'video', 'real_person')).toBe(true);
+    expect(await after(true, 'frame', 'real_person')).toBe(true);
+    expect(await after(false, 'frame', 'real_person')).toBe(true);
+    expect(await after(false, 'video', 'real_person')).toBe(false);
+    expect(await after(true, 'video', 'content_filter')).toBe(false);
+    expect(await after(true, 'frame', 'content_filter')).toBe(false);
   });
 
   it('always draws where the template opens on its frame, and asks again when none was described', async () => {

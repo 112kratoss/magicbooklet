@@ -4762,7 +4762,7 @@
       "headers": {
         "Idempotency-Key": "a UUID made once per scene and sent, with the body's idempotencyKey, on every retry of it"
       },
-      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
+      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is and each a file of the person's own. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
       "request": {
         "idempotencyKey": "11111111-1111-4111-8111-111111111111",
         "idea": "one punch man vs luffy, rooftop at sunset",
@@ -4919,6 +4919,13 @@
             "error": "Use at most 4 pictures."
           }
         },
+        "pictureUnreadable": {
+          "status": 400,
+          "body": {
+            "code": "PICTURE_UNREADABLE",
+            "error": "One of your pictures could not be read. Add it again."
+          }
+        },
         "unknownTemplate": {
           "status": 400,
           "body": {
@@ -4933,7 +4940,7 @@
       "path": "/api/anime-studio/runs/:runId",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia).",
+      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. A scene is read, and resumed, under the template it was made with: asked for as another's, it is not found. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia).",
       "response": {
         "run": {
           "id": "44444444-4444-4444-8444-444444444444",

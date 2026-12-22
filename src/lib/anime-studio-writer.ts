@@ -67,7 +67,7 @@ export type AnimeStudioScene = Readonly<{
    * scene sends them again.
    */
   withoutPictures?: boolean;
-  /** The shape this scene is made in, where its template makes more than one (`StudioRecipe.aspectRatios`). */
+  /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
   aspectRatio?: string;
 }>;
 
@@ -420,8 +420,10 @@ export type StudioSceneAsk = Readonly<{
   /**
    * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
    * an `aspectRatio` among it is the shape the first write picked, which the run then keeps, and
-   * `withoutPictures` leaves the person's pictures out of all that is made. It turns the pictures
-   * down altogether by throwing `StudioPicturesRefusedError`.
+   * `withoutPictures` leaves the person's pictures out of all that is made: a picture of somebody
+   * real who is not to be shown as themselves needs it. It turns the pictures down altogether by
+   * throwing `StudioPicturesRefusedError`. A rewrite is read too, after its first write was paid for:
+   * throw there only for what must never be made, and answer again any note that is to be kept.
    */
   read?: (answer: Readonly<Record<string, unknown>>) => Readonly<
     Pick<AnimeStudioScene, 'aspectRatio' | 'photographed' | 'withoutPictures'> & Record<string, unknown>
@@ -535,7 +537,7 @@ export async function writeStudioScene(
   const sceneForBrief = [
     scene,
     cast.length ? `Cast: ${cast.map((member) => `${member.screenName}: ${member.look}`).join(' ')}` : '',
-    ask.direction ?? '',
+    stripBannedNames(ask.direction ?? '', replacements),
   ].filter(Boolean).join('\n\n');
 
   let brief: string;
@@ -568,6 +570,6 @@ export async function writeStudioScene(
     ...(withoutFrame ? { filmWithoutFrame: true } : {}),
     ...(photographed ? { photographed: true } : {}),
     ...(withoutPictures ? { withoutPictures: true } : {}),
-    ...(ask.aspectRatios.length > 1 ? { aspectRatio } : {}),
+    ...(ask.aspectRatios.length > 1 || aspectRatio !== ANIME_STUDIO_ASPECT_RATIO ? { aspectRatio } : {}),
   };
 }

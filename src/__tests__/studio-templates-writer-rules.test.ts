@@ -1,0 +1,57 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+const models = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock('@/lib/prompt-enhancer', async (original) => ({
+  ...await original<typeof import('@/lib/prompt-enhancer')>(), callPromptEnhancer: models.call,
+}));
+
+import {
+  CAST_RULES,
+  NO_SEXUAL_CONTENT_RULE,
+  SOURCE_WORKS_RULE,
+  rewriteRules,
+  type AnimeStudioScene,
+  type AnimeStudioWriteInput,
+} from '@/lib/anime-studio-writer';
+import type { StudioRecipe } from '@/lib/studio-recipe';
+import { STUDIO_RECIPES } from '@/lib/studio-recipes';
+
+const SCENE: AnimeStudioScene = {
+  title: 'A duel', cast: [{ sourceNames: ['Kuro'], screenName: 'THE BLACK FOX', look: 'A fox in black armour.', realPerson: false }],
+  sourceWorks: [], scene: 'THE BLACK FOX draws a sword.', drawsFrame: true, framePrompt: 'THE BLACK FOX on a roof.', brief: 'SHOT 1: ...',
+};
+
+/** The instructions a template casts its scene by, whatever it asks the models before that. */
+async function castingAsk(recipe: StudioRecipe, input: Partial<AnimeStudioWriteInput> = {}): Promise<string> {
+  models.call.mockReset().mockResolvedValue({ enhancedPrompt: JSON.stringify(SCENE) });
+  await recipe.write({
+    idea: 'a fox', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
+    ...(recipe.takes.pictures.max ? { pictureUrls: ['https://x.supabase.co/1.png'] } : {}),
+    ...input,
+  }).catch(() => undefined);
+  return models.call.mock.calls.map(([system]) => String(system)).find((system) => system.includes(CAST_RULES[0])) ?? '';
+}
+
+/** A template's writer is its own, and nothing else in the engine would miss these if it left them out. */
+describe.each(STUDIO_RECIPES.map((recipe) => [recipe.id, recipe] as const))('the writer of %s', (_id, recipe) => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('is told how to rename a cast, to replace real people, and to write nothing sexual', async () => {
+    const ask = await castingAsk(recipe);
+    for (const rule of [...CAST_RULES, SOURCE_WORKS_RULE, NO_SEXUAL_CONTENT_RULE]) expect(ask).toContain(rule);
+  });
+
+  it('is told when the words asked for something sexual', async () => {
+    const said = (text: string) => text.split('\n').filter((line) => /sexual/i.test(line)).length;
+    expect(said(await castingAsk(recipe, { ideaRefused: true }))).toBeGreaterThan(said(await castingAsk(recipe)));
+  });
+
+  it('is told what a refusal means, and what was refused', async () => {
+    for (const refusal of ['content_filter', 'real_person', 'prompt_gate'] as const) {
+      const rewrite = { level: 2 as const, refusedStep: 'video' as const, refusal, redrawFrame: false, previous: SCENE };
+      const ask = await castingAsk(recipe, { rewrite, runHasFrame: true });
+      for (const line of rewriteRules(rewrite, null)) expect(ask, refusal).toContain(line);
+    }
+  });
+});

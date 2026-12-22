@@ -128,7 +128,7 @@ export async function quoteAnimeStudioForRoute(input: GenerationRouteOperationIn
     const surface = generationSafetySurfaceForRequest(input.request);
     const quote = await quoteAnimeStudioRun({
       settings: readAnimeStudioSettings(body?.settings),
-      hasGivenFrame: body?.hasStartFrame === true,
+      hasGivenFrame: recipe.takes.frames && body?.hasStartFrame === true,
       platform: surface === 'app' ? 'mobile' : 'web',
       recipe,
       pictureCount: readPictureCount(body?.pictureCount, recipe.takes.pictures.max),
@@ -170,7 +170,7 @@ export async function getAnimeStudioRunForRoute(input: GenerationRouteOperationI
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
   try {
-    const run = await readAnimeStudioRun(signed.admin, signed.userId, runId);
+    const run = await readAnimeStudioRun(signed.admin, signed.userId, runId, requestedTemplate(input));
     if (!run) return refused(404, 'RUN_NOT_FOUND', 'This scene was not found.');
     // A read that finds its run due drives it: a closed tab or a slow cron never strands one.
     if (isAnimeStudioRunActive(run.status) && Date.parse(run.next_attempt_at) <= Date.now()) {
@@ -187,7 +187,7 @@ export async function resumeAnimeStudioRunForRoute(input: GenerationRouteOperati
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
   try {
-    const run = await resumeAnimeStudioRun(signed.admin, signed.userId, runId);
+    const run = await resumeAnimeStudioRun(signed.admin, signed.userId, runId, requestedTemplate(input));
     if (!run) return refused(404, 'RUN_NOT_FOUND', 'This scene was not found.');
     driveAfter(input, signed.admin, run, true);
     return { ok: true, body: { run: await toAnimeStudioRunDto(signed.admin, run) } };
