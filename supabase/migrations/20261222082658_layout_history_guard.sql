@@ -21,8 +21,9 @@
 --    The two count towards the limits, first of all, so a layout still has at most 50 revisions.
 --    An account can no longer be cut below its documents with up to two revisions each, not one:
 --    a write is refused ('budget') when those would not fit. At the server's caps (2.5 MB a
---    document, 100 MB an account) that takes fourteen layouts at the cap, each last changed by
---    somebody else than the creator, where it took twenty-one.
+--    document, 100 MB an account) thirteen layouts at the cap, each last changed by somebody else
+--    than the creator, are all an account holds, where it held twenty: a fourteenth layout at the
+--    cap is refused, one of the creator's own making too.
 --
 -- 2. Deleting a layout under the account's lock (delete_layout_project). A plain delete locks the
 --    layout's row and then its revisions by the cascade, while the account's byte pass, under the
@@ -33,8 +34,9 @@
 --
 -- 3. A clip whose record goes between the insert and the read. record_layout_export then answered
 --    'clip_taken', which said that another layout had the clip when nothing did. It now tries the
---    insert once more, and if that meets the same again it fails as a serialization failure
---    (40001), which writes nothing and can be sent again.
+--    insert once more, and if that meets the same again it fails with a code of ours (LAY02),
+--    which writes nothing and can be sent again. Not as a serialization failure (40001): PostgREST
+--    may repeat a call that raises one by itself, for as long as it does, and tell nobody.
 
 -- As before, but for what is kept: of each layout the newest revision and the newest the creator
 -- made.
@@ -341,7 +343,7 @@ begin
     -- That record went between the insert and the read (its layout was deleted, or the pruning
     -- below took it), so the clip has none: the insert is tried once more.
     if v_attempt = 2 then
-      raise exception using errcode = '40001',
+      raise exception using errcode = 'LAY02',
         message = 'record_layout_export: the clip''s record kept changing; try again';
     end if;
   end loop;

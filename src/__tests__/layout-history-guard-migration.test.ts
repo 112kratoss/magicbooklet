@@ -20,7 +20,15 @@ function definition(file: string, name: string): string {
 }
 /** Its lines without comments and indentation: what it does, not how it is laid out. */
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('--'));
-const without = (some: string[], others: string[]) => some.filter((line) => !others.includes(line));
+/** The lines of one that the other lacks, each line of the other standing for one: a line repeated is a line more. */
+const without = (some: string[], others: string[]) => {
+  const left = [...others];
+  return some.filter((line) => {
+    const at = left.indexOf(line);
+    if (at !== -1) left.splice(at, 1);
+    return at === -1;
+  });
+};
 
 // What the pruning always keeps, a delete under the account's lock, and the clip race. The pgTAP
 // file (supabase/tests/database/layout_projects.test.sql) runs them; this holds their text.
@@ -55,13 +63,37 @@ describe('layout history guard migration', () => {
       const [before, after] = [lines(definition(first, name)), lines(definition(sql, name))];
       return { gone: without(before, after), come: without(after, before) };
     };
-    expect(changed('fit_layout_account_bytes').gone).toEqual([
+    const fit = changed('fit_layout_account_bytes');
+    expect(fit.come).toEqual([
+      'kept,',
+      'pg_catalog.sum(doc_bytes::bigint) over (order by kept desc, updated_at desc, id) as bytes',
+      'doc_version = pg_catalog.max(doc_version) over (partition by project_id)',
+      "or (actor = 'user'",
+      'and doc_version = pg_catalog.max(doc_version) over (partition by project_id, actor)) as kept',
+      'and not ranked.kept',
+    ]);
+    expect(fit.gone).toEqual([
       'newest,',
       'pg_catalog.sum(doc_bytes::bigint) over (order by newest desc, updated_at desc, id) as bytes',
       'pg_catalog.row_number() over (partition by project_id order by doc_version desc) = 1 as newest',
       'and not ranked.newest',
     ]);
-    expect(changed('save_layout_project').gone).toEqual([
+    const save = changed('save_layout_project');
+    expect(save.come).toEqual([
+      'kept,',
+      'pg_catalog.row_number() over (order by kept desc, doc_version desc) as place,',
+      'pg_catalog.sum(doc_bytes::bigint) over (order by kept desc, doc_version desc) as bytes',
+      'from (',
+      'select id,',
+      'doc_bytes,',
+      'doc_version,',
+      'doc_version = pg_catalog.max(doc_version) over ()',
+      "or (actor = 'user'",
+      'and doc_version = pg_catalog.max(doc_version) over (partition by actor)) as kept',
+      ') placed',
+      'and not ranked.kept',
+    ]);
+    expect(save.gone).toEqual([
       'pg_catalog.row_number() over (order by doc_version desc) as place,',
       'pg_catalog.sum(doc_bytes::bigint) over (order by doc_version desc) as bytes',
       'and ranked.place > 1',
@@ -74,10 +106,15 @@ describe('layout history guard migration', () => {
       'if found then',
       'if v_export.project_id = p_project_id and v_export.user_id = p_user_id then',
       'if v_attempt = 2 then',
-      "raise exception using errcode = '40001',",
+      "raise exception using errcode = 'LAY02',",
       "message = 'record_layout_export: the clip''s record kept changing; try again';",
       'end loop;',
     ]);
+  });
+
+  // PostgREST may repeat a call that raises a serialization failure by itself, without end.
+  it('raises no code that PostgREST repeats a call for', () => {
+    expect(sql).not.toMatch(/errcode = '40|sqlstate '40/u);
   });
 
   it('deletes under the lock a create and a save take, before it touches a row, and only the account’s own', () => {

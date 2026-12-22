@@ -569,7 +569,7 @@ select throws_ok(
     'sc1', 'sh9', 8, 24, '16:9', 1280, 720, 192,
     'uploads/1a100000-0000-4000-8000-000000000001/clip-race.mp4', 'video/mp4', 250000, null, null, 9
   )$$,
-  '40001',
+  'LAY02',
   null,
   'and one that keeps losing the race fails as a call to send again'
 );
