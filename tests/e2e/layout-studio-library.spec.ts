@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { askStudio } from './support/layout-studio-handle';
+
 // The list of a creator's layouts: what /create-layout shows when its address names no layout.
 // Open, rename, delete with a confirmation, and a new layout, blank or from the sample. The layout
 // routes are stood in for (the E2E server has no database behind it): what is checked is what the
@@ -16,9 +18,6 @@ const COLD_PAGE = { timeout: 90_000 };
 const EVIDENCE_DIR = process.env.LAYOUT_STUDIO_EVIDENCE_DIR;
 
 test.use({ video: EVIDENCE_DIR ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off' });
-
-// The handle the studio attaches for its specs (layout-studio.spec.ts declares all of it).
-type StudioWindow = Window & { __layoutStudioTest?: { state(): { doc: unknown; layoutId: string | null; docVersion: number } } };
 
 type Stored = { title: string; docVersion: number; doc: unknown; updatedAt: string; summary: { scenes: number; shots: number; subjects: number } };
 /** `key` is the request's Idempotency-Key, on the calls that sent one. */
@@ -104,7 +103,7 @@ async function saveEvidence(page: Page, name: string): Promise<void> {
 }
 
 const entityCount = (page: Page) =>
-  page.evaluate(() => ((window as StudioWindow).__layoutStudioTest!.state().doc as { scenes: { entities: unknown[] }[] }).scenes[0].entities.length);
+  askStudio(page, (studio) => (studio.state().doc as { scenes: { entities: unknown[] }[] }).scenes[0].entities.length);
 const rows = (page: Page) => page.locator('[data-layout-row]');
 const studioReady = (page: Page) => page.locator('canvas[data-layout-studio-canvas][data-ready="true"]');
 
@@ -112,8 +111,7 @@ const studioReady = (page: Page) => page.locator('canvas[data-layout-studio-canv
 async function sampleDoc(page: Page): Promise<unknown> {
   await page.goto('/create-layout?new=sample', { timeout: 0 });
   await expect(studioReady(page)).toBeVisible(COLD_PAGE);
-  await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
-  return page.evaluate(() => structuredClone((window as StudioWindow).__layoutStudioTest!.state().doc));
+  return askStudio(page, (studio) => structuredClone(studio.state().doc));
 }
 
 async function seed(page: Page, server: LayoutServer): Promise<void> {
@@ -239,7 +237,7 @@ test.describe("Layout Studio's list of layouts", () => {
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Kitchen two-shot');
     await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
-    expect(await page.evaluate(() => (window as StudioWindow).__layoutStudioTest!.state())).toMatchObject({ layoutId: 'layout-kitchen', docVersion: 2 });
+    expect(await askStudio(page, (studio) => studio.state())).toMatchObject({ layoutId: 'layout-kitchen', docVersion: 2 });
 
     // An edit, and straight back before the save's pause is over.
     await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
@@ -312,7 +310,6 @@ test.describe("Layout Studio's list of layouts", () => {
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Untitled layout');
     await expect(page.locator('[data-layout-studio-save]')).toHaveText('New layout');
-    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
     expect(await entityCount(page)).toBe(0);
     // Looking stores nothing.
     expect(server.calls.filter((call) => call.method === 'POST')).toEqual([]);
@@ -349,7 +346,6 @@ test.describe("Layout Studio's list of layouts", () => {
     await page.getByRole('group', { name: 'New layout' }).getByRole('link', { name: 'Blank layout' }).click();
     await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
-    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
 
     // The first change, and its create held on the server: the page says Saving, and is reloaded.
     // Held until the page is back and not for a time: a slow runner once took longer over the
@@ -379,7 +375,6 @@ test.describe("Layout Studio's list of layouts", () => {
     // The same entry, opened again: the studio asks by the create's key and opens what it made.
     await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/, COLD_PAGE);
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
-    await page.waitForFunction(() => (window as StudioWindow).__layoutStudioTest !== undefined, null, { timeout: 30_000 });
     await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved');
     // The work is there, and there is one layout.
     expect(await entityCount(page)).toBe(1);
