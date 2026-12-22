@@ -81,7 +81,7 @@ function Entry({
           </ul>
         </div>
       ) : null}
-      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp ? (
+      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp || entry.link ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {entry.credits !== undefined ? (
             <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]">
@@ -114,6 +114,11 @@ function Entry({
           {entry.topUp ? (
             <Button variant="ghost" onClick={() => assistant.topUp()}>
               {WORDS.topUp}
+            </Button>
+          ) : null}
+          {entry.link ? (
+            <Button variant="secondary" href={entry.link.href}>
+              {entry.link.label}
             </Button>
           ) : null}
         </div>

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -90,6 +93,21 @@ describe('layoutStudioHearsKey', () => {
     expect(layoutStudioHearsKey(chat, root)).toBe(false);
     root.remove();
     outside.remove();
+  });
+});
+
+describe("the studio's \"the creator is at work\"", () => {
+  // The rule above is only worth something where the page asks it. The page's own function is not
+  // exported from its client component, so its lines are read: with the old ones back (any focused
+  // text area counts), an agent's clip is again never begun while the assistant's panel is open.
+  it('asks layoutFieldTakesTyping about the focused field, and decides nothing about text areas itself', () => {
+    const page = readFileSync(path.join(process.cwd(), 'src/app/create-layout/LayoutStudioClient.tsx'), 'utf8');
+    const body = page.match(/function creatorIsAtWork\(\): boolean \{([\s\S]*?)\n\}/)?.[1];
+    expect(body, 'creatorIsAtWork is in LayoutStudioClient.tsx').toBeTruthy();
+    expect(body).toContain('return layoutFieldTakesTyping(document.activeElement);');
+    expect(body).not.toMatch(/HTMLTextAreaElement|HTMLInputElement/);
+    // And it is what an agent's clip waits on.
+    expect(page).toContain('isBusy: () => creatorIsAtWork() || assistant.isAtWork(),');
   });
 });
 

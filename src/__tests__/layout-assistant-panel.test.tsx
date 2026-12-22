@@ -114,6 +114,17 @@ describe("the assistant's panel", () => {
     expect(field.getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('draws the way to another layout an answer names, as a link', () => {
+    const { show, onClose } = studio([
+      { id: 1, role: 'user', text: 'Move Kenji.' },
+      { id: 2, role: 'assistant', tone: 'refused', text: 'That message was sent to “Street crossing”.', link: { href: '/create-layout?id=layout-1', label: 'Open “Street crossing”' } },
+    ]);
+    render(show(<LayoutAssistantPanel onClose={onClose} />));
+    const link = screen.getByRole('link', { name: 'Open “Street crossing”' });
+    expect(link.getAttribute('href')).toBe('/create-layout?id=layout-1');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('takes no typing while an agent\'s clip is drawn, keeps what was typed, and says why', () => {
     const { show, store, assistant, onClose } = studio();
     render(show(<LayoutAssistantPanel onClose={onClose} />));

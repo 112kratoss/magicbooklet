@@ -50,7 +50,7 @@ export const LAYOUT_STUDIO_WORDS = {
   /** A newer version made in another place (another tab, or nobody the studio can name) was taken in place. Also what Undo names. */
   updatedElsewhere: 'Changed somewhere else',
 
-  /** The chat assistant (plan decision 5). Drafts: not yet read by the owner. */
+  /** The chat assistant (plan decision 5). Written by us and not read by the owner line by line: they are what a creator reads once the assistant is open. */
   assistant: {
     /** The bar's button, and the panel's name. */
     open: 'Assistant',
@@ -77,6 +77,14 @@ export const LAYOUT_STUDIO_WORDS = {
     it: 'Assistant',
     whatChanged: (count: number) => `What changed (${count})`,
     toCheck: 'To check in this shot',
+    /**
+     * "Try again" pressed in another layout than the message was sent to (a copy kept meanwhile).
+     * The message may have been applied and charged in the first one, so nothing is sent here in
+     * its name, and nothing is promised about a second charge: sending it here is a new message.
+     */
+    sentElsewhere: (title: string) =>
+      `That message was sent to “${title}”, the layout that was open then, and may already have gone through there. Nothing was sent to this layout. To make the change here too, send the message again: it is then a new message, charged as one.`,
+    openLayout: (title: string) => `Open “${title}”`,
     /** A change taken with no words from the model. */
     changedNoWords: 'Done.',
     /** Why a message was not sent or not answered. */
@@ -119,6 +127,8 @@ export const LAYOUT_STUDIO_WORDS = {
       notReady: 'The assistant is not available yet.',
       tooLarge: 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.',
       failed: 'The assistant could not answer. Nothing was changed and no credits were charged.',
+      /** The server turned this request down as it is (a 4xx): said of the request, with no claim about what an earlier one did. */
+      refused: 'That message could not be taken as it is.',
       unreachable: 'The assistant could not be reached. Check the connection and try again.',
       /** The message may have been applied and charged: nothing is said of either. The same key is sent again. */
       unknown: 'We could not tell whether that went through. Try again: it will not be charged twice.',
