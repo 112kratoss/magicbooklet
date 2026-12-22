@@ -231,4 +231,19 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
     expect(await api.findExport('layout-1', 'x')).toEqual({ ok: false });
   });
+
+  it('sends a message to the assistant by the same way of asking as every other request', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(
+      json(200, { outcome: 'answered', reply: 'Hi.', applied: [], docVersion: 4, layout: null, problems: [], charge: { credits: 1, remainingCredits: 9 } }),
+    );
+    const api = createLayoutStudioApi(fetchImpl);
+    const key = '5e500000-0000-4000-8000-000000000005';
+    const answer = await api.assistant('layout-1', { message: 'Move June.', docVersion: 4, history: [] }, key);
+    expect(answer).toMatchObject({ ok: true, answer: { outcome: 'answered', reply: 'Hi.', charge: { credits: 1, remainingCredits: 9 } } });
+    // One request, made by the function this object was given: what that function adds to a
+    // request (the sign-in) it adds to this one.
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/layouts/layout-1/assistant');
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: { 'Idempotency-Key': key } });
+  });
 });

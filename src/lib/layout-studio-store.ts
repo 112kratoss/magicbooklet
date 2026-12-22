@@ -155,6 +155,11 @@ export interface LayoutStudioState extends ViewportHostState {
   canUndo: boolean;
   canRedo: boolean;
   notice: LayoutStudioNotice | null;
+  /**
+   * The assistant is answering a message (layout-studio-assistant.ts). The layout was saved for it
+   * and its answer is a change to exactly that version, so nothing is edited until it is back.
+   */
+  assistantBusy: boolean;
 }
 
 export type LayoutStudioListener = (state: LayoutStudioState, previous: LayoutStudioState) => void;
@@ -192,6 +197,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     canUndo: false,
     canRedo: false,
     notice: null,
+    assistantBusy: false,
     mode: 'stage',
     readOnly: false,
     doc: null,
