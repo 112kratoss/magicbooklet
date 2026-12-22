@@ -24,10 +24,13 @@ async function openStudio(page: Page) {
 
 test('every length and quality can be read, on a phone and beside the sidebar', async ({ page }) => {
   await openStudio(page);
+  // Five lengths and two qualities, each a label that is cut short when it does not fit.
+  const labels = page.getByRole('radio').locator('.truncate');
+  await expect(labels).toHaveCount(7);
   for (const width of [320, 360, 390, 768, 1010, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    const cut = await page.getByRole('radio').locator('.truncate').evaluateAll(
-      (labels) => labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent),
+    const cut = await labels.evaluateAll(
+      (drawn) => drawn.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent),
     );
     expect(cut, `cut short at ${width} px`).toEqual([]);
   }

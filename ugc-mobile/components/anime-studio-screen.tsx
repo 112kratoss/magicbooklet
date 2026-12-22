@@ -130,14 +130,23 @@ export function AnimeStudioScreen() {
   const keyRef = useRef<string | null>(null);
   // The picked frames' uploads, by their place on the phone, kept for a retry of the same pictures.
   const uploadsRef = useRef(new Map<string, AnimeStudioFrame>());
+  // Who is signed in, for a start still on its way when that changes under it.
+  const accountRef = useRef(userId);
 
-  // Another account signed in (or out): nothing of the last one's scene stays on screen.
+  // Another account signed in (or out): nothing of the last one's scene stays on screen. An idea
+  // typed before signing in stays.
   useEffect(() => {
+    const accountLeft = accountRef.current !== null && accountRef.current !== userId;
+    accountRef.current = userId;
     keyRef.current = null;
     uploadsRef.current = new Map();
     setRun(null);
     setPending(false);
     setStart({ phase: 'idle' });
+    if (accountLeft) {
+      setIdea('');
+      setFrames(NO_FRAMES);
+    }
   }, [userId]);
 
   const afterCharge = useCallback(() => {
@@ -241,6 +250,8 @@ export function AnimeStudioScreen() {
     keyRef.current ??= createPostCreateKey();
     const idempotencyKey = keyRef.current;
     const uploads = uploadsRef.current;
+    // Someone else has signed in since the press: the scene is not theirs to pay for, or to see.
+    const accountLeft = () => accountRef.current !== userId;
     const upload = async (picked: PickedFrame): Promise<AnimeStudioFrame> => {
       const kept = uploads.get(picked.uri);
       if (kept) return kept;
@@ -262,9 +273,10 @@ export function AnimeStudioScreen() {
       try {
         [startFrame, endFrame] = await Promise.all([upload(frames.start), frames.end ? upload(frames.end) : null]);
       } catch (error) {
-        setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
+        if (!accountLeft()) setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your frame could not be uploaded.' });
         return;
       }
+      if (accountLeft()) return;
     }
     setStart({ phase: 'starting' });
     let answer: { run?: unknown };
@@ -274,6 +286,7 @@ export function AnimeStudioScreen() {
         idempotencyKey,
       );
     } catch (error) {
+      if (accountLeft()) return;
       const code = errorCode(error);
       const failure = animeStudioStartFailure(error instanceof ApiError ? error.status : 0, code);
       if (failure === 'unknown') {
@@ -310,6 +323,7 @@ export function AnimeStudioScreen() {
       });
       return;
     }
+    if (accountLeft()) return;
     const started = readAnimeStudioRunView(answer.run);
     if (!started) {
       // An answer the phone cannot read is no answer: the key is kept for Try again.
@@ -328,7 +342,7 @@ export function AnimeStudioScreen() {
     // The button that was pressed has gone with its box: say what took its place.
     announceQueued(started.stageLabel);
     afterCharge();
-  }, [afterCharge, api, canMake, cleanIdea, frames, price, refreshProfile, settings, updateCredits]);
+  }, [afterCharge, api, canMake, cleanIdea, frames, price, refreshProfile, settings, updateCredits, userId]);
 
   const resume = useCallback(() => {
     if (!run || resuming) return;

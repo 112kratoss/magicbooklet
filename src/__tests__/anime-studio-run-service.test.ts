@@ -501,6 +501,78 @@ describe('driveAnimeStudioRun', () => {
     expect(dto.changeNote).toContain('without the start and end frames');
   });
 
+  it('says only the start frame was left out when that was the only picture', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME });
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        { ...SCENE, drawsFrame: false, ...(input.rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      )),
+    });
+    await drive(db, run.id, deps);
+    for (const [refused, next] of [['gen-video', 'gen-video-2'], ['gen-video-2', 'gen-video-3']]) {
+      settle(db, refused, { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+      deps.start.mockImplementationOnce(async () => started(db, next));
+      await drive(db, run.id, deps);
+    }
+    settle(db, 'gen-video-3', { status: 'succeeded', output_url: 'https://x/clip.mp4', cost: 88 });
+    const row = await drive(db, run.id, deps);
+    const dto = await toAnimeStudioRunDto(db.client, row!, { signMedia: deps.signMedia as never });
+    expect(dto.changeNote).toContain('without the start frame,');
+  });
+
+  it.each(['user/start.png', 'user/end.png'])('writes and films nothing while %s cannot be read, then goes on with both (PR 1141 review)', async (unread) => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = false;
+    const deps = passDeps(db, {
+      write: vi.fn(async () => ({ ...SCENE, drawsFrame: false })),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable || url !== unread ? `${url}?signed` : null)),
+    });
+    expect(await drive(db, run.id, deps)).toMatchObject({ status: 'writing', write_try: 1 });
+    expect(deps.write).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+
+    readable = true;
+    expect(await drive(db, run.id, deps)).toMatchObject({ status: 'filming', write_try: 0 });
+    expect(deps.write).toHaveBeenCalledWith(expect.objectContaining({
+      givenFrameUrl: 'user/start.png?signed', givenEndFrameUrl: 'user/end.png?signed',
+    }));
+  });
+
+  it('ends a run whose picture can never be read with the writer refunded and nothing filmed (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME });
+    const deps = passDeps(db, { signMedia: vi.fn(async () => null) });
+    for (let pass = 0; pass < 3; pass += 1) await drive(db, run.id, deps);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'failed', failure_reason: 'writer' });
+    expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
+    expect(deps.write).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it('films the last rewrite from words alone even when the pictures can no longer be read (PR 1141 review)', async () => {
+    const db = fakeDatabase();
+    const run = await newRun(db, { startFrame: START_FRAME, endFrame: END_FRAME });
+    let readable = true;
+    const deps = passDeps(db, {
+      write: vi.fn(async (input: { rewrite: { filmWithoutFrame?: boolean } | null }) => (
+        { ...SCENE, drawsFrame: false, ...(input.rewrite?.filmWithoutFrame ? { filmWithoutFrame: true } : {}) }
+      )),
+      signMedia: vi.fn(async (_client: unknown, url: string) => (readable ? `${url}?signed` : null)),
+    });
+    await drive(db, run.id, deps);
+    for (const [refused, next] of [['gen-video', 'gen-video-2'], ['gen-video-2', 'gen-video-3']]) {
+      readable = refused === 'gen-video';
+      settle(db, refused, { status: 'failed', error_message: describeProviderFailure('The input or output was flagged as sensitive.') });
+      deps.start.mockImplementationOnce(async () => started(db, next));
+      await drive(db, run.id, deps);
+    }
+    expect(deps.write).toHaveBeenLastCalledWith(expect.objectContaining({ givenFrameUrl: null, givenEndFrameUrl: null }));
+    expect((deps.start.mock.calls[2][0] as { body: { inputs: unknown[] } }).body.inputs).toEqual([]);
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ status: 'filming', rewrites_used: 2 });
+  });
+
   it('stops for credits with its busy wait cleared, and leaves a start too near the deadline to the next pass', async () => {
     const db = fakeDatabase();
     const run = await newRun(db);

@@ -123,8 +123,8 @@ describe('a scene between the person\'s two pictures', () => {
     expect(both).toContain('The second is the end frame');
     expect(both).toContain('drawsFrame to false');
     expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: START })).not.toContain('end frame');
-    // The model takes no end frame alone, so without a start frame there is none to speak of.
-    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null, givenEndFrameUrl: END })).not.toContain('end frame');
+    // The model takes no end frame alone, so without a start frame there is no picture to speak of.
+    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null, givenEndFrameUrl: END })).toBe(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null }));
   });
 
   it('writes the brief between the two, the start first', () => {
@@ -155,6 +155,11 @@ describe('a scene between the person\'s two pictures', () => {
     expect(scene.drawsFrame).toBe(false);
   });
 
+  it('shows neither ask an end picture that has no start picture before it', async () => {
+    const { asks } = await write({ givenFrameUrl: null });
+    expect(asks.map(({ imageUrls }) => imageUrls)).toEqual([undefined, undefined]);
+  });
+
   it('puts what the pictures show into words when the film is made without them', async () => {
     const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
     const { scene, asks } = await write({
@@ -173,12 +178,14 @@ describe('a scene between the person\'s two pictures', () => {
 
 describe('the scene\'s length', () => {
   it('asks for more of a longer clip, so 45 seconds are not filled by one exchange', () => {
-    const sentences = (durationSeconds: number) => /scene: ([a-z ]+) sentences/.exec(
-      buildCastingSystemPrompt({ durationSeconds, givenFrameUrl: null, ideaRefused: false, rewrite: null }),
-    )?.[1];
-    expect([5, 10, 15, 30, 45].map(sentences)).toEqual([
+    const prompts = [5, 10, 15, 30, 45].map((durationSeconds) => (
+      buildCastingSystemPrompt({ durationSeconds, givenFrameUrl: null, ideaRefused: false, rewrite: null })
+    ));
+    expect(prompts.map((prompt) => /scene: ([a-z ]+) sentences/.exec(prompt)?.[1])).toEqual([
       'four to seven', 'four to seven', 'four to seven', 'eight to twelve', 'twelve to sixteen',
     ]);
+    // And for a story to carry them, which a short clip has no room for.
+    expect(prompts.map((prompt) => prompt.includes('tells a small story'))).toEqual([false, false, false, true, true]);
   });
 });
 

@@ -492,17 +492,23 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     }
   }
 
-  const signFrame = async (frame: GivenFrame | null) => (
-    frame ? context.deps.signMedia(context.client, frame.storagePath ?? frame.url, current.user_id) : null
-  );
-  const [givenFrameUrl, givenEndFrameUrl] = await Promise.all([signFrame(current.given_frame), signFrame(current.given_end_frame)]);
   const settings = settingsOf(current);
   const rewrite = current.pending_rewrite && current.scene
     ? { ...current.pending_rewrite, previous: current.scene }
     : null;
+  // The film is made from the person's pictures whatever the writers were shown, so a scene written
+  // without one that could not be read would end somewhere else (PR 1141's review). Only a film
+  // made from words alone goes on without them.
+  const signFrame = async (frame: GivenFrame | null) => {
+    if (!frame) return null;
+    const url = await context.deps.signMedia(context.client, frame.storagePath ?? frame.url, current.user_id);
+    if (!url && !rewrite?.filmWithoutFrame) throw new AnimeStudioWriterError('The person\'s picture could not be read');
+    return url;
+  };
 
   let scene: AnimeStudioScene;
   try {
+    const [givenFrameUrl, givenEndFrameUrl] = await Promise.all([signFrame(current.given_frame), signFrame(current.given_end_frame)]);
     scene = await context.deps.write({
       idea: current.idea,
       durationSeconds: settings.durationSeconds,

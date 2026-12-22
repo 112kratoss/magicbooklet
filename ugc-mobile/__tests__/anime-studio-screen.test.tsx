@@ -472,21 +472,89 @@ describe('Anime Studio', () => {
   });
 
   it('leaves nothing of the last account behind when another signs in', async () => {
+    media.uploadPickedMedia.mockImplementation(async (uri: string) => ({ signedUrl: `https://cdn.test/${uri}`, storagePath: `${auth.state.user!.id}/${uri}` }));
     api.startAnimeStudioRun.mockRejectedValueOnce(new ApiError('Network request failed', 0));
     const tree = await open();
     await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
     await press(button(tree).onPress);
     expect(field(tree).props.editable).toBe(false);
     auth.state.user = { id: 'user-2' };
     await redraw(tree);
     expect(errors(tree)).toEqual([]);
-    expect(field(tree).props.editable).toBe(true);
+    expect(field(tree).props).toMatchObject({ value: '', editable: true });
+    expect(pictures(tree)).toEqual([]);
+    // The same picture picked again goes up as this account's own.
+    await type(tree, 'a witch vs a dragon');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
     await press(button(tree).onPress);
+    expect(api.startAnimeStudioRun.mock.calls.map((call) => call[0].startFrame.storagePath)).toEqual(['user-1/start.jpg', 'user-2/start.jpg']);
     expect(sentKeys()).toEqual(['key-1', 'key-2']);
     expect(words(tree)).toContain('Writing the scene');
     auth.state.user = { id: 'user-3' };
     await redraw(tree);
     expect(words(tree)).not.toContain('Writing the scene');
+  });
+
+  it('starts nothing for another account that signs in while the pictures go up (PR 1141 review)', async () => {
+    let uploaded!: (value: unknown) => void;
+    media.uploadPickedMedia.mockReturnValueOnce(new Promise((resolve) => { uploaded = resolve; }));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await press(button(tree).onPress);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    await press(() => uploaded({ signedUrl: 'https://cdn.test/start.jpg', storagePath: 'user-1/start.jpg' }));
+    expect(api.startAnimeStudioRun).not.toHaveBeenCalled();
+    expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', loading: false });
+  });
+
+  it.each([
+    ['started', () => Promise.resolve({ run: runAnswer() })],
+    ['got no answer', () => Promise.reject(new ApiError('Network request failed', 0))],
+  ])('shows another account nothing of a scene that %s after it signed in (PR 1141 review)', async (_what, outcome) => {
+    let answered!: (value: unknown) => void;
+    api.startAnimeStudioRun.mockReturnValueOnce(new Promise((resolve) => { answered = resolve; }));
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    auth.state.user = { id: 'user-2' };
+    await redraw(tree);
+    await press(() => answered(outcome()));
+    expect(words(tree)).not.toContain('Writing the scene');
+    expect(errors(tree)).toEqual([]);
+    expect(field(tree).props).toMatchObject({ value: '', editable: true });
+  });
+
+  it('keeps an idea typed before signing in', async () => {
+    auth.state.user = null;
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    auth.state.user = { id: 'user-1' };
+    await redraw(tree);
+    expect(field(tree).props.value).toBe('a ronin vs a mecha');
+  });
+
+  it('starts nothing when a picture could not be uploaded, and keeps both for the next press (PR 1141 review)', async () => {
+    const stored = async (uri: string) => ({ signedUrl: `https://cdn.test/${uri}`, storagePath: `user-1/${uri}` });
+    media.uploadPickedMedia.mockImplementation(async (uri: string) => {
+      if (uri === 'end.jpg') throw new Error('The upload stopped.');
+      return stored(uri);
+    });
+    const tree = await open();
+    await type(tree, 'a ronin vs a mecha');
+    await pickFrame(secondary(tree, 'Start frame')!.props.onPress, 'start.jpg');
+    await pickFrame(addEnd(tree)!.props.onPress, 'end.jpg');
+    await press(button(tree).onPress);
+    expect(api.startAnimeStudioRun).not.toHaveBeenCalled();
+    expect(errors(tree)).toEqual(['The upload stopped.']);
+    expect(pictures(tree)).toEqual(['start.jpg', 'end.jpg']);
+    media.uploadPickedMedia.mockImplementation(stored);
+    await press(button(tree).onPress);
+    expect(api.startAnimeStudioRun.mock.calls[0][0]).toMatchObject({
+      startFrame: { storagePath: 'user-1/start.jpg' }, endFrame: { storagePath: 'user-1/end.jpg' },
+    });
   });
 
   it('says what it is doing while a start is on its way, and holds the box', async () => {
