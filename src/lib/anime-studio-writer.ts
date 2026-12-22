@@ -306,10 +306,11 @@ function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = fals
     : [];
   const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
+  const sourceWorks = stringList(record.sourceWorks);
   return {
     title: stringOr(record.title).slice(0, 60),
-    cast,
-    sourceWorks: stringList(record.sourceWorks),
+    cast: hideNamesInScreenNames(cast, sourceWorks),
+    sourceWorks,
     scene,
     // A frame with no prompt cannot be drawn: the run films without one.
     drawsFrame: drawsFrame && framePrompt.length > 0,
@@ -319,6 +320,34 @@ function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = fals
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Who a character is filmed as when the writer gave them nothing but their own name. */
+const UNNAMED = ['THE MAIN CHARACTER', 'THE SECOND CHARACTER', 'THE THIRD CHARACTER'];
+/** What a name taken out of a screen name leaves at either end: "THE BAKER OF", "'S RIVAL". */
+const LOOSE_START = /^(?:(?:['’]S|OF|AND|IN|FROM|WITH)\s+)+/;
+const LOOSE_END = /(?:\s+(?:THE|AN?|OF|AND|IN|FROM|WITH))+$/;
+const LOOSE_HYPHEN = /(?<![\p{L}\p{N}])-|-(?![\p{L}\p{N}])/gu;
+
+/**
+ * Keeps every name of the cast and their works out of the names they are filmed under. The writer is
+ * told to, and now and then does not: a real model called the Monkey King THE MONKEY KING
+ * (2026-12-23), and a name replaced by itself reaches the video model. What is left of the screen name
+ * stays; where that is only an article, or what somebody else is called, a plain name takes its
+ * place. The one the writer used joins the character's own names, so it is taken out of every text
+ * as they are.
+ */
+function hideNamesInScreenNames(cast: readonly AnimeStudioCastMember[], sourceWorks: readonly string[]): AnimeStudioCastMember[] {
+  const names = bannedNameReplacements({ cast: cast.map(({ sourceNames }) => ({ sourceNames, screenName: '' })), sourceWorks });
+  const taken = new Set(cast.map(({ screenName }) => screenName));
+  return cast.map((member, index) => {
+    if (findBannedNames(member.screenName, names).length === 0) return member;
+    const left = stripBannedNames(member.screenName, names).replace(LOOSE_HYPHEN, '').replace(LOOSE_START, '').replace(LOOSE_END, '');
+    const nothingLeft = /^(?:(?:THE|AN?)\b)?[^\p{L}\p{N}]*$/u.test(left);
+    const screenName = nothingLeft || taken.has(left) ? UNNAMED[index] ?? `CHARACTER ${index + 1}` : left;
+    taken.add(screenName);
+    return { ...member, screenName, sourceNames: [...member.sourceNames, member.screenName] };
+  });
 }
 
 /** A name that must never reach a model, and what takes its place. */
@@ -376,6 +405,8 @@ export function stripBannedNames(text: string, replacements: ReadonlyArray<Banne
     // A dropped work's name leaves "from ." or "of ," behind.
     .replace(/\b(?:from|of|in)\s+(?=[,.;])/gi, '')
     .replace(/[ \t]{2,}/g, ' ')
+    // A screen name brings its own article: "the Night Baker" leaves "the THE FLOURED GIANT".
+    .replace(/\b(?:[Tt]he|THE|[Aa]n?) (?=THE \p{Lu})/gu, '')
     .replace(/[ \t]+([,.;:!?])/g, '$1')
     .trim();
 }
