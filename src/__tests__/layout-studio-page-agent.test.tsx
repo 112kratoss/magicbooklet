@@ -44,4 +44,17 @@ describe('the studio page and a connected agent', () => {
     expect(await told({ id: 'layout-7' })).toBe(false);
     expect(mocks.logged).toHaveBeenCalledTimes(1);
   });
+
+  it('does not keep the creator waiting for a read that hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.grant.mockReturnValue(new Promise(() => {}));
+      const opened = told({ id: 'layout-7' });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await opened).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

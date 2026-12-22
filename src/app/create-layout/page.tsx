@@ -14,16 +14,28 @@ type CreateLayoutPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** The page waits no longer than this for it: a failing read is retried for seconds, and the studio opens without it. */
+const AGENT_GRANT_WAIT_MS = 2_000;
+
 /**
  * Whether an agent can act for the account, so the studio knows from the start whether an agent's
- * changes are worth watching for. One that cannot be read is none: the studio then asks nothing.
+ * changes are worth watching for. One that cannot be read in time is none: the studio then asks
+ * nothing.
  */
 async function agentCanChangeLayouts(userId: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await hasUsableFullAgentGrant(createServiceClient(), userId);
+    return await Promise.race([
+      hasUsableFullAgentGrant(createServiceClient(), userId),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('The agent grant was not read in time.')), AGENT_GRANT_WAIT_MS);
+      }),
+    ]);
   } catch (error) {
     logBackendError('failed_to_read_agent_grant_for_layout_studio', { error });
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
