@@ -70,7 +70,13 @@ export default async function NewPostPage({ searchParams }: NewPostPageProps) {
     return (
       <RequireAuth returnTo={returnTo}>
         {draft?.ok ? (
-          <PostTogetherComposer initialItems={draft.items} initialTitle={draft.suggestedTitle} returnTo={studioPath} />
+          <PostTogetherComposer
+            initialItems={draft.items}
+            initialTitle={draft.suggestedTitle}
+            returnTo={studioPath}
+            initialMature={draft.isNsfw}
+            initialPublicIdentity={getServerPublicIdentity(auth)}
+          />
         ) : draft ? (
           <div className="ui-page ui-page-ambient px-4 py-8 sm:px-6 sm:py-12">
             <section className="ui-surface mx-auto max-w-xl p-6 text-center sm:p-8">

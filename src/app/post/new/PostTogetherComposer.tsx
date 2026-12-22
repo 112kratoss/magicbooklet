@@ -7,18 +7,32 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Image as ImageIcon, Loader2, Lock
 
 import { ModelTile } from '@/app/showcase/CreationRail';
 import { useAuth } from '@/components/AuthProvider';
+import { pushToast } from '@/components/feedback-state';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
+import PublicIdentityFields from '@/components/PublicIdentityFields';
+import { forgetCreationsWorkspaceCache } from '@/lib/creations-workspace-cache';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
+import { readPostTogetherCreateOutcome } from '@/lib/post-together-submit';
+import {
+  claimPublicIdentity,
+  getInitialPublicIdentity,
+  isPublicIdentityReady,
+  validatePublicIdentity,
+  type PublicIdentityDraft,
+  type PublicIdentityErrors,
+  type PublicIdentityProfile,
+} from '@/lib/public-identity';
 import { readJsonResponse } from '@/lib/read-json-response';
 import { TYPED_INPUT_PROPS } from '@/lib/typed-before-hydration';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 
 import {
   creationItemLabel,
-  MULTI_CREATION_FORM_FIELD,
   MULTI_CREATION_MIN_ITEMS,
   MULTI_CREATION_WORDS,
+  multiCreationCreateFields,
+  multiCreationUpdateBody,
   suggestMultiCreationTitle,
 } from '../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import {
@@ -49,11 +63,16 @@ import {
 /** The post being edited, when the composer is an editor. */
 export type PostTogetherEditing = {
   postId: string;
-  description: string;
+  /** The post's text, or the caption of a post made before the Story was sent as text. */
+  story: string;
   visibility: PostVisibilityChoice;
+  isNsfw: boolean;
 };
 
 type PublishFailure = { message: string; actionHref?: string; actionLabel?: string };
+
+/** The Story's length, the post composer's own (`BODY_MAX_LENGTH` on the server). */
+const STORY_MAX_LENGTH = 2000;
 
 function move<T>(list: readonly T[], from: number, to: number): T[] {
   const next = list.slice();
@@ -68,6 +87,8 @@ export default function PostTogetherComposer({
   initialTitle,
   returnTo,
   editing,
+  initialMature = false,
+  initialPublicIdentity = null,
 }: {
   initialItems: CreationPostDraftItem[];
   /** The title suggested from the models, in order; the post's own when editing. */
@@ -75,16 +96,36 @@ export default function PostTogetherComposer({
   /** Where Back goes: the Studio view the creator came from, or the post when editing. */
   returnTo: string;
   editing?: PostTogetherEditing;
+  /** One of the creations is marked mature on its own post: this post is, whatever is sent. */
+  initialMature?: boolean;
+  /** The account's name and handle as the page read them; null where it could not. */
+  initialPublicIdentity?: PublicIdentityProfile | null;
 }) {
   const router = useRouter();
-  const { session } = useAuth();
+  const { session, user } = useAuth();
   const [items, setItems] = useState(initialItems);
   const [title, setTitle] = useState(initialTitle.slice(0, TITLE_MAX_LENGTH));
   // The title follows the order while it is still the suggestion; words the creator wrote stay.
   const [titleIsSuggestion, setTitleIsSuggestion] = useState(!editing);
-  const [description, setDescription] = useState(editing?.description ?? '');
+  const [story, setStory] = useState((editing?.story ?? '').slice(0, STORY_MAX_LENGTH));
   const [visibility, setVisibility] = useState<PostVisibilityChoice>(editing?.visibility ?? 'public');
+  const matureLocked = !editing && initialMature;
+  const [isNsfw, setIsNsfw] = useState(editing ? editing.isNsfw : initialMature);
   const [publishing, setPublishing] = useState(false);
+  // The post is made, or the edit saved, and the page is on its way to it. The next page is a
+  // cold render, and a button free again while it loads made a second post on a second press
+  // (max review of PR 1156, finding 8; the post composer holds its own the same way).
+  const [done, setDone] = useState(false);
+  // A public post needs a claimed handle and a display name, and a new account has neither. They
+  // are asked for here, beside the button, and saved as part of publishing, as the post composer
+  // does: the server's link to the profile left this composer and did not come back (finding 12).
+  const [profile, setProfile] = useState<PublicIdentityProfile | null>(initialPublicIdentity);
+  const [profileRefused, setProfileRefused] = useState(false);
+  const [identityEdits, setIdentityEdits] = useState<PublicIdentityDraft | null>(null);
+  const [identityErrors, setIdentityErrors] = useState<PublicIdentityErrors>({});
+  const identity = identityEdits ?? getInitialPublicIdentity(profile, user);
+  const needsPublicIdentity = visibility === 'public'
+    && (profileRefused || (profile !== null && !isPublicIdentityReady(profile)));
   const [failure, setFailure] = useState<PublishFailure | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   // One key per composed post, kept across retries: a publish whose answer was lost is answered
@@ -93,7 +134,7 @@ export default function PostTogetherComposer({
   // The server draws both fields, so what a creator types before the page's script has run is
   // handed over as their edit, as the post composer hands its title and note over.
   const titleRef = useRef<HTMLInputElement | null>(null);
-  const descriptionRef = useRef<HTMLTextAreaElement | null>(null);
+  const storyRef = useRef<HTMLTextAreaElement | null>(null);
   useTypedBeforeHydration(titleRef, {
     drawn: title,
     enabled: true,
@@ -102,7 +143,7 @@ export default function PostTogetherComposer({
       setTitleIsSuggestion(false);
     },
   });
-  useTypedBeforeHydration(descriptionRef, { drawn: description, enabled: true, onTyped: setDescription });
+  useTypedBeforeHydration(storyRef, { drawn: story, enabled: true, onTyped: (value) => setStory(value.slice(0, STORY_MAX_LENGTH)) });
 
   const reorder = (next: CreationPostDraftItem[]) => {
     setItems(next);
@@ -121,7 +162,7 @@ export default function PostTogetherComposer({
 
   const titleLength = countTitleCharacters(title);
   const titleTooShort = titleLength < RECIPE_TITLE_MIN_LENGTH;
-  const canPublish = !publishing && !titleTooShort && items.length >= MULTI_CREATION_MIN_ITEMS;
+  const canPublish = !publishing && !done && !titleTooShort && items.length >= MULTI_CREATION_MIN_ITEMS;
 
   const publish = async () => {
     if (!canPublish) return;
@@ -130,71 +171,99 @@ export default function PostTogetherComposer({
       return;
     }
     setFailure(null);
+    if (needsPublicIdentity) {
+      const problems = validatePublicIdentity(identity, profile?.username);
+      if (problems.displayName || problems.username) {
+        setIdentityErrors(problems);
+        setFailure({ message: 'Add your name and handle to publish publicly.' });
+        return;
+      }
+    }
     setPublishing(true);
-    if (editing) {
-      try {
+    const accessToken = session.access_token;
+    try {
+      if (needsPublicIdentity) {
+        const saved = await claimPublicIdentity(identity, accessToken);
+        if (!saved.ok) {
+          setIdentityErrors(saved.errors);
+          setFailure({ message: saved.message });
+          return;
+        }
+        setProfile({ username: saved.profile.username, displayName: saved.profile.displayName });
+        setProfileRefused(false);
+        setIdentityErrors({});
+      }
+      const mature = isNsfw || matureLocked;
+      if (editing) {
         const response = await fetch(`/api/posts/${editing.postId}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.access_token}`,
+            Authorization: `Bearer ${accessToken}`,
           },
-          // The words and who sees it, nothing else: a missing key keeps what is stored, so the
-          // media and the recipe stay as published.
-          body: JSON.stringify({ title: title.trim(), description: description.trim() || null, visibility }),
+          // The words, the mature mark and who sees it, nothing else: a missing key keeps what
+          // is stored, so the media and the recipe stay as published.
+          body: JSON.stringify(multiCreationUpdateBody({ title, story, visibility, isNsfw: mature })),
         });
-        const data = await readJsonResponse<{ success?: boolean; error?: string }>(response);
+        const data = await readJsonResponse<{ success?: boolean; error?: string; field?: string }>(response);
         if (!response.ok || !data.success) {
+          if (data.field === 'profile') setProfileRefused(true);
           setFailure({
             message: typeof data.error === 'string' && data.error ? data.error : 'Could not save this post. Try again.',
           });
           return;
         }
-        router.push(returnTo);
+        setDone(true);
+        // Studio's kept pages hold the post as it was.
+        forgetCreationsWorkspaceCache(session.user?.id);
+        // A post no longer shown has no page to go back to: Studio's posts hold it.
+        router.replace(visibility === 'private' && returnTo.startsWith('/showcase/') ? '/creations?view=posts' : returnTo);
         router.refresh();
-      } catch {
-        setFailure({ message: 'Could not reach the server. Check your connection and try again.' });
-      } finally {
-        setPublishing(false);
+        return;
       }
-      return;
-    }
-    idempotencyKey.current ??= crypto.randomUUID();
-    try {
+      idempotencyKey.current ??= crypto.randomUUID();
       const formData = new FormData();
-      formData.set(MULTI_CREATION_FORM_FIELD, JSON.stringify(items.map((item) => item.generationId)));
-      formData.set('title', title.trim());
-      if (description.trim()) formData.set('description', description.trim());
-      formData.set('visibility', visibility);
-      formData.set('postFormat', 'media');
+      const fields = multiCreationCreateFields({
+        generationIds: items.map((item) => item.generationId),
+        title,
+        story,
+        visibility,
+        isNsfw: mature,
+      });
+      for (const [name, value] of Object.entries(fields)) formData.set(name, value);
       const response = await fetch('/api/posts', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
           'Idempotency-Key': idempotencyKey.current,
         },
         body: formData,
       });
-      const data = await readJsonResponse<{
-        success?: boolean;
-        postId?: string;
-        showcasePath?: string | null;
-        ownerPath?: string;
-        error?: string;
-        actionHref?: string;
-        actionLabel?: string;
-      }>(response);
-      if (!response.ok || !data.success) {
+      const outcome = readPostTogetherCreateOutcome(response.status, await readJsonResponse<Record<string, unknown>>(response));
+      if (outcome.kind === 'refused') {
+        // A key the server can no longer use, or one whose try wrote nothing, ends here: the next
+        // press is a new post. One still running, throttled or failed on the server is kept, so a
+        // retry answers the same post.
+        if (outcome.dropKey) idempotencyKey.current = null;
+        if (outcome.needsIdentity) {
+          // Asked for in place, below; the server's link to the profile is not offered.
+          setProfileRefused(true);
+          setFailure({ message: outcome.message });
+          return;
+        }
         setFailure({
-          message: typeof data.error === 'string' && data.error ? data.error : 'Could not publish this post. Try again.',
-          ...(typeof data.actionHref === 'string' ? { actionHref: data.actionHref } : {}),
-          ...(typeof data.actionLabel === 'string' ? { actionLabel: data.actionLabel } : {}),
+          message: outcome.message,
+          ...(outcome.actionHref ? { actionHref: outcome.actionHref } : {}),
+          ...(outcome.actionLabel ? { actionLabel: outcome.actionLabel } : {}),
         });
         return;
       }
       // The post made is this composer's post: a new set of creations is a new post.
       idempotencyKey.current = null;
-      router.push(data.showcasePath ?? '/creations?view=posts');
+      setDone(true);
+      forgetCreationsWorkspaceCache(session.user?.id);
+      if (outcome.notice) pushToast({ tone: 'info', message: outcome.notice });
+      router.replace(outcome.path);
     } catch {
       setFailure({ message: 'Could not reach the server. Check your connection and try again.' });
     } finally {
@@ -210,7 +279,7 @@ export default function PostTogetherComposer({
           className="ui-focus-ring inline-flex min-h-11 items-center gap-2 rounded-full pr-3 text-sm font-semibold text-[var(--ui-text-muted)] transition hover:text-[var(--ui-text-primary)]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          {editing ? 'Back to post' : 'Back to Studio'}
+          {editing && returnTo.startsWith('/showcase/') ? 'Back to post' : 'Back to Studio'}
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight text-[var(--ui-text-primary)] sm:text-3xl">
           {editing ? MULTI_CREATION_WORDS.editHeading : MULTI_CREATION_WORDS.postTogether}
@@ -342,15 +411,20 @@ export default function PostTogetherComposer({
         </div>
 
         <div className="mt-4">
-          <label htmlFor="post-together-description" className="text-sm font-semibold text-[var(--ui-text-primary)]">
-            Caption <span className="font-normal text-[var(--ui-text-faint)]">(optional)</span>
-          </label>
+          <div className="flex items-baseline justify-between gap-3">
+            <label htmlFor="post-together-story" className="text-sm font-semibold text-[var(--ui-text-primary)]">
+              Story <span className="font-normal text-[var(--ui-text-faint)]">(optional)</span>
+            </label>
+            <span className="text-xs tabular-nums text-[var(--ui-text-faint)]">{story.length}/{STORY_MAX_LENGTH}</span>
+          </div>
           <textarea
-            id="post-together-description"
-            ref={descriptionRef}
-            value={description}
+            id="post-together-story"
+            ref={storyRef}
+            value={story}
             rows={3}
-            onChange={(event) => setDescription(event.target.value)}
+            maxLength={STORY_MAX_LENGTH}
+            placeholder="Share the idea, process, or story behind it…"
+            onChange={(event) => setStory(event.target.value.slice(0, STORY_MAX_LENGTH))}
             className="mt-2 w-full resize-y rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-4 py-3 text-sm leading-6 text-[var(--ui-text-primary)] outline-none transition focus:border-[var(--ui-focus)]"
           />
         </div>
@@ -386,6 +460,28 @@ export default function PostTogetherComposer({
           </div>
         </fieldset>
 
+        {/* The post composer's own switch and words. A creation marked mature on its own post marks
+            this one whatever is sent, so the box says so and takes no change. */}
+        <label
+          className={`mt-4 flex min-h-11 items-start gap-3 rounded-2xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] p-3 text-sm text-[var(--ui-text-secondary)] ${matureLocked ? '' : 'cursor-pointer'}`}
+        >
+          <input
+            type="checkbox"
+            checked={isNsfw || matureLocked}
+            disabled={matureLocked || publishing}
+            onChange={(event) => setIsNsfw(event.target.checked)}
+            className="mt-1"
+          />
+          <span>
+            <span className="block font-semibold text-[var(--ui-text-primary)]">Mark as NSFW / mature</span>
+            <span className="mt-1 block text-[var(--ui-text-muted)]">
+              {matureLocked
+                ? MULTI_CREATION_WORDS.matureFromCreation
+                : 'Cover this post’s media and text until viewers choose to reveal it. Community rules still apply.'}
+            </span>
+          </span>
+        </label>
+
         <p className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] p-3 text-sm text-[var(--ui-text-secondary)]">
           <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ui-accent-commerce)]" aria-hidden="true" />
           <span>
@@ -408,6 +504,23 @@ export default function PostTogetherComposer({
           </div>
         ) : null}
 
+        {needsPublicIdentity ? (
+          <div className="mt-4">
+            <PublicIdentityFields
+              idPrefix="post-together-identity"
+              value={identity}
+              errors={identityErrors}
+              disabled={publishing || done}
+              accessToken={session?.access_token}
+              savedUsername={profile?.username}
+              onChange={(next) => {
+                setIdentityEdits(next);
+                setIdentityErrors({});
+              }}
+            />
+          </div>
+        ) : null}
+
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -416,10 +529,10 @@ export default function PostTogetherComposer({
             data-testid="post-together-publish"
             className="ui-button ui-button-primary ui-focus-ring font-extrabold disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {publishing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+            {publishing || done ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
             {editing
-              ? publishing ? 'Saving…' : MULTI_CREATION_WORDS.saveChanges
-              : publishing ? 'Posting…' : MULTI_CREATION_WORDS.postTogether}
+              ? publishing || done ? 'Saving…' : MULTI_CREATION_WORDS.saveChanges
+              : publishing || done ? 'Posting…' : MULTI_CREATION_WORDS.postTogether}
           </button>
           <Link href={returnTo} className="ui-button ui-button-ghost ui-focus-ring">
             {MULTI_CREATION_WORDS.cancel}

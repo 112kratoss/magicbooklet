@@ -1,8 +1,10 @@
 import {
-  MULTI_CREATION_FORM_FIELD,
   MULTI_CREATION_MAX_ITEMS,
   MULTI_CREATION_MIN_ITEMS,
   MULTI_CREATION_WORDS,
+  multiCreationCreateFields,
+  multiCreationStory,
+  multiCreationUpdateBody,
   suggestMultiCreationTitle,
   type PostMediaCreation,
 } from './multi-creation-post-policy/multi-creation-post-policy';
@@ -59,11 +61,7 @@ export function suggestPostTogetherTitle(items: readonly PostTogetherItem[], max
   return suggestMultiCreationTitle(items.map((item) => item.creation.modelLabel)).slice(0, maxLength);
 }
 
-/**
- * What a create sends: the creations' ids in order, the words, the mature mark and who can see
- * the post. The Story is the post's text (`body`), as the post composer sends its own: the field
- * the server holds to the same 2,000 characters and Home and the reel draw.
- */
+/** What a create sends, as a form: the shared rule's fields (`multiCreationCreateFields`). */
 export function buildPostTogetherFormData(draft: {
   generationIds: readonly string[];
   title: string;
@@ -71,40 +69,16 @@ export function buildPostTogetherFormData(draft: {
   visibility: PostVisibilityChoice;
   isNsfw: boolean;
 }): FormData {
-  const story = draft.story.trim();
   const formData = new FormData();
-  formData.append(MULTI_CREATION_FORM_FIELD, JSON.stringify(draft.generationIds));
-  formData.append('title', draft.title.trim());
-  if (story) formData.append('body', story);
-  formData.append('visibility', draft.visibility);
-  formData.append('isNsfw', String(draft.isNsfw));
-  formData.append('postFormat', story ? 'mixed' : 'media');
+  for (const [name, value] of Object.entries(multiCreationCreateFields(draft))) formData.append(name, value);
   return formData;
 }
 
-/**
- * What an edit sends: a missing key keeps what is stored, so the media and the recipe stay. The
- * Story is the post's text; a caption kept from before it was sent that way moves into it.
- */
-export function buildPostTogetherUpdate(draft: {
-  title: string;
-  story: string;
-  visibility: PostVisibilityChoice;
-  isNsfw: boolean;
-}): { title: string; body: string | null; description: null; visibility: PostVisibilityChoice; isNsfw: boolean } {
-  return {
-    title: draft.title.trim(),
-    body: draft.story.trim() || null,
-    description: null,
-    visibility: draft.visibility,
-    isNsfw: draft.isNsfw,
-  };
-}
+/** What an edit sends: the shared rule's body (`multiCreationUpdateBody`). */
+export const buildPostTogetherUpdate = multiCreationUpdateBody;
 
-/** The Story an edit opens on: the post's text, or the caption of a post made before it was sent as text. */
-export function postTogetherStory(post: { body?: string | null; description?: string | null }): string {
-  return (post.body ?? '').trim() || (post.description ?? '').trim();
-}
+/** The Story an edit opens on (`multiCreationStory`). */
+export const postTogetherStory = multiCreationStory;
 
 /**
  * What the composer draws of its read of the creations. Once read, the composer stays: the read

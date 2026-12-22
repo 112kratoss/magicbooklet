@@ -164,6 +164,60 @@ export function multiCreationSelectionState(count: number): { canPost: boolean; 
   };
 }
 
+// ─── What the composers send ────────────────────────────────────────────────
+
+/** Who can see a post, as the composers' three choices store it. */
+type MultiCreationVisibility = 'public' | 'unlisted' | 'private';
+
+/**
+ * The form fields of a create (`POST /api/posts`), the same from both composers: the creations'
+ * ids in order, the title, who sees the post and the mature mark. The Story is the post's text
+ * (`body`), as the post composers send their own, so it has the 2,000 characters its field shows
+ * and is drawn wherever a post's text is; a post with text is `mixed`, one without is `media`.
+ */
+export function multiCreationCreateFields(draft: {
+  generationIds: readonly string[];
+  title: string;
+  story: string;
+  visibility: MultiCreationVisibility;
+  isNsfw: boolean;
+}): Record<string, string> {
+  const story = draft.story.trim();
+  return {
+    [MULTI_CREATION_FORM_FIELD]: JSON.stringify(draft.generationIds),
+    title: draft.title.trim(),
+    ...(story ? { body: story } : {}),
+    visibility: draft.visibility,
+    isNsfw: String(draft.isNsfw),
+    postFormat: story ? 'mixed' : 'media',
+  };
+}
+
+/**
+ * The body of an edit (`PUT /api/posts/[id]`): the words, the mark and who sees the post. A
+ * missing key keeps what is stored, so the media and the recipe stay. A caption kept from before
+ * the Story was sent as text moves into it.
+ */
+export function multiCreationUpdateBody(draft: {
+  title: string;
+  story: string;
+  visibility: MultiCreationVisibility;
+  isNsfw: boolean;
+}): { title: string; body: string | null; description: null; visibility: MultiCreationVisibility; isNsfw: boolean } {
+  return {
+    title: draft.title.trim(),
+    body: draft.story.trim() || null,
+    description: null,
+    visibility: draft.visibility,
+    isNsfw: draft.isNsfw,
+  };
+}
+
+/** The Story an edit opens on: the post's text, or the caption of a post made before it was sent as text. */
+export function multiCreationStory(post: { body?: string | null; description?: string | null }): string {
+  return (post.body ?? '').trim() || (post.description ?? '').trim();
+}
+
 // ─── The server's refusals ──────────────────────────────────────────────────
 
 /** The stable codes `POST /api/posts` refuses a multi-creation publish with. */

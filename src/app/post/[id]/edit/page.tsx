@@ -11,7 +11,8 @@ import type { EditablePostDraft } from '@/app/post/new/post-editor-types';
 import NewPostClient from '@/app/post/new/NewPostClient';
 import PostTogetherComposer from '@/app/post/new/PostTogetherComposer';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
-import { MULTI_CREATION_WORDS } from '../../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { postTogetherEditorReturnPath } from '@/lib/post-together-submit';
+import { MULTI_CREATION_WORDS, multiCreationStory } from '../../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { readPostVisibilityChoice } from '../../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 type EditPostPageProps = {
@@ -131,11 +132,15 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
         <PostTogetherComposer
           initialItems={toCreationStripItems(post)}
           initialTitle={post.rawTitle ?? post.title ?? ''}
-          returnTo={`/showcase/${post.id}`}
+          // The post's page is not served for a private or an archived post, so those go back to
+          // Studio's posts; the place the editor was opened from wins where the address names it.
+          returnTo={postTogetherEditorReturnPath(post, firstValue(resolvedSearchParams.returnTo))}
+          initialPublicIdentity={getServerPublicIdentity(auth)}
           editing={{
             postId: post.id,
-            description: post.description ?? '',
+            story: multiCreationStory(post),
             visibility: readPostVisibilityChoice(post.visibility),
+            isNsfw: post.isNsfw === true,
           }}
         />
       </AuthProvider>
