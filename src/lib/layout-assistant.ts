@@ -244,13 +244,19 @@ export interface LayoutAssistantPricing {
 }
 
 /**
- * THE ONE SWITCH. The owner's to set (a markup, a minimum, a flat fallback) before anyone can
- * reach the assistant, and nothing else has to change with it: while it is null the route answers
+ * THE ONE SWITCH, and the price. The owner's, 2026-12-22: "3× (about 4 credits)". A message costs
+ * three times what the calls that came back used at Kie, rounded up, at least 1 credit, with no
+ * cap of its own (the worst case a message can use is the only ceiling). A call that came back and
+ * names no cost counts as 1.2 Kie credits, the measured median of a message (1.19), which is 4
+ * credits at three times.
+ *
+ * To close the assistant again, set this to null and nothing else: the route then answers
  * `LAYOUT_ASSISTANT_NOT_READY` (503) before it reads a layout, asks a model or holds a credit, and
- * the studio shows no way to the panel (`layoutAssistantIsOffered`). The ledger is wired
- * (layout-assistant-usage.ts); only this is missing.
+ * the studio shows no way to the panel (`layoutAssistantIsOffered`). No test has to change with
+ * it: the pin of the price (layout-assistant.test.ts) skips itself while this is null, and the
+ * tests that hold the route closed run again. A change of the three numbers does fail the pin.
  */
-export const LAYOUT_ASSISTANT_PRICING: LayoutAssistantPricing | null = null;
+export const LAYOUT_ASSISTANT_PRICING: LayoutAssistantPricing | null = { markup: 3, minimumCredits: 1, fallbackKieCredits: 1.2 };
 
 /**
  * The second switch, beside the price: whether a message that is charged also pays for a call of

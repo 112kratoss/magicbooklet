@@ -81,7 +81,7 @@ function Entry({
           </ul>
         </div>
       ) : null}
-      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp ? (
+      {entry.credits !== undefined || (entry.undoable && canUndo) || entry.retry || entry.topUp || entry.link ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {entry.credits !== undefined ? (
             <Text as="span" variant="caption" className="text-[var(--ui-text-muted)]">
@@ -114,6 +114,11 @@ function Entry({
           {entry.topUp ? (
             <Button variant="ghost" onClick={() => assistant.topUp()}>
               {WORDS.topUp}
+            </Button>
+          ) : null}
+          {entry.link ? (
+            <Button variant="secondary" href={entry.link.href}>
+              {entry.link.label}
             </Button>
           ) : null}
         </div>
@@ -216,6 +221,9 @@ function Panel({
           <div className="flex flex-col gap-2">
             <Text variant="bodySm" className="text-[var(--ui-text-secondary)]">
               {WORDS.intro}
+            </Text>
+            <Text variant="caption" className="text-[var(--ui-text-muted)]">
+              <span data-layout-assistant-price>{WORDS.price}</span>
             </Text>
             {WORDS.examples.map((example) => (
               // The app's secondary button with a look only this panel has (a sentence over two

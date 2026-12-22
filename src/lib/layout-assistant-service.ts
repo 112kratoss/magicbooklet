@@ -329,6 +329,8 @@ export async function answerLayoutAssistantMessage({
   let calls = 0;
   /** Calls given up at their timeout: Kie may write them on, and bill them. */
   let abandoned = 0;
+  /** What the given-up calls nobody is charged for can have cost, by our estimate, in Kie credits. */
+  let absorbed = 0;
   /** Asks the writers in order until one answers, within the message's calls and time. */
   const askInOrder = async (order: readonly LayoutAssistantWriterId[], user: string) => {
     for (const writer of order) {
@@ -340,6 +342,7 @@ export async function answerLayoutAssistantMessage({
       if (!answered.ok) {
         const named = answered.creditsConsumed ?? null;
         let countedAs = 0;
+        let absorbedNow = 0;
         if (named !== null) {
           // An answer that could not be used (cut short, no text) and that Kie names a cost for: it is billed.
           const use = layoutAssistantCallUse({ writer, creditsConsumed: named, pricing });
@@ -350,12 +353,25 @@ export async function answerLayoutAssistantMessage({
           // counted for the route's allowance whatever the message's end. Whether a message that is
           // charged also pays our estimate of it is the owner's switch, and no unless they say so.
           abandoned++;
+          const estimate = layoutAssistantGivenUpCallKieCredits(writer, { promptBytes: layoutAssistantPromptBytes(system, user), waitedSeconds: timeoutMs / 1000 });
           if (chargeGivenUpCalls) {
-            countedAs = layoutAssistantGivenUpCallKieCredits(writer, { promptBytes: layoutAssistantPromptBytes(system, user), waitedSeconds: timeoutMs / 1000 });
+            countedAs = estimate;
             uses.push({ writer, kieCredits: countedAs, source: 'given_up' });
+          } else {
+            // Ours to carry, and written down as the estimate it was decided on: Kie names no figure for it.
+            absorbedNow = estimate;
+            absorbed += estimate;
           }
         }
-        logBackendError('layout_assistant_call_failed', { writer, failure: answered.failure, status: answered.status, call: calls, creditsConsumed: named, countedAs });
+        logBackendError('layout_assistant_call_failed', {
+          writer,
+          failure: answered.failure,
+          status: answered.status,
+          call: calls,
+          creditsConsumed: named,
+          countedAs,
+          ...(absorbedNow > 0 ? { absorbedKieCredits: absorbedNow } : {}),
+        });
         continue;
       }
       const use = layoutAssistantCallUse({ writer, creditsConsumed: answered.creditsConsumed, pricing });
@@ -386,6 +402,8 @@ export async function answerLayoutAssistantMessage({
       outcome,
       calls,
       givenUp: abandoned,
+      // An estimate, in Kie credits, of the given-up calls nobody was charged for.
+      ...(absorbed > 0 ? { absorbedKieCredits: absorbed } : {}),
       countedFor: uses.map((use) => use.writer),
       kieCredits: uses.reduce((sum, use) => sum + use.kieCredits, 0),
       costKnownBy: uses.map((use) => use.source),
