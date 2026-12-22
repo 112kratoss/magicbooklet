@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { logBackendInfo } from '@/lib/backend-logger';
+
 export class AiUsageLedgerError extends Error {
   status: number;
   code:
@@ -56,6 +58,45 @@ export type AiUsageSettlementResult = {
   status: 'succeeded' | 'already_succeeded' | 'refunded' | 'already_refunded';
   eventId: string;
   settled: boolean;
+  remainingCredits: number | null;
+};
+
+export type HeldAiUsageLedgerStartInput = Omit<AiUsageLedgerStartInput, 'cost'> & {
+  /** The most the request can cost, in whole credits: what it uses above this is never charged. */
+  maxCost: number;
+};
+
+/**
+ * A charge that holds credits until what was used is known (`startHeldAiUsageLedger`). It has no
+ * `cost`, so `markAiUsageSucceeded`, which would keep the whole hold, does not take it.
+ */
+export type HeldAiUsageLedger = {
+  eventId: string;
+  userId: string;
+  /** What left the balance: `maxCost`, or the whole balance where that was smaller. */
+  heldCredits: number;
+  /** The balance less the hold. What the person has once it settles is the settlement's to say. */
+  remainingCredits: number;
+  idempotentReplay?: false;
+};
+
+/** The answer to a repeat of a held request that already settled: nothing is held or charged again. */
+export type HeldAiUsageReplay = {
+  eventId: string;
+  userId: string;
+  chargedCredits: number;
+  remainingCredits: number;
+  idempotentReplay: true;
+  responsePayload: Record<string, unknown>;
+};
+
+export type HeldAiUsageSettlementResult = {
+  status: 'succeeded' | 'already_succeeded';
+  eventId: string;
+  settled: boolean;
+  heldCredits: number;
+  chargedCredits: number;
+  returnedCredits: number;
   remainingCredits: number | null;
 };
 
@@ -147,7 +188,9 @@ export async function readCreditBalance(client: SupabaseClient, userId: string):
   return typeof credits === 'number' ? credits : 0;
 }
 
-export function buildAiUsageReplayResponse(ledger: AiUsageLedger): Record<string, unknown> {
+export function buildAiUsageReplayResponse(
+  ledger: Pick<AiUsageLedger, 'remainingCredits' | 'responsePayload'>,
+): Record<string, unknown> {
   return {
     ...(ledger.responsePayload ?? {}),
     remainingCredits: ledger.remainingCredits,
@@ -192,21 +235,67 @@ export async function startAiUsageLedger(
   client: SupabaseClient,
   input: AiUsageLedgerStartInput,
 ): Promise<AiUsageLedger> {
-  const clientRequestKeyHash = input.idempotencyKey
-    ? hashAiUsageLedgerIdempotencyKey(input.userId, input.feature, input.idempotencyKey)
-    : null;
-
   const { data, error } = await client.rpc('start_ai_usage_event', {
     p_user_id: input.userId,
     p_cost: input.cost,
+    ...startRequestParams(input),
+  });
+
+  return readAiUsageStart(data, error, {
+    userId: input.userId,
+    cost: input.cost,
+    insufficientCredits: `Insufficient credits. This action costs ${input.cost} credits.`,
+  });
+}
+
+/**
+ * Starts a charge that is settled for what was used: holds `maxCost`, or the whole balance where
+ * that is smaller, and is refused with nothing to hold. The hold is out of the balance until
+ * `settleHeldAiUsageLedger` charges it or `refundAiUsageLedger` gives it all back, and the sweep of
+ * charges left pending gives it back after ten minutes (`stale-ai-usage-refunds.ts`), so a request
+ * settles well inside that. Neither a refusal nor a repeat says how much was held.
+ */
+export async function startHeldAiUsageLedger(
+  client: SupabaseClient,
+  input: HeldAiUsageLedgerStartInput,
+): Promise<HeldAiUsageLedger | HeldAiUsageReplay> {
+  const { data, error } = await client.rpc('start_held_ai_usage_event', {
+    p_user_id: input.userId,
+    p_max_cost: input.maxCost,
+    ...startRequestParams(input),
+  });
+
+  const { cost, eventId, remainingCredits, responsePayload, userId } = readAiUsageStart(data, error, {
+    userId: input.userId,
+    // The least it holds: a refusal names no more than this.
+    cost: 1,
+    insufficientCredits: 'Insufficient credits.',
+  });
+
+  return responsePayload
+    ? { eventId, userId, chargedCredits: cost, remainingCredits, idempotentReplay: true, responsePayload }
+    : { eventId, userId, heldCredits: cost, remainingCredits };
+}
+
+function startRequestParams(input: Omit<AiUsageLedgerStartInput, 'cost'>) {
+  return {
     p_feature: input.feature,
     p_provider: input.provider,
     p_model: input.model,
     p_medium: input.medium,
     p_input_prompt: input.inputPrompt,
-    p_client_request_key_hash: clientRequestKeyHash,
-  });
+    p_client_request_key_hash: input.idempotencyKey
+      ? hashAiUsageLedgerIdempotencyKey(input.userId, input.feature, input.idempotencyKey)
+      : null,
+  };
+}
 
+/** Reads either start's answer. They are the same answers: a held start is a fixed one that sized its own cost. */
+function readAiUsageStart(
+  data: unknown,
+  error: unknown,
+  input: { userId: string; cost: number; insufficientCredits: string },
+): AiUsageLedger {
   if (error || !isRecord(data)) {
     throw new AiUsageLedgerError(
       errorMessage(error, 'Failed to start AI usage.'),
@@ -238,7 +327,7 @@ export async function startAiUsageLedger(
 
   if (status === 'insufficient_credits') {
     throw new AiUsageLedgerError(
-      `Insufficient credits. This action costs ${input.cost} credits.`,
+      input.insufficientCredits,
       402,
       'INSUFFICIENT_CREDITS',
       typeof data.required_credits === 'number' ? data.required_credits : input.cost,
@@ -321,9 +410,10 @@ export async function markAiUsageSucceeded(
   });
 }
 
+/** Gives a charge back whole: a fixed one's cost, or all a held one holds. */
 export async function refundAiUsageLedger(
   client: SupabaseClient,
-  ledger: AiUsageLedger,
+  ledger: Pick<AiUsageLedger, 'eventId'>,
   error: unknown,
 ): Promise<AiUsageSettlementResult> {
   return settleAiUsageLedger(client, ledger, {
@@ -332,9 +422,62 @@ export async function refundAiUsageLedger(
   });
 }
 
+/**
+ * Charges a held request for what it used and gives the rest of the hold back, in one step. More
+ * than was held is charged as the hold. A repeat answers the figures the first one settled, and
+ * moves nothing.
+ */
+export async function settleHeldAiUsageLedger(
+  client: SupabaseClient,
+  ledger: HeldAiUsageLedger,
+  used: {
+    /** In whole credits. Turning the provider's figure into them, and rounding it, is the caller's. */
+    actualCost: number;
+    outputText: string;
+    responsePayload?: Record<string, unknown>;
+  },
+): Promise<HeldAiUsageSettlementResult> {
+  // A figure that is missing or a fraction is a fault of the caller's, never a price to guess at.
+  if (!Number.isInteger(used.actualCost) || used.actualCost < 0) {
+    throw new AiUsageLedgerError(
+      'AI usage can only be settled for a whole number of credits.',
+      500,
+      'USAGE_EVENT_FAILED',
+    );
+  }
+
+  const data = await sendSettlement(client, ledger.eventId, ['succeeded', 'already_succeeded'], 'settle_held_ai_usage_event', {
+    p_event_id: ledger.eventId,
+    p_actual_cost: used.actualCost,
+    p_output_text: used.outputText.slice(0, 5000),
+    p_response_payload: used.responsePayload ?? null,
+  });
+
+  const result: HeldAiUsageSettlementResult = {
+    status: data.status as HeldAiUsageSettlementResult['status'],
+    eventId: ledger.eventId,
+    settled: data.settled === true,
+    heldCredits: data.held_credits as number,
+    chargedCredits: data.charged_credits as number,
+    returnedCredits: data.returned_credits as number,
+    remainingCredits: typeof data.remaining_credits === 'number' ? data.remaining_credits : null,
+  };
+
+  // The difference is ours to bear, so a hold that was too small is worth knowing of.
+  if (result.settled && used.actualCost > result.heldCredits) {
+    logBackendInfo('ai_usage_above_hold', {
+      eventId: ledger.eventId,
+      heldCredits: result.heldCredits,
+      actualCost: used.actualCost,
+    });
+  }
+
+  return result;
+}
+
 async function settleAiUsageLedger(
   client: SupabaseClient,
-  ledger: AiUsageLedger,
+  ledger: Pick<AiUsageLedger, 'eventId'>,
   settlement: {
     outcome: 'succeeded' | 'refunded';
     outputText?: string;
@@ -342,16 +485,40 @@ async function settleAiUsageLedger(
     errorMessage?: string;
   },
 ): Promise<AiUsageSettlementResult> {
+  const acceptedStatuses = settlement.outcome === 'succeeded'
+    ? ['succeeded', 'already_succeeded']
+    : ['refunded', 'already_refunded'];
+
+  const data = await sendSettlement(client, ledger.eventId, acceptedStatuses, 'settle_ai_usage_event', {
+    p_event_id: ledger.eventId,
+    p_outcome: settlement.outcome,
+    p_output_text: settlement.outputText?.slice(0, 5000) ?? null,
+    p_response_payload: settlement.responsePayload ?? null,
+    p_error_message: settlement.errorMessage?.slice(0, 1000) ?? null,
+  });
+
+  return {
+    status: data.status as AiUsageSettlementResult['status'],
+    eventId: ledger.eventId,
+    settled: data.settled === true,
+    remainingCredits: typeof data.remaining_credits === 'number'
+      ? data.remaining_credits
+      : null,
+  };
+}
+
+/** Sends a settlement and returns the database's answer, or throws where it was not applied. */
+async function sendSettlement(
+  client: SupabaseClient,
+  eventId: string,
+  acceptedStatuses: string[],
+  fn: 'settle_ai_usage_event' | 'settle_held_ai_usage_event',
+  params: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
   let rpcResult: Awaited<ReturnType<SupabaseClient['rpc']>>;
 
   try {
-    rpcResult = await client.rpc('settle_ai_usage_event', {
-      p_event_id: ledger.eventId,
-      p_outcome: settlement.outcome,
-      p_output_text: settlement.outputText?.slice(0, 5000) ?? null,
-      p_response_payload: settlement.responsePayload ?? null,
-      p_error_message: settlement.errorMessage?.slice(0, 1000) ?? null,
-    });
+    rpcResult = await client.rpc(fn, params);
   } catch (error) {
     throw new AiUsageLedgerError(
       errorMessage(error, 'Failed to settle AI usage.'),
@@ -370,11 +537,7 @@ async function settleAiUsageLedger(
   }
 
   const status = typeof data.status === 'string' ? data.status : '';
-  const acceptedStatuses = settlement.outcome === 'succeeded'
-    ? ['succeeded', 'already_succeeded']
-    : ['refunded', 'already_refunded'];
-
-  if (!acceptedStatuses.includes(status) || data.event_id !== ledger.eventId) {
+  if (!acceptedStatuses.includes(status) || data.event_id !== eventId) {
     const currentStatus = typeof data.current_status === 'string'
       ? ` Current state: ${data.current_status}.`
       : '';
@@ -385,12 +548,5 @@ async function settleAiUsageLedger(
     );
   }
 
-  return {
-    status: status as AiUsageSettlementResult['status'],
-    eventId: ledger.eventId,
-    settled: data.settled === true,
-    remainingCredits: typeof data.remaining_credits === 'number'
-      ? data.remaining_credits
-      : null,
-  };
+  return data;
 }

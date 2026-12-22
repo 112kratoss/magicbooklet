@@ -17,7 +17,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(16);
+select plan(18);
 
 -- ─── Fixture ─────────────────────────────────────────────────────────────────
 
@@ -51,7 +51,22 @@ values
   ('0000f15a-0000-4000-9002-000000000003'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
    'caption', 'kie', 'gpt', 0, 'succeeded', now() - interval '3 hours'),
   ('0000f15a-0000-4000-9002-000000000004'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
-   'caption', 'kie', 'gpt', 7, 'succeeded', now() - interval '30 hours');
+   'caption', 'kie', 'gpt', 7, 'succeeded', now() - interval '30 hours'),
+  -- A fixed charge counts whatever became of it.
+  ('0000f15a-0000-4000-9002-000000000005'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
+   'prompt-assist', 'kie', 'gpt', 5, 'pending', now() - interval '1 hour'),
+  ('0000f15a-0000-4000-9002-000000000006'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
+   'prompt-assist', 'kie', 'gpt', 9, 'refunded', now() - interval '2 hours');
+
+-- A held charge counts once it has settled, at what it charged: of 2,100 held here, 12.
+insert into public.ai_usage_events (id, user_id, feature, provider, model, cost, held_credits, returned_credits, status, created_at)
+values
+  ('0000f15a-0000-4000-9002-000000000007'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
+   'held-chat', 'kie', 'gpt', 900, 900, null, 'pending', now() - interval '1 hour'),
+  ('0000f15a-0000-4000-9002-000000000008'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
+   'held-chat', 'kie', 'gpt', 700, 700, null, 'refunded', now() - interval '2 hours'),
+  ('0000f15a-0000-4000-9002-000000000009'::uuid, '0000f15a-0000-4000-9000-000000000001'::uuid,
+   'held-chat', 'kie', 'gpt', 12, 500, 488, 'succeeded', now() - interval '3 hours');
 
 insert into public.provider_dependency_events (id, service_name, outcome, method, timeout_ms, duration_ms, model_id, created_at)
 values
@@ -140,8 +155,20 @@ select is(
 
 select is(
   (select payload -> 'aiUsage' -> 'byFeature' from f15a_result),
-  '{"caption": 0, "prompt-assist": 10}'::jsonb,
-  'a feature whose only event was free keeps its key at 0 rather than disappearing'
+  '{"caption": 0, "held-chat": 12, "prompt-assist": 24}'::jsonb,
+  'a feature whose only event was free keeps its key at 0 rather than disappearing, and a hold is not a spend'
+);
+
+select is(
+  (select payload -> 'aiUsage' -> 'byStatus' from f15a_result),
+  '{"failed": 6, "pending": 5, "refunded": 9, "succeeded": 16}'::jsonb,
+  'a held charge that is running or was refunded counts nothing, where a fixed one counts in full'
+);
+
+select is(
+  (select (payload -> 'aiUsage' ->> 'recentCreditCost')::numeric from f15a_result),
+  36::numeric,
+  'the credits the budget is read against leave the holds out'
 );
 
 select is(

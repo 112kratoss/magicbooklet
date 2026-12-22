@@ -34,6 +34,7 @@ type AiUsageCostRow = {
   feature: string | null;
   status: string | null;
   cost: number | string | null;
+  held_credits?: number | null;
   created_at: string | null;
 };
 
@@ -374,6 +375,16 @@ function buildGenerationSpend(rows: GenerationCostRow[]) {
   };
 }
 
+/**
+ * What a usage row counts as spent. A held charge counts once it has settled, at what it charged:
+ * until then its cost is a hold, and one refunded whole was never charged. The same rule as
+ * get_backend_cost_aggregates (20261222092416).
+ */
+function chargedAiUsageCredits(row: AiUsageCostRow): number {
+  const isHeld = row.held_credits !== null && row.held_credits !== undefined;
+  return isHeld && row.status !== 'succeeded' ? 0 : numericValue(row.cost);
+}
+
 function buildAiUsageSpend(rows: AiUsageCostRow[]) {
   const byFeature: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -383,7 +394,7 @@ function buildAiUsageSpend(rows: AiUsageCostRow[]) {
   for (const row of rows) {
     const feature = row.feature ?? 'unknown';
     const status = row.status ?? 'unknown';
-    const cost = numericValue(row.cost);
+    const cost = chargedAiUsageCredits(row);
     recentCreditCost += cost;
     incrementCost(byFeature, feature, cost);
     incrementCost(byStatus, status, cost);
@@ -927,7 +938,7 @@ async function summarizeFromRawRows(
       .limit(QUERY_LIMIT + 1),
     client
       .from('ai_usage_events')
-      .select('feature,status,cost,created_at')
+      .select('feature,status,cost,held_credits,created_at')
       .gte('created_at', since)
       .limit(QUERY_LIMIT + 1),
     client
