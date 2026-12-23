@@ -303,9 +303,33 @@ vi.mock('@/lib/post-resource-bundles-server', async (importOriginal) => ({
   countGenerationRecipeReferenceItemsByPostId: recipeReferenceCounts,
 }));
 
+// A project's cover as the list reads it, and the creation asked for behind it: the reads are those
+// modules' own to test.
+const projectReads = vi.hoisted(() => ({ cover: null as Record<string, unknown> | null, anchors: vi.fn() }));
+vi.mock('@/lib/post-media', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/post-media')>();
+  return {
+    ...actual,
+    loadPostMediaItemsMap: vi.fn(async (...args: Parameters<typeof actual.loadPostMediaItemsMap>) => (
+      projectReads.cover ? new Map([['project-listing', [projectReads.cover]]]) : actual.loadPostMediaItemsMap(...args)
+    )),
+  };
+});
+vi.mock('@/lib/post-creation-items', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/post-creation-items')>();
+  return {
+    ...actual,
+    loadPostCreationAnchors: vi.fn(async (...args: Parameters<typeof actual.loadPostCreationAnchors>) => (
+      projectReads.cover ? projectReads.anchors(args[1].map((post) => post.id)) : actual.loadPostCreationAnchors(...args)
+    )),
+  };
+});
+
 describe('owner posts', () => {
   beforeEach(() => {
     vi.resetModules();
+    projectReads.cover = null;
+    projectReads.anchors.mockReset();
     createServiceClientMock.mockReset();
     postRows.value = initialPostRows.slice();
     generationRows.value = initialGenerationRows.slice();
@@ -715,6 +739,29 @@ describe('owner posts', () => {
 
       expect(listings.find((post) => post.id === 'creation-listing')?.bundle?.resourceKinds).toEqual(['prompt', 'remix']);
       expect(listings.find((post) => post.id === 'listing-ready')?.bundle?.resourceKinds).toEqual(['prompt']);
+    });
+
+    // Max review of PR 1165: a project with a final cut in front was listed without its Remix here,
+    // and with it in the marketplace.
+    it('lists Remix among the kinds of a project whose final cut is in front', async () => {
+      postRows.value = [
+        listingPost('project-listing', '2026-12-23T00:00:00.000Z', { source_kind: 'magicbooklet' }),
+      ] as unknown as typeof postRows.value;
+      bundleRows.value = [recipe('project-listing', { access_mode: 'free', price_usd_cents: 0, allow_remix: true })];
+      projectReads.cover = { id: 'cut', url: 'https://cdn.example.test/cut.mp4', previewUrl: null, mediaKind: 'video', project: { shotCount: 29, hasFinalCut: true } };
+      const { getOwnerPostList } = await import('@/lib/owner-posts');
+      const kinds = async () => (await getOwnerPostList('user-1'))[0]?.bundle?.resourceKinds;
+      projectReads.anchors.mockResolvedValue(new Map([['project-listing', 'gen-1']]));
+      expect(await kinds()).toEqual(['prompt', 'remix']);
+      expect(projectReads.anchors).toHaveBeenCalledWith(['project-listing']);
+      // With every creation deleted there is nothing to remix.
+      projectReads.anchors.mockResolvedValue(new Map());
+      expect(await kinds()).toEqual(['prompt']);
+      // One without a final cut names its first creation itself: nothing more is asked.
+      projectReads.anchors.mockClear();
+      projectReads.cover = { ...projectReads.cover, creation: { generationId: 'gen-1' } };
+      expect(await kinds()).toEqual(['prompt', 'remix']);
+      expect(projectReads.anchors).toHaveBeenCalledWith([]);
     });
 
     // Recipe reading review B3: a recipe whose creator shares the creation's

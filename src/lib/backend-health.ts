@@ -17,6 +17,7 @@ import {
 } from '@/lib/generation-model-catalog';
 import { loadPublishedGenerationModelCatalog } from '@/lib/generation-model-catalog-store';
 import {
+  CLIPS_A_FEED_WAITS_ON,
   collectBackendQueueAgeHealth,
   type BackendQueueAgeHealth,
   type QueueClient,
@@ -1482,6 +1483,7 @@ export async function collectBackendHealth(
       .select('rendition_status,rendition_attempt_count,created_at')
       .eq('media_kind', 'video')
       .in('rendition_status', ['pending', 'processing', 'failed'])
+      .or(CLIPS_A_FEED_WAITS_ON)
       .order('created_at', { ascending: true })
       .limit(MEDIA_PIPELINE_SAMPLE_LIMIT),
     client

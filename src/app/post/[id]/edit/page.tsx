@@ -148,13 +148,19 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
             visibility: readPostVisibilityChoice(post.visibility),
             isNsfw: post.isNsfw === true,
             finalCut: finalCut ? {
-              mediaKind: finalCut.mediaKind,
-              url: resolvePlaybackUrl(finalCut),
-              posterUrl: finalCut.previewUrl,
-              name: finalCut.originalName,
-              durationSeconds: finalCut.durationSeconds,
+              mediaId: finalCut.id,
+              view: {
+                mediaKind: finalCut.mediaKind,
+                url: resolvePlaybackUrl(finalCut),
+                posterUrl: finalCut.previewUrl,
+                name: finalCut.originalName,
+                durationSeconds: finalCut.durationSeconds,
+              },
             } : null,
-            mediaIds: [...(finalCut ? [finalCut.id] : []), ...post.projectShots.map((shot) => shot.id)],
+            base: [
+              ...(finalCut ? [{ mediaId: finalCut.id, title: null }] : []),
+              ...post.projectShots.map((shot) => ({ mediaId: shot.id, title: shot.shotTitle ?? null })),
+            ],
           }}
         />
       </AuthProvider>

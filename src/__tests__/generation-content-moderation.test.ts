@@ -5,6 +5,8 @@ vi.mock('@/lib/moderation-image-copy', () => ({ moderationImageCopy: vi.fn(async
 
 import {
   MAX_MODERATED_IMAGES,
+  MODERATED_CHARACTERS_PER_REQUEST,
+  MODERATED_TEXTS_PER_REQUEST,
   OPENAI_MODERATION_ENDPOINT,
   OPENAI_MODERATION_MODEL,
   collectProviderImageUrls,
@@ -95,6 +97,48 @@ describe('moderateGenerationContent', () => {
     const minors = vi.fn<FetchImpl>(async () => answer([{ sexual: true, 'sexual/minors': true }]));
     await expect(moderateGenerationContent({ prompts: ['…'], imageUrls: [] }, { apiKey: 'sk', fetchImpl: minors }))
       .resolves.toEqual({ outcome: 'refused', category: 'sexual/minors', input: 'text' });
+  });
+
+  // The loop stopped at the first text rated sexual: with fifty prompts in one check, a later one
+  // rated sexual about a minor was covered as mature and shown instead of refused.
+  it('finds what is rated about a minor in a later text, whatever an earlier one is rated', async () => {
+    const fetchImpl = vi.fn<FetchImpl>(async () => answer([{ sexual: true }, clean, { sexual: true, 'sexual/minors': true }]));
+    await expect(moderateGenerationContent({ prompts: ['one', 'two', 'three'], imageUrls: [] }, { apiKey: 'key', fetchImpl }))
+      .resolves.toEqual({ outcome: 'refused', category: 'sexual/minors', input: 'text' });
+  });
+
+  describe('more text than one request answers in time', () => {
+    const inputs = (fetchImpl: ReturnType<typeof vi.fn<FetchImpl>>) => (
+      fetchImpl.mock.calls.map((_, call) => requestBody(fetchImpl, call).input as string[])
+    );
+
+    it('goes in several requests, each within bounds, and none of it is left out', async () => {
+      const fetchImpl = vi.fn<FetchImpl>(async (_url, init) => (
+        answer((JSON.parse(String(init?.body)) as { input: string[] }).input.map(() => clean))
+      ));
+      const long = Array.from({ length: 29 }, (_, index) => `${index}`.padEnd(5_400, '.'));
+      const titles = Array.from({ length: 50 }, (_, index) => `Shot ${index}`);
+      const tooLong = 'x'.repeat(MODERATED_CHARACTERS_PER_REQUEST + 1);
+      await expect(moderateGenerationContent({ prompts: [...long, tooLong, ...titles], imageUrls: [] }, { apiKey: 'key', fetchImpl }))
+        .resolves.toEqual({ outcome: 'allowed' });
+      expect(inputs(fetchImpl).flat()).toEqual([...long, tooLong, ...titles]);
+      for (const texts of inputs(fetchImpl)) {
+        expect(texts.length).toBeLessThanOrEqual(MODERATED_TEXTS_PER_REQUEST);
+        if (texts.length > 1) expect(texts.join('').length).toBeLessThanOrEqual(MODERATED_CHARACTERS_PER_REQUEST);
+      }
+    });
+
+    it('is unchecked when one of the requests fails, and refused when another one refuses', async () => {
+      const prompts = Array.from({ length: MODERATED_TEXTS_PER_REQUEST * 2 }, (_, index) => `text ${index}`);
+      const second = (categories: ModerationCategories) => vi.fn<FetchImpl>(async (_url, init) => {
+        const { input } = JSON.parse(String(init?.body)) as { input: string[] };
+        return input.includes('text 0') ? new Response('{}', { status: 429 }) : answer(input.map(() => categories));
+      });
+      await expect(moderateGenerationContent({ prompts, imageUrls: [] }, { apiKey: 'key', fetchImpl: second(clean) }))
+        .resolves.toMatchObject({ outcome: 'unchecked', textUnchecked: true, reason: 'OpenAI moderation answered 429' });
+      await expect(moderateGenerationContent({ prompts, imageUrls: [] }, { apiKey: 'key', fetchImpl: second({ sexual: true }) }))
+        .resolves.toEqual({ outcome: 'refused', category: 'sexual', input: 'text' });
+    });
   });
 
   it('refuses a picture OpenAI flags as sexual', async () => {

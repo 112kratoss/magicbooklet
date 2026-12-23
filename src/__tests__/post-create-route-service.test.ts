@@ -478,12 +478,12 @@ describe('createOwnerPostForRoute', () => {
       const publishPreparedPost = vi.fn(async ({ postId, ownerUserId }: { postId: string; ownerUserId: string }) => {
         await released;
         if (outcome === 'failed') return { ok: false as const, status: 500 as const, body: { error: 'Failed to prepare uploaded media.' } };
-        database.db.posts.push({ id: postId, user_id: ownerUserId, visibility: outcome === 'draft' ? 'private' : 'public', post_format: 'media', created_at: new Date(NOW).toISOString(), tombstoned_at: null });
+        database.db.posts.push({ id: postId, user_id: ownerUserId, visibility: outcome === 'draft' ? 'private' : 'public', is_nsfw: false, post_format: 'media', created_at: new Date(NOW).toISOString(), tombstoned_at: null });
         database.db.post_media.push({ post_id: postId });
         if (outcome === 'draft') {
           return { ok: false as const, status: 500 as const, body: { error: 'Your post was saved as a private draft, but publishing failed. Open it from your posts to publish again.' } };
         }
-        return { ok: true as const, body: { success: true as const, postId, visibility: 'public' as const, showcasePath: `/showcase/${postId}`, ownerPath: `/post/${postId}/edit`, resourceBundlePath: `/showcase/${postId}#recipe`, resourceBundleStatus: null } };
+        return { ok: true as const, body: { success: true as const, postId, visibility: 'public' as const, isNsfw: false, showcasePath: `/showcase/${postId}`, ownerPath: `/post/${postId}/edit`, resourceBundlePath: `/showcase/${postId}#recipe`, resourceBundleStatus: null } };
       });
       return { publishPreparedPost, release };
     }
@@ -638,6 +638,16 @@ describe('createOwnerPostForRoute', () => {
       }
       expect(database.db.posts[0].visibility).toBe(stored);
       expect(publish).not.toHaveBeenCalled();
+    });
+
+    // Its content check, or a creation of it, covered it: the composer has to hear that from a retry too.
+    it('says of a post that went out covered that it is', async () => {
+      const database = memoryDatabase();
+      const first = heldPublish(database);
+      first.release();
+      await create(database, first.publishPreparedPost);
+      database.db.posts[0].is_nsfw = true;
+      expect(await create(database, vi.fn())).toMatchObject({ ok: true, body: { isNsfw: true } });
     });
 
     // A post made private, then the same key sent again asking for public: it stays private.

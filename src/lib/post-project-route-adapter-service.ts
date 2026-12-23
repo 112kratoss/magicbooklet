@@ -12,8 +12,8 @@ import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { createServiceClient, createUserClient } from '@/lib/server-helpers';
 
 /**
- * `PUT /api/posts/[postId]/project` (owner, 2026-12-23): a project's shots, in order and titled,
- * and its final cut, saved together by its creator (`post-project-service.ts`).
+ * `PUT /api/posts/[postId]/project` (owner, 2026-12-23): a project saved whole by its creator, its
+ * shots, its final cut, its words and who sees it together (`post-project-service.ts`).
  */
 
 type RouteContext = { params: Promise<{ postId: string }> };

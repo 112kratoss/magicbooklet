@@ -40,6 +40,7 @@ function creation(id: string, overrides: Row = {}): Row {
     category: 'image',
     output_url: `generated_images/${userId}/${id}.png`,
     preview_url: `generated_images/${userId}/${id}.preview.webp`,
+    title: null,
     prompt: `prompt of ${id}`,
     cost: 12,
     preview_width: 1024,

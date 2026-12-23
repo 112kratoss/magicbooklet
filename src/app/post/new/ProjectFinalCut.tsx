@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState, type DragEvent } from 'react';
-import { Clapperboard, Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { Clapperboard, Loader2, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 
 import { clipLengthLabel, PROJECT_WORDS } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
@@ -41,9 +41,12 @@ const FOCUS_RING = 'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(-
 
 export default function ProjectFinalCut({ finalCut, disabled }: { finalCut: FinalCutHandle; disabled: boolean }) {
   const id = useId();
-  const { cut, isReading, refusal } = finalCut;
+  const { cut, saved, isReading, refusal } = finalCut;
   const [isOver, setIsOver] = useState(false);
   const take = (file: File) => void finalCut.choose(file);
+  // A file chosen here in place of the project's own: taking it off goes back to that one.
+  const replaces = saved !== null && cut !== null && cut.status !== 'kept';
+  const removeLabel = replaces ? PROJECT_WORDS.backToFinalCut : PROJECT_WORDS.removeFinalCut;
 
   const dropping = disabled ? {} : {
     onDragOver: (event: DragEvent) => {
@@ -123,11 +126,11 @@ export default function ProjectFinalCut({ finalCut, disabled }: { finalCut: Fina
               type="button"
               onClick={finalCut.remove}
               disabled={disabled}
-              aria-label={PROJECT_WORDS.removeFinalCut}
-              title={PROJECT_WORDS.removeFinalCut}
+              aria-label={removeLabel}
+              title={removeLabel}
               className="ui-focus-ring inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--ui-text-muted)] transition hover:bg-[var(--ui-surface-3)] hover:text-[var(--ui-text-primary)]"
             >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              {replaces ? <Undo2 className="h-4 w-4" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
           {cut.status === 'failed' ? <p role="alert" className="px-3 pb-3 text-sm text-rose-300">{cut.message}</p> : null}
@@ -151,6 +154,22 @@ export default function ProjectFinalCut({ finalCut, disabled }: { finalCut: Fina
           <FileInput id={`${id}-add`} label={PROJECT_WORDS.addFinalCut} disabled={disabled} onFile={take} />
         </label>
       )}
+      {saved && !cut ? (
+        <p className="mt-1 flex items-center text-sm text-[var(--ui-text-muted)]">
+          {PROJECT_WORDS.finalCutRemoved}
+          {/* The button that took it off is gone: the focus goes on to the one that puts it back. */}
+          <button
+            type="button"
+            autoFocus
+            onClick={finalCut.restore}
+            disabled={disabled}
+            aria-label={PROJECT_WORDS.undoRemoveFinalCut}
+            className="ui-focus-ring min-h-11 rounded-full px-3 font-semibold text-[var(--ui-text-primary)] underline"
+          >
+            {PROJECT_WORDS.undo}
+          </button>
+        </p>
+      ) : null}
       {refusal ? <p role="alert" className="mt-2 text-sm text-rose-300">{refusal}</p> : null}
     </section>
   );

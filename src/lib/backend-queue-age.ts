@@ -27,6 +27,14 @@ export const QUEUE_AGE_SLO_CADENCE_MULTIPLIER = 2;
 export const QUEUE_AGE_DEGRADED_CADENCE_MULTIPLIER = 4;
 const QUEUE_LEASE_TTL_SECONDS = 300;
 
+/**
+ * The clips a feed waits on for their copies, as a filter of `post_media`: every one but a project's
+ * shots behind its cover. Those queue behind every other clip on purpose
+ * (`claim_media_rendition_repairs`), fifty at once at most, and several passes of them are no sign
+ * that the queue is stuck. Backend health, which holds releases, reads the queue with it too.
+ */
+export const CLIPS_A_FEED_WAITS_ON = 'project_role.is.null,project_role.neq.shot,sort_order.eq.0';
+
 export type BackendQueueAgeStatus = 'ok' | 'warning' | 'degraded';
 
 export type BackendQueueAgeEntry = {
@@ -193,15 +201,12 @@ const QUEUE_DEFINITIONS: QueueDefinition[] = [
       // No next_attempt_at on this one, so age runs from creation. That is the
       // honest reading here: an unresolved rendition has been serving
       // full-bitrate source video to every viewer since the moment it existed.
-      // A project's shots behind its cover are left out: they queue behind every
-      // other clip on purpose (`claim_media_rendition_repairs`), fifty at once
-      // at most, and several passes of them are no sign that the queue is stuck.
       const { data, error } = await client
         .from('post_media')
         .select('created_at')
         .eq('media_kind', 'video')
         .in('rendition_status', ['pending', 'processing'])
-        .or('project_role.is.null,project_role.neq.shot,sort_order.eq.0')
+        .or(CLIPS_A_FEED_WAITS_ON)
         .order('created_at', { ascending: true })
         .limit(1)
         .maybeSingle();

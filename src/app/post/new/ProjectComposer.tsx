@@ -3,8 +3,8 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ArrowDownUp, ArrowLeft, Layers, Loader2, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownUp, ArrowLeft, Layers, Loader2, Plus, X } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { pushToast, type ConfirmationRequest } from '@/components/feedback-state';
@@ -16,7 +16,7 @@ import type { PublicIdentityProfile } from '@/lib/public-identity';
 import { readJsonResponse } from '@/lib/read-json-response';
 import { useLeaveGuard } from '@/lib/use-leave-guard';
 
-import { MULTI_CREATION_WORDS, multiCreationUpdateBody } from '../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { MULTI_CREATION_WORDS } from '../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import {
   moveShot,
   PROJECT_CODES,
@@ -25,14 +25,15 @@ import {
   projectCreateFields,
   shotCountLabel,
   shotName,
-  type ProjectEditBody,
+  type ProjectBaseItem,
 } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
+  creationRefusalLine,
   isSameShots,
-  projectSaveSteps,
-  projectShotEdits,
+  leftOutLines,
+  projectEditBody,
   projectSubmitLabel,
-  shotsAfterSave,
+  type LeftOutCreation,
   type ProjectDraftShot,
 } from '../../../../ugc-mobile/lib/post-project-policy/project-draft';
 import { POST_VISIBILITY_WORDS, type PostVisibilityChoice } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
@@ -41,6 +42,7 @@ import {
   FreeRecipeLine,
   MatureField,
   PublishFailureNote,
+  SESSION_ENDED,
   STORY_MAX_LENGTH,
   StoryField,
   TitleField,
@@ -52,16 +54,17 @@ import {
 import ProjectFinalCut from './ProjectFinalCut';
 import ProjectShotList from './ProjectShotList';
 import { draftShot } from './project-shot-drafts';
-import { finalCutOfSave, useFinalCut, type FinalCutView } from './useFinalCut';
+import { finalCutOfSave, useFinalCut, type SavedFinalCut } from './useFinalCut';
 
 /**
  * The editor of a project (owner, 2026-12-23), for making one and for changing it later: the final
  * cut, the shots in play order with their titles, then the work's words and who can see it. A
  * project can be saved private with one shot and grow over days.
  *
- * It sends the creations' ids, their order and titles, the final cut's staged file and the words;
- * what a shot shows, Made with and the recipe are the server's, from the creations. Its checks are
- * the authority, and a refusal is said in its own words.
+ * It sends the creations' ids, their order and titles, the final cut's staged file and the words,
+ * all in one request: a project is never half saved. What a shot shows, Made with and the recipe
+ * are the server's, from the creations. Its checks are the authority, and a refusal is said in its
+ * own words.
  */
 
 const ProjectShotPicker = dynamic(() => import('./ProjectShotPicker'), { ssr: false });
@@ -73,9 +76,9 @@ export type ProjectEditing = {
   story: string;
   visibility: PostVisibilityChoice;
   isNsfw: boolean;
-  finalCut: FinalCutView | null;
-  /** Its media rows as the page read them (`ProjectEditBody`). */
-  mediaIds: string[];
+  finalCut: SavedFinalCut | null;
+  /** Its rows as the page read them, which a save is made on (`ProjectEditBody`). */
+  base: ProjectBaseItem[];
 };
 
 type ShotsChange = (current: ProjectDraftShot[]) => ProjectDraftShot[];
@@ -97,17 +100,29 @@ const LEAVE_PROJECT: ConfirmationRequest = {
   tone: 'danger',
 };
 
+/** Asked while a save is on its way: it goes on without the page. */
+const LEAVE_WHILE_SAVING: ConfirmationRequest = {
+  title: 'Leave while it saves?',
+  message: 'This project is still being saved, and leaving won’t stop that.',
+  confirmLabel: 'Leave',
+  cancelLabel: 'Stay',
+};
+
 const UNREACHED = 'Could not reach the server. Check your connection and try again.';
+const POSTS_IN_STUDIO = '/creations?view=posts';
 
 type ServerAnswer = Record<string, unknown> & { success?: boolean; error?: string; code?: string; field?: string };
 
 export default function ProjectComposer({
   initialShots,
+  initialLeftOut = [],
   returnTo,
   editing,
   initialPublicIdentity = null,
 }: {
   initialShots: ProjectDraftShot[];
+  /** The creations chosen in Studio that a project cannot hold. */
+  initialLeftOut?: LeftOutCreation[];
   /** Where Back goes, and a saved edit: the place the editor was opened from. */
   returnTo: string;
   editing?: ProjectEditing;
@@ -122,14 +137,16 @@ export default function ProjectComposer({
     visibility: editing?.visibility ?? 'public',
     isNsfw: editing?.isNsfw ?? false,
   }));
-  // The project as it is stored: a half that was saved is not sent again.
-  const [stored, setStored] = useState({ shots: initialShots, words, mediaIds: editing?.mediaIds ?? [] });
+  // The project as this editor opened on it, whatever the page is drawn with later: a save is made
+  // on what its creator was shown.
+  const [opened] = useState({ shots: initialShots, words, base: editing?.base ?? [] });
   const finalCut = useFinalCut({ initial: editing?.finalCut ?? null, userId: session?.user?.id });
   // The last change to the list that takes back in one press: shots added, one taken out, or the
   // order turned round. Taken back from the list as it is by then, so a title written since stays.
   const [lastChange, setLastChange] = useState<{ said: string; undo: ShotsChange } | null>(null);
   // The first of the shots last added, which the list brings into view.
   const [addedKey, setAddedKey] = useState<string | null>(null);
+  const [leftOut, setLeftOut] = useState(initialLeftOut);
   const [isPicking, setIsPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   // Saved, and on the way to the next page: the button stays held, as the post composers hold theirs.
@@ -137,21 +154,30 @@ export default function ProjectComposer({
   const [failure, setFailure] = useState<(PublishFailure & { reload?: boolean }) | null>(null);
   // One key per project made, kept across retries (`createPost.idempotency`).
   const idempotencyKey = useRef<string | null>(null);
+  // False once its creator has gone elsewhere, which a save of minutes leaves time for: its answer
+  // must not take them off the page they are on.
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => { isHere.current = false; };
+  }, []);
 
+  const busy = saving || done;
   const publishIdentity = usePublishIdentity({
     idPrefix: 'project-identity',
     initial: initialPublicIdentity,
     visibility: words.visibility,
-    disabled: saving || done,
+    disabled: busy,
   });
   const barRef = useRef<HTMLDivElement | null>(null);
   const write = useCallback((change: Partial<Words>) => setWords((current) => ({ ...current, ...change })), []);
 
-  const shotsChanged = !isSameShots(shots, stored.shots);
-  const mediaChanged = shotsChanged || finalCut.changed;
-  const wordsChanged = !sameWords(words, stored.words);
-  const isDirty = mediaChanged || wordsChanged;
-  const { leave } = useLeaveGuard({ isDirty: isDirty && !done, question: LEAVE_PROJECT, historyKey: 'projectComposerLeaveGuard' });
+  const isDirty = finalCut.changed || !isSameShots(shots, opened.shots) || !sameWords(words, opened.words);
+  const { leave } = useLeaveGuard({
+    isDirty: isDirty && !done,
+    question: saving ? LEAVE_WHILE_SAVING : LEAVE_PROJECT,
+    historyKey: 'projectComposerLeaveGuard',
+  });
 
   // ─── The shots ─────────────────────────────────────────────────────────────
   const changeShots = useCallback((change: ShotsChange) => {
@@ -181,16 +207,24 @@ export default function ProjectComposer({
   };
 
   const inProject = useMemo(() => new Set(shots.flatMap((shot) => shot.generationId ?? [])), [shots]);
+  const pick = () => {
+    if (session?.access_token) setIsPicking(true);
+    else setFailure(SESSION_ENDED);
+  };
   const onAdd = async (generationIds: string[]): Promise<string | null> => {
     try {
       const query = new URLSearchParams({ project: '1', generationIds: generationIds.join(',') });
       const response = await fetch(`/api/posts/creation-draft?${query.toString()}`, {
         headers: { Authorization: `Bearer ${session?.access_token ?? ''}` },
       });
-      const data = await readJsonResponse<{ items?: CreationPostDraftItem[]; error?: string }>(response);
+      const data = await readJsonResponse<{ items?: CreationPostDraftItem[]; leftOut?: LeftOutCreation[]; error?: string }>(response);
       if (!response.ok || !Array.isArray(data.items)) return data.error || 'These creations could not be read. Try again.';
-      // One taken out since the last save comes back as it was, with its title.
-      const known = new Map(stored.shots.map((shot) => [shot.generationId, shot]));
+      const refused = data.leftOut ?? [];
+      // None of them can go in: said where they were chosen, to choose others.
+      if (data.items.length === 0) return leftOutLines(refused).join(' ');
+      setLeftOut(refused);
+      // One taken out here comes back as it was, with its title.
+      const known = new Map(opened.shots.map((shot) => [shot.generationId, shot]));
       const added = data.items.map((item) => ({ ...draftShot(item), ...known.get(item.generationId) }));
       const addedKeys = new Set(added.map((shot) => shot.key));
       setShots((current) => [...current, ...added].slice(0, PROJECT_MAX_SHOTS));
@@ -221,27 +255,56 @@ export default function ProjectComposer({
   // One of the creations is marked mature on its own post: the project is while it holds it, whatever is sent.
   const matureShots = shots.some((shot) => shot.isMature);
   const isMature = words.isNsfw || matureShots;
-  const canSave = missing === null && !saving && !done && (!editing || isDirty);
+  const canSave = missing === null && !busy && (!editing || isDirty);
 
-  const refuse = (answer: ServerAnswer, action: Omit<PublishFailure, 'message'> = {}) => {
-    const message = typeof answer.error === 'string' && answer.error ? answer.error : 'Could not save this project. Try again.';
-    if (answer.field === 'finalCut') finalCut.refuse(message);
+  const fail = (next: PublishFailure & { reload?: boolean }) => {
+    if (isHere.current) setFailure(next);
+    else pushToast({ tone: 'error', message: `${PROJECT_WORDS.notSaved} ${next.message}`, durationMs: 8000 });
+  };
+
+  const refuse = (status: number, answer: ServerAnswer, action: Omit<PublishFailure, 'message'> = {}) => {
+    if (status === 401) {
+      fail(SESSION_ENDED);
+      return;
+    }
+    const error = typeof answer.error === 'string' && answer.error ? answer.error : 'Could not save this project. Try again.';
+    if (answer.field === 'finalCut') finalCut.refuse(error);
     // The name and handle are asked for in place; the server's link to the profile is not offered.
     if (answer.field === 'profile') {
       publishIdentity.ask();
-      setFailure({ message });
+      fail({ message: error });
       return;
     }
-    setFailure({ message, ...action, ...(answer.code === PROJECT_CODES.changed ? { reload: true } : {}) });
+    // One creation of up to fifty is refused by its shot, or its creator has fifty to look through.
+    const index = shots.findIndex((shot) => shot.generationId !== null && shot.generationId === answer.generationId);
+    const message = index < 0 ? error : creationRefusalLine(shotName(shots[index]!.title, index), { code: answer.code, error });
+    fail({ message, ...action, ...(answer.code === PROJECT_CODES.changed ? { reload: true } : {}) });
   };
 
-  const create = async (accessToken: string) => {
-    if (cutOfSave === undefined || cutOfSave === 'keep') return;
+  const finish = (path: string, notice: string | null, isNsfw: unknown) => {
+    // Studio's kept pages hold the project as it was.
+    forgetCreationsWorkspaceCache(session?.user?.id);
+    const said = notice ?? (isNsfw === true && !isMature ? PROJECT_WORDS.coveredBySave : null);
+    if (!isHere.current) {
+      pushToast({ tone: 'success', message: said ?? PROJECT_WORDS.saved });
+      return;
+    }
+    setDone(true);
+    if (said) pushToast({ tone: 'info', message: said });
+    leave(() => {
+      router.replace(path);
+      if (editing) router.refresh();
+    });
+  };
+
+  const create = async (accessToken: string, cut: Exclude<typeof cutOfSave, undefined>) => {
+    // A project being made has no final cut of its own to keep.
+    if (cut && 'mediaId' in cut) return;
     idempotencyKey.current ??= crypto.randomUUID();
     const formData = new FormData();
     const fields = projectCreateFields({
       shots: shots.map((shot) => ({ generationId: shot.generationId ?? '', title: shot.title })),
-      finalCut: cutOfSave,
+      finalCut: cut,
       title: words.title,
       story: words.story,
       visibility: words.visibility,
@@ -257,108 +320,51 @@ export default function ProjectComposer({
     const outcome = readPostTogetherCreateOutcome(response.status, answer);
     if (outcome.kind === 'refused') {
       if (outcome.dropKey) idempotencyKey.current = null;
-      refuse(answer, { actionHref: outcome.actionHref, actionLabel: outcome.actionLabel });
+      refuse(response.status, answer, { actionHref: outcome.actionHref, actionLabel: outcome.actionLabel });
       return;
     }
     idempotencyKey.current = null;
-    setDone(true);
-    forgetCreationsWorkspaceCache(session?.user?.id);
-    if (outcome.notice) pushToast({ tone: 'info', message: outcome.notice });
-    leave(() => router.replace(outcome.path));
+    finish(outcome.path, outcome.notice, answer.isNsfw);
   };
 
-  const saveMedia = async (postId: string, accessToken: string): Promise<{ isNsfw: boolean } | null> => {
-    if (cutOfSave === undefined) return null;
-    const body: ProjectEditBody = { baseMediaIds: stored.mediaIds, shots: projectShotEdits(shots), finalCut: cutOfSave };
+  const change = async (postId: string, accessToken: string, cut: Exclude<typeof cutOfSave, undefined>) => {
     const response = await fetch(`/api/posts/${postId}/project`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify(body),
+      body: JSON.stringify(projectEditBody({ base: opened.base, shots, finalCut: cut, ...words, isNsfw: isMature })),
     });
     const answer = await readJsonResponse<ServerAnswer>(response);
     if (!response.ok || !answer.success) {
-      refuse(answer);
-      return null;
+      refuse(response.status, answer);
+      return;
     }
-    // Kept as they now stand, so that a save whose other half fails goes on from here.
-    const saved = shotsAfterSave(shots, answer.mediaIds) ?? shots;
-    setShots(saved);
-    // A shot taken out is gone from the project now: it would come back as a file it no longer has.
-    setLastChange(null);
-    setStored((current) => ({ ...current, shots: saved, mediaIds: Array.isArray(answer.mediaIds) ? answer.mediaIds as string[] : [] }));
-    finalCut.settle();
-    // The new shots covered it: the words, saved now or on a later try, must not take the cover off.
-    if (answer.isNsfw === true) write({ isNsfw: true });
-    return { isNsfw: answer.isNsfw === true };
-  };
-
-  const saveWords = async (postId: string, accessToken: string, next: Words): Promise<boolean> => {
-    const response = await fetch(`/api/posts/${postId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify(multiCreationUpdateBody(next)),
-    });
-    const answer = await readJsonResponse<ServerAnswer>(response);
-    if (!response.ok || !answer.success) {
-      refuse(answer);
-      return false;
-    }
-    setStored((current) => ({ ...current, words: next }));
-    return true;
+    // A project no longer shown has no page to go back to: Studio's posts hold it.
+    const isClosed = answer.visibility === 'private' && returnTo.startsWith('/showcase/');
+    finish(isClosed ? POSTS_IN_STUDIO : returnTo, null, answer.isNsfw);
   };
 
   const save = async () => {
-    if (!canSave) return;
+    if (!canSave || cutOfSave === undefined) return;
     const accessToken = session?.access_token;
     if (!accessToken) {
-      leave(() => router.push(`/login?returnUrl=${encodeURIComponent('/creations?view=posts')}`));
+      setFailure(SESSION_ENDED);
       return;
     }
     setFailure(null);
     setSaving(true);
     try {
       const unnamed = await publishIdentity.settle(accessToken);
-      if (unnamed) {
-        setFailure({ message: unnamed });
-        return;
-      }
-      if (!editing) {
-        await create(accessToken);
-        return;
-      }
-      let next: Words = { ...words, isNsfw: isMature };
-      const steps = projectSaveSteps({
-        media: mediaChanged,
-        words: !sameWords(next, stored.words),
-        from: stored.words.visibility,
-        to: next.visibility,
-      });
-      for (const step of steps) {
-        if (step === 'words') {
-          if (!await saveWords(editing.postId, accessToken, next)) return;
-          continue;
-        }
-        const saved = await saveMedia(editing.postId, accessToken);
-        if (!saved) return;
-        if (saved.isNsfw) next = { ...next, isNsfw: true };
-      }
-      setDone(true);
-      forgetCreationsWorkspaceCache(session.user?.id);
-      // A project no longer shown has no page to go back to: Studio's posts hold it.
-      const target = next.visibility === 'private' && returnTo.startsWith('/showcase/') ? '/creations?view=posts' : returnTo;
-      leave(() => {
-        router.replace(target);
-        router.refresh();
-      });
+      if (unnamed) fail({ message: unnamed });
+      else if (editing) await change(editing.postId, accessToken, cutOfSave);
+      else await create(accessToken, cutOfSave);
     } catch {
-      setFailure({ message: UNREACHED });
+      fail({ message: UNREACHED });
     } finally {
       setSaving(false);
     }
   };
 
-  const busy = saving || done;
-  const label = projectSubmitLabel(editing ? stored.words.visibility : null, words.visibility);
+  const label = projectSubmitLabel(editing ? opened.words.visibility : null, words.visibility);
   const busyLabel = label === PROJECT_WORDS.publish ? PROJECT_WORDS.publishing : PROJECT_WORDS.saving;
 
   return (
@@ -383,6 +389,7 @@ export default function ProjectComposer({
             <TitleField
               id="project-title"
               value={words.title}
+              disabled={busy}
               placeholder={PROJECT_WORDS.titlePlaceholder}
               emptyHint=""
               onChange={(title) => write({ title })}
@@ -390,6 +397,7 @@ export default function ProjectComposer({
             <StoryField
               id="project-story"
               value={words.story}
+              disabled={busy}
               placeholder={PROJECT_WORDS.storyPlaceholder}
               onChange={(story) => write({ story })}
             />
@@ -426,7 +434,7 @@ export default function ProjectComposer({
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => setIsPicking(true)}
+                      onClick={pick}
                       disabled={busy || shots.length >= PROJECT_MAX_SHOTS}
                       title={shots.length >= PROJECT_MAX_SHOTS ? PROJECT_WORDS.selectFull : undefined}
                       data-testid="project-add-shots"
@@ -438,6 +446,24 @@ export default function ProjectComposer({
                   </div>
                 ) : null}
               </div>
+              {leftOut.length > 0 ? (
+                <div role="status" data-testid="project-left-out" className="mt-2 flex items-start gap-2 rounded-2xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] p-3 pr-1 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[var(--ui-text-primary)]">{PROJECT_WORDS.leftOut}</p>
+                    <ul className="mt-1 space-y-1 text-[var(--ui-text-muted)]">
+                      {leftOutLines(leftOut).map((line, index) => <li key={leftOut[index]!.generationId}>{line}</li>)}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLeftOut([])}
+                    aria-label="Close"
+                    className="ui-focus-ring -mt-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ui-text-muted)] transition hover:text-[var(--ui-text-primary)]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
               {shots.length > 0 ? (
                 <ProjectShotList shots={shots} disabled={busy} footRef={barRef} reveal={addedKey} onMove={onMove} onTitle={onTitle} onRemove={onRemove} />
               ) : (
@@ -446,7 +472,7 @@ export default function ProjectComposer({
                   <p className="text-balance text-sm text-[var(--ui-text-muted)]">{PROJECT_WORDS.noShots}</p>
                   <button
                     type="button"
-                    onClick={() => setIsPicking(true)}
+                    onClick={pick}
                     disabled={busy}
                     data-testid="project-add-shots"
                     className="ui-button ui-button-secondary ui-focus-ring"
@@ -461,7 +487,7 @@ export default function ProjectComposer({
 
           {/* Beside a list longer than the window, who sees it stays in view. */}
           <div className="space-y-4 self-start lg:sticky lg:top-24 lg:col-start-2">
-            <VisibilityField name="project-visibility" value={words.visibility} onChange={(visibility) => write({ visibility })} stacked />
+            <VisibilityField name="project-visibility" value={words.visibility} disabled={busy} onChange={(visibility) => write({ visibility })} stacked />
             <p className="text-xs leading-5 text-[var(--ui-text-muted)]">{PROJECT_WORDS.keepPrivateHint}</p>
             <MatureField
               checked={words.isNsfw}

@@ -80,6 +80,27 @@ describe('choosing a project’s shots', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
 
+  // Max review of PR 1165, finding 31: "Load more" then added nothing until it had passed the pages
+  // already listed.
+  it('goes on from where it is when the session is renewed', async () => {
+    fetchMock.mockResolvedValueOnce(page([listed('a')], 'next-1')).mockResolvedValueOnce(page([listed('b')]));
+    const picker = (accessToken: string) => (
+      <ProjectShotPicker accessToken={accessToken} inProject={new Set()} room={50} onAdd={added} onClose={closed} />
+    );
+    let view: ReturnType<typeof render>;
+    await act(async () => { view = render(picker('test-token')); });
+    fireEvent.click(tile('a'));
+    await act(async () => { view.rerender(picker('renewed-token')); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tile('a')).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Load more' })); });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/generations?detail=summary&limit=48&cursor=next-1',
+      expect.objectContaining({ headers: { Authorization: 'Bearer renewed-token' } }),
+    );
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
   it('says when they could not be read, tries again, and says when there is nothing to add', async () => {
     fetchMock.mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 })).mockResolvedValueOnce(page([]));
     await open();

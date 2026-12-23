@@ -82,6 +82,13 @@ export async function attachPostMediaCreations(
     for (const link of (links.data ?? []) as MediaCreationLink[]) {
       if (link.generation_id) creationOfMedia.set(link.id, link.generation_id);
     }
+    // A shot's row lost its creation when that was deleted. One that is archived, or that could not
+    // be read, is not named below either, and is not to be called deleted.
+    for (const postId of postIds) {
+      for (const item of mediaItemsMap.get(postId) ?? []) {
+        if (item.projectRole === 'shot' && !creationOfMedia.has(item.id)) item.creationDeleted = true;
+      }
+    }
     if (creationOfMedia.size === 0) return;
 
     const generationIds = [...new Set(creationOfMedia.values())];

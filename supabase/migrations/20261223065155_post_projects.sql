@@ -7,12 +7,16 @@
 -- previews, feed copies, public copies, remixes, moderation and deletion are what they were.
 --
 -- What changes:
---   - posts.is_project, for a profile's Projects filter;
+--   - posts.is_project, for a profile's Projects filter, and posts.first_shown_at: a project is
+--     dated the day it is first shown, not the day it was begun;
 --   - post_media.project_role and post_media.shot_title. The role is null on every other post's
 --     rows, and it is what lets a row stand past the fifth place;
 --   - the same room in post_resource_purchase_media. Every unlock copies the post's media rows
 --     there, a free one too, and its own five-item check would have refused the unlock;
 --   - save_post_project, the one writer of a project's rows;
+--   - what the holders of a recipe keep of a creation an operator removes. A shot can leave a
+--     project, which no item of another post can, and the holders keep the version they took with
+--     it: hiding the posts that show the creation no longer reaches them;
 --   - the order feed copies are made in (claim_media_rendition_repairs): a project's shots last.
 --
 -- Grants: posts, post_media and post_resource_purchase_media are service-layer tables
@@ -27,10 +31,13 @@ SET LOCAL lock_timeout = '5s';
 -- Safe to run twice, like every statement below: the file's own COMMIT can end the transaction
 -- the release runs it in, so a history write that failed after it would send the file again.
 ALTER TABLE public.posts
-  ADD COLUMN IF NOT EXISTS is_project boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS is_project boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS first_shown_at timestamptz;
 
 COMMENT ON COLUMN public.posts.is_project IS
   'A project: its media rows carry a project_role. Set by save_post_project and by nothing else.';
+COMMENT ON COLUMN public.posts.first_shown_at IS
+  'When a project was first public or shared by link, which is what created_at says of it from then on. Null on every other post and on a project that was never shown.';
 
 CREATE INDEX IF NOT EXISTS posts_user_projects_idx
   ON public.posts (user_id, created_at DESC)
@@ -84,41 +91,76 @@ ALTER TABLE public.post_resource_purchase_media
 -- p_items is the project as it should stand, first to last. An item with an id is a row the
 -- project already has: it keeps everything but its place and its title, so its preview, feed copy
 -- and public copies stay. An item without one is new and carries the row's fields. A row left out
--- is deleted, and post_media_private_cleanup queues its files.
+-- is deleted, and post_media_private_cleanup queues its files. Items that leave every row where it
+-- is and as it is named write none: a change of the words alone covers nothing again for a viewer
+-- who had revealed it (advance_nsfw_media_revision).
 --
--- p_base_ids is what the editor last read. Another save in between makes this one refuse
--- (PROJECT_CHANGED) rather than drop a shot its creator never saw. Raised as a plain exception,
--- never as a serialization failure (40001): PostgREST repeats a call that raises one, without end.
+-- p_base is what the save was made from: the rows its caller last read, in order, each as its id
+-- and title. The checks were made on that project, so one that stands otherwise by now refuses the
+-- save (PROJECT_CHANGED) rather than lose a shot, an order or a name its creator never saw. So does
+-- one that is no longer seen by whom p_base_visibility says, given where the save does not itself
+-- say who should see it. Raised as plain exceptions, never as a serialization failure (40001):
+-- PostgREST repeats a call that raises one, without end.
 --
--- p_only_while_private is for a save whose new shots were not read as a post on show is, because
--- the project was private: one opened up in the meantime refuses it the same way.
+-- A creation an operator removed, or its creator deleted, while its file was being copied is refused
+-- too (PROJECT_CREATION_REMOVED). The creations are locked for that before the post is, the order in
+-- which a finished run counts itself on the post it was started from (record_completed_post_remix),
+-- so a removal under way is waited for, or waits, and its pass over the posts finds this one.
 --
--- Answers the project's media ids as they now stand, in order: what the next save is based on.
+-- Answers the project's media ids as they now stand, in order, and who saw it and whether it was
+-- covered until this write: what it took out of view is told from the state it replaced, not from
+-- what its caller read before the files were copied.
 CREATE OR REPLACE FUNCTION public.save_post_project(
   p_post_id uuid,
   p_owner_user_id uuid,
   p_items jsonb,
-  p_base_ids uuid[] DEFAULT NULL,
+  p_base jsonb DEFAULT NULL,
   p_post_patch jsonb DEFAULT '{}'::jsonb,
   p_has_bundle boolean DEFAULT false,
   p_bundle jsonb DEFAULT NULL,
-  p_only_while_private boolean DEFAULT false
+  p_base_visibility text DEFAULT NULL
 )
-RETURNS TABLE(post_id uuid, visibility text, bundle_id uuid, bundle_status text, media_ids uuid[])
+RETURNS TABLE(
+  post_id uuid, visibility text, bundle_id uuid, bundle_status text, media_ids uuid[],
+  visibility_before text, is_nsfw_before boolean
+)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_result record;
+  v_before record;
+  v_added uuid[];
   v_total integer;
   v_final_cuts integer;
   v_shots integer;
   v_kept integer;
   v_known integer;
-  v_visibility text;
+  v_standing jsonb;
+  v_next jsonb;
 BEGIN
-  SELECT project.visibility INTO v_visibility
+  IF jsonb_typeof(p_items) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'A project''s items must be an array.' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT array_agg((item->>'generationId')::uuid)
+  INTO v_added
+  FROM jsonb_array_elements(p_items) AS items(item)
+  WHERE NOT item ? 'id' AND nullif(item->>'generationId', '') IS NOT NULL;
+  PERFORM 1
+  FROM public.generations AS creation
+  WHERE creation.id = ANY (v_added)
+  ORDER BY creation.id
+  FOR SHARE;
+  IF (SELECT count(DISTINCT id) FROM unnest(v_added) AS added(id)) <> (
+    SELECT count(*) FROM public.generations AS creation
+    WHERE creation.id = ANY (v_added) AND creation.moderation_removed_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'PROJECT_CREATION_REMOVED' USING ERRCODE = 'P0001';
+  END IF;
+
+  SELECT project.visibility, project.is_nsfw INTO v_before
   FROM public.posts AS project
   WHERE project.id = p_post_id
     AND project.user_id = p_owner_user_id
@@ -129,7 +171,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'PROJECT_NOT_FOUND' USING ERRCODE = 'P0001';
   END IF;
-  IF p_only_while_private AND v_visibility <> 'private' THEN
+  IF p_base_visibility IS NOT NULL AND v_before.visibility <> p_base_visibility THEN
     RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001';
   END IF;
 
@@ -141,16 +183,27 @@ BEGIN
     RAISE EXCEPTION 'PROJECT_NOT_FOUND' USING ERRCODE = 'P0001';
   END IF;
 
-  IF jsonb_typeof(p_items) IS DISTINCT FROM 'array' THEN
-    RAISE EXCEPTION 'A project''s items must be an array.' USING ERRCODE = '22023';
+  SELECT coalesce(
+    jsonb_agg(jsonb_build_object('id', media.id, 'title', media.shot_title) ORDER BY media.sort_order),
+    '[]'::jsonb
+  )
+  INTO v_standing
+  FROM public.post_media AS media
+  WHERE media.post_id = p_post_id;
+  IF p_base IS NOT NULL AND p_base <> v_standing THEN
+    RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001';
   END IF;
 
   SELECT
     count(*),
     count(*) FILTER (WHERE item->>'projectRole' = 'final_cut'),
-    count(*) FILTER (WHERE item->>'projectRole' = 'shot')
-  INTO v_total, v_final_cuts, v_shots
-  FROM jsonb_array_elements(p_items) AS items(item);
+    count(*) FILTER (WHERE item->>'projectRole' = 'shot'),
+    jsonb_agg(jsonb_build_object(
+      'id', item->>'id',
+      'title', CASE WHEN item->>'projectRole' = 'shot' THEN nullif(btrim(item->>'shotTitle'), '') END
+    ) ORDER BY ordinality)
+  INTO v_total, v_final_cuts, v_shots, v_next
+  FROM jsonb_array_elements(p_items) WITH ORDINALITY AS items(item, ordinality);
   IF v_total <> v_final_cuts + v_shots
     OR v_final_cuts > 1
     OR (v_final_cuts = 1 AND p_items->0->>'projectRole' <> 'final_cut') THEN
@@ -158,16 +211,6 @@ BEGIN
   END IF;
   IF v_shots < 1 OR v_shots > 50 THEN
     RAISE EXCEPTION 'A project holds 1 to 50 shots.' USING ERRCODE = '22023';
-  END IF;
-
-  IF p_base_ids IS NOT NULL AND (
-    EXISTS (SELECT 1 FROM public.post_media AS media WHERE media.post_id = p_post_id AND media.id <> ALL (p_base_ids))
-    OR EXISTS (
-      SELECT 1 FROM unnest(p_base_ids) AS base(id)
-      WHERE NOT EXISTS (SELECT 1 FROM public.post_media AS media WHERE media.id = base.id AND media.post_id = p_post_id)
-    )
-  ) THEN
-    RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001';
   END IF;
 
   SELECT count(DISTINCT item->>'id') FILTER (WHERE item ? 'id'), count(*) FILTER (WHERE item ? 'id')
@@ -201,89 +244,290 @@ BEGIN
     p_post_id, p_owner_user_id, coalesce(p_post_patch, '{}'::jsonb), p_has_bundle, p_bundle
   );
 
-  DELETE FROM public.post_media AS media
-  WHERE media.post_id = p_post_id
-    AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(p_items) AS items(item)
-      WHERE item->>'id' = media.id::text
-    );
+  IF v_next <> v_standing THEN
+    DELETE FROM public.post_media AS media
+    WHERE media.post_id = p_post_id
+      AND NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(p_items) AS items(item)
+        WHERE item->>'id' = media.id::text
+      );
 
-  -- Two steps, because the unique place (post_id, sort_order) is checked row by row: everything
-  -- kept is parked out of the way, then set down where it goes.
-  UPDATE public.post_media AS media
-  SET sort_order = media.sort_order + 100
-  WHERE media.post_id = p_post_id;
+    -- Two steps, because the unique place (post_id, sort_order) is checked row by row: everything
+    -- kept is parked out of the way, then set down where it goes.
+    UPDATE public.post_media AS media
+    SET sort_order = media.sort_order + 100
+    WHERE media.post_id = p_post_id;
 
-  UPDATE public.post_media AS media
-  SET
-    sort_order = placed.position,
-    shot_title = placed.title,
-    updated_at = timezone('utc'::text, now())
-  FROM (
+    UPDATE public.post_media AS media
+    SET
+      sort_order = placed.position,
+      shot_title = placed.title,
+      updated_at = timezone('utc'::text, now())
+    FROM (
+      SELECT item->>'id' AS id, item->>'title' AS title, (ordinality - 1)::integer AS position
+      FROM jsonb_array_elements(v_next) WITH ORDINALITY AS items(item, ordinality)
+      WHERE item->>'id' IS NOT NULL
+    ) AS placed
+    WHERE media.post_id = p_post_id
+      AND media.id::text = placed.id;
+
+    INSERT INTO public.post_media (
+      post_id, media_key, project_role, shot_title, generation_id, sort_order,
+      storage_path, media_kind, content_type, original_name, width, height, duration_seconds,
+      preview_storage_path, preview_thumbhash, preview_status, preview_attempt_count, preview_error,
+      preview_generated_at, display_storage_path, rendition_status
+    )
     SELECT
-      item->>'id' AS id,
-      (ordinality - 1)::integer AS position,
-      CASE WHEN item->>'projectRole' = 'shot' THEN nullif(btrim(item->>'shotTitle'), '') END AS title
+      p_post_id,
+      item->>'mediaKey',
+      item->>'projectRole',
+      v_next->(ordinality - 1)::integer->>'title',
+      nullif(item->>'generationId', '')::uuid,
+      (ordinality - 1)::integer,
+      nullif(btrim(item->>'storagePath'), ''),
+      item->>'mediaKind',
+      nullif(btrim(item->>'contentType'), ''),
+      nullif(btrim(item->>'originalName'), ''),
+      (item->>'width')::integer,
+      (item->>'height')::integer,
+      (item->>'durationSeconds')::numeric,
+      nullif(btrim(item->>'previewStoragePath'), ''),
+      nullif(btrim(item->>'previewThumbhash'), ''),
+      coalesce(nullif(item->>'previewStatus', ''), 'pending'),
+      coalesce((item->>'previewAttemptCount')::integer, 0),
+      nullif(btrim(item->>'previewError'), ''),
+      (item->>'previewGeneratedAt')::timestamptz,
+      nullif(btrim(item->>'displayStoragePath'), ''),
+      CASE WHEN item->>'mediaKind' = 'video' THEN 'pending' ELSE 'skipped' END
     FROM jsonb_array_elements(p_items) WITH ORDINALITY AS items(item, ordinality)
-    WHERE item ? 'id'
-  ) AS placed
-  WHERE media.post_id = p_post_id
-    AND media.id::text = placed.id;
+    WHERE NOT item ? 'id';
 
-  INSERT INTO public.post_media (
-    post_id, media_key, project_role, shot_title, generation_id, sort_order,
-    storage_path, media_kind, content_type, original_name, width, height, duration_seconds,
-    preview_storage_path, preview_thumbhash, preview_status, preview_attempt_count, preview_error,
-    preview_generated_at, display_storage_path, rendition_status
-  )
-  SELECT
-    p_post_id,
-    item->>'mediaKey',
-    item->>'projectRole',
-    CASE WHEN item->>'projectRole' = 'shot' THEN nullif(btrim(item->>'shotTitle'), '') END,
-    nullif(item->>'generationId', '')::uuid,
-    (ordinality - 1)::integer,
-    nullif(btrim(item->>'storagePath'), ''),
-    item->>'mediaKind',
-    nullif(btrim(item->>'contentType'), ''),
-    nullif(btrim(item->>'originalName'), ''),
-    (item->>'width')::integer,
-    (item->>'height')::integer,
-    (item->>'durationSeconds')::numeric,
-    nullif(btrim(item->>'previewStoragePath'), ''),
-    nullif(btrim(item->>'previewThumbhash'), ''),
-    coalesce(nullif(item->>'previewStatus', ''), 'pending'),
-    coalesce((item->>'previewAttemptCount')::integer, 0),
-    nullif(btrim(item->>'previewError'), ''),
-    (item->>'previewGeneratedAt')::timestamptz,
-    nullif(btrim(item->>'displayStoragePath'), ''),
-    CASE WHEN item->>'mediaKind' = 'video' THEN 'pending' ELSE 'skipped' END
-  FROM jsonb_array_elements(p_items) WITH ORDINALITY AS items(item, ordinality)
-  WHERE NOT item ? 'id';
+    UPDATE public.posts AS project
+    SET
+      is_project = true,
+      showcase_asset_path = cover.storage_path,
+      output_url = NULL,
+      category = cover.media_kind,
+      updated_at = timezone('utc'::text, now())
+    FROM public.post_media AS cover
+    WHERE project.id = p_post_id
+      AND cover.post_id = p_post_id
+      AND cover.sort_order = 0;
+  END IF;
 
+  -- The feeds sort by created_at and weigh a post by its age, and a project is made in private over
+  -- days: shown at last, it would arrive as old as its first shot. Once, or closing and opening it
+  -- would put it first again.
   UPDATE public.posts AS project
   SET
-    is_project = true,
-    showcase_asset_path = cover.storage_path,
-    output_url = NULL,
-    category = cover.media_kind,
-    updated_at = timezone('utc'::text, now())
-  FROM public.post_media AS cover
+    first_shown_at = timezone('utc'::text, now()),
+    created_at = timezone('utc'::text, now())
   WHERE project.id = p_post_id
-    AND cover.post_id = p_post_id
-    AND cover.sort_order = 0;
+    AND project.visibility <> 'private'
+    AND project.first_shown_at IS NULL;
 
   RETURN QUERY
   SELECT
     v_result.post_id::uuid, v_result.visibility::text, v_result.bundle_id::uuid, v_result.bundle_status::text,
-    ARRAY(SELECT media.id FROM public.post_media AS media WHERE media.post_id = p_post_id ORDER BY media.sort_order);
+    ARRAY(SELECT media.id FROM public.post_media AS media WHERE media.post_id = p_post_id ORDER BY media.sort_order),
+    v_before.visibility::text, v_before.is_nsfw;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.save_post_project(uuid, uuid, jsonb, uuid[], jsonb, boolean, jsonb, boolean)
+REVOKE ALL ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.save_post_project(uuid, uuid, jsonb, uuid[], jsonb, boolean, jsonb, boolean)
+GRANT EXECUTE ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)
   TO service_role;
+
+-- What the holder of a recipe keeps names the creation it came from, and says when an operator
+-- removed that creation. Written on the row, so it still says so once the creator has deleted the
+-- creation. The holder's reads leave such an item out (`purchased-proof-media.ts`), and its file is
+-- refused below. A restore gives both back.
+ALTER TABLE public.post_resource_purchase_media
+  ADD COLUMN IF NOT EXISTS generation_id uuid REFERENCES public.generations(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS creation_removed_at timestamptz;
+
+COMMENT ON COLUMN public.post_resource_purchase_media.generation_id IS
+  'The creation this item of the holder''s version shows, on a post of several creations or a project. Null on every other post and once the creation is deleted.';
+COMMENT ON COLUMN public.post_resource_purchase_media.creation_removed_at IS
+  'When an operator removed that creation: the holder is no longer served this item, its prompt or its file. Null while it stands.';
+
+CREATE INDEX IF NOT EXISTS post_resource_purchase_media_generation_idx
+  ON public.post_resource_purchase_media (generation_id)
+  WHERE generation_id IS NOT NULL;
+
+UPDATE public.post_resource_purchase_media AS kept
+SET generation_id = media.generation_id, creation_removed_at = creation.moderation_removed_at
+FROM public.post_media AS media
+JOIN public.generations AS creation ON creation.id = media.generation_id
+WHERE media.id = kept.source_media_id
+  AND kept.generation_id IS NULL;
+
+CREATE OR REPLACE FUNCTION public.mark_purchase_media_of_removed_creation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  UPDATE public.post_resource_purchase_media
+  SET creation_removed_at = NEW.moderation_removed_at
+  WHERE generation_id = NEW.id;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.mark_purchase_media_of_removed_creation() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS generations_mark_purchase_media ON public.generations;
+CREATE TRIGGER generations_mark_purchase_media
+  AFTER UPDATE OF moderation_removed_at ON public.generations
+  FOR EACH ROW
+  WHEN (OLD.moderation_removed_at IS DISTINCT FROM NEW.moderation_removed_at)
+  EXECUTE FUNCTION public.mark_purchase_media_of_removed_creation();
+
+-- The definition of 20260806130000, with the creation of each item beside it.
+CREATE OR REPLACE FUNCTION public.capture_post_resource_purchase_media()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_quoted_media jsonb;
+BEGIN
+  SELECT orders.quoted_media
+  INTO v_quoted_media
+  FROM public.post_resource_bundle_orders AS orders
+  WHERE orders.id = NEW.order_id;
+
+  -- Cash and free orders snapshot proof identity while holding the bundle lock.
+  -- Prefer that quote over live post_media: the seller may have published a new
+  -- revision or removed an old scoped output before payment completion.
+  IF v_quoted_media IS NOT NULL THEN
+    INSERT INTO public.post_resource_purchase_media (
+      purchase_id,
+      source_media_id,
+      media_key,
+      storage_path,
+      external_url,
+      preview_storage_path,
+      rendition_storage_path,
+      preview_thumbhash,
+      media_kind,
+      content_type,
+      original_name,
+      width,
+      height,
+      duration_seconds,
+      sort_order,
+      generation_id,
+      creation_removed_at
+    )
+    SELECT
+      NEW.id,
+      nullif(item->>'source_media_id', '')::uuid,
+      item->>'media_key',
+      nullif(item->>'storage_path', ''),
+      nullif(item->>'external_url', ''),
+      nullif(item->>'preview_storage_path', ''),
+      nullif(item->>'rendition_storage_path', ''),
+      nullif(item->>'preview_thumbhash', ''),
+      item->>'media_kind',
+      nullif(item->>'content_type', ''),
+      nullif(item->>'original_name', ''),
+      nullif(item->>'width', '')::integer,
+      nullif(item->>'height', '')::integer,
+      nullif(item->>'duration_seconds', '')::numeric,
+      (item->>'sort_order')::integer,
+      creation.id,
+      creation.moderation_removed_at
+    FROM jsonb_array_elements(v_quoted_media) AS quoted(item)
+    LEFT JOIN public.post_media AS media ON media.id = nullif(item->>'source_media_id', '')::uuid
+    LEFT JOIN public.generations AS creation ON creation.id = media.generation_id
+    ORDER BY (item->>'sort_order')::integer
+    ON CONFLICT DO NOTHING;
+
+    RETURN NEW;
+  END IF;
+
+  INSERT INTO public.post_resource_purchase_media (
+    purchase_id,
+    source_media_id,
+    media_key,
+    storage_path,
+    external_url,
+    preview_storage_path,
+    rendition_storage_path,
+    preview_thumbhash,
+    media_kind,
+    content_type,
+    original_name,
+    width,
+    height,
+    duration_seconds,
+    sort_order,
+    generation_id,
+    creation_removed_at
+  )
+  SELECT
+    NEW.id,
+    media.id,
+    media.media_key,
+    media.storage_path,
+    media.external_url,
+    media.preview_storage_path,
+    media.rendition_storage_path,
+    media.preview_thumbhash,
+    media.media_kind,
+    media.content_type,
+    media.original_name,
+    media.width,
+    media.height,
+    media.duration_seconds,
+    media.sort_order,
+    creation.id,
+    creation.moderation_removed_at
+  FROM public.post_resource_bundles AS bundles
+  JOIN public.post_media AS media ON media.post_id = bundles.post_id
+  LEFT JOIN public.generations AS creation ON creation.id = media.generation_id
+  WHERE bundles.id = NEW.bundle_id
+  ORDER BY media.sort_order
+  ON CONFLICT DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+
+-- The definition of 20261030151942, with that mark asked of what a holder keeps.
+CREATE OR REPLACE FUNCTION public.can_read_private_post_media(p_path text, p_viewer_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  select starts_with(p_path,'private-posts/') and (
+    exists(select 1 from public.posts p join public.profiles owner on owner.id=p.user_id
+      where (p.id=split_part(p_path,'/',2)::uuid or p.generation_id=split_part(p_path,'/',2)::uuid
+        or p.deleted_generation_id=split_part(p_path,'/',2)::uuid)
+      and owner.identity_state not in ('deleting','deleted','merged')
+      and (p.showcase_asset_path=p_path or exists(select 1 from public.post_media m where m.post_id=p.id
+        and p_path=any(array[m.storage_path,m.preview_storage_path,m.display_storage_path,m.rendition_storage_path,m.teaser_storage_path])))
+      and (p.user_id=p_viewer_id or (p.visibility in ('public','unlisted') and p.archived_at is null
+        and p.review_status='visible' and p.tombstoned_at is null
+        and public.can_read_nsfw_post(p.id,p_viewer_id)
+        and not exists(select 1 from public.user_blocks b where
+          (b.blocker_user_id=p_viewer_id and b.blocked_user_id=p.user_id)
+          or (b.blocker_user_id=p.user_id and b.blocked_user_id=p_viewer_id)))))
+    or exists(select 1 from public.post_resource_purchase_media m
+      join public.post_resource_bundle_purchases purchase on purchase.id=m.purchase_id
+      left join public.post_resource_bundles bundle on bundle.id=purchase.bundle_id
+      where purchase.buyer_user_id=p_viewer_id and purchase.moderation_retracted_at is null
+        and m.creation_removed_at is null
+        and (bundle.post_id is null or public.can_read_nsfw_post(bundle.post_id,p_viewer_id))
+        and p_path=any(array[m.storage_path,m.preview_storage_path,m.rendition_storage_path])))
+$$;
 
 -- The feed copies of a project's shots wait behind every other clip's. A feed plays only a
 -- project's cover, and shows a clip as a still until its copy is made; on the project's own page a

@@ -92,6 +92,8 @@ function ShotTitleField({ value, label, disabled, onChange, onEnter }: {
 
 type Held = {
   key: string;
+  /** The finger or the mouse that holds it: another finger scrolls the page meanwhile. */
+  pointerId: number;
   /** Where it was taken from, for Escape. */
   from: number;
   /** The hand: how far down the row it holds, where in the window it took hold, and where it is. */
@@ -206,9 +208,12 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
       setHeldKey(null);
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (!heldRef.current) return;
+      if (event.pointerId !== heldRef.current?.pointerId) return;
       heldRef.current.y = event.clientY;
       follow();
+    };
+    const onPointerGone = (event: PointerEvent) => {
+      if (event.pointerId === heldRef.current?.pointerId) letGo();
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || !heldRef.current) return;
@@ -219,25 +224,26 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
     };
     if (heldRef.current) heldRef.current.frame = window.requestAnimationFrame(scroll);
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', letGo);
-    window.addEventListener('pointercancel', letGo);
+    window.addEventListener('pointerup', onPointerGone);
+    window.addEventListener('pointercancel', onPointerGone);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       const frame = heldRef.current?.frame;
       if (frame) window.cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', letGo);
-      window.removeEventListener('pointercancel', letGo);
+      window.removeEventListener('pointerup', onPointerGone);
+      window.removeEventListener('pointercancel', onPointerGone);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [follow, footRef, heldKey, move, rowsOf]);
 
   const take = (event: ReactPointerEvent<HTMLElement>, key: string, index: number) => {
-    if (disabled || event.button !== 0 || shots.length < 2) return;
+    if (disabled || heldRef.current || event.button !== 0 || shots.length < 2) return;
     const row = event.currentTarget.closest<HTMLElement>('[data-shot-row]');
     if (!row) return;
     heldRef.current = {
       key,
+      pointerId: event.pointerId,
       from: index,
       grip: event.clientY - row.getBoundingClientRect().top,
       startY: event.clientY,
@@ -312,7 +318,7 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
                       <ModelTile label={label.name} size={20} />
                       <span className="truncate tabular-nums">{label.text}</span>
                     </>
-                  ) : PROJECT_WORDS.deletedShot}
+                  ) : shot.isDeleted ? PROJECT_WORDS.deletedShot : null}
                 </p>
               </div>
               <button

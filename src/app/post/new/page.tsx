@@ -82,6 +82,7 @@ export default async function NewPostPage({ searchParams }: NewPostPageProps) {
         {draft?.ok && isProject ? (
           <ProjectComposer
             initialShots={draft.items.map(draftShot)}
+            initialLeftOut={draft.leftOut}
             returnTo={studioPath}
             initialPublicIdentity={getServerPublicIdentity(auth)}
           />

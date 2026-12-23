@@ -47,6 +47,9 @@ describe('a shot', () => {
   it('keeps its title on one line', () => {
     expect(normalizeShotTitle('  The\n arrival  ')).toBe('The arrival');
     expect(normalizeShotTitle(' \n ')).toBeNull();
+    // Pasted with nothing in it to see, it would draw as a shot with an empty name; a joined emoji keeps its joiner.
+    expect(normalizeShotTitle('\u200b\u2060 \ufeff')).toBeNull();
+    expect(normalizeShotTitle(' \u{1f468}\u200d\u{1f680} ')).toBe('\u{1f468}\u200d\u{1f680}');
     expect(normalizeShotTitle(12)).toBeNull();
   });
 

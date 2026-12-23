@@ -609,7 +609,7 @@ export function SegmentedControl<T extends string>({
             >
               <span className="truncate">{option.label}</span>
               {/* The space keeps the name "Posts 8", not "Posts8"; the gap draws it. */}
-              {option.count !== undefined ? <>{' '}<span className={clsx('shrink-0 tabular-nums opacity-70', hideCountsOnPhone && 'max-sm:hidden')}>{option.count}</span></> : null}
+              {option.count !== undefined ? <>{' '}<span className={clsx('shrink-0 tabular-nums opacity-70', hideCountsOnPhone && 'max-sm:sr-only')}>{option.count}</span></> : null}
             </span>
           </button>
         );

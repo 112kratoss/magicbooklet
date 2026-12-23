@@ -31,6 +31,7 @@ import {
 } from '../../../../ugc-mobile/lib/remix-credit/remix-credit';
 
 import type { BundleRefreshPayload } from './PostResourceBundlePanel';
+import { recipeWithAccess } from './recipe-panel-props';
 
 /**
  * The post page is one cached render for everyone (ISR, `page.tsx`): the
@@ -469,13 +470,7 @@ export function useShowcasePostViewer({
       if (!base) return current;
       return {
         viewerKey,
-        bundle: {
-          ...base,
-          viewerCanAccess: access.viewerCanAccess,
-          viewerIsOwner: access.viewerIsOwner,
-          // What the panel draws from now on; the page reads no more of it than the panel does.
-          resources: access.resources ? { workflowSnapshot: null, ...base.resources, ...access.resources } : null,
-        },
+        bundle: recipeWithAccess(base, access),
         source: 'panel',
         panelStart: own?.panelStart ?? 'page',
       };

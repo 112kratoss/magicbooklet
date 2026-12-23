@@ -104,11 +104,12 @@ export default function PostTogetherComposer({
   // cold render, and a button free again while it loads made a second post on a second press
   // (max review of PR 1156, finding 8; the post composer holds its own the same way).
   const [done, setDone] = useState(false);
+  const busy = publishing || done;
   const publishIdentity = usePublishIdentity({
     idPrefix: 'post-together-identity',
     initial: initialPublicIdentity,
     visibility,
-    disabled: publishing || done,
+    disabled: busy,
   });
   const [failure, setFailure] = useState<PublishFailure | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -131,7 +132,7 @@ export default function PostTogetherComposer({
     reorder(items.filter((item) => item.generationId !== generationId));
   };
 
-  const canPublish = !publishing && !done && !titleIsTooShort(title) && items.length >= MULTI_CREATION_MIN_ITEMS;
+  const canPublish = !busy && !titleIsTooShort(title) && items.length >= MULTI_CREATION_MIN_ITEMS;
 
   const publish = async () => {
     if (!canPublish) return;
@@ -344,6 +345,7 @@ export default function PostTogetherComposer({
           <TitleField
             id="post-together-title"
             value={title}
+            disabled={busy}
             hint={titleIsSuggestion ? 'Suggested from the models. Make it yours.' : ''}
             onChange={(value) => {
               setTitle(value);
@@ -355,18 +357,19 @@ export default function PostTogetherComposer({
           <StoryField
             id="post-together-story"
             value={story}
+            disabled={busy}
             placeholder="Share the idea, process, or story behind it…"
             onChange={setStory}
           />
         </div>
         <div className="mt-4">
-          <VisibilityField name="post-together-visibility" value={visibility} onChange={setVisibility} />
+          <VisibilityField name="post-together-visibility" value={visibility} disabled={busy} onChange={setVisibility} />
         </div>
         <div className="mt-4">
           <MatureField
             checked={isNsfw}
             lockedBecause={matureLocked ? MULTI_CREATION_WORDS.matureFromCreation : null}
-            disabled={publishing}
+            disabled={busy}
             onChange={setIsNsfw}
           />
         </div>
@@ -384,10 +387,10 @@ export default function PostTogetherComposer({
             data-testid="post-together-publish"
             className="ui-button ui-button-primary ui-focus-ring font-extrabold disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {publishing || done ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
             {editing
-              ? publishing || done ? 'Saving…' : MULTI_CREATION_WORDS.saveChanges
-              : publishing || done ? 'Posting…' : MULTI_CREATION_WORDS.postTogether}
+              ? busy ? 'Saving…' : MULTI_CREATION_WORDS.saveChanges
+              : busy ? 'Posting…' : MULTI_CREATION_WORDS.postTogether}
           </button>
           <Link href={returnTo} className="ui-button ui-button-ghost ui-focus-ring">
             {MULTI_CREATION_WORDS.cancel}

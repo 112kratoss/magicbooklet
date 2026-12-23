@@ -100,10 +100,10 @@ export function clipLengthLabel(seconds: number | null | undefined): string {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
-/** A title as it is stored: on one line, trimmed, null where there is nothing left. */
+/** A title as it is stored: on one line, trimmed, null where nothing of it can be seen. */
 export function normalizeShotTitle(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  return value.replace(/\s+/g, ' ').trim() || null;
+  if (typeof value !== 'string' || !/[^\s\p{C}\p{Z}]/u.test(value)) return null;
+  return value.replace(/\s+/g, ' ').trim();
 }
 
 /** Whether a selection of this size can be made into a project, and whether it can take more. */
@@ -143,7 +143,7 @@ export function shotFrame(shots: ReadonlyArray<{ width?: number | null; height?:
 
 // ─── What the composers send ────────────────────────────────────────────────
 
-/** The final cut as a composer names it: a file it has staged, or one the project already has. */
+/** The final cut as a composer names it: a file it has staged. */
 export interface StagedFinalCut {
   storagePath: string;
   originalName: string;
@@ -185,13 +185,29 @@ export function projectCreateFields(draft: {
 /** One shot of an edit: a row the project has, by `mediaId`, or a creation added to it. */
 export type ProjectShotEdit = { title: string | null } & ({ mediaId: string } | { generationId: string });
 
-/** The body of `PUT /api/posts/[postId]/project`. */
+/** One row of a project as its editor read it. The final cut has no title. */
+export interface ProjectBaseItem {
+  mediaId: string;
+  title: string | null;
+}
+
+/**
+ * The body of `PUT /api/posts/[postId]/project`: the whole project as it should stand, its words,
+ * its mature mark and who sees it with its shots, because they are saved as one. In two requests an
+ * explicit final cut was on show until the second one covered it, and a save that lost its second
+ * half was half a save.
+ */
 export interface ProjectEditBody {
-  /** The ids of the media rows the editor last read, so a save made elsewhere meanwhile is not undone. */
-  baseMediaIds: string[];
+  /** The project as the editor last read it, in order: a save made elsewhere meanwhile is not undone. */
+  base: ProjectBaseItem[];
   shots: ProjectShotEdit[];
-  /** `keep` what the project has (or has not), null for none, or a staged file in its place. */
-  finalCut: 'keep' | null | StagedFinalCut;
+  /** The row the project has, a staged file in its place, or none. */
+  finalCut: { mediaId: string } | StagedFinalCut | null;
+  title: string;
+  /** The Story; empty takes it off. */
+  body: string;
+  visibility: ProjectVisibility;
+  isNsfw: boolean;
 }
 
 // ─── What a save is refused for ─────────────────────────────────────────────
@@ -202,6 +218,10 @@ export const PROJECT_CODES = {
   finalCut: 'PROJECT_FINAL_CUT',
   /** The project is not as the editor read it: read it again. */
   changed: 'PROJECT_CHANGED',
+  /** An archived project is put back before it is changed. */
+  archived: 'PROJECT_ARCHIVED',
+  /** An edit of the post sent other media or another recipe than the project has. */
+  contents: 'PROJECT_CONTENTS',
 } as const;
 
 export type ProjectCode = (typeof PROJECT_CODES)[keyof typeof PROJECT_CODES];
@@ -211,6 +231,8 @@ export const PROJECT_REFUSALS: Record<ProjectCode, string> = {
   PROJECT_SHOT_TITLE: `Shot titles are limited to ${SHOT_TITLE_MAX_LENGTH} characters.`,
   PROJECT_FINAL_CUT: 'The final cut must be one picture or clip you uploaded.',
   PROJECT_CHANGED: 'This project was changed somewhere else. Reload it to go on from there.',
+  PROJECT_ARCHIVED: 'This project is archived. Restore it to change it.',
+  PROJECT_CONTENTS: 'A project’s shots, final cut and recipe are changed in its own editor, on the website.',
 };
 
 // ─── Words ──────────────────────────────────────────────────────────────────
@@ -239,6 +261,11 @@ export const PROJECT_WORDS = {
   saveChanges: 'Save changes',
   publishing: 'Publishing…',
   saving: 'Saving…',
+  /** A save that ended after its editor was left. */
+  saved: 'Your project is saved.',
+  notSaved: 'Your project was not saved.',
+  /** The save covered it, though its creator had not marked it. */
+  coveredBySave: 'Saved, and covered as mature because of what is in it.',
   finalCut: 'Final cut',
   finalCutHint: 'The finished piece, if you edited one. It plays first and is the cover.',
   addFinalCut: 'Add the final cut',
@@ -246,6 +273,10 @@ export const PROJECT_WORDS = {
   finalCutFiles: 'A video up to 10 minutes, or a picture',
   replaceFinalCut: 'Replace',
   removeFinalCut: 'Remove final cut',
+  /** In place of Remove, on a file chosen to replace the one the project has. */
+  backToFinalCut: 'Go back to the saved final cut',
+  finalCutRemoved: 'Final cut removed.',
+  undoRemoveFinalCut: 'Undo removing the final cut',
   shots: 'Shots',
   shotsHint: 'In play order. Drag to move one.',
   shotsHintCover: 'In play order. Drag to move one. The first is the cover.',
@@ -254,6 +285,8 @@ export const PROJECT_WORDS = {
   reverseOrder: 'Reverse the order',
   orderReversed: 'Order reversed',
   noShots: 'Add the creations this work is made of.',
+  /** Over the creations an add could not take, each with its reason (`leftOutLines`). */
+  leftOut: 'Not added to this project',
   shotTitlePlaceholder: 'Name this shot',
   removeShot: 'Remove shot',
   /** After a shot was taken out, with its name between them. */

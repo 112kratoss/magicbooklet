@@ -63,6 +63,9 @@ export default function ProjectShotPicker({ accessToken, inProject, room, onAdd,
   const id = useId();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // Read as each request goes out: a session renewed while this is open starts no list again.
+  const tokenRef = useRef(accessToken);
+  useEffect(() => { tokenRef.current = accessToken; }, [accessToken]);
   const [creations, setCreations] = useState<ListedCreation[]>([]);
   // The next page: undefined before the first answer, null after the last.
   const [cursor, setCursor] = useState<string | null | undefined>(undefined);
@@ -89,7 +92,7 @@ export default function ProjectShotPicker({ accessToken, inProject, room, onAdd,
     if (from) query.set('cursor', from);
     try {
       const response = await fetch(`/api/generations?${query.toString()}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${tokenRef.current}` },
         signal,
       });
       const data = await readJsonResponse<{ generations?: ListedCreation[]; pagination?: { nextCursor?: string | null } }>(response);
@@ -107,7 +110,7 @@ export default function ProjectShotPicker({ accessToken, inProject, room, onAdd,
       setReadFailed(true);
     }
     setIsReading(false);
-  }, [accessToken]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -136,7 +139,7 @@ export default function ProjectShotPicker({ accessToken, inProject, room, onAdd,
   return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-[85] flex items-end justify-center bg-black/70 sm:items-center sm:p-6"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 sm:items-center sm:p-6"
       onClick={(event) => {
         if (event.target === event.currentTarget && event.detail < 2 && !isAdding) onClose();
       }}

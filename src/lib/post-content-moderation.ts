@@ -3,7 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { moderateGenerationContent } from '@/lib/generation-content-moderation';
+import { MODERATED_CHARACTERS_PER_REQUEST, moderateGenerationContent } from '@/lib/generation-content-moderation';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
 import { applyPostModerationAction } from '@/lib/moderation-ops';
 
@@ -61,6 +61,29 @@ export type PostContentModerationDependencies = {
 /** Answered for a post rated sexual about a minor; the moderators read the log. */
 export const POST_CONTENT_REFUSED_MESSAGE = 'This post can’t be published on Magic Booklet.';
 
+/** The longest text a post is read as whole: what one request answers in time. */
+export const JOINED_TEXT_CHARACTERS = MODERATED_CHARACTERS_PER_REQUEST;
+
+/**
+ * The post as one text, or as several that each carry its own words where it is longer than one can
+ * be (a project's prompts): a minor named in the title and a sexual prompt are read together
+ * whichever part the prompt falls in. None for a post of a single text, which is read already.
+ */
+function joinedTexts(words: readonly string[], texts: readonly string[]): string[] {
+  const parts: string[][] = [[]];
+  const lead = words.reduce((characters, text) => characters + text.length + 1, 0);
+  let characters = lead;
+  for (const text of texts) {
+    if (parts.at(-1)!.length > 0 && characters + text.length > JOINED_TEXT_CHARACTERS) {
+      parts.push([]);
+      characters = lead;
+    }
+    parts.at(-1)!.push(text);
+    characters += text.length + 1;
+  }
+  return parts.flatMap((part) => (words.length + part.length > 1 ? [[...words, ...part].join('\n')] : []));
+}
+
 /** Whether a post that could not be checked is covered: only with a key configured. */
 export function postNeedsCover(verdict: PostContentVerdict): boolean {
   return verdict.sexual || (verdict.configured && !verdict.checked);
@@ -69,7 +92,18 @@ export function postNeedsCover(verdict: PostContentVerdict): boolean {
 export async function checkPostContent(
   params: {
     adminSupabase: SupabaseClient;
+    /**
+     * The post's own words, where it may hold more than one text can carry (a project): each part
+     * it is read in starts with them. Any other post sends everything in `texts`.
+     */
+    words?: ReadonlyArray<string | null | undefined>;
     texts: ReadonlyArray<string | null | undefined>;
+    /**
+     * What stood on the post already and was read when it went on show. The word gate reads it with
+     * the rest, since a minor in one text and something sexual in another are one post; OpenAI is
+     * not asked about it again, or a caption fix on a long project would send all of it once more.
+     */
+    alongside?: ReadonlyArray<string | null | undefined>;
     /** Ids for the logs: never the post's words. */
     context?: Record<string, string | null | undefined>;
     /**
@@ -85,12 +119,16 @@ export async function checkPostContent(
     return { sexual: false, minors: false, checked: false, configured: false };
   }
   const moderate = dependencies.moderate ?? moderateGenerationContent;
-  const fields = params.texts.filter((text): text is string => typeof text === 'string' && text.trim().length > 0);
+  const written = (texts: ReadonlyArray<string | null | undefined> = []) => (
+    texts.filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
+  );
+  const words = written(params.words);
+  const fields = written(params.texts);
   // The post is read as one text too, so a minor named in its title and a sexual
-  // body are one post (OpenAI rates each input alone), at no extra request; the
-  // word gate reads its fields together for the same reason.
-  const texts = fields.length > 1 ? [...fields, fields.join('\n')] : fields;
-  if (getGenerationPromptSafetyViolation(fields) === 'minor_sexualization') {
+  // body are one post (OpenAI rates each input alone); the word gate reads its
+  // fields together for the same reason.
+  const texts = [...words, ...fields, ...joinedTexts(words, fields)];
+  if (getGenerationPromptSafetyViolation([...words, ...fields, ...written(params.alongside)]) === 'minor_sexualization') {
     return { sexual: true, minors: true, checked: true, configured: true };
   }
 

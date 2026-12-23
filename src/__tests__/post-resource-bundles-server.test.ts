@@ -3034,6 +3034,29 @@ describe('post resource bundle server access', () => {
       ]);
     });
 
+    // Every other recipe is read as it stands, in private too. A project grows there by whole shots
+    // nobody has been shown, so its holders keep what they took until it is shown again.
+    it('serves a project its creator has in private as it was taken, and no other post', async () => {
+      viewerHasPurchased = true;
+      purchasedRevisionRow = editedRevision;
+      bundleRow = { ...(bundleRow as BundleRow), prompt_text: 'the prompt of a shot added in private', title: 'A new name' };
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+      const read = async (post: Record<string, unknown>) => {
+        postRow = { ...(postRow as Record<string, unknown>), ...post };
+        const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'buyer-1' });
+        return {
+          prompt: detail?.resources?.promptText, title: detail?.title, pinned: Boolean(detail?.purchasedRevision),
+          items: detail?.lockedPreview.itemPreviews.map((item) => item.id),
+        };
+      };
+      expect(await read({ visibility: 'private', is_project: true })).toEqual({
+        prompt: 'THE PROMPT THEY PAID FOR', title: 'Launch hook recipe', pinned: false, items: ['item-1'],
+      });
+      const asItStands = { prompt: 'the prompt of a shot added in private', title: 'A new name', pinned: true };
+      expect(await read({ visibility: 'public', is_project: true })).toMatchObject(asItStands);
+      expect(await read({ visibility: 'private', is_project: false })).toMatchObject(asItStands);
+    });
+
     it('omits the purchased revision while the bundle is unchanged', async () => {
       viewerHasPurchased = true;
       purchasedRevisionRow = { ...editedRevision, is_latest: true };

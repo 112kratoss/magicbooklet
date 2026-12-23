@@ -51,6 +51,7 @@ import {
 export type ExistingPostForCreate = {
   userId: string;
   visibility: ShowcaseVisibility;
+  isNsfw: boolean;
   postFormat: string | null;
   createdAt: string | null;
   tombstoned: boolean;
@@ -138,7 +139,7 @@ export async function readExistingPostForCreate(
 ): Promise<ExistingPostRead> {
   const post = await adminSupabase
     .from('posts')
-    .select('id, user_id, visibility, post_format, created_at, tombstoned_at')
+    .select('id, user_id, visibility, is_nsfw, post_format, created_at, tombstoned_at')
     .eq('id', postId)
     .maybeSingle();
   if (post.error) return { ok: false };
@@ -146,6 +147,7 @@ export async function readExistingPostForCreate(
   const row = post.data as {
     user_id: string;
     visibility: ShowcaseVisibility;
+    is_nsfw: boolean | null;
     post_format: string | null;
     created_at: string | null;
     tombstoned_at: string | null;
@@ -160,6 +162,7 @@ export async function readExistingPostForCreate(
     post: {
       userId: row.user_id,
       visibility: row.visibility,
+      isNsfw: row.is_nsfw === true,
       postFormat: row.post_format,
       createdAt: row.created_at,
       tombstoned: Boolean(row.tombstoned_at),
@@ -228,7 +231,7 @@ function readRequestedVisibility(formData: FormData): ShowcaseVisibility {
 function createdPostBody(
   postId: string,
   visibility: ShowcaseVisibility,
-  bundleStatus: PostResourceBundleStatus | null,
+  { bundleStatus, isNsfw }: Pick<ExistingPostForCreate, 'bundleStatus' | 'isNsfw'>,
 ) {
   const isPrivate = visibility === 'private';
   return {
@@ -237,6 +240,7 @@ function createdPostBody(
       success: true as const,
       postId,
       visibility,
+      isNsfw,
       showcasePath: isPrivate ? null : `/showcase/${postId}`,
       ownerPath: `/post/${postId}/edit`,
       resourceBundlePath: bundleStatus === 'draft' || isPrivate
@@ -283,11 +287,11 @@ async function answerExistingPostForCreate(
       ? IDEMPOTENT_CREATE_IN_PROGRESS
       : IDEMPOTENT_CREATE_CONFLICT;
   }
-  if (existing.visibility !== 'private') return createdPostBody(postId, existing.visibility, existing.bundleStatus);
+  if (existing.visibility !== 'private') return createdPostBody(postId, existing.visibility, existing);
 
   const requested = await readRequestedVisibility();
   if (requested === null) return { ok: false, status: 400, body: { error: 'Invalid post form data.' } };
-  if (requested === 'private') return createdPostBody(postId, 'private', existing.bundleStatus);
+  if (requested === 'private') return createdPostBody(postId, 'private', existing);
 
   // The request holding the key may be between its media and its promotion.
   const held = await adminSupabase
@@ -561,6 +565,7 @@ async function prepareAndPublish(
     ownerUserId,
     postId,
     submission: preparedSubmission.submission,
+    runAfterResponse,
   });
   // A clip that leads a post waits on the repair sweep for what a feed plays, and an uploaded one
   // for its picture too: started now, as a creation's publish does, not at the sweep's next pass.

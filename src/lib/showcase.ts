@@ -149,6 +149,8 @@ export interface ShowcaseMediaItem {
     /** On a project's own page and in its editor: what this item is to it, and a shot's title. */
     projectRole?: ProjectRole;
     shotTitle?: string;
+    /** On a shot whose creation was deleted. A creation that is archived or could not be read is not named, and nothing is said of it. */
+    creationDeleted?: true;
 }
 
 export interface ShowcaseFeedItem {

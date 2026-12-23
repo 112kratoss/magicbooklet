@@ -15,6 +15,7 @@ import { readJsonResponse } from '@/lib/read-json-response';
 import type { PostResourceItem } from '@/lib/post-resource-bundles';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
 import { buildOptimizedPreviewImageUrl } from '@/lib/preview-images';
+import { pushReelEntry, readCurrentReelHistoryMode, replaceReelEntry } from '@/lib/reel-history-entry';
 import { getCurrentInternalPath } from '@/lib/share';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import { requestShowcaseRemix } from '@/lib/showcase-remix-client';
@@ -65,7 +66,9 @@ export default function ProjectShots(props: ProjectShotsProps) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [showsAll, setShowsAll] = useState(false);
   const gridRef = useRef<HTMLOListElement | null>(null);
-  // The entry a press pushed: closing goes back over it. One the address opened is replaced.
+  // Whether the entry the page is on was pushed by a press: closing goes back over it, and
+  // replaces one the address opened. The entry says so itself, through a reload, Forward and a Back
+  // from the page a Remix opened (`reel-history-entry.ts`).
   const pushedRef = useRef(false);
   const ratio = useMemo(() => shotGridRatio(shots), [shots]);
   const shown = showsAll ? shots : shots.slice(0, SHOTS_SHOWN_FIRST);
@@ -80,9 +83,8 @@ export default function ProjectShots(props: ProjectShotsProps) {
   // without its address, so it is read once the page is live.
   useEffect(() => {
     const follow = () => {
-      const index = shotOfAddress(window.location.search, shots.length);
-      if (index === null) pushedRef.current = false;
-      view(index);
+      pushedRef.current = readCurrentReelHistoryMode('shot') === 'pushed';
+      view(shotOfAddress(window.location.search, shots.length));
     };
     follow();
     window.addEventListener('popstate', follow);
@@ -91,11 +93,11 @@ export default function ProjectShots(props: ProjectShotsProps) {
 
   const open = useCallback((index: number) => {
     pushedRef.current = true;
-    window.history.pushState(null, '', addressWithShot(window.location, index));
+    pushReelEntry('shot', addressWithShot(window.location, index));
     view(index);
   }, [view]);
   const show = useCallback((index: number) => {
-    window.history.replaceState(window.history.state, '', addressWithShot(window.location, index));
+    replaceReelEntry(addressWithShot(window.location, index));
     view(index);
   }, [view]);
   const close = useCallback(() => {
@@ -105,7 +107,7 @@ export default function ProjectShots(props: ProjectShotsProps) {
       window.history.back();
       return;
     }
-    window.history.replaceState(window.history.state, '', addressWithShot(window.location, null));
+    replaceReelEntry(addressWithShot(window.location, null));
   }, []);
 
   // The focus goes back to the shot last looked at.
@@ -158,7 +160,7 @@ export default function ProjectShots(props: ProjectShotsProps) {
               {/* The picture is the control; the words under it take the same press. */}
               <div className="cursor-pointer pt-2" onClick={() => open(index)}>
                 <p className="truncate text-sm font-semibold text-zinc-100">{name}</p>
-                <p className="truncate text-xs text-zinc-500">{shot.creation?.modelLabel ?? PROJECT_WORDS.deletedShot}</p>
+                <p className="truncate text-xs text-zinc-500">{shot.creation?.modelLabel ?? (shot.creationDeleted ? PROJECT_WORDS.deletedShot : null)}</p>
               </div>
             </li>
           );
@@ -191,7 +193,7 @@ function ShotViewer({
   const router = useRouter();
   const { session, user } = useAuth();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const touchRef = useRef<{ x: number; y: number } | null>(null);
+  const touchRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [working, setWorking] = useState<'remix' | 'recipe' | null>(null);
   const [failure, setFailure] = useState<{ index: number; message: string } | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -228,11 +230,15 @@ function ShotViewer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, step]);
 
-  // The page under it neither scrolls nor keeps the focus.
+  // The page under it neither scrolls nor keeps the focus, and what was playing there stops: the
+  // final cut ran on under a shot, with its sound.
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     dialogRef.current?.focus();
+    for (const media of document.querySelectorAll<HTMLMediaElement>('video, audio')) {
+      if (!media.paused && !dialogRef.current?.contains(media)) media.pause();
+    }
     return () => {
       document.body.style.overflow = previousOverflow;
     };
@@ -309,18 +315,19 @@ function ShotViewer({
     }
   };
 
+  // One finger's: a second one down is a pinch, which goes to no other shot.
   const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    const touch = event.touches[0];
+    const touch = event.touches.length === 1 ? event.touches[0]! : null;
     const foot = event.currentTarget.getBoundingClientRect().bottom - SEEK_BAR_ROOM;
     touchRef.current = touch && (shot.mediaKind !== 'video' || touch.clientY < foot)
-      ? { x: touch.clientX, y: touch.clientY }
+      ? { id: touch.identifier, x: touch.clientX, y: touch.clientY }
       : null;
   };
   const onTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
     const start = touchRef.current;
-    const touch = event.changedTouches[0];
-    touchRef.current = null;
+    const touch = Array.from(event.changedTouches).find((candidate) => candidate.identifier === start?.id);
     if (!start || !touch) return;
+    touchRef.current = null;
     const across = touch.clientX - start.x;
     if (Math.abs(across) < SWIPE_DISTANCE || Math.abs(across) <= Math.abs(touch.clientY - start.y)) return;
     step(across < 0 ? 1 : -1);
@@ -373,9 +380,8 @@ function ShotViewer({
             {shot.shotTitle ? (
               <h2 className="mt-1 text-xl font-semibold tracking-tight text-white [overflow-wrap:anywhere]">{name}</h2>
             ) : null}
-            {shot.creation
-              ? <CreationItemLine key={shot.id} creation={shot.creation} stacked />
-              : <p className="mt-3 text-sm text-zinc-500">{PROJECT_WORDS.deletedShot}</p>}
+            {shot.creation ? <CreationItemLine key={shot.id} creation={shot.creation} stacked /> : null}
+            {shot.creationDeleted ? <p className="mt-3 text-sm text-zinc-500">{PROJECT_WORDS.deletedShot}</p> : null}
           </div>
 
           {offersRemix ? (

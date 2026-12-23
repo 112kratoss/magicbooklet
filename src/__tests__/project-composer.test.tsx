@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterContext } from 'next/dist/shared/lib/router-context.shared-runtime';
 import type { NextRouter } from 'next/router';
 import { renderToString } from 'react-dom/server';
@@ -6,14 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectDraftShot } from '../../ugc-mobile/lib/post-project-policy/project-draft';
 import ProjectComposer, { type ProjectEditing } from '@/app/post/new/ProjectComposer';
-import { resetFeedbackState } from '@/components/feedback-state';
+import { readFeedbackSnapshot, resetFeedbackState } from '@/components/feedback-state';
 import { TYPED_BEFORE_HYDRATION_CAPTURE } from '@/lib/typed-before-hydration';
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => routerMock }));
-vi.mock('@/components/AuthProvider', () => ({
-  useAuth: () => ({ session: { access_token: 'test-token', user: { id: 'user-1' } } }),
-}));
+const authMock = vi.hoisted(() => ({ session: null as { access_token: string; user: { id: string } } | null }));
+vi.mock('@/components/AuthProvider', () => ({ useAuth: () => authMock }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 const uploadMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/temporary-media-upload', async (importOriginal) => ({
@@ -48,14 +47,23 @@ const shot = (key: string, title = '', mediaId: string | null = null): ProjectDr
   key, mediaId, generationId: `gen-${key}`, title, mediaKind: 'video', previewUrl: null, width: 1280, height: 720, creation: null,
 });
 const STORED = [shot('a', 'The arrival', 'row-a'), shot('b', '', 'row-b'), shot('c', '', 'row-c')];
+const BASE = [
+  { mediaId: 'row-cut', title: null },
+  { mediaId: 'row-a', title: 'The arrival' },
+  { mediaId: 'row-b', title: null },
+  { mediaId: 'row-c', title: null },
+];
 const editingOf = (overrides: Partial<ProjectEditing> = {}): ProjectEditing => ({
   postId: POST,
   title: TITLE,
   story: '',
   visibility: 'public',
   isNsfw: false,
-  finalCut: { mediaKind: 'video', url: 'https://media.example/cut.mp4', posterUrl: null, name: 'part-1.mp4', durationSeconds: 177 },
-  mediaIds: ['row-cut', 'row-a', 'row-b', 'row-c'],
+  finalCut: {
+    mediaId: 'row-cut',
+    view: { mediaKind: 'video', url: 'https://media.example/cut.mp4', posterUrl: null, name: 'part-1.mp4', durationSeconds: 177 },
+  },
+  base: BASE,
   ...overrides,
 });
 
@@ -93,6 +101,7 @@ const type = (label: RegExp, value: string) => fireEvent.change(screen.getByRole
 const standing = () => screen.getByTestId('project-standing').textContent;
 
 beforeEach(() => {
+  authMock.session = { access_token: 'test-token', user: { id: 'user-1' } };
   fetchMock.mockReset();
   uploadMock.mockReset();
   Object.values(routerMock).forEach((mock) => mock.mockReset());
@@ -223,11 +232,18 @@ describe('making a project', () => {
 
 describe('changing a project', () => {
   const saved = (body: Record<string, unknown> = {}): Answer => ({
-    body: { success: true, mediaIds: ['row-cut', 'row-b', 'row-a', 'row-c'], isNsfw: false, visibility: 'public', ...body },
+    body: { success: true, postId: POST, isNsfw: false, visibility: 'public', ...body },
   });
-  const wordsSaved: Answer = { body: { success: true } };
-  const ARROW = { key: 'ArrowDown' };
-  const swapFirstTwo = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Move The arrival' }), ARROW);
+  const swapFirstTwo = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Move The arrival' }), { key: 'ArrowDown' });
+  const WHOLE = {
+    base: BASE,
+    shots: [{ title: 'The arrival', mediaId: 'row-a' }, { title: null, mediaId: 'row-b' }, { title: null, mediaId: 'row-c' }],
+    finalCut: { mediaId: 'row-cut' },
+    title: TITLE,
+    body: '',
+    visibility: 'public',
+    isNsfw: false,
+  };
 
   it('has nothing to save until something is changed, and again once it is changed back', () => {
     edit();
@@ -238,77 +254,103 @@ describe('changing a project', () => {
     expect(saveButton()).toBeDisabled();
   });
 
-  it('sends the shots by their rows with what it read, keeps the final cut, and goes back to the page as it now is', async () => {
+  // In two requests an explicit final cut was on show until the second covered it, and a save that
+  // lost its second half was half a save (max review of PR 1165, findings 2, 11, 13, 21 and 26).
+  it('sends the whole project in one request, and goes back to the page as it now is', async () => {
     answers(saved());
     edit();
     swapFirstTwo();
+    type(/^Story/, ' Round one. ');
+    fireEvent.click(screen.getByRole('checkbox'));
     await press(saveButton());
-    expect(requests()).toMatchObject([{ url: `/api/posts/${POST}/project`, method: 'PUT' }]);
-    expect(jsonOf(0)).toEqual({
-      baseMediaIds: ['row-cut', 'row-a', 'row-b', 'row-c'],
-      shots: [{ title: null, mediaId: 'row-b' }, { title: 'The arrival', mediaId: 'row-a' }, { title: null, mediaId: 'row-c' }],
-      finalCut: 'keep',
-    });
+    expect(requests()).toMatchObject([{ url: `/api/posts/${POST}/project`, method: 'PUT', headers: { Authorization: 'Bearer test-token' } }]);
+    expect(jsonOf(0)).toEqual({ ...WHOLE, shots: [WHOLE.shots[1], WHOLE.shots[0], WHOLE.shots[2]], body: 'Round one.', isNsfw: true });
     await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith(`/showcase/${POST}`));
     expect(routerMock.refresh).toHaveBeenCalled();
   });
 
-  it('sends the words alone when only they changed', async () => {
-    answers(wordsSaved);
+  it.each([
+    ['its name', () => type(/^Title$/, 'KING OF ANIME · Part One'), { title: 'KING OF ANIME · Part One' }],
+    ['who sees it', () => fireEvent.click(screen.getByRole('radio', { name: /^Anyone with the link/ })), { visibility: 'unlisted' }],
+    ['its final cut taken off', () => fireEvent.click(screen.getByRole('button', { name: 'Remove final cut' })), { finalCut: null }],
+  ])('saves %s with all the rest', async (_name, change, sent) => {
+    answers(saved());
     edit();
-    type(/^Title$/, 'KING OF ANIME · Part One');
+    change();
     await press(saveButton());
-    expect(requests()).toMatchObject([{ url: `/api/posts/${POST}`, method: 'PUT' }]);
-    expect(jsonOf(0)).toMatchObject({ title: 'KING OF ANIME · Part One', visibility: 'public', isNsfw: false });
+    expect(jsonOf(0)).toEqual({ ...WHOLE, ...sent });
   });
 
-  it('puts the shots in before it opens the project, and closes it before it changes them', async () => {
-    answers(saved({ visibility: 'private' }), wordsSaved);
+  it('is published from its editor, and leaves for Studio once it is closed, since its page is gone', async () => {
+    answers(saved());
     const opening = edit({ visibility: 'private' }, '/creations?view=posts');
-    swapFirstTwo();
     fireEvent.click(screen.getByRole('radio', { name: /^Public/ }));
     expect(saveButton()).toHaveTextContent('Publish project');
     await press(saveButton());
-    expect(requests().map(({ url }) => url)).toEqual([`/api/posts/${POST}/project`, `/api/posts/${POST}`]);
-    // The guard steps off its history entry first, so the way out comes a moment later.
-    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/creations?view=posts'));
     opening.unmount();
 
-    fetchMock.mockReset();
     routerMock.replace.mockClear();
-    answers(wordsSaved, saved({ visibility: 'private' }));
+    answers(saved({ visibility: 'private' }));
     edit();
-    swapFirstTwo();
     fireEvent.click(screen.getByRole('radio', { name: /^Private/ }));
     await press(saveButton());
-    expect(requests().map(({ url }) => url)).toEqual([`/api/posts/${POST}`, `/api/posts/${POST}/project`]);
-    // Its page is gone: Studio's posts hold it.
     await waitFor(() => expect(routerMock.replace).toHaveBeenCalledWith('/creations?view=posts'));
   });
 
-  it('goes on from the half that was saved when the other half fails', async () => {
-    answers(saved(), { status: 400, body: { error: 'That title is not allowed.' } }, wordsSaved);
+  it('keeps everything after a save that failed, and sends the same again', async () => {
+    answers({ status: 400, body: { error: 'That title is not allowed.' } }, saved());
     edit();
-    swapFirstTwo();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove The arrival' }));
     type(/^Title$/, 'Another name');
     await press(saveButton());
     expect(screen.getByRole('alert')).toHaveTextContent('That title is not allowed.');
     expect(routerMock.replace).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     await press(saveButton());
-    // The shots are in already: the second try is the words' alone.
-    expect(requests().map(({ url }) => url)).toEqual([`/api/posts/${POST}/project`, `/api/posts/${POST}`, `/api/posts/${POST}`]);
+    expect(jsonOf(1)).toEqual(jsonOf(0));
     await waitFor(() => expect(routerMock.replace).toHaveBeenCalled());
   });
 
-  // The words' save says who is covered too: sent as the box had stood, it would take off the cover
-  // a new shot had just put on.
-  it('keeps the cover its new shots put on when it saves the words after them', async () => {
-    answers(saved({ isNsfw: true }), wordsSaved);
+  // Rows the page was drawn with later say what another tab saved, not what this one was made on.
+  it('is saved on what it opened with, whatever the page is drawn with later', async () => {
+    answers(saved());
+    const view = edit();
+    swapFirstTwo();
+    view.rerender(inRouter(
+      <ProjectComposer
+        initialShots={[...STORED, shot('d', '', 'row-d')]}
+        returnTo={`/showcase/${POST}`}
+        editing={editingOf({ base: [...BASE, { mediaId: 'row-d', title: null }] })}
+      />,
+    ));
+    await press(saveButton());
+    expect(jsonOf(0)).toMatchObject({ base: WHOLE.base });
+  });
+
+  it('says so when the save covered it as mature, and nothing when its creator did', async () => {
+    const said = () => readFeedbackSnapshot().toasts.map((toast) => toast.message);
+    answers(saved({ isNsfw: true }));
+    const first = edit();
+    swapFirstTwo();
+    await press(saveButton());
+    expect(said()).toEqual(['Saved, and covered as mature because of what is in it.']);
+    first.unmount();
+    resetFeedbackState();
+
+    answers(saved({ isNsfw: true }));
+    edit({ isNsfw: true });
+    swapFirstTwo();
+    await press(saveButton());
+    expect(said()).toEqual([]);
+  });
+
+  it('names the shot whose creation is refused', async () => {
+    answers({ status: 400, body: { error: 'One of these creations has a paid recipe.', code: 'CREATION_ITEM_NEEDS_PAID_RECIPE', generationId: 'gen-a' } });
     edit();
     swapFirstTwo();
-    type(/^Title$/, 'Another name');
     await press(saveButton());
-    expect(jsonOf(1)).toMatchObject({ title: 'Another name', isNsfw: true });
+    expect(screen.getByRole('alert')).toHaveTextContent('The arrival: its recipe is sold, and a project’s recipe is free.');
   });
 
   it('offers to reload a project that was changed somewhere else', async () => {
@@ -388,18 +430,138 @@ describe('changing a project', () => {
       expect(order()).toEqual(['a', 'b', 'c']);
     });
 
-    // The shot's row and file went with the save: put back, it would name a row that is gone.
-    it('offers no Undo of what a save has already taken out', async () => {
-      answers(
-        { body: { success: true, mediaIds: ['row-cut', 'row-b', 'row-c'], isNsfw: false, visibility: 'public' } },
-        { status: 500, body: { error: 'Failed to update post.' } },
-      );
+    // Finding 22: one of the fifty chosen turned the others away, and nothing said which.
+    it('adds the ones it can, and names those it cannot until told to stop', async () => {
+      const draft = { generationId: 'gen-d', mediaKind: 'image', previewUrl: null, width: 1024, height: 1024, creation: null };
+      const sold = { generationId: 'gen-e', name: 'Kite over the bay', code: 'CREATION_ITEM_NEEDS_PAID_RECIPE', error: 'One of these…' };
+      answers({ body: { items: [draft], leftOut: [sold] } }, { body: { items: [], leftOut: [sold] } });
       edit();
-      type(/^Title$/, 'Another name');
-      fireEvent.click(screen.getByRole('button', { name: 'Remove The arrival' }));
-      await press(saveButton());
-      expect(screen.getByRole('alert')).toBeInTheDocument();
-      expect(lastChange()).toBeNull();
+      fireEvent.click(screen.getByTestId('project-add-shots'));
+      picked.ids = ['gen-d', 'gen-e'];
+      await press(screen.getByRole('button', { name: 'Add the picked' }));
+      expect(picked.answer).toBeNull();
+      expect(order()).toEqual(['a', 'b', 'c', 'gen-d']);
+      const note = screen.getByTestId('project-left-out');
+      expect(note).toHaveTextContent('“Kite over the bay”: its recipe is sold, and a project’s recipe is free.');
+      fireEvent.click(within(note).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByTestId('project-left-out')).toBeNull();
+
+      // With none to add, it is said where they were chosen.
+      fireEvent.click(screen.getByTestId('project-add-shots'));
+      picked.ids = ['gen-e'];
+      await press(screen.getByRole('button', { name: 'Add the picked' }));
+      expect(picked.answer).toBe('“Kite over the bay”: its recipe is sold, and a project’s recipe is free.');
+      expect(order()).toEqual(['a', 'b', 'c', 'gen-d']);
     });
+
+    it('says which of the creations chosen in Studio it was opened without', () => {
+      draw(<ProjectComposer
+        initialShots={[]}
+        initialLeftOut={[{ generationId: 'gen-e', name: null, code: 'CREATION_ITEM_NOT_FOUND', error: 'One of these…' }]}
+        returnTo="/creations"
+      />);
+      expect(screen.getByRole('status')).toHaveTextContent('Not added to this project');
+      expect(screen.getByRole('status')).toHaveTextContent('One creation: it could not be found, and may have been deleted.');
+    });
+  });
+});
+
+// A project's save copies its files first, which can take minutes.
+describe('while a save runs', () => {
+  let answer: (body: Record<string, unknown>, status?: number) => Promise<void>;
+  const held = () => {
+    let settle: (response: Response) => void = () => {};
+    fetchMock.mockImplementation(() => new Promise((resolve) => { settle = resolve; }));
+    answer = (body, status = 200) => act(async () => { settle(new Response(JSON.stringify(body), { status })); });
+  };
+  const renamed = () => type(/^Title$/, 'KING OF ANIME · Part One');
+  const cancel = () => fireEvent.click(screen.getByRole('link', { name: 'Cancel' }));
+  const said = () => readFeedbackSnapshot().toasts.map(({ tone, message }) => [tone, message]);
+  const confirm = vi.fn(() => false);
+
+  beforeEach(() => {
+    held();
+    confirm.mockReset().mockReturnValue(false);
+    vi.stubGlobal('confirm', confirm);
+  });
+
+  // Finding 13: Private chosen meanwhile was ignored and the project went out public.
+  it.each([
+    ['making a project', () => { make(); }],
+    ['changing one', () => { edit(); }],
+  ])('takes no change to what is being saved, %s', async (_name, open) => {
+    open();
+    renamed();
+    await press(saveButton());
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: /^Story/ })).toBeDisabled();
+    for (const choice of screen.getAllByRole('radio')) expect(choice).toBeDisabled();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+    expect(screen.getByTestId('project-add-shots')).toBeDisabled();
+    await answer({ error: 'Not today.' }, 400);
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeEnabled();
+    for (const choice of screen.getAllByRole('radio')) expect(choice).toBeEnabled();
+  });
+
+  // Finding 3: "Leave without saving" was offered, and the project was published all the same.
+  it('asks another question of someone who leaves: the save goes on without them', async () => {
+    edit();
+    cancel();
+    expect(confirm).not.toHaveBeenCalled();
+    renamed();
+    cancel();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/^Leave this project\?[\s\S]*will be lost/));
+    await press(saveButton());
+    cancel();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/^Leave while it saves\?[\s\S]*won’t stop that/));
+  });
+
+  it.each([
+    ['is saved', {}, 200, ['success', 'Your project is saved.']],
+    ['is refused', { success: undefined, error: 'That title is not allowed.' }, 400, ['error', 'Your project was not saved. That title is not allowed.']],
+  ])('tells its creator where they are now that it %s, and moves them nowhere', async (_name, body, status, toast) => {
+    const { unmount } = edit();
+    renamed();
+    await press(saveButton());
+    unmount();
+    await answer({ success: true, visibility: 'public', isNsfw: false, ...body }, status);
+    expect(said()).toEqual([toast]);
+    expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+});
+
+// Finding 27: Save went to sign-in without a question, and the unsaved project was gone.
+describe('without a session', () => {
+  const signIn = () => screen.getByRole('link', { name: 'Sign in' });
+
+  it('keeps the project on the page and offers to sign in beside it', async () => {
+    authMock.session = null;
+    const view = make();
+    type(/^Title$/, TITLE);
+    await press(saveButton());
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(routerMock.push).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your session has ended.');
+    // Another tab: this one keeps what is on it, and is asked nothing.
+    expect(signIn()).toHaveAttribute('target', '_blank');
+    fireEvent.click(screen.getByTestId('project-add-shots'));
+    expect(screen.queryByRole('button', { name: 'Add the picked' })).toBeNull();
+
+    // Signed in there, it goes on from here.
+    authMock.session = { access_token: 'new-token', user: { id: 'user-1' } };
+    view.rerender(inRouter(<ProjectComposer initialShots={[shot('a'), shot('b')]} returnTo="/creations" />));
+    answers({ body: { success: true, postId: 'post-9', showcasePath: '/showcase/post-9' } });
+    await press(saveButton());
+    expect(requests()[0]!.headers.Authorization).toBe('Bearer new-token');
+    expect((requests()[0]!.body as FormData).get('title')).toBe(TITLE);
+  });
+
+  it('says so where the server no longer takes the session', async () => {
+    answers({ status: 401, body: { error: 'Unauthorized' } });
+    edit();
+    type(/^Title$/, 'Another name');
+    await press(saveButton());
+    expect(screen.getByRole('alert')).toHaveTextContent('Your session has ended.');
+    expect(signIn()).toBeInTheDocument();
   });
 });

@@ -4,6 +4,8 @@ import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
+import { CREATION_REMOVED_REFUSAL } from '@/lib/multi-creation-post-service';
 import {
   isMissingPostsSchemaError,
   isMissingPostResourceBundlesSchemaError,
@@ -11,6 +13,7 @@ import {
 import {
   createPostWithResourceBundleAtomically,
   getMarketplaceQualityErrorForPostBundle,
+  readProjectSaveRefusal,
   savePostProjectAtomically,
   updatePostWithResourceBundleAtomically,
   type PostResourceBundleMutationResult,
@@ -50,6 +53,7 @@ import {
   inferExtension,
   sanitizeFileStem,
   type PostCreationSubmission,
+  type ProjectItemMark,
 } from '@/lib/post-creation-submission-service';
 import type { ShowcaseVisibility } from '@/lib/showcase';
 import {
@@ -72,6 +76,7 @@ import {
 } from '@/lib/upload-byte-admission';
 import { parseCanonicalStorageObjectPath } from '@/lib/storage-ownership';
 import { truncateMediaToolMessage } from '@/lib/media-tool-error';
+import { PROJECT_CODES } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 const POST_RESOURCE_FILES_BUCKET = 'post_resource_files';
 
@@ -105,6 +110,8 @@ export type PostPublishResult =
         success: true;
         postId: string;
         visibility: ShowcaseVisibility;
+        /** Whether it went out covered as mature, whatever was asked. */
+        isNsfw: boolean;
         showcasePath: string | null;
         ownerPath: string;
         resourceBundlePath: string;
@@ -116,6 +123,7 @@ export type PostPublishResult =
       status: 400 | 404 | 409 | 500;
       body: {
         error: string;
+        code?: string;
         field?: string;
         actionHref?: string;
         actionLabel?: string;
@@ -157,12 +165,15 @@ export async function publishPreparedPost({
   ownerUserId,
   postId,
   submission: submittedSubmission,
+  runAfterResponse,
   dependencies,
 }: {
   adminSupabase: SupabaseClient;
   ownerUserId: string;
   postId: string;
   submission: PostCreationSubmission;
+  /** Where work that need not hold the answer goes (Next's `after`): a project's public copies. */
+  runAfterResponse?: RunAfterResponse;
   dependencies?: PostPublishDependencies;
 }): Promise<PostPublishResult> {
   const resolvedDependencies = resolveDependencies(dependencies);
@@ -363,7 +374,15 @@ export async function publishPreparedPost({
   } catch (mediaUploadError) {
     await discardPrepared();
     if (mediaUploadError instanceof PostFileRefusedError) {
-      return { ok: false, status: 400, body: { error: mediaUploadError.message } };
+      return {
+        ok: false,
+        status: 400,
+        body: {
+          error: mediaUploadError.message,
+          // The one file its creator uploads to a project: named, so the composer asks for it again.
+          ...(submission.project ? { code: PROJECT_CODES.finalCut, field: 'finalCut' } : {}),
+        },
+      };
     }
 
     logBackendError('failed_to_prepare_uploaded_post_media', { error: mediaUploadError });
@@ -426,9 +445,10 @@ export async function publishPreparedPost({
       adminSupabase,
       // Marked mature by its creator: its words, for minors alone.
       minorsOnly: isNsfw,
-      // With the prompts of the creations a post of several shows (`moderationTexts`): a single
-      // creation's publish reads its prompt, and the same creation must not go out unread here.
-      texts: [submission.title, submission.description, submission.body, ...(submission.moderationTexts ?? [])],
+      words: [submission.title, submission.description, submission.body],
+      // The prompts of the creations a post of several shows: a single creation's publish reads its
+      // prompt, and the same creation must not go out unread here.
+      texts: submission.moderationTexts ?? [],
       context: { postId, userId: ownerUserId },
     });
     if (contentCheck.minors) {
@@ -497,17 +517,28 @@ export async function publishPreparedPost({
   }
 
   let didMutateSharedFeed = false;
+  /** A project's rows as saved, which its promotion names again. */
+  let projectItems: Array<{ id: string } & ProjectItemMark> | null = null;
+  // A post new to everyone: its page, its creator's page and the storefront, in the background (no
+  // remix can credit it yet).
+  const refreshPages = () => invalidateShowcaseFeedAndRefreshPostPages(adminSupabase, {
+    postId: post.postId,
+    creatorId: ownerUserId,
+    arrived: true,
+    isNew: true,
+  });
 
   try {
     try {
       if (submission.project) {
         const marks = submission.project;
-        await resolvedDependencies.savePostProjectAtomically({
+        const saved = await resolvedDependencies.savePostProjectAtomically({
           supabase: adminSupabase,
           postId: post.postId,
           ownerUserId,
           items: persistedMediaItems.map((item, index) => ({ ...item, ...marks[index]! })),
         });
+        projectItems = saved.mediaIds.map((id, index) => ({ id, ...marks[index]! }));
       } else {
         await resolvedDependencies.insertPostMediaItems({
           supabase: adminSupabase,
@@ -523,6 +554,13 @@ export async function publishPreparedPost({
         // is reachable — this row is cruft, not a user-facing post.
         logBackendWarning('failed_to_remove_post_after_media_failure', { error: cleanupPost.error });
       }
+      if (mediaError instanceof DefinitiveSupabaseMutationRejection) {
+        // A project is refused whole: no row names its files, so nothing else will ever find them,
+        // not even the deletion of the account. Their claims are settled.
+        await discardPostFiles(adminSupabase, { ...files, claims: [] });
+      }
+      // Removed by an operator, or deleted in another tab, while its file was being copied.
+      if (readProjectSaveRefusal(mediaError) === 'creation_removed') return CREATION_REMOVED_REFUSAL;
       if (isMissingPostMediaSchemaError(mediaError)) {
         return { ok: false, status: 500, body: { error: MISSING_POST_MEDIA_SCHEMA_ERROR } };
       }
@@ -568,23 +606,42 @@ export async function publishPreparedPost({
         // the bundle mutation, because both RPCs force bundles to draft while a
         // post is non-public — a bare write would leave a paid bundle stuck in
         // draft on a live post. The sparse patch keeps every other field.
-        const promoted = await resolvedDependencies.updatePostWithResourceBundleAtomically({
+        const promotion = {
           supabase: adminSupabase,
           postId: post.postId,
           ownerUserId,
           patch: { visibility: requestedVisibility },
-          hasBundlePayload: true,
           bundle: submission.resourceBundle,
-        });
+        };
+        const promoted = projectItems
+          // A project's own save, which also dates it: a project is dated the day it is first shown.
+          ? await resolvedDependencies.savePostProjectAtomically({
+              ...promotion,
+              items: projectItems,
+              // As it was checked above, or not at all.
+              base: projectItems.map(({ id, shotTitle }) => ({ id, title: shotTitle })),
+            })
+          : await resolvedDependencies.updatePostWithResourceBundleAtomically({ ...promotion, hasBundlePayload: true });
         finalVisibility = promoted.visibility;
         finalBundleStatus = promoted.bundleStatus;
         didMutateSharedFeed = finalVisibility === 'public';
         if (finalVisibility === 'public' && files.storagePaths.length > 0) {
-          // Before the pages below are refreshed, so they name the copies.
-          await resolvedDependencies.syncPostMediaPublicCopies(adminSupabase, post.postId).catch((copyError) => {
-            // The media is served through /api/media until the next sync.
-            logBackendWarning('failed_to_copy_public_post_media', { error: copyError });
-          });
+          const copyForReaders = () => (
+            resolvedDependencies.syncPostMediaPublicCopies(adminSupabase, post.postId).catch((copyError) => {
+              // The media is served through /api/media until the next sync.
+              logBackendWarning('failed_to_copy_public_post_media', { error: copyError });
+            })
+          );
+          if (projectItems && runAfterResponse) {
+            // Up to 255 copies: behind the answer, and its pages are drawn again once they are made.
+            runAfterResponse(async () => {
+              await copyForReaders();
+              await refreshPages();
+            });
+          } else {
+            // Before the pages below are refreshed, so they name the copies.
+            await copyForReaders();
+          }
         }
       } catch (promoteError) {
         // Everything the user made exists, just privately. Do not tear it down —
@@ -606,6 +663,7 @@ export async function publishPreparedPost({
         success: true,
         postId: post.postId,
         visibility: finalVisibility,
+        isNsfw,
         showcasePath: finalVisibility === 'private' ? null : `/showcase/${post.postId}`,
         ownerPath: `/post/${post.postId}/edit`,
         resourceBundlePath:
@@ -616,15 +674,6 @@ export async function publishPreparedPost({
       },
     };
   } finally {
-    if (didMutateSharedFeed) {
-      // A post new to everyone: its page, its creator's page and the
-      // storefront, in the background (no remix can credit it yet).
-      await invalidateShowcaseFeedAndRefreshPostPages(adminSupabase, {
-        postId: post.postId,
-        creatorId: ownerUserId,
-        arrived: true,
-        isNew: true,
-      });
-    }
+    if (didMutateSharedFeed) await refreshPages();
   }
 }

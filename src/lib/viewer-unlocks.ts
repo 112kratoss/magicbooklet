@@ -7,6 +7,7 @@ import { loadNsfwPostIds } from '@/lib/nsfw-content-server';
 import { loadPostMediaItemsMap } from '@/lib/post-media';
 import { getPostMediaKind, resolvePostMediaUrl } from '@/lib/posts-server';
 import { getCreatorDisplayName } from '@/lib/profile';
+import { loadProjectsInPrivate } from '@/lib/projects-in-private';
 import { purchasedProofMediaUrl } from '@/lib/purchased-proof-media';
 import type {
   PersistedPostResourceBundleAccessMode,
@@ -194,6 +195,8 @@ async function loadPurchaseSnapshotCovers(
     .from('post_resource_purchase_media')
     .select('purchase_id, storage_path, external_url, preview_storage_path, preview_thumbhash, media_kind, sort_order')
     .in('purchase_id', purchaseIds)
+    // One an operator removed since is served to nobody (`loadPurchasedProofMedia`).
+    .is('creation_removed_at', null)
     .order('sort_order', { ascending: true });
 
   if (error) {
@@ -317,9 +320,16 @@ export async function listViewerUnlocks({
   const purchaseIds = rows.map((row) => row.purchase_id);
   const postIds = Array.from(new Set(rows.flatMap((row) => (row.post_id ? [row.post_id] : []))));
 
-  const [nsfwPostIds, snapshotCovers, payments, mediaUrls] = await Promise.all([
+  // Their holders are shown the version they took, so no update is announced.
+  const privateWithUpdates = rows.flatMap((row) => (row.has_newer_revision && row.post_id && row.post_visibility === 'private' ? [row.post_id] : []));
+
+  const [nsfwPostIds, projectsInPrivate, snapshotCovers, payments, mediaUrls] = await Promise.all([
     // Throws on failure: a content warning must never silently drop.
     loadNsfwPostIds(adminSupabase, postIds),
+    loadProjectsInPrivate(adminSupabase, privateWithUpdates).catch((error: unknown) => {
+      logBackendError('viewer_unlock_private_projects_load_failed', { error });
+      return new Set<string>();
+    }),
     loadPurchaseSnapshotCovers(adminSupabase, purchaseIds),
     loadViewerUnlockPayments(adminSupabase, purchaseIds),
     Promise.all(rows.map((row) => (row.post_id
@@ -362,7 +372,7 @@ export async function listViewerUnlocks({
       priceUsdCents: row.price_usd_cents ?? 0,
       purchasedAt: row.purchased_at,
       purchasePriceUsdCents: row.purchase_price_usd_cents ?? 0,
-      hasNewerRevision: Boolean(row.has_newer_revision),
+      hasNewerRevision: Boolean(row.has_newer_revision) && !projectsInPrivate.has(row.post_id ?? ''),
       retired: Boolean(row.bundle_retired),
       tombstoned: Boolean(row.post_tombstoned),
       detached,

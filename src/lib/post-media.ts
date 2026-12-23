@@ -61,13 +61,15 @@ export interface PostMediaSummary {
    */
   creation?: PostMediaCreation;
   /**
-   * On the cover of a project, what a list says of it. Every read but the post page's and the
-   * editor's answers a project's cover alone (`loadPostMediaItemsMap`).
+   * On the cover of a project, what a list says of it. A read that does not ask for whole projects
+   * answers its cover alone (`loadPostMediaItemsMap`).
    */
   project?: ProjectSummary;
   /** On a project read whole: what this item is to it, and the title its creator gave a shot. */
   projectRole?: ProjectRole;
   shotTitle?: string;
+  /** On a shot whose creation was deleted: the project keeps the file. One only put away says nothing. */
+  creationDeleted?: true;
 }
 
 export interface PostMediaPersistInput {

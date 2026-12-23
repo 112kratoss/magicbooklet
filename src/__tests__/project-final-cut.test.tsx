@@ -3,7 +3,7 @@ import { useLayoutEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ProjectFinalCut from '@/app/post/new/ProjectFinalCut';
-import { finalCutOfSave, finalCutRefusal, useFinalCut, type FinalCutHandle, type FinalCutView } from '@/app/post/new/useFinalCut';
+import { finalCutOfSave, finalCutRefusal, useFinalCut, type FinalCutHandle, type SavedFinalCut } from '@/app/post/new/useFinalCut';
 import { UploadCancelledError } from '@/lib/upload-queue';
 
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
@@ -16,7 +16,11 @@ const lengthMock = vi.hoisted(() => vi.fn(async (): Promise<number | null> => 14
 vi.mock('@/lib/video-metadata-probe', () => ({ readVideoDurationSeconds: lengthMock }));
 
 const MB = 1024 * 1024;
-const KEPT: FinalCutView = { mediaKind: 'video', url: 'https://media.example/cut.mp4', posterUrl: null, name: 'part-1.mp4', durationSeconds: 177 };
+const KEPT: SavedFinalCut = {
+  mediaId: 'row-cut',
+  view: { mediaKind: 'video', url: 'https://media.example/cut.mp4', posterUrl: null, name: 'part-1.mp4', durationSeconds: 177 },
+};
+const THE_KEPT_ONE = { mediaId: 'row-cut' };
 
 describe('finalCutRefusal', () => {
   it('takes a clip or a picture the site can publish', () => {
@@ -36,7 +40,7 @@ describe('finalCutRefusal', () => {
 
 /** The hook in its own picture, with the handle a test reads and drives. */
 let handle: FinalCutHandle;
-function Editor({ initial }: { initial: FinalCutView | null }) {
+function Editor({ initial }: { initial: SavedFinalCut | null }) {
   const finalCut = useFinalCut({ initial, userId: 'user-1' });
   useLayoutEffect(() => { handle = finalCut; });
   return <ProjectFinalCut finalCut={finalCut} disabled={false} />;
@@ -86,26 +90,55 @@ describe('the final cut in the editor', () => {
     });
   });
 
-  it('keeps the project’s own until another is chosen, and is unchanged again once it is saved', async () => {
+  // Max review of PR 1165, finding 25: the way back from a wrong file took the stored one off too.
+  it('goes back to the project’s own when the file chosen to replace it is taken off', async () => {
     render(<Editor initial={KEPT} />);
     expect(screen.getByText('2:57')).toBeInTheDocument();
-    expect(finalCutOfSave(handle.cut)).toBe('keep');
+    expect(finalCutOfSave(handle.cut)).toEqual(THE_KEPT_ONE);
     expect(handle.changed).toBe(false);
     await choose(clip(), /^Replace the final cut$/);
-    await act(async () => uploads[0]!.finish('user-1/staged.mp4'));
     expect(handle.changed).toBe(true);
-    act(() => handle.settle());
-    expect(finalCutOfSave(handle.cut)).toBe('keep');
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to the saved final cut' }));
+    expect(uploads[0]!.signal.aborted).toBe(true);
+    expect(screen.getByText('part-1.mp4')).toBeInTheDocument();
+    expect(finalCutOfSave(handle.cut)).toEqual(THE_KEPT_ONE);
     expect(handle.changed).toBe(false);
-    expect(screen.getByText('v24.mp4')).toBeInTheDocument();
+  });
+
+  it('can be put back once it was taken off', () => {
+    render(<Editor initial={KEPT} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove final cut' }));
+    expect(finalCutOfSave(handle.cut)).toBeNull();
+    expect(handle.changed).toBe(true);
+    expect(screen.getByLabelText('Add the final cut', { selector: 'input' })).toBeInTheDocument();
+    const undo = screen.getByRole('button', { name: 'Undo removing the final cut' });
+    // The button that was pressed is gone, and with it the place a keyboard was at.
+    expect(undo).toHaveFocus();
+    fireEvent.click(undo);
+    expect(finalCutOfSave(handle.cut)).toEqual(THE_KEPT_ONE);
+    expect(handle.changed).toBe(false);
   });
 
   it('lets go of an upload another file takes the place of, whatever it answers later', async () => {
+    // As Storage does once its last byte is in: it no longer hears of the abort.
+    uploadMock.mockImplementation((file: File, options: { signal: AbortSignal; onProgress: (progress: { fraction: number }) => void }) => (
+      new Promise((resolve, reject) => {
+        uploads.push({
+          file,
+          signal: options.signal,
+          progress: (fraction) => options.onProgress({ fraction }),
+          finish: (storagePath) => resolve({ storagePath }),
+          fail: reject,
+        });
+      })
+    ));
     render(<Editor initial={null} />);
     await choose(clip('first.mp4'));
     await choose(clip('second.mp4'), /^Replace the final cut$/);
     expect(uploads[0]!.signal.aborted).toBe(true);
     await act(async () => uploads[1]!.finish('user-1/second.mp4'));
+    act(() => uploads[0]!.progress(0.9));
+    await act(async () => uploads[0]!.finish('user-1/first.mp4'));
     expect(finalCutOfSave(handle.cut)).toMatchObject({ storagePath: 'user-1/second.mp4', originalName: 'second.mp4' });
   });
 
@@ -136,7 +169,7 @@ describe('the final cut in the editor', () => {
     await choose(clip('long.mp4'), /^Replace the final cut$/);
     expect(screen.getByRole('alert')).toHaveTextContent('10 minutes');
     expect(uploads).toHaveLength(0);
-    expect(finalCutOfSave(handle.cut)).toBe('keep');
+    expect(finalCutOfSave(handle.cut)).toEqual(THE_KEPT_ONE);
   });
 
   // The browser may take seconds to read a long clip's length: a save in between would go without it.
@@ -158,14 +191,15 @@ describe('the final cut in the editor', () => {
     expect(uploads).toHaveLength(0);
   });
 
-  it('is taken off, and gives its files’ addresses back when the editor closes', async () => {
-    const { unmount } = render(<Editor initial={KEPT} />);
-    await choose(clip(), /^Replace the final cut$/);
+  it('is taken off a new project, and gives its files’ addresses back when the editor closes', async () => {
+    const { unmount } = render(<Editor initial={null} />);
+    await choose(clip());
     fireEvent.click(screen.getByRole('button', { name: 'Remove final cut' }));
     expect(uploads[0]!.signal.aborted).toBe(true);
     expect(finalCutOfSave(handle.cut)).toBeNull();
-    expect(handle.changed).toBe(true);
-    expect(screen.getByLabelText('Add the final cut', { selector: 'input' })).toBeInTheDocument();
+    expect(handle.changed).toBe(false);
+    // Nothing was saved, so there is nothing to put back.
+    expect(screen.queryByText('Final cut removed.')).toBeNull();
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:1');
   });

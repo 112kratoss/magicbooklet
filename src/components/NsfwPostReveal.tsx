@@ -8,7 +8,8 @@ import { EyeOff } from 'lucide-react';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import PostGenerationSetupLine from '@/app/showcase/[id]/PostGenerationSetupLine';
 import PostResourceBundlePanel from '@/app/showcase/[id]/PostResourceBundlePanel';
-import { buildRecipePanelProps, getRecipeRemixOffer } from '@/app/showcase/[id]/recipe-panel-props';
+import type { BundleRefreshPayload } from '@/app/showcase/[id]/PostResourceBundlePanel';
+import { buildRecipePanelProps, getRecipeRemixOffer, recipeWithAccess } from '@/app/showcase/[id]/recipe-panel-props';
 import type { PublicPostDetail } from '@/lib/public-posts';
 
 // A revealed project's shots: the post page's own part, loaded when there is one to draw.
@@ -25,6 +26,11 @@ export function useNsfwPostRevealed(): boolean | null {
   return useContext(NsfwRevealContext);
 }
 
+/** The creation the post's Remix starts from: its own, or for a project, which links none, the first of its shots'. */
+function creationToRemix(detail: PublicPostDetail): string | null {
+  return detail.generationId ?? detail.projectShots?.find((shot) => shot.creation)?.creation?.generationId ?? null;
+}
+
 /**
  * Drawn where an NSFW post's media and writing go: it gates the content, not
  * the page, so the byline, Report and Block, save and share stay reachable.
@@ -34,11 +40,18 @@ export function useNsfwPostRevealed(): boolean | null {
  * between the two, where the post page puts it (D4, 2026-10-27: a recipe on
  * an NSFW post showed nowhere, revealed or not).
  */
-function RevealedRecipe({ detail }: { detail: PublicPostDetail }) {
+function RevealedRecipe({
+  detail,
+  onTaken,
+}: {
+  detail: PublicPostDetail;
+  /** The recipe was taken or read again here, which a project's shots follow. */
+  onTaken: (access: BundleRefreshPayload) => void;
+}) {
   const bundle = detail.resourceBundle;
   if (!bundle) return null;
   const { remixIncluded } = getRecipeRemixOffer({
-    generationId: detail.generationId,
+    generationId: creationToRemix(detail),
     canRemix: detail.canRemix,
     remixCapability: detail.remixCapability,
     remixTarget: detail.remixTarget,
@@ -54,6 +67,7 @@ function RevealedRecipe({ detail }: { detail: PublicPostDetail }) {
           remixIncluded,
         })}
         itemsNameOutputs={Boolean(detail.projectShots?.length)}
+        onAccessChange={detail.projectShots?.length ? onTaken : undefined}
       />
     </div>
   );
@@ -65,12 +79,12 @@ function RevealedShots({
   onRecipeTaken,
 }: {
   detail: PublicPostDetail;
-  onRecipeTaken: (bundle: NonNullable<PublicPostDetail['resourceBundle']>) => void;
+  onRecipeTaken: (access: BundleRefreshPayload) => void;
 }) {
   const shots = detail.projectShots;
   if (!shots?.length) return null;
   const { recipeRemix } = getRecipeRemixOffer({
-    generationId: detail.generationId,
+    generationId: creationToRemix(detail),
     canRemix: detail.canRemix,
     remixCapability: detail.remixCapability,
     remixTarget: detail.remixTarget,
@@ -102,6 +116,16 @@ export default function NsfwPostReveal({
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // How often a shot took the recipe: the panel under them starts again from it. Its own unlock does not.
+  const [recipesTaken, setRecipesTaken] = useState(0);
+  const takeRecipe = (access: BundleRefreshPayload) => setDetail((current) => (
+    current?.resourceBundle ? {
+      ...current,
+      resourceBundle: recipeWithAccess(current.resourceBundle, access),
+      // Whoever has the recipe has the Remix it held back.
+      canRemix: current.canRemix || access.viewerCanAccess || access.viewerIsOwner,
+    } : current
+  ));
   useEffect(() => {
     let active = true;
     fetch('/api/content-preferences', { cache: 'no-store' }).then((r) => r.json()).then((body) => {
@@ -175,14 +199,13 @@ export default function NsfwPostReveal({
       {detail ? (
         <RevealedShots
           detail={detail}
-          onRecipeTaken={(bundle) => setDetail((current) => (
-            // Whoever has the recipe has the Remix it held back.
-            current ? { ...current, resourceBundle: bundle, canRemix: true } : current
-          ))}
+          onRecipeTaken={(access) => {
+            takeRecipe(access);
+            setRecipesTaken((count) => count + 1);
+          }}
         />
       ) : null}
-      {/* Starts again once a shot has taken the recipe. */}
-      {detail ? <RevealedRecipe key={String(detail.resourceBundle?.viewerCanAccess)} detail={detail} /> : null}
+      {detail ? <RevealedRecipe key={recipesTaken} detail={detail} onTaken={takeRecipe} /> : null}
       {detail ? afterReveal : null}
     </NsfwRevealContext.Provider>
   </>;

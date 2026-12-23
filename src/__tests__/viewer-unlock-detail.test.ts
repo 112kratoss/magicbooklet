@@ -83,6 +83,8 @@ function adminClient(
     blocked = false,
     blockError = null as Error | null,
     archivedCreations = [] as string[],
+    /** Whether the unlock's post is a project; an error is a read that failed. */
+    isProject = false as boolean | Error,
   } = {},
 ) {
   const createSignedUrl = vi.fn(async (path: string) => ({
@@ -90,7 +92,11 @@ function adminClient(
     error: null,
   }));
   // Reads that are awaited as lists: the NSFW flag, the payment and blocks.
-  const listFor = (table: string, inFilter: unknown[]) => {
+  const listFor = (table: string, inFilter: unknown[], equal: Record<string, unknown>) => {
+    if (table === 'posts' && 'is_project' in equal) {
+      if (isProject instanceof Error) return { data: null, error: isProject };
+      return { data: isProject && projection.post_visibility === equal.visibility ? [{ id: projection.post_id }] : [], error: null };
+    }
     if (table === 'posts') {
       return { data: (inFilter as string[]).map((id) => ({ id, is_nsfw: nsfwPostIds.includes(id) })), error: null };
     }
@@ -125,9 +131,13 @@ function adminClient(
     }),
     from: vi.fn((table: string) => {
       let inFilter: unknown[] = [];
+      const equal: Record<string, unknown> = {};
       const query = {
         select: () => query,
-        eq: () => query,
+        eq: (column: string, value: unknown) => {
+          equal[column] = value;
+          return query;
+        },
         in: (_column: string, values: unknown[]) => {
           inFilter = values;
           return query;
@@ -143,7 +153,7 @@ function adminClient(
         then: (
           onFulfilled: (value: { data: unknown; error: unknown }) => unknown,
           onRejected?: (reason: unknown) => unknown,
-        ) => Promise.resolve(listFor(table, inFilter)).then(onFulfilled, onRejected),
+        ) => Promise.resolve(listFor(table, inFilter, equal)).then(onFulfilled, onRejected),
       };
       return query;
     }),
@@ -396,6 +406,86 @@ describe('viewer unlock entitlement and state', () => {
     const archived = await readItems([CREATION]);
     expect(archived.paths).toEqual(['creator-1/resources/guide.png']);
     expect(archived.signed).toMatchObject({ ok: false, status: 404 });
+  });
+
+  /** A film's recipe as it was taken: a prompt for each shot, and one two of them share. */
+  const TAKEN_PROJECT = {
+    ...revision,
+    prompt_text: null,
+    resource_sections: [{ id: 'fight', title: 'The fight', kind: 'prompt', sortOrder: 0, scope: { kind: 'media', mediaKeys: ['proof-two'] } }],
+    resource_items: [
+      { id: 'one', type: 'prompt', title: 'Shot 1', textContent: 'the first prompt', sortOrder: 0, scope: { kind: 'media', mediaKeys: ['proof-one'] } },
+      { id: 'two', type: 'prompt', title: 'Shot 2', textContent: 'the second prompt', sortOrder: 1, scope: { kind: 'media', mediaKeys: ['proof-two'] } },
+      { id: 'both', type: 'prompt', title: 'Shots 1 and 2', textContent: 'the shared prompt', sortOrder: 2, scope: { kind: 'media', mediaKeys: ['proof-one', 'proof-two'] } },
+      { id: 'cut', type: 'note', title: 'How it was cut', textContent: 'the notes', sortOrder: 3 },
+    ],
+  };
+
+  // Max review of PR 1165, finding 4: a shot taken out of a project is on no post, so hiding every
+  // post that shows its creation left its exact prompt and file with the people who took the recipe.
+  it('leaves a creation an operator removed out of the version its holder took, with its prompt', async () => {
+    const read = async (creation_removed_at: string | null) => {
+      const rows = [purchasedProofMedia[0]!, { ...purchasedProofMedia[1]!, creation_removed_at }];
+      const detail = await getViewerUnlockDetail({
+        adminSupabase: adminClient(liveProjection(), rows, TAKEN_PROJECT) as never, unlockId: UNLOCK_ID, viewerUserId: 'buyer-1',
+      });
+      const { resources, mediaItems } = detail!.purchasedRevision;
+      return {
+        media: mediaItems.map((item) => item.mediaKey),
+        items: resources.items?.map((item) => [item.id, item.scope?.kind === 'media' ? item.scope.mediaKeys : 'all']),
+        sections: resources.sections?.length,
+      };
+    };
+    expect(await read('2026-12-23T00:00:00.000Z')).toEqual({
+      media: ['proof-one'],
+      items: [['one', ['proof-one']], ['both', ['proof-one']], ['cut', 'all']],
+      sections: 0,
+    });
+    // Restored, it is served again: nothing of the version was changed.
+    expect(await read(null)).toEqual({
+      media: ['proof-one', 'proof-two'],
+      items: [['one', ['proof-one']], ['two', ['proof-two']], ['both', ['proof-one', 'proof-two']], ['cut', 'all']],
+      sections: 1,
+    });
+  });
+
+  it('draws no placeholder where every creation of the version was removed', async () => {
+    const rows = purchasedProofMedia.map((row) => ({ ...row, creation_removed_at: '2026-12-23T00:00:00.000Z' }));
+    getLiveDetail.mockResolvedValue(null);
+    const detail = await getViewerUnlockDetail({
+      adminSupabase: adminClient(liveProjection(), rows, TAKEN_PROJECT) as never, unlockId: UNLOCK_ID, viewerUserId: 'buyer-1',
+    });
+    expect(detail?.mediaItems).toEqual([]);
+    expect(detail?.purchasedRevision.resources.items?.map((item) => item.id)).toEqual(['cut']);
+  });
+
+  // Finding 6: its creator is told "Only you", and nothing added there was checked.
+  describe('of a project its creator has in private', () => {
+    const inPrivate = (options: { isProject: boolean | Error }, overrides: Record<string, unknown> = {}) => {
+      loadMediaItems.mockResolvedValue(new Map([['post-1', [{ id: 'new-shot', mediaKey: 'new-shot' }]]]));
+      return getViewerUnlockDetail({
+        adminSupabase: adminClient(
+          liveProjection({ post_visibility: 'private', current_revision_number: 5, ...overrides }), purchasedProofMedia, TAKEN_PROJECT, options,
+        ) as never,
+        unlockId: UNLOCK_ID,
+        viewerUserId: 'buyer-1',
+      });
+    };
+
+    it.each([['is', true], ['may be', new Error('the read failed')]])('reads as its holder took it where it %s one', async (_name, isProject) => {
+      const detail = await inPrivate({ isProject });
+      expect(detail).toMatchObject({
+        title: 'Purchased recipe', summary: 'Purchased summary', previewText: 'Purchased preview',
+        currentResources: null, hasNewerRevision: false, detached: false,
+      });
+      expect(detail?.mediaItems.map((item) => item.mediaKey)).toEqual(['proof-one', 'proof-two']);
+    });
+
+    it('reads as it stands once it is shown again, as every other post does in private too', async () => {
+      const asItStands = { title: 'Latest recipe', hasNewerRevision: true, currentResources: expect.anything(), mediaItems: [{ id: 'new-shot' }] };
+      expect(await inPrivate({ isProject: true }, { post_visibility: 'unlisted' })).toMatchObject(asItStands);
+      expect(await inPrivate({ isProject: false })).toMatchObject(asItStands);
+    });
   });
 
   it('opens an NSFW purchase without a reveal: live bundle, current files signed, not detached, flagged', async () => {

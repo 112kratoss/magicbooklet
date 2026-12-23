@@ -51,6 +51,7 @@ type QueryFilters = {
   select: string;
   in: Record<string, unknown[]>;
   is: Record<string, unknown>;
+  eq: Record<string, unknown>;
 };
 
 type TableReader = (filters: QueryFilters) => { data: unknown; error: unknown };
@@ -66,7 +67,7 @@ function createSupabaseMock(
   const rpc = vi.fn(async () => ({ data: rows, error: null }));
   const reads: Array<{ table: string; filters: QueryFilters }> = [];
   const from = vi.fn((table: string) => {
-    const filters: QueryFilters = { select: '', in: {}, is: {} };
+    const filters: QueryFilters = { select: '', in: {}, is: {}, eq: {} };
     reads.push({ table, filters });
     const query = {
       select: (columns: string) => {
@@ -79,6 +80,10 @@ function createSupabaseMock(
       },
       is: (column: string, value: unknown) => {
         filters.is[column] = value;
+        return query;
+      },
+      eq: (column: string, value: unknown) => {
+        filters.eq[column] = value;
         return query;
       },
       order: () => query,
@@ -208,6 +213,32 @@ describe('listViewerUnlocks', () => {
     const page = await listViewerUnlocks({ adminSupabase: client, viewerUserId: 'buyer-1' });
 
     expect(page.items[0].hasNewerRevision).toBe(true);
+  });
+
+  // They are shown the version they took until it is shown again (`projects-in-private.ts`).
+  it('announces no update of a project its creator has in private', async () => {
+    const unlock = (n: number, overrides: Record<string, unknown> = {}) => createRow({
+      purchase_id: `purchase-${n}`, post_id: `post-${n}`, has_newer_revision: true, post_visibility: 'private', ...overrides,
+    });
+    const rows = [unlock(1), unlock(2), unlock(3, { post_visibility: 'public' })];
+    const list = async (projects: () => { data: unknown; error: unknown }) => {
+      const mock = createSupabaseMock(rows, { posts: (filters) => ('is_project' in filters.eq ? projects() : postsTable()(filters)) });
+      const page = await listViewerUnlocks({ adminSupabase: mock.client, viewerUserId: 'buyer-1' });
+      return { updates: page.items.map((item) => item.hasNewerRevision), reads: mock.reads };
+    };
+
+    const { updates, reads } = await list(() => ({ data: [{ id: 'post-1' }], error: null }));
+    expect(updates).toEqual([false, true, true]);
+    expect(reads.find((read) => 'is_project' in read.filters.eq)?.filters)
+      .toMatchObject({ in: { id: ['post-1', 'post-2'] }, eq: { visibility: 'private', is_project: true } });
+    // The library still opens where nobody can say.
+    expect((await list(() => ({ data: null, error: new Error('the read failed') }))).updates).toEqual([true, true, true]);
+  });
+
+  it('draws no cover from a creation an operator removed', async () => {
+    const { client, reads } = createSupabaseMock([createRow()]);
+    await listViewerUnlocks({ adminSupabase: client, viewerUserId: 'buyer-1' });
+    expect(reads.find((read) => read.table === 'post_resource_purchase_media')?.filters.is).toEqual({ creation_removed_at: null });
   });
 
   it('derives a title from the body for text posts with no title', async () => {

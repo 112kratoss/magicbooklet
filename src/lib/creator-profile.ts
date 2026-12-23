@@ -518,8 +518,9 @@ async function loadCreatorStats(
 
 /**
  * How many of the creator's posts, as the grid shows them, are projects (owner, 2026-12-23): what
- * their page's Projects tab says, and whether it is there. A count that cannot be read is a tab
- * the page goes without.
+ * their page's Projects tab says, and whether it is there. A mature one is a covered card, which
+ * tells nobody it is a project: counted, the tab said "1" over "No projects yet". A count that
+ * cannot be read is a tab the page goes without.
  */
 async function countCreatorProjects(adminSupabase: CreatorServiceClient, profileId: string): Promise<number> {
   try {
@@ -530,6 +531,7 @@ async function countCreatorProjects(adminSupabase: CreatorServiceClient, profile
       .eq('visibility', 'public')
       .eq('review_status', 'visible')
       .eq('is_project', true)
+      .eq('is_nsfw', false)
       .is('archived_at', null);
     if (error) throw error;
     return count ?? 0;

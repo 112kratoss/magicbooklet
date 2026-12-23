@@ -31,5 +31,6 @@ export function savedShot(item: ShowcaseMediaItem): ProjectDraftShot {
     width: item.width ?? null,
     height: item.height ?? null,
     creation: item.creation ?? null,
+    ...(item.creationDeleted ? { isDeleted: true } : {}),
   };
 }

@@ -143,14 +143,59 @@ describe('a project’s shots on its page', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(29);
   });
 
-  it('is swiped through, but not by a hand on the clip’s seek bar', () => {
+  // Max review of PR 1165, finding 30: after a reload, or a Back from the page a Remix opened, X
+  // replaced the entry a press had pushed, and the page was in history twice.
+  it('closes over the entry it pushed after a reload too, and leaves none behind of a shared link', async () => {
+    const { unmount } = draw();
+    const entries = window.history.length;
+    openShot('The crowd waits');
+    fireEvent.click(screen.getByRole('button', { name: 'Next shot' }));
+    expect(window.history.length).toBe(entries + 1);
+    unmount();
+    draw();
+    expect(viewed()).toHaveAccessibleName('Shot 4 of 29');
+    const back = vi.spyOn(window.history, 'back');
+    fireEvent.click(screen.getByRole('button', { name: 'Close shot' }));
+    expect(back).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(window.location.search).toBe(''));
+
+    // Opened by its address there is nothing under it to go back to.
+    back.mockClear();
+    window.history.replaceState({ __NA: true, tree: 'Next’s own' }, '', `/showcase/${POST}?shot=3`);
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Close shot' }));
+    expect(back).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+    // Next takes a state with its own fields for a write of its own, and puts the old address back.
+    expect(window.history.state).toBeNull();
+    back.mockRestore();
+  });
+
+  // Finding 23: the final cut ran on under the shot, with its sound.
+  it('stops what was playing on the page under it, and nothing of its own', () => {
+    const cut = document.body.appendChild(document.createElement('video'));
+    const other = document.body.appendChild(document.createElement('video'));
+    Object.defineProperty(cut, 'paused', { value: false });
+    cut.pause = vi.fn();
+    other.pause = vi.fn();
+    draw();
+    expect(cut.pause).not.toHaveBeenCalled();
+    openShot('Shot 1');
+    expect(cut.pause).toHaveBeenCalledTimes(1);
+    expect(other.pause).not.toHaveBeenCalled();
+    cut.remove();
+    other.remove();
+  });
+
+  it('is swiped through by one finger, but not by a hand on the clip’s seek bar or by two', () => {
     draw({}, 3);
     openShot('Shot 1');
     const picture = screen.getByTestId('shot-in-view').parentElement!.parentElement!;
     vi.spyOn(picture, 'getBoundingClientRect').mockReturnValue({ bottom: 500 } as DOMRect);
+    const at = ([clientX, clientY]: [number, number], identifier = 0) => ({ identifier, clientX, clientY });
     const swipe = (from: [number, number], to: [number, number]) => {
-      fireEvent.touchStart(picture, { touches: [{ clientX: from[0], clientY: from[1] }] });
-      fireEvent.touchEnd(picture, { changedTouches: [{ clientX: to[0], clientY: to[1] }] });
+      fireEvent.touchStart(picture, { touches: [at(from)] });
+      fireEvent.touchEnd(picture, { changedTouches: [at(to)] });
     };
     swipe([300, 200], [120, 210]);
     expect(window.location.search).toBe('?shot=2');
@@ -159,6 +204,19 @@ describe('a project’s shots on its page', () => {
     expect(window.location.search).toBe('?shot=2');
     swipe([120, 200], [300, 200]);
     expect(window.location.search).toBe('?shot=1');
+
+    // A pinch on a picture: two fingers, each going its own way.
+    fireEvent.touchStart(picture, { touches: [at([300, 200])] });
+    fireEvent.touchStart(picture, { touches: [at([300, 200]), at([120, 200], 1)] });
+    fireEvent.touchEnd(picture, { changedTouches: [at([60, 200])] });
+    fireEvent.touchEnd(picture, { changedTouches: [at([300, 200], 1)] });
+    expect(window.location.search).toBe('?shot=1');
+    // Another finger lifted is not the one that swipes.
+    fireEvent.touchStart(picture, { touches: [at([300, 200])] });
+    fireEvent.touchEnd(picture, { changedTouches: [at([60, 200], 1)] });
+    expect(window.location.search).toBe('?shot=1');
+    fireEvent.touchEnd(picture, { changedTouches: [at([60, 200])] });
+    expect(window.location.search).toBe('?shot=2');
   });
 });
 
@@ -212,11 +270,18 @@ describe('one shot’s prompt and Remix', () => {
   });
 
   it('offers nothing of a shot whose creation is gone, and says so', () => {
-    draw({ shots: [shotAt(0, { creation: undefined })], canRemix: true, recipeItems: [] });
+    draw({ shots: [shotAt(0, { creation: undefined, creationDeleted: true })], canRemix: true, recipeItems: [] });
     openShot('Shot 1');
     expect(within(viewed()).getByText('Deleted creation')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Remix/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /exact prompt/ })).not.toBeInTheDocument();
+  });
+
+  // Finding 33: every shot of a creator who had tidied up said so, in front of everyone.
+  it('does not call a creation deleted that its creator only put away', () => {
+    draw({ shots: [shotAt(0, { creation: undefined })] });
+    openShot('Shot 1');
+    expect(screen.queryByText('Deleted creation')).not.toBeInTheDocument();
   });
 
   // Until the viewer's own read of the recipe is back, a press would take what they may have.

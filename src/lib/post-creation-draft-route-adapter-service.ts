@@ -14,6 +14,7 @@ import {
 import { MULTI_CREATION_LIMITS, PROJECT_LIMITS } from '@/lib/multi-creation-post-service';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { createServiceClient, createUserClient } from '@/lib/server-helpers';
+import type { LeftOutCreation } from '../../ugc-mobile/lib/post-project-policy/project-draft';
 
 /**
  * `GET /api/posts/creation-draft?generationIds=a,b,c` (owner, 2026-12-22): what the app's composer
@@ -25,7 +26,8 @@ import { createServiceClient, createUserClient } from '@/lib/server-helpers';
  * publish's words. The web's composer reads the same on the server as its page is drawn.
  *
  * With `project=1` it reads the shots being added to a project (owner, 2026-12-23): one or more,
- * up to as many as a project holds, for the web's project editor.
+ * up to as many as a project holds, for the web's project editor. One it cannot hold does not turn
+ * the others away: it is named in `leftOut`, with the reason.
  */
 
 type PostCreationDraftRouteDependencies = {
@@ -36,7 +38,7 @@ type PostCreationDraftRouteDependencies = {
 };
 
 export type PostCreationDraftResponseBody =
-  | { success: true; items: CreationPostDraftItem[]; suggestedTitle: string; isNsfw: boolean }
+  | { success: true; items: CreationPostDraftItem[]; suggestedTitle: string; isNsfw: boolean; leftOut?: LeftOutCreation[] }
   | { error: string; code?: string };
 
 function resolveDependencies(dependencies: PostCreationDraftRouteDependencies | undefined) {
@@ -77,7 +79,8 @@ async function handleGET(request: Request, dependencies: ReturnType<typeof resol
     // A refusal keeps its own status and code, so a composer tells a creation it cannot take
     // (400, 404: choose again) from a read that failed (500: try again).
     if (!draft.ok) return answer({ error: draft.error, ...(draft.code ? { code: draft.code } : {}) }, draft.status);
-    return answer({ success: true, items: draft.items, suggestedTitle: draft.suggestedTitle, isNsfw: draft.isNsfw });
+    const { items, suggestedTitle, isNsfw, leftOut } = draft;
+    return answer({ success: true, items, suggestedTitle, isNsfw, ...(leftOut?.length ? { leftOut } : {}) });
   } catch (error) {
     dependencies.logError('Post creation draft GET', error);
     return answer({ error: 'These creations could not be read. Try again.' }, 500);

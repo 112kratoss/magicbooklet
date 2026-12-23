@@ -12,6 +12,7 @@ import { readVideoDurationSeconds } from '@/lib/video-metadata-probe';
 
 import {
   PROJECT_REFUSALS,
+  type ProjectEditBody,
   type StagedFinalCut,
 } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
@@ -24,12 +25,15 @@ export interface FinalCutView {
   durationSeconds: number | null;
 }
 
+/** The final cut a project has: its row, and how it is drawn. */
+export type SavedFinalCut = { mediaId: string; view: FinalCutView };
+
 /**
  * The project's final cut in its editor (owner, 2026-12-23): the one it has (`kept`), or a file
  * chosen here, which goes up as soon as it is chosen so that publishing does not wait for it.
  */
 export type FinalCut =
-  | { status: 'kept'; view: FinalCutView }
+  | ({ status: 'kept' } & SavedFinalCut)
   | { status: 'uploading'; view: FinalCutView; file: File; percent: number }
   | { status: 'failed'; view: FinalCutView; file: File; message: string }
   | { status: 'staged'; view: FinalCutView; file: File; staged: StagedFinalCut };
@@ -50,10 +54,10 @@ export function finalCutRefusal(file: Pick<File, 'type' | 'size'>, durationSecon
     : null;
 }
 
-export function useFinalCut({ initial, userId }: { initial: FinalCutView | null; userId: string | undefined }) {
-  const [cut, setCut] = useState<FinalCut | null>(() => (initial ? { status: 'kept', view: initial } : null));
-  // What the project has, as last read or saved: leaving it as it is changes nothing.
-  const [saved, setSaved] = useState<FinalCut | null>(cut);
+export function useFinalCut({ initial, userId }: { initial: SavedFinalCut | null; userId: string | undefined }) {
+  // What the project had as the editor opened: leaving it as it is changes nothing.
+  const [saved] = useState<FinalCut | null>(() => (initial ? { status: 'kept', ...initial } : null));
+  const [cut, setCut] = useState<FinalCut | null>(saved);
   const [refusal, setRefusal] = useState<string | null>(null);
   // A file just chosen, whose length is being read before it goes up: a save waits for it too.
   const [isReading, setIsReading] = useState(false);
@@ -61,7 +65,7 @@ export function useFinalCut({ initial, userId }: { initial: FinalCutView | null;
   const uploadRef = useRef<AbortController | null>(null);
   const addressesRef = useRef<string[]>([]);
 
-  // The files' own addresses last as long as the editor: a kept one is drawn from it after a save.
+  // The files' own addresses last as long as the editor.
   useEffect(() => () => {
     choiceRef.current += 1;
     uploadRef.current?.abort();
@@ -130,13 +134,24 @@ export function useFinalCut({ initial, userId }: { initial: FinalCutView | null;
     if (cut?.status === 'failed') void upload(cut.file, cut.view);
   }, [cut, upload]);
 
-  const remove = useCallback(() => {
+  const stop = useCallback(() => {
     choiceRef.current += 1;
     uploadRef.current?.abort();
     setIsReading(false);
     setRefusal(null);
-    setCut(null);
   }, []);
+
+  /** Takes off what is shown. A file chosen here gives way to the final cut the project has. */
+  const remove = useCallback(() => {
+    stop();
+    setCut((current) => (current?.status === 'kept' ? null : saved));
+  }, [saved, stop]);
+
+  /** Puts back the project's own after it was taken off. */
+  const restore = useCallback(() => {
+    stop();
+    setCut(saved);
+  }, [saved, stop]);
 
   /** The server could not use the file that went up (it was cleared meanwhile): offered to go up again. */
   const refuse = useCallback((message: string) => {
@@ -145,21 +160,14 @@ export function useFinalCut({ initial, userId }: { initial: FinalCutView | null;
     ));
   }, []);
 
-  /** The project was saved with what is here. */
-  const settle = useCallback(() => {
-    const kept: FinalCut | null = cut ? { status: 'kept', view: cut.view } : null;
-    setCut(kept);
-    setSaved(kept);
-  }, [cut]);
-
-  return { cut, changed: cut !== saved, isReading, refusal, choose, retry, remove, refuse, settle };
+  return { cut, saved, changed: cut !== saved, isReading, refusal, choose, retry, remove, restore, refuse };
 }
 
 export type FinalCutHandle = ReturnType<typeof useFinalCut>;
 
-/** What a save says of it: `keep` the project's own, none, or the file that went up. Undefined while none is ready. */
-export function finalCutOfSave(cut: FinalCut | null): 'keep' | null | StagedFinalCut | undefined {
+/** What a save says of it (`ProjectEditBody`): the project's own, the file that went up, or none. Undefined while none is ready. */
+export function finalCutOfSave(cut: FinalCut | null): ProjectEditBody['finalCut'] | undefined {
   if (!cut) return null;
-  if (cut.status === 'kept') return 'keep';
+  if (cut.status === 'kept') return { mediaId: cut.mediaId };
   return cut.status === 'staged' ? cut.staged : undefined;
 }

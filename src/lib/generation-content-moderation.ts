@@ -44,7 +44,8 @@
  *
  * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
  * 250 requests a minute and 5,000 a day on the free tier. A start makes one text
- * request and one per picture, at most `MAX_MODERATED_IMAGES`.
+ * request and one per picture, at most `MAX_MODERATED_IMAGES`. A project's texts take
+ * several (`MODERATED_CHARACTERS_PER_REQUEST`): its prompts pass 100,000 characters.
  */
 
 import { moderationImageCopy } from '@/lib/moderation-image-copy';
@@ -53,6 +54,14 @@ export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations
 export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
 export const MAX_MODERATED_IMAGES = 32;
+/**
+ * What one request asks about, so that it answers within the timeout: 8 texts of 32,500
+ * characters took 2.2 seconds (2026-12-23). A longer text goes in a request of its own.
+ */
+export const MODERATED_CHARACTERS_PER_REQUEST = 32_000;
+export const MODERATED_TEXTS_PER_REQUEST = 16;
+/** Text requests on their way at once. */
+const TEXT_REQUEST_CONCURRENCY = 4;
 /** Copies made at once: each holds a picture of up to an upload's size while it is shrunk. */
 export const MODERATION_IMAGE_COPY_CONCURRENCY = 4;
 /**
@@ -177,6 +186,23 @@ function mapAtMost<T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T)
   });
 }
 
+/** The texts in order, in lists one request each can answer in time. */
+function textRequests(texts: readonly string[]): string[][] {
+  const requests: string[][] = [];
+  let characters = 0;
+  for (const text of texts) {
+    const current = requests.at(-1);
+    if (current && current.length < MODERATED_TEXTS_PER_REQUEST && characters + text.length <= MODERATED_CHARACTERS_PER_REQUEST) {
+      current.push(text);
+      characters += text.length;
+    } else {
+      requests.push([text]);
+      characters = text.length;
+    }
+  }
+  return requests;
+}
+
 async function requestModeration(
   input: unknown,
   deps: Required<Pick<ModerationDependencies, 'fetchImpl' | 'timeoutMs'>> & { apiKey: string },
@@ -201,10 +227,10 @@ async function requestModeration(
 }
 
 /**
- * Asks OpenAI about the prompts (one request, one result each) and each picture
- * (one request each, or one per copy where copies could be made), all at once. Any
- * refusal wins; otherwise a part that could not be checked makes the verdict
- * `unchecked`, which the caller lets through.
+ * Asks OpenAI about the prompts (one result each, in one request unless they are more than it
+ * answers in time) and each picture (one request each, or one per copy where copies could be
+ * made), all at once. Any refusal wins, `sexual/minors` before `sexual`; otherwise a part that
+ * could not be checked makes the verdict `unchecked`, which the caller lets through.
  */
 export async function moderateGenerationContent(
   content: {
@@ -240,17 +266,20 @@ export async function moderateGenerationContent(
     )));
     return answers.flat();
   };
-  const [textPart, ...imageParts] = await Promise.allSettled([
-    prompts.length > 0 ? requestModeration(prompts, request) : Promise.resolve([] as ModerationResult[]),
-    ...mapAtMost(checkedImageUrls, MODERATION_IMAGE_COPY_CONCURRENCY, imageCopies)
-      .map((copies, index) => checkPicture(copies, checkedImageUrls[index])),
+  const [textParts, imageParts] = await Promise.all([
+    Promise.allSettled(mapAtMost(textRequests(prompts), TEXT_REQUEST_CONCURRENCY, (texts) => requestModeration(texts, request))),
+    Promise.allSettled(mapAtMost(checkedImageUrls, MODERATION_IMAGE_COPY_CONCURRENCY, imageCopies)
+      .map((copies, index) => checkPicture(copies, checkedImageUrls[index]))),
   ]);
 
-  if (textPart.status === 'fulfilled') {
-    for (const result of textPart.value) {
-      if (result.categories?.['sexual/minors']) return { outcome: 'refused', category: 'sexual/minors', input: 'text' };
-      if (!minorsOnly && result.categories?.sexual) return { outcome: 'refused', category: 'sexual', input: 'text' };
-    }
+  // Every text is looked at for a minor before any is answered for as sexual: of fifty prompts, an
+  // earlier sexual one must not hide what a later one is.
+  const textResults = textParts.flatMap((part) => (part.status === 'fulfilled' ? part.value : []));
+  if (textResults.some((result) => result.categories?.['sexual/minors'])) {
+    return { outcome: 'refused', category: 'sexual/minors', input: 'text' };
+  }
+  if (!minorsOnly && textResults.some((result) => result.categories?.sexual)) {
+    return { outcome: 'refused', category: 'sexual', input: 'text' };
   }
   for (const part of imageParts) {
     if (part.status === 'fulfilled' && part.value.some((result) => result.categories?.sexual)) {
@@ -258,16 +287,17 @@ export async function moderateGenerationContent(
     }
   }
 
+  const failedText = textParts.find((part) => part.status === 'rejected');
   const failedImages = imageParts.filter((part) => part.status === 'rejected').length;
   const uncheckedImages = failedImages + (imageUrls.length - checkedImageUrls.length);
-  if (textPart.status === 'rejected' || uncheckedImages > 0) {
-    const reason = textPart.status === 'rejected'
-      ? (textPart.reason instanceof Error ? textPart.reason.message : 'text check failed')
+  if (failedText || uncheckedImages > 0) {
+    const reason = failedText
+      ? (failedText.reason instanceof Error ? failedText.reason.message : 'text check failed')
       : failedImages > 0 ? 'picture check failed' : 'too many pictures';
     return {
       outcome: 'unchecked',
       reason,
-      textUnchecked: textPart.status === 'rejected',
+      textUnchecked: failedText !== undefined,
       checkedImages: checkedImageUrls.length - failedImages,
       uncheckedImages,
     };

@@ -40,7 +40,7 @@ import {
 /** The Story's length, the post composer's own (`BODY_MAX_LENGTH` on the server). */
 export const STORY_MAX_LENGTH = 2000;
 
-const FIELD = 'mt-2 w-full rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-4 py-3 text-sm text-[var(--ui-text-primary)] outline-none transition focus:border-[var(--ui-focus)]';
+const FIELD = 'mt-2 w-full rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-4 py-3 text-sm text-[var(--ui-text-primary)] outline-none transition focus:border-[var(--ui-focus)] disabled:opacity-60';
 
 export function titleIsTooShort(title: string): boolean {
   return countTitleCharacters(title) < RECIPE_TITLE_MIN_LENGTH;
@@ -48,10 +48,12 @@ export function titleIsTooShort(title: string): boolean {
 
 // The server draws both fields, so what a creator types before the page's script has run is handed
 // over as their edit, as the post composer hands its title and note over.
-export function TitleField({ id, value, onChange, hint = '', emptyHint = RECIPE_TITLE_TOO_SHORT_HINT, placeholder }: {
+export function TitleField({ id, value, onChange, disabled, hint = '', emptyHint = RECIPE_TITLE_TOO_SHORT_HINT, placeholder }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  /** While what it holds is being saved: a change made then would be lost without a word. */
+  disabled: boolean;
   /** Said under the field once the title is long enough. */
   hint?: string;
   /** Said under a field nobody has written in, where the page does not already say one is needed. */
@@ -76,6 +78,7 @@ export function TitleField({ id, value, onChange, hint = '', emptyHint = RECIPE_
         value={value}
         maxLength={TITLE_MAX_LENGTH}
         placeholder={placeholder}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         aria-describedby={`${id}-hint`}
         className={FIELD}
@@ -87,10 +90,11 @@ export function TitleField({ id, value, onChange, hint = '', emptyHint = RECIPE_
   );
 }
 
-export function StoryField({ id, value, onChange, placeholder }: {
+export function StoryField({ id, value, onChange, disabled, placeholder }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  disabled: boolean;
   placeholder: string;
 }) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -111,6 +115,7 @@ export function StoryField({ id, value, onChange, placeholder }: {
         rows={3}
         maxLength={STORY_MAX_LENGTH}
         placeholder={placeholder}
+        disabled={disabled}
         onChange={(event) => write(event.target.value)}
         className={`${FIELD} resize-y leading-6`}
       />
@@ -118,16 +123,17 @@ export function StoryField({ id, value, onChange, placeholder }: {
   );
 }
 
-export function VisibilityField({ name, value, onChange, stacked = false }: {
+export function VisibilityField({ name, value, onChange, disabled, stacked = false }: {
   /** The radio group's name, one to a page. */
   name: string;
   value: PostVisibilityChoice;
   onChange: (value: PostVisibilityChoice) => void;
+  disabled: boolean;
   /** One under the other at every width, for a column too narrow for three beside each other. */
   stacked?: boolean;
 }) {
   return (
-    <fieldset>
+    <fieldset disabled={disabled} className="disabled:opacity-60">
       <legend className="text-sm font-semibold text-[var(--ui-text-primary)]">Who can see it</legend>
       <div className={`mt-2 grid gap-2 ${stacked ? '' : 'sm:grid-cols-3'}`}>
         {POST_VISIBILITY_CHOICES.map((choice) => {
@@ -204,7 +210,21 @@ export function FreeRecipeLine({ children }: { children: ReactNode }) {
   );
 }
 
-export type PublishFailure = { message: string; actionHref?: string; actionLabel?: string };
+export type PublishFailure = {
+  message: string;
+  actionHref?: string;
+  actionLabel?: string;
+  /** Opened beside this page, which holds work that is not saved: the leave question is not asked for it. */
+  newTab?: boolean;
+};
+
+/** Signing in on this page would drop what is on it: the session comes back to it from another tab. */
+export const SESSION_ENDED: PublishFailure = {
+  message: 'Your session has ended. Sign in again in a new tab, then come back here and save.',
+  actionHref: '/login',
+  actionLabel: 'Sign in',
+  newTab: true,
+};
 
 export function PublishFailureNote({ failure, children }: { failure: PublishFailure; children?: ReactNode }) {
   return (
@@ -213,7 +233,11 @@ export function PublishFailureNote({ failure, children }: { failure: PublishFail
       {failure.actionHref ? (
         <>
           {' '}
-          <Link href={failure.actionHref} className="ui-focus-ring rounded-lg font-semibold underline">
+          <Link
+            href={failure.actionHref}
+            {...(failure.newTab ? { target: '_blank', rel: 'noopener' } : {})}
+            className="ui-focus-ring rounded-lg font-semibold underline"
+          >
             {failure.actionLabel ?? 'Fix it'}
           </Link>
         </>

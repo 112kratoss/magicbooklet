@@ -123,8 +123,12 @@ describe('a project’s shots in its editor', () => {
   });
 
   it('says what a shot without its creation is', () => {
-    render(<Editor initial={[shot('a', 'Kept', { generationId: null })]} />);
+    const { unmount } = render(<Editor initial={[shot('a', 'Kept', { generationId: null, isDeleted: true })]} />);
     expect(within(screen.getByRole('listitem')).getByText('Deleted creation')).toBeInTheDocument();
+    unmount();
+    // One that is archived is not named, and is not deleted.
+    render(<Editor initial={[shot('a', 'Kept', { generationId: null })]} />);
+    expect(screen.queryByText('Deleted creation')).toBeNull();
   });
 
   it('brings a shot just added into view, and leaves the page alone for one already in it', () => {
@@ -175,9 +179,9 @@ describe('a shot held by its handle', () => {
     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', real.offsetHeight);
   });
 
-  const take = (key: string, y: number) => fireEvent.pointerDown(handleOf(key), { button: 0, clientY: y });
-  const goTo = (y: number) => act(() => { window.dispatchEvent(new MouseEvent('pointermove', { clientY: y })); });
-  const letGo = () => act(() => { window.dispatchEvent(new MouseEvent('pointerup')); });
+  const take = (key: string, y: number, pointerId = 1) => fireEvent.pointerDown(handleOf(key), { button: 0, clientY: y, pointerId });
+  const goTo = (y: number, pointerId = 1) => act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientY: y, pointerId })); });
+  const letGo = (pointerId = 1) => act(() => { window.dispatchEvent(new PointerEvent('pointerup', { pointerId })); });
 
   it('takes the first place and the last one', () => {
     render(<Editor initial={['a', 'b', 'c', 'd'].map((key) => shot(key))} />);
@@ -189,6 +193,23 @@ describe('a shot held by its handle', () => {
     letGo();
     expect(order()).toEqual(['a', 'c', 'd', 'b']);
     expect(screen.getByText('Shot 4 of 4')).toBeInTheDocument();
+    moved.mockClear();
+    goTo(0);
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  // Max review of PR 1165, finding 29: a second finger scrolling the list took the row with it.
+  it('is the finger’s that took it, whatever another does meanwhile', () => {
+    render(<Editor initial={['a', 'b', 'c', 'd'].map((key) => shot(key))} />);
+    take('b', PITCH + 30);
+    goTo(2000, 2);
+    take('d', 3 * PITCH + 30, 2);
+    goTo(0, 2);
+    letGo(2);
+    expect(moved).not.toHaveBeenCalled();
+    goTo(3 * PITCH + 30);
+    expect(order()).toEqual(['a', 'c', 'd', 'b']);
+    letGo();
     moved.mockClear();
     goTo(0);
     expect(moved).not.toHaveBeenCalled();

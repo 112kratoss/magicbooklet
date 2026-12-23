@@ -750,13 +750,15 @@ describe('creator profile data loader', () => {
   // Owner, 2026-12-23: the count is what the page's Projects tab says, and whether it is there.
   it('counts the projects the grid shows, and leaves the count out where there are none or it cannot be read', async () => {
     const post = (id: string, overrides: Record<string, unknown> = {}) => ({
-      ...postsState[0], id, generation_id: null, visibility: 'public', review_status: 'visible', ...overrides,
+      ...postsState[0], id, generation_id: null, visibility: 'public', review_status: 'visible', is_nsfw: false, ...overrides,
     }) as unknown as (typeof postsState)[number];
     const project = { is_project: true };
     postsState = [
       post('post-1'), post('post-2', project), post('post-3', project), post('private', { ...project, visibility: 'private' }),
       post('held', { ...project, review_status: 'flagged' }), post('archived', { ...project, archived_at: '2026-12-23T10:00:00.000Z' }),
       post('another', { ...project, user_id: 'user-2' }),
+      // A covered card, which the tab cannot tell from any other: it said "Projects 3" over two.
+      post('mature', { ...project, is_nsfw: true }),
     ];
     postMediaState = [];
     const { getCreatorProfilePageData } = await import('@/lib/creator-profile');
