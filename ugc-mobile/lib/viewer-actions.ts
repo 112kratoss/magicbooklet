@@ -208,7 +208,8 @@ export function buildShareUrl(
   inviteCode: string | null = currentInviteShareCode()
 ): string {
   return withInviteShareCode(
-    `${siteUrl.replace(/\/$/, '')}${path}?s=${encodeURIComponent(sourceSurface)}`,
+    // A shot of a project is named in the path's own query (`?shot=3`).
+    `${siteUrl.replace(/\/$/, '')}${path}${path.includes('?') ? '&' : '?'}s=${encodeURIComponent(sourceSurface)}`,
     inviteCode
   );
 }

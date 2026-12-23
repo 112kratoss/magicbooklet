@@ -52,9 +52,9 @@ export function PostTogetherSwitch({ selection }: { selection: PostTogetherSelec
 
 /**
  * The mark in a tile's corner while selecting: an empty ring, or the creation's number on coral. A
- * creation that cannot be chosen, and any other once a project is full, is veiled, over its reason
- * where that is said. Drawn over the picture, so its colours are the media's own; the tile is what
- * is pressed.
+ * creation that cannot be chosen has no ring, only a veil over its reason; any other is veiled once a
+ * project is full. Drawn over the picture, so its colours are the media's own; the tile is what is
+ * pressed.
  */
 export function PostTogetherTileMark({ position, blocked, refusal = null }: { position: number | null; blocked: boolean; refusal?: string | null }) {
   const theme = useAppTheme();
@@ -66,27 +66,29 @@ export function PostTogetherTileMark({ position, blocked, refusal = null }: { po
           {refusal ? <Text numberOfLines={3} style={{ color: mediaColors.onMedia, ...appTheme.type.caption, fontWeight: '600' }}>{refusal}</Text> : null}
         </View>
       ) : null}
-      <View
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          width: 28,
-          height: 28,
-          borderRadius: appTheme.radii.pill,
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderWidth: chosen ? 0 : 2,
-          borderColor: hexWithAlpha(mediaColors.onMedia, blocked ? 0.3 : 1),
-          backgroundColor: chosen ? theme.colors.primaryFill : hexWithAlpha(mediaColors.mediaGround, 0.5),
-        }}
-      >
-        {chosen ? (
-          <Text style={{ color: theme.colors.onPrimary, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
-            {position}
-          </Text>
-        ) : null}
-      </View>
+      {refusal && !chosen ? null : (
+        <View
+          style={{
+            position: 'absolute',
+            top: 8,
+            right: 8,
+            width: 28,
+            height: 28,
+            borderRadius: appTheme.radii.pill,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: chosen ? 0 : 2,
+            borderColor: hexWithAlpha(mediaColors.onMedia, blocked ? 0.3 : 1),
+            backgroundColor: chosen ? theme.colors.primaryFill : hexWithAlpha(mediaColors.mediaGround, 0.5),
+          }}
+        >
+          {chosen ? (
+            <Text style={{ color: theme.colors.onPrimary, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
+              {position}
+            </Text>
+          ) : null}
+        </View>
+      )}
       {chosen ? (
         <View
           style={{

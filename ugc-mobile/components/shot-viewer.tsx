@@ -76,7 +76,8 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
   const window = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const listRef = useRef<FlatList<ShowcaseMediaItem>>(null);
-  const [index, setIndex] = useState(() => Math.min(Math.max(initialIndex, 0), shots.length - 1));
+  const [start] = useState(() => Math.min(Math.max(initialIndex, 0), shots.length - 1));
+  const [index, setIndex] = useState(start);
   const [opened, setOpened] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setOpened(true), reducedMotion ? 0 : OPENING_MS);
@@ -187,14 +188,17 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
         decelerationRate="fast"
         showsHorizontalScrollIndicator={false}
         keyExtractor={(item) => item.id}
-        initialScrollIndex={index}
-        contentOffset={{ x: pageWidth * Math.min(Math.max(initialIndex, 0), shots.length - 1), y: 0 }}
+        // Its first set is the shot it opens on and the one either side: opened at an offset, a list
+        // mounts no more until it is scrolled, and the first swipe would uncover an empty page.
+        initialScrollIndex={Math.max(start - 1, 0)}
+        initialNumToRender={3}
+        contentOffset={{ x: pageWidth * start, y: 0 }}
         getItemLayout={(_, at) => ({ length: pageWidth, offset: pageWidth * at, index: at })}
-        initialNumToRender={1}
         maxToRenderPerBatch={2}
         windowSize={3}
         onMomentumScrollEnd={(event) => land(Math.round(event.nativeEvent.contentOffset.x / pageWidth))}
-        renderItem={({ item, index: at }) => (
+        // The neighbours are drawn once the screen has opened.
+        renderItem={({ item, index: at }) => (opened || at === start ? (
           <ShotPage
             shot={item}
             index={at}
@@ -222,7 +226,7 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
             ) : null}
             remixButton={beside && at === index ? remixButton : null}
           />
-        )}
+        ) : <View style={{ width: pageWidth }} />)}
         style={{ flex: 1 }}
       />
 

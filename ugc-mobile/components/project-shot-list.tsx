@@ -341,7 +341,11 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
   const made = shot.creation ? creationItemLabel(shot.creation) : null;
   const Glyph = shot.mediaKind === 'video' ? Play : ImageIcon;
   return (
-    <Reanimated.View testID="project-shot-row" style={[{ position: 'absolute', left: 0, right: 0, height: rowHeight }, style]}>
+    // On the page's own ground: the card's colour lets what is behind it through, and a moving shot passes over others.
+    <Reanimated.View
+      testID="project-shot-row"
+      style={[{ position: 'absolute', left: 0, right: 0, height: rowHeight, borderRadius: appTheme.radii.md, borderCurve: 'continuous', backgroundColor: theme.colors.background }, style]}
+    >
       <View
         style={{
           flex: 1,
@@ -352,7 +356,7 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
           borderCurve: 'continuous',
           borderWidth: 1,
           borderColor: isHeld ? theme.colors.primary : theme.colors.borderSubtle,
-          backgroundColor: theme.colors.surface,
+          backgroundColor: isHeld ? theme.colors.surfaceStrong : theme.colors.surface,
           boxShadow: isHeld ? theme.shadow.panel.boxShadow : undefined,
         }}
       >

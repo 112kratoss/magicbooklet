@@ -46,18 +46,19 @@ export function ProjectFinalCut({ finalCut, disabled, width }: {
             letterbox
             poster={cut.view.posterUrl ? { url: cut.view.posterUrl } : null}
           />
-          {cut.status === 'uploading' ? (
-            <View
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel="Uploading the final cut"
-              accessibilityValue={{ min: 0, max: 100, now: cut.percent }}
-              style={{ height: 3, backgroundColor: theme.colors.surfaceInset }}
-            >
-              <View style={{ height: 3, width: `${cut.percent}%`, backgroundColor: theme.colors.primary }} />
-            </View>
-          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 14, paddingRight: 4, paddingVertical: 6 }}>
+            {cut.status === 'uploading' ? (
+              // Along the row's top edge and out of its flow: nothing moves as it comes and goes.
+              <View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel="Uploading the final cut"
+                accessibilityValue={{ min: 0, max: 100, now: cut.percent }}
+                style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 3, backgroundColor: theme.colors.surfaceInset }}
+              >
+                <View style={{ height: 3, width: `${cut.percent}%`, backgroundColor: theme.colors.primary }} />
+              </View>
+            ) : null}
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText variant="label" numberOfLines={1}>{cut.view.name ?? PROJECT_WORDS.finalCut}</AppText>
               {standing(cut) ? (
@@ -107,9 +108,11 @@ export function ProjectFinalCut({ finalCut, disabled, width }: {
             padding: appTheme.spacing.panel,
           })}
         >
-          {isPicking
-            ? <ActivityIndicator color={theme.colors.muted} />
-            : <Clapperboard size={appTheme.icon.feature} color={theme.colors.muted} />}
+          <View style={{ height: appTheme.icon.feature, justifyContent: 'center' }}>
+            {isPicking
+              ? <ActivityIndicator color={theme.colors.muted} />
+              : <Clapperboard size={appTheme.icon.feature} color={theme.colors.muted} />}
+          </View>
           <AppText variant="label" style={{ marginTop: 6 }}>{PROJECT_WORDS.addFinalCut}</AppText>
           <AppText variant="caption" color="muted" style={{ textAlign: 'center' }}>{PROJECT_WORDS.finalCutHint}</AppText>
           <AppText variant="caption" color="faint" style={{ textAlign: 'center' }}>{PROJECT_WORDS.finalCutFiles}</AppText>

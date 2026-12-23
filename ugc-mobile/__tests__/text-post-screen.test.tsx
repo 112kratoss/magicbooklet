@@ -630,6 +630,46 @@ describe('a shared link', () => {
   });
 });
 
+// Owner, 2026-12-23: a project's shots have addresses of their own (`?shot=3`), as on the website.
+describe('a link to a shot of a project', () => {
+  const project = (over: Record<string, unknown> = {}) => textPost({
+    category: 'video',
+    postFormat: 'media',
+    mediaKind: 'video',
+    mediaUrl: 'https://cdn.example.test/cut.mp4',
+    mediaItems: [{ id: 'cut', url: 'https://cdn.example.test/cut.mp4', mediaKind: 'video', project: { shotCount: 24, hasFinalCut: true } }],
+    ...over,
+  });
+  const landing = () => {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => { tree = renderer.create(React.createElement(ShowcaseDetailScreen)); });
+    return byType(tree, 'redirect')[0]!.props.href;
+  };
+
+  it('keeps the shot, and what the link was shared with, on the way to the post page', () => {
+    mocks.params = { id: 'post-1', shot: '3', s: 'showcase-reel', r: '30b5f916c7aa' };
+    expect(landing()).toBe('/post/post-1?s=showcase-reel&r=30b5f916c7aa&shot=3');
+    // The website's own link to all of them.
+    mocks.params = { id: 'post-1', '#': 'shots' };
+    expect(landing()).toBe('/post/post-1?page=details');
+  });
+
+  it('opens on that shot, and counts as a visit to the post', () => {
+    mocks.params = { id: 'post-1', shot: '3', s: 'showcase-reel' };
+    showPost(project());
+    expect(byType(renderScreen(), 'redirect')[0]!.props.href).toBe('/post/shots/post-1?shot=3');
+    expect(mocks.auth.api.recordShareVisit).toHaveBeenCalledWith('post-1', 'showcase-reel');
+  });
+
+  it('opens the project itself for a shot it has not got, and a post that is no project', () => {
+    for (const [shot, post] of [['25', project()], ['0', project()], ['x', project()], ['1', project({ mediaItems: [] })]] as const) {
+      mocks.params = { id: 'post-1', shot };
+      showPost(post);
+      expect(byType(renderScreen(), 'redirect')[0]!.props.href).toMatchObject({ pathname: '/viewer' });
+    }
+  });
+});
+
 describe('an old link', () => {
   // Old links name a generation; the web's post page has always followed one
   // to its post (src/lib/public-posts.ts), and the app asks the same resolver.

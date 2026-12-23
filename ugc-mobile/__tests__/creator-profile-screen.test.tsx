@@ -83,6 +83,7 @@ vi.mock('lucide-react-native', () => {
     Clapperboard: icon('clapperboard'),
     Heart: icon('heart'),
     ImageIcon: icon('image'),
+    Layers: icon('layers'),
     Layers3: icon('layers'),
     Lock: icon('lock'),
     MapPin: icon('map-pin'),
@@ -755,6 +756,47 @@ describe('the header', () => {
 
 // iPhone simulator, 2026-11-03: a creator opened from a reel had slid in by
 // about +400 ms and drew a skeleton until +1100–1750 ms.
+// Owner, 2026-12-23: a project is a post, so it is among the creator's posts; the tab shows them alone.
+describe('the Projects tab', () => {
+  const project = (id: string) => ({
+    ...post(id),
+    mediaKind: 'video' as const,
+    mediaUrl: 'https://cdn.example.test/cut.mp4',
+    mediaItems: [{ id: `${id}-cut`, url: 'https://cdn.example.test/cut.mp4', mediaKind: 'video' as const, project: { shotCount: 24, hasFinalCut: true } }],
+  }) as ShowcaseFeedItem;
+  const stats = (projects?: number) => ({ publicCreations: 3, totalSaves: 0, totalRemixes: 0, unlocks: 0, totalUnlockSales: 0, toolsUsed: [], projects });
+  const tab = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable').find((node) => String(node.props.accessibilityLabel ?? '').startsWith('Projects'));
+
+  it('is there for a creator who has one, and shows their projects alone', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(1), items: [post('post-1'), project('film')] }));
+    const tree = await renderScreen(newQueryClient());
+    expect(tab(tree)).toBeDefined();
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(tileLabels(tree)).toHaveLength(1);
+    expect(tileLabels(tree)[0]).toContain('Post film');
+  });
+
+  it('is not there without one, or on a server that does not count them', async () => {
+    for (const given of [0, undefined]) {
+      mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(given) }));
+      expect(tab(await renderScreen(newQueryClient()))).toBeUndefined();
+    }
+  });
+
+  it('reads on for one that is on a later page, and stops once all are here', async () => {
+    mocks.api.getCreatorProfile.mockImplementation(async (_name: string, page?: { offset?: number }) => ((page?.offset ?? 0) > 0
+      ? creatorPage({ stats: stats(1), items: [project('film')], pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 48, limit: 24, offset: 24 } })
+      : creatorPage({ stats: stats(1), pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 24, limit: 24, offset: 0 } })));
+    const tree = await renderScreen(newQueryClient());
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(1);
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(tileLabels(tree)).toHaveLength(1);
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('a page opened from a post of theirs', () => {
   const LANE_KEY = ['showcase-feed', 'infinite', 'viewer-1', { category: 'all', sort: 'for-you' }];
 

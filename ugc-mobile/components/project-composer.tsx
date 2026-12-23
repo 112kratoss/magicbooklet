@@ -390,8 +390,9 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
           <View style={{ gap: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <AppText accessibilityRole="header" variant="label" style={{ fontVariant: ['tabular-nums'] }}>
-                  {shots.length > 0 ? `${PROJECT_WORDS.shots} ${shots.length}` : PROJECT_WORDS.shots}
+                <AppText accessibilityRole="header" variant="label">
+                  {PROJECT_WORDS.shots}
+                  {shots.length > 0 ? <AppText variant="label" color="muted" style={{ fontVariant: ['tabular-nums'] }}>{`  ${shots.length}`}</AppText> : null}
                 </AppText>
                 {shots.length > 0 ? (
                   <AppText variant="caption" color="muted">{finalCut.cut ? PROJECT_WORDS.shotsHint : PROJECT_WORDS.shotsHintCover}</AppText>

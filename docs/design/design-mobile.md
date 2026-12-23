@@ -728,6 +728,23 @@ Rules:
 - After publishing, Profile opens on Posts with the new post in view; a saved edit returns to the screen that opened it. The share sheet comes first only when the composer was opened from Share on something not yet public (`shareAfterPublish=1`, which opens an edit on Public) and the post ended up public.
 - On a foldable or a tablet the form, the Undo offer and the footer's buttons sit in the readable column (above); the header bar and the footer's bar keep the window's width.
 
+### Projects
+
+A project (owner, 2026-12-23) is a post with an optional final cut and up to 50 shots, each a creation of its creator's, in play order. Its limits, words and rules are the web's too (`lib/post-project-policy/`; `design-web.md` → Post page → A project).
+
+- **Its card** in Home, on a profile, on a creator's page and in search is one item, the cover, with a chip that counts the shots (`components/project-chip.tsx`): "Project · 29 shots" over a feed card, the number alone over a small tile. In the reel and on a card the shots take Remix's place, "29 shots", since each is remixed on its own.
+- **Its shots** lead its Details page (`components/project-shots.tsx`): a grid in the shape most of them have, two widescreen shots or three upright ones across a phone, four rows first and the rest behind Show all. The places are held while they are read, so nothing under them moves.
+- **A shot, full screen** (`app/post/shots/[id].tsx`, `components/shot-viewer.tsx`): it plays on black in both schemes, with its title, what made it, its exact prompt once the recipe is taken, and Remix in one place under them. A swipe goes to the next; "Shot 3 of 29" is an adjustable control for a screen reader. One clip plays at a time, and the pictures either side are drawn once the screen has opened. On a wide window the words stand beside the picture. The shot is in the address (`?shot=3`), so Share sends a link that opens on it. A mature project's shots come by hand from the page that uncovered it, are kept in no cache, and are covered again with the app out of sight or after ten minutes.
+- **Where one starts:** Profile's Creations, Select, then the bar: Post together for two to five, **Make a project** for any number, in the order they were chosen (`components/post-together.tsx`); and "Made it from many creations? Make a project" on New Post.
+- **Its editor** (`app/post/project.tsx`, `components/project-composer.tsx`), new and existing alike: title, Story, the final cut, the shots one to a row, who sees it, the mature mark, and one button in a bar that says what is missing or what will be saved.
+  - **The final cut** (`components/project-final-cut.tsx`, `lib/use-final-cut.ts`) comes from the phone's own picker and goes up as it is chosen. The row under it says how far it is, and offers another try, Replace, and the way back to the one the project had. Nothing in the box moves as its state changes.
+  - **A shot is moved** by its handle, with no wait (`components/project-shot-list.tsx`): the row lifts and follows the finger on the UI thread, the others make room and the numbers count live, and near the page's edges it scrolls, faster nearer the edge. The handle is an adjustable control for a screen reader, with Move earlier, Move later, Move to the start and Move to the end, and says where the shot went. SwiftUI's list has a move of its own (`onMove`), which needs a list that scrolls itself and has no match on Android, so this one is ours.
+  - **A removal or a reversal** offers Undo above the bar, and puts a shot back where it was, with its title.
+  - **Adding shots** (`components/project-shot-picker.tsx`) opens a sheet over the finished creations, one height whatever it holds, with the ones the project has marked and the ones it cannot hold saying why.
+  - A save asks before it is left, goes on if it is, and says how it ended. Leaving with changes asks first, and the back swipe is off meanwhile.
+- **On Profile** a new project is on the grid at once, on a plate that says "Preparing…" until its cover is made; the list is read again every five seconds until it is (`lib/use-project-cover-refresh.ts`). Any other post led by a clip joins the grid with its poster.
+- **A creator's page** has a Projects tab for a creator with one.
+
 ### Create workspace
 
 `app/(tabs)/creator.tsx` and `components/media-creation-screen.tsx`. Job: the minimum input, the options when wanted, generate, then continue.

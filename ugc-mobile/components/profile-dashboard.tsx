@@ -132,6 +132,7 @@ import {
 import { readableColumnMaxWidth } from '@/lib/window-class';
 import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
+import { useProjectCoverRefresh } from '@/lib/use-project-cover-refresh';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { useAppShell, useContentFrame } from '@/lib/use-content-frame';
@@ -434,6 +435,11 @@ export function ProfileDashboard({
   const activePostCards = useMemo(() => allPostCards.filter((card) => !card.isArchived), [allPostCards]);
   const archivedPostCards = useMemo(() => allPostCards.filter((card) => card.isArchived), [allPostCards]);
   const postCards = postsScope === 'archived' ? archivedPostCards : activePostCards;
+  const refreshPostsHead = useCallback(() => refreshMediaHead('Posts'), [refreshMediaHead]);
+  useProjectCoverRefresh(
+    isFocused && activeTab === 'Posts' && postCards.some((card) => card.isCoverOnItsWay),
+    refreshPostsHead
+  );
   const profile = profileQuery.data;
   const wallet = getWalletCardContent(payoutQuery);
   const creditBalance = fresherCreditBalance({
