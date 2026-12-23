@@ -47,6 +47,15 @@ import StudioCard, {
     type StudioMetaItem,
 } from '@/app/creations/StudioCard';
 import {
+    CreationSelectMark,
+    CreationSelectVeil,
+    PostTogetherBar,
+    PostTogetherToggle,
+    usePostTogetherSelection,
+} from '@/app/creations/PostTogether';
+import { keepAvailablePicks } from '@/lib/post-together-picks';
+import { creationSelectionRefusal } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
     buildCreationComposerPath,
     buildPostRecipeManagementPath,
     getCreationMediaFilters,
@@ -892,6 +901,8 @@ export default function CreationsPage() {
     // Creations deleted here: an entry that still names one (Forward onto it) opens nothing.
     const deletedGenerationIdsRef = useRef(new Set<string>());
     const [highlightedGenerationId, setHighlightedGenerationId] = useState<string | null>(null);
+    // "Post together" (owner, 2026-12-22): the creations chosen for one post, in the order chosen.
+    const chosenForPost = usePostTogetherSelection();
     const scrolledToGenerationRef = useRef<string | null>(null);
     const [restoreTarget, setRestoreTarget] = useState<Generation | null>(null);
     const [restoringGenerationId, setRestoringGenerationId] = useState<string | null>(null);
@@ -2489,6 +2500,9 @@ export default function CreationsPage() {
     // explicit note: the API withholds its address, so `output_url` alone
     // would silently hide it, which reads as deletion.
     const successfulGenerations = activeGenerations.filter(isFinishedCreation);
+    // The picks, held to the creations still here: one archived or deleted while choosing is no
+    // longer a pick. One a filter hides is still in the library, and stays chosen.
+    const postTogether = keepAvailablePicks(chosenForPost, new Set(successfulGenerations.map((generation) => generation.id)));
     const processingGenerations = activeGenerations.filter(g => isActiveGenerationStatus(g.status));
     const failedGenerations = activeGenerations.filter(g => g.status === 'failed');
     // Failed runs sit behind a filter of their own, as the app keeps them (owner, 2026-12-15):
@@ -3027,9 +3041,16 @@ export default function CreationsPage() {
                 {/* Successful Creations */}
                 {activeView === 'creations' && filteredSuccessful.length > 0 && (
                     <div className="mb-10">
-                        {processingGenerations.length > 0 && (
-                            <h2 className="text-xs font-bold text-zinc-400 uppercase tracking-widest mb-4">Completed</h2>
-                        )}
+                        {/* The grid's own row: its heading where runs are still processing above it,
+                            and the way to post several creations together, which two or more allow. */}
+                        {processingGenerations.length > 0 || filteredSuccessful.length >= 2 ? (
+                            <div className="mb-4 flex items-center justify-between gap-3">
+                                {processingGenerations.length > 0 ? (
+                                    <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-400">Completed</h2>
+                                ) : <span />}
+                                {filteredSuccessful.length >= 2 ? <PostTogetherToggle selection={postTogether} /> : null}
+                            </div>
+                        ) : null}
                         <div data-testid="creation-grid" className={STUDIO_GRID_CLASS}>
                             {successfulCreationCards.map(({ generation: gen, workspaceState }) => {
                                 const mediaKind = getMediaKind(gen);
@@ -3151,13 +3172,30 @@ export default function CreationsPage() {
                                         ? gen.preview_url ?? primaryMediaUrl
                                         : resolvePlaybackUrl({ url: primaryMediaUrl, renditionUrl: gen.media?.renditionUrl })
                                     : null;
+                                // While "Post together" is choosing: this creation's number in the post, or
+                                // why it cannot go in one. The server checks each again at publish.
+                                const selectPosition = postTogether.active ? postTogether.positionOf(gen.id) : null;
+                                const selectRefusal = !postTogether.active
+                                    ? null
+                                    : isAudio
+                                        ? 'Audio cannot be posted yet'
+                                        : creationSelectionRefusal({
+                                            status: gen.status,
+                                            isTemplateResult,
+                                            outputUnavailable: Boolean(gen.source_unavailable_at) || !primaryMediaUrl,
+                                        });
+                                const chooseForPost = () => {
+                                    if (selectRefusal) return;
+                                    if (selectPosition === null && !postTogether.canAdd) return;
+                                    postTogether.toggle(gen.id);
+                                };
                                 return (
                                     <StudioCard
                                         key={gen.id}
                                         density="compact"
                                         testId={`creation-card-${gen.id}`}
                                         anchorId={getGenerationCardAnchorId(gen.id)}
-                                        highlighted={isGenerationRinged(gen.id)}
+                                        highlighted={isGenerationRinged(gen.id) || selectPosition !== null}
                                         media={gen.source_unavailable_at ? (
                                             <UnavailableMediaNote testId={`creation-unavailable-${gen.id}`} />
                                         ) : primaryMediaUrl && tileSrc ? (
@@ -3170,15 +3208,30 @@ export default function CreationsPage() {
                                                 posterSrc={gen.preview_url}
                                                 alt={isImage ? 'Generated image' : `${badgeLabel} generation`}
                                                 outputCount={Math.max(outputUrls.length, gen.output_count ?? 0)}
-                                                onOpen={() => void openPreviewModal(gen)}
+                                                // While choosing, the tile chooses: its preview opens again after.
+                                                onOpen={postTogether.active ? chooseForPost : () => void openPreviewModal(gen)}
                                                 onRestore={!isAudio && !isTemplateResult ? () => requestPreviewRestore(gen) : undefined}
                                                 isRestoring={restoringGenerationId === gen.id}
                                             />
                                         ) : null}
                                         badge={(
-                                            <StudioKindBadge tone={kindTone} icon={<MediaIcon className="h-3.5 w-3.5" />}>
-                                                {badgeLabel}
-                                            </StudioKindBadge>
+                                            <>
+                                                <StudioKindBadge tone={kindTone} icon={<MediaIcon className="h-3.5 w-3.5" />}>
+                                                    {badgeLabel}
+                                                </StudioKindBadge>
+                                                {postTogether.active ? (
+                                                    <>
+                                                        {selectRefusal ? <CreationSelectVeil reason={selectRefusal} /> : null}
+                                                        <CreationSelectMark
+                                                            position={selectPosition}
+                                                            refusal={selectRefusal}
+                                                            canAdd={postTogether.canAdd}
+                                                            name={cardTitle}
+                                                            onToggle={chooseForPost}
+                                                        />
+                                                    </>
+                                                ) : null}
+                                            </>
                                         )}
                                         chips={(
                                             <>
@@ -3301,6 +3354,23 @@ export default function CreationsPage() {
                                 );
                             })}
                         </div>
+                        {postTogether.active ? (
+                            <PostTogetherBar
+                                chosen={postTogether.ids.map((id) => {
+                                    const chosen = successfulCreationCards.find((card) => card.generation.id === id)?.generation;
+                                    return {
+                                        id,
+                                        thumbUrl: chosen
+                                            ? chosen.preview_url ?? (getMediaKind(chosen) === 'image' ? chosen.output_url ?? null : null)
+                                            : null,
+                                    };
+                                })}
+                                composerHref={postTogether.ids.length >= 2
+                                    ? withStudioReturn(`/post/new?generationIds=${postTogether.ids.join(',')}&from=creations`)
+                                    : null}
+                                onCancel={postTogether.cancel}
+                            />
+                        ) : null}
                     </div>
                 )}
 

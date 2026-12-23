@@ -29,6 +29,8 @@ import { viewerTopBadgeTop } from '@/lib/viewer-chrome';
 import { renderReelIcon } from '@/components/reel-icon';
 import { RemixCreditLine } from '@/components/remix-credit-line';
 import { ViewerActionsMenu } from '@/components/viewer-actions-menu';
+import { CreationChip } from '@/components/creation-chip';
+import { holdsCreations, immersiveItemForCreation } from '@/lib/post-creations';
 
 /**
  * A reel slide's chrome — the right rail, the creator and caption block, the
@@ -175,6 +177,10 @@ export function ReelSlideChrome({
   const railSlots = useMemo(() => getViewerActionSlots(item), [item]);
   const stateChip = useMemo(() => getViewerStateChip(item), [item]);
   const mediaCount = item.mediaItems?.length ?? 0;
+  // On a post of several creations: the creation on the page in view, which the badge names and
+  // Remix starts from (`lib/post-creations.ts`). The details page after the media keeps the last.
+  const mediaInView = mediaCount > 0 ? item.mediaItems[Math.min(Math.max(pageIndex, 0), mediaCount - 1)] ?? null : null;
+  const creationShown = mediaInView?.creation ?? null;
   const isTextPost = item.previewKind === 'text';
   const canOpenCreator = Boolean(item.creatorUsername);
   // Where the rail, caption and counter go: a phone's places, or the media's
@@ -268,7 +274,12 @@ export function ReelSlideChrome({
           icon={<CreateIcon size={26} color="#050505" />}
           label={locked?.label ?? slot.label}
           loading={slot.action === 'unlock-remix' ? false : remixLoading}
-          onPress={slot.action === 'unlock-remix' ? () => onUnlockRemix(item) : () => void onRecreate(item)}
+          // A place whose creation was deleted has nothing to start from, as on the Home card:
+          // a press there started another creation of the post than the page showed.
+          disabled={slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown}
+          onPress={slot.action === 'unlock-remix'
+            ? () => onUnlockRemix(item)
+            : () => void onRecreate(immersiveItemForCreation(item, mediaInView))}
         />
       );
     }
@@ -350,24 +361,39 @@ export function ReelSlideChrome({
             // 18pt in from the right edge of the media's frame: the slide's, on a phone.
             right: layout.counterRight,
             top: viewerTopBadgeTop(topInset),
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 5,
-            borderRadius: appTheme.radii.pill,
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.14)',
-            backgroundColor: 'rgba(3,3,6,0.68)',
-            paddingHorizontal: 10,
-            // `caption` carries a 17pt line box against the 11pt raw size this
-            // chip used to set, so the padding comes down to keep the pill the
-            // height it was — same trade S5 made on the feed's counter.
-            paddingVertical: 3,
           }}
         >
-          <Images size={appTheme.icon.xs} color="#ffffff" />
-          <Text style={{ color: '#ffffff', ...appTheme.type.caption, fontWeight: '800' }}>
-            {Math.min(pageIndex + 1, mediaCount)} / {mediaCount}
-          </Text>
+          {creationShown ? (
+            // A post of several creations names the one in view where a gallery counts its place.
+            <CreationChip
+              creation={creationShown}
+              index={Math.min(Math.max(pageIndex, 0), mediaCount - 1)}
+              total={mediaCount}
+              maxWidth={220}
+            />
+          ) : (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                borderRadius: appTheme.radii.pill,
+                borderWidth: 1,
+                borderColor: 'rgba(255,255,255,0.14)',
+                backgroundColor: 'rgba(3,3,6,0.68)',
+                paddingHorizontal: 10,
+                // `caption` carries a 17pt line box against the 11pt raw size this
+                // chip used to set, so the padding comes down to keep the pill the
+                // height it was — same trade S5 made on the feed's counter.
+                paddingVertical: 3,
+              }}
+            >
+              <Images size={appTheme.icon.xs} color="#ffffff" />
+              <Text style={{ color: '#ffffff', ...appTheme.type.caption, fontWeight: '800' }}>
+                {Math.min(pageIndex + 1, mediaCount)} / {mediaCount}
+              </Text>
+            </View>
+          )}
         </View>
       ) : null}
 

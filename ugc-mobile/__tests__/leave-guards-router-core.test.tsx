@@ -213,6 +213,12 @@ describe('leave guards on Expo Router 58', () => {
     expect(payout).toContain('leaving.current = true;');
     expect(payout).toContain('const timer = setTimeout(leaveWithdraw, 0);');
 
+    // The composer of a post of several creations holds a request in flight as the payout form
+    // does, and its way out after the request lets itself through the same way.
+    const together = source('app/post/together.tsx');
+    expect(together).toContain('useLeaveGuard(submitting, async () => leaving.current);');
+    expect(together).toContain('haptic.success(); leaving.current = true;');
+
     const creator = source('app/create/[tool].tsx');
     // The real route runs in `leave-guards-stacked-pop.test.tsx`; a second Back during the save is
     // asked the same save (REVIEW-1041, finding 2).
@@ -237,6 +243,7 @@ describe('leave guards on Expo Router 58', () => {
       'app/create/[tool].tsx',
       'app/payout-request.tsx',
       'app/post/new.tsx',
+      'app/post/together.tsx',
       'components/edit-profile-screen.tsx',
       'lib/leave-guard.ts',
     ]);

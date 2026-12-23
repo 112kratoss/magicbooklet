@@ -43,6 +43,11 @@ export type RemixSourceRowOptions = {
   blocks?: Array<{ blocker_user_id: string; blocked_user_id: string }>;
   /** Guest profiles and the account each was linked into. */
   profiles?: Array<{ id: string; merged_into_user_id: string }>;
+  /**
+   * `post_media` rows that name their creation: the items of a multi-creation post
+   * (`post_media.generation_id`). None by default, as on every other post.
+   */
+  postMedia?: Array<{ id: string; post_id: string; generation_id: string | null }>;
 };
 
 /**
@@ -60,11 +65,13 @@ export function remixSourceTables(
     purchases = [],
     blocks = [],
     profiles = [],
+    postMedia = [],
   }: RemixSourceRowOptions = {},
 ) {
   return {
     profiles,
     posts,
+    post_media: postMedia,
     user_blocks: blocks,
     post_resource_bundles: recipes,
     post_resource_bundle_purchases: purchases,

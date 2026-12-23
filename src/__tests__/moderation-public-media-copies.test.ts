@@ -86,8 +86,10 @@ function moderatedUploadPost({
         return query;
       },
       eq: () => query,
+      in: () => query,
       lte: () => query,
       order: () => query,
+      range: () => query,
       maybeSingle: async () => ({ data, error: null }),
       limit: async () => ({ data, error: null }),
       then: (resolve: (value: { data: unknown; count?: number; error: null }) => unknown) => Promise.resolve(head
@@ -110,6 +112,8 @@ function moderatedUploadPost({
       }]);
     }
     if (table === 'post_media_public_copy_queue') return result([...queue.values()]);
+    // What a restore asks before it is made: why the post is down. This one was hidden by hand.
+    if (table === 'admin_post_moderation_actions') return result([]);
     throw new Error(`Unexpected table ${table}`);
   });
   const storage = {

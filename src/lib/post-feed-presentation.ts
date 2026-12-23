@@ -258,13 +258,15 @@ export type PostFeedRemixAccess = 'open' | 'free-unlock' | 'paid-unlock';
 export function getPostFeedRemixAccess(
     item: Pick<ShowcaseFeedItem, 'generationId' | 'canRemix' | 'remixCapability' | 'remixTarget'> & {
         asset: Pick<NonNullable<ShowcaseFeedItem['asset']>, 'allowRemix' | 'accessMode'> | null;
+        /** Read for a post of several creations, which links none itself: its items are its creations. */
+        mediaItems?: ReadonlyArray<{ creation?: { generationId: string } | null }> | null;
     },
 ): PostFeedRemixAccess | null {
     // Only a creation has a prompt and settings to start from, and the remix
     // route refuses any other post: one with none (a picture made elsewhere, a
     // text post) offers no Remix, whatever a read says of it (owner,
     // 2026-11-17), as the app's has never offered one.
-    if (!item.generationId) return null;
+    if (!item.generationId && !item.mediaItems?.some((media) => media.creation)) return null;
     if (item.canRemix) return 'open';
     if (item.remixCapability !== 'unlock_required' || !item.asset?.allowRemix) return null;
     // Workflow and text-template remixes stay out, as the server's own

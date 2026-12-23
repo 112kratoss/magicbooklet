@@ -133,6 +133,7 @@ vi.mock('lucide-react-native', () => ({
   Heart: (props: Record<string, unknown>) => React.createElement('heart-icon', props),
   ImageIcon: (props: Record<string, unknown>) => React.createElement('image-icon', props),
   Images: (props: Record<string, unknown>) => React.createElement('images-icon', props),
+  Layers: (props: Record<string, unknown>) => React.createElement('layers-icon', props),
   LockKeyhole: (props: Record<string, unknown>) => React.createElement('lock-keyhole-icon', props),
   Pencil: (props: Record<string, unknown>) => React.createElement('pencil-icon', props),
   Play: (props: Record<string, unknown>) => React.createElement('play-icon', props),

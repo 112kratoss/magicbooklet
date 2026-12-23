@@ -753,6 +753,11 @@ async function toOwnerPostListItem(
     ? normalizeBundleResources(bundleRow)
     : null;
   const storedResourceKinds = bundleRow?.resource_kinds ?? getPostResourceKinds(normalizedBundleResources);
+  // The creation a Remix of this post starts from: its own, or for a post of several creations
+  // (which links none itself) the first one its media names.
+  const remixCreationId = row.generation_id
+    ?? mediaItemsMap.get(row.id)?.find((media) => media.creation)?.creation?.generationId
+    ?? null;
   // A creation post's published recipe includes its Remix whatever its stored
   // switch says (2026-10-27), which the summary RPC's kinds do not know.
   const recipeResourceKinds: PostResourceKind[] = bundleRow
@@ -760,7 +765,7 @@ async function toOwnerPostListItem(
     && resolveRecipeAllowRemix({
       storedAllowRemix: bundleRow.allow_remix,
       status: bundleRow.status,
-      generationId: row.generation_id,
+      generationId: remixCreationId,
       postFormat: row.post_format,
       category: row.category,
       remixesAllowed: row.remixes_allowed,
@@ -780,7 +785,7 @@ async function toOwnerPostListItem(
   // post with media and no creation, which has nothing to remix (owner,
   // 2026-11-17).
   const sellsNoRemix = row.remixes_allowed === false || isMediaPostWithoutCreation({
-    generationId: row.generation_id,
+    generationId: remixCreationId,
     postFormat: row.post_format,
     category: row.category,
   });

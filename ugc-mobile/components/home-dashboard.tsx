@@ -64,6 +64,7 @@ import { createFeedVideoActivationStore, FeedVideoActivationContext } from '@/li
 import { useAppForeground } from '@/lib/app-foreground';
 import { buildFeedFeedbackMenu, canHideFeedCreator, isOwnFeedPost } from '@/lib/feed-feedback-menu';
 import { hideCreatorLabel } from '@/lib/hide-creator-label';
+import { immersiveItemForCreation } from '@/lib/post-creations';
 import { buildImmersiveShowcaseItems, immersiveViewerHref, textPostViewerHref } from '@/lib/immersive-preview-view-model';
 import { feedReadMoreSection } from '@/lib/feed-read-more';
 import type { PostDetailsSection } from '@/lib/post-details-view-model';
@@ -1037,7 +1038,7 @@ export function HomeDashboard() {
     recordFeedEvent(item, 'share');
   };
 
-  const remixItem = (item: ShowcaseFeedItem, options: { unlocked?: boolean } = {}) => {
+  const remixItem = (item: ShowcaseFeedItem, options: { unlocked?: boolean; generationId?: string } = {}) => {
     if (!user) {
       // The post page is where the Remix button lives, so land them on it
       // rather than the tab root they started from.
@@ -1061,7 +1062,11 @@ export function HomeDashboard() {
     }
     // Read as the reel reads the post, so the creator opens as it does from the reel: the
     // same tool and prompt, and the row naming the source.
-    const remixed = buildImmersiveShowcaseItems('showcase-feed', [item])[0];
+    // Of a post of several creations, the one the card had in view stands as the post's own.
+    const creationMedia = options.generationId
+      ? item.mediaItems?.find((media) => media.creation?.generationId === options.generationId) ?? null
+      : null;
+    const remixed = immersiveItemForCreation(buildImmersiveShowcaseItems('showcase-feed', [item])[0], creationMedia);
     // The creator opens now, on the link the start is expected to answer with, and the
     // answer then carries it on, sends it to its own link or closes it (`launchShowcaseRemix`).
     const remixLaunch = launchShowcaseRemix({ api, item: remixed, navigate: (href) => router.push(href as never) });
@@ -1069,6 +1074,7 @@ export function HomeDashboard() {
       const started = await startShowcaseRemix({
         api,
         postId: item.id,
+        generationId: creationMedia?.creation?.generationId ?? null,
         claimFreeUnlock: access === 'free-unlock',
         onSourceReadable: remixLaunch.sourceReadable,
       });
@@ -1412,7 +1418,7 @@ export function HomeDashboard() {
         }}
         commentsOpen={commentsPanel ? openThreadId === card.item.id : undefined}
         onCommentControlRef={commentsPanel ? (node) => registerCommentControl(card.item.id, node) : undefined}
-        onRemix={() => void remixItem(card.item)}
+        onRemix={(generationId) => void remixItem(card.item, generationId ? { generationId } : {})}
         remixLoading={remixingItemId === card.item.id}
         onShare={() => void shareItem(card.item)}
         onAssetPress={() => {

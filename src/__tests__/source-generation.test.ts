@@ -591,6 +591,50 @@ describe('a public source and the post a start names', () => {
   });
 });
 
+/**
+ * A creation on a post of its own and in a post of several (owner, 2026-12-22: "its fine to have
+ * both"). Max review of PR 1156, finding 3: the start asked the gate with no post whenever the
+ * creation was public, so the creation's own post answered for a remix made from the other one.
+ */
+describe('a source the start reached through a post of several creations', () => {
+  const GROUP_POST_ID = '9a9a9a9a-1b1b-4c1c-8d1d-2e2e2e2e2e2e';
+  const SOURCE = { ...PUBLIC_SOURCE, archived_at: null, moderation_removed_at: null };
+  const GROUP_POST = { ...EXPOSED_POST, id: GROUP_POST_ID, generation_id: null };
+  const HELD = [{ id: 'media-row-1', post_id: GROUP_POST_ID, generation_id: SOURCE_ID }];
+  /** The creation's own post offers its recipe free, and the caller never claimed it. */
+  const OWN_RECIPE_UNCLAIMED = [{ ...PUBLISHED_RECIPE, access_mode: 'free' }];
+
+  function start(rows: Parameters<typeof createSupabaseMock>[0], sourcePostId: string | null) {
+    const { supabase } = createSupabaseMock({ generation: SOURCE, posts: [EXPOSED_POST, GROUP_POST], postMedia: HELD, ...rows });
+    return resolveSourceGenerationId(supabase, 'user-1', SOURCE_ID, { callerIsGuest: false, sourcePostId });
+  }
+
+  it('asks the post the start names, so the run keeps its source', async () => {
+    await expect(start({ recipes: OWN_RECIPE_UNCLAIMED }, GROUP_POST_ID)).resolves.toBe(SOURCE_ID);
+  });
+
+  it('still asks the creation\u2019s own post for a start that names it, or names none', async () => {
+    await expect(start({ recipes: OWN_RECIPE_UNCLAIMED }, EXPOSED_POST.id)).resolves.toBeNull();
+    await expect(start({ recipes: OWN_RECIPE_UNCLAIMED }, null)).resolves.toBeNull();
+    await expect(start({}, null)).resolves.toBe(SOURCE_ID);
+  });
+
+  it('records no remix through a post that does not hold the creation', async () => {
+    await expect(start({ recipes: OWN_RECIPE_UNCLAIMED, postMedia: [] }, GROUP_POST_ID)).resolves.toBeNull();
+  });
+
+  // A creation that is on no post of its own is reached only through the post of several, as a
+  // link-only one is through its link: that post made private refuses the start in the same words.
+  it('refuses the start from a post of several made private or archived, as from a link that ended', async () => {
+    const notPublic = { ...SOURCE, is_public: false };
+    const refused = { name: 'SourceGenerationValidationError', status: 400, message: SOURCE_NOT_FOUND };
+    const from = (groupPost: Row) => start({ generation: notPublic, posts: [groupPost] }, GROUP_POST_ID);
+    await expect(from(GROUP_POST)).resolves.toBe(SOURCE_ID);
+    await expect(from({ ...GROUP_POST, visibility: 'private' })).rejects.toMatchObject(refused);
+    await expect(from({ ...GROUP_POST, archived_at: '2026-12-22T00:00:00Z' })).rejects.toMatchObject(refused);
+  });
+});
+
 describe('the post id a start names', () => {
   it('is read as a trimmed, lower-case uuid, and anything else as none', () => {
     expect(readSourcePostId(' 7A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D ')).toBe('7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d');

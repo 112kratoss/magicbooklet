@@ -44,6 +44,9 @@ export default function ShowcaseDetailEngagementRow({
   creatorRemixMark,
   creatorCanRemix = false,
   remixHeld = false,
+  remixGenerationId = null,
+  remixLabel = 'Remix',
+  remixLabelChoices,
 }: {
   postId: string;
   generationId: string | null;
@@ -91,6 +94,18 @@ export default function ShowcaseDetailEngagementRow({
    * their Owner tools are: a press before it would have sent them to sign in.
    */
   remixHeld?: boolean;
+  /**
+   * On a post of several creations, the one in view: what this row's Remix opens. Sent with the
+   * post, which must hold it. Null on every other post, whose Remix is the post's own creation.
+   */
+  remixGenerationId?: string | null;
+  /** What the Remix says: "Remix", or on a post of several creations "Remix with Kling 4.0". */
+  remixLabel?: string;
+  /**
+   * Every label this row's Remix can show as the item in view changes. The button is drawn as
+   * wide as the longest, so Save, Comment and Share never move when the name does.
+   */
+  remixLabelChoices?: readonly string[];
 }) {
   const router = useRouter();
   const { session, user } = useAuth();
@@ -152,6 +167,7 @@ export default function ShowcaseDetailEngagementRow({
       const { redirectTo } = await requestShowcaseRemix({
         accessToken: session.access_token,
         postId,
+        ...(remixGenerationId ? { generationId: remixGenerationId } : {}),
       });
       router.push(redirectTo);
     } catch (error) {
@@ -168,6 +184,20 @@ export default function ShowcaseDetailEngagementRow({
     } finally {
       setIsRemixing(false);
     }
+  };
+
+  // The label, in a box as wide as the longest it can become: that one is drawn unseen to hold
+  // the width, and the label over it, so the button holds one width while the name changes.
+  const remixWords = (suffix = '') => {
+    const widest = [remixLabel, ...(remixLabelChoices ?? [])]
+      .reduce((longest, choice) => (choice.length > longest.length ? choice : longest), remixLabel);
+    if (widest === remixLabel) return `${remixLabel}${suffix}`;
+    return (
+      <span className="relative inline-block text-left">
+        <span aria-hidden="true" className="invisible block">{`${widest}${suffix}`}</span>
+        <span className="absolute inset-0 flex items-center justify-center">{`${remixLabel}${suffix}`}</span>
+      </span>
+    );
   };
 
   const lockedRemix = !canRemix && recipeRemix && nsfwRevealed !== false ? recipeRemix : null;
@@ -213,7 +243,7 @@ export default function ShowcaseDetailEngagementRow({
             className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60"
           >
             {isRemixing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4" aria-hidden="true" />}
-            {`Remix · ${lockedRemix.priceLabel}`}
+            {remixWords(` · ${lockedRemix.priceLabel}`)}
           </button>
         ) : null}
         {canRemix || creatorsOpenRemixMark ? (
@@ -231,7 +261,7 @@ export default function ShowcaseDetailEngagementRow({
             }`}
           >
             {isRemixing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4" aria-hidden="true" />}
-            Remix
+            {remixWords()}
           </button>
         ) : null}
         {/* The count opens the remixes posted from this post (owner, 2026-11-05). */}

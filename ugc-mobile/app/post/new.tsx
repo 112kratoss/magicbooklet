@@ -91,6 +91,7 @@ import {
   type MediaVerification,
 } from '@/lib/post-composer-media-recovery';
 import { createPostCreateKey, postCreateKeyAfterFailure, readSavedAsDraft } from '@/lib/post-create-key';
+import { holdsCreations } from '@/lib/post-creations';
 import {
   buildCreatePostFormData,
   buildUpdatePostPayload,
@@ -2954,6 +2955,14 @@ function NewPostComposer() {
         </View>
       </SideInsetArea>
     );
+  }
+
+  // A post of several creations has an editor of its own: its words and who sees it. This
+  // composer would offer it uploads and a priced recipe, which the save refuses for such a post.
+  if (isEditMode && postId && !postQuery.data?.post?.generationId && holdsCreations(postQuery.data?.post?.mediaItems)) {
+    // Share pressed on such a post that is still private comes through here: the editor is told,
+    // so it opens on Public and shares once saved, as this composer does for a post of its own.
+    return <Redirect href={`/post/together?postId=${encodeURIComponent(postId)}${shareAfterPublish ? '&shareAfterPublish=1' : ''}` as never} />;
   }
 
   if (isEditMode && (postQuery.isError || (postQuery.isSuccess && !postQuery.data?.post))) {

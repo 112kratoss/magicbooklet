@@ -371,6 +371,11 @@
       "path": "/api/posts",
       "auth": "required"
     },
+    "getPostCreationDraft": {
+      "method": "GET",
+      "path": "/api/posts/creation-draft",
+      "auth": "required"
+    },
     "listSourceTools": {
       "method": "GET",
       "path": "/api/source-tools",

@@ -290,6 +290,7 @@ export const ROOT_ROUTES_KEEPING_THE_WINDOW: readonly string[] = [
   'viewer',
   'create/[tool]',
   'post/new',
+  'post/together',
   'onboarding',
   'auth',
   'join',

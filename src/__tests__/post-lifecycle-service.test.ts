@@ -15,8 +15,10 @@ function clearCacheMocks() {
 
 vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
 
+import { createStoredRows, databaseError } from '@/__tests__/fixtures/stored-rows';
 import {
   archiveOwnerPostForRoute,
+  refuseRestoringOnShow,
   restoreOwnerPostForRoute,
 } from '@/lib/post-lifecycle-service';
 
@@ -334,6 +336,46 @@ describe('restoreOwnerPostForRoute', () => {
     });
   });
 
+  // The second review of PR 1156, finding 2: a restore is a way back on show, and was the one
+  // that did not ask whether moderation has a post down that shows the same creation.
+  describe('a post whose creation is on a post moderation took down', () => {
+    const restored = { data: { id: 'post-1', generation_id: null, visibility: 'private', showcase_asset_path: null }, error: null };
+
+    it('comes back private, for its creator to keep or delete', async () => {
+      const client = createClient({ postResult: restored });
+      const refuseOnShow = vi.fn(async () => ({ ok: false as const, status: 400 as const, body: { error: 'Taken down elsewhere.', code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } }));
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', refuseOnShow });
+
+      expect(refuseOnShow).toHaveBeenCalledWith(client.client, 'user-1', 'post-1');
+      expect(result).toEqual({ ok: true, body: { success: true, restored: true, visibility: 'private' } });
+      expect(client.updateCalls[0]?.values).toEqual({ archived_at: null, archived_by_user_id: null, visibility: 'private' });
+    });
+
+    it('is not restored at all when the question cannot be answered', async () => {
+      const client = createClient({ postResult: restored });
+      const refuseOnShow = vi.fn(async () => ({ ok: false as const, status: 500 as const, body: { error: 'Could not check.' } }));
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', refuseOnShow });
+
+      expect(result).toEqual({ ok: false, status: 500, body: { error: 'Failed to restore post.' } });
+      expect(client.updateCalls).toEqual([]);
+    });
+
+    it('asks nothing of a private post, which shows nobody', async () => {
+      const client = createClient({
+        postResult: restored,
+        postReadResult: { data: { generation_id: 'gen-1', visibility: 'private' }, error: null },
+      });
+
+      const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1' });
+
+      expect(result).toEqual({ ok: true, body: { success: true, restored: true } });
+      // Only the post itself was read: no other post, no media row, no recipe.
+      expect(client.readCalls.map((call) => call.table)).toEqual(['posts']);
+    });
+  });
+
   it('restores only archived posts owned by the caller', async () => {
     const client = createClient({
       postResult: { data: { id: 'post-1', generation_id: null, visibility: 'public', showcase_asset_path: null }, error: null },
@@ -360,7 +402,16 @@ describe('restoreOwnerPostForRoute', () => {
       ],
       selectColumns: 'id, generation_id, visibility, showcase_asset_path',
     }]);
-    expect(client.readCalls).toEqual([]);
+    // One read before the write: what the post is, for the question a post going back on show
+    // is asked about its creations' other posts (`refuseRestoringOnShow`).
+    expect(client.readCalls).toEqual([{
+      table: 'posts',
+      columns: 'generation_id, visibility',
+      filters: [
+        ['eq', 'id', 'post-1'],
+        ['eq', 'user_id', 'user-1'],
+      ],
+    }]);
     // Nothing is removed: the post's pages in the background, and the
     // not-found its page may hold since the archive at once.
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages.mock.calls).toEqual([[client.client, {
@@ -412,14 +463,24 @@ describe('restoreOwnerPostForRoute', () => {
     });
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).not.toHaveBeenCalled();
     expect(client.updateCalls[0]?.filters).toContainEqual(['is', 'tombstoned_at', null]);
-    expect(client.readCalls).toEqual([{
-      table: 'posts',
-      columns: 'tombstoned_at',
-      filters: [
-        ['eq', 'id', 'post-1'],
-        ['eq', 'user_id', 'user-1'],
-      ],
-    }]);
+    expect(client.readCalls).toEqual([
+      {
+        table: 'posts',
+        columns: 'generation_id, visibility',
+        filters: [
+          ['eq', 'id', 'post-1'],
+          ['eq', 'user_id', 'user-1'],
+        ],
+      },
+      {
+        table: 'posts',
+        columns: 'tombstoned_at',
+        filters: [
+          ['eq', 'id', 'post-1'],
+          ['eq', 'user_id', 'user-1'],
+        ],
+      },
+    ]);
     expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
   });
 
@@ -481,5 +542,87 @@ describe('restoreOwnerPostForRoute', () => {
       status: 404,
       body: { error: 'Post not found.' },
     });
+  });
+});
+
+// The third review of PR 1156, finding 9: the restore's question was only ever run as a stub, and
+// which helper it asks for which kind of post was held by matching words in the source. Here it
+// reads stored rows, as the route does.
+describe('refuseRestoringOnShow', () => {
+  const OWNER = '11111111-1111-4111-8111-111111111111';
+  const FIRST = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const SECOND = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const OWN_POST = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const GROUP_POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const OTHER_GROUP_POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddd02';
+
+  const post = (id: string, overrides: Record<string, unknown> = {}) => (
+    { id, user_id: OWNER, generation_id: null, visibility: 'public', is_nsfw: false, review_status: 'visible', ...overrides }
+  );
+  const rows = (overrides: Record<string, unknown> = {}) => createStoredRows({
+    posts: [post(OWN_POST, { generation_id: FIRST }), post(GROUP_POST)],
+    post_media: [
+      { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
+      { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
+    ],
+    post_resource_bundles: [],
+    generations: [{ id: FIRST, moderation_removed_at: null }, { id: SECOND, moderation_removed_at: null }],
+    admin_post_moderation_actions: [],
+    ...overrides,
+  } as never);
+  const ask = (stored: ReturnType<typeof createStoredRows>, postId: string, owner = OWNER) => (
+    refuseRestoringOnShow(stored.client as unknown as SupabaseClient, owner, postId)
+  );
+
+  it('lets either kind of post back on show while nothing is down', async () => {
+    expect(await ask(rows(), OWN_POST)).toBeNull();
+    expect(await ask(rows(), GROUP_POST)).toBeNull();
+  });
+
+  it('refuses a creation’s own post while moderation has a post of several that holds it down', async () => {
+    const stored = rows({ posts: [post(OWN_POST, { generation_id: FIRST }), post(GROUP_POST, { review_status: 'hidden' })] });
+    expect(await ask(stored, OWN_POST)).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+  });
+
+  it('refuses a creation’s own post that would sell its stored recipe while a post of several holds it', async () => {
+    const paid = (retiredAt: string | null) => rows({
+      post_resource_bundles: [{ post_id: OWN_POST, access_mode: 'paid', status: 'draft', retired_at: retiredAt }],
+    });
+    expect(await ask(paid(null), OWN_POST)).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_FREE_ELSEWHERE', field: 'resourceBundle' } });
+    // A recipe its creator took down sells nothing.
+    expect(await ask(paid('2026-12-01T00:00:00Z'), OWN_POST)).toBeNull();
+  });
+
+  it('refuses a post of several while an operator has one of its creations removed', async () => {
+    const stored = rows({ generations: [{ id: FIRST, moderation_removed_at: null }, { id: SECOND, moderation_removed_at: '2026-12-20T00:00:00Z' }] });
+    expect(await ask(stored, GROUP_POST)).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+  });
+
+  it('refuses a post of several while moderation has another post down that holds one of its creations', async () => {
+    const stored = rows({
+      posts: [post(OWN_POST, { generation_id: FIRST }), post(GROUP_POST), post(OTHER_GROUP_POST, { review_status: 'hidden' })],
+      post_media: [
+        { id: 'row-1', post_id: GROUP_POST, generation_id: FIRST },
+        { id: 'row-2', post_id: GROUP_POST, generation_id: SECOND },
+        { id: 'row-3', post_id: OTHER_GROUP_POST, generation_id: SECOND },
+      ],
+    });
+    expect(await ask(stored, GROUP_POST)).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
+  });
+
+  it('asks nothing of a post that comes back private, or that is not the asker’s', async () => {
+    const stored = rows({
+      posts: [post(OWN_POST, { generation_id: FIRST, visibility: 'private' }), post(GROUP_POST, { review_status: 'hidden' })],
+    });
+    expect(await ask(stored, OWN_POST)).toBeNull();
+    expect(stored.reads.map((read) => read.table)).toEqual(['posts']);
+    expect(await ask(rows({ posts: [post(OWN_POST, { generation_id: FIRST }), post(GROUP_POST, { review_status: 'hidden' })] }), OWN_POST, SECOND)).toBeNull();
+  });
+
+  it('refuses the restore when it cannot read: a guess would put back what moderation took down', async () => {
+    expect(await ask(rows({ post_media: databaseError('57014', 'canceling statement due to statement timeout') }), OWN_POST))
+      .toMatchObject({ ok: false, status: 500 });
+    expect(await ask(rows({ generations: databaseError('57014', 'canceling statement due to statement timeout') }), GROUP_POST))
+      .toMatchObject({ ok: false, status: 500 });
   });
 });

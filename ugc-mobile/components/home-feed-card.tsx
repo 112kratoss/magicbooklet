@@ -1,6 +1,6 @@
 import { CheckCircle2, Lock, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react-native';
 import { router } from 'expo-router';
-import { memo, useCallback, useContext } from 'react';
+import { memo, useCallback, useContext, useState } from 'react';
 import { View } from 'react-native';
 
 import { FeedCardAction, FeedCardShell } from '@/components/feed-card-shell';
@@ -27,6 +27,8 @@ import { ShareGlyph } from '@/lib/platform-glyphs';
 import { showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems } from '@/lib/immersive-preview-view-model';
 import type { NativeMenuModel } from '@/lib/native-menu';
+import { remixWithModelLabel } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { creationInView, feedCardMediaIndex, holdsCreations } from '@/lib/post-creations';
 import { readRemixCredit } from '@/lib/remix-credit/remix-credit';
 import { getShowcasePreviewMediaItems } from '@/lib/showcase-media';
 import type { ShowcaseMediaItem } from '@/lib/types';
@@ -83,7 +85,8 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   commentsOpen?: boolean;
   /** The comment control, for Home to hand focus back to when the thread beside the feed closes. */
   onCommentControlRef?: (node: View | null) => void;
-  onRemix: () => void;
+  /** Starts the remix; of a post of several creations, the one in view (its id is given). */
+  onRemix: (generationId?: string) => void;
   onShare: () => void;
   /** Opens the post's details, where the recipe is. */
   onAssetPress: () => void;
@@ -119,6 +122,16 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   // The media is what opens: the reel grows out of this rectangle, carrying
   // this picture, and shrinks back into it when the reader comes back.
   const mediaItems = getShowcasePreviewMediaItems(card.item);
+  // A post of several creations: Remix starts from the one in view, which the chip over the
+  // media names. A place whose creation was deleted has nothing to start from.
+  // The place is kept with the post it was reported for: the list reuses this card for another
+  // post without mounting it again (FlashList), and a place left over from the last post made
+  // Remix start a creation the chip did not name (max review of PR 1156, finding 7).
+  const [placeInPost, setPlaceInPost] = useState({ postId: card.id, index: 0 });
+  const mediaIndex = feedCardMediaIndex(placeInPost, card.id);
+  const setMediaIndex = (index: number) => setPlaceInPost({ postId: card.id, index });
+  const severalCreations = holdsCreations(mediaItems);
+  const creationShown = creationInView(mediaItems, mediaIndex);
   // Home's speaker (lib/feed-sound.ts): over a clip that is playing and has
   // sound to give. Only such a card listens to the choice, so a toggle draws
   // again the cards it is heard in and no other. Playing means drawn: before
@@ -190,6 +203,7 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
             height={mediaFrame.height}
             radius={FEED_CARD_MEDIA_RADIUS}
             recyclingKey={`home-feed:${card.id}`}
+            onIndexChange={severalCreations ? setMediaIndex : undefined}
             videoActivation={videoActivation}
             onVideoReadyChange={reportVideoReady}
             onVideoProgress={onVideoProgress}
@@ -247,14 +261,17 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
               which the lock and the price say before the tap. */}
           {card.remixAccess ? (
             <FeedCardAction
-              accessibilityLabel={card.remixAccessibilityLabel}
+              accessibilityLabel={creationShown && card.remixAccess !== 'paid-unlock'
+                ? remixWithModelLabel(creationShown.modelLabel)
+                : card.remixAccessibilityLabel}
+              disabled={severalCreations && !creationShown}
               icon={card.remixAccess === 'paid-unlock'
                 ? <Lock size={appTheme.icon.compact} color={theme.colors.commerce} />
                 : <Repeat2 size={appTheme.icon.compact} color={theme.colors.faint} />}
               label={card.remixLabel}
               tone={card.remixAccess === 'paid-unlock' ? 'commerce' : 'default'}
               loading={remixLoading}
-              onPress={onRemix}
+              onPress={() => (creationShown ? onRemix(creationShown.generationId) : onRemix())}
             />
           ) : null}
           <FeedCardAction

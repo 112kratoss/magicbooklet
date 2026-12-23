@@ -2,7 +2,7 @@
 
 import { CircleCheck, Heart, Loader2, LockKeyhole, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useState } from 'react';
 
 import PostCommentAvatar from '@/components/PostCommentAvatar';
 import PostComments from '@/components/PostComments';
@@ -22,6 +22,7 @@ import { buildShowcaseDetailPath } from '@/lib/share';
 import { getPostFeedRecipeChip, type PostFeedCard } from '@/lib/post-feed-presentation';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
+import { remixWithModelLabel } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { postViewCountLabels } from '../../../ugc-mobile/lib/view-count/view-count';
 
 export interface FeedDetailContext {
@@ -129,8 +130,8 @@ interface FeedPostCardProps {
     onPrefetchPost: (postId: string) => void;
     /** Not interested / Hide creator from the card's menu. */
     onFeedback: (postId: string, action: ShowcaseFeedbackAction) => void;
-    /** Starts the remix from the card. */
-    onRemix: (postId: string) => void;
+    /** Starts the remix from the card; of a post of several creations, the one in view. */
+    onRemix: (postId: string, generationId?: string) => void;
     /** The recipe chip was followed to the post's resources. */
     onOpenResources?: (postId: string) => void;
     /** Report content / Report user / Block user, as the app's card menu offers. */
@@ -198,6 +199,18 @@ function FeedPostCardView({
     // showed it; the server checks it belongs to the viewer.
     const deliveryId = getShowcaseRecommendation(item)?.deliveryId ?? null;
     const mediaItems = (item.mediaItems ?? []).slice().sort((left, right) => left.sortOrder - right.sortOrder);
+    // A post of several creations: Remix starts from the one in view, and says so ("Remix with
+    // Kling 4.0"), as the chip over the media names it. Its width is the longest name's, so the
+    // actions beside it stay put while the creations go by.
+    const [mediaIndex, setMediaIndex] = useState(0);
+    const creationsInPost = mediaItems.flatMap((media) => (media.creation ? [media.creation] : []));
+    const creationInView = creationsInPost.length > 0
+        ? mediaItems[Math.min(mediaIndex, mediaItems.length - 1)]?.creation ?? null
+        : null;
+    const remixLabel = creationInView ? remixWithModelLabel(creationInView.modelLabel) : card.remixLabel;
+    const widestRemixLabel = creationsInPost
+        .map((creation) => remixWithModelLabel(creation.modelLabel))
+        .reduce((longest, label) => (label.length > longest.length ? label : longest), remixLabel);
     const showMedia = card.kind !== 'text' && mediaItems.length > 0;
     const cover = mediaItems[0];
     // Only a cover the carousel can stream takes the playing turn, as on
@@ -393,6 +406,8 @@ function FeedPostCardView({
                         // time, full screen) instead of starting the clip, and
                         // the sound button stays.
                         inlineControls
+                        // A post of several creations: the frame names the one in view.
+                        namesCreationInView
                         // `w-full` is load-bearing: with `width: auto`, CSS
                         // aspect-ratio transfers the max-height back into width,
                         // shrinking the frame to a left-aligned column. Full width
@@ -400,7 +415,8 @@ function FeedPostCardView({
                         // fills it edge to edge, tall portraits sit centered — and
                         // the tighter cap keeps the next post within reach.
                         viewportClassName="w-full max-h-[min(60vh,35rem)] rounded-2xl border border-[var(--ui-border-subtle)]"
-                        onOpen={(mediaIndex) => onOpenMedia(item.id, mediaIndex)}
+                        onIndexChange={creationsInPost.length > 0 ? setMediaIndex : undefined}
+                        onOpen={(openedIndex) => onOpenMedia(item.id, openedIndex)}
                         onMediaUnavailable={onMediaUnavailable
                             ? (mediaItem) => onMediaUnavailable(item.id, mediaItem)
                             : undefined}
@@ -432,15 +448,21 @@ function FeedPostCardView({
                     // a free unlock on the way.
                     <button
                         type="button"
-                        onClick={() => onRemix(item.id)}
-                        disabled={remixing}
+                        onClick={() => (creationInView ? onRemix(item.id, creationInView.generationId) : onRemix(item.id))}
+                        // An item whose creation was deleted has nothing to start from.
+                        disabled={remixing || (creationsInPost.length > 0 && !creationInView)}
                         aria-busy={remixing || undefined}
                         className="ui-focus-ring inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-70"
                     >
                         {remixing
                             ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                             : <Repeat2 className="h-4 w-4" aria-hidden="true" />}
-                        {card.remixLabel}
+                        {widestRemixLabel === remixLabel ? remixLabel : (
+                            <span className="relative inline-block text-left">
+                                <span aria-hidden="true" className="invisible block">{widestRemixLabel}</span>
+                                <span className="absolute inset-0 flex items-center justify-center">{remixLabel}</span>
+                            </span>
+                        )}
                     </button>
                 ) : null}
                 {/* Never disabled: every tap flips the heart, as in the app

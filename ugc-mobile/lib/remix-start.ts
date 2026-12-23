@@ -38,11 +38,14 @@ export type RemixStartResult =
 export async function startShowcaseRemix({
   api,
   postId,
+  generationId = null,
   claimFreeUnlock,
   onSourceReadable,
 }: {
   api: RemixApi;
   postId: string;
+  /** On a post of several creations, the one in view (`lib/post-creations.ts`). */
+  generationId?: string | null;
   /** The loaded post says remix sits behind a free unlock this viewer has not taken. */
   claimFreeUnlock: boolean;
   /**
@@ -57,7 +60,9 @@ export async function startShowcaseRemix({
   onSourceReadable?.();
 
   try {
-    const response = await api.remixShowcasePost(postId);
+    const response = generationId
+      ? await api.remixShowcasePost(postId, generationId)
+      : await api.remixShowcasePost(postId);
     return { kind: 'started', response, claimedFreeUnlock: Boolean(claim) && claim?.alreadyPurchased !== true };
   } catch (error) {
     // Still locked straight after a claim means something else is wrong, and

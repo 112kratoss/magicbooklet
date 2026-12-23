@@ -28,6 +28,8 @@ import {
   type ShowcaseVisibility,
 } from '@/lib/showcase';
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
+import { MAGICBOOKLET_SOURCE_KIND } from '@/lib/showcase';
+import type { SubmittedCreationMediaItem } from '@/lib/multi-creation-post-service';
 
 const UPLOADS_BUCKET = 'uploads';
 
@@ -53,7 +55,23 @@ export type SubmittedPostMediaItem =
        * overwrites it.
        */
       durationSeconds?: number | null;
-    };
+    }
+  // One of the creator's own creations, on a multi-creation post: copied from its stored output.
+  | SubmittedCreationMediaItem;
+
+/**
+ * What a multi-creation post is made of, as `resolveCreationItemsForPost` answered it: its media,
+ * its Made with and its recipe are the creations', never the form's.
+ */
+export interface CreationPostSubmission {
+  items: SubmittedCreationMediaItem[];
+  sourceTools: SourceToolSelection[];
+  resourceBundle: PostResourceBundleInput;
+  /** Each creation's prompt, read by the content check with the post's own words. */
+  moderationTexts?: string[];
+  /** A creation's own post is marked mature, so this post is too, whatever the form says. */
+  isNsfw?: boolean;
+}
 
 export interface PostCreationSubmission {
   submittedMediaItems: SubmittedPostMediaItem[];
@@ -64,6 +82,11 @@ export interface PostCreationSubmission {
   category: ShowcaseItemCategory;
   visibility: ShowcaseVisibility;
   isNsfw?: boolean;
+  /**
+   * Words the content check reads beside the title, description and body: the prompts of the
+   * creations a post of several shows, as a single creation's publish reads its prompt.
+   */
+  moderationTexts?: string[];
   title: string | null;
   description: string | null;
   sourceTools: SourceToolSelection[];
@@ -410,10 +433,13 @@ export async function preparePostCreationSubmission({
   formData,
   userId,
   sourceToolCatalog,
+  creationPost = null,
 }: {
   formData: FormData;
   userId: string;
   sourceToolCatalog: SourceToolOption[];
+  /** Set for a multi-creation post: its creations, already checked, in place of the form's media. */
+  creationPost?: CreationPostSubmission | null;
 }): Promise<PostCreationSubmissionResult> {
   let isNsfw: boolean | undefined;
   try { isNsfw = parseNsfwFlag(formData.get('isNsfw')); }
@@ -440,10 +466,14 @@ export async function preparePostCreationSubmission({
   }
 
   const body = normalizeBody(formData.get('body'));
-  const postFormat = normalizePostFormat(
+  const requestedPostFormat = normalizePostFormat(
     typeof formData.get('postFormat') === 'string' ? String(formData.get('postFormat')) : null
   );
-  const submittedMediaItems: SubmittedPostMediaItem[] = parsedMediaItems ?? (
+  // A multi-creation post is its media, with a note where one was written: never a text post.
+  const postFormat: ShowcasePostFormat = creationPost
+    ? (body && requestedPostFormat === 'mixed' ? 'mixed' : 'media')
+    : requestedPostFormat;
+  const submittedMediaItems: SubmittedPostMediaItem[] = creationPost?.items ?? parsedMediaItems ?? (
     legacyUploadedMedia
       ? [{
           source: 'uploaded' as const,
@@ -494,7 +524,8 @@ export async function preparePostCreationSubmission({
     postFormat === 'text'
       ? 'text'
       : resolveCategory(
-          typeof formData.get('category') === 'string' ? String(formData.get('category')) : null,
+          // A multi-creation post is filed under its cover's kind, whatever the form says.
+          !creationPost && typeof formData.get('category') === 'string' ? String(formData.get('category')) : null,
           mediaMimeType
         );
 
@@ -548,6 +579,40 @@ export async function preparePostCreationSubmission({
   const sourceToolsValidationError = validateSourceToolSelections(sourceToolsInput);
   if (sourceToolsValidationError) {
     return badRequest(sourceToolsValidationError, 'sourceTools');
+  }
+
+  if (creationPost) {
+    // Made with and the recipe are built from the creations by the server, as a single
+    // creation's post has them (`GENERATION_DERIVED_FIELDS`): whatever the form sent is dropped.
+    const recipeError = validatePostResourceBundleInput(creationPost.resourceBundle, {
+      ownerUserId: userId,
+      mediaKeys: submittedMediaItems.map((item) => item.mediaKey),
+    });
+    if (recipeError) {
+      return badRequest(recipeError, 'resourceBundle');
+    }
+    return {
+      ok: true,
+      submission: {
+        // Mature where its creator says so or where one of its creations already is on its own
+        // post: that mark was set for what the creation shows, which this post shows too.
+        isNsfw: (isNsfw ?? false) || creationPost.isNsfw === true,
+        moderationTexts: creationPost.moderationTexts ?? [],
+        submittedMediaItems,
+        hasSubmittedMedia,
+        body,
+        postFormat,
+        mediaMimeType,
+        category,
+        visibility,
+        title,
+        description,
+        sourceTools: creationPost.sourceTools,
+        normalizedSourceTool: { label: MAGICBOOKLET_SOURCE_KIND, slug: MAGICBOOKLET_SOURCE_KIND },
+        sourceKind: MAGICBOOKLET_SOURCE_KIND,
+        resourceBundle: creationPost.resourceBundle,
+      },
+    };
   }
 
   const sourceTools = normalizeSourceToolSelectionsWithCatalog(sourceToolCatalog, sourceToolsInput);

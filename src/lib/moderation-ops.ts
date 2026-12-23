@@ -8,6 +8,17 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { runPagedQuery } from '@/lib/admin-paged-query';
+import {
+  CREATION_REMOVAL_HIDE_REASON,
+  CREATION_RESTORE_AHEAD_REASON,
+  CREATION_RESTORE_REASON,
+  creationRemovalHideKey,
+  creationRestoreKeyFor,
+  idsInReads,
+  loadCreationRemovalHides,
+  pagedReadIsDone,
+  type CreationRemovalHide,
+} from '@/lib/creation-removal-post-hides';
 import { listAgentPublishedPosts } from '@/lib/agent-tool-calls';
 import {
   getCanonicalStoredMediaLocation,
@@ -177,6 +188,11 @@ export type PostReportResolution = {
   revokedMediaCount?: number;
   mediaRevocationVerified?: boolean;
   externalMediaRevocationRequired?: boolean;
+  /**
+   * After a take-down: the other posts on show that show one of this post's creations
+   * (`listPostsShowingSameCreations`), for the operator to look at. Nothing is done to them.
+   */
+  postsShowingSameCreations?: string[];
 };
 
 export type PostModerationAction = 'hide' | 'take_down' | 'restore';
@@ -196,6 +212,17 @@ export type PostModerationActionResult = {
   revokedMediaCount?: number;
   mediaRevocationVerified?: boolean;
   externalMediaRevocationRequired?: boolean;
+  /**
+   * After a hide or a take-down: the other posts on show that show one of this post's creations
+   * (`listPostsShowingSameCreations`). The same picture is still up there, for the operator to
+   * look at; nothing is done to them.
+   */
+  postsShowingSameCreations?: string[];
+  /**
+   * After a restore of a creation's own post: that creation is still removed by moderation, so
+   * the post shows a removed picture until the creation is restored or the post hidden again.
+   */
+  ownCreationRemoved?: true;
 };
 
 export type SubjectReportResolution = {
@@ -1014,9 +1041,13 @@ export async function resolvePostReport(
   }
 
   const mediaRevocation = await revokePostPublicMedia(supabase, resolution.postId);
+  // As a hide or a take-down made without a report names them (third review of PR 1156, finding
+  // 4): the usual way a post comes down is a report, and its answer named none.
+  const postsShowingSameCreations = await otherPostsShowingSameCreations(supabase, resolution.postId);
   return {
     ...resolution,
     ...mediaRevocation,
+    ...(postsShowingSameCreations.length > 0 ? { postsShowingSameCreations } : {}),
   };
 }
 
@@ -1110,6 +1141,12 @@ export async function applyPostModerationAction(
     /** Supplied by the caller so a double-submitted form cannot double-apply. */
     idempotencyKey: string;
   },
+  /**
+   * `creationBeingRestored`: a restore made as part of restoring that creation, whose own post has
+   * to come back before the creation can (`restorePostsHiddenForCreation`). It is not what keeps
+   * this post down; any other removed creation the post holds still is.
+   */
+  guards: { creationBeingRestored?: string } = {},
 ): Promise<PostModerationActionResult> {
   const postId = requireUuid(options.postId, 'Post id');
   const reviewerId = requireUuid(options.reviewerId, 'Reviewer id');
@@ -1120,6 +1157,27 @@ export async function applyPostModerationAction(
   const idempotencyKey = options.idempotencyKey?.trim() ?? '';
   if (!idempotencyKey) {
     throw new Error('An idempotency key is required.');
+  }
+
+  let restoresBesideRemovedCreation = false;
+  if (options.action === 'restore') {
+    const standing = await restoreRefusalForRemovedCreation(supabase, postId, guards.creationBeingRestored ?? null);
+    if (standing.refusal) {
+      return {
+        status: 'not_restorable',
+        actionId: null,
+        postId,
+        action: null,
+        postReviewStatus: null,
+        postReviewStatusBefore: null,
+        mediaRevocationRequired: false,
+        resolvedReportCount: 0,
+        affectedBundleCount: 0,
+        affectedAssetCount: 0,
+        error: standing.refusal,
+      };
+    }
+    restoresBesideRemovedCreation = standing.ownCreationRemoved;
   }
 
   const { data, error } = await supabase.rpc('apply_admin_post_moderation', {
@@ -1162,6 +1220,7 @@ export async function applyPostModerationAction(
     affectedBundleCount: typeof row.affected_bundle_count === 'number' ? row.affected_bundle_count : 0,
     affectedAssetCount: typeof row.affected_asset_count === 'number' ? row.affected_asset_count : 0,
     error: typeof row.error === 'string' ? row.error : null,
+    ...(restoresBesideRemovedCreation && (status === 'applied' || status === 'already_applied') ? { ownCreationRemoved: true as const } : {}),
   };
 
   // A replayed take-down re-sweeps Storage rather than trusting the first
@@ -1190,8 +1249,460 @@ export async function applyPostModerationAction(
         }
       }
     }
-    return result;
+    return withPostsShowingSameCreations(supabase, result);
   }
 
-  return { ...result, ...await revokePostPublicMedia(supabase, result.postId) };
+  return withPostsShowingSameCreations(supabase, { ...result, ...await revokePostPublicMedia(supabase, result.postId) });
+}
+
+/**
+ * A hide or a take-down that stands, with the other posts on show that show the same creations.
+ */
+async function withPostsShowingSameCreations(
+  supabase: SupabaseClient,
+  result: PostModerationActionResult,
+): Promise<PostModerationActionResult> {
+  const stands = (result.status === 'applied' || result.status === 'already_applied')
+    && (result.action === 'hide' || result.action === 'take_down');
+  if (!stands) return result;
+  const postsShowingSameCreations = await otherPostsShowingSameCreations(supabase, result.postId);
+  return postsShowingSameCreations.length > 0 ? { ...result, postsShowingSameCreations } : result;
+}
+
+/**
+ * `listPostsShowingSameCreations` for an action that is done either way. Advisory: a list that
+ * cannot be read is left out and logged, never the action's failure.
+ */
+async function otherPostsShowingSameCreations(supabase: SupabaseClient, postId: string): Promise<string[]> {
+  try {
+    return await listPostsShowingSameCreations(supabase, postId);
+  } catch (error) {
+    logBackendWarning('failed_to_list_posts_showing_same_creations', { error, postId });
+    return [];
+  }
+}
+
+/**
+ * A post that is on show to someone: public or shared by link, not archived, and not already
+ * taken down. The posts a removal hides first, and the ones worth naming to an operator.
+ */
+type ShownPostRow = { id: string; visibility: string | null; archived_at: string | null; review_status: string | null };
+
+function isOnShow(post: ShownPostRow): boolean {
+  return !post.archived_at
+    && post.review_status === 'visible'
+    && (post.visibility === 'public' || post.visibility === 'unlisted');
+}
+
+/** Rows asked for in one read of a list that may be long: under the Data API's own cap of 1,000. */
+const HOLDING_ROWS_PER_READ = 1000;
+
+/**
+ * The posts of several creations that hold any of these creations (`post_media.generation_id`),
+ * read to the end: a creation may be in more posts than one answer carries, and a post left
+ * unread here is a post a removal leaves up.
+ */
+async function postIdsHoldingCreations(supabase: SupabaseClient, generationIds: readonly string[]): Promise<string[]> {
+  const postIds = new Set<string>();
+  for (const ids of idsInReads([...new Set(generationIds)])) {
+    for (let from = 0; ;) {
+      const { data, error, count } = await supabase
+        .from('post_media')
+        .select('post_id', { count: 'exact' })
+        .in('generation_id', ids)
+        .order('id', { ascending: true })
+        .range(from, from + HOLDING_ROWS_PER_READ - 1);
+      if (error) {
+        // A database from before the column holds no such post.
+        if (error.code === '42703') return [];
+        throw databaseError('Failed to read the posts that hold a creation', error);
+      }
+      const rows = (data ?? []) as Array<{ post_id: string | null }>;
+      for (const row of rows) if (row.post_id) postIds.add(row.post_id);
+      from += rows.length;
+      if (pagedReadIsDone(rows.length, from, count, HOLDING_ROWS_PER_READ)) break;
+    }
+  }
+  return [...postIds];
+}
+
+/** These posts as stored now, read in lists short enough for one request each. */
+async function readPostsById<Row extends { id: string }>(
+  supabase: SupabaseClient,
+  postIds: readonly string[],
+  columns: string,
+  failure: string,
+): Promise<Row[]> {
+  const posts: Row[] = [];
+  for (const ids of idsInReads([...new Set(postIds)])) {
+    const { data, error } = await supabase.from('posts').select(columns).in('id', ids);
+    if (error) throw databaseError(failure, error);
+    posts.push(...((data ?? []) as unknown as Row[]));
+  }
+  return posts;
+}
+
+/** Every post that holds a creation: its own post (`posts.generation_id`) and each post of several. */
+async function postIdsOfCreation(supabase: SupabaseClient, generationId: string): Promise<string[]> {
+  const { data: ownPosts, error: ownPostsError } = await supabase.from('posts').select('id').eq('generation_id', generationId);
+  if (ownPostsError) throw databaseError('Failed to read the removed creation\'s own post', ownPostsError);
+  return [...new Set([
+    ...((ownPosts ?? []) as Array<{ id: string }>).map((post) => post.id),
+    ...await postIdsHoldingCreations(supabase, [generationId]),
+  ])];
+}
+
+/**
+ * A removal that stands whose posts are not all hidden. The removal is not undone and the posts
+ * it did hide stay hidden; the same removal sent again takes up the ones that are left.
+ * `stillUp` is how many this try could not hide, or null where the posts could not even be read.
+ */
+export class RemovedCreationPostsStillUpError extends Error {
+  readonly stillUp: number | null;
+  /**
+   * False where the caller cannot say the creation is removed: a restore whose answer was lost,
+   * followed by a pass that could not read the creation either (sixth review, minor note 8). The
+   * restore may have gone through, and the operator is not told that the creation is removed.
+   */
+  readonly creationKnownRemoved: boolean;
+
+  constructor(stillUp: number | null, cause: string, creationKnownRemoved = true) {
+    super(
+      stillUp === null
+        ? `The posts that hold the removed creation could not be gone over; send the removal again.${cause}`
+        : `${stillUp} post${stillUp === 1 ? ' that holds' : 's that hold'} the removed creation could not be hidden; send the removal again.${cause}`,
+    );
+    this.name = 'RemovedCreationPostsStillUpError';
+    this.stillUp = stillUp;
+    this.creationKnownRemoved = creationKnownRemoved;
+  }
+}
+
+/** What a removal's pass over the posts that hold the creation did. */
+export type RemovedCreationPostSweep = {
+  /** Whether the creation stands removed. One that does not has no post to hide. */
+  creationRemoved: boolean;
+  /** The posts this call hid: each read again after its hide, and listed only if it reads hidden. */
+  hiddenPostIds: string[];
+};
+
+/**
+ * Hides every post that holds a creation an operator removed: the creation's own post and each
+ * post of several creations (multi-creation posts; second review of PR 1156, finding 1, and the
+ * third review, findings 1, 2, 5, 8 and 10).
+ *
+ * A removal marks the creation (`apply_admin_generation_moderation`) and nothing else. No read of
+ * a post asks its creations' state: the creation's own post kept showing it, and a post of several
+ * shows its own copy of the file while its free recipe holds the exact prompt. So each of those
+ * posts is hidden by the post's own moderation action: its public copies go and its audit row
+ * says why.
+ *
+ * Whatever the post's state, since being hidden is what every public read asks of a post. One that
+ * is private, archived or flagged today would otherwise be shown later: by an edit that read its
+ * creations before the removal and wrote after it, or once its creator deleted the removed
+ * creation, which leaves the post its copy of the file with no creation to ask about. A post
+ * already down is left as it is.
+ *
+ * Every post is tried, the ones on show first, and each is read again afterwards: a hide stands
+ * once the post reads hidden, including one whose queued public copies the revocation job has yet
+ * to finish. If any post still reads otherwise this throws, having hidden the rest, and the same
+ * removal sent again takes up the posts that are left. Keyed by the removal and the post's last
+ * moderation action (`creationRemovalHideKey`).
+ */
+export async function hidePostsShowingRemovedCreation(
+  supabase: SupabaseClient,
+  options: { generationId: string; reviewerId: string; reason: string },
+  applyAction: typeof applyPostModerationAction = applyPostModerationAction,
+): Promise<RemovedCreationPostSweep> {
+  const generationId = requireUuid(options.generationId, 'Generation id');
+  const { data: creation, error: creationError } = await supabase
+    .from('generations')
+    .select('moderation_removed_at')
+    .eq('id', generationId)
+    .maybeSingle();
+  if (creationError) throw databaseError('Failed to read the removed creation', creationError);
+  const removedAt = (creation as { moderation_removed_at: string | null } | null)?.moderation_removed_at ?? null;
+  if (!removedAt) return { creationRemoved: false, hiddenPostIds: [] };
+
+  type HeldPostRow = ShownPostRow & { reviewed_at: string | null };
+  const held = await readPostsById<HeldPostRow>(
+    supabase,
+    await postIdsOfCreation(supabase, generationId),
+    'id, visibility, archived_at, review_status, reviewed_at',
+    'Failed to read the posts that hold a removed creation',
+  );
+  const toHide = held
+    .filter((post) => post.review_status !== 'hidden')
+    .sort((left, right) => Number(isOnShow(right)) - Number(isOnShow(left)));
+  if (toHide.length === 0) return { creationRemoved: true, hiddenPostIds: [] };
+
+  const reason = `${CREATION_REMOVAL_HIDE_REASON} ${options.reason.trim()}`.slice(0, 1000);
+  const failures: Array<{ postId: string; error: unknown }> = [];
+  for (const post of toHide) {
+    try {
+      await applyAction(supabase, {
+        postId: post.id,
+        reviewerId: options.reviewerId,
+        action: 'hide',
+        reason,
+        idempotencyKey: creationRemovalHideKey({ generationId, removedAt, postId: post.id, reviewedAt: post.reviewed_at }),
+      });
+    } catch (error) {
+      // The next post is not this one's to hold up; what became of this one is read below.
+      failures.push({ postId: post.id, error });
+    }
+  }
+
+  // The answer of a hide is not what the post reads: one that threw may have committed first, and
+  // a key spent earlier answers `already_applied` for a post that is up again.
+  const after = await readPostsById<{ id: string; review_status: string | null }>(
+    supabase,
+    toHide.map((post) => post.id),
+    'id, review_status',
+    'Failed to read the posts a removal hid',
+  );
+  const nowHidden = new Set(after.filter((post) => post.review_status === 'hidden').map((post) => post.id));
+  // A post deleted meanwhile is gone, which is no post left up.
+  const stillUp = after.filter((post) => post.review_status !== 'hidden').map((post) => post.id);
+  for (const failure of failures) {
+    logBackendWarning('removed_creation_post_hide_failed', {
+      error: failure.error,
+      generationId,
+      postId: failure.postId,
+      hidden: nowHidden.has(failure.postId),
+    });
+  }
+  if (stillUp.length > 0) {
+    const firstError = failures.find((failure) => stillUp.includes(failure.postId))?.error;
+    const cause = firstError instanceof Error ? ` ${firstError.message}` : '';
+    throw new RemovedCreationPostsStillUpError(stillUp.length, cause);
+  }
+  return { creationRemoved: true, hiddenPostIds: toHide.map((post) => post.id).filter((postId) => nowHidden.has(postId)) };
+}
+
+/** What a restore's pass over the posts hidden for the creation did. */
+export type RestoredCreationPostSweep = {
+  /** The posts this call brought back: each read again afterwards, and listed only if it is no longer hidden. */
+  restoredPostIds: string[];
+  /** Every post that holds the creation and still reads hidden, whatever took it down. */
+  stillHiddenPostIds: string[];
+  /** The ones among them this call tried to bring back and could not. */
+  notBroughtBackPostIds: string[];
+  /**
+   * The creation reads removed, so nothing was brought back (the pass after a restore), or it was
+   * and its own post came back ahead of its restore (`ownPostOnly`).
+   */
+  creationRemoved: boolean;
+};
+
+/**
+ * Brings back the posts that were hidden for a creation's removal, when that removal is undone
+ * (third review of PR 1156, finding 4, and what its fix turned up on a real database; fourth
+ * review, findings 1 and 2).
+ *
+ * The posts in question hold the creation, read hidden, and are down for a removal's hide and
+ * nothing else (`loadCreationRemovalHides`). Each is restored by the post's own moderation action,
+ * which puts back what its hide moved, writes its own audit row and refuses a post that has to
+ * stay down: one that holds another creation still removed (`restoreRefusalForRemovedCreation`).
+ *
+ * It brings nothing back while the creation reads removed. That is asked here, of the creation as
+ * it stands, and not of the answer its restore gave: the database answers a key it has seen with
+ * `already_applied` whatever that key first did, so a restore sent with a removal's key, or
+ * replayed after the creation was removed again, would otherwise have put the posts back on show
+ * beside a removed creation.
+ *
+ * `ownPostOnly` is the one exception, and the half that has to run before the creation's restore:
+ * the database refuses to make a creation public again while its own post is hidden
+ * (`prevent_hidden_generation_republish`), and a post is not restored while its creation is
+ * removed. Its caller hides the post again unless the creation then reads restored.
+ *
+ * Nothing here throws for one post: a post it could not bring back is listed as still hidden.
+ */
+export async function restorePostsHiddenForCreation(
+  supabase: SupabaseClient,
+  options: { generationId: string; reviewerId: string; reason: string; ownPostOnly?: boolean },
+  applyAction: typeof applyPostModerationAction = applyPostModerationAction,
+): Promise<RestoredCreationPostSweep> {
+  const generationId = requireUuid(options.generationId, 'Generation id');
+  const ownPostOnly = options.ownPostOnly === true;
+  const { data: creation, error: creationError } = await supabase
+    .from('generations')
+    .select('moderation_removed_at')
+    .eq('id', generationId)
+    .maybeSingle();
+  if (creationError) throw databaseError('Failed to read the creation being restored', creationError);
+  const creationRemoved = Boolean((creation as { moderation_removed_at: string | null } | null)?.moderation_removed_at);
+  // Ahead of the restore there is something to undo only while the creation is removed; after it,
+  // only once it no longer is.
+  if (creationRemoved !== ownPostOnly) return { restoredPostIds: [], stillHiddenPostIds: [], notBroughtBackPostIds: [], creationRemoved };
+
+  let postIds: string[];
+  if (ownPostOnly) {
+    const { data, error } = await supabase.from('posts').select('id').eq('generation_id', generationId);
+    if (error) throw databaseError('Failed to read the restored creation\'s own post', error);
+    postIds = ((data ?? []) as Array<{ id: string }>).map((post) => post.id);
+  } else {
+    postIds = await postIdsOfCreation(supabase, generationId);
+  }
+  const readHidden = async (ids: readonly string[], failure: string) => (
+    await readPostsById<{ id: string; review_status: string | null }>(supabase, ids, 'id, review_status', failure)
+  ).filter((post) => post.review_status === 'hidden').map((post) => post.id);
+
+  const hidden = await readHidden(postIds, 'Failed to read the posts that hold a restored creation');
+  if (hidden.length === 0) return { restoredPostIds: [], stillHiddenPostIds: [], notBroughtBackPostIds: [], creationRemoved };
+  let hides: Map<string, CreationRemovalHide>;
+  try {
+    hides = await loadCreationRemovalHides(supabase, hidden);
+  } catch (error) {
+    throw databaseError('Failed to read why the posts were hidden', error);
+  }
+  const toRestore = hidden.filter((postId) => hides.has(postId));
+
+  const reason = `${ownPostOnly ? CREATION_RESTORE_AHEAD_REASON : CREATION_RESTORE_REASON} ${options.reason.trim()}`.slice(0, 1000);
+  for (const postId of toRestore) {
+    try {
+      await applyAction(supabase, {
+        postId,
+        reviewerId: options.reviewerId,
+        action: 'restore',
+        reason,
+        idempotencyKey: creationRestoreKeyFor(hides.get(postId)!.hideKey),
+      }, ownPostOnly ? { creationBeingRestored: generationId } : {});
+    } catch (error) {
+      logBackendWarning('restored_creation_post_restore_failed', { error, generationId, postId });
+    }
+  }
+
+  // Every post that was down, not only the ones tried: one taken down by hand is still down too,
+  // and the operator who restores the creation is told of it. A post its creator deleted during
+  // the pass is neither back nor still hidden.
+  const after = toRestore.length > 0
+    ? await readPostsById<{ id: string; review_status: string | null }>(supabase, hidden, 'id, review_status', 'Failed to read the posts a restore brought back')
+    : hidden.map((id) => ({ id, review_status: 'hidden' }));
+  const stillHidden = new Set(after.filter((post) => post.review_status === 'hidden').map((post) => post.id));
+  const present = new Set(after.map((post) => post.id));
+  return {
+    restoredPostIds: toRestore.filter((postId) => present.has(postId) && !stillHidden.has(postId)),
+    stillHiddenPostIds: hidden.filter((postId) => stillHidden.has(postId)),
+    notBroughtBackPostIds: toRestore.filter((postId) => stillHidden.has(postId)),
+    creationRemoved,
+  };
+}
+
+/** Why a hidden post may not be restored, and what its restore would show. */
+type PostRestoreStanding = {
+  /** Set where the restore is refused. */
+  refusal: string | null;
+  /** The post is a creation's own, and that creation is removed: allowed, and said to the operator. */
+  ownCreationRemoved: boolean;
+};
+
+const RESTORE_THE_CREATION = 'this post shows a creation removed by moderation; restore the creation, which brings its posts back with it';
+
+/**
+ * Whether a hidden post may come back, for the creations it holds (third review of PR 1156,
+ * finding 5; fourth review, findings 2 and 4; fifth review, findings 1 and 4). Refused where:
+ *
+ * - it is down for a removal (`loadCreationRemovalHides`) and that creation is still removed: the
+ *   creation's restore brings the post back, so restoring it alone would only show the removed
+ *   picture;
+ * - it is a post of several and names another creation that is removed.
+ *
+ * Both are asked of creations that exist, and that is enough: a creation an operator removed is
+ * not deleted while a post holds its copy (`generation-delete-service.ts`), so a post never loses
+ * its link to a removed creation. A hide whose creation is gone was therefore made for a removal
+ * that was undone before the creation was deleted, and holds nothing down. (Reading a missing
+ * creation as "removed, then deleted" kept such a post down for good, with a refusal that was
+ * not true.)
+ *
+ * Not refused: a creation's own post that an operator hid by hand, while that creation is removed.
+ * The database does not make a creation public again while its own post is hidden, so this post
+ * has to be able to come back first; its restore says that the creation is still removed.
+ * `creationBeingRestored` leaves out the creation whose restore is under way.
+ */
+async function restoreRefusalForRemovedCreation(
+  supabase: SupabaseClient,
+  postId: string,
+  creationBeingRestored: string | null,
+): Promise<PostRestoreStanding> {
+  const allowed: PostRestoreStanding = { refusal: null, ownCreationRemoved: false };
+  const { data: post, error: postError } = await supabase.from('posts').select('generation_id').eq('id', postId).maybeSingle();
+  if (postError) throw databaseError('Failed to read the post', postError);
+  if (!post) return allowed;
+  const ownCreation = (post as { generation_id: string | null }).generation_id;
+
+  let removalHide: CreationRemovalHide | null;
+  try {
+    removalHide = (await loadCreationRemovalHides(supabase, [postId])).get(postId) ?? null;
+  } catch (error) {
+    throw databaseError('Failed to read why the post was hidden', error);
+  }
+  const named = new Set<string>();
+  if (ownCreation) {
+    named.add(ownCreation);
+  } else {
+    const { data: heldRows, error: heldError } = await supabase.from('post_media').select('generation_id').eq('post_id', postId);
+    if (heldError && heldError.code !== '42703') throw databaseError('Failed to read the post\'s creations', heldError);
+    for (const row of (heldRows ?? []) as Array<{ generation_id: string | null }>) {
+      if (row.generation_id) named.add(row.generation_id);
+    }
+  }
+  const asked = [...new Set([...named, ...(removalHide ? [removalHide.generationId] : [])])];
+  if (asked.length === 0) return allowed;
+  const { data: creations, error: creationsError } = await supabase
+    .from('generations')
+    .select('id, moderation_removed_at')
+    .in('id', asked);
+  if (creationsError) throw databaseError('Failed to read the post\'s creations', creationsError);
+  const removedAtOf = new Map(
+    ((creations ?? []) as Array<{ id: string; moderation_removed_at: string | null }>).map((creation) => [creation.id, creation.moderation_removed_at]),
+  );
+  const isRemoved = (id: string) => id !== creationBeingRestored && Boolean(removedAtOf.get(id));
+
+  if (removalHide && isRemoved(removalHide.generationId)) return { refusal: RESTORE_THE_CREATION, ownCreationRemoved: false };
+  if (!ownCreation && [...named].some(isRemoved)) return { refusal: RESTORE_THE_CREATION, ownCreationRemoved: false };
+  return { refusal: null, ownCreationRemoved: Boolean(ownCreation) && isRemoved(ownCreation as string) };
+}
+
+/**
+ * The other posts on show that show a creation this post shows: for a creation's own post, the
+ * posts of several that hold it; for a post of several, each creation's own post and the other
+ * posts that hold one. What an operator who hides or takes down a post is told, since the same
+ * picture is still up there: hiding marks the post, not the creation, and is not carried over by
+ * itself (a post may be taken down for its words alone).
+ */
+export async function listPostsShowingSameCreations(supabase: SupabaseClient, postId: string): Promise<string[]> {
+  const id = requireUuid(postId, 'Post id');
+  const { data: post, error: postError } = await supabase.from('posts').select('generation_id').eq('id', id).maybeSingle();
+  if (postError) throw databaseError('Failed to read the post', postError);
+  const ownCreation = (post as { generation_id: string | null } | null)?.generation_id ?? null;
+
+  let creationIds: string[] = ownCreation ? [ownCreation] : [];
+  if (!ownCreation) {
+    const { data: held, error: heldError } = await supabase.from('post_media').select('generation_id').eq('post_id', id);
+    if (heldError) {
+      if (heldError.code === '42703') return [];
+      throw databaseError('Failed to read the post\'s creations', heldError);
+    }
+    creationIds = [...new Set(((held ?? []) as Array<{ generation_id: string | null }>).flatMap((row) => (row.generation_id ? [row.generation_id] : [])))];
+  }
+  if (creationIds.length === 0) return [];
+
+  const holding = await postIdsHoldingCreations(supabase, creationIds);
+  const { data: ownPosts, error: ownPostsError } = await supabase
+    .from('posts')
+    .select('id, visibility, archived_at, review_status')
+    .in('generation_id', creationIds);
+  if (ownPostsError) throw databaseError('Failed to read the creations\' own posts', ownPostsError);
+  const holdingPosts = await readPostsById<ShownPostRow>(
+    supabase,
+    holding,
+    'id, visibility, archived_at, review_status',
+    'Failed to read the posts that hold the creations',
+  );
+
+  const shown = [...((ownPosts ?? []) as ShownPostRow[]), ...holdingPosts]
+    .filter((other) => other.id !== id && isOnShow(other))
+    .map((other) => other.id);
+  return [...new Set(shown)];
 }

@@ -28,6 +28,7 @@ function queryResult(data: unknown, error: unknown = null) {
     order: vi.fn(() => query),
     lte: vi.fn(() => query),
     limit: vi.fn(() => query),
+    range: vi.fn(() => query),
     update: vi.fn(() => query),
     maybeSingle: vi.fn(() => query),
     then: result.then.bind(result),
@@ -371,6 +372,50 @@ describe('moderation operations', () => {
         creatorUserId: TEMPLATE_CREATOR_ID,
       },
     });
+  });
+
+  // Third review of PR 1156, finding 4: a report is the usual way a post comes down, and only a
+  // hide made without one named the other posts that show the same creations.
+  it('names the other posts on show with the same creation after a report’s take-down', async () => {
+    const creationId = '80000000-0000-4000-8000-000000000008';
+    const otherPostId = 'b0000000-0000-4000-8000-00000000000b';
+    const rpc = vi.fn(async () => ({
+      data: { status: 'taken_down', report_id: REPORT_ID, post_id: POST_ID, report_status: 'reviewed', post_review_status: 'hidden' },
+      error: null,
+    }));
+    const shown = { visibility: 'public', archived_at: null, review_status: 'visible' };
+    // Answered by what each read asks for: the revocation reads the post and its media whole,
+    // the list reads the post's creation, the posts that hold it, and how each of those stands.
+    const from = vi.fn((table: string) => ({
+      select: (columns: string) => {
+        if (table === 'posts' && columns === 'generation_id') return queryResult({ generation_id: creationId });
+        if (table === 'posts' && columns === 'id, visibility, archived_at, review_status') {
+          return queryResult([{ id: POST_ID, ...shown, review_status: 'hidden' }, { id: otherPostId, ...shown }]);
+        }
+        if (table === 'posts') {
+          return queryResult({ id: POST_ID, user_id: '70000000-0000-4000-8000-000000000007', generation_id: creationId, showcase_asset_path: null, output_url: null });
+        }
+        if (table === 'post_media' && columns === 'post_id') return queryResult([{ post_id: otherPostId }]);
+        if (table === 'post_media') return queryResult([]);
+        if (table === 'generations') return queryResult({ id: creationId, user_id: '70000000-0000-4000-8000-000000000007' });
+        if (table === 'post_media_public_copy_queue') return queryResult([]);
+        throw new Error(`Unexpected table ${table}`);
+      },
+    }));
+    const storageFrom = vi.fn(() => ({
+      remove: vi.fn(async () => ({ data: [], error: null })),
+      exists: vi.fn(async () => ({ data: false, error: { status: 404 } })),
+    }));
+
+    const result = await resolvePostReport({ rpc, from, storage: { from: storageFrom } } as unknown as SupabaseClient, {
+      reportId: REPORT_ID,
+      reviewerId: REVIEWER_ID,
+      action: 'take_down',
+      resolutionNote: 'Confirmed policy violation.',
+    });
+
+    expect(result.status).toBe('taken_down');
+    expect(result.postsShowingSameCreations).toEqual([otherPostId]);
   });
 
   it('fails closed when Storage still exposes a taken-down post object', async () => {

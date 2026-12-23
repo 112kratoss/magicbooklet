@@ -3642,6 +3642,17 @@
           }
         }
       },
+      "creationInView": {
+        "rule": "On a post of several creations a request names the post and the creation in view (postId and generationId together); the answer opens that creation (redirectTo carries remix and remixPost), and the run it starts keeps that creation as its source when its start names the same post (sourcePostId). The finished remix is then counted, announced and credited on that post (\"Remix of\" names it), not on the creation's own post; a start that names no post is credited to the creation's own post where it has one, as before. A request that names only such a post starts from its first creation that can still be remixed. One that names a creation the post does not hold is refused with a 400. For a post with a creation of its own, generationId sent beside postId is ignored.",
+        "request": {
+          "postId": "post-1",
+          "generationId": "gen-2"
+        },
+        "response": {
+          "success": true,
+          "redirectTo": "/create-video?remix=gen-2&remixPost=post-1"
+        }
+      },
       "errors": {
         "templateResult": {
           "status": 400,
@@ -3857,6 +3868,50 @@
         "resourceBundlePath": "/marketplace/resources/resource-1",
         "message": "Post created."
       },
+      "severalCreations": {
+        "rule": "A create whose form carries generationIds (a JSON array of 2 to 5 different ids of the account's own finished creations) makes a post of several creations (multi-creation posts, owner 2026-12-22): the server copies each creation's stored output into the post, in the order given, the first as the cover, and builds its Made with and a free recipe that holds each creation's exact prompt. It sends no media, no recipe and no Made with of its own; title, description and visibility are read as on any create. Each media item of such a post names its creation (mediaItems[n].creation: generationId, model, modelLabel, setup and costCredits where known, and creationMode 'motion' on a motion run, whose Remix opens the motion creator); the post's own generationId is null. A creation that cannot go in such a post is refused with one of the codes below: a 404 for CREATION_ITEM_NOT_FOUND (a creation that does not exist, is someone else's, or was removed, all in the same words) and a 400 for the rest. The post is marked mature where one of its creations is on its own post, and its content check reads each creation's prompt with the post's words. A creation's own post is refused a paid recipe while such a post holds the creation (400 CREATION_FREE_ELSEWHERE, field resourceBundle), since that post shares the prompt free, and is refused going on show while moderation has such a post down (400 CREATION_TAKEN_DOWN_ELSEWHERE). The post of several is refused going on show the same way while one of its creations is removed by an operator or is on a post moderation has down. Going on show is an edit that names a wider visibility than the stored one (private to a link or to public, and a link to public); a save that names no visibility, or the one the post has, is asked nothing. A restore from the archive of either kind of post brings it back private in that state, as a restore the content check holds back does (visibility: private in its answer). An operator's removal of a creation hides every post that holds it, the creation's own and each post of several, whatever its visibility; a post hidden that way is no ruling on the other creations it holds, which may still be posted elsewhere, and it comes back when the operator restores the creation. A creation an operator removed is not deleted while a post still holds its copy: DELETE /api/generations/:id answers 409 CREATION_REMOVED_STILL_IN_POST, and the creator deletes the post first. Where every post that holds it is one the creator already deleted and that is kept for the people who unlocked it, there is nothing left to delete first and the answer is 409 CREATION_REMOVED_POST_KEPT: the creation is kept with that post. Both carry a sentence the client shows as it is.",
+        "request": {
+          "generationIds": "[\"gen-1\",\"gen-2\"]",
+          "title": "Kling 4.0 and Nano Banana 2.0",
+          "visibility": "public",
+          "isNsfw": "false",
+          "postFormat": "media"
+        },
+        "mediaItems": [
+          {
+            "id": "media-row-1",
+            "mediaKind": "video",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "costCredits": 143
+            }
+          },
+          {
+            "id": "media-row-2",
+            "mediaKind": "image",
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          },
+          {
+            "id": "media-row-3",
+            "mediaKind": "image"
+          }
+        ],
+        "codes": [
+          "CREATION_ITEMS_COUNT",
+          "CREATION_ITEM_NOT_FOUND",
+          "CREATION_ITEM_NOT_FINISHED",
+          "CREATION_ITEM_NOT_AVAILABLE",
+          "CREATION_ITEM_RECIPE_LOCKED",
+          "CREATION_ITEM_REMIX_OF_OTHERS",
+          "CREATION_ITEM_NEEDS_PAID_RECIPE"
+        ]
+      },
       "sharedByLink": {
         "rule": "A create that asks for unlisted makes a post shared by link (\"Anyone with the link\"), answered in the shape of any create with that visibility and the path its link opens. A replay of its key answers the post with the visibility it has, whichever of public and unlisted the retry asks for.",
         "request": {
@@ -3927,6 +3982,58 @@
             "error": "A recipe needs a title of at least 3 characters. Make the title longer.",
             "field": "title",
             "code": "RECIPE_TITLE_TOO_SHORT"
+          }
+        }
+      }
+    },
+    "getPostCreationDraft": {
+      "method": "GET",
+      "path": "/api/posts/creation-draft",
+      "auth": "required",
+      "cacheControl": "private, no-store",
+      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again.",
+      "query": {
+        "generationIds": "gen-1,gen-2"
+      },
+      "response": {
+        "success": true,
+        "items": [
+          {
+            "generationId": "gen-1",
+            "mediaKind": "video",
+            "previewUrl": "https://example.supabase.co/storage/v1/object/sign/generated_images/user-1/gen-1.preview.webp",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "setup": [
+                {
+                  "label": "Aspect ratio",
+                  "value": "16:9"
+                }
+              ],
+              "costCredits": 143
+            }
+          },
+          {
+            "generationId": "gen-2",
+            "mediaKind": "image",
+            "previewUrl": null,
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          }
+        ],
+        "suggestedTitle": "Kling 4.0 and Nano Banana 2.0",
+        "isNsfw": false
+      },
+      "errors": {
+        "refused": {
+          "status": 400,
+          "response": {
+            "error": "Choose 2 to 5 different creations to post together."
           }
         }
       }

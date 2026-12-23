@@ -14,6 +14,7 @@ import {
 } from '@/lib/remix-access';
 import { remixCreatePathForCategory } from '@/lib/remix-tools';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
+import { loadPostCreationAnchors, postHoldsCreation } from '@/lib/post-creation-items';
 import { findRemixablePostReferenceByIdOrGenerationId } from '@/lib/posts-server';
 import type { PresetRunLink } from '@/lib/preset-result';
 import type { TemplateRunLink } from '@/lib/template-result';
@@ -113,11 +114,18 @@ export async function remixShowcasePostForRoute({
   actorUserId,
   dependencies,
   referenceId,
+  itemGenerationId = null,
   serviceClient,
 }: {
   actorUserId: string;
   dependencies?: Partial<ShowcaseRemixServiceDependencies>;
   referenceId: string;
+  /**
+   * The creation to remix, of a post that holds several (a multi-creation post, owner 2026-12-22):
+   * the one in view when Remix was pressed. Read only where the post links no creation of its own,
+   * and only when the post holds it.
+   */
+  itemGenerationId?: string | null;
   serviceClient: SupabaseClient;
 }): Promise<ShowcaseRemixServiceResult> {
   const resolvedDependencies = resolveDependencies(dependencies);
@@ -146,7 +154,26 @@ export async function remixShowcasePostForRoute({
     };
   }
 
-  if (!post.generation_id) {
+  // A post of several creations links none itself: the caller names the one it means, and the
+  // post must hold it. A read that fails answers as a post that holds none.
+  let remixGenerationId = post.generation_id ?? null;
+  if (!remixGenerationId && itemGenerationId) {
+    try {
+      if (await postHoldsCreation(serviceClient, post.id, itemGenerationId)) {
+        remixGenerationId = itemGenerationId;
+      }
+    } catch (error) {
+      logBackendError('failed_to_read_post_item_for_remix', { error });
+    }
+  }
+  // A remix that names only such a post (a client from before these posts, a card that does not
+  // say which creation is in view) starts from its first creation, the post's cover. One that
+  // names a creation the post does not hold is refused below, never answered with another.
+  if (!remixGenerationId && !itemGenerationId) {
+    remixGenerationId = (await loadPostCreationAnchors(serviceClient, [{ id: post.id, generation_id: null }]))
+      .get(post.id) ?? null;
+  }
+  if (!remixGenerationId) {
     return {
       ok: false,
       status: 400,
@@ -162,7 +189,7 @@ export async function remixShowcasePostForRoute({
   const { data: generation, error: generationError } = await serviceClient
     .from('generations')
     .select('id, user_id, is_public, share_input_media_for_remix, category, creation_mode, model, prompt, workflow_settings, template_run_id, template_run_step_id, preset_version_id, remix_recipe_mode')
-    .eq('id', post.generation_id)
+    .eq('id', remixGenerationId)
     .maybeSingle();
 
   const generationRow = generation as GenerationRow | null;

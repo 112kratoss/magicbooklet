@@ -8,6 +8,7 @@ import { PostComments } from '@/components/comments-sheet';
 import { PostDetailsPage } from '@/components/post-details-page';
 import { IconButton } from '@/components/ui';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
+import type { PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { useReducedMotion } from '@/lib/motion';
 import { BackGlyph } from '@/lib/platform-glyphs';
 import { getDetailsTitle, type PostDetailsSection } from '@/lib/post-details-view-model';
@@ -68,6 +69,7 @@ export function ReelDetailsPanel({
   onActionsOpen,
   onCreatorOpen,
   onRecreate,
+  remixCreation = null,
   onSave,
   onShare,
   remixLoading,
@@ -117,6 +119,8 @@ export function ReelDetailsPanel({
   onActionsOpen: () => void;
   onCreatorOpen: (item: ImmersivePreviewItem) => void;
   onRecreate: (item: ImmersivePreviewItem) => void;
+  /** On a post of several creations: the one in view on the reel, which Remix starts from. */
+  remixCreation?: PostMediaCreation | null;
   onSave: (item: ImmersivePreviewItem) => void;
   onShare: (item: ImmersivePreviewItem) => void;
   remixLoading: boolean;
@@ -218,6 +222,7 @@ export function ReelDetailsPanel({
             onComments={threadPostId ? onOpenComments : undefined}
             onCreatorOpen={onCreatorOpen}
             onRecreate={onRecreate}
+            remixCreation={remixCreation}
             onSave={onSave}
             onShare={onShare}
             parts={parts}
