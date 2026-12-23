@@ -41,6 +41,8 @@ export type DirectedFilm = Readonly<{
   aspectRatio: MangaClipShape;
   /** What the film's first frame is, when it is a picture it is given; null when it is made from words. */
   givenFrame: string | null;
+  /** Everybody filmed so far, by screen name: in the action whatever the moments call them now. */
+  filmed?: readonly string[];
 }>;
 
 export type MangaShot = Readonly<{
@@ -239,8 +241,8 @@ function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number;
 const LIMB = '(?:sandals?|foot|feet|soles?|heels?|shoes?|boots?|legs?|knees?|thighs?)';
 /** A camera set behind a limb: "past the raised sole". */
 const CAMERA_PAST_A_LIMB = new RegExp(`\\b(?:past|behind|beneath|under|through|around|over|by)\\b[^.;]{0,40}\\b${LIMB}\\b`, 'i');
-/** A limb brought to the lens: "the sole swings past the lens". One that only strikes or trips somebody is an act. */
-const LIMB_AT_THE_LENS = new RegExp(`\\b${LIMB}\\b[^.;]{0,60}\\b(?:foreshortened|(?:the\\s+)?(?:foreground|lens|camera|viewer|screen)|(?:fill|fills|filling|into|toward|towards)\\s+the\\s+(?:frame|picture))\\b`, 'i');
+/** A limb brought to the lens: "the sole swings past the lens". One that only strikes something, a screen or a camera among them, is an act. */
+const LIMB_AT_THE_LENS = new RegExp(`\\b${LIMB}\\b[^.;]{0,60}\\b(?:foreshortened|foreground|lens|viewer|(?:fills?|filling|into|in|enters?|entering)\\s+(?:the\\s+)?(?:frame|picture)|(?:past|to|towards?|at|by|before|near|nearest)\\s+(?:the\\s+)?(?:frame|picture|camera|screen))\\b`, 'i');
 
 /**
  * A shot somebody speaks in, with nothing in front of their face. A panel drawn with a sole towards
@@ -483,16 +485,36 @@ function shotLines(film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'lan
   });
 }
 
-/** Who is in the shots or speaks in them, by the names the cast has. */
-export function directedNames(film: Pick<DirectedFilm, 'cast' | 'moments'>, plan: MangaFilmPlan): string[] {
-  const told = [plan.firstFrame, ...plan.shots.map(({ act, camera }) => `${camera} ${act}`), ...filmLines(film.moments).map(({ speaker }) => speaker)].join('\n');
-  return film.cast.map(({ screenName }) => screenName).filter((name) => told.includes(name));
+/** Whose names are in a text, the longest found first: THE COOK is not in THE COOK MASTER. */
+export function namesIn<Member extends Pick<DirectedCastMember, 'screenName'>>(text: string, cast: readonly Member[]): Member[] {
+  const found = new Set<string>();
+  [...cast].sort((a, b) => b.screenName.length - a.screenName.length).reduce((left, { screenName }) => {
+    const without = left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(screenName)}(?![\\p{L}\\p{N}])`, 'gu'), ' ');
+    if (without !== left) found.add(screenName);
+    return without;
+  }, text.toUpperCase());
+  return cast.filter(({ screenName }) => found.has(screenName));
+}
+
+/**
+ * Who is in the action, whatever a shot calls them ("his rival"): in the moments, the shots or the
+ * lines, or filmed before a rewrite. Somebody only the gist or the outcome speaks of is not.
+ */
+export function castInAction<Member extends DirectedCastMember>(film: Pick<DirectedFilm, 'moments' | 'filmed'> & Readonly<{ cast: readonly Member[] }>, plan: MangaFilmPlan): Member[] {
+  return namesIn([
+    plan.firstFrame,
+    ...plan.shots.map(({ act, camera }) => `${camera} ${act}`),
+    ...film.moments.map(({ moment }) => moment),
+    ...filmLines(film.moments).map(({ speaker }) => speaker),
+    ...(film.filmed ?? []),
+  ].join('\n'), film.cast);
 }
 
 function writeBrief(film: DirectedFilm, plan: MangaFilmPlan, without: readonly string[]): string {
   const lines = filmLines(film.moments);
   const speakers = new Set(lines.map(({ speaker }) => speaker));
-  const names = directedNames(film, plan);
+  const inAction = castInAction(film, plan);
+  const names = inAction.map(({ screenName }) => screenName);
   const wide = film.aspectRatio === '16:9' ? 'widescreen ' : '';
 
   const sections: ReadonlyArray<readonly [string, string]> = [
@@ -511,8 +533,9 @@ function writeBrief(film: DirectedFilm, plan: MangaFilmPlan, without: readonly s
     ['AUDIO', join(plan.audio, 'No music', lines.length ? 'Every spoken line is clear and close, and no two overlap' : 'Nobody speaks')],
     ['QUALITY', FILM_QUALITY],
     ['POSITIVE CONSTRAINTS', join(
-      ...film.cast.filter(({ marks }) => marks).map(({ screenName, marks }) => `${screenName} looks the same in every shot and never changes clothes: ${marks}`),
-      names.length > 1 && `Only ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are in the action`,
+      ...(inAction.length ? inAction : film.cast).filter(({ marks }) => marks).map(({ screenName, marks }) => `${screenName} looks the same in every shot and never changes clothes: ${marks}`),
+      // Said only while it is true of everybody described: one the film only speaks of may yet be seen.
+      names.length > 1 && names.length === film.cast.length && `Only ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are in the action`,
       lines.length > 0 && `Exactly ${lines.length === 1 ? 'one spoken line' : `${lines.length} spoken lines`}, word for word, in ${film.language}`,
       'Hard cuts between shots. Nobody bleeds. No written words, letters, speech balloons, lettered sound effects or logos anywhere',
     )],

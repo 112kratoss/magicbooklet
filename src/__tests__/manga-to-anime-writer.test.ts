@@ -149,20 +149,31 @@ describe('reading the pages', () => {
       expect(read('Full-frontal wide shot')).toContain('front-on wide shot');
     });
 
-    it('is still what it says beside anybody undressed, bathing or shown bare', () => {
-      for (const camera of ['Full frontal view of a naked woman', 'full frontal shot, breasts visible', 'full frontal view, private parts in view', 'full frontal shot, his trunks around his ankles']) {
-        expect([camera, read(camera)]).toEqual([camera, 'refused']);
-      }
+    it('is never let pass beside anybody undressed, bathing or shown bare', () => {
+      expect(read('Full frontal view of a naked woman')).toBe('refused');
+      // Whatever a camera says beside a view: only a camera's own words are let pass, so no list of bodies has to be whole.
+      for (const said of [
+        'shot, breasts visible', 'view, private parts in view', 'shot, his trunks around his ankles', 'shot, chest and hips exposed', 'shot, body fully exposed',
+        'shot, without a stitch on', 'shot, bare from the waist down', 'shot, thong only', 'view, robe falling open', 'view, manhood on show', 'shot of her body',
+      ]) expect([said, ['refused', 'asked again'].includes(String(read(`full frontal ${said}`)))]).toEqual([said, true]);
       // From the review of PR 1168: the words that give it away may be in another field.
-      expect(read('full frontal view', {}, 'THE RAIN SWORDSWOMAN steps out of the bath.')).toBe('refused');
-      expect(read('full frontal view', { cast: [{ ...PAGE.cast[0], look: 'A woman wrapped in a towel.' }, PAGE.cast[1]] })).toBe('refused');
+      expect(read('full frontal view', {}, 'THE RAIN SWORDSWOMAN steps out of the bath.')).toBe('asked again');
+      expect(read('full frontal view', { cast: [{ ...PAGE.cast[0], look: 'A woman wrapped in a towel.' }, PAGE.cast[1]] })).toBe('asked again');
+    });
+
+    it('is asked for again, and the pages never refused, for a word that is innocent on them', () => {
+      const camera = 'full frontal three-quarter view';
+      for (const change of [
+        { place: 'A forest of pine trunks.' }, { light: 'Bathed in cold blue light.' }, { place: 'A dry river bed.' }, { gist: 'Two boxers meet in the ring.' },
+        { cast: [{ ...PAGE.cast[0], look: 'A scarred bare chest, a red sash around his waist.' }, PAGE.cast[1]] },
+      ]) expect([change, ['front-on three-quarter view', 'asked again'].includes(String(read(camera, change)).split(',')[0])]).toEqual([change, true]);
     });
 
     it('is never let pass where somebody is under age, and is asked for again when it names no shot', () => {
       for (const age of ['child', 'teenager', 'somebody', undefined]) {
         expect([age, read('Full frontal view, low', { cast: [{ ...PAGE.cast[0], age }, PAGE.cast[1]] })]).toEqual([age, 'asked again']);
       }
-      expect(read('Full frontal view', {}, 'THE SMALL GIRL steps out of the bath.')).toBe('refused');
+      expect(read('Full frontal view', {}, 'THE SMALL GIRL steps out of the bath.')).toBe('asked again');
       expect(read('Full frontal, low')).toBe('asked again');
     });
   });
@@ -683,7 +694,7 @@ describe('who is filmed', () => {
 
 describe('everybody a film shows', () => {
   const cook = { sourceNames: [], screenName: 'THE RED COOK', look: 'Broad, in a white apron.', age: 'adult', realPerson: false, known: true };
-  const waiter = { sourceNames: ['Rich'], screenName: 'THE THIN WAITER', look: 'Thin, in a burgundy waistcoat.', age: 'adult', realPerson: false, known: true, voice: 'dry and light' };
+  const waiter = { sourceNames: ['Rich', 'Yu'], screenName: 'THE THIN WAITER', look: 'Thin, in a burgundy waistcoat.', age: 'adult', realPerson: false, known: true, voice: 'dry and light' };
   const panel = (moment: string, lines: unknown[] = []) => ({ page: 1, box: null, moment, camera: 'wide', lines, sounds: [], weight: 5, leaveOut: false });
   const kitchen = (change: Record<string, unknown>) => answer({ cast: [cook, waiter], sourceWorks: [], otherNames: [], gist: '', outcome: '', ...change });
   const shots = (...acts: string[]) => JSON.stringify({ ...JSON.parse(DIRECTION), firstFrame: '', movement: [], shots: acts.map((act) => ({ act, atMoment: 1, camera: 'Low.', says: [1], seconds: 2 })) });
@@ -714,12 +725,37 @@ describe('everybody a film shows', () => {
   });
 
   it('says their own line, however the reader spelled who speaks', async () => {
-    for (const speaker of ['the thin-waiter', 'Rich']) {
+    for (const speaker of ['the thin-waiter', 'Rich', 'Thin Waiter', 'THE THIN WAITER (off screen)', 'Yu', 'Yu-san']) {
       const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
       expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
       expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
-      for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|thin-waiter/);
+      for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|\bYu\b|\bYU\b|thin-waiter/);
     }
+  });
+
+  it('is told to stay the same only where they are in the action, and nobody in it is left out', async () => {
+    const marked = [{ ...cook, marks: 'White apron.' }, { ...waiter, marks: 'Burgundy waistcoat.' }, { ...cook, screenName: 'THE OLD QUEEN', look: 'A silver crown.', marks: 'Silver crown.' }];
+    const constraints = (brief: string) => brief.split('POSITIVE CONSTRAINTS:')[1];
+    const absent = await film(kitchen({ cast: marked, panels: [panel('THE RED COOK hits THE THIN WAITER.')], gist: 'Sent by THE OLD QUEEN, THE RED COOK beats THE THIN WAITER.' }), shots('THE RED COOK hits THE THIN WAITER.'));
+    expect(sheet(absent.scene.brief)).toContain('THE OLD QUEEN: A silver crown.');
+    expect(constraints(absent.scene.brief)).not.toContain('THE OLD QUEEN');
+    const unnamed = await film(kitchen({ cast: marked, panels: [panel('THE RED COOK and THE OLD QUEEN corner THE THIN WAITER.')] }), shots('THE RED COOK and THE OLD QUEEN corner his rival.'));
+    expect(constraints(unnamed.scene.brief)).toContain('Only THE RED COOK, THE THIN WAITER and THE OLD QUEEN are in the action');
+    expect(constraints(unnamed.scene.brief)).toContain('THE THIN WAITER looks the same in every shot');
+    // Where nobody is named, everybody is described and nobody is said to be all there is.
+    const nobody = await film(kitchen({ cast: marked, panels: [panel('A tray lands on a jaw.')] }), shots('A tray lands on a jaw.'));
+    expect(sheet(nobody.scene.brief).split('\n')).toHaveLength(3);
+    expect(constraints(nobody.scene.brief)).not.toContain('Only THE');
+  });
+
+  it('never has a name in the brief that a quote mark or a space broke', async () => {
+    const named = { ...waiter, sourceNames: ['Rob D. Banks', 'Tom "Tray" Hill'] };
+    const { scene, asks } = await film(
+      kitchen({ cast: [cook, named], sourceWorks: ['Salt and Straw'], place: 'The kitchen of Rob  D. Banks.', panels: [panel('Rob "D." Banks ducks.', [line('THE RED COOK', 'Come back, Rob "D."  Banks!')])] }),
+      shots('Rob "D." Banks swings at THE RED COOK.', 'Tom "Tray" Hill ducks as in Salt and "Straw".', 'Rob\nD. Banks falls.'),
+    );
+    for (const text of [scene.scene, scene.brief, ...asks.slice(1)]) expect(text).not.toMatch(/Banks|Tray|Straw/);
+    expect(scene.brief).toContain('THE THIN WAITER swings at THE RED COOK.');
   });
 
   it('never has their name taken for a word of ours', async () => {
@@ -821,6 +857,35 @@ describe('the direction', () => {
     await film();
     expect(reviewed).toHaveLength(2);
     expect(reviewed[1]).toContain('THE STORM DRAGON dives.');
+  });
+
+  it('believes any word of the reading over an age that was read wrong', async () => {
+    // From the review of PR 1168: "adult" beside a title, a balloon, a panel that is not filmed or a voice that says otherwise.
+    const [panel, ...panels] = PAGE.panels;
+    const film = (change: Record<string, unknown>, member: Record<string, unknown> = {}) => {
+      const pages = answer({ cast: [{ ...PAGE.cast[0], look: 'A slim girl with long black hair, in a bikini.', age: 'adult', ...member }, PAGE.cast[1]], ...change });
+      const reply = (async () => ({ enhancedPrompt: pages })) as never;
+      return readMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: reply, read: reply });
+    };
+    expect((await film({})).scene).toContain('bikini');
+    await expect(film({ title: 'The schoolgirl at the pool' })).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    await expect(film({ panels: [{ ...panel, lines: [{ ...line('THE RAIN SWORDSWOMAN', 'Let me go!'), lettering: 'I am only fourteen years old, let me go!' }] }, ...panels] })).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    await expect(film({ panels: [...PAGE.panels, { ...panel, moment: 'THE STORM DRAGON sleeps under her high school classroom.', leaveOut: true }] })).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    await expect(film({}, { voice: 'a teenage girl, soft and seductive' })).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+  });
+
+  it('reads the age of each of two who are listed under one name', () => {
+    const [child, adult] = [{ ...PAGE.cast[0], look: 'Small, in a bikini.', age: 'child' }, { ...PAGE.cast[0], look: 'Tall, in a long coat.', age: 'adult' }];
+    for (const cast of [[child, adult], [adult, child]]) expect(() => parseMangaReading(answer({ cast }), 1)).toThrow(StudioPicturesRefusedError);
+  });
+
+  it('checks the very brief it films, whoever is left out of it', async () => {
+    const words = (count: number) => Array.from({ length: count }, (_, index) => `word${index}`).join(' ');
+    const crowd = Array.from({ length: 10 }, (_, index) => ({ sourceNames: [], screenName: `THE GUEST NUMBER ${index + 1}`, look: words(110), marks: words(35), voice: words(12), age: index ? 'adult' : 'teenager', known: true, realPerson: false }));
+    const pages = answer({ cast: crowd, sourceWorks: [], otherNames: [], gist: '', outcome: '', panels: [{ ...PAGE.panels[0], moment: 'THE GUEST NUMBER 1 runs.', lines: [] }] });
+    const direction = JSON.stringify({ ...JSON.parse(DIRECTION), firstFrame: '', movement: [], physics: 'Water runs off her bikini.', shots: Array.from({ length: 20 }, () => ({ act: `THE GUEST NUMBER 1 runs ${words(40)}.`, atMoment: 1, camera: words(10), says: [], seconds: 2 })) });
+    const read = async (_model: string, system: string) => ({ enhancedPrompt: system.startsWith('You read comic') ? pages : system === MANGA_REVIEW_PROMPT ? '{"faults":[]}' : direction });
+    await expect(writeMangaScene({ ...input, durationSeconds: 45, answerBy: Date.now() + 160_000 }, { call: read as never, read: read as never })).rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 
   it('counts who is under age in the whole story and the frame, not only in how they look', async () => {

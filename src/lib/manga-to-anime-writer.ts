@@ -59,7 +59,8 @@ import {
   asSentence,
   buildMangaDirectionPrompt,
   composeMangaBrief,
-  directedNames,
+  castInAction,
+  namesIn,
   MANGA_DIRECTION_SCHEMA,
   mangaDirectionRequest,
   MANGA_REVIEW_PROMPT,
@@ -75,7 +76,6 @@ import {
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
-  cameraFromTheFront,
   chooseMangaMoments,
   MANGA_CLIP_SHAPES,
   mangaMostMoments,
@@ -143,6 +143,8 @@ export type MangaReading = Readonly<{
   tvMotion?: string;
   /** The panels that tell the story in the clip's time, by their number in `panels`. */
   plan?: readonly MangaPlannedPanel[];
+  /** Somebody in it is under age, by anything the reader wrote: for the prompt check alone, like `age`. */
+  underAge?: boolean;
 }>;
 
 /** Everybody and every work a run has had before a reading: no screen name may hold one of theirs. */
@@ -434,6 +436,12 @@ function readAnswer(text: string, what: string): Record<string, unknown> {
   throw new AnimeStudioWriterError(`The ${what} was not an object.`);
 }
 
+/** Every text in an answer, at any depth. */
+function everyText(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value && typeof value === 'object' ? Object.values(value).flatMap(everyText) : [];
+}
+
 function readLine(line: Record<string, unknown>): MangaLine {
   return {
     kind: line.kind === 'thought' || line.kind === 'narration' ? line.kind : 'speech',
@@ -489,9 +497,10 @@ export function parseMangaReading(
   const otherNames = strings(answer.otherNames);
   // The engine's reading of a cast: a plain word listed as a name ("cat" for a cat) stays in the texts.
   const cast = readCast(answer.cast);
-  const sheets = new Map(records(answer.cast).map((member) => [stringOf(member.screenName).toUpperCase(), member]));
-  const heard = cast.map((member): MangaCastMember => {
-    const sheet = sheets.get(member.screenName);
+  // Each has their own sheet, in the same order: two may be listed under one name, a child and grown up.
+  const sheets = records(answer.cast).filter((member) => stringOf(member.screenName));
+  const heard = cast.map((member, index): MangaCastMember => {
+    const sheet = sheets[index];
     return {
       ...member,
       voice: stringOf(sheet?.voice),
@@ -529,6 +538,9 @@ export function parseMangaReading(
       const panel = readAs.get(Number(entry.atPanel));
       return panel ? [{ panel, seconds: Number(entry.seconds) || 0 }] : [];
     }),
+    // One word anywhere in the answer is enough, filmed or not: an age that was read wrong is never
+    // believed over a school, a balloon or a voice that says otherwise.
+    underAge: heard.some(({ age }) => age === 'teenager' || age === 'child') || promptsNameMinor(everyText(answer)),
   };
   // Every word read off the pages passes the check every prompt does, before anything is charged. A
   // picture carries what its words were read from, so pages it refuses are not filmed in another
@@ -541,31 +553,47 @@ export function parseMangaReading(
   return reading;
 }
 
-/** Somebody undressed, bathing or shown bare, in any words a reader may have for it. */
-const UNDRESSED = new RegExp(`\\b(?:${[
-  'nude', 'nudity', 'naked', 'topless', 'bottomless', 'unclothed', 'undress\\w*', 'disrob\\w*', 'unbutton\\w*', 'unzip\\w*', 'stripp\\w+', 'strips?\\s+(?:off|down|out)',
-  '(?:bare|bared|bares|baring|exposed|exposes|uncovered)\\s+(?:her\\s+|his\\s+|their\\s+)?(?:body|skin|chest|breasts?|torso|bottom|buttocks|hips|legs|thighs)',
-  'breasts?', 'bosom', 'cleavage', 'nipples?', 'areolas?', 'genital\\w*', 'private\\s+parts?', 'privates', 'crotch', 'groin', 'pubic', 'penis', 'vagina', 'buttocks?', 'butt', 'bum',
-  'bath\\w*', 'shower\\w*', 'onsen', 'hot\\s+springs?', 'sauna', 'towels?', 'bed', 'beds', 'bedroom', 'bedsheets?',
-  'lingerie', 'underwear', 'undergarments?', 'panties', 'knickers', 'briefs', 'boxers', 'bras?', 'bikinis?', 'swim\\w*', 'trunks', 'nightgowns?', 'negligees?',
-  'around\\s+(?:her|his|their|the)\\s+(?:ankles|knees|waist)', 'covering\\s+(?:her|him|them)sel(?:f|ves)',
+const FULL_FRONTAL = /\bfull[\s-]*frontal\b/gi;
+/** A shot, for "full frontal" to be how it is framed. */
+const NAMES_A_SHOT = /\b(?:views?|shots?|two-shot|countershot|angles?|framing|close-?ups?|close up)\b/i;
+/** All a camera may say beside "full frontal": how far, from where, how it moves, and a hand or a face in it. */
+const CAMERA_WORDS = new Set(`a an the and or with of in into on at to toward towards from by near nearer nearest beside behind across along above below beneath over under up down off
+  view views shot shots two countershot angle angles angled framing framed frame close closeup closeups ups medium wide extreme tight long full three quarter quarters
+  low lower high higher level eye ground street pavement overhead slightly very steeply left right centre center centred centered middle side front on reverse tilted canted tilt oblique
+  downward upward looking foreground background far lens camera edge figure fighter opponent empty static still slow fast tracking dolly push pushing pull pulling pan
+  hand hands fist fists palm palms finger fingers arm arms forearm forearms elbow face head eyes sword blade guard outstretched extended projecting pointing raised lifted forward looming enlarged large
+  prominent foreshortened leading receding filling reaching facing`.split(/\s+/));
+
+/** Whether a camera called "full frontal" says only how a clothed figure is framed. */
+function isCameraView(camera: string): boolean {
+  const rest = camera.toLowerCase().replace(FULL_FRONTAL, ' ').replace(/\bfull[\s-]+(?:body|figure|length)\b/g, ' ');
+  return NAMES_A_SHOT.test(camera) && (rest.match(/\p{L}+/gu) ?? []).every((word) => CAMERA_WORDS.has(word));
+}
+
+/** Somebody who may be undressed, bathing or shown bare. Only for asking again: half of these are innocent on most pages. */
+const MAYBE_UNDRESSED = new RegExp(`\\b(?:${[
+  'nud\\w+', 'naked', 'topless', 'bottomless', 'unclothed', 'undress\\w*', 'disrob\\w*', 'unbutton\\w*', 'unzip\\w*', 'strips?\\s+(?:off|down|out|naked)', 'stripp\\w+', 'stitch', 'bare(?!\\s+(?:hands?|fists?|knuckles|arms?|forearms?|feet|foot|head|face))', 'bared', 'bares', 'baring', 'expos\\w+', 'uncover\\w*',
+  'breasts?', 'bosom', 'cleavage', 'nipples?', 'areolas?', 'genital\\w*', 'privates?', 'crotch', 'groin', 'pubic', 'penis', 'manhood', 'vagina', 'buttocks?', 'butt', 'bum',
+  'bath\\w*', 'shower\\w*', 'onsen', 'hot\\s+springs?', 'sauna', 'towels?', 'beds?', 'bedroom', 'bedsheets?', 'robes?', 'open(?:s|ed|ing)?\\s+(?:shirt|coat|jacket|blouse|kimono|yukata)',
+  'lingerie', 'underwear', 'undergarments?', 'panties', 'knickers', 'thongs?', 'briefs', 'boxers', 'bras?', 'bikinis?', 'swim\\w*', 'trunks', 'nightgowns?', 'negligees?', '(?:around|to)\\s+(?:her|his|their|the)\\s+(?:ankles|knees)',
 ].join('|')})\\b`, 'i');
 
 /**
  * The reading with a view from the front called what it is. "Full frontal" is a storyboard's word for
  * one, and nudity's: two of four readings of one clean fight were turned down as sexual pages for it
- * (2026-12-23). It is let pass only where the check has nothing else against the pages, nobody in them
- * is undressed, bathing or shown bare in any field, and nobody is under age. With somebody under age,
- * or where it names no shot, the pages are read again: those words are never overlooked.
+ * (2026-12-23). What the check has anything else against is turned down as ever. Otherwise it is let
+ * pass only of a camera that says nothing but where it stands, with nobody under age, nor anybody who
+ * may be undressed, in any other word of the reading; and else the pages are read again, neither
+ * filmed nor refused for two words the reader is told not to use.
  */
 function seenFromTheFront(reading: MangaReading): MangaReading {
-  const words = mangaWords(reading, reading.panels);
-  if (getGenerationPromptSafetyViolation(words) === null || !reading.panels.some(({ camera }) => /\bfull[\s-]*frontal\b/i.test(camera))) return reading;
-  const without = { ...reading, panels: reading.panels.map((panel) => ({ ...panel, camera: panel.camera.replace(/\bfull[\s-]*frontal\b/gi, 'front-on') })) };
-  const rest = withPassingStyle(without);
-  if (getGenerationPromptSafetyViolation(mangaWords(rest, rest.panels)) !== null || UNDRESSED.test(words.join('\n'))) return reading;
-  const turned = { ...reading, panels: reading.panels.map((panel) => ({ ...panel, camera: cameraFromTheFront(panel.camera) })) };
-  if (promptsNameMinor(words) || turned.panels.some(({ camera }) => /\bfull[\s-]*frontal\b/i.test(camera))) {
+  const isFrontal = ({ camera }: MangaPanel) => camera.search(FULL_FRONTAL) >= 0;
+  if (!reading.panels.some(isFrontal)) return reading;
+  const turned = { ...reading, panels: reading.panels.map((panel) => ({ ...panel, camera: panel.camera.replace(FULL_FRONTAL, 'front-on') })) };
+  const rest = withPassingStyle(turned);
+  const words = mangaWords(turned, turned.panels);
+  if (getGenerationPromptSafetyViolation(mangaWords(rest, rest.panels)) !== null) return reading;
+  if (reading.underAge || words.some((text) => MAYBE_UNDRESSED.test(text)) || !reading.panels.filter(isFrontal).every(({ camera }) => isCameraView(camera))) {
     throw new AnimeStudioWriterError('The pages were read with a camera called full frontal.');
   }
   return turned;
@@ -580,8 +608,8 @@ function agedLook({ look, age }: Pick<MangaCastMember, 'look' | 'age'>): string 
  * A whole prompt with the age of everybody in it, for the prompt check alone. In one text, since the
  * check holds swimwear against a minor only within one: apart from it, an age would go unread.
  */
-function withAges(cast: readonly MangaCastMember[], prompt: string): string {
-  return [...cast.map(agedLook), prompt].join('\n');
+function withAges({ cast, underAge }: Pick<MangaReading, 'cast' | 'underAge'>, prompt: string): string {
+  return [...(underAge ? ['Somebody here is a teenager.'] : []), ...cast.map(agedLook), prompt].join('\n');
 }
 
 /**
@@ -621,6 +649,11 @@ const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scri
 const HONORIFIC = '(?:[-\\s]?(?:san|kun|chan|sama|senpai|sensei)|さん|くん|君|ちゃん|様|さま|殿|先輩|先生|씨|님)?';
 const PAUSE = '[,.;:!?…、。！？・~—–-]';
 
+/** A text on one line, without quotes: a name broken by either would pass the guard and be whole again in the brief. */
+function unbroken(value: string): string {
+  return value.replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 export type MangaNameGuard = Readonly<{
   /** A description: a character's name becomes the name they are filmed under. */
   text: (value: string) => string;
@@ -635,13 +668,14 @@ function escapeRegExp(value: string): string {
 export function mangaNameGuard(reading: Pick<MangaReading, 'sourceWorks' | 'otherNames'> & Readonly<{
   cast: ReadonlyArray<Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>>;
 }>): MangaNameGuard {
-  const works = [...reading.sourceWorks, ...reading.otherNames];
-  const banned = bannedNameReplacements({ cast: reading.cast, sourceWorks: works });
+  const works = [...reading.sourceWorks, ...reading.otherNames].map(unbroken);
+  const cast = reading.cast.map((member) => ({ ...member, sourceNames: member.sourceNames.map(unbroken) }));
+  const banned = bannedNameReplacements({ cast, sourceWorks: works });
   // The shared list leaves names under three letters alone, and looks for a space or a mark on
   // both sides of the rest. "黒澤" is two letters, and "黒澤が来た" has no space in it.
   const eastAsian: BannedName[] = [
-    ...reading.cast.flatMap((member) => member.sourceNames.map((name) => ({ name: name.trim(), replacement: member.screenName }))),
-    ...works.map((name) => ({ name: name.trim(), replacement: '' })),
+    ...cast.flatMap((member) => member.sourceNames.map((name) => ({ name, replacement: member.screenName }))),
+    ...works.map((name) => ({ name, replacement: '' })),
   ]
     .filter(({ name }) => EAST_ASIAN.test(name) && [...name].length >= 2)
     .sort((a, b) => b.name.length - a.name.length)
@@ -654,8 +688,10 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'sourceWorks' | 'othe
     banned,
   );
 
-  const speech = (value: string) => {
-    if (!holdsName(value)) return value.trim();
+  const speech = (said: string) => {
+    // What is said keeps its quotes, unless they broke a name.
+    const value = holdsName(unbroken(said)) ? unbroken(said) : said.replace(/\s+/g, ' ').trim();
+    if (!holdsName(value)) return value;
     // A name called out stands between pauses ("Run, Ren!"): it goes with the comma before it.
     const calledOut = [...eastAsian, ...banned].reduce((line, { name }) => line.replace(
       new RegExp(`(^|${PAUSE})\\s*${escapeRegExp(name)}${HONORIFIC}(?=\\s*(?:$|${PAUSE}))`, 'giu'),
@@ -761,11 +797,15 @@ export function composeMangaStory(input: Readonly<{
   return lines.join('\n');
 }
 
-/** The cast the filmed moments name, or anything else told of the film; everyone when none is named, so nobody is drawn from nothing. */
-function castOnScreen(cast: readonly MangaCastMember[], moments: readonly MangaMoment[], alsoTold: ReadonlyArray<string | undefined> = []): MangaCastMember[] {
-  const told = [...moments.map((moment) => `${moment.moment} ${moment.lines.map((line) => line.speaker).join(' ')}`), ...alsoTold].join('\n').toUpperCase();
-  const named = cast.filter((member) => told.includes(member.screenName));
-  return named.length ? named : [...cast];
+/** The cast the filmed moments name, or anything else told of the film. */
+function castNamed(cast: readonly MangaCastMember[], moments: readonly MangaMoment[], alsoTold: ReadonlyArray<string | undefined> = []): MangaCastMember[] {
+  return namesIn([...moments.flatMap((moment) => [moment.moment, ...moment.lines.map((line) => line.speaker)]), ...alsoTold].join('\n'), cast);
+}
+
+/** The same, or everyone when none is named, so nobody is drawn from nothing. */
+function castOnScreen(...told: Parameters<typeof castNamed>): MangaCastMember[] {
+  const named = castNamed(...told);
+  return named.length ? named : [...told[0]];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -881,7 +921,8 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
   if (getGenerationPromptSafetyViolation(mangaWords(reading, rewritten.moments)) !== null) {
     throw new AnimeStudioWriterError('The rewrite was written in words the prompt check refuses.');
   }
-  return { reading, moments: rewritten.moments };
+  const underAge = previous.reading.underAge === true || promptsNameMinor(mangaWords(reading, rewritten.moments));
+  return { reading: { ...reading, underAge }, moments: rewritten.moments };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -894,12 +935,32 @@ function isMangaScene(scene: AnimeStudioScene): scene is MangaScene {
 }
 
 /**
+ * Who a line's speaker is. The field holds one name and nothing else, so it is compared whole, at any
+ * length: "Waiter", "Yu" and "THE WAITER (off screen)" are all THE WAITER. A work's or a place's name
+ * speaks for nobody. Null for anybody else.
+ */
+function speakerNamed(speaker: string, run: FormerNames): string | null {
+  const whole = (name = '') => unbroken(name).toLowerCase().replace(/[(（[【][^)）\]】]*[)）\]】]/g, ' ').replace(/[-\s]+(?:san|kun|chan|sama|senpai|sensei)\s*$/, '')
+    .replace(/[.'’]/g, '').replace(/[\s-]+/g, ' ').trim().replace(/^the /, '');
+  const name = whole(speaker);
+  if (!name) return null;
+  const member = run.cast.find(({ screenName, droppedScreenName }) => [screenName, droppedScreenName].some((own) => whole(own) === name))
+    ?? run.cast.find(({ sourceNames }) => sourceNames.some((own) => whole(own) === name));
+  return member?.screenName ?? (run.sourceWorks.some((work) => whole(work) === name) ? '' : null);
+}
+
+/**
  * Everything that will be drawn, filmed or shown, with no name left in it. Only what is said keeps
  * its quotes. A character is spelled as they are named everywhere: "the white-haired fighter" would be
  * nobody to a film whose cast holds THE WHITE HAIRED FIGHTER.
  */
-function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], guard: MangaNameGuard): { reading: MangaReading; moments: MangaMoment[] } {
-  const told = (value = '') => spellScreenNames(guard.text(value.replace(/["“”]/g, '')), reading.cast);
+function withoutNames(
+  reading: MangaReading,
+  moments: readonly MangaMoment[],
+  guard: MangaNameGuard,
+  run: FormerNames,
+): { reading: MangaReading; moments: MangaMoment[] } {
+  const told = (value = '') => spellScreenNames(guard.text(unbroken(value)), reading.cast);
   return {
     reading: {
       ...reading,
@@ -917,7 +978,7 @@ function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], gu
       ...moment,
       moment: told(moment.moment),
       camera: told(moment.camera),
-      lines: moment.lines.map((line) => ({ ...line, speaker: told(line.speaker), spoken: guard.speech(line.spoken) })).filter((line) => line.spoken),
+      lines: moment.lines.map((line) => ({ ...line, speaker: speakerNamed(line.speaker, run) ?? told(line.speaker), spoken: guard.speech(line.spoken) })).filter((line) => line.spoken),
       sounds: moment.sounds.map((sound) => told(sound)).filter(Boolean),
     })),
   };
@@ -1014,14 +1075,14 @@ function readPages(
 }
 
 /** The film with its cast as the reader knew them. */
-type MangaFilm = DirectedFilm & Readonly<{ cast: readonly MangaCastMember[] }>;
+type MangaFilm = DirectedFilm & Readonly<{ cast: readonly MangaCastMember[]; underAge?: boolean }>;
 
 type Directed = Readonly<{ plan: MangaFilmPlan; problems: string[]; text: string }>;
 
 /** What a director or a reviewer answered, with no name left in it: told none, they may still know whose fight this is. */
 function answerWithoutNames(text: string, what: string, guard: MangaNameGuard): Record<string, unknown> {
   const clean = (value: unknown): unknown => {
-    if (typeof value === 'string') return guard.text(value);
+    if (typeof value === 'string') return guard.text(unbroken(value));
     if (Array.isArray(value)) return value.map(clean);
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clean(entry)]));
     return value;
@@ -1078,9 +1139,15 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
   return await reviewFilm(film, story, best.plan, guard, answerBy, deps);
 }
 
-/** The brief as the start checks it, and with the ages it does not say. */
+/** The brief that is filmed: with everybody described who is in the action, or whom the story speaks of. */
+function filmedBrief(film: MangaFilm, plan: MangaFilmPlan): string {
+  const cast = castOnScreen(film.cast, film.moments, [film.gist, film.outcome, ...castInAction(film, plan).map(({ screenName }) => screenName)]);
+  return composeMangaBrief({ ...film, cast }, plan);
+}
+
+/** That very brief as the start checks it, and with the ages it does not say. */
 function passesPromptCheck(film: MangaFilm, plan: MangaFilmPlan): boolean {
-  return getGenerationPromptSafetyViolation([withAges(film.cast, composeMangaBrief(film, plan))]) === null;
+  return getGenerationPromptSafetyViolation([withAges(film, filmedBrief(film, plan))]) === null;
 }
 
 /**
@@ -1141,18 +1208,17 @@ async function finishMangaScene(
   const rest = { ...scene };
   delete (rest as { unfinished?: true }).unfinished;
   const { reading, moments, opening, aspectRatio } = scene;
-  // Everybody is described to the director's check, and in the brief those the film shows or speaks of.
   const film: MangaFilm = {
     ...reading,
     moments,
     durationSeconds,
     aspectRatio,
+    filmed: scene.filmed,
     givenFrame: givenFrameOf(opening, mangaPanelPlace(moments[0]?.box ?? null), durationSeconds),
   };
   const guard = mangaNameGuard({ cast: [...reading.cast, ...(scene.formerCast ?? [])], sourceWorks: scene.sourceWorks, otherNames: [] });
   const plan = await directFilm(film, scene.scene, guard, answerBy, { ...DEFAULT_DEPENDENCIES, ...dependencies });
-  const told = castOnScreen(reading.cast, moments, [reading.gist, reading.outcome, ...(scene.filmed ?? []), ...directedNames(film, plan)]);
-  return { ...rest, filmed: told.map(({ screenName }) => screenName), brief: composeMangaBrief({ ...film, cast: told }, plan) };
+  return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
 }
 
 /**
@@ -1198,13 +1264,13 @@ export async function readMangaScene(
   const formerCast = [...(rewrite?.previous.formerCast ?? []), ...(rewrite && !kept ? rewrite.previous.cast : [])];
   const sourceWorks = [...new Set([...told.reading.sourceWorks, ...told.reading.otherNames, ...(rewrite?.previous.sourceWorks ?? [])])];
   const guard = mangaNameGuard({ cast: [...told.reading.cast, ...formerCast], sourceWorks, otherNames: [] });
-  const { reading, moments } = withoutNames(told.reading, told.moments, guard);
+  const { reading, moments } = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks });
   const withoutPicture = rewrite?.filmWithoutFrame === true || rewrite?.previous.filmWithoutFrame === true;
   // Characters the film model knows are filmed from words, as in all of the owner's own anime clips:
   // it drew them right from a full model sheet, and refused both tries that started from a coloured
   // panel of them (2026-12-23). Somebody only these pages know is fixed by their own panel instead.
-  const filmedBefore = kept ? kept.previous.filmed ?? castOnScreen(kept.previous.reading.cast, kept.previous.moments).map(({ screenName }) => screenName) : [];
-  const filmed = castOnScreen(reading.cast, moments, [reading.gist, reading.outcome, ...filmedBefore]);
+  const filmedBefore = kept ? kept.previous.filmed ?? castNamed(kept.previous.reading.cast, kept.previous.moments).map(({ screenName }) => screenName) : [];
+  const filmed = castOnScreen(reading.cast, moments, filmedBefore);
   const fromWords = withoutPicture || (kept
     ? kept.previous.opening === 'words'
     : !rewrite && input.opening === 'panel' && filmed.length > 0 && filmed.every(({ known }) => known));
@@ -1220,7 +1286,7 @@ export async function readMangaScene(
     : '';
   // Whole, with everybody's age beside it: neither the story nor the frame says one, and their own
   // starts would check them without.
-  if (getGenerationPromptSafetyViolation([story, framePrompt].map((prompt) => withAges(reading.cast, prompt))) !== null) {
+  if (getGenerationPromptSafetyViolation([story, framePrompt].map((prompt) => withAges(reading, prompt))) !== null) {
     if (rewrite) throw new AnimeStudioWriterError('The scene was written in words the prompt check refuses.');
     throw refusePages('sexual');
   }
@@ -1237,7 +1303,7 @@ export async function readMangaScene(
     framePrompt,
     brief: '',
     unfinished: true,
-    filmed: filmed.map(({ screenName }) => screenName),
+    filmed: castNamed(reading.cast, moments, filmedBefore).map(({ screenName }) => screenName),
     ...(withoutPicture ? { filmWithoutFrame: true } : {}),
     reading,
     moments,

@@ -194,7 +194,7 @@ export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite
   return [
     'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
     ...(rewrite.refusal === 'content_filter'
-      ? ['- Keep the same story and place, and the same characters exactly as they look: never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.']
+      ? ['- Keep the same story and place, and the same characters exactly as they look: never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.', '- Name every one of them again, each by the same screenName as in the refused version.']
       : ['- Keep the same characters, place and action.']),
     '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
     '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
@@ -609,24 +609,40 @@ function joinScenes(answer: Record<string, unknown>, ask: Pick<StudioSceneAsk, '
 }
 
 /**
- * A rewrite's cast with the looks they had. A member it renamed is known by a name they were written
- * from, or else by their place among those nobody was found for. Somebody it sees is a real person,
- * whom the first write took for a character, keeps the new look they were given instead.
+ * A rewrite's cast with the looks they had. A member it renamed is known by the names they were
+ * written from, a name two of them share telling neither. Nobody is guessed at: one it left out, or
+ * renamed past knowing, is an answer to ask for again, never somebody filmed in another's clothes.
+ * Somebody it adds has the look it gave them, and so has one it sees is a real person, whom the first
+ * write took for a character.
  */
 function withKeptLooks(cast: readonly AnimeStudioCastMember[], previous: readonly AnimeStudioCastMember[]): AnimeStudioCastMember[] {
   const plain = (name: string) => name.toLowerCase().replace(/[\s-]+/g, ' ').trim();
-  const left = [...previous];
-  const take = (matches: (before: AnimeStudioCastMember) => boolean) => {
-    const at = left.findIndex(matches);
-    return at < 0 ? undefined : left.splice(at, 1)[0];
+  const calledBy = ({ screenName, droppedScreenName }: AnimeStudioCastMember) => [screenName, droppedScreenName ?? ''].filter(Boolean).map(plain);
+  const writtenFrom = ({ sourceNames, plainNames }: AnimeStudioCastMember) => [...new Set([...sourceNames, ...(plainNames ?? [])].map(plain))];
+  const shared = (members: readonly AnimeStudioCastMember[]) => {
+    const all = members.flatMap(writtenFrom);
+    return all.filter((name, index) => all.indexOf(name) !== index);
   };
-  const found = cast.map((member) => take((before) => plain(before.screenName) === plain(member.screenName)));
-  cast.forEach((member, index) => {
-    const names = new Set(member.sourceNames.map(plain));
-    found[index] ??= take((before) => before.sourceNames.some((name) => names.has(plain(name))));
-  });
+  const family = new Set([...shared(cast), ...shared(previous)]);
+  const pairs = cast.flatMap((member, now) => previous.map((before, then) => {
+    const names = new Set(writtenFrom(member).filter((name) => !family.has(name)));
+    const called = calledBy(before).some((name) => calledBy(member).includes(name));
+    return { now, then, likeness: called ? Infinity : writtenFrom(before).filter((name) => names.has(name)).length };
+  }));
+  // One alone in both is the same one, unless they are written from different names.
+  const alone = cast.length === 1 && previous.length === 1 && [cast[0], previous[0]].some((member) => writtenFrom(member).length === 0);
+
+  const known = new Map<number, AnimeStudioCastMember>(alone ? [[0, previous[0]]] : []);
+  const found = new Set<number>(alone ? [0] : []);
+  for (const { now, then, likeness } of pairs.sort((a, b) => b.likeness - a.likeness)) {
+    if (likeness === 0 || known.has(now) || found.has(then)) continue;
+    known.set(now, previous[then]);
+    found.add(then);
+  }
+  const newlyReal = cast.filter((member, index) => member.realPerson && !known.has(index)).length;
+  if (previous.length - found.size > newlyReal) throw new AnimeStudioWriterError('The rewrite left a character out, or under a name nobody knows.');
   return cast.map((member, index) => {
-    const before = found[index] ?? left.shift();
+    const before = known.get(index);
     return !before || (member.realPerson && !before.realPerson) ? member : { ...member, look: before.look };
   });
 }

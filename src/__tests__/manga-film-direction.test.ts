@@ -112,7 +112,13 @@ describe('reading the direction', () => {
       'THE WAITER hooks an arm around the cook\'s leg and slams him down.',
       'THE WAITER leaps over a low kick and lands on one knee.',
       'His heel splinters the door frame.',
+      'THE WAITER drives his foot through the paper screen.',
+      'His knee smashes the phone screen.',
+      'His boot kicks the security camera off its bracket.',
     ]) expect(speaking(act)).toBe(act);
+    for (const act of ['His boot swings into frame, and THE WAITER grins.', 'A sandal looms large in frame, and THE WAITER grins.', 'A heel fills the frame, and THE WAITER grins.', 'His sole stops at the camera, and THE WAITER grins.']) {
+      expect(speaking(act)).toBe('and THE WAITER grins.');
+    }
   });
 
   it('says the lines of a moment in the order they are lettered, whatever shots were asked for', () => {
