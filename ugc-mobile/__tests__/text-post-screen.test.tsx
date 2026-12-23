@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import type { NsfwReveal } from '@/lib/use-nsfw-reveal';
+import { projectQueryKey } from '@/lib/use-project-shots';
 import type { ViewerActionCallbacks } from '@/lib/use-viewer-action-handlers';
 import { getViewerSafetyActions } from '@/lib/viewer-actions';
 
@@ -64,6 +65,7 @@ const mocks = vi.hoisted(() => ({
   // The post's view (post view counts): the app in front, and what the page reports.
   appState: { currentState: 'active', addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   reportPostView: vi.fn(() => true),
+  queryClient: { getQueryData: vi.fn(), setQueryData: vi.fn() },
 }));
 
 vi.mock('react-native', () => {
@@ -150,7 +152,7 @@ vi.mock('@tanstack/react-query', () => ({
           ? mocks.ownerPost
           : { data: undefined, isError: false, error: null, refetch: vi.fn() };
   },
-  useQueryClient: () => ({}),
+  useQueryClient: () => mocks.queryClient,
 }));
 
 vi.mock('@/lib/auth', () => ({ useAuth: () => mocks.auth }));
@@ -668,6 +670,17 @@ describe('a link to a shot of a project', () => {
     showPost(project());
     expect(byType(renderScreen(), 'redirect')[0]!.props.href).toBe('/post/shots/post-1?shot=3');
     expect(mocks.auth.api.recordShareVisit).toHaveBeenCalledWith('post-1', 'showcase-reel');
+  });
+
+  // Review of #1169, finding 18: the shot read it all again, behind a second spinner.
+  it('hands that shot the project it has just read', () => {
+    mocks.params = { id: 'post-1', shot: '1' };
+    showPost(project({ projectShots: [{ id: 'shot-1', url: 'https://cdn.example.test/1.mp4', mediaKind: 'video' }] }));
+    renderScreen();
+    expect(mocks.queryClient.setQueryData).toHaveBeenCalledWith(
+      projectQueryKey('post-1', 'viewer-1', false),
+      expect.objectContaining({ showcasePostId: 'post-1', projectShots: [expect.objectContaining({ id: 'shot-1' })] }),
+    );
   });
 
   it('opens the project itself for a shot it has not got, and a post that is no project', () => {

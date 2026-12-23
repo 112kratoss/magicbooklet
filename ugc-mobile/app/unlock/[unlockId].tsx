@@ -191,7 +191,7 @@ export default function ViewerUnlockScreen() {
                 // covered mature post draws none of them until it is shown.
                 mediaItems={matureCovered ? NO_MEDIA_ITEMS : activeMediaItems}
                 // A project's prompts are each named by their shot.
-                itemsNameOutputs={activeMediaItems.some((item) => item.projectRole)}
+                itemsNameOutputs={detail.isProject === true}
                 onCopy={(text) => copyToClipboard(text)}
                 onError={setResourceError}
                 onOpenFile={openResourceFile}

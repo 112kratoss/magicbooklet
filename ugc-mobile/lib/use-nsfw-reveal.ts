@@ -10,6 +10,8 @@ interface Held {
   /** The viewer and the post it was asked for. */
   of: string;
   item?: ShowcaseFeedItem;
+  /** When it is covered again. */
+  until?: number;
   loading?: boolean;
   error?: string;
 }
@@ -17,6 +19,8 @@ interface Held {
 /** What `NsfwPostNotice` draws: the original of a covered post, and the way to it and back. */
 export interface NsfwReveal {
   item: ShowcaseFeedItem | null;
+  /** When it is covered again, in ms since the epoch: what is opened from it is covered then too. */
+  until: number | null;
   loading: boolean;
   error: string | null;
   show: () => Promise<void>;
@@ -40,6 +44,7 @@ export function useNsfwReveal(postId: string | null): NsfwReveal {
   const of = `${user?.id ?? ''} ${postId ?? ''}`;
   if (held && held.of !== of) setHeld(null);
   const item = held?.item ?? null;
+  const until = held?.until ?? null;
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -49,16 +54,18 @@ export function useNsfwReveal(postId: string | null): NsfwReveal {
   }, []);
 
   useEffect(() => {
-    if (!item) return undefined;
-    const timeout = setTimeout(() => setHeld(null), SHOWN_FOR_MS);
+    if (until === null) return undefined;
+    const timeout = setTimeout(() => setHeld(null), until - Date.now());
     return () => clearTimeout(timeout);
-  }, [item]);
+  }, [until]);
 
   const show = async () => {
     if (!postId || !canRevealNsfwInApp(Platform.OS)) return;
     setHeld({ of, loading: true });
     const answer = await api.revealNsfwPost(postId).then(
-      (response): Held => (response.item?.nsfwRevealed ? { of, item: response.item } : { of, error: 'This post is unavailable.' }),
+      (response): Held => (response.item?.nsfwRevealed
+        ? { of, item: response.item, until: Date.now() + SHOWN_FOR_MS }
+        : { of, error: 'This post is unavailable.' }),
       (failure: unknown): Held => ({ of, error: failure instanceof Error ? failure.message : 'Could not reveal this post. Please retry.' }),
     );
     // Not for a post or an account left meanwhile, and not while the app is out of sight.
@@ -66,5 +73,5 @@ export function useNsfwReveal(postId: string | null): NsfwReveal {
     setHeld((now) => (now?.of === of && now.loading ? next : now));
   };
 
-  return { item, loading: held?.loading === true, error: held?.error ?? null, show, hide: () => setHeld(null) };
+  return { item, until, loading: held?.loading === true, error: held?.error ?? null, show, hide: () => setHeld(null) };
 }

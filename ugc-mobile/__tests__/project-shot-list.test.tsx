@@ -26,6 +26,8 @@ const ui = vi.hoisted(() => ({
   os: 'ios',
   dismiss: vi.fn(),
   haptic: { select: vi.fn(), medium: vi.fn() },
+  /** Counts the rows drawn: each draws the mark of what made it once. */
+  drawnRows: 0,
 }));
 
 vi.mock('react-native-reanimated', async (importOriginal) => {
@@ -66,7 +68,7 @@ vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 vi.mock('@/components/media-preview', () => ({ StableMediaImage: (props: MockProps) => React.createElement('picture', props) }));
-vi.mock('@/components/source-tool-logo', () => ({ SourceToolLogo: (props: MockProps) => React.createElement('tool', props) }));
+vi.mock('@/components/source-tool-logo', () => ({ SourceToolLogo: (props: MockProps) => { ui.drawnRows += 1; return React.createElement('tool', props); } }));
 vi.mock('@/components/ui', () => ({ IconButton: (props: MockProps) => React.createElement('icon-button', props) }));
 vi.mock('@/lib/haptics', () => ({ haptic: ui.haptic }));
 import { ProjectShotList, useShotListPage } from '@/components/project-shot-list';
@@ -99,7 +101,15 @@ function Page({ initial, disabled = false, reveal = null }: { initial: ProjectDr
       return next;
     });
   }, []);
-  return <ProjectShotList shots={shots} disabled={disabled} page={page} reveal={reveal} onMove={onMove} onTitle={calls.onTitle} onRemove={calls.onRemove} onHeld={calls.onHeld} />;
+  const onTitle = React.useCallback((key: string, title: string) => {
+    calls.onTitle(key, title);
+    setShots((current) => current.map((candidate) => (candidate.key === key ? { ...candidate, title } : candidate)));
+  }, []);
+  const onRemove = React.useCallback((key: string) => {
+    calls.onRemove(key);
+    setShots((current) => current.filter((candidate) => candidate.key !== key));
+  }, []);
+  return <ProjectShotList shots={shots} disabled={disabled} page={page} reveal={reveal} onMove={onMove} onTitle={onTitle} onRemove={onRemove} onHeld={calls.onHeld} />;
 }
 
 let tree: renderer.ReactTestRenderer;
@@ -129,6 +139,7 @@ beforeEach(() => {
   ui.list = { pageY: 100, height: 0 };
   ui.fields.clear();
   ui.os = 'ios';
+  ui.drawnRows = 0;
 });
 afterEach(() => { act(() => tree.unmount()); });
 
@@ -152,8 +163,6 @@ describe('a shot in its row', () => {
 
     act(() => { first!.props.onChangeText('The arrival'); });
     expect(calls.onTitle).toHaveBeenCalledWith('a', 'The arrival');
-    act(() => { all('icon-button')[1]!.props.onPress(); });
-    expect(calls.onRemove).toHaveBeenCalledWith('b');
 
     expect([first!.props.returnKeyType, last!.props.returnKeyType]).toEqual(['next', 'done']);
     act(() => { first!.props.onSubmitEditing(); });
@@ -164,6 +173,31 @@ describe('a shot in its row', () => {
     // iOS shows the start of a long title and writes on from its end by itself.
     expect(first!.props.selection).toBeUndefined();
     expect(setSelection).not.toHaveBeenCalled();
+
+    act(() => { all('icon-button')[1]!.props.onPress(); });
+    expect(calls.onRemove).toHaveBeenCalledWith('b');
+    expect(rows()).toEqual([{ number: 1, title: 'The arrival' }]);
+  });
+
+  // Review of #1169, finding 22: a letter drew fifty rows.
+  it('draws its own row for a letter typed, and Next still goes by the list as it is', () => {
+    draw(<Page initial={Array.from({ length: 50 }, (_, index) => shot(`s${index}`))} />);
+    expect(ui.drawnRows).toBe(50);
+    ui.drawnRows = 0;
+    act(() => { all('text-input')[1]!.props.onChangeText('T'); });
+    expect(ui.drawnRows).toBe(1);
+
+    ui.os = 'android';
+    const setSelection = vi.fn();
+    ui.fields.set('Title of shot 2 of 50', { focus: () => undefined, setSelection });
+    act(() => { all('text-input')[0]!.props.onSubmitEditing(); });
+    expect(setSelection).toHaveBeenCalledWith(1, 1);
+  });
+
+  // Finding 25: 40 points, under the floor for a finger.
+  it('has a title field a finger can find', () => {
+    draw(<Page initial={[shot('a')]} />);
+    expect(all('text-input')[0]!.props.style.height).toBeGreaterThanOrEqual(44);
   });
 
   // Android scrolls a field to the end of a title too long for it: "he crowd waits" (emulator, 2026-12-23).
@@ -207,6 +241,31 @@ describe('moving a shot with a finger', () => {
     expect(calls.onHeld).toHaveBeenLastCalledWith(false);
     expect(ui.active).toBe(false);
     expect(rows()).toEqual([{ number: 1, title: 'B' }, { number: 2, title: 'C' }, { number: 3, title: 'A' }, { number: 4, title: 'D' }]);
+  });
+
+  // Finding 13: the page ticked on, no other row could be moved and the back swipe stayed off.
+  it('lets go of a shot taken out of the list by another finger', () => {
+    draw(<Page initial={four()} />);
+    fire(0, 'onBegin', 150);
+    fire(0, 'onUpdate', 150 + STEP);
+    act(() => { all('icon-button')[0]!.props.onPress(); });
+    expect(rows()).toEqual([{ number: 1, title: 'B' }, { number: 2, title: 'C' }, { number: 3, title: 'D' }]);
+    expect(calls.onHeld).toHaveBeenLastCalledWith(false);
+    expect(ui.active).toBe(false);
+
+    fire(0, 'onBegin', 150);
+    fire(0, 'onUpdate', 150 + STEP);
+    fire(0, 'onFinalize');
+    expect(calls.onMove.mock.calls).toEqual([['b', 1]]);
+  });
+
+  // Finding 27: iOS draws a shadow in a pass of its own on every frame, and a held row moves on every one.
+  it('casts no shadow while it is held', () => {
+    draw(<Page initial={four()} />);
+    fire(0, 'onBegin', 150);
+    const row = byTestId('project-shot-row')[0]!;
+    expect(row.findAll((node) => typeof node.type === 'string' && [node.props.style].flat().some((style: { boxShadow?: string } | undefined) => style?.boxShadow))).toEqual([]);
+    fire(0, 'onFinalize');
   });
 
   it('changes nothing for a press, or a shot brought back to its place', () => {

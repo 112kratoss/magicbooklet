@@ -10,6 +10,7 @@ import { ResourcePrompt } from '@/components/resource-prompt';
 import { SourceToolLogo } from '@/components/source-tool-logo';
 import { AppText, IconButton, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { copyToClipboard } from '@/lib/copy-to-clipboard';
+import { useAuth } from '@/lib/auth';
 import { env } from '@/lib/env';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
@@ -23,8 +24,10 @@ import {
   shotPlaceLabel,
 } from '@/lib/post-project-policy/post-project-policy';
 import { promptOfShot } from '@/lib/post-project-policy/project-page';
-import { projectShotHref, shotSharePath, shotStageHeight } from '@/lib/project-shot-viewer';
+import { getResourceSectionState } from '@/lib/post-details-view-model';
+import { projectShotHref, SHOT_BAR_HEIGHT, shotSharePath, shotStageHeight } from '@/lib/project-shot-viewer';
 import { shareLinkContent } from '@/lib/share-sheet-content';
+import { createShowcaseFeedClientEventId } from '@/lib/showcase-feed-events';
 import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, resolveShowcaseViewerImageSource } from '@/lib/showcase-media';
 import { useNavigationBarSurface } from '@/lib/system-bars';
 import { appTheme, mediaColors } from '@/lib/theme';
@@ -36,51 +39,59 @@ import { usePostRecipe } from '@/lib/use-post-recipe';
 import { useShotRemix } from '@/lib/use-shot-remix';
 import { buildShareUrl, getViewerShareSourceSurface } from '@/lib/viewer-actions';
 
-/** The bar over the shots: Back, the place in the project, Share. */
-const HEADER_HEIGHT = 56;
 /** The words beside the picture, where the window is wide enough for both. */
 const PANEL_WIDTH = 340;
 /** No player is built while the screen fades in: its first frames are the fade's. */
 const OPENING_MS = 260;
 
-/**
- * A project's shots, full screen (owner, 2026-12-23): one plays at a time, over its title, what it
- * was made with and its exact prompt, and a swipe goes to the next. Remix stays in one place under
- * them and starts from the shot on screen. Media stands on black in both schemes, as in the reel.
- */
-export function ShotViewer(props: {
-  project: ImmersivePreviewItem;
-  shots: ShowcaseMediaItem[];
-  initialIndex: number;
-  onClose: () => void;
-  onIndexChange?: (index: number) => void;
-}) {
+/** What a shot stands on, and what stands in for one on its way: black in both schemes, as in the reel. */
+export function ShotGround({ children }: { children: React.ReactNode }) {
   // Not under a screen opened over it, which brings its own bars.
   const isFocused = useIsFocused();
   useNavigationBarSurface(isFocused ? 'dark' : null);
   return (
     <ThemeScope scheme="dark">
       {isFocused ? <StatusBar style="light" /> : null}
-      <ShotPager {...props} />
+      {children}
     </ThemeScope>
   );
 }
 
-function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
+interface ShotViewerProps {
   project: ImmersivePreviewItem;
+  /** At least one. */
   shots: ShowcaseMediaItem[];
   initialIndex: number;
+  /** The feed's delivery the project was opened from: a share and a Remix count for it. */
+  deliveryId?: string | null;
   onClose: () => void;
   onIndexChange?: (index: number) => void;
-}) {
+}
+
+/**
+ * A project's shots, full screen (owner, 2026-12-23): one plays at a time, over its title, what it
+ * was made with and its exact prompt, and a swipe goes to the next. Remix stays in one place under
+ * them and starts from the shot on screen.
+ */
+export function ShotViewer(props: ShotViewerProps) {
+  return <ShotGround><ShotPager {...props} /></ShotGround>;
+}
+
+function ShotPager({ project, shots, initialIndex, deliveryId, onClose, onIndexChange }: ShotViewerProps) {
   const theme = useAppTheme();
+  const { api } = useAuth();
   const insets = useSafeAreaInsets();
   const sides = useScreenSideInsets();
   const window = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const listRef = useRef<FlatList<ShowcaseMediaItem>>(null);
   const [start] = useState(() => Math.min(Math.max(initialIndex, 0), shots.length - 1));
-  const [index, setIndex] = useState(start);
+  // The shot on screen. A project read again may have it elsewhere, or no longer: then the one that
+  // stands in its place, or the last there is.
+  const [onScreen, setOnScreen] = useState(() => ({ index: start, id: shots[start]!.id }));
+  const found = shots.findIndex((candidate) => candidate.id === onScreen.id);
+  const index = found < 0 ? Math.min(onScreen.index, shots.length - 1) : found;
+  if (onScreen.index !== index || onScreen.id !== shots[index]!.id) setOnScreen({ index, id: shots[index]!.id });
   const [opened, setOpened] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setOpened(true), reducedMotion ? 0 : OPENING_MS);
@@ -90,9 +101,10 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
   const width = window.width - sides.left - sides.right;
   const beside = width >= 760 && width > window.height;
   const shot = shots[index]!;
-  const returnTo = projectShotHref(project, index);
-  const { bundle, unlock } = usePostRecipe(project, true);
+  const returnTo = projectShotHref(project, index, deliveryId);
+  const { query: recipeQuery, bundle, unlock } = usePostRecipe(project, true);
   const recipeItems = bundle?.resources?.items ?? null;
+  const recipeState = getResourceSectionState({ hasUnlock: Boolean(unlock), bundle, isError: recipeQuery.isError });
   const recipe = useBundleUnlock({
     authReturnTo: returnTo,
     target: unlock
@@ -105,21 +117,32 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
       }
       : null,
   });
-  const { remixShot, startingId } = useShotRemix(returnTo);
-  // The creator's own read says nothing of a Remix: they make the shot again from their creation.
+  const postId = project.showcasePostId;
+  const record = (eventType: 'share' | 'remix_start') => {
+    if (!deliveryId || !postId) return;
+    void api
+      .recordShowcaseFeedEvent({ clientEventId: createShowcaseFeedClientEventId(), deliveryId, postId, eventType, sourceSurface: 'showcase-reel' })
+      .catch(() => undefined);
+  };
+  const { remixShot, startingId } = useShotRemix(returnTo, () => record('remix_start'));
+  // As the server says. The creator's own read says nothing of a Remix: they make the shot again
+  // from their creation.
   const remixOpen = project.sourceType === 'owner-post'
     || project.remixAccess === 'open'
-    || project.remixAccess === 'free-unlock'
-    || recipeItems !== null;
+    || project.remixAccess === 'free-unlock';
   const offersRemix = Boolean(shot.creation) && remixOpen;
   // The place the bar keeps through a shot that offers none.
   const someRemix = remixOpen && shots.some((candidate) => candidate.creation);
 
+  const pageWidth = width;
+  /** Where the pager stands. */
+  const placed = useRef({ width: pageWidth, index: start });
   const land = useCallback((next: number) => {
     const target = Math.min(Math.max(next, 0), shots.length - 1);
-    setIndex(target);
+    placed.current.index = target;
+    setOnScreen({ index: target, id: shots[target]!.id });
     onIndexChange?.(target);
-  }, [onIndexChange, shots.length]);
+  }, [onIndexChange, shots]);
   const step = (by: -1 | 1) => {
     const next = index + by;
     if (next < 0 || next >= shots.length) return;
@@ -127,28 +150,35 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
     land(next);
   };
 
-  // A window that changes its width leaves the pager between two shots.
-  const pageWidth = width;
-  const placedWidth = useRef(pageWidth);
+  // A window that changes its width leaves the pager between two shots, and a project read again
+  // may have moved the one on screen.
   useEffect(() => {
-    if (placedWidth.current === pageWidth) return;
-    placedWidth.current = pageWidth;
+    const before = placed.current;
+    if (before.width === pageWidth && before.index === index) return;
+    placed.current = { width: pageWidth, index };
     listRef.current?.scrollToOffset({ offset: pageWidth * index, animated: false });
-  }, [index, pageWidth]);
+    if (before.index !== index) onIndexChange?.(index);
+  }, [index, onIndexChange, pageWidth]);
 
   const frame = useMemo(() => shotFrame(shots), [shots]);
   const barHeight = someRemix && !beside ? appTheme.touch.default + appTheme.spacing.gap * 2 + insets.bottom : 0;
-  const pageHeight = window.height - insets.top - HEADER_HEIGHT - barHeight;
+  const pageHeight = window.height - insets.top - SHOT_BAR_HEIGHT - barHeight;
   const stage = beside
     ? { width: pageWidth - PANEL_WIDTH, height: pageHeight - insets.bottom }
     : { width: pageWidth, height: shotStageHeight(frame, pageWidth, pageHeight) };
 
-  const share = () => {
-    if (!project.showcasePostId) return;
-    const url = buildShareUrl(env.siteUrl, shotSharePath(project.showcasePostId, index), getViewerShareSourceSurface(project.source));
-    void Share.share(shareLinkContent({ title: `${shotName(shot.shotTitle, index)} · ${project.title}`, url }, Platform.OS)).catch(() => undefined);
+  // One its creator keeps private has no link to send.
+  const canShare = Boolean(postId && project.canShare && project.sharePath);
+  const share = async () => {
+    if (!postId) return;
+    const sourceSurface = getViewerShareSourceSurface(project.source);
+    const url = buildShareUrl(env.siteUrl, shotSharePath(postId, index), sourceSurface);
+    const result = await Share.share(shareLinkContent({ title: `${shotName(shot.shotTitle, index)} · ${project.title}`, url }, Platform.OS)).catch(() => null);
+    // Counted for the project, on iOS as in the reel: Android's sheet answers "shared" either way.
+    if (Platform.OS !== 'ios' || result?.action !== Share.sharedAction) return;
+    void api.shareShowcasePost(postId, { sourceSurface }).catch(() => undefined);
+    record('share');
   };
-  const canShare = project.sourceType === 'showcase';
 
   const remixButton = offersRemix ? (
     <PrimaryButton
@@ -162,7 +192,7 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
 
   return (
     <View testID="shot-viewer" style={{ flex: 1, backgroundColor: mediaColors.mediaGround, paddingTop: insets.top, paddingLeft: sides.left, paddingRight: sides.right }}>
-      <View style={{ height: HEADER_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
+      <View style={{ height: SHOT_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
         <IconButton icon={BackGlyph} label="Back to the project" variant="plain" onPress={onClose} />
         {/* Swiped by eye; a screen reader moves it up and down. */}
         <View
@@ -178,7 +208,7 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
           </Text>
         </View>
         {canShare
-          ? <IconButton icon={ShareGlyph} label="Share this shot" variant="plain" onPress={share} />
+          ? <IconButton icon={ShareGlyph} label="Share this shot" variant="plain" onPress={() => void share()} />
           : <View style={{ width: appTheme.touch.default }} />}
       </View>
 
@@ -213,7 +243,15 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
             beside={beside}
             bottomInset={barHeight > 0 ? 0 : insets.bottom}
             prompt={promptOfShot(recipeItems, item.mediaKey)}
-            promptOffer={recipeItems === null && unlock && item.creation ? (
+            // To someone known to be without it: not while the recipe is read, nor to its holder or creator.
+            promptOffer={!item.creation ? null : recipeState === 'error' ? (
+              <SecondaryButton
+                label="Could not read its prompt. Try again"
+                loading={recipeQuery.isFetching}
+                loadingLabel="Loading…"
+                onPress={() => void recipeQuery.refetch()}
+              />
+            ) : recipeState === 'locked' && unlock ? (
               <View style={{ gap: 8 }}>
                 <SecondaryButton
                   label={`See the exact prompt · ${recipe.priceLabel ?? unlock.priceLabel}`}

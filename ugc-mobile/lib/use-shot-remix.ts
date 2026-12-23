@@ -25,9 +25,9 @@ import {
  * Remix of one shot of a project (owner, 2026-12-23), as the reel starts any other: the creator
  * opens at once on that shot's creation, and the start's answer carries it on. A free recipe is
  * taken on the way. The creator of a project their own read brought (a private one among them)
- * makes the shot again from their own creation.
+ * makes the shot again from their own creation. `onStarted` is told of one the server started.
  */
-export function useShotRemix(returnTo: string) {
+export function useShotRemix(returnTo: string, onStarted?: () => void) {
   const { api, user } = useAuth();
   const queryClient = useQueryClient();
   const [startingId, setStartingId] = useState<string | null>(null);
@@ -73,6 +73,7 @@ export function useShotRemix(returnTo: string) {
         void refreshUnlockedBundleCaches(queryClient, unlock);
         announceRecipeUnlocked();
       }
+      onStarted?.();
       const href = showcaseRemixCreateHref(item, started.response);
       if (!href && started.response.redirectTo) {
         void launch.close();

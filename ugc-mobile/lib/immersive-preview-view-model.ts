@@ -242,6 +242,8 @@ export interface ImmersivePreviewItem {
   availableActions: string[];
   disabledActions: Record<string, string>;
   recommendation?: ShowcaseFeedItem['recommendation'];
+  /** A mature post its reader uncovered: when it is covered again, in ms since the epoch (`useNsfwReveal`). */
+  uncoveredUntil?: number;
 }
 
 export function immersiveViewerHref({

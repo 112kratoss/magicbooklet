@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { ArrowDownUp, Layers, Plus } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Share, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -22,7 +22,7 @@ import { AppText, IconButton, PrimaryButton, SecondaryButton, StatusBlock } from
 import { UndoBar } from '@/components/undo-bar';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { invalidatePostCaches } from '@/lib/creation-publish';
+import { invalidateEditedPostCaches, invalidatePostCaches } from '@/lib/creation-publish';
 import { showConfirmDialog, showMessageDialog } from '@/lib/dialog';
 import { env } from '@/lib/env';
 import { haptic } from '@/lib/haptics';
@@ -62,7 +62,6 @@ import { applyEditedPostToShowcaseFeedLanes } from '@/lib/showcase-feed-lane-ref
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { finalCutOfSave, useFinalCut, type SavedFinalCut } from '@/lib/use-final-cut';
-import { projectQueryKeys } from '@/lib/use-project-shots';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { buildShareUrl } from '@/lib/viewer-actions';
 
@@ -95,7 +94,9 @@ export interface ProjectEditing {
 type ShotsChange = (current: ProjectDraftShot[]) => ProjectDraftShot[];
 type Words = Pick<ProjectEditing, 'title' | 'story' | 'visibility' | 'isNsfw'>;
 type SaveAnswer = { postId?: string | null; isNsfw?: boolean; savedAsDraft?: boolean; message?: string | null };
-type Failure = { message: string; reload?: boolean };
+type Failure = { title?: string; message: string; reload?: boolean };
+
+const NOT_SAVED = 'Your project was not saved';
 
 const sameWords = (left: Words, right: Words) => (
   left.title.trim() === right.title.trim()
@@ -114,13 +115,15 @@ export function leaveProjectComposer(isEdit: boolean) {
   else router.replace((isEdit ? '/(tabs)/profile?tab=posts' : '/(tabs)/profile?tab=creations') as never);
 }
 
-export function ProjectComposer({ initialShots, initialLeftOut = [], editing, onReload }: {
+export function ProjectComposer({ initialShots, initialLeftOut = [], editing, address, onReload }: {
   initialShots: ProjectDraftShot[];
   /** The creations chosen in the library that a project cannot hold. */
   initialLeftOut?: LeftOutCreation[];
   editing: ProjectEditing | null;
-  /** Reads the project again and opens the editor on that. */
-  onReload?: () => void;
+  /** The address it was opened on: a sign-in made over it comes back to it. */
+  address: string;
+  /** Reads the project again and opens the editor on that; answers whether it could. */
+  onReload?: () => Promise<boolean>;
 }) {
   const theme = useAppTheme();
   const { api, user } = useAuth();
@@ -152,11 +155,18 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   const [addedKey, setAddedKey] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState(initialLeftOut);
   const [isPicking, setIsPicking] = useState(false);
+  // Counts the sheet's openings and closings: an add answers to the sheet it was pressed in.
+  const pickerTurn = useRef(0);
+  const showPicker = (shows: boolean) => {
+    pickerTurn.current += 1;
+    setIsPicking(shows);
+  };
   const [isHeld, setIsHeld] = useState(false);
   const [saving, setSaving] = useState(false);
   // Saved, and on the way to the next screen: the button stays held.
   const [done, setDone] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [isReloading, setIsReloading] = useState(false);
   // One key per project made, kept across retries (`lib/post-create-key.ts`).
   const createKey = useRef<string | null>(null);
   // False once its creator has gone elsewhere, which a save of minutes leaves time for: its answer
@@ -168,17 +178,23 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   }, []);
 
   const busy = saving || done;
+  // Signed out under it: the work stays as it is until its account is back.
+  const locked = busy || !user;
   const write = (change: Partial<Words>) => setWords((current) => ({ ...current, ...change }));
   const isDirty = finalCut.changed || !isSameShots(shots, opened.shots) || !sameWords(words, opened.words);
   const leaving = useRef(false);
-  const asked = useRef<Promise<unknown>>(Promise.resolve());
+  const asked = useRef<Promise<boolean>>(Promise.resolve(false));
   useLeaveGuard(isDirty && !done, () => {
     if (leaving.current) return Promise.resolve(true);
     // The dialog's two buttons share its width: the website's "Leave without saving" was cut short in it.
     const answer = showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, confirmLabel: 'Leave', destructive: true });
     asked.current = answer;
+    // The library's picks end with the project being made of them: chosen still, they would make a second.
+    if (saving && !editing) void answer.then((leaves) => { if (leaves) clearPostTogetherSelection(); });
     return answer;
   });
+  /** Whether its creator has gone, or chose to just now: a question still up is answered first. */
+  const hasLeft = async () => (await asked.current) || !isHere.current;
 
   // ─── The shots ─────────────────────────────────────────────────────────────
   const change = useCallback((said: string, now: ShotsChange, undo: ShotsChange) => {
@@ -194,16 +210,20 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   const onTitle = useCallback((key: string, title: string) => {
     setShots((current) => current.map((shot) => (shot.key === key ? { ...shot, title } : shot)));
   }, []);
+  // Read from here, so the list's callbacks stay the same through a title being typed: a row is
+  // drawn for its own changes.
+  const latestShots = useRef(shots);
+  useLayoutEffect(() => { latestShots.current = shots; }, [shots]);
   const onRemove = useCallback((key: string) => {
-    const index = shots.findIndex((shot) => shot.key === key);
-    const shot = shots[index];
+    const index = latestShots.current.findIndex((shot) => shot.key === key);
+    const shot = latestShots.current[index];
     if (!shot) return;
     change(
       `${PROJECT_WORDS.removedShot} ${shotName(shot.title, index)}`,
       (current) => current.filter((candidate) => candidate.key !== key),
       (current) => [...current.slice(0, index), shot, ...current.slice(index)],
     );
-  }, [change, shots]);
+  }, [change]);
   const reverse = () => {
     const turn: ShotsChange = (current) => [...current].reverse();
     haptic.select();
@@ -211,9 +231,12 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   };
 
   const inProject = useMemo(() => new Set(shots.flatMap((shot) => shot.generationId ?? [])), [shots]);
-  const onAdd = (generationIds: string[]): Promise<string | null> => api
-    .getPostCreationDraft(generationIds, { project: true })
-    .then((draft) => {
+  const onAdd = (generationIds: string[]): Promise<string | null> => {
+    const turn = pickerTurn.current;
+    // Closed meanwhile, the sheet took the add with it.
+    const isLetGo = () => pickerTurn.current !== turn;
+    return api.getPostCreationDraft(generationIds, { project: true }).then((draft) => {
+      if (isLetGo()) return null;
       const refused = draft.leftOut ?? [];
       // None of them can go in: said where they were chosen, to choose others.
       if (draft.items.length === 0) return leftOutLines(refused).join(' ');
@@ -228,10 +251,10 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
         (current) => current.filter((shot) => !addedKeys.has(shot.key)),
       );
       setAddedKey(added[0]?.key ?? null);
-      setIsPicking(false);
+      showPicker(false);
       return null;
-    })
-    .catch(messageOf);
+    }).catch((error: unknown) => (isLetGo() ? null : messageOf(error)));
+  };
 
   // ─── The save ──────────────────────────────────────────────────────────────
   const cutOfSave = finalCutOfSave(finalCut.cut);
@@ -244,15 +267,16 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   // One of the creations is marked mature on its own post: the project is while it holds it, whatever is sent.
   const matureShots = shots.some((shot) => shot.isMature);
   const isMature = words.isNsfw || matureShots;
-  const canSave = missing === null && !busy && (!editing || isDirty);
+  const canSave = missing === null && !locked && (!editing || isDirty);
 
-  const fail = (next: Failure) => {
+  const fail = async (next: Failure) => {
+    const left = await hasLeft();
     haptic.error();
-    if (isHere.current) setFailure(next);
-    else showMessageDialog({ title: 'Your project was not saved', message: next.message });
+    if (left) showMessageDialog({ title: NOT_SAVED, message: next.message });
+    else setFailure(next);
   };
 
-  const refuse = (error: unknown) => {
+  const refuse = (error: unknown): Promise<void> => {
     const said = messageOf(error);
     const { field, generationId } = (error instanceof ApiError && error.details && typeof error.details === 'object'
       ? error.details
@@ -261,7 +285,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
     if (field === 'finalCut') finalCut.refuse(said);
     // One creation of up to fifty is refused by its shot, or its creator has fifty to look through.
     const index = shots.findIndex((shot) => shot.generationId !== null && shot.generationId === generationId);
-    fail({
+    return fail({
       message: index < 0 ? said : creationRefusalLine(shotName(shots[index]!.title, index), { code, error: said }),
       reload: code === PROJECT_CODES.changed,
     });
@@ -270,29 +294,24 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   const finish = async (answer: SaveAnswer) => {
     void invalidatePostCaches(queryClient, user?.id);
     if (editing) {
-      // The screens a saved edit returns to still hold the project as it was.
-      void queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] });
-      void queryClient.invalidateQueries({ queryKey: ['showcase-post', editing.postId] });
-      void queryClient.invalidateQueries({ queryKey: projectQueryKeys(editing.postId) });
+      void invalidateEditedPostCaches(queryClient, user?.id, editing.postId);
       // The feed lanes are not read again for an edit: their copy is brought up to date, or leaves
       // if the project is no longer public.
       void applyEditedPostToShowcaseFeedLanes(queryClient, api, editing.postId, words.visibility);
-    } else {
-      // The library's picks, kept for a Back from here, end with the project they made.
-      clearPostTogetherSelection();
     }
-    // A question still up is answered first.
-    await asked.current;
+    const left = await hasLeft();
     // Said wherever its creator is by now: it did not end as they asked.
     const covered = answer.isNsfw === true && !isMature;
     if (answer.savedAsDraft) showMessageDialog({ title: 'Saved as a draft', message: answer.message ?? '' });
     else if (covered) showMessageDialog({ title: 'Marked as mature', message: PROJECT_WORDS.coveredBySave });
     // They chose Leave: there is nothing left to do here.
-    if (!isHere.current) return;
+    if (left) return;
     haptic.success();
     setDone(true);
     leaving.current = true;
     if (!editing) {
+      // The library's picks, kept for a Back from here, end with the project they made.
+      clearPostTogetherSelection();
       router.replace({
         pathname: '/(tabs)/profile',
         params: {
@@ -342,16 +361,28 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
     setFailure(null);
     setLastChange(null);
     setSaving(true);
+    // An answer given before this save says nothing of it.
+    asked.current = Promise.resolve(false);
     void sendWithPublicIdentity(() => send(cutOfSave), words.visibility === 'public')
-      // Null: the name and handle a public post needs were not given.
-      .then((answer) => (answer ? finish(answer) : undefined), refuse)
+      .then(async (answer) => {
+        if (answer) return finish(answer);
+        // The name and handle a public post needs were not given. Here, it is as it was, to send again.
+        if (await hasLeft()) showMessageDialog({ title: NOT_SAVED, message: 'A project everyone can see needs your name and handle.' });
+      }, refuse)
       .then(() => setSaving(false));
   };
 
-  const reload = () => {
-    void showConfirmDialog({ ...LEAVE_PROJECT, title: 'Reload this project?', confirmLabel: 'Reload', destructive: true })
-      .then((isAgreed) => { if (isAgreed) onReload?.(); });
+  const reload = async () => {
+    const isAgreed = await showConfirmDialog({ ...LEAVE_PROJECT, title: 'Reload this project?', confirmLabel: 'Reload', destructive: true });
+    if (!isAgreed || !onReload) return;
+    setIsReloading(true);
+    // Read, the editor is built anew on it.
+    if (await onReload()) return;
+    setIsReloading(false);
+    setFailure({ title: 'Could not reload this project', message: 'Check your connection, then try again.', reload: true });
   };
+
+  const signIn = () => router.push({ pathname: '/auth', params: { returnTo: address } } as never);
 
   // iOS 26's back swipe completes before the leave question can hold the screen, so it does not
   // start while there is something to lose (as in `post/new`), or with a shot in the hand.
@@ -381,14 +412,14 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
             <TitleField
               value={words.title}
               onChange={(title) => write({ title })}
-              disabled={busy}
+              disabled={locked}
               placeholder={PROJECT_WORDS.titlePlaceholder}
               asksWhenEmpty={false}
             />
-            <StoryField value={words.story} onChange={(story) => write({ story })} disabled={busy} placeholder={PROJECT_WORDS.storyPlaceholder} />
+            <StoryField value={words.story} onChange={(story) => write({ story })} disabled={locked} placeholder={PROJECT_WORDS.storyPlaceholder} />
           </View>
 
-          <ProjectFinalCut finalCut={finalCut} disabled={busy} width={width} />
+          <ProjectFinalCut finalCut={finalCut} disabled={locked} width={width} />
 
           <View style={{ gap: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -402,15 +433,15 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
                 ) : null}
               </View>
               {shots.length > 1 ? (
-                <IconButton icon={ArrowDownUp} label={PROJECT_WORDS.reverseOrder} variant="plain" disabled={busy} onPress={reverse} testID="project-reverse" />
+                <IconButton icon={ArrowDownUp} label={PROJECT_WORDS.reverseOrder} variant="plain" disabled={locked} onPress={reverse} testID="project-reverse" />
               ) : null}
               {shots.length > 0 ? (
                 <SecondaryButton
                   label={PROJECT_WORDS.addShots}
                   icon={Plus}
                   accessibilityHint={isFull ? PROJECT_WORDS.selectFull : undefined}
-                  disabled={busy || isFull}
-                  onPress={() => setIsPicking(true)}
+                  disabled={locked || isFull}
+                  onPress={() => showPicker(true)}
                 />
               ) : null}
             </View>
@@ -442,7 +473,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
             {shots.length > 0 ? (
               <ProjectShotList
                 shots={shots}
-                disabled={busy}
+                disabled={locked}
                 page={page}
                 reveal={addedKey}
                 onMove={onMove}
@@ -465,17 +496,17 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
               >
                 <Layers size={appTheme.icon.feature} color={theme.colors.muted} />
                 <AppText variant="bodySm" color="muted" style={{ textAlign: 'center' }}>{PROJECT_WORDS.noShots}</AppText>
-                <SecondaryButton label={PROJECT_WORDS.addShots} icon={Plus} disabled={busy} onPress={() => setIsPicking(true)} />
+                <SecondaryButton label={PROJECT_WORDS.addShots} icon={Plus} disabled={locked} onPress={() => showPicker(true)} />
               </View>
             )}
           </View>
 
           <View style={{ gap: 14 }}>
-            <VisibilityField value={words.visibility} onChange={(visibility) => write({ visibility })} disabled={busy} note={PROJECT_WORDS.keepPrivateHint} />
+            <VisibilityField value={words.visibility} onChange={(visibility) => write({ visibility })} disabled={locked} note={PROJECT_WORDS.keepPrivateHint} />
             <MatureField
               value={words.isNsfw}
               onChange={(isNsfw) => write({ isNsfw })}
-              disabled={busy}
+              disabled={locked}
               lockedBecause={matureShots ? PROJECT_WORDS.matureFromShot : null}
             />
             <FreeRecipeNote>{PROJECT_WORDS.recipeLine}</FreeRecipeNote>
@@ -483,7 +514,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
         </KeyboardInsetScrollView>
 
         {/* Above the footer, not under the list: the row it speaks of may be thirty rows from the end. */}
-        {lastChange && !busy ? (
+        {lastChange && !locked ? (
           <UndoBar
             said={lastChange.said}
             undoLabel={`${PROJECT_WORDS.undo}: ${lastChange.said}`}
@@ -507,8 +538,10 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
             boxShadow: theme.shadow.dock.boxShadow,
           }}
         >
-          {failure ? <StatusBlock tone="danger" title={editing ? 'Could not save this project' : 'Could not publish this project'} body={failure.message} /> : null}
-          {failure?.reload ? <SecondaryButton label="Reload" onPress={reload} /> : null}
+          {failure ? <StatusBlock tone="danger" title={failure.title ?? (editing ? 'Could not save this project' : 'Could not publish this project')} body={failure.message} /> : null}
+          {failure?.reload ? (
+            <SecondaryButton label="Reload" loading={isReloading} loadingLabel="Reloading…" disabled={locked} onPress={() => void reload()} />
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <AppText
               accessibilityLiveRegion="polite"
@@ -518,14 +551,14 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
               numberOfLines={2}
               style={{ flex: 1, minWidth: 0, fontVariant: ['tabular-nums'] }}
             >
-              {missing ?? `${shotCountLabel(shots.length)} · ${POST_VISIBILITY_WORDS[words.visibility].shortLabel}`}
+              {user ? missing ?? `${shotCountLabel(shots.length)} · ${POST_VISIBILITY_WORDS[words.visibility].shortLabel}` : 'You were signed out'}
             </AppText>
             <PrimaryButton
-              label={label}
+              label={user ? label : 'Sign in'}
               loadingLabel={label === PROJECT_WORDS.publish ? PROJECT_WORDS.publishing : PROJECT_WORDS.saving}
               loading={busy}
-              disabled={!canSave}
-              onPress={save}
+              disabled={Boolean(user) && !canSave}
+              onPress={user ? save : signIn}
             />
           </View>
         </View>
@@ -535,7 +568,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
         inProject={inProject}
         room={PROJECT_MAX_SHOTS - shots.length}
         onAdd={onAdd}
-        onClose={() => setIsPicking(false)}
+        onClose={() => showPicker(false)}
       />
     </SideInsetArea>
   );

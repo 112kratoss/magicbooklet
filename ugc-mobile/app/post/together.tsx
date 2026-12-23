@@ -26,7 +26,7 @@ import {
 } from '@/components/ui';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { invalidatePostCaches } from '@/lib/creation-publish';
+import { invalidateEditedPostCaches, invalidatePostCaches } from '@/lib/creation-publish';
 import { showMessageDialog } from '@/lib/dialog';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { env } from '@/lib/env';
@@ -274,9 +274,7 @@ function PostTogetherForm({
         leaving.current = true;
         void invalidatePostCaches(queryClient, user?.id);
         if (editing) {
-          // The screens a saved edit returns to still hold the post as it was.
-          void queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] });
-          void queryClient.invalidateQueries({ queryKey: ['showcase-post', editing.postId] });
+          void invalidateEditedPostCaches(queryClient, user?.id, editing.postId);
           // The feed lanes are not read again for an edit: their copy is brought up to date, or
           // leaves if the post is no longer public (`post/new` does the same).
           void applyEditedPostToShowcaseFeedLanes(queryClient, api, editing.postId, visibility);

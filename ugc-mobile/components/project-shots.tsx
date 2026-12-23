@@ -52,15 +52,13 @@ export function ProjectShots({ item, active, width }: {
     if (!project) return;
     if (project.isNsfw) handOverUncoveredProject(project);
     else seedProject(queryClient, project, user?.id);
-    router.push(projectShotHref(project, index) as never);
+    router.push(projectShotHref(project, index, item.recommendation?.deliveryId) as never);
   };
 
   return (
     <View testID="project-shots" style={{ gap: appTheme.spacing.gap }}>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-        <Text accessibilityRole="header" style={{ color: theme.colors.text, ...appTheme.type.cardTitle, fontWeight: '800' }}>
-          {PROJECT_WORDS.shots}
-        </Text>
+        <AppText heading variant="cardTitle">{PROJECT_WORDS.shots}</AppText>
         <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm, fontVariant: ['tabular-nums'] }}>
           {shotCountLabel(total)}
         </Text>

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StableMediaImage } from '@/components/media-preview';
 import { Overlay } from '@/components/overlay-host';
 import { postTogetherTileLabel, PostTogetherTileMark } from '@/components/post-together';
+import { ProfileGridSkeleton } from '@/components/skeleton';
 import { SheetBackdrop, SheetGrabber, sheetMotion, SheetPanel, useSheetDismissDrag, useSheetPresentation, type SheetDismissDrag } from '@/components/sheet-chrome';
 import { AppText, IconButton, PrimaryButton, SecondaryButton, SegmentedControl } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
@@ -40,6 +41,8 @@ const PADDING = 16;
 const GAP = 8;
 /** A tile is at least this wide: three on a phone. */
 const TILE_MIN = 100;
+/** The rows held while the first creations are read: a phone's sheet of them. */
+const ROWS_HELD = 6;
 /** Fewer than this and the next page is read at once: a list too short to scroll never reaches its end. */
 const FILLED = 18;
 
@@ -57,6 +60,9 @@ export function ProjectShotPicker({ visible, ...props }: PickerProps & { visible
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  // Each opening starts on nothing chosen, one made while the last sheet is still leaving too.
+  const [opening, setOpening] = useState({ visible, count: 0 });
+  if (opening.visible !== visible) setOpening({ visible, count: opening.count + (visible ? 1 : 0) });
   const drag = useSheetDismissDrag({ onDismiss: props.onClose, visible, takesTouchDown: false });
   const presentation = useSheetPresentation({ visible, reducedMotion });
   useHardwareBack(visible, props.onClose);
@@ -86,7 +92,7 @@ export function ProjectShotPicker({ visible, ...props }: PickerProps & { visible
             motion.panel,
           ]}
         >
-          <ShotPicks drag={drag} {...props} />
+          <ShotPicks key={opening.count} drag={drag} {...props} />
         </SheetPanel>
       </View>
     </Overlay>
@@ -120,6 +126,7 @@ function ShotPicks({ drag, inProject, room, onAdd, onClose }: PickerProps & { dr
   const more = () => {
     if (hasNextPage && !isFetching && !isError) void fetchNextPage();
   };
+  const isMoreToCome = !isError && (isFetching || hasNextPage || !pages);
   const isShort = shown.length < FILLED;
   useEffect(() => {
     if (isShort && hasNextPage && !isFetching && !isError) void fetchNextPage();
@@ -187,6 +194,9 @@ function ShotPicks({ drag, inProject, room, onAdd, onClose }: PickerProps & { dr
             }}
           />
         )}
+        ListEmptyComponent={isMoreToCome
+          ? <ProfileGridSkeleton columns={columns} gap={GAP} cardWidth={size} cardHeight={size} rows={ROWS_HELD} />
+          : null}
         ListFooterComponent={(
           <View style={{ minHeight: 64, alignItems: 'center', justifyContent: 'center' }}>
             {isError ? (
@@ -196,8 +206,8 @@ function ShotPicks({ drag, inProject, room, onAdd, onClose }: PickerProps & { dr
                 loadingLabel="Loading…"
                 onPress={() => void (pages ? fetchNextPage() : query.refetch())}
               />
-            ) : isFetching || hasNextPage || !pages ? (
-              <ActivityIndicator color={theme.colors.muted} accessibilityLabel="Loading your creations" />
+            ) : isMoreToCome ? (
+              shown.length > 0 ? <ActivityIndicator color={theme.colors.muted} accessibilityLabel="Loading your creations" /> : null
             ) : shown.length === 0 ? (
               <AppText variant="bodySm" color="muted" style={{ textAlign: 'center' }}>{PROJECT_WORDS.noCreations}</AppText>
             ) : null}

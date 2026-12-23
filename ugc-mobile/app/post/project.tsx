@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth';
 import { PROJECT_REFUSALS, projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { draftShot, projectBase, savedFinalCut, savedShot } from '@/lib/post-project-policy/project-draft';
 import { postTogetherDraftState, postTogetherStory, postTogetherVisibility, readProjectIds } from '@/lib/post-together-composer';
+import { newProjectHref } from '@/lib/post-together-selection';
 import { getShowcasePlaybackUrl } from '@/lib/showcase-media';
 
 /**
@@ -23,9 +24,19 @@ export default function ProjectScreen() {
   const chosen = postId ? [] : readProjectIds(params.generationIds);
   // The editor is built anew on the project as it is read again.
   const [reads, setReads] = useState(0);
+  // The account it is open for. A session that ends by itself (signed out on another device) leaves
+  // the editor and what is unsaved in it on screen, to sign in again over; another account's opens anew.
+  const [account, setAccount] = useState(user?.id ?? null);
+  if (user && user.id !== account) setAccount(user.id);
+  const sharesAfterSave = params.shareAfterPublish === '1';
+  // Whole, since going back to a screen gives it the parameters of the address asked for: on any
+  // others the editor would be built anew.
+  const address = postId
+    ? `/post/project?postId=${encodeURIComponent(postId)}${sharesAfterSave ? '&shareAfterPublish=1' : ''}`
+    : newProjectHref(chosen ?? []);
 
   const draftQuery = useQuery({
-    queryKey: ['project-draft', user?.id, chosen?.join(',')],
+    queryKey: ['project-draft', account, chosen?.join(',')],
     enabled: Boolean(user && chosen?.length),
     queryFn: () => api.getPostCreationDraft(chosen!, { project: true }),
     // Read as the editor opens, from the creations as they are now: nothing kept past it, and not
@@ -35,7 +46,7 @@ export default function ProjectScreen() {
     retry: false,
   });
   const postQuery = useQuery({
-    queryKey: ['project-edit', user?.id, postId],
+    queryKey: ['project-edit', account, postId],
     enabled: Boolean(user && postId),
     queryFn: () => api.getOwnerPost(postId!),
     // A saved edit returns to the screen that opened it; a kept copy would reopen on old shots.
@@ -43,7 +54,9 @@ export default function ProjectScreen() {
     staleTime: Infinity,
   });
 
-  if (!user) {
+  // By what was read, not by how the last read went: a Reload that failed left the editor as it was.
+  const isOpen = postId ? Boolean(postQuery.data) : !chosen?.length || Boolean(draftQuery.data);
+  if (!account || (!user && !isOpen)) {
     return (
       <Screen>
         <SectionTitle title="Sign in to make a project." body="A project is made by an account, so it can be yours to edit and take down." />
@@ -77,7 +90,7 @@ export default function ProjectScreen() {
     const cut = savedFinalCut(post.mediaItems);
     return (
       <ProjectComposer
-        key={`${post.id}:${reads}`}
+        key={`${account}:${post.id}:${reads}`}
         initialShots={post.projectShots.map(savedShot)}
         editing={{
           postId: post.id,
@@ -95,9 +108,13 @@ export default function ProjectScreen() {
             },
           } : null,
           base: projectBase(cut, post.projectShots),
-          shareAfterSave: params.shareAfterPublish === '1',
+          shareAfterSave: sharesAfterSave,
         }}
-        onReload={() => void postQuery.refetch().then((read) => { if (read.isSuccess) setReads((count) => count + 1); })}
+        address={address}
+        onReload={() => postQuery.refetch().then((read) => {
+          if (read.isSuccess) setReads((count) => count + 1);
+          return read.isSuccess;
+        })}
       />
     );
   }
@@ -139,10 +156,11 @@ export default function ProjectScreen() {
 
   return (
     <ProjectComposer
-      key={chosen!.join(',')}
+      key={`${account}:${chosen!.join(',')}`}
       initialShots={(draftQuery.data?.items ?? []).map(draftShot)}
       initialLeftOut={draftQuery.data?.leftOut}
       editing={null}
+      address={address}
     />
   );
 }

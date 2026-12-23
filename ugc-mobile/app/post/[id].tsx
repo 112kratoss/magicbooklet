@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@/lib/navigation-hooks';
 import { FileText, Heart, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -61,6 +61,7 @@ import { useHardwareBack } from '@/lib/use-hardware-back';
 import { useInviteShareCapture } from '@/lib/use-invite-share-capture';
 import { useNsfwReveal } from '@/lib/use-nsfw-reveal';
 import { usePostViewLook } from '@/lib/use-post-view-look';
+import { seedProject } from '@/lib/use-project-shots';
 import { useShowcaseSaveMutation } from '@/lib/use-showcase-save-mutation';
 import { getThemedSaveHeartIconProps, getViewerActionSlots, getViewerShareIntent, getViewerStateChip } from '@/lib/viewer-actions';
 import { verticalHitSlop } from '@/lib/hit-target';
@@ -279,9 +280,11 @@ export default function PostScreen() {
   const reveal = useNsfwReveal(item?.id ?? null);
   const revealedPost = reveal.item;
   // As the reel builds a post, its recipe included.
-  const revealedItem = useMemo(() => (
-    revealedPost ? buildImmersiveShowcaseItems(showcaseSource, [revealedPost], user?.id ?? null)[0] ?? null : null
-  ), [revealedPost, showcaseSource, user?.id]);
+  const { until: uncoveredUntil } = reveal;
+  const revealedItem = useMemo(() => {
+    const [built] = revealedPost ? buildImmersiveShowcaseItems(showcaseSource, [revealedPost], user?.id ?? null) : [];
+    return built ? { ...built, uncoveredUntil: uncoveredUntil ?? undefined } : null;
+  }, [revealedPost, showcaseSource, uncoveredUntil, user?.id]);
 
   const displayItem = useMemo(() => {
     if (!item || commentCountOverride == null) return item;
@@ -465,7 +468,7 @@ export default function PostScreen() {
       Array.isArray(params.shot) ? params.shot[0] : params.shot,
       projectOfMedia(item.mediaItems)?.shotCount ?? 0,
     );
-    if (shot !== null) return <Redirect href={projectShotHref(item, shot) as never} />;
+    if (shot !== null) return <ShotOfLink item={item} shot={shot} />;
     return (
       <Redirect
         href={immersiveViewerHref({
@@ -698,6 +701,15 @@ function BackControl({ topInset, shift, hidden = false, left = 0 }: {
       <IconButton icon={BackGlyph} label="Go back" onPress={leavePost} />
     </Animated.View>
   );
+}
+
+/** On to the shot a link names, with the project this page has just read: the shot asks the server nothing. */
+function ShotOfLink({ item, shot }: { item: ImmersivePreviewItem; shot: number }) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  // In the layout pass, which is before the redirect's own effect sends the reader on.
+  useLayoutEffect(() => seedProject(queryClient, item, user?.id), [item, queryClient, user?.id]);
+  return <Redirect href={projectShotHref(item, shot) as never} />;
 }
 
 /**

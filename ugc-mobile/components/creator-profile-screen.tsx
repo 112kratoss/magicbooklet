@@ -246,9 +246,10 @@ export function CreatorProfileScreen({
     return [
       { kind: 'header', key: 'header' },
       { kind: 'tabs', key: 'tabs' },
-      ...(content.length ? content : [{ kind: 'empty', key: 'empty', tab: activeTab } as const]),
+      // Not while the page some are on could not be read: the list ends with another try at it.
+      ...(content.length > 0 || projectsToCome > 0 ? content : [{ kind: 'empty', key: 'empty', tab: activeTab } as const]),
     ];
-  }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage, projectStandIns]);
+  }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage, projectStandIns, projectsToCome]);
   // Named as this tab's posts: when posts arrive or leave above the screen,
   // the list follows the reader's post, and a fold, an unfold, a turn or a
   // change of density brings the reader back to it, each cell drawn before

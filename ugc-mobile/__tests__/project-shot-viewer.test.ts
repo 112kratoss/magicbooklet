@@ -26,6 +26,8 @@ describe('the address of a shot', () => {
     expect(projectShotHref(project(), 2)).toBe(`/post/shots/${POST}?shot=3`);
     expect(projectShotHref(project({ sourceType: 'owner-post' }), 0)).toBe(`/post/shots/${POST}?shot=1&own=1`);
     expect(projectShotHref(project({ isNsfw: true }), 0)).toBe(`/post/shots/${POST}?shot=1&uncovered=1`);
+    // And from which delivery of a feed, for what is done there to count.
+    expect(projectShotHref(project(), 0, '4711')).toBe(`/post/shots/${POST}?shot=1&delivery=4711`);
     expect(shotSharePath(POST, 2)).toBe(`/showcase/${POST}?shot=3`);
   });
 });
@@ -84,19 +86,29 @@ describe('the read of a project', () => {
     await expect(readProject({ getShowcasePost, getOwnerPost: vi.fn() } as never, POST, options)).rejects.toThrow('without its shots');
   });
 
-  it('is kept for the shot it opens, never a mature one, and never over one already read', () => {
+  // Review of #1169, finding 9: the copy from before an edit was kept, and a shot just added opened as Shot 1.
+  it('is kept for the shot it opens as its page drew it, over an older copy too, and never a mature one', () => {
     const cache = new Map<string, unknown>();
+    let writes = 0;
     const queryClient = {
       getQueryData: (key: readonly unknown[]) => cache.get(JSON.stringify(key)),
-      setQueryData: (key: readonly unknown[], value: unknown) => void cache.set(JSON.stringify(key), value),
+      setQueryData: (key: readonly unknown[], value: unknown) => { writes += 1; cache.set(JSON.stringify(key), value); },
     } as never;
     const shots = [{ id: 'shot-1' }] as never;
     seedProject(queryClient, project({ projectShots: shots, isNsfw: true }), 'viewer-1');
     seedProject(queryClient, project(), 'viewer-1');
     expect(cache.size).toBe(0);
-    const first = project({ projectShots: shots });
-    seedProject(queryClient, first, 'viewer-1');
+    const key = JSON.stringify(projectQueryKey(POST, 'viewer-1', false));
     seedProject(queryClient, project({ projectShots: shots }), 'viewer-1');
-    expect(cache.get(JSON.stringify(projectQueryKey(POST, 'viewer-1', false)))).toBe(first);
+    const drawn = project({ projectShots: [{ id: 'shot-1' }, { id: 'shot-2' }] as never });
+    seedProject(queryClient, drawn, 'viewer-1');
+    expect(cache.get(key)).toBe(drawn);
+    // One that came with no shots leaves the read to ask for them.
+    seedProject(queryClient, project({ projectShots: [] }), 'viewer-1');
+    expect(cache.get(key)).toBe(drawn);
+    // The page's own read is the copy there: it is not written again, which would call it fresh.
+    writes = 0;
+    seedProject(queryClient, drawn, 'viewer-1');
+    expect(writes).toBe(0);
   });
 });

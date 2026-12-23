@@ -491,6 +491,8 @@ describe('viewer unlock entitlement and state', () => {
       expect(detail).toMatchObject({
         title: 'Purchased recipe', summary: 'Purchased summary', previewText: 'Purchased preview',
         currentResources: null, hasNewerRevision: false, detached: false,
+        // Its media say nothing of shots, so the read does.
+        isProject: true,
       });
       expect(detail?.mediaItems.map((item) => item.mediaKey)).toEqual(['proof-one', 'proof-two']);
     });
@@ -500,7 +502,11 @@ describe('viewer unlock entitlement and state', () => {
       expect(await inPrivate({ isProject: true }, { post_visibility: 'unlisted' })).toMatchObject(asItStands);
       // With every shot: its recipe names each of them.
       expect(loadMediaItems).toHaveBeenLastCalledWith(expect.anything(), ['post-1'], { wholeProjects: true });
-      expect(await inPrivate({ isProject: false })).toMatchObject(asItStands);
+      expect(await inPrivate({ isProject: false })).toMatchObject({ ...asItStands, isProject: false });
+      loadMediaItems.mockResolvedValue(new Map([['post-1', [{ id: 'shot', mediaKey: 'shot', projectRole: 'shot' }]]]));
+      expect(await getViewerUnlockDetail({
+        adminSupabase: adminClient(liveProjection(), purchasedProofMedia, TAKEN_PROJECT) as never, unlockId: UNLOCK_ID, viewerUserId: 'buyer-1',
+      })).toMatchObject({ isProject: true });
     });
   });
 

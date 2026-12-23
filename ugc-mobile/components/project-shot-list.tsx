@@ -94,7 +94,8 @@ type ShotListProps = {
 export function ProjectShotList(props: ShotListProps) {
   const { fontScale } = useWindowDimensions();
   const scale = Math.max(1, Math.min(fontScale || 1, MAX_FONT_SCALE));
-  const field = Math.round(24 * scale) + 16;
+  // As tall as a finger needs, with its text at the ordinary size.
+  const field = Math.round(24 * scale) + 20;
   const label = Math.round(16 * scale) + 4;
   // The rows are drawn anew at another text size: where each stands is counted in them.
   return <ShotRows key={field} {...props} field={field} label={label} />;
@@ -105,7 +106,7 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
   field: number;
   label: number;
 }) {
-  const rowHeight = field + label + 16;
+  const rowHeight = field + label + 12;
   const step = rowHeight + ROW_GAP;
   const count = shots.length;
   const frame = shotFrame(shots);
@@ -177,6 +178,16 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
     onHeld(false);
     if (to !== from) onMove(key, to);
   }, [onHeld, onMove, ticker]);
+  // A row in the hand that goes from the list, its X pressed by another finger, takes its gesture
+  // with it: nothing else would end the hold.
+  const isHoldGone = hold !== null && order[hold.key] === undefined;
+  useLayoutEffect(() => {
+    if (!isHoldGone) return;
+    held.set('');
+    ticker.setActive(false);
+    setHold(null);
+    onHeld(false);
+  }, [held, isHoldGone, onHeld, ticker]);
   const drag = useMemo(
     () => ({ places, laidOut, held, raised, heldTop, finger, grab, offset, follow, take, letGo }),
     [finger, follow, grab, held, heldTop, laidOut, letGo, offset, places, raised, take],
@@ -186,8 +197,11 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
     if (input) inputsRef.current.set(key, input);
     else inputsRef.current.delete(key);
   }, []);
+  // Read from here, so that a letter typed draws its own row alone.
+  const latestShots = useRef(shots);
+  useLayoutEffect(() => { latestShots.current = shots; }, [shots]);
   const goOn = useCallback((index: number) => {
-    const next = shots[index + 1];
+    const next = latestShots.current[index + 1];
     if (!next) {
       Keyboard.dismiss();
       return;
@@ -196,7 +210,7 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
     input?.focus();
     // It rests on its start there (`TITLE_START`), and is written on from its end.
     if (Platform.OS === 'android') input?.setSelection(next.title.length, next.title.length);
-  }, [shots]);
+  }, []);
 
   // Shots just added come into view at the end of the list, which may be thirty rows down.
   const listRef = useAnimatedRef<View>();
@@ -366,7 +380,6 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
           borderWidth: 1,
           borderColor: isHeld ? theme.colors.primary : theme.colors.borderSubtle,
           backgroundColor: isHeld ? theme.colors.surfaceStrong : theme.colors.surface,
-          boxShadow: isHeld ? theme.shadow.panel.boxShadow : undefined,
         }}
       >
         <View

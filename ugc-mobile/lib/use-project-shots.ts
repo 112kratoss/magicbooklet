@@ -93,11 +93,13 @@ export function useProjectShots(item: ImmersivePreviewItem | null, active: boole
 
 /**
  * Keeps a project whose shots came with its item where the full-screen shot reads it, so opening
- * one asks the server nothing. Never a mature one: what its reader uncovered stays out of the
- * query cache (`useNsfwReveal`), and goes over by hand (`lib/project-shot-viewer.ts`).
+ * one asks the server nothing. It takes the place of an older copy, whose shots are not the ones
+ * pressed. Never a mature one: what its reader uncovered stays out of the query cache
+ * (`useNsfwReveal`), and goes over by hand (`lib/project-shot-viewer.ts`).
  */
 export function seedProject(queryClient: Pick<QueryClient, 'getQueryData' | 'setQueryData'>, item: ImmersivePreviewItem, viewerId: string | null | undefined) {
-  if (!item.projectShots || !item.showcasePostId || item.isNsfw) return;
+  if (!item.projectShots?.length || !item.showcasePostId || item.isNsfw) return;
   const queryKey = projectQueryKey(item.showcasePostId, viewerId, item.sourceType === 'owner-post');
-  if (!queryClient.getQueryData(queryKey)) queryClient.setQueryData(queryKey, item);
+  // Read there itself, it is that copy: written again, it would count as just read.
+  if (queryClient.getQueryData(queryKey) !== item) queryClient.setQueryData(queryKey, item);
 }

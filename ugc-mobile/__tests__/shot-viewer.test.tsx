@@ -12,8 +12,12 @@ const state = vi.hoisted(() => ({
   scrollToIndex: vi.fn(),
   scrollToOffset: vi.fn(),
   share: vi.fn(async () => ({ action: 'sharedAction' })),
-  recipe: { bundle: null as unknown, unlock: null as unknown },
+  api: { shareShowcasePost: vi.fn(async () => null), recordShowcaseFeedEvent: vi.fn(async () => null) },
+  recipe: { bundle: null as unknown, unlock: null as unknown, query: { isError: false, isFetching: false, refetch: vi.fn() } },
+  requestRecipe: vi.fn(),
   remixShot: vi.fn(),
+  onRemixStarted: undefined as undefined | (() => void),
+  returnTo: '',
   isReduced: false,
   os: 'ios',
   isFocused: true,
@@ -55,8 +59,9 @@ vi.mock('@/components/ui', () => {
 });
 vi.mock('@/lib/env', () => ({ env: { siteUrl: 'https://example.test' } }));
 vi.mock('@/lib/use-post-recipe', () => ({ usePostRecipe: () => state.recipe }));
-vi.mock('@/lib/use-bundle-unlock', () => ({ useBundleUnlock: () => ({ request: vi.fn(), isPending: false, shortfall: 0, priceLabel: null, shortfallMessage: null, error: null }) }));
-vi.mock('@/lib/use-shot-remix', () => ({ useShotRemix: () => ({ remixShot: state.remixShot, startingId: null }) }));
+vi.mock('@/lib/use-bundle-unlock', () => ({ useBundleUnlock: () => ({ request: state.requestRecipe, isPending: false, shortfall: 0, priceLabel: null, shortfallMessage: null, error: null }) }));
+vi.mock('@/lib/use-shot-remix', () => ({ useShotRemix: (returnTo: string, onStarted?: () => void) => { state.onRemixStarted = onStarted; state.returnTo = returnTo; return { remixShot: state.remixShot, startingId: null }; } }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ api: state.api, user: { id: 'viewer-1' } }) }));
 vi.mock('@/lib/copy-to-clipboard', () => ({ copyToClipboard: vi.fn() }));
 
 import { ShotViewer } from '@/components/shot-viewer';
@@ -65,7 +70,7 @@ import type { ShowcaseMediaItem } from '@/lib/types';
 
 const POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const project = (over: Partial<ImmersivePreviewItem> = {}) => ({
-  id: POST, showcasePostId: POST, source: 'showcase-feed', sourceType: 'showcase', title: 'King of Anime', remixAccess: 'open', ...over,
+  id: POST, showcasePostId: POST, source: 'showcase-feed', sourceType: 'showcase', title: 'King of Anime', remixAccess: 'open', canShare: true, sharePath: `/showcase/${POST}`, ...over,
 }) as ImmersivePreviewItem;
 const shots = Array.from({ length: 5 }, (_, index) => ({
   id: `shot-${index + 1}`, mediaKey: `key-${index + 1}`, url: `https://cdn.example/${index + 1}.mp4`, mediaKind: 'video', width: 1920, height: 1080, projectRole: 'shot',
@@ -76,9 +81,22 @@ const shots = Array.from({ length: 5 }, (_, index) => ({
 let tree: renderer.ReactTestRenderer;
 const onClose = vi.fn();
 const onIndexChange = vi.fn();
-function open(initialIndex: number, over: Partial<ImmersivePreviewItem> = {}) {
-  act(() => { tree = renderer.create(<ShotViewer project={project(over)} shots={shots} initialIndex={initialIndex} onClose={onClose} onIndexChange={onIndexChange} />); });
+const viewer = (initialIndex: number, over: Partial<React.ComponentProps<typeof ShotViewer>> = {}) => (
+  <ShotViewer project={project()} shots={shots} initialIndex={initialIndex} onClose={onClose} onIndexChange={onIndexChange} {...over} />
+);
+function open(initialIndex: number, over: Partial<ImmersivePreviewItem> = {}, props: Partial<React.ComponentProps<typeof ShotViewer>> = {}) {
+  act(() => { tree = renderer.create(viewer(initialIndex, { project: project(over), ...props })); });
 }
+const remixes = () => all('primary-button').map((node) => node.props.label);
+const offers = () => all('page').find((entry) => entry.props.at === 0)!.findAll((node) => String(node.type) === 'secondary-button');
+/** The recipe as its read stands: not in yet, refused, or answered to someone with it or without. */
+const recipe = (read: 'loading' | 'failed' | 'locked' | 'taken') => {
+  state.recipe = {
+    unlock: { postId: POST, resourceId: 'recipe-1', accessMode: 'free', priceLabel: 'Free' },
+    bundle: read === 'loading' || read === 'failed' ? undefined : { viewerCanAccess: read === 'taken', resources: read === 'taken' ? { items: [] } : null },
+    query: { isError: read === 'failed', isFetching: read === 'loading', refetch: vi.fn() },
+  };
+};
 const all = (type: string) => tree.root.findAll((node) => String(node.type) === type);
 const place = () => all('view').find((node) => node.props.accessibilityRole === 'adjustable')!;
 const land = (index: number) => act(() => { all('pager')[0]!.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: index * 390 } } }); });
@@ -87,7 +105,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   state.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
-  state.recipe = { bundle: null, unlock: null };
+  state.recipe = { bundle: null, unlock: null, query: { isError: false, isFetching: false, refetch: vi.fn() } };
   state.isReduced = false;
   state.os = 'ios';
   state.isFocused = true;
@@ -141,6 +159,7 @@ describe('a shot, full screen', () => {
         { type: 'prompt', textContent: 'The second words', scope: { kind: 'media', mediaKeys: ['key-2'] } },
       ] } },
       unlock: null,
+      query: { isError: false, isFetching: false, refetch: vi.fn() },
     };
     open(1);
     act(() => { vi.runAllTimers(); });
@@ -154,20 +173,110 @@ describe('a shot, full screen', () => {
     expect(all('primary-button')).toHaveLength(0);
   });
 
-  it('shares its own link, which a creator’s own private project has none of', () => {
+  const share = () => act(async () => { all('icon-button').find((node) => node.props.label === 'Share this shot')!.props.onPress(); });
+
+  it('shares its own link, which a creator’s own private project has none of', async () => {
     open(1);
-    const share = () => act(() => { all('icon-button').find((node) => node.props.label === 'Share this shot')!.props.onPress(); });
     const link = `https://example.test/showcase/${POST}?shot=2&s=showcase-reel`;
-    share();
+    await share();
     expect(state.share).toHaveBeenLastCalledWith({ url: link });
     // Android sends words, so the shot's name goes with its link.
     state.os = 'android';
-    share();
+    await share();
     expect(JSON.stringify(state.share.mock.lastCall)).toContain('The arrival · King of Anime');
     expect(JSON.stringify(state.share.mock.lastCall)).toContain(link);
     act(() => tree.unmount());
-    open(1, { sourceType: 'owner-post' });
+    open(1, { sourceType: 'owner-post', source: 'profile-posts', sharePath: null });
     expect(all('icon-button').map((node) => node.props.label)).toEqual(['Back to the project']);
+    act(() => tree.unmount());
+    // Their public one has a link, opened from Profile too (review of #1169, finding 16).
+    open(1, { sourceType: 'owner-post', source: 'profile-posts' });
+    await share();
+    expect(JSON.stringify(state.share.mock.lastCall)).toContain(`/showcase/${POST}?shot=2&s=my-creations`);
+  });
+
+  // Finding 12: a project's shares and remixes were counted nowhere, so it trended for none of them.
+  it('counts a share and a started remix for the project, and for the feed that dealt it', async () => {
+    open(1, {}, { deliveryId: '4711' });
+    // Signing in on the way comes back to the same address, that feed with it.
+    expect(state.returnTo).toBe(`/post/shots/${POST}?shot=2&delivery=4711`);
+    await share();
+    expect(state.api.shareShowcasePost.mock.calls).toEqual([[POST, { sourceSurface: 'showcase-reel' }]]);
+    act(() => { state.onRemixStarted!(); });
+    expect(state.api.recordShowcaseFeedEvent.mock.calls.map(([event]: unknown[]) => event)).toEqual(['share', 'remix_start'].map((eventType) => (
+      expect.objectContaining({ postId: POST, deliveryId: '4711', eventType, sourceSurface: 'showcase-reel', clientEventId: expect.any(String) })
+    )));
+    act(() => tree.unmount());
+    vi.clearAllMocks();
+
+    // From a link there was no feed. A sheet put away shared nothing, and Android cannot say.
+    open(1);
+    act(() => { state.onRemixStarted!(); });
+    await share();
+    expect(state.api.recordShowcaseFeedEvent).not.toHaveBeenCalled();
+    expect(state.api.shareShowcasePost).toHaveBeenCalledOnce();
+    state.share.mockResolvedValueOnce({ action: 'dismissedAction' });
+    await share();
+    state.os = 'android';
+    await share();
+    expect(state.api.shareShowcasePost).toHaveBeenCalledOnce();
+  });
+
+  // Finding 7: with its recipe taken, a mature project offered a Remix the server always refuses.
+  it('offers Remix as the server does, whatever recipe its viewer has', () => {
+    recipe('taken');
+    for (const [over, offered] of [
+      [{ remixAccess: 'open' }, true],
+      [{ remixAccess: 'free-unlock' }, true],
+      [{ remixAccess: null, isNsfw: true }, false],
+      // The creator's own read says nothing of it: they make the shot again from their creation.
+      [{ remixAccess: undefined, sourceType: 'owner-post' }, true],
+    ] as [Partial<ImmersivePreviewItem>, boolean][]) {
+      open(0, over);
+      expect(remixes(), JSON.stringify(over)).toEqual(offered ? ['Remix with Kling 4.5'] : []);
+      act(() => tree.unmount());
+    }
+    open(0);
+  });
+
+  // Finding 11: people who had the recipe, and its creator, were asked to take it while it was read.
+  it('offers its exact prompt to someone known to be without the recipe', () => {
+    for (const [read, expected] of [
+      ['loading', []],
+      ['taken', []],
+      ['locked', ['See the exact prompt · Free']],
+      ['failed', ['Could not read its prompt. Try again']],
+    ] as const) {
+      recipe(read);
+      open(0);
+      expect(offers().map((node) => node.props.label), read).toEqual(expected);
+      act(() => { offers()[0]?.props.onPress(); });
+      expect(state.requestRecipe).toHaveBeenCalledTimes(read === 'locked' || read === 'failed' ? 1 : 0);
+      expect(state.recipe.query.refetch).toHaveBeenCalledTimes(read === 'failed' ? 1 : 0);
+      act(() => tree.unmount());
+    }
+    open(0);
+  });
+
+  // Finding 6: shots taken out while the last one was watched brought down the screen.
+  it('stays on its shot through a project read again, and on the last there is where that shot has gone', () => {
+    open(3);
+    act(() => { vi.runAllTimers(); });
+    // One taken out before it: the same shot, a place earlier.
+    act(() => { tree.update(viewer(3, { shots: shots.filter((shot) => shot.id !== 'shot-1') })); });
+    expect(place().props.accessibilityLabel).toBe('Shot 3 of 4');
+    expect(state.scrollToOffset).toHaveBeenLastCalledWith({ offset: 780, animated: false });
+    expect(onIndexChange).toHaveBeenLastCalledWith(2);
+
+    act(() => { tree.update(viewer(3, { shots: shots.slice(0, 2) })); });
+    expect(place().props.accessibilityLabel).toBe('Shot 2 of 2');
+    expect(state.scrollToOffset).toHaveBeenLastCalledWith({ offset: 390, animated: false });
+    expect(remixes()).toEqual(['Remix with Kling 4.5']);
+
+    // The same shots again move nothing.
+    state.scrollToOffset.mockClear();
+    act(() => { tree.update(viewer(3, { shots: [...shots.slice(0, 2)] })); });
+    expect(state.scrollToOffset).not.toHaveBeenCalled();
   });
 
   // Seen on the emulator in light, 2026-12-23: a page over it had a white clock on a light ground.

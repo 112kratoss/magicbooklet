@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   identity: vi.fn(),
   share: vi.fn(),
   invalidated: vi.fn(async () => undefined),
+  invalidatedEdit: vi.fn(async () => undefined),
   lanes: vi.fn(async () => undefined),
   clearSelection: vi.fn(),
   pickMediaList: vi.fn(),
@@ -84,9 +85,9 @@ vi.mock('@/components/project-final-cut', () => ({ ProjectFinalCut: (props: Mock
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ api: state.api, user: state.user }) }));
 vi.mock('@/lib/dialog', () => ({ showConfirmDialog: state.confirm, showMessageDialog: state.message }));
 vi.mock('@/lib/env', () => ({ env: { siteUrl: 'https://example.test' } }));
-vi.mock('@/lib/creation-publish', () => ({ invalidatePostCaches: state.invalidated, MATURE_POST_LABEL: 'Mature', MATURE_POST_DETAIL: 'Covered' }));
+vi.mock('@/lib/creation-publish', () => ({ invalidatePostCaches: state.invalidated, invalidateEditedPostCaches: state.invalidatedEdit, MATURE_POST_LABEL: 'Mature', MATURE_POST_DETAIL: 'Covered' }));
 vi.mock('@/lib/showcase-feed-lane-refresh', () => ({ applyEditedPostToShowcaseFeedLanes: state.lanes }));
-vi.mock('@/lib/post-together-selection', () => ({ clearPostTogetherSelection: state.clearSelection }));
+vi.mock('@/lib/post-together-selection', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/post-together-selection')>(), clearPostTogetherSelection: state.clearSelection }));
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 390, inset: 0 }) }));
 vi.mock('@/lib/media', () => ({
   assetDurationSeconds: (ms: number) => ms / 1000,
@@ -134,11 +135,14 @@ let client: QueryClient;
 /** Lets the reads, the saves and their follow-ups settle. */
 const settle = () => act(async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+const screen = () => <QueryClientProvider client={client}><ProjectScreen /></QueryClientProvider>;
 async function open(params: Record<string, string>) {
   state.params = params;
-  act(() => { tree = renderer.create(<QueryClientProvider client={client}><ProjectScreen /></QueryClientProvider>); });
+  act(() => { tree = renderer.create(screen()); });
   await settle();
 }
+/** The editor's screen goes: its creator left it. */
+const goAway = () => act(() => { tree.update(<QueryClientProvider client={client}><></></QueryClientProvider>); });
 const all = (type: string) => tree.root.findAll((node) => String(node.type) === type);
 const one = (type: string) => all(type)[0]!;
 const press = async (type: string, label: string) => {
@@ -160,9 +164,10 @@ const undoBar = () => tree.root.findAll((node) => String(node.type) === 'view' &
 const failure = () => all('status-block')[0]?.props as { title: string; body: string } | undefined;
 const sentForm = (call = 0) => Object.fromEntries((state.api.createPost.mock.calls[call]![0] as FormData).entries()) as Record<string, string>;
 const cut = () => one('final-cut').props.finalCut as unknown as FinalCutHandle;
+const picker = () => one('shot-picker').props as unknown as { visible: boolean; onAdd: (ids: string[]) => Promise<string | null>; onClose: () => void };
 const add = async (ids: string[]) => {
   let refused: string | null = null;
-  await act(async () => { refused = await (one('shot-picker').props.onAdd as (ids: string[]) => Promise<string | null>)(ids); });
+  await act(async () => { refused = await picker().onAdd(ids); });
   return refused;
 };
 
@@ -318,6 +323,40 @@ describe('the shots', () => {
     expect(shots()).toEqual([A]);
   });
 
+  // Review of #1169, finding 5: the shots landed after Close, or were lost with a save pressed meanwhile.
+  it('lets go of an add whose sheet was closed, and leaves the sheet opened since alone', async () => {
+    await open({ generationIds: A });
+    await press('secondary-button', 'Add shots');
+    let arrive: (draft: unknown) => void = () => undefined;
+    state.api.getPostCreationDraft.mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    let late: Promise<string | null> = Promise.resolve('');
+    act(() => { late = picker().onAdd([B]); });
+    act(() => picker().onClose());
+    expect(picker().visible).toBe(false);
+    await press('secondary-button', 'Add shots');
+    await act(async () => { arrive({ success: true, items: [item(B)], suggestedTitle: '' }); });
+    await settle();
+    expect(await late).toBeNull();
+    expect(shots()).toEqual([A]);
+    expect(undoBar()).toBeUndefined();
+    expect(picker().visible).toBe(true);
+
+    expect(await add([B])).toBeNull();
+    expect(shots()).toEqual([A, B]);
+    expect(picker().visible).toBe(false);
+  });
+
+  // Finding 22: a letter in one title drew all fifty rows again.
+  it('hands its list the same callbacks while a title is typed', async () => {
+    await open({ generationIds: `${A},${B}` });
+    const { onMove, onTitle, onRemove } = list();
+    act(() => onTitle(B, 'The fall'));
+    expect(list()).toMatchObject({ onMove, onTitle, onRemove });
+    // And they speak of the list as it is by then.
+    act(() => onRemove(B));
+    expect(undoBar()!.findAll((node) => String(node.type) === 'pressable')[0]!.props.accessibilityLabel).toBe('Undo: Removed The fall');
+  });
+
   it('puts a removed shot back in its place, with what was typed since elsewhere', async () => {
     await open({ generationIds: `${A},${B},${C}` });
     act(() => list().onTitle(B, 'The fall'));
@@ -378,6 +417,20 @@ describe('the final cut', () => {
     expect(JSON.parse(sentForm().finalCut!)).toEqual({ storagePath: 'staged/cut.mp4', originalName: 'cut.mp4', contentType: 'video/mp4', durationSeconds: 177 });
   });
 
+  // Finding 10: up to 250 MB went up for an editor nobody was in.
+  it('is asked about from the moment one is chosen, and stays down if the editor is left before the phone hands it over', async () => {
+    let handOver: (files: unknown[]) => void = () => undefined;
+    state.pickMediaList.mockImplementation(() => new Promise((resolve) => { handOver = resolve; }));
+    await open({ generationIds: A });
+    expect(state.navigation.prevent).toBe(false);
+    act(() => cut().pick());
+    expect(state.navigation.prevent).toBe(true);
+    goAway();
+    await act(async () => { handOver([file]); });
+    await settle();
+    expect(state.uploadPickedMedia).not.toHaveBeenCalled();
+  });
+
   it('is offered to go up again when it did not, or when the server cannot use it', async () => {
     state.pickMediaList.mockResolvedValue([file]);
     state.uploadPickedMedia.mockRejectedValueOnce(new Error('The connection was lost.')).mockResolvedValue({ storagePath: 'staged/cut.mp4', fileName: 'cut.mp4', mimeType: 'video/mp4' });
@@ -421,6 +474,7 @@ describe('changing a project', () => {
       isNsfw: false,
     });
     expect(state.lanes).toHaveBeenCalledWith(client, state.api, POST, 'public');
+    expect(state.invalidatedEdit).toHaveBeenCalledWith(client, 'creator-1', POST);
     expect(state.router.back).toHaveBeenCalledOnce();
     expect(state.router.replace).not.toHaveBeenCalled();
   });
@@ -459,6 +513,28 @@ describe('changing a project', () => {
     await press('secondary-button', 'Reload');
     expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Reload this project?', destructive: true }));
     expect(shots()).toEqual(['m1:The arrival']);
+    expect(failure()).toBeUndefined();
+  });
+
+  // Finding 21: they had agreed to lose their changes, and nothing happened.
+  it('says when a reload did not come through, with the changes still there', async () => {
+    state.api.saveProject.mockRejectedValue(new ApiError('This project was changed somewhere else.', 409, {}, undefined, 'PROJECT_CHANGED'));
+    await open({ postId: POST });
+    act(() => list().onRemove('m1'));
+    await pressSave();
+    state.api.getOwnerPost.mockRejectedValueOnce(new ApiError('Down', 500));
+    await press('secondary-button', 'Reload');
+    expect(failure()).toMatchObject({ title: 'Could not reload this project', body: 'Check your connection, then try again.' });
+    expect(shots()).toEqual(['m2']);
+    // Nor does a session that ends now take them: the read failed, and the editor is open all the same.
+    state.user = null;
+    act(() => { tree.update(screen()); });
+    expect(shots()).toEqual(['m2']);
+    state.user = { id: 'creator-1' };
+    act(() => { tree.update(screen()); });
+    expect(all('secondary-button').find((node) => node.props.label === 'Reload')!.props.loading).toBe(false);
+    await press('secondary-button', 'Reload');
+    expect(shots()).toEqual(['m1:The arrival', 'm2']);
     expect(failure()).toBeUndefined();
   });
 
@@ -516,7 +592,7 @@ describe('leaving the editor', () => {
     expect(save().loading).toBe(true);
     await leave();
     expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Leave while it saves?' }));
-    act(() => { tree.update(<QueryClientProvider client={client}><></></QueryClientProvider>); });
+    goAway();
     await act(async () => { refuse(new ApiError('The connection was lost.', 0)); });
     await settle();
     expect(state.message).toHaveBeenCalledWith({ title: 'Your project was not saved', message: 'The connection was lost.' });
@@ -531,7 +607,7 @@ describe('leaving the editor', () => {
       write('Title', 'King of Anime, part 1');
       await pressSave();
       await leave();
-      act(() => { tree.update(<QueryClientProvider client={client}><></></QueryClientProvider>); });
+      goAway();
       await act(async () => { done({ success: true, postId: POST, visibility: 'public', ...answer }); });
       await settle();
     };
@@ -559,5 +635,126 @@ describe('leaving the editor', () => {
     await act(async () => { answer(false); });
     await settle();
     expect(state.router.back).toHaveBeenCalledOnce();
+  });
+
+  /** Back pressed while a save is out: the question stays up until `answer`, the save out until `lands` or `fails`. */
+  const askWhileSaving = async (params: Record<string, string>) => {
+    let end = { done: (_answer: unknown) => undefined as void, fail: (_error: Error) => undefined as void };
+    let reply: (leaves: boolean) => void = () => undefined;
+    (params.postId ? state.api.saveProject : state.api.createPost)
+      .mockImplementation(() => new Promise((resolve, reject) => { end = { done: resolve, fail: reject }; }));
+    state.confirm.mockImplementation(() => new Promise((resolve) => { reply = resolve; }));
+    await open(params);
+    write('Title', 'King of Anime, part 1');
+    await pressSave();
+    await leave();
+    const then = async (run: () => void) => { await act(async () => run()); await settle(); };
+    return {
+      lands: () => then(() => end.done({ success: true, postId: POST, visibility: 'private' })),
+      fails: (error: Error = new ApiError('The connection was lost.', 0)) => then(() => end.fail(error)),
+      answer: (leaves: boolean) => then(() => reply(leaves)),
+    };
+  };
+
+  // Finding 1: the failure was written on the page behind the question, and Leave took the page and the changes with it.
+  it('tells of a save that failed behind the question once it is answered, wherever they are then', async () => {
+    const left = await askWhileSaving({ postId: POST });
+    await left.fails();
+    expect(failure()).toBeUndefined();
+    await left.answer(true);
+    expect(state.navigation.dispatchSync).toHaveBeenCalledOnce();
+    expect(state.message).toHaveBeenCalledWith({ title: 'Your project was not saved', message: 'The connection was lost.' });
+    act(() => tree.unmount());
+    state.message.mockClear();
+
+    const stayed = await askWhileSaving({ postId: POST });
+    await stayed.fails();
+    await stayed.answer(false);
+    expect(failure()).toMatchObject({ title: 'Could not save this project', body: 'The connection was lost.' });
+    expect(save()).toMatchObject({ loading: false, disabled: false });
+    expect(state.message).not.toHaveBeenCalled();
+  });
+
+  it('tells of one that needed a name and a handle they did not give after leaving', async () => {
+    const putAway = registerPublicIdentityPresenter((done) => done({ status: 'cancelled' }));
+    const left = await askWhileSaving({ generationIds: A });
+    await left.answer(true);
+    goAway();
+    await left.fails(new ApiError('Choose a handle first.', 400, { field: 'profile' }));
+    putAway();
+    expect(state.message).toHaveBeenCalledWith({ title: 'Your project was not saved', message: 'A project everyone can see needs your name and handle.' });
+  });
+
+  // Finding 4: the editor went back by itself as well, over the Leave they had pressed.
+  it('goes once when they choose Leave on a save that has landed', async () => {
+    const editing = await askWhileSaving({ postId: POST });
+    await editing.lands();
+    await editing.answer(true);
+    expect(state.navigation.dispatchSync).toHaveBeenCalledOnce();
+    expect(state.router.back).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+
+    const making = await askWhileSaving({ generationIds: A });
+    await making.lands();
+    await making.answer(true);
+    expect(state.navigation.dispatchSync).toHaveBeenCalledTimes(2);
+    expect(state.router.replace).not.toHaveBeenCalled();
+  });
+
+  // Finding 8: they made a second project while the first was saved, and creations chosen since were let go.
+  it('ends the library’s picks as a project being made of them is left, and none chosen since', async () => {
+    const making = await askWhileSaving({ generationIds: A });
+    expect(state.clearSelection).not.toHaveBeenCalled();
+    await making.answer(true);
+    expect(state.clearSelection).toHaveBeenCalledOnce();
+    await making.lands();
+    expect(state.clearSelection).toHaveBeenCalledOnce();
+  });
+});
+
+// Finding 24: everything typed went with the session.
+describe('a session that ends under the editor', () => {
+  it('leaves the work where it is, to sign in again over and save', async () => {
+    await open({ postId: POST, shareAfterPublish: '1' });
+    write('Title', 'King of Anime, part 1');
+    state.user = null;
+    act(() => { tree.update(screen()); });
+    expect(shots()).toEqual(['m1:The arrival', 'm2']);
+    expect(standing()).toBe('You were signed out');
+    expect(save()).toMatchObject({ label: 'Sign in', disabled: false, loading: false });
+    // Nothing that needs the account is offered meanwhile.
+    expect(all('secondary-button').find((node) => node.props.label === 'Add shots')!.props.disabled).toBe(true);
+    await pressSave();
+    expect(state.api.saveProject).not.toHaveBeenCalled();
+    // The whole address: going back to a screen gives it the parameters asked for, and this one is built by them.
+    expect(state.router.push).toHaveBeenCalledWith({ pathname: '/auth', params: { returnTo: `/post/project?postId=${POST}&shareAfterPublish=1` } });
+
+    state.user = { id: 'creator-1' };
+    act(() => { tree.update(screen()); });
+    await settle();
+    expect(state.api.getOwnerPost).toHaveBeenCalledOnce();
+    await pressSave();
+    expect(state.api.saveProject.mock.calls[0]![1]).toMatchObject({ title: 'King of Anime, part 1' });
+  });
+
+  it('shows another account nothing of it', async () => {
+    await open({ generationIds: `${B},${A}` });
+    write('Title', 'King of Anime');
+    state.user = null;
+    act(() => { tree.update(screen()); });
+    await pressSave();
+    expect(state.router.push).toHaveBeenCalledWith({ pathname: '/auth', params: { returnTo: `/post/project?generationIds=${B},${A}` } });
+    state.user = { id: 'creator-2' };
+    act(() => { tree.update(screen()); });
+    await settle();
+    expect(all('text-input').map((node) => node.props.value)).toEqual(['', '']);
+  });
+
+  it('asks for an account where none was signed in', async () => {
+    state.user = null;
+    await open({ postId: POST });
+    expect(all('shot-list')).toHaveLength(0);
+    expect(one('section-title').props.title).toBe('Sign in to make a project.');
+    expect(state.api.getOwnerPost).not.toHaveBeenCalled();
   });
 });

@@ -36,7 +36,15 @@ export function useFinalCut(initial: SavedFinalCut | null) {
   // The phone's own picker is open, or is still handing the file over: a save waits for it too.
   const [isPicking, setIsPicking] = useState(false);
   const uploadRef = useRef<AbortController | null>(null);
-  useEffect(() => () => uploadRef.current?.abort(), []);
+  // The editor was left: what goes up for it stops, and a file the phone still hands over never starts.
+  const isGone = useRef(false);
+  useEffect(() => {
+    isGone.current = false;
+    return () => {
+      isGone.current = true;
+      uploadRef.current?.abort();
+    };
+  }, []);
 
   const upload = (file: ImagePickerAsset, view: FinalCutView) => {
     uploadRef.current?.abort();
@@ -84,7 +92,7 @@ export function useFinalCut(initial: SavedFinalCut | null) {
     setRefusal(null);
     setIsPicking(true);
     void pickMediaList('mixed').then(([file]) => {
-      if (!file) return;
+      if (!file || isGone.current) return;
       const refused = getPostMediaPickRefusal(file);
       if (refused) {
         setRefusal(refused);
@@ -130,7 +138,7 @@ export function useFinalCut(initial: SavedFinalCut | null) {
     ));
   };
 
-  return { cut, saved, changed: cut !== saved, isPicking, refusal, pick, retry, remove, restore, refuse };
+  return { cut, saved, changed: cut !== saved || isPicking, isPicking, refusal, pick, retry, remove, restore, refuse };
 }
 
 export type FinalCutHandle = ReturnType<typeof useFinalCut>;

@@ -125,6 +125,11 @@ export interface ViewerUnlockDetail extends ViewerUnlockPayment {
   post: PostResourceBundleDetail['post'] | null;
   /** Full proof-media order and stable keys power per-output resource scopes. */
   mediaItems: ShowcaseMediaItem[];
+  /**
+   * The post is a project, so its prompts are each named by their shot. Said here because the media
+   * of a version its holder took name none.
+   */
+  isProject: boolean;
 }
 
 function normalizeOptionalText(value: string | null | undefined): string | null {
@@ -377,6 +382,7 @@ export async function getViewerUnlockDetail({
       ? { ...liveDetail.post, mediaPreviewUrl: mediaItems[0]?.previewUrl ?? null }
       : null,
     mediaItems,
+    isProject: keepsTakenVersion || currentMediaItems.some((item) => item.projectRole),
   };
 }
 

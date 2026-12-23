@@ -819,6 +819,19 @@ describe('the Projects tab', () => {
     expect(tileLabels(tree)).toHaveLength(1);
     expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(2);
   });
+
+  // Review of #1169, finding 14.
+  it('never says there are none while the page they are on could not be read', async () => {
+    mocks.api.getCreatorProfile.mockImplementation(async (_name: string, page?: { offset?: number }) => {
+      if ((page?.offset ?? 0) > 0) throw new Error('offline');
+      return creatorPage({ stats: stats(1), pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 24, limit: 24, offset: 0 } });
+    });
+    const tree = await renderScreen(newQueryClient());
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(tree.toJSON())).not.toContain('No projects yet');
+  });
 });
 
 describe('a page opened from a post of theirs', () => {

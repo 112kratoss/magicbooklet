@@ -12,8 +12,9 @@ const POST = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const state = vi.hoisted(() => ({
   params: {} as Record<string, string | undefined>,
   router: { back: vi.fn(), replace: vi.fn(), push: vi.fn(), setParams: vi.fn(), canGoBack: vi.fn(() => true) },
-  auth: { api: { getShowcasePost: vi.fn(), getOwnerPost: vi.fn() }, user: { id: 'viewer-1' } as { id: string; email?: string } | null },
+  auth: { api: { getShowcasePost: vi.fn(), getOwnerPost: vi.fn() }, user: { id: 'viewer-1' } as { id: string; email?: string } | null, isLoading: false },
   appState: null as null | ((next: string) => void),
+  isFocused: true,
 }));
 
 vi.mock('expo-router', () => ({
@@ -28,20 +29,24 @@ vi.mock('react-native', () => ({
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 47, right: 0, bottom: 34, left: 0 }) }));
-vi.mock('@/components/shot-viewer', () => ({ ShotViewer: (props: MockProps) => React.createElement('viewer', props) }));
+vi.mock('@/components/shot-viewer', () => ({
+  ShotGround: ({ children }: MockProps) => React.createElement('ground', null, children),
+  ShotViewer: (props: MockProps) => React.createElement('viewer', props),
+}));
 vi.mock('@/components/ui', () => {
   const host = (tag: string) => ({ children, ...props }: MockProps) => React.createElement(tag, props, children);
   return { AppText: host('app-text'), IconButton: host('icon-button'), SecondaryButton: host('secondary-button') };
 });
 vi.mock('@/lib/auth', () => ({ useAuth: () => state.auth }));
 vi.mock('@/lib/immersive-preview-source-data', () => ({ readCachedProfile: () => undefined }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => state.isFocused }));
 vi.mock('@/lib/platform-glyphs', () => ({ BackGlyph: 'back' }));
 vi.mock('@/lib/use-content-frame', () => ({ useScreenSideInsets: () => ({ left: 0, right: 0 }) }));
 
 import ProjectShotScreen from '../app/post/shots/[id]';
 import { ApiError } from '@/lib/api-client';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { forgetUncoveredProject, handOverUncoveredProject, UNCOVERED_PROJECT_MS } from '@/lib/project-shot-viewer';
+import { forgetUncoveredProject, handOverUncoveredProject } from '@/lib/project-shot-viewer';
 
 /** The screen of one shot (owner, 2026-12-23): what it reads, and where it goes when there is none. */
 
@@ -59,9 +64,10 @@ const answer = (over: Record<string, unknown> = {}) => ({
 let client: QueryClient;
 let tree: renderer.ReactTestRenderer;
 const all = (type: string) => tree.root.findAll((node) => String(node.type) === type);
+const screen = () => <QueryClientProvider client={client}><ProjectShotScreen /></QueryClientProvider>;
 const open = async (params: Record<string, string | undefined>) => {
   state.params = { id: POST, ...params };
-  act(() => { tree = renderer.create(<QueryClientProvider client={client}><ProjectShotScreen /></QueryClientProvider>); });
+  act(() => { tree = renderer.create(screen()); });
   await act(async () => { await vi.advanceTimersByTimeAsync(20); });
 };
 
@@ -70,6 +76,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.router.canGoBack.mockReturnValue(true);
   state.auth.user = { id: 'viewer-1' };
+  state.auth.isLoading = false;
+  state.isFocused = true;
   client = new QueryClient();
 });
 afterEach(() => {
@@ -86,6 +94,12 @@ describe('the screen of a shot', () => {
     expect(all('viewer')[0]!.props).toMatchObject({ initialIndex: 1, shots });
     act(() => { (all('viewer')[0]!.props.onIndexChange as (index: number) => void)(2); });
     expect(state.router.setParams).toHaveBeenCalledWith({ shot: '3' });
+    // The router sets them on the screen in front, which is not this one once another stands over it.
+    state.router.setParams.mockClear();
+    state.isFocused = false;
+    act(() => { tree.update(screen()); });
+    act(() => { (all('viewer')[0]!.props.onIndexChange as (index: number) => void)(0); });
+    expect(state.router.setParams).not.toHaveBeenCalled();
   });
 
   it('leaves to where it was opened from, or to the project from a link of its own', async () => {
@@ -119,6 +133,8 @@ describe('the screen of a shot', () => {
     client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
     state.auth.api.getShowcasePost.mockRejectedValue(new Error('offline'));
     await open({ shot: '2' });
+    // On the shots' own ground: in Light the clock was dark on it (review of #1169, finding 17).
+    expect(all('ground')).toHaveLength(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(all('app-text').map((node) => node.props.children)).toContain('Could not load this shot. Check your connection, then try again.');
     state.auth.api.getShowcasePost.mockResolvedValue(answer());
@@ -127,15 +143,66 @@ describe('the screen of a shot', () => {
     expect(all('viewer')).toHaveLength(1);
   });
 
-  it('draws a mature project uncovered on its page, and covers it again as that page would', async () => {
-    const uncovered = { id: POST, showcasePostId: POST, isNsfw: true, projectShots: shots } as unknown as ImmersivePreviewItem;
+  // Finding 20: it span for ever, since nobody's own read was ever asked for.
+  it('gives way to the post’s page for a shot opened as the creator’s own, once nobody is signed in', async () => {
+    state.auth.user = null;
+    state.auth.isLoading = true;
+    await open({ shot: '2', own: '1' });
+    expect(all('spinner')).toHaveLength(1);
+    state.auth.isLoading = false;
+    act(() => { tree.update(screen()); });
+    expect(all('redirect')[0]!.props.href).toBe(`/post/${POST}`);
+  });
+
+  it('hands on the feed that dealt the project, for what is done from a shot', async () => {
+    state.auth.api.getShowcasePost.mockResolvedValue(answer());
+    await open({ shot: '2', delivery: '4711' });
+    expect(all('viewer')[0]!.props.deliveryId).toBe('4711');
+  });
+});
+
+describe('a mature project uncovered on its page', () => {
+  const MINUTE = 60_000;
+  const openUncovered = async (minutes = 10) => {
+    const uncovered = { id: POST, showcasePostId: POST, isNsfw: true, projectShots: shots, uncoveredUntil: Date.now() + minutes * MINUTE } as unknown as ImmersivePreviewItem;
     handOverUncoveredProject(uncovered);
     await open({ shot: '1', uncovered: '1' });
+    return uncovered;
+  };
+
+  it('is drawn from what the page handed over, and covered again with the app out of sight', async () => {
+    const uncovered = await openUncovered();
     expect(all('viewer')[0]!.props.project).toBe(uncovered);
     expect(state.auth.api.getShowcasePost).not.toHaveBeenCalled();
+    act(() => { state.appState!('inactive'); });
+    // Off the screen at once, whatever the way back does, and back to its page once.
+    expect(all('viewer')).toHaveLength(0);
+    expect(all('redirect')).toHaveLength(0);
+    expect(state.router.back).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * MINUTE); });
+    expect(state.router.back).toHaveBeenCalledOnce();
+  });
+
+  // Finding 2: going back closed the screen in front (the creator a Remix opened), and left the shot on show.
+  it('is covered under a screen opened over it, which stays, and is left once that is closed', async () => {
+    await openUncovered();
+    state.isFocused = false;
+    act(() => { tree.update(screen()); });
     act(() => { state.appState!('background'); });
-    expect(state.router.back).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(UNCOVERED_PROJECT_MS); });
-    expect(state.router.back).toHaveBeenCalledTimes(2);
+    expect(all('viewer')).toHaveLength(0);
+    expect(state.router.back).not.toHaveBeenCalled();
+    state.isFocused = true;
+    act(() => { tree.update(screen()); });
+    expect(state.router.back).toHaveBeenCalledOnce();
+  });
+
+  // Finding 19: each shot opened began ten more.
+  it('is covered when the ten minutes its page began are over', async () => {
+    await openUncovered(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * MINUTE - 100); });
+    expect(all('viewer')).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(all('viewer')).toHaveLength(0);
+    expect(state.router.back).toHaveBeenCalledOnce();
   });
 });

@@ -1216,7 +1216,7 @@ export interface ShowcaseFeedItem {
    * Absent on a post that is no remix, and on a card from an older server.
    */
   remixCredit?: RemixCredit;
-  /** A project's shots, in play order: the by-id read alone sends them (`lib/use-project.ts`). */
+  /** A project's shots, in play order: the by-id read alone sends them (`lib/use-project-shots.ts`). */
   projectShots?: ShowcaseMediaItem[];
 }
 
@@ -2203,6 +2203,8 @@ export interface ViewerUnlockDetail extends ViewerUnlockPayment {
   /** `mediaPreviewUrl` is the first media item's still, the cover the detail draws. */
   post: (NonNullable<MarketplaceResource['post']> & { mediaPreviewUrl: string | null }) | null;
   mediaItems: ShowcaseMediaItem[];
+  /** The post is a project: its prompts are named by their shots, whichever version is read. */
+  isProject?: boolean;
 }
 
 export interface ViewerUnlockDetailResponse {

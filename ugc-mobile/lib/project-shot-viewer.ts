@@ -11,12 +11,15 @@ import { SHOT_PARAM, SHOTS_SHOWN_FIRST } from './post-project-policy/project-pag
 export function projectShotHref(
   item: Pick<ImmersivePreviewItem, 'showcasePostId' | 'sourceType' | 'isNsfw'>,
   index: number,
+  /** The feed's delivery it was opened from, which what is done there counts for. */
+  deliveryId?: string | null,
 ): string {
   const params = [
     `${SHOT_PARAM}=${index + 1}`,
     // The creator's own read, which answers for a private and an archived project too.
     ...(item.sourceType === 'owner-post' ? ['own=1'] : []),
     ...(item.isNsfw ? ['uncovered=1'] : []),
+    ...(deliveryId ? [`delivery=${encodeURIComponent(deliveryId)}`] : []),
   ];
   return `/post/shots/${encodeURIComponent(item.showcasePostId ?? '')}?${params.join('&')}`;
 }
@@ -26,14 +29,15 @@ export function shotSharePath(postId: string, index: number): string {
   return `/showcase/${encodeURIComponent(postId)}?${SHOT_PARAM}=${index + 1}`;
 }
 
-let uncovered: ImmersivePreviewItem | null = null;
+/** The bar over a shot, and over one on its way: its Back stays where it is as the shot arrives. */
+export const SHOT_BAR_HEIGHT = 56;
 
-/** How long a mature post stays uncovered, as on its own page (`useNsfwReveal`). */
-export const UNCOVERED_PROJECT_MS = 10 * 60 * 1000;
+let uncovered: ImmersivePreviewItem | null = null;
 
 /**
  * A mature project's by-id read answers its cover alone, so what uncovered it goes to the shot by
- * hand, in memory: it is never kept in a cache, and leaving the app covers it again.
+ * hand, in memory: it is never kept in a cache, and it says when it is covered again
+ * (`uncoveredUntil`). Leaving the app covers it before that.
  */
 export function handOverUncoveredProject(item: ImmersivePreviewItem) {
   uncovered = item;

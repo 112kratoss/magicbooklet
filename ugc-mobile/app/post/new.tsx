@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLeaveGuard, type LeaveAnswer } from '@/lib/leave-guard';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import type { ImagePickerAsset } from 'expo-image-picker';
@@ -28,7 +28,7 @@ import { StableMediaImage } from '@/components/media-preview';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { profileQueryKey } from '@/lib/profile-stats';
-import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
+import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidateEditedPostCaches, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
 import { useClaimPublicIdentity } from '@/lib/use-claim-public-identity';
 import {
   CREATION_INPUTS_INCLUDED,
@@ -5499,16 +5499,4 @@ function deriveResourceSelections(bundle: any): PostComposerDraft['resource']['s
     notes: Boolean(resources.notesMarkdown || items.some((item: any) => item.type === 'note' || item.type === 'settings')),
     remix: Boolean(resources.allowRemix || items.some((item: any) => item.type === 'remix_access')),
   };
-}
-
-/** The screens a saved edit can return to, which still hold the post as it was. */
-async function invalidateEditedPostCaches(queryClient: QueryClient, userId: string | undefined, postId: string) {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] }),
-    queryClient.invalidateQueries({ queryKey: ['showcase-post', postId] }),
-    queryClient.invalidateQueries({ queryKey: ['owner-text-post', postId] }),
-    queryClient.invalidateQueries({ queryKey: ['seller-dashboard-posts', userId] }),
-    // The post page keeps its recipe for a minute, and showed the price and cards from before the save.
-    queryClient.invalidateQueries({ queryKey: ['post-resource-bundle', postId] }),
-  ]);
 }

@@ -13,13 +13,20 @@ const state = vi.hoisted(() => ({
   refreshHead: vi.fn(async () => undefined),
   dismissKeyboard: vi.fn(),
   back: null as null | (() => void),
+  /** The sheet's exit is playing: put away, and still drawn. */
+  isLeaving: false,
 }));
 
 vi.mock('react-native', () => ({
   ActivityIndicator: (props: MockProps) => React.createElement('spinner', props),
-  FlatList: ({ data, renderItem, keyExtractor, ListFooterComponent, ...props }: MockProps & {
-    data: unknown[]; renderItem: (row: { item: unknown; index: number }) => React.ReactNode; keyExtractor: (item: unknown) => string; ListFooterComponent: React.ReactNode;
-  }) => React.createElement('list', props, data.map((item, index) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index }))), ListFooterComponent),
+  FlatList: ({ data, renderItem, keyExtractor, ListEmptyComponent, ListFooterComponent, ...props }: MockProps & {
+    data: unknown[]; renderItem: (row: { item: unknown; index: number }) => React.ReactNode; keyExtractor: (item: unknown) => string; ListEmptyComponent: React.ReactNode; ListFooterComponent: React.ReactNode;
+  }) => React.createElement(
+    'list',
+    props,
+    data.length > 0 ? data.map((item, index) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index }))) : ListEmptyComponent,
+    ListFooterComponent,
+  ),
   Keyboard: { dismiss: state.dismissKeyboard },
   Platform: { OS: 'ios' },
   Pressable: ({ children, ...props }: MockProps) => React.createElement('pressable', props, children),
@@ -36,7 +43,7 @@ vi.mock('@/components/sheet-chrome', () => ({
   SheetPanel: ({ children, ...props }: MockProps) => React.createElement('panel', props, children),
   sheetMotion: () => ({ backdrop: {}, panel: {} }),
   useSheetDismissDrag: () => ({ contentPanHandlers: {}, panHandlers: {}, scrollProps: {} }),
-  useSheetPresentation: ({ visible }: { visible: boolean }) => ({ rendered: visible, onPanelLayout: () => undefined }),
+  useSheetPresentation: ({ visible }: { visible: boolean }) => ({ rendered: visible || state.isLeaving, onPanelLayout: () => undefined }),
 }));
 vi.mock('@/components/media-preview', () => ({ StableMediaImage: (props: MockProps) => React.createElement('picture', props) }));
 vi.mock('@/components/ui', () => {
@@ -126,19 +133,19 @@ describe('a tile’s mark', () => {
 describe('the project’s own sheet', () => {
   const onAdd = vi.fn<(ids: string[]) => Promise<string | null>>();
   const onClose = vi.fn();
+  const sheet = (over: Partial<React.ComponentProps<typeof ProjectShotPicker>> = {}) => (
+    <QueryClientProvider client={client}>
+      <ProjectShotPicker visible inProject={new Set(['creation-2'])} room={3} onAdd={onAdd} onClose={onClose} {...over} />
+    </QueryClientProvider>
+  );
   const open = async (over: Partial<React.ComponentProps<typeof ProjectShotPicker>> = {}) => {
-    act(() => {
-      tree = renderer.create(
-        <QueryClientProvider client={client}>
-          <ProjectShotPicker visible inProject={new Set(['creation-2'])} room={3} onAdd={onAdd} onClose={onClose} {...over} />
-        </QueryClientProvider>
-      );
-    });
+    act(() => { tree = renderer.create(sheet(over)); });
     await settle();
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    state.isLeaving = false;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     onAdd.mockResolvedValue(null);
     state.api.listGenerations.mockResolvedValue(page([1, 2, 3, 4, 5].map((index) => generation(index))));
@@ -188,6 +195,36 @@ describe('the project’s own sheet', () => {
     await act(async () => { button().props.onPress(); });
     expect(words()).toContain('Creation 1 could not be added.');
     expect(button().props).toMatchObject({ label: 'Add 1 shot', loading: false });
+  });
+
+  // Review of #1169, finding 23: opened again before it had left, it still said "Adding…", over picks the project had.
+  it('starts on nothing chosen each time it is opened, before the last one has left too', async () => {
+    await open();
+    act(() => { picks()[0]!.props.onPress(); });
+    await act(async () => { button().props.onPress(); });
+    state.isLeaving = true;
+    act(() => { tree.update(sheet({ visible: false })); });
+    // Put away, it leaves as it was: nothing in it changes on the way.
+    expect(button().props).toMatchObject({ label: 'Add 1 shot', loading: true });
+    act(() => { tree.update(sheet()); });
+    await settle();
+    expect(button().props).toMatchObject({ label: PROJECT_WORDS.addShots, loading: false, disabled: true });
+    expect(words()).toContain('Room for 3 more');
+  });
+
+  // Finding 28: a spinner stood where the grid's places are known.
+  it('holds the grid’s places while the first creations are read, and spins under the ones it has', async () => {
+    let answer: (read: unknown) => void = () => undefined;
+    state.api.listGenerations.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; })).mockImplementation(() => new Promise(() => undefined));
+    await open();
+    const places = () => all('view').filter((node) => node.props.accessibilityLabel === 'Loading media');
+    expect(places()).toHaveLength(1);
+    expect(all('spinner')).toHaveLength(0);
+    await act(async () => { answer({ ...page([generation(1)]), pagination: { hasMore: true, nextCursor: 'next' } }); });
+    await settle();
+    expect(picks()).toHaveLength(1);
+    expect(places()).toHaveLength(0);
+    expect(all('spinner')).toHaveLength(1);
   });
 
   it('lists clips or pictures alone, and says when there are none', async () => {
