@@ -71,7 +71,10 @@ function Editor({ initial, disabled = false, reveal = null }: { initial: Project
         setShots((current) => moveShot(current, current.findIndex((candidate) => candidate.key === key), to));
       }}
       onTitle={(key, title) => setShots((current) => current.map((candidate) => (candidate.key === key ? { ...candidate, title } : candidate)))}
-      onRemove={removed}
+      onRemove={(key) => {
+        removed(key);
+        setShots((current) => current.filter((candidate) => candidate.key !== key));
+      }}
     />
   );
 }
@@ -112,6 +115,20 @@ describe('a project’s shots in its editor', () => {
     fireEvent.keyDown(handleOf('b'), { key: 'ArrowUp', altKey: true });
     fireEvent.keyDown(handleOf('a'), { key: 'ArrowUp' });
     expect(moved).not.toHaveBeenCalled();
+  });
+
+  it('keeps the focus in the list when a shot is taken out: on the next one’s button, or the last one’s', () => {
+    render(<Editor initial={[shot('a', 'One'), shot('b', 'Two'), shot('c', 'Three')]} />);
+    const takeOut = (name: string) => {
+      const button = screen.getByRole('button', { name: `Remove ${name}` });
+      button.focus();
+      fireEvent.click(button);
+    };
+    takeOut('Two');
+    expect(order()).toEqual(['a', 'c']);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove Three' }));
+    takeOut('Three');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove One' }));
   });
 
   it('goes on to the next title with Enter', () => {

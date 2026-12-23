@@ -120,9 +120,9 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
   const heldRef = useRef<Held | null>(null);
   const [heldKey, setHeldKey] = useState<string | null>(null);
   const [announced, setAnnounced] = useState('');
-  // Where each row stood before a move, and the row whose handle keeps the focus through it.
+  // Where each row stood before a move, and the button that has the focus once the list is drawn again.
   const beforeRef = useRef<Map<string, number> | null>(null);
-  const focusRef = useRef<string | null>(null);
+  const focusRef = useRef<{ key: string; button: 'handle' | 'remove' } | null>(null);
 
   const rowsOf = useCallback(() => Array.from(listRef.current?.children ?? []) as HTMLElement[], []);
   const move = useCallback((key: string, to: number) => {
@@ -156,11 +156,11 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
       }
     }
     follow();
-    // The list moves the rows' elements about, and an element that is moved loses the focus.
+    // An element that is moved in the page loses the focus, and one that is taken out drops it.
     const focused = focusRef.current;
     focusRef.current = null;
     if (focused) {
-      listRef.current?.querySelector<HTMLElement>(`[data-shot-row="${focused}"] [data-shot-handle]`)?.focus({ preventScroll: true });
+      listRef.current?.querySelector<HTMLElement>(`[data-shot-row="${focused.key}"] [data-shot-${focused.button}]`)?.focus({ preventScroll: true });
     }
   }, [follow, rowsOf, shots]);
 
@@ -260,9 +260,15 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
     event.preventDefault();
     const to = Math.min(Math.max(places[event.key]!, 0), last);
     if (to === index) return;
-    focusRef.current = key;
+    focusRef.current = { key, button: 'handle' };
     move(key, to);
     setAnnounced(shotPlaceLabel(to, shots.length));
+  };
+
+  const takeOut = (key: string, index: number) => {
+    const next = shots[index + 1] ?? shots[index - 1];
+    focusRef.current = next ? { key: next.key, button: 'remove' } : null;
+    onRemove(key);
   };
 
   return (
@@ -323,7 +329,8 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
               </div>
               <button
                 type="button"
-                onClick={() => onRemove(shot.key)}
+                data-shot-remove=""
+                onClick={() => takeOut(shot.key, index)}
                 disabled={disabled}
                 aria-label={`Remove ${name}`}
                 title={PROJECT_WORDS.removeShot}
