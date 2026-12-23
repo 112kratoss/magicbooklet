@@ -5085,7 +5085,7 @@ export interface PromptEnhancerCallOptions {
    * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` of the deadline is left.
    */
   slowSecondAskAfterMs?: number;
-  /** Lets every open ask go and rejects, for a caller that got its answer elsewhere. */
+  /** Lets every open ask go and rejects, both with the signal's reason, for a caller that got its answer elsewhere. */
   cancelSignal?: AbortSignal;
 }
 
@@ -5543,7 +5543,7 @@ export async function callPromptEnhancer(
   } finally {
     clearTimeout(hedge);
     if (letGo) options.cancelSignal?.removeEventListener('abort', letGo);
-    for (const cancel of openAsks) cancel.abort();
+    for (const cancel of openAsks) cancel.abort(options.cancelSignal?.aborted ? options.cancelSignal.reason : undefined);
   }
 }
 
@@ -5794,7 +5794,7 @@ export async function callAdvancedPromptEnhancer(
   if (!apiKey) {
     throw new Error('KIE_AI_API_KEY is not configured');
   }
-  return askAdvancedWriter(apiKey, writer, systemPrompt, userPrompt, options, options.deadlineMs, new AbortController().signal);
+  return askAdvancedWriter(apiKey, writer, systemPrompt, userPrompt, options, options.deadlineMs, options.cancelSignal ?? new AbortController().signal);
 }
 
 /** An Enhance's text and the writer that wrote it: the one chosen, or Fast after it failed. */

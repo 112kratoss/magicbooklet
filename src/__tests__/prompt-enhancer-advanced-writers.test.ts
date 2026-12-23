@@ -334,6 +334,8 @@ describe('a Fast ask its caller lets go', () => {
     letGo.abort();
     await failure;
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    // Each send is told why, which is what decides whether it is recorded (provider-fetch.ts).
+    expect(signals[0].reason).toBe(letGo.signal.reason);
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000, cancelSignal: letGo.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(signals).toHaveLength(1);

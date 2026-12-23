@@ -33,6 +33,19 @@ export const PROVIDER_SLOW_CALL_AFTER_MS = 15_000;
 /** The error name a request its caller let go is recorded under (provider-fetch.ts). */
 export const ABANDONED_SLOW_REQUEST = 'AbandonedSlowRequest';
 
+/**
+ * Why a caller let a request go when a different model had answered in its place (Manga to anime's
+ * second reader, `manga-to-anime-writer.ts`). How long it had run says nothing of the provider, so
+ * such a request is not recorded at all: as a timeout it would hold a release for an hour.
+ */
+export class AnsweredElsewhere extends Error {
+  override readonly name = 'AnsweredElsewhere';
+
+  constructor() {
+    super('Another model had answered.');
+  }
+}
+
 /** The service name the prompt enhancer records its Kie calls under (prompt-enhancer.ts). */
 export const PROMPT_ENHANCER_PROVIDER_SERVICE = 'KIE prompt enhancer';
 

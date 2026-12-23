@@ -187,6 +187,21 @@ describe('the moments of a plan', () => {
     }
   });
 
+  it('are never shorter than what is said in them, whatever the plan asked for', () => {
+    const line = 'You are late, and the storm is not.';
+    const crowded = [panel('a', null, { lines: [says(line)] }), panel('b', null), panel('c', null), panel('d', null)];
+    const twoLines = [panel('a', null, { lines: [says('You are late, and so am I.'), says('Then we had better begin right now.')] }), panel('b', null), panel('c', null), panel('d', null)];
+    for (const [panels, seconds] of [[crowded, 4], [twoLines, 2.5]] as const) {
+      for (const moments of [planMangaMoments(panels, panels.map((_, index) => ({ panel: index + 1, seconds })), 10)!, chooseMangaMoments(panels, 10)]) {
+        expect(moments.reduce((all, moment) => all + moment.seconds, 0)).toBe(10);
+        for (const moment of moments) {
+          expect(moment.seconds).toBeGreaterThanOrEqual(moment.lines.reduce((all, { spoken }) => all + mangaSpeechSeconds(spoken), 0));
+        }
+        expect(moments[0].lines.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('are never more than there is time for, and the last one is how the story ends', () => {
     expect([5, 10, 15, 30, 45].map(mangaMostMoments)).toEqual([2, 4, 6, 12, 18]);
     const long = Array.from({ length: 9 }, (_, index) => panel(String(index + 1), null, { weight: index === 8 ? 1 : 3 }));
@@ -199,6 +214,10 @@ describe('the moments of a plan', () => {
     expect(planMangaMoments(comic, [], 10)).toBeNull();
     expect(planMangaMoments(comic, plan([2, 10]), 10)).toBeNull();
     expect(planMangaMoments([comic[0]], plan([1, 10]), 10)).toHaveLength(1);
+    // Two acts stretched over half a minute are two held pictures.
+    const long = Array.from({ length: 12 }, (_, index) => panel(String(index), null));
+    expect(planMangaMoments(long, plan([1, 2], [5, 3]), 30)).toBeNull();
+    expect(planMangaMoments(long, plan([1, 6], [4, 8], [5, 8], [9, 8]), 30)).toHaveLength(4);
   });
 });
 

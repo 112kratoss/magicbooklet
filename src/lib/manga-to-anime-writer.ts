@@ -55,6 +55,7 @@ import {
 } from '@/lib/anime-studio-writer';
 import { logBackendWarning } from '@/lib/backend-logger';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
+import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
   chooseMangaMoments,
@@ -176,6 +177,11 @@ const BRIEF_RESERVE_MS = 45_000;
  * 70 to 106 s over four dense pages, and they took 46 to 50 s and once more than 50.
  */
 const SECOND_READER_AFTER_MS = 55_000;
+/**
+ * How long before its time is up a strong reader is no longer waited for, when the everyday
+ * writers have read the pages: a hung one would leave the brief no more than its reserve.
+ */
+const SETTLE_FOR_SECOND_BEFORE_MS = 20_000;
 const MIN_ASK_MS = 15_000;
 
 /** The time the first ask is given out of what a write has left; the rest is the brief's. */
@@ -309,7 +315,7 @@ export function buildMangaReadingPrompt(
     '- evidence: before you write what happens, how the drawing shows it, in at most fifteen words. Look at the hair, markings and clothes on each face and limb, which way each body leans (away from a blow it takes, into one it gives), where the motion lines run, and what the lettered sound says. When a limb could be either one\'s, follow it from the hand or the foot to the body it grows from. A close-up of an eye, a hand or a foot belongs to whoever has the marks and clothes beside it.',
     '- moment: one to three sentences in the present tense: who does what to whom, with which limb or thing, what it hits or misses and what that does to the other one, the look on the face that matters, and what else is moving. "They clash" is not enough when a knee, a fist or a throw is drawn. Name characters only by screenName. Say what a special move looks like, never what it is called. Say so when the place or the time has changed since the panel before.',
     '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it, in at most fifteen words.',
-    '- lines: every balloon and caption that is said or thought, in reading order. A balloon that holds a sound or an act ("FLICK") is no line: it goes into sounds and into the moment. kind: "speech", "thought", or "narration" for a caption with no speaker. lettering: exactly what it says. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. spoken: what an actor says in the film: the same line in the same language and script, in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out, and still a whole sentence: "Since it is Ren, I can go all out" becomes "I can go all out". "" when nothing is left to say.',
+    '- lines: every balloon and caption that is said or thought, in reading order. A balloon that holds a sound or an act ("FLICK") is no line: it goes into sounds and into the moment. kind: "speech", "thought", or "narration" for a caption with no speaker. lettering: exactly what it says. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. spoken: what an actor says in the film: the line in the language you gave above, in that language\'s own script (translated only when it is lettered in another), in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out, and still a whole sentence: "Since it is Ren, I can go all out" becomes "I can go all out". "" when nothing is left to say.',
     '- sounds: what is heard, in a few plain words each: every lettered sound effect as the sound it stands for, never the lettering itself.',
     '- A lettered sound counts as much as the drawing for whether a blow landed: ブン (bun) or ヒュ (hyu) is a swing through the air, so one that missed; ドゴ (dogo), バキ (baki) or ガッ (ga) is one that landed; ガシ (gashi) or パシ (pashi) is a catch or a block; ピッ (pi) is a flick; ズズ (zuzu) is a drag or a slide; ゴゴゴ (gogogo) is a rumble with no blow in it.',
     '- weight: how much the story needs this panel, 1 to 5. 5 for the ones it turns on, 1 for one nobody would miss.',
@@ -427,9 +433,9 @@ export function parseMangaReading(
   const heard = cast.map((member): MangaCastMember => ({ ...member, voice: voices.get(member.screenName) ?? '' }));
   const ordered = orderMangaPanels(panels, direction, pages);
   // The plan counts the panels as they were listed; the film counts them as the comic reads.
-  const read = new Map(found.map(({ number }, index) => [number, ordered.indexOf(panels[index]) + 1]));
+  const readAs = new Map(found.map(({ number }, index) => [number, ordered.indexOf(panels[index]) + 1]));
   const { former } = options;
-  const reading: MangaReading = {
+  const read: MangaReading = {
     direction,
     language: stringOf(answer.language) || 'English',
     pages,
@@ -450,18 +456,28 @@ export function parseMangaReading(
     tvLook: stringOf(answer.tvLook),
     tvMotion: stringOf(answer.tvMotion),
     plan: records(answer.plan).flatMap((entry) => {
-      const panel = read.get(Number(entry.atPanel));
+      const panel = readAs.get(Number(entry.atPanel));
       return panel ? [{ panel, seconds: Number(entry.seconds) || 0 }] : [];
     }),
   };
   // Every word read off the pages passes the check every prompt does, before anything is charged. A
   // picture carries what its words were read from, so pages it refuses are not filmed in another
   // version. Pages read again passed it once and were paid for: what this reading wrote is asked again.
+  const reading = withPassingStyle(read);
   if (getGenerationPromptSafetyViolation(mangaWords(reading, reading.panels)) !== null) {
     if (options.reread) throw new AnimeStudioWriterError('The pages read again were written in words the prompt check refuses.');
     throw refusePages('sexual');
   }
   return reading;
+}
+
+/**
+ * The reading without its voices and its series' look, when they are what the prompt check refuses:
+ * they are the reader's own words, not the pages', and a film can be made without them.
+ */
+function withPassingStyle(reading: MangaReading, panels: readonly MangaPanel[] = reading.panels): MangaReading {
+  if (getGenerationPromptSafetyViolation(mangaWords(reading, panels)) === null) return reading;
+  return { ...reading, cast: reading.cast.map((member) => ({ ...member, voice: '' })), tvLook: '', tvMotion: '' };
 }
 
 /** Every word a reading passes on to the story, the brief and the frame: what the prompt check reads. */
@@ -685,7 +701,7 @@ export function buildMangaFramePrompt(input: Readonly<{
 
 /** What a rewrite may change: words alone, never the order, the panels or who says what. */
 export const MANGA_REWRITE_SCHEMA: Record<string, unknown> = record({
-  cast: list(record(CAST_MEMBER)),
+  cast: list(record({ ...CAST_MEMBER, voice: TEXT })),
   gist: TEXT,
   outcome: TEXT,
   moments: list(record({ moment: TEXT, spoken: list(TEXT), sounds: list(TEXT) })),
@@ -693,17 +709,21 @@ export const MANGA_REWRITE_SCHEMA: Record<string, unknown> = record({
   light: TEXT,
   colours: TEXT,
   title: TEXT,
+  tvLook: TEXT,
+  tvMotion: TEXT,
 });
 
 export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous: MangaScene }): string {
   const { previous } = rewrite;
   return [
     'You rewrite a short anime film made from comic pages, so that it can be made.',
-    'Answer with JSON in the given schema: the same characters under the same screenNames, and the same moments in the same order, each with as many spoken lines as it has now. Change only words: the story, the moments, the lines, the looks, the place, the light and the colours.',
+    'Answer with JSON in the given schema: the same characters under the same screenNames, and the same moments in the same order, each with as many spoken lines as it has now. Change only words: the story, the moments, the lines, the looks, the voices, the place, the light, the colours and how the film is drawn and moves.',
     '',
     'cast: each character, under the screenName they have now.',
     ...CAST_RULES,
+    '- voice: how they sound, in one short phrase, never by an actor\'s name.',
     'gist: the story of the moments as you now write them, in two to five sentences. outcome: what must be understood at the end, in one.',
+    'tvLook: how the film is drawn, in two sentences. tvMotion: how its action is shot, cut and timed, and how a hit is shown, in one or two. No names in either.',
     '',
     NO_SEXUAL_CONTENT_RULE,
     '',
@@ -713,6 +733,9 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
     JSON.stringify({
       gist: previous.reading.gist ?? '',
       outcome: previous.reading.outcome ?? '',
+      voices: previous.reading.cast.map(({ screenName, voice }) => ({ screenName, voice: voice ?? '' })),
+      tvLook: previous.reading.tvLook ?? '',
+      tvMotion: previous.reading.tvMotion ?? '',
       moments: previous.moments.map(({ moment, lines, sounds }) => ({ moment, spoken: lines.map((line) => line.spoken), sounds })),
       place: previous.reading.place,
       light: previous.reading.light,
@@ -722,7 +745,7 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
   ].join('\n');
 }
 
-/** The refused scene with the rewrite's words in it; anything the answer left out stays as it was, but the story. */
+/** The refused scene with the rewrite's words in it; anything the answer left out stays as it was, but for the story, the voices and how the film is drawn. */
 export function applyMangaRewrite(previous: MangaScene, text: string): { reading: MangaReading; moments: MangaMoment[] } {
   const answer = readAnswer(text, 'rewrite');
   const told = new Map(records(answer.cast).map((member) => [stringOf(member.screenName).toUpperCase(), member]));
@@ -731,9 +754,10 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
   // Names stay banned and real people stay replaced, whatever the rewrite says of them.
   const cast = previous.reading.cast.map((member) => {
     const rewritten = told.get(member.screenName);
-    if (!rewritten) return member;
+    if (!rewritten) return { ...member, voice: '' };
     return {
       ...member,
+      voice: stringOf(rewritten.voice),
       look: stringOf(rewritten.look) || member.look,
       sourceNames: [...new Set([...member.sourceNames, ...strings(rewritten.sourceNames)])],
       realPerson: member.realPerson || rewritten.realPerson === true,
@@ -747,9 +771,11 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
       place: stringOf(answer.place) || previous.reading.place,
       light: stringOf(answer.light) || previous.reading.light,
       colours: stringOf(answer.colours) || previous.reading.colours,
-      // Told again or left out, never kept: the story as it was may hold the words that were refused.
+      // Told again or left out, never kept: as they were, they may hold the words that were refused.
       gist: stringOf(answer.gist),
       outcome: stringOf(answer.outcome),
+      tvLook: stringOf(answer.tvLook),
+      tvMotion: stringOf(answer.tvMotion),
       title: stringOf(answer.title).slice(0, 60) || previous.reading.title,
     },
     moments: previous.moments.map((moment, index) => {
@@ -765,10 +791,11 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
     }),
   };
   // The new words pass the prompt check too, or are asked for again: they are never filmed.
-  if (getGenerationPromptSafetyViolation(mangaWords(rewritten.reading, rewritten.moments)) !== null) {
+  const reading = withPassingStyle(rewritten.reading, rewritten.moments);
+  if (getGenerationPromptSafetyViolation(mangaWords(reading, rewritten.moments)) !== null) {
     throw new AnimeStudioWriterError('The rewrite was written in words the prompt check refuses.');
   }
-  return rewritten;
+  return { reading, moments: rewritten.moments };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -799,36 +826,40 @@ export function mangaEnhancerContext(input: Readonly<{
   };
 }
 
-/** Everything that will be drawn, filmed or shown, with no name left in it. */
+/**
+ * Everything that will be drawn, filmed or shown, with no name left in it. Only what is said keeps
+ * its quotes: the enhancer holds a film to every quoted string as text it must contain.
+ */
 function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], guard: MangaNameGuard): { reading: MangaReading; moments: MangaMoment[] } {
+  const told = (value = '') => guard.text(value.replace(/["“”]/g, ''));
   return {
     reading: {
       ...reading,
-      cast: reading.cast.map((member) => ({ ...member, look: guard.text(member.look), voice: guard.text(member.voice ?? '') })),
-      title: guard.text(reading.title),
-      place: guard.text(reading.place),
-      light: guard.text(reading.light),
-      colours: guard.text(reading.colours),
-      gist: guard.text(reading.gist ?? ''),
-      outcome: guard.text(reading.outcome ?? ''),
-      tvLook: guard.text(reading.tvLook ?? ''),
-      tvMotion: guard.text(reading.tvMotion ?? ''),
+      cast: reading.cast.map((member) => ({ ...member, look: told(member.look), voice: told(member.voice) })),
+      title: told(reading.title),
+      place: told(reading.place),
+      light: told(reading.light),
+      colours: told(reading.colours),
+      gist: told(reading.gist),
+      outcome: told(reading.outcome),
+      tvLook: told(reading.tvLook),
+      tvMotion: told(reading.tvMotion),
     },
     moments: moments.map((moment) => ({
       ...moment,
-      moment: guard.text(moment.moment),
-      camera: guard.text(moment.camera),
+      moment: told(moment.moment),
+      camera: told(moment.camera),
       lines: moment.lines.map((line) => ({ ...line, spoken: guard.speech(line.spoken) })).filter((line) => line.spoken),
-      sounds: moment.sounds.map(guard.text).filter(Boolean),
+      sounds: moment.sounds.map((sound) => told(sound)).filter(Boolean),
     })),
   };
 }
 
 /**
  * The pages read by the strong reader. The everyday writers read them too once it has failed, or
- * has gone `SECOND_READER_AFTER_MS` without answering, and theirs is used only if it never does.
- * Pages it turns down are turned down: a second opinion is not asked of what is never filmed. The
- * everyday ask still open when the strong reader has answered is let go.
+ * has gone `SECOND_READER_AFTER_MS` without answering, and theirs is used only if it does not answer
+ * while the brief still has time (`SETTLE_FOR_SECOND_BEFORE_MS`). Pages it turns down are turned
+ * down: a second opinion is not asked of what is never filmed. Whichever is still open is let go.
  */
 async function readPages(
   input: MangaWriteInput,
@@ -855,15 +886,28 @@ async function readPages(
     return second;
   };
   const beside = setTimeout(askSecond, SECOND_READER_AFTER_MS);
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const settledFor = new Promise<MangaReading>((resolve) => {
+    settle = setTimeout(() => {
+      askSecond().then((reading) => {
+        if (letGo.signal.aborted) return;
+        logBackendWarning('manga_pages_read_by_second_reader', { reason: 'slow', afterMs: Date.now() - startedAt });
+        resolve(reading);
+      }, () => undefined);
+    }, Math.max(SECOND_READER_AFTER_MS, deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS));
+  });
   try {
-    return parse((await read(MANGA_READER, system, user, { ...ask, deadlineMs })).enhancedPrompt);
+    const strong = read(MANGA_READER, system, user, { ...ask, deadlineMs, cancelSignal: letGo.signal });
+    return await Promise.race([strong.then(({ enhancedPrompt }) => parse(enhancedPrompt)), settledFor]);
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) throw error;
-    logBackendWarning('manga_pages_read_by_second_reader', { error, afterMs: Date.now() - startedAt });
+    clearTimeout(settle);
+    logBackendWarning('manga_pages_read_by_second_reader', { reason: 'failed', error, afterMs: Date.now() - startedAt });
     return await askSecond();
   } finally {
     clearTimeout(beside);
-    letGo.abort();
+    clearTimeout(settle);
+    letGo.abort(new AnsweredElsewhere());
   }
 }
 

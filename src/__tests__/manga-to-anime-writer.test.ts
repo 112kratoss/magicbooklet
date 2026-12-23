@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}));
 
 import { AnimeStudioWriterError, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
+import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
   applyMangaRewrite,
@@ -379,14 +380,20 @@ describe('who reads the pages', () => {
       expect((await kept).title).toBe('Read slowly');
       expect(inTime.asks[0].imageUrls).toEqual(input.pageUrls);
       // The reading nobody waits for is let go, not left to run out its time as a failure of the provider.
-      expect(inTime.asks[0].cancelSignal?.aborted).toBe(true);
+      expect(inTime.asks[0].cancelSignal?.reason).toBeInstanceOf(AnsweredElsewhere);
 
-      // It never answers: the reading made beside it is there at once, with no second wait.
+      // It hangs: the reading made beside it is taken while the brief still has time, and it is let go.
       const never = writers(weak);
-      const saved = writeMangaScene({ ...input, answerBy: Date.now() + 175_000 }, { call: never.call, read: slow(130_000, () => { throw new Error('timed out'); }) });
-      await vi.advanceTimersByTimeAsync(130_000);
+      let hung: AbortSignal | undefined;
+      const saved = writeMangaScene({ ...input, answerBy: Date.now() + 175_000 }, {
+        call: never.call,
+        read: ((_writer: string, _system: string, _user: string, options: AskOptions) => { hung = options.cancelSignal; return new Promise(() => undefined); }) as never,
+      });
+      await vi.advanceTimersByTimeAsync(110_000);
       expect((await saved).title).toBe('Read by the everyday writers');
       expect(never.asks.filter(({ imageUrls }) => imageUrls)).toHaveLength(1);
+      expect(never.asks[1].deadlineMs).toBeGreaterThanOrEqual(65_000);
+      expect(hung?.reason).toBeInstanceOf(AnsweredElsewhere);
     } finally {
       vi.useRealTimers();
     }
@@ -432,10 +439,37 @@ describe('what the reader understood of the story', () => {
     expect((await write()).scene.scene).toContain('Precise line art, cel shading');
   });
 
-  it('refuses the same words in the story, the voices and the look as anywhere else', () => {
-    for (const change of [{ gist: NAKED }, { outcome: NAKED }, { tvLook: NAKED }, { tvMotion: NAKED }, { cast: [{ ...PAGE.cast[0], voice: NAKED }] }]) {
+  it('refuses the same words in the story as anywhere else', () => {
+    for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
       expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
     }
+  });
+
+  it('films clean pages without a voice or a look that the prompt check refuses, which are the reader\'s own words', async () => {
+    const voiced = (voice: string) => ({ cast: [{ ...PAGE.cast[0], voice }, PAGE.cast[1]] });
+    for (const change of [voiced('a low, sultry voice'), { tvLook: 'An erotic thriller mood, harsh reds.' }, { tvMotion: NAKED }]) {
+      const reading = parseMangaReading(answer({ gist: 'She wins.', ...change }), 1);
+      expect(reading).toMatchObject({ gist: 'She wins.', tvLook: '', tvMotion: '' });
+      expect(reading.cast.map(({ voice }) => voice)).toEqual(['', '']);
+    }
+    const { scene: previous } = await write({}, told);
+    expect(applyMangaRewrite(previous, JSON.stringify({ moments: [{ moment: 'Her eye narrows.' }], tvLook: NAKED })).reading.tvLook).toBe('');
+  });
+
+  it('writes nothing in quotes but what is said, since quoted words are kept as text in the film', async () => {
+    const { scene } = await write({}, answer({
+      gist: 'Ren, "the slowest blade alive", wins.', outcome: 'She is “the fastest” after all.', tvLook: 'A "wet ink" line.', tvMotion: 'It "snaps" to the blow.',
+      cast: [{ ...PAGE.cast[0], voice: 'a "smoky" voice' }, PAGE.cast[1]],
+    }));
+    expect(scene.scene.match(/["“”]([^"“”]*)["“”]/g)).toEqual(scene.moments.flatMap(({ lines }) => lines.map(({ spoken }) => `"${spoken}"`)));
+    expect(scene.scene).toContain('the slowest blade alive');
+    expect(scene.brief).not.toMatch(/slowest blade|the fastest|wet ink|snaps|smoky/);
+  });
+
+  it('has the lines spoken in the film\'s language, whatever they are lettered in', () => {
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toContain('the line in the language you gave above');
+    expect(prompt).not.toContain('the same line in the same language');
   });
 
   it('asks for a plan the length of the clip', () => {
@@ -472,15 +506,30 @@ describe('writing it again after a refusal', () => {
   });
 
   it('tells the story again in the new words, and never keeps the one that was refused', async () => {
-    const refused = answer({ gist: 'Ren cuts the storm to bloody pieces.', outcome: 'The storm bleeds out.', tvLook: 'Cold rain light.' });
+    const refused = answer({ gist: 'Ren cuts the storm to bloody pieces.', outcome: 'The storm bleeds out.' });
     const { scene: previous } = await write({}, refused);
     const rewritten = JSON.stringify({ ...JSON.parse(REWRITE), gist: 'Ren opens the storm.', outcome: 'The sky is clear.' });
-    for (const [text, story] of [[rewritten, 'THE RAIN SWORDSWOMAN opens the storm.'], [REWRITE, 'Cold rain light.']]) {
+    for (const [text, story] of [[rewritten, 'THE RAIN SWORDSWOMAN opens the storm.'], [REWRITE, 'Light opens the sky.']]) {
       const { scene } = await write({ rewrite: { ...refusal, previous } as MangaWriteInput['rewrite'] }, text);
       expect(scene.scene).toContain(story);
       expect(scene.scene).not.toMatch(/bloody|bleeds/);
     }
     expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+  });
+
+  it('takes the voices and the look in new words too, and films without them when they are left out', async () => {
+    const refused = answer({ tvLook: 'Thick arterial blood sprays.', tvMotion: 'Each hit severs a limb.', cast: [{ ...PAGE.cast[0], voice: 'a throat full of blood' }, PAGE.cast[1]] });
+    const { scene: previous } = await write({}, refused);
+    const softened = JSON.parse(REWRITE);
+    const rewritten = JSON.stringify({ ...softened, cast: [{ ...softened.cast[0], voice: 'a hoarse voice' }], tvLook: 'Hard cel shadows.', tvMotion: 'Each hit is a flash.' });
+    const redraw = { rewrite: { ...refusal, refusedStep: 'frame', redrawFrame: true, previous } as MangaWriteInput['rewrite'] };
+    const { scene: told } = await write(redraw, rewritten);
+    for (const words of ['Voice: a hoarse voice.', 'Hard cel shadows.', 'Each hit is a flash.']) expect(told.scene).toContain(words);
+    expect(told.framePrompt).toContain('Hard cel shadows.');
+    const { scene: left } = await write(redraw, REWRITE);
+    expect(left.scene).toContain('Precise line art, cel shading');
+    for (const text of [told.scene, told.framePrompt, left.scene, left.framePrompt]) expect(text).not.toMatch(/blood|severs/);
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('Each hit severs a limb.');
   });
 
   it('draws the frame again only when the frame was what was refused', async () => {
