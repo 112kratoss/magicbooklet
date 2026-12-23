@@ -19,6 +19,7 @@ import {
 import {
   buildLegacyPostMediaItems,
   loadPostMediaItemsMap,
+  splitProjectMedia,
   type PostMediaSummary,
 } from '@/lib/post-media';
 import {
@@ -2083,6 +2084,20 @@ function applyFeedViewerState(
   };
 }
 
+/**
+ * A project read by its id brings its shots beside its cover, as its post page's read does (owner,
+ * 2026-12-23): every list holds the cover alone. One covered as mature has no cover here, nor shots.
+ */
+async function withProjectShots(
+  item: ShowcaseFeedItem,
+  adminSupabase: ReturnType<typeof createServiceClient>,
+): Promise<ShowcaseFeedItem> {
+  if (!item.mediaItems?.[0]?.project) return item;
+  const whole = (await loadPostMediaItemsMap(adminSupabase, [item.id], { wholeProjects: true })).get(item.id) ?? [];
+  const { mediaItems, projectShots } = splitProjectMedia(whole);
+  return projectShots ? { ...item, mediaItems, projectShots } : item;
+}
+
 export async function getShowcaseFeedItemById(options: {
   postId: string;
   viewerUserId?: string | null;
@@ -2169,7 +2184,9 @@ export async function getShowcaseFeedItemById(options: {
   }, countryCode);
   const hydratedFeed = await attachViewerStateToFeed(pricedFeed, viewerUserId, adminSupabase);
   const sanitizedFeed = sanitizeShowcaseFeedPage(hydratedFeed);
-  const sanitizedItem = sanitizedFeed.items[0];
+  const sanitizedItem = sanitizedFeed.items[0]
+    ? await withProjectShots(sanitizedFeed.items[0], adminSupabase)
+    : null;
   if (!sanitizedItem) return null;
 
   // Comments are public-only on the server; the client reads this to hide them.

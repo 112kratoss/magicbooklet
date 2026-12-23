@@ -160,6 +160,8 @@ export interface ShowcaseFeedItem {
     mediaUrl: string | null;
     mediaKind: ShowcaseMediaKind | null;
     mediaItems?: ShowcaseMediaItem[];
+    /** A project's shots in play order (owner, 2026-12-23): on a read by its id alone; a list holds its cover. */
+    projectShots?: ShowcaseMediaItem[];
     /**
      * A creation's catalog model id, or `template-workflow` for a template's
      * result, whose model is the template's (`template-result.ts`); a post with
