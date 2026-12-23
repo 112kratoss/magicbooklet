@@ -393,7 +393,9 @@ describe('who reads the pages', () => {
       expect((await saved).title).toBe('Read by the everyday writers');
       expect(never.asks.filter(({ imageUrls }) => imageUrls)).toHaveLength(1);
       expect(never.asks[1].deadlineMs).toBeGreaterThanOrEqual(65_000);
-      expect(hung?.reason).toBeInstanceOf(AnsweredElsewhere);
+      // A hang of the strong reader is the provider's, so it is let go as one and stays recorded.
+      expect(hung?.aborted).toBe(true);
+      expect(hung?.reason).not.toBeInstanceOf(AnsweredElsewhere);
     } finally {
       vi.useRealTimers();
     }

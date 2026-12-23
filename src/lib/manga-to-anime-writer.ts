@@ -859,7 +859,8 @@ function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], gu
  * The pages read by the strong reader. The everyday writers read them too once it has failed, or
  * has gone `SECOND_READER_AFTER_MS` without answering, and theirs is used only if it does not answer
  * while the brief still has time (`SETTLE_FOR_SECOND_BEFORE_MS`). Pages it turns down are turned
- * down: a second opinion is not asked of what is never filmed. Whichever is still open is let go.
+ * down: a second opinion is not asked of what is never filmed. Whichever is still open is let go: the
+ * everyday ask as one that lost, which is not recorded, and the strong one as the hang it was.
  */
 async function readPages(
   input: MangaWriteInput,
@@ -872,6 +873,7 @@ async function readPages(
   const ask = { responseSchema: MANGA_READING_SCHEMA, imageUrls: [...input.pageUrls] };
   const startedAt = Date.now();
   const letGo = new AbortController();
+  const letStrongGo = new AbortController();
 
   let second: Promise<MangaReading> | undefined;
   const askSecond = () => {
@@ -897,7 +899,7 @@ async function readPages(
     }, Math.max(SECOND_READER_AFTER_MS, deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS));
   });
   try {
-    const strong = read(MANGA_READER, system, user, { ...ask, deadlineMs, cancelSignal: letGo.signal });
+    const strong = read(MANGA_READER, system, user, { ...ask, deadlineMs, cancelSignal: letStrongGo.signal });
     return await Promise.race([strong.then(({ enhancedPrompt }) => parse(enhancedPrompt)), settledFor]);
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) throw error;
@@ -908,6 +910,7 @@ async function readPages(
     clearTimeout(beside);
     clearTimeout(settle);
     letGo.abort(new AnsweredElsewhere());
+    letStrongGo.abort();
   }
 }
 
