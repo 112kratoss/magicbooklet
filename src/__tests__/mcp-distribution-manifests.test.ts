@@ -33,6 +33,8 @@ import {
   codexPluginServerEntry,
   isPendingClientId,
 } from '@/lib/mcp-client-directory';
+import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
+import { hashGenerationStartRequest } from '@/lib/generation-start-idempotency';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { LAYOUT_EXPORT_REQUEST_LIMITS } from '@/lib/layout-projects';
 import { LAYOUT_AXES_WORDS } from '@/lib/mcp-layout-tools';
@@ -49,6 +51,7 @@ import {
   repositoryOfRemote,
   versionProblem,
 } from '../../scripts/ops/plugin-mirror.mjs';
+import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
 import {
   POST_RESOURCE_CARD_DESCRIPTION_MAX_LENGTH,
   POST_RESOURCE_MIN_PAID_PRICE_USD_CENTS,
@@ -370,7 +373,7 @@ describe('the Claude Code plugin marketplace', () => {
     // The run is the clip's length and shape, set before the quote: left out, they would be the
     // model's defaults, and the person would agree to the price of another video than the one staged.
     const priced = body.slice(body.indexOf('## 6. The price'), body.indexOf('Call `quote_generation`'));
-    expect(priced).toMatch(/Set `duration` to the clip's length, or the nearest the model offers, and `aspectRatio` to its shape\./);
+    expect(priced).toMatch(/Set `duration` to the clip's length, or the nearest whole number of seconds the model offers, and `aspectRatio` to its shape/);
     expect(body).toMatch(/Tell the person the cost \(`cost_credits`\), what it buys \(the model, the length, the shape and the resolution\)/);
     expect(body).toMatch(/call `create_media` with the same settings/);
     // The opening words are one model's own, so the run is that model's unless the person asks for another.
@@ -392,6 +395,57 @@ describe('the Claude Code plugin marketplace', () => {
     expect(body).toMatch(/If the person stopped it, ask them before you request it again\./);
     expect(body).toMatch(/The studio waits while the person types or drags/);
     expect(body).toMatch(/Never publish without their yes\./);
+  });
+
+  it('tells an agent to send a run of a layout’s clip as the catalog that prices it takes it', () => {
+    const { body } = readSkill(path.join(PLUGIN_ROOT, 'skills', 'stage-a-shot', 'SKILL.md'));
+    const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
+    const modelId = LAYOUT_DOCUMENTED_MODEL_IDS[0];
+    /** The price a start works out from the request alone, before it measures any file. */
+    const priced = (settings: Record<string, unknown>, clip: Record<string, unknown>) => () => quoteGenerationModel(
+      buildUnifiedGenerationQuoteInput(parseUnifiedGenerationRequest({
+        kind: 'video', modelId, catalogRevision: catalog.revision, prompt: 'A walk along the jetty.', settings,
+        inputs: [{ slot: 'videoReferences', kind: 'video', url: 'https://signed.example/clip', storagePath: 'uploads/u/clip.mp4', ...clip }],
+      })),
+      { catalog },
+    );
+    const staged = { duration: 8, aspectRatio: '9:16' };
+
+    // Each refusal below is one fact away from the run that is priced.
+    // The clip's length goes with the input: the quote's own does not carry over to the run.
+    expect(priced(staged, {})).toThrow();
+    expect(priced(staged, { durationSeconds: 8 })().normalizedSettings).toMatchObject({ ...staged, referenceMode: 'elements' });
+    expect(body).toMatch(/its `duration_s` as `duration_seconds`\. The length you gave the quote does not carry over, and without it here the run is refused/);
+    // `referenceMode` as get_model shows it takes no reference video; left out, the run is read as one that does.
+    expect(priced({ ...staged, referenceMode: 'frames' }, { durationSeconds: 8 })).toThrow();
+    expect(body).toMatch(/Leave `referenceMode` out: `get_model` shows `frames` as its default/);
+    // A layout's shapes and lengths go past the model's.
+    expect(priced({ ...staged, aspectRatio: '2.39:1' }, { durationSeconds: 8 })).toThrow();
+    expect(priced({ ...staged, aspectRatio: '21:9' }, { durationSeconds: 8 })).not.toThrow();
+    expect(body).toContain('or the nearest it offers (21:9 for 2.39:1)');
+    expect(priced({ ...staged, duration: 6.5 }, { durationSeconds: 8 })).toThrow();
+    expect(body).toContain('or the nearest whole number of seconds the model offers');
+    expect(priced(staged, { durationSeconds: 31 })).toThrow();
+    const duration = catalog.models.find((model) => model.id === modelId)?.controls.find((control) => control.key === 'duration');
+    if (duration?.type !== 'integer') throw new Error(`${modelId} has no length in whole seconds`);
+    expect(body).toContain(`it must be ${duration.min} to ${duration.max} seconds`);
+    const asked = body.slice(body.indexOf('## 5. The clip'), body.indexOf('1. Call `request_layout_export`'));
+    expect(asked, 'the length is checked before a request is spent').toContain('Check the shot\'s length first');
+  });
+
+  it('reuses a run’s key only for the very same call, in every skill that starts one', () => {
+    // The key is claimed with a hash of the whole request, and a refusal does not give it back:
+    // a changed call under the old key is answered IDEMPOTENCY_KEY_REUSED.
+    const request = { modelId: 'x', expectedCostCredits: 40, idempotencyKey: 'k' };
+    expect(hashGenerationStartRequest({ ...request, expectedCostCredits: 41 })).not.toBe(hashGenerationStartRequest(request));
+    const skillsDir = path.join(PLUGIN_ROOT, 'skills');
+    const starting = readdirSync(skillsDir).filter((skill) => readSkill(path.join(skillsDir, skill, 'SKILL.md')).body.includes('call `create_media`')).sort();
+    expect(starting).toEqual(['create-ugc-ad', 'stage-a-shot']);
+    for (const skill of starting) {
+      const { body } = readSkill(path.join(skillsDir, skill, 'SKILL.md'));
+      expect(body, skill).toMatch(/Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection/);
+      expect(body, skill).toMatch(/A call that was refused or answered `COST_CHANGED` started nothing, so the changed call gets a new key/);
+    }
   });
 
   it('names only tools the server offers, or phase 2’s coming ones, which leave the list once live', () => {

@@ -54,6 +54,8 @@ Stop here unless they want a video. They can also export the clip themselves in 
 
 Their own open studio draws the clip, so first ask them to open the `studio_url` on a computer, keep it in front and leave nothing unsaved. Ask for the clip only once they say it is so: a studio with unsaved work does not take the request, and then they wait ten minutes for nothing and one of the day's requests is spent.
 
+Check the shot's length first, also in a layout they already had: a layout's shot can be shorter or longer than a video model takes. For Seedance 2.5 it must be 4 to 30 seconds. If it is not, agree a new length with the person and change the shot before you ask for the clip.
+
 1. Call `request_layout_export` with the `layout_id`, and the `shot_id` if it is not the first shot. A layout has one open request at a time, and an account's agents together have 20 a day.
 2. Call `get_layout_export` with the `export_request_id` and `wait_seconds` 30, and again while `settled` is false. Do not edit the layout until the clip is made: that ends the request.
 3. The studio waits while the person types or drags, and never takes the work from under them. A request that no studio takes within 10 minutes ends. If there is no clip, the answer says why and what to do. If the person stopped it, ask them before you request it again.
@@ -64,11 +66,17 @@ The finished answer gives an `input` (its `url` with its `storage_path`), the cl
 
 After those opening words, write what the grey cannot show: who the people are, the place, the light and the look.
 
-Make the run match the clip. Set `duration` to the clip's length, or the nearest the model offers, and `aspectRatio` to its shape. Left out, they take the model's defaults, and the person would pay for a video of another length and shape than the shot they staged.
+Make the run match the clip. Set `duration` to the clip's length, or the nearest whole number of seconds the model offers, and `aspectRatio` to its shape, or the nearest it offers (21:9 for 2.39:1). Left out, they take the model's defaults, and the person would pay for a video of another length and shape than the shot they staged. Leave `referenceMode` out: `get_model` shows `frames` as its default, and a run sent with that takes no reference video, which only `create_media` would tell you, after the person's yes.
 
 Call `quote_generation` with the kind, `model_id` and those settings, the same you will create with, the clip counted in `input_counts` as a video, and its length in `input_metadata`. Quoting is free. Tell the person the cost (`cost_credits`), what it buys (the model, the length, the shape and the resolution) and their balance (`balance_credits`), and wait for a clear yes. If `affordable` is false, say how many credits they are short and that they can top up on magicbooklet.com.
 
-Only after the yes, call `create_media` with the same settings, the clip's `input` as a reference video in the slot `get_model` names, the quote's `cost_credits` as `expected_cost_credits` and its `catalog_revision`, and a UUID you mint as `idempotency_key`. Keep the key: a retry of the same run reuses it, and a new one would start and charge a second run. If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again.
+Only after the yes, call `create_media` with the same settings and:
+
+- the clip in `inputs`: `kind` `video`, the slot `get_model` names for reference videos, the `url` and `storage_path` of its `input`, and its `duration_s` as `duration_seconds`. The length you gave the quote does not carry over, and without it here the run is refused;
+- the quote's `cost_credits` as `expected_cost_credits`, and its `catalog_revision`;
+- a UUID you mint as `idempotency_key`. Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection, when the run may have started: a new key would start and charge a second run.
+
+If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again. A call that was refused or answered `COST_CHANGED` started nothing, so the changed call gets a new key: the old one is tied to the call it came with.
 
 The clip's link is temporary. If it has run out, `get_layout_export` gives a fresh one while the clip is stored.
 

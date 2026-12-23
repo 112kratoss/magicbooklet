@@ -36,9 +36,9 @@ Call `quote_generation` with the kind, `model_id`, settings and `input_counts` y
 Only after the yes, call `create_media` with:
 
 - the quote's `cost_credits` as `expected_cost_credits`, and its `catalog_revision`;
-- a UUID you mint as `idempotency_key`. Keep it: after a timeout or a dropped connection the run may have started, so a retry reuses the same key and never a new one, which would start and charge a second run.
+- a UUID you mint as `idempotency_key`. Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection, when the run may have started: a new key would start and charge a second run.
 
-If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again before you create at it. `INSUFFICIENT_CREDITS` states the shortfall.
+If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again before you create at it. `INSUFFICIENT_CREDITS` states the shortfall. A call that was refused or answered `COST_CHANGED` started nothing, so the changed call gets a new key: the old one is tied to the call it came with.
 
 ## 6. Wait
 
