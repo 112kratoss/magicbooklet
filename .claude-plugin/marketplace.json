@@ -10,7 +10,7 @@
     {
       "name": "magicbooklet",
       "source": "./plugins/magicbooklet",
-      "description": "The Magic Booklet MCP server and five skills: posting what you just made, a UGC ad from brief to finished video or image, publishing a creation as a post, posting media made elsewhere, and sharing a skill, a prompt or a guide.",
+      "description": "The Magic Booklet MCP server and six skills: posting what you just made, a UGC ad from brief to finished video or image, publishing a creation as a post, posting media made elsewhere, sharing a skill, a prompt or a guide, and staging a shot in 3D.",
       "category": "media",
       "tags": ["mcp", "ai-video", "ai-image", "ugc", "ads"]
     }

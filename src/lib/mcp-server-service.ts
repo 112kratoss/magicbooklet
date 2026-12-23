@@ -475,7 +475,7 @@ const INPUT_COUNTS = z.object({
 }).describe('How many inputs of each kind the run will carry, so the quote prices them. Pictures counted here are read as references; for a run of a start frame (and an end frame) on a model whose get_model lists a referenceMode control, also send settings.referenceMode "frames".');
 const INPUT_METADATA = z.object({
   reference_video_durations_seconds: z.array(z.number().nonnegative()).max(64).optional()
-    .describe('The length of each reference clip in seconds, for models that price by it. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),
+    .describe('The length of each reference clip in seconds, required for a slot get_model marks durationMetadata "required". It does not carry over to create_media, which takes each one as its input\'s duration_seconds. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),
 }).optional();
 const GENERATION_ID = z.uuid().describe('The generation_id create_media or list_creations gave.');
 const POST_ID = z.uuid().describe('The post_id publish_post, get_post or list_creations gave.');
@@ -543,6 +543,14 @@ async function refuseCatalogReadOverLimit(context: McpToolContext): Promise<Call
 }
 
 /**
+ * How an agent finds the run of a `create_media` call whose answer it lost. The run's row is
+ * written when its credits are held, after its files are measured and its prompt checked, and the
+ * start's lock lasts two minutes (`generation-start-idempotency.ts`): an empty list before that
+ * proves nothing. A start charges a lower price as it is, so the run can cost less than was allowed.
+ */
+const FIND_LOST_RUN_WORDS = 'A run can take up to two minutes to be listed: wait that long, then look with list_creations for one created since that call, on its model and at its cost or less (get_generation gives its whole prompt), and start another only if there is none, or it failed.';
+
+/**
  * The agents' daily spend cap (`AGENT_DAILY_SPEND_LIMIT_CREDITS`), asked before a tool that
  * charges: what agents have spent for the account today plus this charge may not pass it. The
  * sum is read from the audit ledger, as the publish cap's count is, and its rows are written
@@ -559,7 +567,7 @@ async function refuseCatalogReadOverLimit(context: McpToolContext): Promise<Call
  */
 const spendPassedInRequest = new WeakMap<McpToolContext, number>();
 
-async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, what: string): Promise<CallToolResult | null> {
+async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, what: string, retryWords = ''): Promise<CallToolResult | null> {
   const now = context.services.now();
   const recorded = await context.services.sumAgentSpendSince(context.createAdminSupabase(), {
     userId: context.userId,
@@ -576,7 +584,7 @@ async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, 
   const retryAfterSeconds = Math.max(1, Math.ceil((resetAt.getTime() - now) / 1000));
   return toolFailure(
     MCP_ERROR_CODES.RATE_LIMITED,
-    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app. If this is a retry of a run that may have started, check list_creations.`,
+    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app.${retryWords}`,
     {
       retry_after_seconds: retryAfterSeconds,
       reset_at: resetAt.toISOString(),
@@ -693,7 +701,7 @@ const getModelTool = defineTool({
   title: 'Describe a model',
   description: [
     'Describe one model: its settings (controls with their options and defaults), the inputs it takes (reference pictures, clips, sounds, start and end frames, with counts and limits), and its capabilities.',
-    'Call it after list_models and build the settings and inputs you give quote_generation and create_media from it.',
+    'Call it after list_models and build the settings and inputs you give quote_generation and create_media from it. A slot with durationMetadata "required" needs the length of every file in it, in both.',
     'Prices are not here: quote_generation prices a run.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -838,13 +846,35 @@ const quoteGenerationTool = defineTool({
 // ---------------------------------------------------------------------------------------------
 // create_media
 
+/**
+ * When a file's length must be sent. A start prices the run from the request before it measures
+ * any file, so a slot whose length is priced or capped refuses one that says nothing; then every
+ * such file is measured, and what the agent sent only decides whether the price must be asked again.
+ */
+const INPUT_LENGTH_WORDS =
+  'A clip or track\'s length in seconds. Required where get_model marks the slot durationMetadata "required", as most models that take reference videos do: the run is refused without it, whatever the quote was given. Where you cannot tell it exactly, send your best estimate within the slot\'s limit: the file is measured, and a length that raises the price is answered COST_CHANGED with measured_inputs.';
+
+/**
+ * Closes each answer that asks for a changed call, and so for a new key. The answer speaks for its
+ * own call: a run an earlier call started before its answer was lost may be live and charged, and
+ * under a new key it would be paid for twice.
+ */
+const LOST_CALL_WORDS = `If an earlier call for this run never answered, look for its run before that. ${FIND_LOST_RUN_WORDS}`;
+
+/**
+ * Closes a refusal that names no key itself. A start refused after its hold leaves a failed run
+ * under the key, and the same call is then refused for good; one refused before it only ties the
+ * key to its call. A new key is right in both.
+ */
+const NEXT_TRY_WORDS = `The next try takes a new idempotency_key: this one is tied to this call and may be spent. ${LOST_CALL_WORDS}`;
+
 const CREATE_MEDIA_INPUT = z.object({
   slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
   kind: INPUT_KIND,
   url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
   asset_id: z.string().min(1).max(200).optional().describe('A Magic Booklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
-  duration_seconds: z.number().nonnegative().optional().describe('A clip or track\'s length, where known.'),
+  duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
   handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
@@ -857,7 +887,7 @@ const createMediaTool = defineTool({
     'Start an image, video or motion run with the creator\'s own credits.',
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
-    'idempotency_key is required: mint a UUID per run, and reuse the same key on any retry of that run (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again.',
+    'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged, every url in it as it was. If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.',
     'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
@@ -878,7 +908,7 @@ const createMediaTool = defineTool({
     inputs: z.array(CREATE_MEDIA_INPUT).max(64).optional(),
     source_generation_id: z.uuid().optional().describe('The creation this run remixes, when it is one.'),
     expected_cost_credits: z.int().min(0).describe('The cost_credits quote_generation gave for this run. The run is refused, not charged more, if the price is higher now.'),
-    idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. A repeat with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it.'),
+    idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), a url signed again included. One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out.'),
   }),
   async handle(args, context) {
     const { services } = context;
@@ -888,11 +918,11 @@ const createMediaTool = defineTool({
     if (!idempotencyKey) {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        'idempotency_key is required: mint a UUID for this run and send the same one on any retry of it.',
+        'idempotency_key is required: mint a UUID for this run, and send the same one only to repeat exactly this call.',
         { field_errors: { idempotency_key: 'Required.' } },
       );
     }
-    const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run');
+    const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run', ` If this repeats a call that never answered, its run may have started. ${FIND_LOST_RUN_WORDS}`);
     if (overSpend) return overSpend;
     const body: Record<string, unknown> = {
       kind: args.kind,
@@ -975,8 +1005,8 @@ const createMediaTool = defineTool({
       return toolFailure(
         MCP_ERROR_CODES.COST_CHANGED,
         fresh === null
-          ? `The price of this run is no longer the ${credits(args.expected_cost_credits)} you confirmed. Nothing was charged. Call quote_generation again, confirm the new price with the person, then create again with it.`
-          : `This run now costs ${credits(fresh)}, not the ${credits(args.expected_cost_credits)} you confirmed. Nothing was charged. Confirm the new price with the person, then call create_media again with expected_cost_credits ${fresh}.`,
+          ? `The price of this run is no longer the ${credits(args.expected_cost_credits)} you confirmed. This call charged nothing. Call quote_generation again, confirm the new price with the person, then create again with it and a new idempotency_key. ${LOST_CALL_WORDS}`
+          : `This run now costs ${credits(fresh)}, not the ${credits(args.expected_cost_credits)} you confirmed. This call charged nothing. Confirm the new price with the person, then call create_media again with expected_cost_credits ${fresh} and a new idempotency_key. ${LOST_CALL_WORDS}`,
         {
           expected_cost_credits: args.expected_cost_credits,
           cost_credits: fresh,
@@ -1000,20 +1030,35 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message} Check the settings and inputs against get_model.`,
+        `${message} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }
     if (code === 'CATALOG_CHANGED') {
-      return toolFailure('CATALOG_CHANGED', `${message} Call list_models again, quote again from its revision, and create with that revision.`);
+      return toolFailure('CATALOG_CHANGED', `${message} Call list_models again, quote again from its revision, and create with that revision and a new idempotency_key. ${LOST_CALL_WORDS}`);
     }
     if (code === 'MODEL_UNAVAILABLE') {
-      return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${message} Call list_models for the models on offer.`, { catalog_error: code });
+      return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${message} Call list_models for the models on offer. ${NEXT_TRY_WORDS}`, { catalog_error: code });
     }
-    if (result.status >= 500 || code === 'provider_unavailable' || code === 'GENERATION_SERVICE_UNAVAILABLE' || code === 'GENERATION_ADAPTER_UNAVAILABLE') {
-      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} Try again in a moment; a retry with the same idempotency_key is safe.`, { start_error: code });
+    if (code === 'IDEMPOTENCY_KEY_REUSED') {
+      // Two refusals share this code, and only the message tells them apart. The claim's comes before
+      // the start looks for a run, so whether the key has one is not known here. The database's comes
+      // after it found one that failed, and answers every repeat of the call.
+      return toolFailure(code, `${message} This call started nothing. If the key was used by a failed start, that run is over and its credits come back: send this call with a new idempotency_key. If it was used for a different request that was refused or answered COST_CHANGED, send this one with a new idempotency_key too. If that request never answered, it may have started a run: send it again exactly as it was, every url included, or look for its run. ${FIND_LOST_RUN_WORDS}`);
     }
-    return toolFailure(code.toUpperCase(), message, {
+    if (code === 'GENERATION_START_IN_PROGRESS' || code === 'submission_pending') {
+      const generationId = stringOrNull(result.body.generationId);
+      return toolFailure(code.toUpperCase(), `${message} The run may be live and charged, and a new idempotency_key could pay for a second one: ${generationId ? `follow it with get_generation (generation_id ${generationId})` : 'send exactly this call again with the same idempotency_key in half a minute'}.`, generationId ? { generation_id: generationId } : {});
+    }
+    // Answered once the hold is returned, or before one is placed: no run is live, and the same key
+    // would find the failed one.
+    if (code === 'provider_unavailable') {
+      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} ${NEXT_TRY_WORDS}`, { start_error: code });
+    }
+    if (result.status >= 500 || code === 'GENERATION_SERVICE_UNAVAILABLE' || code === 'GENERATION_ADAPTER_UNAVAILABLE') {
+      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} A run may have been started all the same. Try again in a moment by repeating exactly this call with the same idempotency_key: a new one could pay for a second run.`, { start_error: code });
+    }
+    return toolFailure(code.toUpperCase(), `${message} ${NEXT_TRY_WORDS}`, {
       ...(isRecord(result.body.fieldErrors) ? { field_errors: result.body.fieldErrors } : {}),
       ...(typeof result.body.generationId === 'string' ? { generation_id: result.body.generationId } : {}),
     });
@@ -1456,7 +1501,7 @@ const uploadInputTool = defineTool({
   description: [
     'Stage a picture, clip or track of the person\'s own, and get back what create_media takes for it as an input and publish_post as an upload.',
     `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished. file: a file of the conversation that your client hands over itself, where it does (ChatGPT); it is fetched as a url is, at the same sizes.`,
-    'The answer\'s input (url and storage_path) feeds a run in create_media.inputs[], with the slot and kind get_model names, or becomes a post as it is: its storage_path goes into publish_post.uploads[] (a picture or a clip; a track is for a run only). The staged file is kept about two hours and the signed URL about an hour, so stage right before you create or publish.',
+    'The answer\'s input (url and storage_path) feeds a run in create_media.inputs[], with the slot and kind get_model names and, for a clip or a track, its length as duration_seconds (required where get_model marks the slot durationMetadata "required"), or becomes a post as it is: its storage_path goes into publish_post.uploads[] (a picture or a clip; a track is for a run only). The staged file is kept about two hours and the signed URL about an hour, so stage right before you create or publish.',
     'Only public hosts are fetched (PRIVATE_ADDRESS otherwise), and only the picture, clip and track types Magic Booklet takes, checked against the file\'s own bytes (UNSUPPORTED_MEDIA). The creator\'s own outputs need no staging: pass their URL from get_generation or list_creations.',
     'With upload_id, NOT_READY means nothing is stored yet (send the file, then call again), and UPLOAD_BYTES_LIMIT, from any source, that the creator\'s open uploads hold all the staging space an account has.',
   ].join(' '),
@@ -1538,7 +1583,7 @@ const uploadInputTool = defineTool({
         // The posting-only server has no run to feed.
         ...(context.surface === 'posts'
           ? []
-          : ['For a run: in create_media.inputs[], send this input\'s url and storage_path with the slot and kind get_model names for it.']),
+          : [`For a run: in create_media.inputs[], send this input's url and storage_path with the slot and kind get_model names for it${staged.kind === 'image' ? '' : ', and its length as duration_seconds: a slot get_model marks durationMetadata "required" refuses the run without it'}.`]),
         staged.kind === 'audio'
           ? context.surface === 'posts'
             ? 'A post takes pictures and clips, so this track cannot be published.'

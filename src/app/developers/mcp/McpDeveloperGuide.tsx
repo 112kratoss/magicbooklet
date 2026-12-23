@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import {
   BookOpenText,
   CheckCircle2,
+  Clapperboard,
   Clock,
   Coins,
   ImageUp,
@@ -49,10 +50,12 @@ import { connectSentence } from './mcp-page-copy';
 
 const ENHANCEMENT_COST = `${PROMPT_ENHANCEMENT_COST_CREDITS} credit${PROMPT_ENHANCEMENT_COST_CREDITS === 1 ? '' : 's'}`;
 
-export type Highlight = { icon: LucideIcon; title: string; body: ReactNode };
+/** `wide`: two columns of the row of three, for a list whose count would leave a card alone. */
+export type Highlight = { icon: LucideIcon; title: string; body: ReactNode; wide?: boolean };
 
 const CAPABILITIES: Highlight[] = [
   {
+    wide: true,
     icon: Sparkles,
     title: 'Create images and videos with your credits',
     body: 'Your agent picks from the models the site offers, prices a run and starts it. What it makes lands in your library like anything you create yourself.',
@@ -61,6 +64,13 @@ const CAPABILITIES: Highlight[] = [
     icon: Timer,
     title: 'Check progress',
     body: 'It follows a run until the image or video is ready, hands you its link, and can look through what you have already made.',
+  },
+  {
+    wide: true,
+    icon: Clapperboard,
+    title: 'Stage a shot in 3D',
+    // The clip is drawn by the person's own open studio, so the page says where that is.
+    body: 'Before you make a video, it can block the shot in Layout Studio with grey stand-ins, a camera and a timeline, and give you a link to watch it move. With the studio open on your computer, it can have the shot’s clip made and use it as the reference for a video. Staging spends no credits, and a video from it is quoted first like any run.',
   },
   {
     icon: Send,
@@ -199,7 +209,7 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
           code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' },
         },
         {
-          text: 'Install the plugin. It adds the server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide.',
+          text: 'Install the plugin. It adds the server and six skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, one that shares a skill, a prompt or a guide, and one that stages a shot in 3D.',
           code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' },
         },
         {
@@ -283,7 +293,7 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       ],
       more: {
         title: 'Or install the plugin',
-        text: 'The Magic Booklet plugin adds the same server, its port already pinned, and the same five skills as in Claude Code, the first of which posts what you just made with Codex or any other tool. Sign in with the last command above. Use the commands above or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
+        text: 'The Magic Booklet plugin adds the same server, its port already pinned, and the same six skills as in Claude Code, the first of which posts what you just made with Codex or any other tool. Sign in with the last command above. Use the commands above or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
         steps: [
           { text: 'Add the marketplace:', code: { value: MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the Codex marketplace command' } },
           { text: 'Install the plugin:', code: { value: MCP_CODEX_PLUGIN_INSTALL_COMMAND, label: 'the Codex plugin install command' } },
@@ -310,12 +320,12 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       // Cursor has no plugin of ours, so the skills come by themselves and the server stays the one above.
       more: {
         title: 'Add the skills',
-        text: 'The five skills the Claude Code and Codex plugins carry can be added to Cursor on their own. They use the server you added above.',
+        text: 'The six skills the Claude Code and Codex plugins carry can be added to Cursor on their own. They use the server you added above.',
         steps: [
           {
             text: (
               <>
-                Run this in a project. It copies all five into that project’s <Code>.agents/skills</Code> folder,
+                Run this in a project. It copies all six into that project’s <Code>.agents/skills</Code> folder,
                 where Cursor reads them; add <Code>-g</Code> to the command to have them in every project.
               </>
             ),
@@ -327,12 +337,12 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
   ];
 }
 
-/** Three cards sit in a row and six in two rows of three; four sit two by two, so none is left alone on a line. */
+/** Three cards sit in a row of three and four two by two; seven fill three rows with two of them `wide`, so none is left alone on a line. */
 export function HighlightGrid({ items }: { items: Highlight[] }) {
   return (
     <div className={items.length === 4 ? 'grid gap-4 md:grid-cols-2' : 'grid gap-4 md:grid-cols-3'}>
-      {items.map(({ icon: Icon, title, body }) => (
-        <Surface as="article" key={title} variant="card" padding="lg">
+      {items.map(({ icon: Icon, title, body, wide }) => (
+        <Surface as="article" key={title} variant="card" padding="lg" className={wide ? 'md:col-span-2' : undefined}>
           <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--ui-primary-soft)] text-[var(--ui-primary)]">
             <Icon className="h-5 w-5" aria-hidden />
           </span>
@@ -451,9 +461,9 @@ export default function McpDeveloperGuide({ clientIds }: { clientIds: McpClientI
             <Kicker icon={Plug}>MCP server</Kicker>
             <Text as="h1" variant="pageTitle">Connect your AI agent to Magic Booklet</Text>
             <Text variant="body" className="text-lg leading-8">
-              Magic Booklet runs a remote MCP server. {connectSentence(clientIds)} A connected agent can make images and
-              videos with your credits, follow each run to the end, publish the ones you choose, post media you made
-              elsewhere, and write text posts that share a prompt, a guide or a skill.
+              Magic Booklet runs a remote MCP server. {connectSentence(clientIds)} A connected agent can stage a
+              shot in 3D, make images and videos with your credits, follow each run to the end, publish the ones you
+              choose, post media you made elsewhere, and write text posts that share a prompt, a guide or a skill.
             </Text>
             <div className="space-y-2">
               <Text variant="label">Server URL</Text>
