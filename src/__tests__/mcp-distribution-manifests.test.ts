@@ -35,6 +35,7 @@ import {
 } from '@/lib/mcp-client-directory';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { hashGenerationStartRequest } from '@/lib/generation-start-idempotency';
+import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { LAYOUT_EXPORT_REQUEST_LIMITS } from '@/lib/layout-projects';
 import { LAYOUT_AXES_WORDS } from '@/lib/mcp-layout-tools';
@@ -416,6 +417,17 @@ describe('the Claude Code plugin marketplace', () => {
     expect(priced(staged, {})).toThrow();
     expect(priced(staged, { durationSeconds: 8 })().normalizedSettings).toMatchObject({ ...staged, referenceMode: 'elements' });
     expect(body).toMatch(/its `duration_s` as `duration_seconds`\. The length you gave the quote does not carry over, and without it here the run is refused/);
+    expect(body).toMatch(/the slot `get_model` names for reference videos, the `url` and `storage_path` of its `input`/);
+    // Quoted as the skill says to, by a count and a length, the run costs what the start then works out.
+    const quoted = (settings: Record<string, unknown>, referenceVideoDurationsSeconds?: number[]) => () => quoteGenerationModel({
+      kind: 'video', modelId: modelId!, schemaVersion: 3, settings, catalogRevision: catalog.revision,
+      inputCounts: { videos: 1 }, inputMetadata: referenceVideoDurationsSeconds && { referenceVideoDurationsSeconds },
+    }, { catalog });
+    expect(quoted(staged, [8])().costCredits).toBe(priced(staged, { durationSeconds: 8 })().costCredits);
+    expect(quoted(staged)).toThrow();
+    expect(body).toMatch(/the clip counted in `input_counts` as a video, and its length in `input_metadata`/);
+    // The quote takes `frames` with the clip and the run does not, so the refusal would follow the yes.
+    expect(quoted({ ...staged, referenceMode: 'frames' }, [8])).not.toThrow();
     // `referenceMode` as get_model shows it takes no reference video; left out, the run is read as one that does.
     expect(priced({ ...staged, referenceMode: 'frames' }, { durationSeconds: 8 })).toThrow();
     expect(body).toMatch(/Leave `referenceMode` out: `get_model` shows `frames` as its default/);
@@ -430,7 +442,9 @@ describe('the Claude Code plugin marketplace', () => {
     if (duration?.type !== 'integer') throw new Error(`${modelId} has no length in whole seconds`);
     expect(body).toContain(`it must be ${duration.min} to ${duration.max} seconds`);
     const asked = body.slice(body.indexOf('## 5. The clip'), body.indexOf('1. Call `request_layout_export`'));
-    expect(asked, 'the length is checked before a request is spent').toContain('Check the shot\'s length first');
+    expect(asked, 'the length is checked before a request is spent').toContain('Check the shot\'s length and shape first');
+    expect(createLayoutDoc().scenes[0]!.shots[0]).toMatchObject({ duration: 8, aspect: '16:9' });
+    expect(body).toContain('one 8 second 16:9 shot');
   });
 
   it('reuses a run’s key only for the very same call, in every skill that starts one', () => {
@@ -438,13 +452,21 @@ describe('the Claude Code plugin marketplace', () => {
     // a changed call under the old key is answered IDEMPOTENCY_KEY_REUSED.
     const request = { modelId: 'x', expectedCostCredits: 40, idempotencyKey: 'k' };
     expect(hashGenerationStartRequest({ ...request, expectedCostCredits: 41 })).not.toBe(hashGenerationStartRequest(request));
+    // A link signed again is a changed call too.
+    const linked = (token: string) => hashGenerationStartRequest({ ...request, inputs: [{ url: `https://signed.example/clip?token=${token}` }] });
+    expect(linked('b')).not.toBe(linked('a'));
     const skillsDir = path.join(PLUGIN_ROOT, 'skills');
     const starting = readdirSync(skillsDir).filter((skill) => readSkill(path.join(skillsDir, skill, 'SKILL.md')).body.includes('call `create_media`')).sort();
     expect(starting).toEqual(['create-ugc-ad', 'stage-a-shot']);
     for (const skill of starting) {
       const { body } = readSkill(path.join(skillsDir, skill, 'SKILL.md'));
       expect(body, skill).toMatch(/Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection/);
-      expect(body, skill).toMatch(/A call that was refused or answered `COST_CHANGED` started nothing, so the changed call gets a new key/);
+      // A refusal tells of a run only for the first call with a key. A retry can be refused while the
+      // run the lost answer was about is live and charged, so nothing sends it on under a new key.
+      expect(body, skill).toMatch(/When the first call with a key is refused or answered `COST_CHANGED`, it started nothing, so the changed call gets a new key/);
+      expect(body, skill).toMatch(/If no answer came, or the answer is `UNAVAILABLE` or says the run may be starting, .* repeat the call unchanged, every `url` in it as it was, even one that has run out/);
+      expect(body, skill).toMatch(/If that repeat is refused, look with `list_creations` for the run before you start another\./);
+      expect(body, skill).not.toMatch(/(?:^|[.:] )A call that was refused/m);
     }
   });
 

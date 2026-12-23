@@ -10,11 +10,12 @@ allowed-tools:
   - mcp__plugin_magicbooklet_magicbooklet__get_model
   - mcp__plugin_magicbooklet_magicbooklet__quote_generation
   - mcp__plugin_magicbooklet_magicbooklet__get_generation
+  - mcp__plugin_magicbooklet_magicbooklet__list_creations
 ---
 
 # Stage a shot in 3D
 
-A layout is a shot worked out before it is made: grey stand-in people and props, a set, a camera and a timeline. It is private to the person and spends no credits. They watch it move in Layout Studio, and its clip can guide a video model. Only a video made from it costs credits, and only after they have agreed to the price.
+A layout is a shot worked out before it is made: grey stand-in people and props, a set, a camera and a timeline. It is private to the person, and nothing you do to it costs credits. They watch it move in Layout Studio, and its clip can guide a video model. A video made from it does cost credits, and you start one only after they have agreed to the price.
 
 If the Magic Booklet tools are missing, the server is not connected or not signed in. In Claude Code, tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate. In Codex, tell them to run `codex mcp login magicbooklet` in a terminal. Any other client is set up at magicbooklet.com/developers/mcp.
 
@@ -33,7 +34,7 @@ Call `list_layout_assets` with nothing for an overview, then search it for the p
 
 ## 3. Stage it
 
-Call `create_layout` with a title and the first operations. A new layout has one scene with one 8 second shot, and nothing in it. Then change it with `edit_layout`:
+Call `create_layout` with a title and the first operations. A new layout has one scene with one 8 second 16:9 shot, and nothing in it, so give the shot the length and the shape you agreed. Then change it with `edit_layout`:
 
 - Send the `doc_version` your last answer gave.
 - A batch holds at most 80 operations and applies whole or not at all. A refusal names the operation and why: fix it and send the whole batch again.
@@ -54,7 +55,7 @@ Stop here unless they want a video. They can also export the clip themselves in 
 
 Their own open studio draws the clip, so first ask them to open the `studio_url` on a computer, keep it in front and leave nothing unsaved. Ask for the clip only once they say it is so: a studio with unsaved work does not take the request, and then they wait ten minutes for nothing and one of the day's requests is spent.
 
-Check the shot's length first, also in a layout they already had: a layout's shot can be shorter or longer than a video model takes. For Seedance 2.5 it must be 4 to 30 seconds. If it is not, agree a new length with the person and change the shot before you ask for the clip.
+Check the shot's length and shape first, also in a layout they already had. The shape must be the one they want for the video. A layout's shot can be shorter or longer than a video model takes: for Seedance 2.5 it must be 4 to 30 seconds. If either is wrong, agree the change with the person and make it before you ask for the clip.
 
 1. Call `request_layout_export` with the `layout_id`, and the `shot_id` if it is not the first shot. A layout has one open request at a time, and an account's agents together have 20 a day.
 2. Call `get_layout_export` with the `export_request_id` and `wait_seconds` 30, and again while `settled` is false. Do not edit the layout until the clip is made: that ends the request.
@@ -76,9 +77,11 @@ Only after the yes, call `create_media` with the same settings and:
 - the quote's `cost_credits` as `expected_cost_credits`, and its `catalog_revision`;
 - a UUID you mint as `idempotency_key`. Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection, when the run may have started: a new key would start and charge a second run.
 
-If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again. A call that was refused or answered `COST_CHANGED` started nothing, so the changed call gets a new key: the old one is tied to the call it came with.
+If the answer is `COST_CHANGED`, that call charged nothing: tell the person the new price and ask again. If you change the length, the shape, the resolution or the model for any reason, quote again and ask again too: `expected_cost_credits` stops a higher price, not another video than the one they agreed to.
 
-The clip's link is temporary. If it has run out, `get_layout_export` gives a fresh one while the clip is stored.
+When the first call with a key is refused or answered `COST_CHANGED`, it started nothing, so the changed call gets a new key: the old one is tied to the call it came with. If no answer came, or the answer is `UNAVAILABLE` or says the run may be starting, there may be a run and it may be charged: repeat the call unchanged, every `url` in it as it was, even one that has run out. If that repeat is refused, look with `list_creations` for the run before you start another.
+
+The clip's link is temporary. If it runs out before you have called `create_media`, `get_layout_export` gives a fresh one while the clip is stored. Do not fetch a fresh one to repeat a call: that makes it another call, and the old link still works there.
 
 ## 7. Deliver
 
