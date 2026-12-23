@@ -54,3 +54,18 @@ export function shotScrollStep(y: number, from: number, height: number, ms: numb
   const into = y < head ? y - head : y > foot ? y - foot : 0;
   return Math.max(-1, Math.min(into / SCROLL_EDGE, 1)) * SCROLL_FASTEST * ms;
 }
+
+/** The first place and the last come to rest this clear of the page's head and foot: less than what stands beside the list is away. */
+const SCROLL_REST = 8;
+
+/**
+ * Where a page showing `height` stands once a held shot has scrolled it `by` from `offset`. It goes
+ * on only while the end of the list on that side is out of sight: the shot stops with its list, and
+ * a page that went on carried it away from the finger and out of sight.
+ */
+export function shotScrolledTo(offset: number, by: number, list: { top: number; height: number }, height: number): number {
+  'worklet';
+  return by < 0
+    ? Math.min(offset, Math.max(offset + by, list.top - SCROLL_REST, 0))
+    : Math.max(offset, Math.min(offset + by, list.top + list.height + SCROLL_REST - height));
+}

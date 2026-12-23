@@ -92,7 +92,6 @@ const calls = { onMove: vi.fn(), onTitle: vi.fn(), onRemove: vi.fn(), onHeld: vi
 function Page({ initial, disabled = false, reveal = null }: { initial: ProjectDraftShot[]; disabled?: boolean; reveal?: string | null }) {
   const page = useShotListPage();
   const [shots, setShots] = React.useState(initial);
-  React.useEffect(() => { page.scrollProps.onContentSizeChange(390, 2000); }, [page]);
   const onMove = React.useCallback((key: string, to: number) => {
     calls.onMove(key, to);
     setShots((current) => {
@@ -123,9 +122,12 @@ const rows = () => byTestId('project-shot-row').map((row) => ({
 }));
 const grips = () => byTestId('project-shot-grip');
 
-type Pan = { callbacks: Record<'onBegin' | 'onUpdate' | 'onFinalize', (event?: { absoluteY: number }) => void>; config: Record<string, unknown[]> };
+type Pan = { callbacks: Record<'onBegin' | 'onUpdate' | 'onFinalize', (event?: { absoluteY: number; y: number }) => void>; config: Record<string, unknown[]> };
 const pan = (index: number) => all('gesture-detector')[index]!.props.gesture as Pan;
-const fire = (index: number, name: keyof Pan['callbacks'], y = 0) => act(() => { pan(index).callbacks[name]({ absoluteY: y }); });
+/** The finger at `y` on the screen. A gesture is also told where in its own view that is: down the row, here. */
+const fire = (index: number, name: keyof Pan['callbacks'], y = 0) => act(() => {
+  pan(index).callbacks[name]({ absoluteY: y, y: y - ui.list.pageY - index * STEP });
+});
 const tick = (ms = 16) => act(() => { ui.frame?.({ timeSincePreviousFrame: ms }); });
 /** A row and the gap under it, at the ordinary text size. */
 const STEP = 84;
@@ -293,7 +295,7 @@ describe('moving a shot with a finger', () => {
     expect(calls.onMove.mock.calls).toEqual([['a', 1]]);
   });
 
-  it('scrolls the page at its foot, the shot staying under the finger, and stops at the end', () => {
+  it('scrolls the page at its foot, the shot staying under the finger, and stops where the list ends', () => {
     draw(<Page initial={Array.from({ length: 20 }, (_, index) => shot(`s${index}`, `S${index}`))} />);
     fire(0, 'onBegin', 150);
     // Nothing moves while the finger is in the middle of the page.
@@ -311,14 +313,39 @@ describe('moving a shot with a finger', () => {
     expect(reached).toBe(Math.round((690 - 150 + ui.offset.value) / STEP) + 1);
     expect(reached).toBeGreaterThan(9);
 
-    // The page is 2000 tall and shows 600.
+    // The page shows 600 and goes on for hundreds more under the list, who can see it and the rest.
+    // It went on to its own end, and the shot, which stops with the list, left the finger.
     for (let count = 0; count < 200; count += 1) tick(40);
-    expect(ui.offset.value).toBe(1400);
+    expect(ui.offset.value).toBe(20 * STEP - 8 + 8 - 600);
+    expect(rows()[0]!.number).toBe(20);
     const settled = ui.scrolls.length;
     tick();
     expect(ui.scrolls.length).toBe(settled);
     fire(0, 'onFinalize');
     expect(calls.onMove).toHaveBeenCalledWith('s0', 19);
+  });
+
+  it('scrolls the page at its head, and stops where the list begins', () => {
+    // The list begins 500 down the page, under the words and the cut, and row 12 stands 108 down the screen's page.
+    ui.offset.value = 1400;
+    ui.list = { pageY: 100 + 500 - 1400, height: 0 };
+    draw(<Page initial={Array.from({ length: 20 }, (_, index) => shot(`s${index}`, `S${index}`))} />);
+    fire(12, 'onBegin', 240);
+    fire(12, 'onUpdate', 110);
+    for (let count = 0; count < 200; count += 1) tick(40);
+    expect(ui.offset.value).toBe(500 - 8);
+    fire(12, 'onFinalize');
+    expect(calls.onMove).toHaveBeenCalledWith('s12', 0);
+  });
+
+  it('leaves the page alone where the whole list is in sight', () => {
+    draw(<Page initial={four()} />);
+    fire(0, 'onBegin', 150);
+    fire(0, 'onUpdate', 690);
+    for (let count = 0; count < 20; count += 1) tick();
+    fire(0, 'onUpdate', 105);
+    for (let count = 0; count < 20; count += 1) tick();
+    expect(ui.scrolls).toEqual([]);
   });
 
   it('takes no shot while the project is saved, nor a project’s only one', () => {

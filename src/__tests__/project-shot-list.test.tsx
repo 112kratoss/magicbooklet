@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { moveShot } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import type { ProjectDraftShot } from '../../ugc-mobile/lib/post-project-policy/project-draft';
-import ProjectShotList, { placeOfHeldRow } from '@/app/post/new/ProjectShotList';
+import ProjectShotList, { heldScroll, placeOfHeldRow } from '@/app/post/new/ProjectShotList';
 
 /** Rows as the list draws them: each 74px high, 8px apart. */
 const ROW = 74;
@@ -40,6 +40,34 @@ describe('placeOfHeldRow', () => {
       expect(placeOfHeldRow(rows, 2, line + jitter)).toBe(2);
       expect(placeOfHeldRow(rows, 3, line + jitter)).toBe(3);
     }
+  });
+});
+
+describe('heldScroll', () => {
+  /** A window of 800 with 64 of bar over its head and a save bar from 700 down. */
+  const open = { top: 64, bottom: 700 };
+  const long = { top: -500, bottom: 2000 };
+  const frame = 1000 / 60;
+
+  it('stands still until the hand nears an edge, then goes that way, faster the nearer', () => {
+    expect(heldScroll(400, 400, frame, long, open)).toBe(0);
+    expect(heldScroll(600, 400, frame, long, open)).toBeGreaterThan(0);
+    expect(heldScroll(660, 400, frame, long, open)).toBeGreaterThan(heldScroll(600, 400, frame, long, open));
+    expect(heldScroll(790, 400, frame, long, open)).toBe(20);
+    expect(heldScroll(80, 400, frame, long, open)).toBe(-5);
+    // One that took hold inside an edge scrolls from there on.
+    expect(heldScroll(640, 640, frame, long, open)).toBe(0);
+    expect(heldScroll(80, 80, frame, long, open)).toBe(0);
+  });
+
+  // It went on to the page's own ends, and the shot, which stops with its list, left the hand and the window.
+  it('goes on only while the end of the list on that side is out of sight', () => {
+    expect(heldScroll(790, 400, frame, { top: -900, bottom: 700 }, open)).toBe(8);
+    expect(heldScroll(790, 400, frame, { top: -900, bottom: 692 }, open)).toBe(0);
+    expect(heldScroll(790, 400, frame, { top: -900, bottom: 300 }, open)).toBe(0);
+    expect(heldScroll(0, 400, frame, { top: 66, bottom: 2000 }, open)).toBe(-6);
+    expect(heldScroll(0, 400, frame, { top: 72, bottom: 2000 }, open)).toBe(0);
+    expect(heldScroll(0, 400, frame, { top: 500, bottom: 2000 }, open)).toBe(0);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { movedPlaces, placeOfHeldShot, shotPlaces, shotScrollStep } from '@/lib/shot-reorder';
+import { movedPlaces, placeOfHeldShot, shotPlaces, shotScrolledTo, shotScrollStep } from '@/lib/shot-reorder';
 
 /** Moving a shot in the app's project editor (owner, 2026-12-23), as arithmetic. */
 
@@ -61,5 +61,18 @@ describe('the page under a held shot', () => {
   it('goes as far in two short frames as in one long one, and nowhere on a page not measured', () => {
     expect(shotScrollStep(580, middle, height, 16) * 2).toBeCloseTo(shotScrollStep(580, middle, height, 32));
     expect(shotScrollStep(580, middle, 0, 16)).toBe(0);
+  });
+
+  // It went on to the page's own ends, and the shot, which stops with its list, left the finger.
+  it('goes on only while the end of the list on that side is out of sight', () => {
+    const list = { top: 500, height: 1000 };
+    expect(shotScrolledTo(700, 20, list, height)).toBe(720);
+    expect(shotScrolledTo(905, 20, list, height)).toBe(500 + 1000 + 8 - height);
+    expect(shotScrolledTo(700, -20, list, height)).toBe(680);
+    expect(shotScrolledTo(495, -20, list, height)).toBe(500 - 8);
+    // An end in sight already, however far in, moves nothing, and brings nothing back.
+    expect(shotScrolledTo(1100, 20, list, height)).toBe(1100);
+    expect(shotScrolledTo(300, -20, list, height)).toBe(300);
+    expect(shotScrolledTo(700, 0, list, height)).toBe(700);
   });
 });

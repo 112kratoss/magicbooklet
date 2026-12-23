@@ -33,7 +33,7 @@ import {
   type ShotFrame,
 } from '@/lib/post-project-policy/post-project-policy';
 import type { ProjectDraftShot } from '@/lib/post-project-policy/project-draft';
-import { movedPlaces, placeOfHeldShot, shotPlaces, shotScrollStep, type ShotPlaces } from '@/lib/shot-reorder';
+import { movedPlaces, placeOfHeldShot, shotPlaces, shotScrolledTo, shotScrollStep, type ShotPlaces } from '@/lib/shot-reorder';
 import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -68,12 +68,7 @@ const LONGEST_FRAME_MS = 48;
 export function useShotListPage() {
   const scrollRef = useAnimatedRef<ScrollView>();
   const offset = useScrollOffset(scrollRef);
-  const contentHeight = useSharedValue(0);
-  const onContentSizeChange = useCallback((_width: number, height: number) => contentHeight.set(height), [contentHeight]);
-  return useMemo(
-    () => ({ scrollRef, offset, contentHeight, scrollProps: { ref: scrollRef, onContentSizeChange } }),
-    [contentHeight, offset, onContentSizeChange, scrollRef],
-  );
+  return useMemo(() => ({ scrollRef, offset, scrollProps: { ref: scrollRef } }), [offset, scrollRef]);
 }
 
 type ShotListPage = ReturnType<typeof useShotListPage>;
@@ -125,7 +120,7 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
   const raised = useSharedValue('');
   const heldTop = useSharedValue(0);
   const finger = useSharedValue(0);
-  const grab = useSharedValue({ y: 0, offset: 0, top: 0 });
+  const grab = useSharedValue<Grab>({ y: 0, offset: 0, top: 0, listY: 0 });
   useLayoutEffect(() => {
     places.set(order);
     laidOut.set(order);
@@ -135,7 +130,7 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
     haptic.select();
     setHold({ key, to });
   }, []);
-  const { scrollRef, offset, contentHeight } = page;
+  const { scrollRef, offset } = page;
   const follow = useCallback(() => {
     'worklet';
     const key = held.get();
@@ -155,9 +150,11 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
     const view = measure(scrollRef);
     if (!view) return;
     const ms = Math.min(tick.timeSincePreviousFrame ?? 16, LONGEST_FRAME_MS);
-    const by = shotScrollStep(finger.get() - view.pageY, grab.get().y - view.pageY, view.height, ms);
-    const next = Math.max(0, Math.min(offset.get() + by, contentHeight.get() - view.height));
-    if (by !== 0 && next !== offset.get()) {
+    const from = grab.get();
+    const by = shotScrollStep(finger.get() - view.pageY, from.y - view.pageY, view.height, ms);
+    const list = { top: from.listY - view.pageY + from.offset, height: count * step - ROW_GAP };
+    const next = shotScrolledTo(offset.get(), by, list, view.height);
+    if (next !== offset.get()) {
       scrollTo(scrollRef, 0, next, false);
       // The page reports the scroll a frame later: the row must not wait for it.
       offset.set(next);
@@ -257,6 +254,9 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
   );
 }
 
+/** Where a row was taken: the finger, the page's scroll, the row in its list, and where on the screen the list began. */
+type Grab = { y: number; offset: number; top: number; listY: number };
+
 /** What the rows share of a drag. */
 type ShotDrag = {
   places: SharedValue<ShotPlaces>;
@@ -265,7 +265,7 @@ type ShotDrag = {
   raised: SharedValue<string>;
   heldTop: SharedValue<number>;
   finger: SharedValue<number>;
-  grab: SharedValue<{ y: number; offset: number; top: number }>;
+  grab: SharedValue<Grab>;
   offset: SharedValue<number>;
   follow: () => void;
   take: (key: string, at: number) => void;
@@ -330,7 +330,8 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
       'worklet';
       if (held.get()) return;
       const top = (places.get()[key] ?? index) * step;
-      grab.set({ y: event.absoluteY, offset: offset.get(), top });
+      // By the finger in the row and the row as it is drawn: what is measured lags behind a page just scrolled.
+      grab.set({ y: event.absoluteY, offset: offset.get(), top, listY: event.absoluteY - event.y - y.get() });
       finger.set(event.absoluteY);
       heldTop.set(top);
       raised.set(key);
