@@ -94,7 +94,7 @@ export function useProjectShots(item: ImmersivePreviewItem | null, active: boole
 /**
  * Keeps a project whose shots came with its item where the full-screen shot reads it, so opening
  * one asks the server nothing. Never a mature one: what its reader uncovered stays out of the
- * query cache (`NsfwPostNotice`), and goes over by hand (`lib/project-shot-viewer.ts`).
+ * query cache (`useNsfwReveal`), and goes over by hand (`lib/project-shot-viewer.ts`).
  */
 export function seedProject(queryClient: Pick<QueryClient, 'getQueryData' | 'setQueryData'>, item: ImmersivePreviewItem, viewerId: string | null | undefined) {
   if (!item.projectShots || !item.showcasePostId || item.isNsfw) return;

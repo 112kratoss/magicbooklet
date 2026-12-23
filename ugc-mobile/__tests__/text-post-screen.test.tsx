@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
+import type { NsfwReveal } from '@/lib/use-nsfw-reveal';
 import type { ViewerActionCallbacks } from '@/lib/use-viewer-action-handlers';
 import { getViewerSafetyActions } from '@/lib/viewer-actions';
 
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
       shareShowcasePost: vi.fn(),
       recordShareVisit: vi.fn(),
       resolveShowcasePost: vi.fn(),
+      revealNsfwPost: vi.fn(),
     },
     user: { id: 'viewer-1' } as { id: string } | null,
     identityUserId: 'viewer-1' as string | null,
@@ -298,6 +300,14 @@ function textValues(tree: renderer.ReactTestRenderer) {
   return byType(tree, 'text').flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
 }
 
+/** What the page hands the notice: the original it holds, and the way to it and back. */
+const notice = (tree: renderer.ReactTestRenderer) => byType(tree, 'nsfw-post-notice')[0]!.props.reveal as NsfwReveal;
+
+async function reveal(tree: renderer.ReactTestRenderer, item: unknown) {
+  mocks.auth.api.revealNsfwPost.mockResolvedValue({ success: true, item });
+  await renderer.act(() => notice(tree).show());
+}
+
 function actionLabels(tree: renderer.ReactTestRenderer) {
   return byType(tree, 'feed-card-action').map((node) => node.props.label as string);
 }
@@ -338,7 +348,7 @@ describe('a covered NSFW post', () => {
     expect(textValues(tree)).not.toContain('Mature content');
   });
 
-  it('keeps save and share, and holds the thread back until the post is revealed', () => {
+  it('keeps save and share, and holds the thread back until the post is revealed', async () => {
     showPost(coveredPost());
     const tree = renderScreen();
 
@@ -350,17 +360,16 @@ describe('a covered NSFW post', () => {
     expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'view-shots', 'comment']);
     expect(byType(tree, 'post-details-page')).toHaveLength(0);
 
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean) => void)(true); });
+    await reveal(tree, textPost({ isNsfw: true, nsfwRevealed: true }));
 
     expect(comments().props.enabled).toBe(true);
     expect(comments().props.unavailableMessage).toBeNull();
-    expect(actionLabels(tree)).toEqual(['2', '3', 'Share']);
-    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'view-shots']);
+    expect(actionLabels(tree)).toEqual(['2', '3', 'Share', 'Details']);
+    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual([]);
 
     // Hidden again (Hide, the ten-minute expiry, the app leaving the
     // foreground): the thread goes with the post.
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean) => void)(false); });
+    renderer.act(() => notice(tree).hide());
     expect(comments().props.enabled).toBe(false);
   });
 
@@ -816,12 +825,11 @@ describe('a revealed NSFW post with a recipe', () => {
     showPost(coveredPost());
   });
 
-  it('offers Details once revealed, drawn from the revealed post and its recipe', () => {
+  it('offers Details once revealed, drawn from the revealed post and its recipe', async () => {
     const tree = renderScreen();
     expect(detailsPage(tree)).toBeUndefined();
 
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
+    await reveal(tree, revealedPost());
 
     expect(actionLabels(tree)).toContain('Details');
     expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual([]);
@@ -829,22 +837,20 @@ describe('a revealed NSFW post with a recipe', () => {
     expect(item.details?.unlock).toMatchObject({ resourceId: 'asset-7', accessMode: 'paid', priceLabel: '900 credits' });
   });
 
-  it("opens Details at the recipe from the notice's own button", () => {
+  it("opens Details at the recipe from the notice's own button", async () => {
     const tree = renderScreen();
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
+    await reveal(tree, revealedPost());
 
     renderer.act(() => { (byType(tree, 'nsfw-post-notice')[0]!.props.onOpenRecipe as () => void)(); });
     expect(detailsPage(tree)?.props).toMatchObject({ active: true, initialSection: 'resources' });
   });
 
-  it('takes Details away with the post when it is covered again', () => {
+  it('takes Details away with the post when it is covered again', async () => {
     const tree = renderScreen();
-    const notice = () => byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice().props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
-    renderer.act(() => { (notice().props.onOpenRecipe as () => void)(); });
+    await reveal(tree, revealedPost());
+    renderer.act(() => { (byType(tree, 'nsfw-post-notice')[0]!.props.onOpenRecipe as () => void)(); });
 
-    renderer.act(() => { (notice().props.onRevealedChange as (revealed: boolean, item: unknown) => void)(false, null); });
+    renderer.act(() => notice(tree).hide());
     expect(detailsPage(tree)).toBeUndefined();
     expect(actionLabels(tree)).not.toContain('Details');
     expect(pressable(tree, 'Go back')).toBeDefined();

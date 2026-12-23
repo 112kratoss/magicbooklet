@@ -28,7 +28,7 @@ export function shotSharePath(postId: string, index: number): string {
 
 let uncovered: ImmersivePreviewItem | null = null;
 
-/** How long a mature post stays uncovered, as on its own page (`NsfwPostNotice`). */
+/** How long a mature post stays uncovered, as on its own page (`useNsfwReveal`). */
 export const UNCOVERED_PROJECT_MS = 10 * 60 * 1000;
 
 /**

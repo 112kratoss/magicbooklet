@@ -56,9 +56,10 @@ import { shareLinkContent } from '@/lib/share-sheet-content';
 import { buildTextPostPage } from '@/lib/text-post-page-view-model';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
-import type { ShowcaseFeedItem, ShowcasePostResponse } from '@/lib/types';
+import type { ShowcasePostResponse } from '@/lib/types';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { useInviteShareCapture } from '@/lib/use-invite-share-capture';
+import { useNsfwReveal } from '@/lib/use-nsfw-reveal';
 import { usePostViewLook } from '@/lib/use-post-view-look';
 import { useShowcaseSaveMutation } from '@/lib/use-showcase-save-mutation';
 import { getThemedSaveHeartIconProps, getViewerActionSlots, getViewerShareIntent, getViewerStateChip } from '@/lib/viewer-actions';
@@ -149,12 +150,6 @@ export default function PostScreen() {
   const [pageIndex, setPageIndex] = useState(0);
   const [commentCountOverride, setCommentCountOverride] = useState<number | null>(null);
   const [restoredReplyToId, setRestoredReplyToId] = useState<string | null>(null);
-  // Whether `NsfwPostNotice` is showing a covered post's original right now:
-  // the thread waits for it.
-  const [nsfwRevealed, setNsfwRevealed] = useState(false);
-  // The original it shows, which the covered post's Details page and its
-  // recipe are drawn from (D4, 2026-10-27).
-  const [revealedPost, setRevealedPost] = useState<ShowcaseFeedItem | null>(null);
   // The revealed post's "View recipe" asked for Details at the recipe.
   const [recipeRequested, setRecipeRequested] = useState(false);
   const openedDetailsRef = useRef<string | null>(null);
@@ -275,18 +270,15 @@ export default function PostScreen() {
   useEffect(() => {
     setCommentCountOverride(null);
     setRestoredReplyToId(null);
-    setNsfwRevealed(false);
-    setRevealedPost(null);
     setRecipeRequested(false);
     restoredCommentContextRef.current = null;
   }, [item?.id]);
 
-  const handleNsfwRevealedChange = useCallback((revealed: boolean, post: ShowcaseFeedItem | null) => {
-    setNsfwRevealed(revealed);
-    setRevealedPost(revealed ? post ?? null : null);
-  }, []);
-
-  // The revealed original as the reel builds a post, its recipe included.
+  // A covered post's original while it is shown: the thread waits for it, and
+  // its Details page and its recipe are drawn from it (D4, 2026-10-27).
+  const reveal = useNsfwReveal(item?.id ?? null);
+  const revealedPost = reveal.item;
+  // As the reel builds a post, its recipe included.
   const revealedItem = useMemo(() => (
     revealedPost ? buildImmersiveShowcaseItems(showcaseSource, [revealedPost], user?.id ?? null)[0] ?? null : null
   ), [revealedPost, showcaseSource, user?.id]);
@@ -491,7 +483,7 @@ export default function PostScreen() {
   // ⋮ (Report, Block, owner tools), save and share, with the notice where its
   // text would be. Its thread stays hidden until the notice reveals it.
   const nsfwCovered = isCoveredNsfwPost(resolvedItem);
-  const commentsHidden = nsfwCovered && !nsfwRevealed;
+  const commentsHidden = nsfwCovered && !revealedPost;
   const commentsHiddenMessage = canRevealNsfwInApp(Platform.OS)
     ? 'Comments appear once you reveal this post.'
     : 'Comments stay hidden on mature posts in this app.';
@@ -599,7 +591,7 @@ export default function PostScreen() {
                         key={resolvedItem.id}
                         postId={resolvedItem.id}
                         width={width - appTheme.spacing.panel * 2}
-                        onRevealedChange={handleNsfwRevealedChange}
+                        reveal={reveal}
                         onOpenRecipe={() => {
                           setRecipeRequested(true);
                           goToPage(1);
