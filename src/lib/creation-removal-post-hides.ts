@@ -66,8 +66,12 @@ type HideActionRow = { id: string; post_id: string; idempotency_key: string | nu
 export type CreationRemovalHide = { generationId: string; hideKey: string };
 
 /**
- * For each of these posts whose latest hide or take-down was made by a removal: that hide. A post
- * last taken down by hand is left out, as is one never taken down. A failed read throws.
+ * For each of these posts that is down for a removal and nothing else: that hide. It is the post's
+ * latest hide or take-down in the audit table, and no report on the post was upheld. A post taken
+ * down by hand is left out, by either road: the console's own action, which writes an audit row,
+ * and a report's take-down, which writes none and marks the report (fourth review of PR 1156,
+ * finding 3: a post a removal hid first, then taken down on its report, read as down for the
+ * removal alone). A post never taken down is left out too. A failed read throws.
  */
 export async function loadCreationRemovalHides(
   supabase: SupabaseClient,
@@ -96,6 +100,17 @@ export async function loadCreationRemovalHides(
       const generationId = creationOfRemovalHideKey(row.idempotency_key);
       if (generationId && row.idempotency_key) hides.set(postId, { generationId, hideKey: row.idempotency_key });
     }
+  }
+  // A report upheld on the post is a ruling on the post, whenever it was made: a taken-down post
+  // is never restored, so it stands for good.
+  for (const read of idsInReads([...hides.keys()])) {
+    const { data, error } = await supabase
+      .from('post_reports')
+      .select('post_id')
+      .in('post_id', read)
+      .eq('resolution_action', 'take_down');
+    if (error) throw error;
+    for (const report of (data ?? []) as Array<{ post_id: string }>) hides.delete(report.post_id);
   }
   return hides;
 }

@@ -124,8 +124,8 @@ const CLASSIFIED: Record<string, Classified> = {
 
   // Removals and changes, by what the write did.
   'src/lib/admin-moderation-service.ts': {
-    uses: { invalidateShowcaseFeedCache: 4, invalidateShowcaseFeedAndRefreshEveryPage: 2 },
-    why: 'removal: a report taken down, a post hidden or taken down, a creation removed (which hides the posts that hold it), and any action that failed after it may have committed; change: a post restored, or the posts a creation\'s restore brought back (their not-founds and the creation address\'s at once, every page in the background, as the console does not know the creator)',
+    uses: { invalidateShowcaseFeedCache: 5, invalidateShowcaseFeedAndRefreshEveryPage: 2 },
+    why: 'removal: a report taken down, a post hidden or taken down, a creation removed (which hides the posts that hold it), the posts of a removed creation gone over again, and any action that failed after it may have committed; change: a post restored, or the posts a creation\'s restore brought back (their not-founds and the creation address\'s at once, every page in the background, as the console does not know the creator)',
   },
   'src/lib/post-lifecycle-service.ts': {
     uses: { invalidateShowcaseFeedCache: 1, invalidateShowcaseFeedAndRefreshPostPages: 1 },

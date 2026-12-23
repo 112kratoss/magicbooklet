@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
   applyAdminGenerationModeration,
+  hidePostsOfRemovedCreation,
   type AdminGenerationModerationAction,
   type AdminGenerationModerationResult,
 } from '@/lib/admin-generation-moderation-service';
@@ -310,6 +311,26 @@ export async function applyAdminCreationModeration(
   } else if (stands && (result.restoredPostIds?.length ?? 0) > 0) {
     invalidateShowcaseFeedAndRefreshEveryPage({ postIds: [...(result.restoredPostIds ?? []), options.generationId] });
   }
+  return result;
+}
+
+/**
+ * The posts of a creation that is already removed, gone over again (`hidePostsOfRemovedCreation`),
+ * with the cached pages a hide has to expire. One that failed may have hidden some first.
+ */
+export async function applyAdminCreationPostHides(
+  client: SupabaseClient,
+  options: { generationId: string; reviewerId: string; reason: string },
+  hide: typeof hidePostsOfRemovedCreation = hidePostsOfRemovedCreation,
+): Promise<AdminGenerationModerationResult> {
+  let result: AdminGenerationModerationResult;
+  try {
+    result = await hide(client, options);
+  } catch (error) {
+    invalidateFeedAfterFailure();
+    throw error;
+  }
+  if ((result.hiddenPostIds?.length ?? 0) > 0) invalidateShowcaseFeedCache();
   return result;
 }
 

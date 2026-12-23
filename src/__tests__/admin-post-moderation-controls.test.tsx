@@ -79,4 +79,21 @@ describe('PostModerationControls', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/STILL ON SHOW: 2 other posts of this creator show the same creation/)).toBeInTheDocument();
   });
+
+  // A creation's own post hidden by hand has to be able to come back before its removed creation
+  // can; the operator is told what that leaves on show.
+  it('says so when a restored post’s creation is still removed', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'applied', action: 'restore', postReviewStatus: 'visible', ownCreationRemoved: true }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<PostModerationControls postId={POST_ID} reviewStatus="hidden" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    fireEvent.change(screen.getByLabelText('Reason (required)'), { target: { value: 'Hidden by mistake.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm restore' }));
+
+    expect(await screen.findByText(/ACTION STILL REQUIRED: this post's creation is still removed by moderation/)).toBeInTheDocument();
+  });
 });

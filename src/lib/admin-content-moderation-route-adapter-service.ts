@@ -5,7 +5,7 @@ import { NextResponse } from 'next/server';
 import { authenticateAdminRequest } from '@/lib/admin-auth';
 import { setContactMessageHandled } from '@/lib/admin-contact-triage-service';
 import type { AdminGenerationModerationAction } from '@/lib/admin-generation-moderation-service';
-import { applyAdminCreationModeration } from '@/lib/admin-moderation-service';
+import { applyAdminCreationModeration, applyAdminCreationPostHides } from '@/lib/admin-moderation-service';
 import { API_CACHE_CONTROL, createApiResponseHeaders, getApiRequestId } from '@/lib/api-cache';
 import { logBackendRouteError } from '@/lib/backend-logger';
 import {
@@ -85,8 +85,10 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
       ? rawBody as Record<string, unknown>
       : {};
     const generationId = typeof body.generationId === 'string' ? body.generationId : '';
-    const action: AdminGenerationModerationAction | null =
-      body.action === 'remove' || body.action === 'restore' ? body.action : null;
+    // `hide_posts` goes over the posts of a creation that is already removed and records no
+    // removal: the console's "Hide its posts".
+    const action: AdminGenerationModerationAction | 'hide_posts' | null =
+      body.action === 'remove' || body.action === 'restore' || body.action === 'hide_posts' ? body.action : null;
     const reason = typeof body.reason === 'string' ? body.reason : '';
     const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
       ? body.idempotencyKey.trim()
@@ -101,9 +103,9 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
 
     let result: Awaited<ReturnType<typeof applyAdminCreationModeration>>;
     try {
-      result = await applyAdminCreationModeration(client, {
-        generationId, reviewerId, action, reason, idempotencyKey,
-      });
+      result = action === 'hide_posts'
+        ? await applyAdminCreationPostHides(client, { generationId, reviewerId, reason })
+        : await applyAdminCreationModeration(client, { generationId, reviewerId, action, reason, idempotencyKey });
     } catch (error) {
       // The removal stands and some of its posts are still up: said as that, since the catch-all
       // below would blame the migrations and the operator's next press is what finishes it.
@@ -114,11 +116,11 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
         requestId: getApiRequestId(request),
         error: error.message,
       }));
+      const left = error.stillUp === null
+        ? 'its posts could not be gone over'
+        : `${error.stillUp} post${error.stillUp === 1 ? '' : 's'} that hold it could not be hidden`;
       return NextResponse.json(
-        {
-          error: `The creation is removed, but ${error.stillUp} of the ${error.total} posts that hold it could not be hidden. Confirm again to finish.`,
-          code: 'REMOVED_CREATION_POSTS_STILL_UP',
-        },
+        { error: `The creation is removed, but ${left}. Press the button again to finish.`, code: 'REMOVED_CREATION_POSTS_STILL_UP' },
         { status: 500, headers },
       );
     }

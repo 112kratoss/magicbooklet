@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   applyAdminCreationModeration: vi.fn(),
+  applyAdminCreationPostHides: vi.fn(),
   logBackendRouteError: vi.fn(),
 }));
 
 vi.mock('@/lib/admin-auth', () => ({
   authenticateAdminRequest: vi.fn(async () => ({ authenticated: true, identity: { reviewerUserId: 'aaaaaaaa-0000-4000-8000-000000000001' } })),
 }));
-vi.mock('@/lib/admin-moderation-service', () => ({ applyAdminCreationModeration: mocks.applyAdminCreationModeration }));
+vi.mock('@/lib/admin-moderation-service', () => ({
+  applyAdminCreationModeration: mocks.applyAdminCreationModeration,
+  applyAdminCreationPostHides: mocks.applyAdminCreationPostHides,
+}));
 vi.mock('@/lib/admin-contact-triage-service', () => ({ setContactMessageHandled: vi.fn() }));
 vi.mock('@/lib/backend-rate-limit', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/backend-rate-limit')>(),
@@ -40,6 +44,7 @@ const removal = { generationId: GENERATION_ID, action: 'remove', reason: 'Depict
 describe('POST /api/admin/moderation/generations', () => {
   beforeEach(() => {
     mocks.applyAdminCreationModeration.mockReset();
+    mocks.applyAdminCreationPostHides.mockReset();
     mocks.logBackendRouteError.mockReset();
   });
 
@@ -54,14 +59,39 @@ describe('POST /api/admin/moderation/generations', () => {
   });
 
   it('says what a removal left when some posts could not be hidden, and that the next press finishes it', async () => {
-    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(1, 3, ' rpc failed'));
+    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(1, ' rpc failed'));
     const response = await post(removal);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({
-      error: 'The creation is removed, but 1 of the 3 posts that hold it could not be hidden. Confirm again to finish.',
+      error: 'The creation is removed, but 1 post that hold it could not be hidden. Press the button again to finish.',
       code: 'REMOVED_CREATION_POSTS_STILL_UP',
     });
     expect(mocks.logBackendRouteError).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when the posts could not even be gone over', async () => {
+    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(null, ' timeout'));
+    const response = await post(removal);
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe('The creation is removed, but its posts could not be gone over. Press the button again to finish.');
+  });
+
+  // Fourth review, minor note 6: "Hide its posts" is its own action, and records no removal.
+  it('goes over a removed creation’s posts again without asking for a removal', async () => {
+    mocks.applyAdminCreationPostHides.mockResolvedValue({ status: 'applied', actionId: null, action: null, error: null, hiddenPostIds: ['post-a'] });
+    const response = await post({ ...removal, action: 'hide_posts' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'applied', hiddenPostIds: ['post-a'] });
+    expect(mocks.applyAdminCreationPostHides).toHaveBeenCalledWith(expect.anything(), {
+      generationId: GENERATION_ID, reviewerId: 'aaaaaaaa-0000-4000-8000-000000000001', reason: 'Depicts a real person.',
+    });
+    expect(mocks.applyAdminCreationModeration).not.toHaveBeenCalled();
+  });
+
+  it('refuses an action it does not know', async () => {
+    expect((await post({ ...removal, action: 'purge' })).status).toBe(400);
+    expect(mocks.applyAdminCreationModeration).not.toHaveBeenCalled();
+    expect(mocks.applyAdminCreationPostHides).not.toHaveBeenCalled();
   });
 
   it('keeps any other failure behind the console’s own words', async () => {

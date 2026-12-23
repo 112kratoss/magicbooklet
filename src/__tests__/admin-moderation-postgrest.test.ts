@@ -141,7 +141,9 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
       // The posts that hold the creation (third review of PR 1156): its own post, a post of
       // several on show and one that is private. A removal hides all three, each by the post's
       // own moderation action, and the creation's restore brings all three back, each by its own.
-      const ownPost = randomUUID(), groupPost = randomUUID(), privatePost = randomUUID(); postIds.push(ownPost, groupPost, privatePost); expectedActions.posts=6;
+      // Eight post actions: three hides, the own post's restore and second hide around a restore
+      // that did not go through, and three restores.
+      const ownPost = randomUUID(), groupPost = randomUUID(), privatePost = randomUUID(); postIds.push(ownPost, groupPost, privatePost); expectedActions.posts=8;
       const held = [ownPost, groupPost, privatePost].sort();
       const post = "insert into public.posts(id,user_id,generation_id,visibility,category,source_kind,review_status,post_format,title,body) values($1,$2,$3,$4,'text','external','visible','text','Fixture','Fixture body long enough for public text.')";
       await db.query(post, [ownPost,reviewerId,id,'public']); await db.query(post, [groupPost,reviewerId,null,'public']); await db.query(post, [privatePost,reviewerId,null,'private']);
@@ -150,10 +152,16 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
       const body = {generationId:id,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()};
       const first = await invoke(body); expect(first).toMatchObject({status:'applied'}); expect([...first.hiddenPostIds].sort()).toEqual(held);
       expect(await reviewStatuses()).toEqual(['hidden','hidden','hidden']);
-      // The same request again, and the removal sent with a new key: done, with nothing left to hide.
+      // The same request again, and the creation's posts gone over again: nothing left to hide,
+      // and no second removal recorded.
       const again = await invoke(body); expect(again).toMatchObject({status:'already_applied'}); expect(again.hiddenPostIds).toBeUndefined();
-      expect(await invoke({...body,idempotencyKey:randomUUID()})).toMatchObject({status:'already_applied',action:'remove'});
+      const goneOver = await invoke({generationId:id,action:'hide_posts',reason:'Fixture moderation'}); expect(goneOver).toMatchObject({status:'applied'}); expect(goneOver.hiddenPostIds).toBeUndefined();
       expect((await db.query("select count(*)::int as hides from public.admin_post_moderation_actions where post_id=any($1::uuid[]) and action='hide' and idempotency_key like 'creation-removal:'||$2||':%'", [held,id])).rows[0]).toEqual({hides:3});
+      // A restore sent with the removal's key: the database answers that key as a removal already
+      // made. Nothing is restored, and the own post that came back ahead of it is hidden again.
+      const withRemovalKey = await handler(request(path, JSON.stringify({...body,action:'restore'}))); expect(withRemovalKey.status).toBe(400); expect((await withRemovalKey.json()).error).toMatch(/already recorded as a removal/);
+      expect(await reviewStatuses()).toEqual(['hidden','hidden','hidden']);
+      expect((await db.query('select moderation_removed_at is not null as removed from public.generations where id=$1', [id])).rows[0]).toEqual({removed:true});
       const removed = (await db.query('select moderation_removed_by,is_public from public.generations where id=$1', [id])).rows[0]; expect(removed).toEqual({moderation_removed_by:reviewerId,is_public:false});
       // A post is not restored while it holds the removed creation.
       const restorePost = (postId: string) => postAdminPostModeration(request('/api/admin/moderation/posts', JSON.stringify({postId,action:'restore',reason:'Fixture restore',idempotencyKey:randomUUID()})));
@@ -163,7 +171,7 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
       const restored = await invoke({...body,action:'restore',idempotencyKey:randomUUID()}); expect(restored).toMatchObject({status:'applied'}); expect([...restored.restoredPostIds].sort()).toEqual(held); expect(restored.postsStillHiddenIds).toBeUndefined();
       expect((await db.query('select moderation_removed_at,moderation_removed_by,is_public from public.generations where id=$1', [id])).rows[0]).toEqual({moderation_removed_at:null,moderation_removed_by:null,is_public:true});
       expect(await reviewStatuses()).toEqual(['visible','visible','visible']);
-      expect((await db.query("select count(*)::int as restores from public.admin_post_moderation_actions where post_id=any($1::uuid[]) and action='restore' and idempotency_key like 'creation-restore:'||$2||':%'", [held,id])).rows[0]).toEqual({restores:3});
+      expect((await db.query("select count(*)::int as restores from public.admin_post_moderation_actions where post_id=any($1::uuid[]) and action='restore' and idempotency_key like 'creation-restore:'||$2||':%'", [held,id])).rows[0]).toEqual({restores:4});
     } else if (path.endsWith('/sanctions')) {
       const made = await admin.auth.admin.createUser({email:`admin-moderation-audit-${randomUUID()}@example.invalid`,password:randomUUID()+'aZ7!',email_confirm:true}); expect(made.error).toBeNull(); const id=made.data.user!.id; fixtureUsers.push(id);
       await db.query('update public.profiles set credits=500,promotional_credits=0 where id=$1', [id]); expectedActions.sanctions=2;
@@ -198,5 +206,72 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
         expect(vi.mocked(invalidateShowcaseFeedAndRefreshEveryPage).mock.calls.slice(refreshes)).toEqual([[{postIds:[id]}]]);
       }
     }
+  });
+
+  // Fourth review of PR 1156, finding 4, and the deadlock its fix had to avoid. The database does
+  // not make a creation public again while its own post is hidden. A post that is down for the
+  // removal alone comes back inside the creation's restore. One an operator has ruled on by hand
+  // since does not, so that restore is refused in words; and the post's own restore is allowed
+  // while its creation is removed, or the two refusals would leave the creation no way back.
+  it('restores a removed creation whose own post an operator hid by hand since, once that post is restored', async () => {
+    const send = async (handler: (request: Request) => Promise<Response>, path: string, body: Record<string, unknown>) => handler(request(path, JSON.stringify(body)));
+    const id = randomUUID(), ownPost = randomUUID(); generationIds.push(id); postIds.push(ownPost); expectedActions = {posts:3,generations:2,sanctions:0};
+    await db.query("insert into public.generations(id,user_id,status,model,category,cost,is_public) values($1,$2,'succeeded','audit-inert','image',0,true)", [id,reviewerId]);
+    await db.query("insert into public.posts(id,user_id,generation_id,visibility,category,source_kind,review_status,post_format,title,body) values($1,$2,$3,'public','text','external','visible','text','Fixture','Fixture body long enough for public text.')", [ownPost,reviewerId,id]);
+    const generations = '/api/admin/moderation/generations', posts = '/api/admin/moderation/posts';
+
+    const removal = await send(postAdminGenerationModeration, generations, {generationId:id,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()});
+    expect(removal.status).toBe(200); expect((await removal.json()).hiddenPostIds).toEqual([ownPost]);
+    // The operator's own ruling on the post, after the removal hid it.
+    expect((await send(postAdminPostModeration, posts, {postId:ownPost,action:'hide',reason:'Fixture hide by hand',idempotencyKey:randomUUID()})).status).toBe(200);
+
+    const refused = await send(postAdminGenerationModeration, generations, {generationId:id,action:'restore',reason:'Fixture restore',idempotencyKey:randomUUID()});
+    expect(refused.status).toBe(400); expect((await refused.json()).error).toMatch(/own post is down by a separate moderation decision/);
+    expect((await db.query('select moderation_removed_at is not null as removed from public.generations where id=$1', [id])).rows[0]).toEqual({removed:true});
+    expect((await db.query('select review_status from public.posts where id=$1', [ownPost])).rows[0]).toEqual({review_status:'hidden'});
+
+    const postBack = await send(postAdminPostModeration, posts, {postId:ownPost,action:'restore',reason:'Fixture restore by hand',idempotencyKey:randomUUID()});
+    expect(postBack.status).toBe(200); expect(await postBack.json()).toMatchObject({status:'applied',ownCreationRemoved:true});
+    const restored = await send(postAdminGenerationModeration, generations, {generationId:id,action:'restore',reason:'Fixture restore',idempotencyKey:randomUUID()});
+    expect(restored.status).toBe(200);
+    expect((await db.query('select moderation_removed_at,is_public from public.generations where id=$1', [id])).rows[0]).toEqual({moderation_removed_at:null,is_public:true});
+    expect((await db.query('select review_status from public.posts where id=$1', [ownPost])).rows[0]).toEqual({review_status:'visible'});
+  });
+
+  // Fourth review, findings 2 and 3. A post of several hidden for one creation's removal: a report
+  // upheld on it afterwards is a ruling on the post, which counts against its other creations and
+  // keeps it down when the removed creation is restored. And a post hidden for a removed creation
+  // that its creator then deleted stays down when another of its creations is restored.
+  it('keeps down a post a report took down, or whose removed creation was deleted, when a creation it holds is restored', async () => {
+    const send = async (body: Record<string, unknown>) => postAdminGenerationModeration(request('/api/admin/moderation/generations', JSON.stringify(body)));
+    const first = randomUUID(), second = randomUUID(), reported = randomUUID(), orphaned = randomUUID(), reportId = randomUUID();
+    generationIds.push(first, second); postIds.push(reported, orphaned); postReportIds.push(reportId);
+    // The deleted creation's audit rows go with it: its removal is not counted at the end.
+    expectedActions = {posts:2,generations:2,sanctions:0};
+    for (const id of [first, second]) await db.query("insert into public.generations(id,user_id,status,model,category,cost,is_public) values($1,$2,'succeeded','audit-inert','image',0,false)", [id,reviewerId]);
+    for (const postId of [reported, orphaned]) {
+      await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,review_status,post_format,title,body) values($1,$2,'public','text','external','visible','text','Fixture','Fixture body long enough for public text.')", [postId,reviewerId]);
+      for (const [index, generationId] of [first, second].entries()) await db.query("insert into public.post_media(post_id,media_kind,storage_path,generation_id,sort_order) values($1,'image',$2,$3,$4)", [postId,`private-posts/${postId}/${index}/fixture.png`,generationId,index]);
+    }
+    await db.query("insert into public.post_reports(id,post_id,reporter_user_id,reason) values($1,$2,$3,'spam')", [reportId,reported,reviewerId]);
+
+    // The first creation is removed: both posts are hidden for it.
+    const removal = await send({generationId:first,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()});
+    expect(removal.status).toBe(200); expect([...(await removal.json()).hiddenPostIds].sort()).toEqual([reported, orphaned].sort());
+    const { loadCreationStandingElsewhere } = await import('@/lib/post-creation-items');
+    expect((await loadCreationStandingElsewhere(admin, [second])).takenDown.has(second)).toBe(false);
+    // A report on one of them is upheld, as the report's own function records it.
+    await db.query("update public.post_reports set status='reviewed', resolution_action='take_down', reviewed_at=now(), reviewed_by=$2 where id=$1", [reportId,reviewerId]);
+    expect((await loadCreationStandingElsewhere(admin, [second])).takenDown.has(second)).toBe(true);
+
+    // The second creation is removed too, and its creator deletes the first: the other post keeps
+    // its copy of the first creation's file and no longer names it.
+    expect((await send({generationId:second,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()})).status).toBe(200);
+    await db.query('delete from public.generations where id=$1', [first]);
+
+    const restored = await send({generationId:second,action:'restore',reason:'Fixture restore',idempotencyKey:randomUUID()});
+    expect(restored.status).toBe(200);
+    const answer = await restored.json(); expect(answer.restoredPostIds).toBeUndefined(); expect([...answer.postsStillHiddenIds].sort()).toEqual([reported, orphaned].sort());
+    expect((await db.query('select review_status from public.posts where id=any($1::uuid[])', [[reported, orphaned]])).rows.map((row) => row.review_status)).toEqual(['hidden','hidden']);
   });
 });

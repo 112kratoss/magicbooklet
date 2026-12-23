@@ -57,13 +57,13 @@ describe('GenerationModerationControls', () => {
 
   it('keeps the form and its key when the posts could not all be hidden, so the next press finishes that removal', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(answer(false, { error: 'The creation is removed, but 1 of the 3 posts that hold it could not be hidden. Confirm again to finish.' }))
+      .mockResolvedValueOnce({ ...answer(false, { error: 'The creation is removed, but 1 post that hold it could not be hidden. Press the button again to finish.' }), status: 500 })
       .mockResolvedValueOnce(answer(true, { status: 'already_applied', action: 'remove', hiddenPostIds: ['c'] }));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />);
     confirm('Remove', 'Reason for removing', 'Confirm removal');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Confirm again to finish.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Press the button again to finish.');
     expect(refreshMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
@@ -72,8 +72,36 @@ describe('GenerationModerationControls', () => {
     expect(sent(fetchMock, 1).idempotencyKey).toBe(FIRST_KEY);
   });
 
-  it('offers a removed row the hides again, sent as the removal itself', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(answer(true, { status: 'already_applied', action: 'remove', hiddenPostIds: ['a'] }));
+  // Fourth review, finding 1: the form carried a failed removal's key over to the restore the
+  // row offered next, and the database answers a key it has seen with what the key first did.
+  it('never sends one step’s key with another step, and takes a new key after a refusal', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ...answer(false, { error: 'Its posts could not be gone over.' }), status: 500 })
+      .mockResolvedValueOnce({ ...answer(false, { error: 'A reason of 3 to 1000 characters is required.' }), status: 400 })
+      .mockResolvedValueOnce(answer(true, { status: 'applied', action: 'restore' }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(globalThis.crypto.randomUUID).mockReset();
+    const keys = ['44444444-0000-4000-8000-000000000004', '55555555-0000-4000-8000-000000000005', '66666666-0000-4000-8000-000000000006'] as const;
+    vi.mocked(globalThis.crypto.randomUUID).mockReturnValueOnce(FIRST_KEY).mockReturnValueOnce(keys[0]).mockReturnValueOnce(keys[1]).mockReturnValue(keys[2]);
+
+    const { rerender } = render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />);
+    confirm('Remove', 'Reason for removing', 'Confirm removal');
+    await screen.findByRole('alert');
+    // The removal stood; another row's action refreshes the page and this row now offers Restore.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    rerender(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />);
+    confirm('Restore', 'Reason for restoring', 'Confirm restore');
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm restore' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+    expect(sent(fetchMock, 0)).toMatchObject({ action: 'remove', idempotencyKey: FIRST_KEY });
+    expect(sent(fetchMock, 1)).toMatchObject({ action: 'restore', idempotencyKey: keys[0] });
+    expect(sent(fetchMock, 2)).toMatchObject({ action: 'restore', idempotencyKey: keys[1] });
+  });
+
+  it('offers a removed row the hides again, as an action of its own that removes nothing', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(answer(true, { status: 'applied', action: null, hiddenPostIds: ['a'] }));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />);
@@ -84,10 +112,10 @@ describe('GenerationModerationControls', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent('1 post that held it was hidden.');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(sent(fetchMock)).toMatchObject({ action: 'remove', reason: 'Depicts a real person.' });
+    expect(sent(fetchMock)).toMatchObject({ action: 'hide_posts', reason: 'Depicts a real person.' });
   });
 
-  it('says which posts a restore brought back and which it could not', async () => {
+  it('says which posts a restore brought back and which are still hidden', async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(true, {
       status: 'applied', action: 'restore', restoredPostIds: ['a', 'b'], postsStillHiddenIds: ['c'],
     }));
@@ -97,7 +125,7 @@ describe('GenerationModerationControls', () => {
     confirm('Restore', 'Reason for restoring', 'Confirm restore');
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Creation restored. 2 posts hidden with it are back. 1 post could not be brought back and is still hidden: look at it.',
+      'Creation restored. 2 posts hidden with it are back. 1 post that holds it is still hidden: look at it.',
     );
     expect(sent(fetchMock)).toMatchObject({ action: 'restore' });
   });
@@ -113,6 +141,12 @@ describe('describeCreationOutcome', () => {
     expect(describeCreationOutcome('restore', {})).toEqual({ text: 'Creation restored.', pointsToHiddenPosts: false });
     expect(describeCreationOutcome('restore', { restoredPostIds: ['a'] })).toEqual({
       text: 'Creation restored. 1 post hidden with it is back.', pointsToHiddenPosts: false,
+    });
+  });
+
+  it('says so when a restore stands and its posts could not be gone over', () => {
+    expect(describeCreationOutcome('restore', { postsUnchecked: true })).toEqual({
+      text: 'Creation restored. Its posts could not be gone over: some may still be hidden.', pointsToHiddenPosts: true,
     });
   });
 });

@@ -19,6 +19,7 @@ vi.mock('@/lib/moderation-ops', () => moderationOpsMocks);
 
 import {
   applyAdminCreationModeration,
+  applyAdminCreationPostHides,
   applyAdminPostModeration,
   applyAdminPostReportDecision,
   applyAdminSubjectReportDecision,
@@ -453,6 +454,23 @@ describe('applyAdminCreationModeration', () => {
   it('expires the cached pages when a restore fails too: its own post may have come back and gone again', async () => {
     const failing = vi.fn(async () => { throw new Error('rpc failed'); });
     await expect(applyAdminCreationModeration(client, { ...options, action: 'restore' }, failing)).rejects.toThrow('rpc failed');
+    expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires the cached pages when its posts are gone over again and some were hidden, or the pass failed', async () => {
+    const forPosts = { generationId: CREATION_ID, reviewerId: REVIEWER_ID, reason: 'policy 4.2' };
+    const hid = vi.fn(async () => ({ status: 'applied' as const, actionId: null, action: null, error: null, hiddenPostIds: [POST_ID] }));
+    expect((await applyAdminCreationPostHides(client, forPosts, hid)).hiddenPostIds).toEqual([POST_ID]);
+    expect(hid).toHaveBeenCalledWith(client, forPosts);
+    expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
+
+    cacheMocks.invalidateShowcaseFeedCache.mockClear();
+    await applyAdminCreationPostHides(client, forPosts, vi.fn(async () => ({ status: 'applied' as const, actionId: null, action: null, error: null })));
+    await applyAdminCreationPostHides(client, forPosts, vi.fn(async () => ({ status: 'invalid' as const, actionId: null, action: null, error: 'not removed' })));
+    expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
+
+    const failing = vi.fn(async () => { throw new Error('1 post that hold the removed creation could not be hidden'); });
+    await expect(applyAdminCreationPostHides(client, forPosts, failing)).rejects.toThrow('could not be hidden');
     expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
   });
 });

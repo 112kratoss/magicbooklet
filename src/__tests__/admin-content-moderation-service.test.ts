@@ -2,7 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { setContactMessageHandled } from '@/lib/admin-contact-triage-service';
-import { applyAdminGenerationModeration } from '@/lib/admin-generation-moderation-service';
+import {
+  applyAdminGenerationModeration,
+  CREATION_NOT_RESTORED_OWN_POST_DOWN,
+  hidePostsOfRemovedCreation,
+} from '@/lib/admin-generation-moderation-service';
+import { RemovedCreationPostsStillUpError } from '@/lib/moderation-ops';
 
 const GENERATION_ID = '66666666-0000-4000-8000-000000000001';
 const MESSAGE_ID = '55555555-0000-4000-8000-000000000001';
@@ -19,12 +24,18 @@ function rpcClient(response: Record<string, unknown>, calls: unknown[][] = []) {
 
 describe('applyAdminGenerationModeration', () => {
   const swept = (hiddenPostIds: string[], creationRemoved = true) => vi.fn(async () => ({ creationRemoved, hiddenPostIds }));
-  const back = (restoredPostIds: string[] = []) => vi.fn(async () => ({ restoredPostIds, stillHiddenPostIds: [] as string[] }));
+  /** The restore's two passes over the posts: its own post first, the rest once the restore stands. */
+  const back = ({ own = [] as string[], rest = [] as string[], stillHidden = [] as string[], removedAfter = false } = {}) => vi.fn(
+    async (_client: SupabaseClient, asked: { ownPostOnly?: boolean }) => (asked.ownPostOnly
+      ? { restoredPostIds: own, stillHiddenPostIds: [] as string[], creationRemoved: true }
+      : { restoredPostIds: removedAfter ? [] : rest, stillHiddenPostIds: removedAfter ? [] : stillHidden, creationRemoved: removedAfter }),
+  );
 
   // The second review of PR 1156, finding 1, and the third, findings 1, 2 and 4: a removal marks
   // the creation, and the posts that hold it went on showing it.
   describe('the posts that hold a removed creation', () => {
     const options = { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, action: 'remove' as const, reason: ' Depicts a real person. ' };
+    const forPosts = { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, reason: 'Depicts a real person.' };
 
     it('are hidden with it, and named in the answer', async () => {
       const hidePosts = swept(['post-a', 'post-b']);
@@ -32,7 +43,7 @@ describe('applyAdminGenerationModeration', () => {
 
       const result = await applyAdminGenerationModeration(client, options, hidePosts);
 
-      expect(hidePosts).toHaveBeenCalledWith(client, { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, reason: 'Depicts a real person.' });
+      expect(hidePosts).toHaveBeenCalledWith(client, forPosts);
       expect(result).toMatchObject({ status: 'applied', hiddenPostIds: ['post-a', 'post-b'] });
     });
 
@@ -42,30 +53,8 @@ describe('applyAdminGenerationModeration', () => {
         const result = await applyAdminGenerationModeration(rpcClient(answer), options, hidePosts);
         expect(hidePosts, answer.status).toHaveBeenCalledTimes(1);
         expect(result.hiddenPostIds).toEqual(['post-a']);
+        expect(result.status).toBe(answer.status);
       }
-    });
-
-    // The route answers `invalid` with a 400 and the error alone: the posts that repeat hid were
-    // dropped from the answer, and a creation removed before posts were hidden with it could not
-    // be gone over at all.
-    it('answer a repeat with a new key as done, with what it hid, not as a rejected request', async () => {
-      const result = await applyAdminGenerationModeration(
-        rpcClient({ status: 'invalid', error: 'generation is already removed by moderation' }),
-        options,
-        swept(['post-a']),
-      );
-      expect(result).toEqual({ status: 'already_applied', actionId: null, action: 'remove', error: null, hiddenPostIds: ['post-a'] });
-    });
-
-    it('keep any other rejection a rejection', async () => {
-      const notRemoved = await applyAdminGenerationModeration(
-        rpcClient({ status: 'invalid', error: 'generation is already removed by moderation' }),
-        options,
-        swept([], false),
-      );
-      expect(notRemoved).toMatchObject({ status: 'invalid', error: 'generation is already removed by moderation' });
-      const otherReason = await applyAdminGenerationModeration(rpcClient({ status: 'invalid', error: 'reviewer not found' }), options, swept([]));
-      expect(otherReason).toMatchObject({ status: 'invalid', error: 'reviewer not found' });
     });
 
     it('are not hidden by a restore, nor where there is no such creation', async () => {
@@ -75,10 +64,40 @@ describe('applyAdminGenerationModeration', () => {
       expect(hidePosts).not.toHaveBeenCalled();
     });
 
-    it('fail the request when they cannot be hidden, so the operator sends it again', async () => {
-      const hidePosts = vi.fn(async () => { throw new Error('1 of 3 posts that hold the removed creation could not be hidden'); });
+    it('fail the request when they cannot all be hidden, so the operator sends it again', async () => {
+      const hidePosts = vi.fn(async () => { throw new RemovedCreationPostsStillUpError(1, ' rpc failed'); });
       await expect(applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'remove' }), options, hidePosts))
-        .rejects.toThrow('1 of 3 posts');
+        .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: 1 });
+    });
+
+    // Fourth review, minor note 11: a read that failed after the removal stood fell to the
+    // console's catch-all, which blames the migrations and says nothing of what to press.
+    it('fail it the same way when they could not even be read, since the removal stands', async () => {
+      const hidePosts = vi.fn(async () => { throw new Error('Failed to read the posts that hold a creation: timeout'); });
+      for (const status of ['applied', 'already_applied']) {
+        await expect(applyAdminGenerationModeration(rpcClient({ status, action: 'remove' }), options, hidePosts))
+          .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: null });
+      }
+    });
+
+    // Fourth review, minor note 6: "Hide its posts" was sent as a removal, which removed afresh a
+    // creation that had been restored since the console's row was drawn.
+    it('are gone over again for a creation already removed, with no removal recorded', async () => {
+      const rpc = vi.fn();
+      const hidePosts = swept(['post-a']);
+      const result = await hidePostsOfRemovedCreation({ rpc } as unknown as SupabaseClient, { ...forPosts, reason: ' Depicts a real person. ' }, hidePosts);
+      expect(result).toEqual({ status: 'applied', actionId: null, action: null, error: null, hiddenPostIds: ['post-a'] });
+      expect(hidePosts).toHaveBeenCalledWith({ rpc }, forPosts);
+      expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it('are left alone by that when the creation is not removed, or the request is not well formed', async () => {
+      const notRemoved = await hidePostsOfRemovedCreation({} as SupabaseClient, forPosts, swept([], false));
+      expect(notRemoved).toMatchObject({ status: 'invalid', error: expect.stringMatching(/not removed/) });
+      const hidePosts = swept(['post-a']);
+      expect((await hidePostsOfRemovedCreation({} as SupabaseClient, { ...forPosts, reason: 'no' }, hidePosts)).status).toBe('invalid');
+      expect((await hidePostsOfRemovedCreation({} as SupabaseClient, { ...forPosts, generationId: 'nope' }, hidePosts)).status).toBe('invalid');
+      expect(hidePosts).not.toHaveBeenCalled();
     });
   });
 
@@ -88,14 +107,15 @@ describe('applyAdminGenerationModeration', () => {
   describe('the posts hidden for a creation, when the creation is restored', () => {
     const options = { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, action: 'restore' as const, reason: ' Removed by mistake. ' };
     const forPosts = { generationId: GENERATION_ID, reviewerId: REVIEWER_ID, reason: 'Removed by mistake.' };
+    const hiddenAgain = { ...forPosts, reason: 'Its restore did not go through.' };
 
     it('come back with it: its own post before the creation, the rest once the restore stands', async () => {
       const order: string[] = [];
       const restorePosts = vi.fn(async (_client: SupabaseClient, asked: { ownPostOnly?: boolean }) => {
         order.push(asked.ownPostOnly ? 'own post' : 'the rest');
         return asked.ownPostOnly
-          ? { restoredPostIds: ['own-post'], stillHiddenPostIds: [] }
-          : { restoredPostIds: ['group-post'], stillHiddenPostIds: ['other-group-post'] };
+          ? { restoredPostIds: ['own-post'], stillHiddenPostIds: [], creationRemoved: true }
+          : { restoredPostIds: ['group-post'], stillHiddenPostIds: ['other-group-post'], creationRemoved: false };
       });
       const client = {
         rpc: () => { order.push('creation'); return Promise.resolve({ data: { status: 'applied', action: 'restore', action_id: 'a2' }, error: null }); },
@@ -106,24 +126,48 @@ describe('applyAdminGenerationModeration', () => {
       expect(order).toEqual(['own post', 'creation', 'the rest']);
       expect(restorePosts).toHaveBeenNthCalledWith(1, client, { ...forPosts, ownPostOnly: true });
       expect(restorePosts).toHaveBeenNthCalledWith(2, client, forPosts);
-      expect(result).toMatchObject({
-        status: 'applied', action: 'restore', restoredPostIds: ['own-post', 'group-post'], postsStillHiddenIds: ['other-group-post'],
+      expect(result).toEqual({
+        status: 'applied', actionId: 'a2', action: 'restore', error: null, restoredPostIds: ['own-post', 'group-post'], postsStillHiddenIds: ['other-group-post'],
       });
     });
 
+    // Fourth review, finding 1. The database answers a key it has seen with `already_applied` and
+    // the action that key first did. Both of these put the posts back on show beside a removed
+    // creation, with an audit row each that said its removal was undone.
+    it('do not come back for a restore sent with a removal’s key: nothing was restored', async () => {
+      const hidePosts = swept(['own-post']);
+      const restorePosts = back({ own: ['own-post'], rest: ['group-post'] });
+      const result = await applyAdminGenerationModeration(rpcClient({ status: 'already_applied', action: 'remove', action_id: 'a1' }), options, hidePosts, restorePosts);
+      expect(result).toEqual({ status: 'invalid', actionId: null, action: null, error: 'This submission was already recorded as a removal. Send the restore again.' });
+      // Its own post came back ahead of the restore, and goes down again.
+      expect(hidePosts).toHaveBeenCalledWith(expect.anything(), hiddenAgain);
+      expect(restorePosts).toHaveBeenCalledTimes(1);
+    });
+
+    it('do not come back for a restore replayed after the creation was removed again', async () => {
+      const hidePosts = swept(['own-post']);
+      const restorePosts = back({ own: ['own-post'], rest: ['group-post'], removedAfter: true });
+      const result = await applyAdminGenerationModeration(rpcClient({ status: 'already_applied', action: 'restore', action_id: 'a2' }), options, hidePosts, restorePosts);
+      expect(result).toMatchObject({ status: 'invalid', error: expect.stringMatching(/removed again/) });
+      expect(result.restoredPostIds).toBeUndefined();
+      expect(hidePosts).toHaveBeenCalledWith(expect.anything(), hiddenAgain);
+    });
+
+    it('come back for a restore that is a true repeat', async () => {
+      const result = await applyAdminGenerationModeration(rpcClient({ status: 'already_applied', action: 'restore', action_id: 'a2' }), options, swept([]), back({ rest: ['group-post'] }));
+      expect(result).toMatchObject({ status: 'already_applied', action: 'restore', restoredPostIds: ['group-post'] });
+    });
+
     it('hide its own post again when the creation’s restore fails or is refused, and bring back no other', async () => {
-      const ownBack = () => vi.fn(async (_client: SupabaseClient, asked: { ownPostOnly?: boolean }) => (
-        asked.ownPostOnly ? { restoredPostIds: ['own-post'], stillHiddenPostIds: [] } : { restoredPostIds: ['group-post'], stillHiddenPostIds: [] }
-      ));
-      const failing = { rpc: () => Promise.resolve({ data: null, error: { code: '42501', message: 'Cannot publish a generation linked to hidden content' } }) } as unknown as SupabaseClient;
+      const failing = { rpc: () => Promise.resolve({ data: null, error: { code: 'XX000', message: 'boom' } }) } as unknown as SupabaseClient;
       const hideAfterFailure = swept(['own-post']);
-      const restoreAfterFailure = ownBack();
-      await expect(applyAdminGenerationModeration(failing, options, hideAfterFailure, restoreAfterFailure)).rejects.toMatchObject({ code: '42501' });
-      expect(hideAfterFailure).toHaveBeenCalledWith(failing, forPosts);
+      const restoreAfterFailure = back({ own: ['own-post'], rest: ['group-post'] });
+      await expect(applyAdminGenerationModeration(failing, options, hideAfterFailure, restoreAfterFailure)).rejects.toMatchObject({ code: 'XX000' });
+      expect(hideAfterFailure).toHaveBeenCalledWith(failing, hiddenAgain);
       expect(restoreAfterFailure).toHaveBeenCalledTimes(1);
 
       const hideAfterRefusal = swept(['own-post']);
-      const restoreAfterRefusal = ownBack();
+      const restoreAfterRefusal = back({ own: ['own-post'], rest: ['group-post'] });
       const refused = await applyAdminGenerationModeration(rpcClient({ status: 'invalid', error: 'reviewer not found' }), options, hideAfterRefusal, restoreAfterRefusal);
       expect(refused).toEqual({ status: 'invalid', actionId: null, action: null, error: 'reviewer not found' });
       expect(hideAfterRefusal).toHaveBeenCalledTimes(1);
@@ -137,13 +181,25 @@ describe('applyAdminGenerationModeration', () => {
       expect(hidePosts).not.toHaveBeenCalled();
     });
 
-    it('let the restore stand when the rest cannot be gone over, and are not asked for by a removal', async () => {
+    // Fourth review, finding 4. A creation's own post that is down for another reason than the
+    // removal does not come back first, so the database refuses the creation. The operator was
+    // answered "Confirm the admin migrations have been applied", every time.
+    it('say in words that the creation cannot come back while its own post is down for another reason', async () => {
+      const refusing = { rpc: () => Promise.resolve({ data: null, error: { code: '42501', message: 'Cannot publish a generation linked to hidden content' } }) } as unknown as SupabaseClient;
+      const result = await applyAdminGenerationModeration(refusing, options, swept([]), back());
+      expect(result).toEqual({ status: 'invalid', actionId: null, action: null, error: CREATION_NOT_RESTORED_OWN_POST_DOWN });
+      // Any other permission error is not that one.
+      const other = { rpc: () => Promise.resolve({ data: null, error: { code: '42501', message: 'permission denied for function' } }) } as unknown as SupabaseClient;
+      await expect(applyAdminGenerationModeration(other, options, swept([]), back())).rejects.toMatchObject({ code: '42501' });
+    });
+
+    it('let the restore stand when the rest cannot be gone over, and say so; a removal asks for none', async () => {
       const restorePosts = vi.fn(async (_client: SupabaseClient, asked: { ownPostOnly?: boolean }) => {
         if (!asked.ownPostOnly) throw new Error('read failed');
-        return { restoredPostIds: [], stillHiddenPostIds: [] };
+        return { restoredPostIds: ['own-post'], stillHiddenPostIds: [], creationRemoved: true };
       });
       const restored = await applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'restore' }), options, swept([]), restorePosts);
-      expect(restored).toEqual({ status: 'applied', actionId: null, action: 'restore', error: null });
+      expect(restored).toEqual({ status: 'applied', actionId: null, action: 'restore', error: null, restoredPostIds: ['own-post'], postsUnchecked: true });
       const untouched = back();
       await applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'remove' }), { ...options, action: 'remove' }, swept([]), untouched);
       expect(untouched).not.toHaveBeenCalled();

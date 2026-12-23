@@ -20,6 +20,7 @@ type Outcome = {
   mediaRevocationVerified?: boolean;
   externalMediaRevocationRequired?: boolean;
   postsShowingSameCreations?: unknown;
+  ownCreationRemoved?: boolean;
 };
 
 /**
@@ -106,6 +107,12 @@ function describeOutcome(payload: Outcome): string {
     parts.push(
       'ACTION STILL REQUIRED: this post also references provider-hosted media that '
       + 'this tool cannot delete. Revoke it at the provider before closing the case.',
+    );
+  }
+  if (payload.ownCreationRemoved) {
+    parts.push(
+      'ACTION STILL REQUIRED: this post\'s creation is still removed by moderation, so the post '
+      + 'shows a removed picture. Restore the creation next on the creator\'s page, or hide this post again.',
     );
   }
   // Hiding marks this post, not its creations: the same picture is still up on these.

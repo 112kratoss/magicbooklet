@@ -218,6 +218,7 @@ describe('loadCreationStandingElsewhere', () => {
         { id: 'a1', post_id: GROUP_POST, action: 'hide', idempotency_key: removalHide, created_at: '2026-12-23T01:00:05Z' },
         { id: 'a2', post_id: OWN_POST, action: 'hide', idempotency_key: removalHide.replace(GROUP_POST, OWN_POST), created_at: '2026-12-23T01:00:05Z' },
       ],
+      post_reports: [],
     });
     const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [FIRST, SECOND]);
     expect(standing.takenDown.size).toBe(0);
@@ -239,6 +240,23 @@ describe('loadCreationStandingElsewhere', () => {
     });
     const standing = await loadCreationStandingElsewhere(stored.client as unknown as SupabaseClient, [SECOND]);
     expect([...standing.takenDown]).toEqual([SECOND]);
+  });
+
+  // Fourth review, finding 3: a report's take-down marks the report and writes no audit row, so
+  // the post's latest row there was still the removal's hide.
+  it('counts the post again once a report on it is upheld after that', async () => {
+    const removalHide = creationRemovalHideKey({ generationId: FIRST, removedAt: '2026-12-23T01:00:00Z', postId: GROUP_POST, reviewedAt: null });
+    const stored = (resolution: string | null) => createStoredRows({
+      posts: [post(GROUP_POST, { review_status: 'hidden' })],
+      post_resource_bundles: [],
+      post_media: [{ id: 'row-2', post_id: GROUP_POST, generation_id: SECOND }],
+      admin_post_moderation_actions: [
+        { id: 'a1', post_id: GROUP_POST, action: 'hide', idempotency_key: removalHide, created_at: '2026-12-23T01:00:05Z' },
+      ],
+      post_reports: [{ id: 'r1', post_id: GROUP_POST, resolution_action: resolution }],
+    });
+    expect([...(await loadCreationStandingElsewhere(stored('take_down').client as unknown as SupabaseClient, [SECOND])).takenDown]).toEqual([SECOND]);
+    expect((await loadCreationStandingElsewhere(stored(null).client as unknown as SupabaseClient, [SECOND])).takenDown.size).toBe(0);
   });
 
   it('refuses when it cannot read why a post is hidden: a guess would put back what moderation took down', async () => {
@@ -266,6 +284,7 @@ describe('refuseOwnPostOverPostsOfSeveral', () => {
     posts: [{ id: GROUP_POST, review_status: reviewStatus }],
     post_media: [{ id: 'row-1', post_id: GROUP_POST, generation_id: FIRST }],
     admin_post_moderation_actions: actions,
+    post_reports: [],
   });
   const ask = (stored: ReturnType<typeof createStoredRows>, options: { sellsRecipe: boolean; goesOnShow: boolean }, generationId: string | null = FIRST) => (
     refuseOwnPostOverPostsOfSeveral(stored.client as unknown as SupabaseClient, { generationId, ...options })

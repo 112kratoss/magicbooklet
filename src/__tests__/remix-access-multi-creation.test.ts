@@ -96,6 +96,7 @@ function ask(
     post_resource_bundle_purchases: purchases,
     profiles: [],
     admin_post_moderation_actions: moderationActions,
+    post_reports: [],
   });
   return resolveRemixAccess({
     adminSupabase: stored.client as unknown as SupabaseClient,

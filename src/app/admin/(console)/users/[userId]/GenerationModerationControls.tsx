@@ -7,8 +7,8 @@ import { EyeOff, ShieldBan, Undo2 } from 'lucide-react';
 import clsx from 'clsx';
 
 /**
- * What the form sends: a removal, a restore, or the removal again for a creation that already
- * stands removed, which goes over the posts that hold it once more (`hide_posts`).
+ * What the form sends: a removal, a restore, or `hide_posts`, which goes over the posts of a
+ * creation that already stands removed and records no removal.
  */
 type Step = 'remove' | 'restore' | 'hide_posts';
 
@@ -16,6 +16,7 @@ type Outcome = {
   hiddenPostIds?: unknown;
   restoredPostIds?: unknown;
   postsStillHiddenIds?: unknown;
+  postsUnchecked?: unknown;
 };
 
 const countOf = (value: unknown) => (Array.isArray(value) ? value.length : 0);
@@ -34,9 +35,10 @@ export function describeCreationOutcome(step: Step, payload: Outcome): { text: s
     const parts = ['Creation restored.'];
     if (back > 0) parts.push(`${posts(back)} hidden with it ${back === 1 ? 'is' : 'are'} back.`);
     if (stillHidden > 0) {
-      parts.push(`${posts(stillHidden)} could not be brought back and ${stillHidden === 1 ? 'is' : 'are'} still hidden: look at ${stillHidden === 1 ? 'it' : 'each'}.`);
+      parts.push(`${posts(stillHidden)} that hold${stillHidden === 1 ? 's' : ''} it ${stillHidden === 1 ? 'is' : 'are'} still hidden: look at ${stillHidden === 1 ? 'it' : 'each'}.`);
     }
-    return { text: parts.join(' '), pointsToHiddenPosts: stillHidden > 0 };
+    if (payload.postsUnchecked === true) parts.push('Its posts could not be gone over: some may still be hidden.');
+    return { text: parts.join(' '), pointsToHiddenPosts: stillHidden > 0 || payload.postsUnchecked === true };
   }
   const hidden = countOf(payload.hiddenPostIds);
   const lead = step === 'remove' ? 'Creation removed. ' : '';
@@ -75,7 +77,8 @@ const STEPS: Record<Step, { label: string; confirmLabel: string; placeholder: st
  *
  * A removal also hides every post that holds the creation. A removed row offers that half again
  * ("Hide its posts"): for a removal whose hides did not all land, which a reload left with no
- * way to send again, and for a creation removed before a removal hid posts at all.
+ * way to send again, and for a creation removed before a removal hid posts at all. It is its own
+ * action, so pressed on a row that is stale it never removes a creation that was restored since.
  */
 export function GenerationModerationControls({
   generationId,
@@ -90,9 +93,11 @@ export function GenerationModerationControls({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ReturnType<typeof describeCreationOutcome> | null>(null);
-  // Kept across a failed try: a removal commits before its posts are hidden, so the same key
-  // makes the next press finish that removal instead of recording another.
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  // Kept across a failed try of the same step: a removal commits before its posts are hidden, so
+  // the same key makes the next press finish that removal instead of recording another. Never
+  // carried to another step: the database answers a key it has seen with what the key first did,
+  // so a restore sent with a removal's key would be answered as a removal already made.
+  const [submission, setSubmission] = useState<{ key: string; step: Step | null }>(() => ({ key: crypto.randomUUID(), step: null }));
 
   const offered: Step[] = isRemoved ? ['restore', 'hide_posts'] : ['remove'];
 
@@ -100,6 +105,9 @@ export function GenerationModerationControls({
     setStep(next);
     setError(null);
     setOutcome(null);
+    setSubmission(submission.step === null || submission.step === next
+      ? { key: submission.key, step: next }
+      : { key: crypto.randomUUID(), step: next });
   }
 
   async function submit() {
@@ -111,19 +119,21 @@ export function GenerationModerationControls({
       const response = await fetch('/api/admin/moderation/generations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ generationId, action: step === 'restore' ? 'restore' : 'remove', reason, idempotencyKey }),
+        body: JSON.stringify({ generationId, action: step, reason, idempotencyKey: submission.key }),
       });
       const payload = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setError(typeof payload?.error === 'string' ? payload.error : 'Action failed.');
+        // A refusal recorded nothing under this key, and may be about the key itself.
+        if (response.status === 400) setSubmission({ key: crypto.randomUUID(), step });
         return;
       }
 
       setOutcome(describeCreationOutcome(step, payload as Outcome));
       setReason('');
       setStep(null);
-      setIdempotencyKey(crypto.randomUUID());
+      setSubmission({ key: crypto.randomUUID(), step: null });
       router.refresh();
     } catch {
       setError('Action failed. Check your connection and try again.');
