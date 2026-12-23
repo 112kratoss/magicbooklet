@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, JOINED_TEXT_CHARACTERS, postNeedsCover } from '@/lib/post-content-moderation';
 
 function storageMock(options: { signFails?: boolean; downloadFails?: boolean } = {}) {
   const signed: string[] = [];
@@ -37,6 +37,7 @@ describe('checkPostContent', () => {
       const storage = storageMock();
       await expect(checkPostContent({
         adminSupabase: storage.client,
+        words: [],
         texts: ['a title'],
       })).resolves.toEqual({ sexual: false, minors: false, checked: false, configured: false });
       expect(storage.signed).toEqual([]);
@@ -55,6 +56,7 @@ describe('checkPostContent', () => {
 
     await expect(checkPostContent({
       adminSupabase: storage.client,
+      words: [],
       texts: ['Steamy night', null, '  ', 'a caption'],
     }, { moderate })).resolves.toEqual({ sexual: true, minors: false, checked: true, configured: true });
 
@@ -69,7 +71,7 @@ describe('checkPostContent', () => {
 
   it('says which posts were rated sexual about a minor', async () => {
     const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual/minors' as const, input: 'text' as const }));
-    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['…'] }, { moderate }))
+    await expect(checkPostContent({ adminSupabase: storageMock().client, words: [], texts: ['…'] }, { moderate }))
       .resolves.toEqual({ sexual: true, minors: true, checked: true, configured: true });
   });
 
@@ -77,7 +79,7 @@ describe('checkPostContent', () => {
     const unchecked = vi.fn(async () => ({
       outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0,
     }));
-    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['x'] }, { moderate: unchecked }))
+    await expect(checkPostContent({ adminSupabase: storageMock().client, words: [], texts: ['x'] }, { moderate: unchecked }))
       .resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
   });
 
@@ -88,7 +90,7 @@ describe('checkPostContent', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('OPENAI_API_KEY', 'test-key');
     try {
-      const verdict = await checkPostContent({ adminSupabase: storageMock().client, texts: [null, '   ', undefined] });
+      const verdict = await checkPostContent({ adminSupabase: storageMock().client, words: [], texts: [null, '   ', undefined] });
       expect(verdict).toEqual({ sexual: false, minors: false, checked: true, configured: true });
       expect(postNeedsCover(verdict)).toBe(false);
       expect(fetchMock).not.toHaveBeenCalled();
@@ -102,6 +104,7 @@ describe('checkPostContent', () => {
     const allowed = vi.fn(async () => ({ outcome: 'allowed' as const }));
     await expect(checkPostContent({
       adminSupabase: storageMock().client,
+      words: [],
       texts: ['A lighthouse at dawn'],
     }, { moderate: allowed })).resolves.toEqual({ sexual: false, minors: false, checked: true, configured: true });
   });
@@ -111,6 +114,7 @@ describe('checkPostContent', () => {
     const moderate = vi.fn(async () => ({ outcome: 'allowed' as const }));
     await checkPostContent({
       adminSupabase: storage.client,
+      words: [],
       texts: ['a title'],
       minorsOnly: true,
     }, { moderate });
@@ -118,7 +122,7 @@ describe('checkPostContent', () => {
     expect(storage.downloaded).toEqual([]);
 
     const minors = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual/minors' as const, input: 'text' as const }));
-    await expect(checkPostContent({ adminSupabase: storage.client, texts: ['…'], minorsOnly: true }, { moderate: minors }))
+    await expect(checkPostContent({ adminSupabase: storage.client, words: [], texts: ['…'], minorsOnly: true }, { moderate: minors }))
       .resolves.toMatchObject({ minors: true });
   });
 
@@ -156,8 +160,50 @@ describe('checkPostContent', () => {
     const moderate = vi.fn(async () => ({ outcome: 'allowed' as const }));
     await expect(checkPostContent({
       adminSupabase: storageMock().client,
+      words: [],
       texts: ['a 14-year-old girl', 'posing seductively in lingerie on the bed'],
     }, { moderate })).resolves.toEqual({ sexual: true, minors: true, checked: true, configured: true });
     expect(moderate).not.toHaveBeenCalled();
+  });
+
+  // A project of thirty shots holds 150,000 characters of prompts, and the whole of it in one more
+  // text is more than a request answers in time: the check failed on every save, which covers.
+  describe('a post longer than one text can hold', () => {
+    const allowed = () => vi.fn(async (_content: { prompts: ReadonlyArray<string | null | undefined> }) => ({ outcome: 'allowed' as const }));
+    const words = ['KING OF ANIME', null, 'The first round.'];
+    const prompts = Array.from({ length: 29 }, (_, index) => `prompt ${index} `.padEnd(5_400, '.'));
+
+    it('is read text by text, and together in parts that each carry its own words', async () => {
+      const moderate = allowed();
+      await checkPostContent({ adminSupabase: storageMock().client, words, texts: prompts }, { moderate });
+      const asked = moderate.mock.calls[0]![0].prompts as string[];
+      expect(asked.slice(0, 31)).toEqual(['KING OF ANIME', 'The first round.', ...prompts]);
+      const parts = asked.slice(31);
+      expect(parts.length).toBeGreaterThan(1);
+      for (const part of parts) {
+        expect(part.startsWith('KING OF ANIME\nThe first round.\nprompt ')).toBe(true);
+        expect(part.length).toBeLessThanOrEqual(JOINED_TEXT_CHARACTERS);
+      }
+      // Each prompt is in one of them, whole.
+      for (const prompt of prompts) expect(parts.filter((part) => part.includes(prompt))).toHaveLength(1);
+    });
+
+    it('is one text as before where it fits in one', async () => {
+      const moderate = allowed();
+      await checkPostContent({ adminSupabase: storageMock().client, words, texts: ['a', 'b'] }, { moderate });
+      expect(moderate.mock.calls[0]![0].prompts).toEqual(['KING OF ANIME', 'The first round.', 'a', 'b', 'KING OF ANIME\nThe first round.\na\nb']);
+    });
+  });
+
+  // What was read when it went on show is not sent again for every change beside it, but a minor in
+  // one text and something sexual in another are one post whenever they came to stand together.
+  it('reads what stood there before with what is new, without asking OpenAI about it again', async () => {
+    const moderate = vi.fn(async (_content: { prompts: ReadonlyArray<string | null | undefined> }) => ({ outcome: 'allowed' as const }));
+    const params = { adminSupabase: storageMock().client, words: ['Museum'], alongside: ['Two kids playing hide and seek in a museum hall, warm light'] };
+    await expect(checkPostContent({ ...params, texts: ['A marble hall at night'] }, { moderate })).resolves.toMatchObject({ minors: false, checked: true });
+    expect(moderate.mock.calls[0]![0].prompts).toEqual(['Museum', 'A marble hall at night', 'Museum\nA marble hall at night']);
+    await expect(checkPostContent({ ...params, texts: ['A marble statue of a nude woman in a museum hall'] }, { moderate }))
+      .resolves.toMatchObject({ minors: true });
+    expect(moderate).toHaveBeenCalledTimes(1);
   });
 });

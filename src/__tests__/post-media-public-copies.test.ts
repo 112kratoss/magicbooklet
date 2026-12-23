@@ -413,6 +413,40 @@ describe('removeQueuedPostMediaPublicCopies', () => {
     expect(await removeQueuedPostMediaPublicCopies(job.client, { now })).toMatchObject({ due: 0 });
   });
 
+  // A closed project of 50 clips has up to 255: one after another they outlasted the app's wait.
+  it('takes a large project down several at a time, and all of it', async () => {
+    const paths = Array.from({ length: 120 }, (_, index) => `public-posts/${POST}/shot-${String(index).padStart(3, '0')}/a.mp4`);
+    const { client, state } = fakeDatabase({ queue: paths.map((path) => due(path)) });
+    const rpc = client.rpc as unknown as ReturnType<typeof vi.fn>;
+    const answer = rpc.getMockImplementation() as (name: string, args: Record<string, unknown>) => Promise<unknown>;
+    let open = 0;
+    let most = 0;
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === 'claim_post_media_public_copy_removal') most = Math.max(most, open += 1);
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      if (name === 'finish_post_media_public_copy_removal') open -= 1;
+      return answer(name, args);
+    });
+    expect(await removeQueuedPostMediaPublicCopies(client, { postId: POST, now })).toMatchObject({ due: 120, removed: 120 });
+    expect(state.queue.size).toBe(0);
+    expect(most).toBeGreaterThan(4);
+    expect(most).toBeLessThanOrEqual(8);
+  });
+
+  it('takes the rest of a page down where one of its copies fails, and then says so', async () => {
+    // More than go at once, or the rest would be on their way before the first one fails.
+    const rest = Array.from({ length: 20 }, (_, index) => `public-posts/${POST}/shot-${String(index).padStart(2, '0')}/a.mp4`);
+    const { client, state } = fakeDatabase({ queue: [due(ORIGINAL_COPY, 2), ...rest.map((path) => due(path))] });
+    const rpc = client.rpc as unknown as ReturnType<typeof vi.fn>;
+    const answer = rpc.getMockImplementation() as (name: string, args: Record<string, unknown>) => Promise<unknown>;
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => (
+      args.p_copy_path === ORIGINAL_COPY ? { data: null, error: new Error('the database is down') } : answer(name, args)
+    ));
+    await expect(removeQueuedPostMediaPublicCopies(client, { postId: POST, now })).rejects.toThrow('the database is down');
+    expect([...state.removed].sort()).toEqual(rest.map((path) => `showcase_media/${path}`));
+    expect([...state.queue.keys()]).toEqual([ORIGINAL_COPY]);
+  });
+
   it('fails the job\'s run on a row a day old, after removing what it can', async () => {
     const { client, state } = fakeDatabase({ queue: [due(ORIGINAL_COPY, 25 * 60)], stillExists: true });
     state.objects.add(`showcase_media/${ORIGINAL_COPY}`);

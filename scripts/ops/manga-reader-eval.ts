@@ -7,11 +7,14 @@
  * that order: once as the model listed them and once after the app's own ordering
  * (`manga-page-reading.ts`), so a change to either shows what it is worth.
  *
- *   npm run eval:manga-reader                    # every page (a few cents at Kie)
+ *   npm run eval:manga-reader                    # every page (about five cents a page at Kie)
  *   npm run eval:manga-reader -- --only strip    # only the cases whose name contains the text
  *   npm run eval:manga-reader -- --show          # print what was read as well
- *   npm run eval:manga-reader -- --write <url> --seconds 10 --opening panel   # a page's whole brief
+ *   npm run eval:manga-reader -- --write <pages> --seconds 10 --note "..."   # what a clip of them is filmed from
  *   npm run eval:manga-reader -- --pages pages.json   # pages on this computer, in place of the list
+ *
+ * --write takes one to four pages, as links or as paths on this computer, with commas between them. It
+ * reads them and writes the brief, as a run does, and films nothing.
  *
  * A --pages file lists `{ name, path, direction, panels }`, each panel as in the list below. Its
  * pictures go to the reader inline, in the request itself, so they are never stored anywhere.
@@ -23,21 +26,24 @@
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 
-import { callPromptEnhancer } from '../../src/lib/prompt-enhancer';
+import { callAdvancedPromptEnhancer } from '../../src/lib/prompt-enhancer';
 import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBoxes } from '../../src/lib/manga-page-reading';
 import {
   buildMangaReadingPrompt,
+  MANGA_DIRECTION_BUDGET_MS,
+  MANGA_READER,
   MANGA_READING_SCHEMA,
   MANGA_WRITE_BUDGET_MS,
   mangaReadingBudgetMs,
   parseMangaReading,
+  readMangaScene,
   writeMangaScene,
 } from '../../src/lib/manga-to-anime-writer';
 import { StudioPicturesRefusedError } from '../../src/lib/studio-recipe';
 import { MANGA_NOT_A_COMIC } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const COMMONS = 'https://upload.wikimedia.org/wikipedia/commons/';
-/** The time the template gives a reading: its share of a write, which the run tells to answer 5 s early. */
+/** The time the template gives a reading: what a write has left beside its brief, told to answer 5 s early. */
 const WRITE_TIME_MS = MANGA_WRITE_BUDGET_MS - 5_000;
 const READING_DEADLINE_MS = mangaReadingBudgetMs(WRITE_TIME_MS);
 /** A panel's place, by eye, in thousandths of the picture: top, left, bottom, right. */
@@ -172,7 +178,7 @@ const INLINE_TYPES: Readonly<Record<string, string>> = {
 };
 
 /** A Commons page by its public link; a picture on this computer inline, so it is put nowhere. */
-function pictureUrl(page: PageCase): string {
+function pictureUrl(page: Pick<PageCase, 'file' | 'path'>): string {
   if (!page.path) return COMMONS + page.file;
   const type = INLINE_TYPES[extname(page.path).toLowerCase()];
   if (!type) throw new Error(`${page.path}: only JPEG, PNG and WebP pages can be sent`);
@@ -215,7 +221,7 @@ async function readCase(page: PageCase): Promise<{ name: string; passed: boolean
   };
   let answer: string;
   try {
-    answer = (await callPromptEnhancer(buildMangaReadingPrompt(1), 'The page is attached.', {
+    answer = (await callAdvancedPromptEnhancer(MANGA_READER, buildMangaReadingPrompt(1), 'The page is attached.', {
       responseSchema: MANGA_READING_SCHEMA, deadlineMs: READING_DEADLINE_MS, imageUrls: [pictureUrl(page)],
     })).enhancedPrompt;
   } catch (error) {
@@ -265,15 +271,19 @@ async function main() {
   const url = argument('--write');
   if (url) {
     const startedAt = Date.now();
-    const scene = await writeMangaScene({
-      pageUrls: url.split(','),
+    const input = {
+      pageUrls: url.split(',').map((page) => (/^https?:/.test(page) ? page : pictureUrl({ file: '', path: page }))),
+      note: argument('--note') ?? '',
       durationSeconds: Number(argument('--seconds') ?? 10),
       quality: '480p',
       opening: argument('--opening') === 'page' ? 'page' : 'panel',
       rewrite: null,
-      answerBy: Date.now() + WRITE_TIME_MS,
-    });
-    console.log(`written in ${((Date.now() - startedAt) / 1000).toFixed(1)}s\n`);
+    } as const;
+    // In two parts, each in time of its own, as a run writes it.
+    const begun = await readMangaScene({ ...input, answerBy: Date.now() + WRITE_TIME_MS });
+    const readIn = Date.now() - startedAt;
+    const scene = await writeMangaScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 });
+    console.log(`read in ${(readIn / 1000).toFixed(1)}s, directed and checked in ${((Date.now() - startedAt - readIn) / 1000).toFixed(1)}s\n`);
     console.log(JSON.stringify({ title: scene.title, aspectRatio: scene.aspectRatio, opening: scene.opening, reading: scene.reading, moments: scene.moments }, null, 2));
     console.log(`\n===== THE STORY =====\n${scene.scene}\n\n===== THE FIRST FRAME =====\n${scene.framePrompt || '(none)'}\n\n===== THE BRIEF =====\n${scene.brief}`);
     return;

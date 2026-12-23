@@ -102,6 +102,13 @@ describe('UnlockDetail', () => {
     }));
   });
 
+  it('names a project’s prompts by its shots, and any other recipe’s by their outputs', () => {
+    renderDetail();
+    expect(panelProps).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: false }));
+    renderDetail({ mediaItems: mediaItems.map((item, index) => ({ ...item, projectRole: index === 0 ? 'final_cut' : 'shot' })) });
+    expect(panelProps).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: true }));
+  });
+
   // A free recipe's "N opened" counts free unlocks, which stopped counting as
   // sales on 2026-10-17 (decision 6); the panel picks the one its mode needs.
   it('forwards both unlock counts', () => {

@@ -306,6 +306,34 @@ describe('public post detail read', () => {
     await expect(getPublicPostDetail('post-1')).resolves.toMatchObject({ creationMode: null });
   });
 
+  // Owner, 2026-12-23. Its page is the one public read of the whole project; every list reads its cover.
+  it('reads a project whole: its cover, its shots in order, and a Remix for as long as one of them has its creation', async () => {
+    const shot = (index: number, creation: unknown = { generationId: `gen-${index}` }) => ({
+      id: `media-${index}`, url: `https://cdn.example.com/${index}.mp4`, mediaKind: 'video', sortOrder: index, projectRole: 'shot', creation,
+    });
+    const cut = { id: 'media-0', url: 'https://cdn.example.com/cut.mp4', mediaKind: 'video', sortOrder: 0, projectRole: 'final_cut', project: { shotCount: 2, hasFinalCut: true } };
+    const readProject = async (shots: unknown[]) => {
+      detailMocks.loadPostMediaItemsMap.mockResolvedValueOnce(new Map([['post-1', [cut, ...shots]]]));
+      detailMocks.getPostResourceBundleDetailByPostId.mockResolvedValueOnce({ id: 'bundle-1', accessMode: 'free', allowRemix: true, viewerCanAccess: false, viewerIsOwner: false, lockedPreview: { itemPreviews: [] } });
+      return getPublicPostDetail('post-1');
+    };
+    useClientFor(postRow({ is_project: true }));
+    const detail = await readProject([shot(1), shot(2)]);
+    expect(detailMocks.loadPostMediaItemsMap).toHaveBeenLastCalledWith(expect.anything(), ['post-1'], { wholeProjects: true });
+    expect(detail?.mediaItems.map((media) => media.id)).toEqual(['media-0']);
+    expect(detail?.projectShots?.map((media) => media.id)).toEqual(['media-1', 'media-2']);
+    // The final cut was made by no one creation: the first shot that has one says a Remix is there.
+    expect(detail?.remixCapability).toBe('unlock_required');
+    await expect(readProject([shot(1, null), shot(2, null)])).resolves.toMatchObject({ remixCapability: 'none' });
+
+    // A mature project keeps its shots behind the cover with everything else.
+    useClientFor(postRow({ is_project: true, is_nsfw: true }));
+    const covered = await readProject([shot(1), shot(2)]);
+    expect(covered).toMatchObject({ isNsfw: true, nsfwRevealed: false, mediaItems: [] });
+    expect(covered?.projectShots).toBeUndefined();
+    expect(JSON.stringify(covered)).not.toContain('cdn.example.com');
+  });
+
   it('hands the row\'s NSFW flag to the recipe read, which then need not read posts again', async () => {
     useClientFor(postRow());
     await getPublicPostDetail('post-1', { viewerUserId: 'viewer-1', countryCode: 'IN' });

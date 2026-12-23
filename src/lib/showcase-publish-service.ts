@@ -1197,7 +1197,8 @@ export async function publishGenerationToShowcaseForRoute({
       // Marked mature by its creator: its words, for minors alone.
       minorsOnly: requestedNsfw,
       adminSupabase,
-      texts: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body, generation.prompt],
+      words: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body],
+      texts: [generation.prompt],
       context: { generationId, userId },
     })
     : null;

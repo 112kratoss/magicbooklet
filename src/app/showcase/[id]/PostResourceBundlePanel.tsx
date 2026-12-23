@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  ChevronDown,
   CircleCheck,
   Copy,
   Download,
@@ -97,6 +98,9 @@ declare global {
 
 const RAZORPAY_CHECKOUT_SCRIPT_ID = 'post-resource-bundle-razorpay-checkout';
 
+/** The rows a project's recipe draws before "Show all", each a shot's prompt. */
+const ROWS_SHOWN_FIRST = 6;
+
 /** One icon per kind of group, the app's set: a prompt, its references and a file no longer look alike. */
 const RECIPE_GROUP_ICONS: Record<RecipeGroupKind, LucideIcon> = {
   prompt: TextQuote,
@@ -117,6 +121,12 @@ export interface PostResourceBundlePanelProps {
    * output. Scoped resources otherwise read as a bare count.
    */
   mediaItems?: ShowcaseMediaItem[];
+  /**
+   * A project's recipe: a prompt for every shot, whose title says which ("Shot 3 · The arrival ·
+   * Kling 4.0"). "Applies to 1 selected output" is not said again under each, and each is a row
+   * that opens: thirty of them in full ran to eighty screens, with the comments below.
+   */
+  itemsNameOutputs?: boolean;
   /** Buyer-library screens resolve files by purchase UUID, including after detachment. */
   fileUrlEndpoint?: string;
   /**
@@ -295,6 +305,7 @@ function MatureMediaPlate({ onShow }: { onShow: () => void }) {
 export default function PostResourceBundlePanel({
   postId,
   mediaItems = [],
+  itemsNameOutputs = false,
   fileUrlEndpoint,
   coverMedia = false,
   title,
@@ -360,6 +371,10 @@ export default function PostResourceBundlePanel({
   const activeMediaItems = showingPurchasedRevision && purchasedRevision?.mediaItems
     ? purchasedRevision.mediaItems
     : mediaItems;
+  const scopeLabelOf = (scope: PostResourceItemScope | null | undefined) => (
+    itemsNameOutputs ? null : formatResourceScopeLabel(scope)
+  );
+  const [allRowsShown, setAllRowsShown] = useState(false);
   const [workingAction, setWorkingAction] = useState<'free' | 'razorpay' | 'credits' | 'file' | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1090,7 +1105,7 @@ export default function PostResourceBundlePanel({
     key: string,
     { showTitle, copyInHeader }: { showTitle: boolean; copyInHeader: boolean },
   ) => {
-    const scopeLabel = formatResourceScopeLabel(item.scope);
+    const scopeLabel = scopeLabelOf(item.scope);
     const fileMeta = item.storagePath ? describeRecipeFile(item.contentType, item.sizeBytes) || null : null;
     const generationSetup = item.type === 'settings' || item.type === 'note'
       ? parseGenerationSetupNotes(item.textContent)
@@ -1178,6 +1193,26 @@ export default function PostResourceBundlePanel({
     );
   };
 
+  // An item as a row that opens on its text, with its Copy beside it either way.
+  const renderResourceRow = (item: PostResourceItem, key: string) => (
+    <div key={key} className="relative min-w-0 py-1">
+      <details className="group">
+        <summary
+          className="ui-focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-semibold text-white [&::-webkit-details-marker]:hidden"
+          // The room its Copy stands in, "Copied" included.
+          style={{ paddingRight: '6rem' }}
+        >
+          <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{item.title}</span>
+        </summary>
+        <p className="mb-3 mt-1 whitespace-pre-wrap rounded-xl border border-white/8 bg-black/25 px-4 py-3 text-[15px] leading-7 text-zinc-100 [overflow-wrap:anywhere]">
+          {item.textContent}
+        </p>
+      </details>
+      <div className="absolute right-0 top-1">{renderCopyButton(item.textContent ?? '', key, item.title)}</div>
+    </div>
+  );
+
   // One card per group, as the app draws them: an icon for what it holds, its
   // name and how much is in it, then its text, then its pictures and clips.
   const renderRecipeGroup = (group: RecipeGroup) => {
@@ -1185,7 +1220,7 @@ export default function PostResourceBundlePanel({
     const itemCount = group.items.length + group.media.length;
     const subtitle = describeRecipeGroup(group);
     const description = group.section?.description?.trim() || null;
-    const sectionScopeLabel = formatResourceScopeLabel(group.section?.scope);
+    const sectionScopeLabel = scopeLabelOf(group.section?.scope);
     const headingId = `${groupHeadingId}-${group.id}`;
     // A card of one text and nothing else carries its Copy by its name.
     const lone = group.items.length === 1 && group.media.length === 0 ? group.items[0] : null;
@@ -1193,6 +1228,8 @@ export default function PostResourceBundlePanel({
     const headerCopy = lone?.textContent && !loneShowsTitle && !lone.description
       ? renderCopyButton(lone.textContent, `${group.id}:copy`, group.title)
       : null;
+    const asRows = itemsNameOutputs && group.items.length > 1;
+    const shownItems = asRows && !allRowsShown ? group.items.slice(0, ROWS_SHOWN_FIRST) : group.items;
 
     return (
       <section
@@ -1215,15 +1252,21 @@ export default function PostResourceBundlePanel({
 
         {group.items.length > 0 ? (
           <div className="mt-4 divide-y divide-white/8">
-            {group.items.map((item, index) => renderResourceItem(
-              item,
-              `${group.id}:${item.id ?? `${item.type}:${item.title}`}:${index}`,
-              {
-                showTitle: shouldShowRecipeItemTitle({ title: group.title, itemCount }, item),
-                copyInHeader: item === lone && headerCopy !== null,
-              },
-            ))}
+            {shownItems.map((item, index) => {
+              const key = `${group.id}:${item.id ?? `${item.type}:${item.title}`}:${index}`;
+              return asRows && item.type === 'prompt' && item.textContent
+                ? renderResourceRow(item, key)
+                : renderResourceItem(item, key, {
+                    showTitle: shouldShowRecipeItemTitle({ title: group.title, itemCount }, item),
+                    copyInHeader: item === lone && headerCopy !== null,
+                  });
+            })}
           </div>
+        ) : null}
+        {shownItems.length < group.items.length ? (
+          <button type="button" onClick={() => setAllRowsShown(true)} className="ui-button ui-button-secondary ui-focus-ring mt-4 w-full">
+            {`Show all ${group.items.length} prompts`}
+          </button>
         ) : null}
 
         {group.media.length > 0 ? (
@@ -1238,7 +1281,7 @@ export default function PostResourceBundlePanel({
             )}
             // Under the cover nothing is signed or loaded; names and downloads stay.
             coverPlate={mediaCovered ? <MatureMediaPlate onShow={() => setMatureMediaShown(true)} /> : null}
-            scopeLabelFor={(item) => formatResourceScopeLabel(item.scope)}
+            scopeLabelFor={(item) => scopeLabelOf(item.scope)}
             className={group.items.length > 0 ? 'mt-5' : 'mt-4'}
           />
         ) : null}
@@ -1332,7 +1375,7 @@ export default function PostResourceBundlePanel({
                   itemCount: card.itemCount,
                 });
                 const Icon = RECIPE_GROUP_ICONS[recipeItemKind({ type: card.resourceType, contentType: null, textContent: null })];
-                const scopeLabel = formatResourceScopeLabel(card.scope);
+                const scopeLabel = scopeLabelOf(card.scope);
                 const facts = [kindLabel, countLabel, scopeLabel].filter(Boolean).join(' · ');
 
                 return (
@@ -1593,10 +1636,10 @@ export default function PostResourceBundlePanel({
           ) : null}
 
           {remixIncluded ? (
-            // Remix came with it (S1); the post's Remix button is where it is used.
+            // Remix came with it (S1); the post's Remix button is where it is used, or a project's shot.
             <p className="flex items-center gap-2 text-sm leading-7 text-zinc-300">
               <Repeat2 className="h-4 w-4 text-emerald-300" aria-hidden="true" />
-              Remix included — use Remix on this post
+              {itemsNameOutputs ? 'Remix included — open a shot to remix it' : 'Remix included — use Remix on this post'}
             </p>
           ) : null}
 

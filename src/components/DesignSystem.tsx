@@ -526,6 +526,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   fill = true,
   size = 'default',
+  hideCountsOnPhone = false,
   className,
   ref,
 }: {
@@ -537,6 +538,8 @@ export function SegmentedControl<T extends string>({
   ariaLabel?: string;
   fill?: boolean;
   size?: keyof typeof SEGMENT_SIZES;
+  /** For more labels than a phone's width holds with their counts beside them: there the words stay whole. */
+  hideCountsOnPhone?: boolean;
   /** Where the control sits: margins, `sticky`, a shadow. Never its shape. */
   className?: string;
   /** The group, for a parent that gives the focus back to the choice in use. */
@@ -606,7 +609,7 @@ export function SegmentedControl<T extends string>({
             >
               <span className="truncate">{option.label}</span>
               {/* The space keeps the name "Posts 8", not "Posts8"; the gap draws it. */}
-              {option.count !== undefined ? <>{' '}<span className="shrink-0 tabular-nums opacity-70">{option.count}</span></> : null}
+              {option.count !== undefined ? <>{' '}<span className={clsx('shrink-0 tabular-nums opacity-70', hideCountsOnPhone && 'max-sm:sr-only')}>{option.count}</span></> : null}
             </span>
           </button>
         );

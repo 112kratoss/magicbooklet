@@ -119,12 +119,8 @@ export function animeStudioStages(drawsFrame: boolean): readonly AnimeStudioStat
 }
 
 export type AnimeStudioChanges = Readonly<{
-  /** Screen names the cast was filmed under, when they differ from what the person typed. */
-  renamed: readonly string[];
   /** A real person in the idea was filmed as an original character. */
   realPeopleReplaced: boolean;
-  /** A rewrite after a refused try softened the scene (costume details, graphic gore). */
-  softened: boolean;
   /** The idea was refused by the prompt check, and a version without its sexual content was made. */
   madeNonSexual: boolean;
   /** A refused film was made again without its start frame. */
@@ -134,30 +130,22 @@ export type AnimeStudioChanges = Readonly<{
 }>;
 
 /**
- * The result's one-line note on what the agent changed, or null when nothing worth saying did.
- * Renames alone are said only after a refused try: the first try's descriptive names are how the
- * writer always works (owner, 2026-12-21), not a change. `frameDropped` is a template's own way to
- * say its film was made without the frame.
+ * The result's one-line note on what the agent changed of what the person gave, or null when it
+ * changed nothing. A character is never one of those things: a refused try films the same one again,
+ * exactly, or the run ends (owner, 2026-12-23: "the people pay for it for the exact person not
+ * anyone else"). `frameDropped` is a template's own way to say its film was made without the frame;
+ * null for a frame the person never gave, whose going changes nothing they would know.
  */
-export function animeStudioChangeNote(changes: AnimeStudioChanges, rewritesUsed: number, frameDropped?: string): string | null {
+export function animeStudioChangeNote(changes: AnimeStudioChanges, frameDropped?: string | null): string | null {
   const parts: string[] = [];
   if (changes.madeNonSexual) parts.push('made a version of your idea without sexual content');
   if (changes.realPeopleReplaced) parts.push('turned real people into original characters');
-  if (rewritesUsed > 0 && changes.renamed.length > 0) {
-    parts.push(`filmed the cast as ${joinNames(changes.renamed)} after the model refused the names`);
-  }
-  if (changes.softened) parts.push('softened a few details the model would not film');
-  if (changes.frameDropped) {
+  if (changes.frameDropped && frameDropped !== null) {
     parts.push(frameDropped ?? `filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
   }
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;
-}
-
-function joinNames(names: readonly string[]): string {
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 /** What the person reads when a run ends without a clip, by why it ended. */

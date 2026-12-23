@@ -10,24 +10,33 @@ vi.mock('@/lib/ai-usage-ledger', () => ({
 }));
 vi.mock('@/lib/unified-generation-start-service', () => ({ startUnifiedGenerationForRoute: vi.fn() }));
 vi.mock('@/lib/server-helpers', () => ({ resolveOwnedStoredMediaUrl: vi.fn(async (_c: unknown, url: string) => `${url}?signed`) }));
-/** The writing models: the reading's answer, a rewrite's, and the brief's, told apart by what they are asked. */
-const models = vi.hoisted(() => ({ reading: '' as string, asks: [] as Array<{ system: string; user: string; imageUrls?: string[] }> }));
+/** The writing models: the reading's answer, a rewrite's, and the director's, told apart by what they are asked. */
+const models = vi.hoisted(() => ({ reading: '' as string, directorDown: false, asks: [] as Array<{ system: string; user: string; imageUrls?: string[] }> }));
+/** The director's shots, or the reviewer's nothing to put right. */
+const direction = vi.hoisted(() => (system: string) => {
+  if (system.startsWith('You check a shot list')) return '{"faults":[]}';
+  if (models.directorDown) throw new Error('Kie API returned 503');
+  return JSON.stringify({ actionFilm: false, shots: [1, 2, 3].map((atMoment) => ({ act: 'THE RAIN SWORDSWOMAN leaps.', atMoment, camera: 'Low.', says: [], seconds: 3 })) });
+});
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
   ...await original<typeof import('@/lib/prompt-enhancer')>(),
+  callAdvancedPromptEnhancer: vi.fn(async (_writer: string, system: string, user: string, options: { imageUrls?: string[] }) => {
+    models.asks.push({ system, user, imageUrls: options.imageUrls });
+    return { enhancedPrompt: system.startsWith('You read comic pages') ? models.reading : direction(system) };
+  }),
   callPromptEnhancer: vi.fn(async (system: string, user: string, options: { imageUrls?: string[] }) => {
     models.asks.push({ system, user, imageUrls: options.imageUrls });
-    if (system.startsWith('You read comic pages')) return { enhancedPrompt: models.reading };
     if (system.startsWith('You rewrite a short anime film')) return { enhancedPrompt: JSON.stringify({ moments: [{ moment: 'She leaps over the river.', spoken: [], sounds: [] }] }) };
-    return { enhancedPrompt: 'THE RAIN SWORDSWOMAN leaps, and one slash of light opens the storm.' };
+    return { enhancedPrompt: direction(system) };
   }),
 }));
 
-import { refundAiUsageLedger } from '@/lib/ai-usage-ledger';
+import { markAiUsageSucceeded, refundAiUsageLedger } from '@/lib/ai-usage-ledger';
 import { createAnimeStudioRun, driveAnimeStudioRun, quoteAnimeStudioRun, toAnimeStudioRunDto, type AnimeStudioRunRow } from '@/lib/anime-studio-run-service';
 import { quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 import { MANGA_TO_ANIME_RECIPE } from '@/lib/studio-recipe-manga-to-anime';
-import { MANGA_FRAME_DROPPED, MANGA_PAGE_REFUSALS } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
+import { MANGA_PAGE_REFUSALS } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 import { fakeStudioDatabase, type StudioRow } from './studio-run-test-support';
 
 const USER = '00000000-0000-4000-8000-0000000000aa';
@@ -95,7 +104,10 @@ const drew = { status: 'succeeded', output_url: 'https://x.supabase.co/frame.png
 const filmed = { status: 'succeeded', output_url: 'https://x.supabase.co/clip.mp4' };
 const refused = { status: 'failed', error_message: FLAGGED };
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  models.directorDown = false;
+});
 
 describe('a run of Manga to anime', () => {
   it('costs what Anime Studio does, with one page or four', async () => {
@@ -132,6 +144,29 @@ describe('a run of Manga to anime', () => {
     expect(await run.view()).toMatchObject({ status: 'succeeded', aspectRatio: '3:4', changeNote: null });
   });
 
+  it('reads the pages once, keeps the reading, and directs again alone when only the direction fails', async () => {
+    models.directorDown = true;
+    const run = await open({ pictures: [page(1), page(2)] });
+    expect(await run.drive()).toMatchObject({ status: 'writing', write_try: 1, scene: { unfinished: true, title: 'THE RAIN SWORDSWOMAN and the storm' } });
+    expect(run.sent()).toEqual([]);
+    expect(markAiUsageSucceeded).not.toHaveBeenCalled();
+    models.directorDown = false;
+    const row = await run.drive();
+    expect(row).toMatchObject({ status: 'drawing', write_try: 0 });
+    expect(row.scene?.unfinished).toBeUndefined();
+    expect(models.asks.filter(({ imageUrls }) => imageUrls?.length)).toHaveLength(1);
+    expect(markAiUsageSucceeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the writer back when the pages were read and no direction ever came', async () => {
+    models.directorDown = true;
+    const run = await open({ pictures: [page(1)] });
+    for (let pass = 0; pass < 3; pass += 1) await run.drive();
+    expect(await run.view()).toMatchObject({ status: 'failed' });
+    expect(run.sent()).toEqual([]);
+    expect(refundAiUsageLedger).toHaveBeenCalledTimes(1);
+  });
+
   it('ends at once on pages it will not film, with its own words, and gives the writer back', async () => {
     const run = await open({ pictures: [page(1)] }, { ...READING, blockingProblem: 'sexual', panels: [] });
     await run.drive();
@@ -140,13 +175,27 @@ describe('a run of Manga to anime', () => {
     expect(refundAiUsageLedger).toHaveBeenCalledTimes(1);
   });
 
-  it('films from the story once the coloured panel is refused twice, and says so', async () => {
+  it('films the same people from words once the coloured panel is refused twice, and makes no excuse for it', async () => {
     const run = await open({ pictures: [page(1), page(2)] });
     await run.drive();
     await run.drive('image-1', refused);
     await run.drive('image-2', refused);
     expect(run.sent().map(({ kind, inputs }) => [kind, inputs.length])).toEqual([['image', 2], ['image', 2], ['video', 0]]);
     await run.drive('video-1', filmed);
-    expect((await run.view()).changeNote).toContain(MANGA_FRAME_DROPPED);
+    expect(run.sent()[2].prompt).toContain('THE RAIN SWORDSWOMAN: A tall woman in a straw hat and an indigo coat.');
+    expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: null });
+  });
+
+  it('films characters the model knows from words at once, and charges for no picture', async () => {
+    const run = await open({ pictures: [page(1), page(2)] }, { ...READING, cast: [{ ...READING.cast[0], known: true }] });
+    await run.drive();
+    expect(run.sent().map(({ kind, inputs }) => [kind, inputs.length])).toEqual([['video', 0]]);
+    // Refused, it is written again, and the same person is filmed.
+    await run.drive('video-1', refused);
+    await run.drive('video-2', filmed);
+    const [first, second] = run.sent();
+    expect(second.kind).toBe('video');
+    for (const { prompt } of [first, second]) expect(prompt).toContain('THE RAIN SWORDSWOMAN: A tall woman in a straw hat and an indigo coat.');
+    expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: null, frame: null });
   });
 });

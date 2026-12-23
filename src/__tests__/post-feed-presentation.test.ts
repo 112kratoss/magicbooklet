@@ -324,6 +324,15 @@ describe('post feed presentation', () => {
             expect(getPostFeedRemixAccess(locked({ ...group, mediaItems: [{}, {}] } as unknown as Partial<ShowcaseFeedItem>))).toBeNull();
         });
 
+        // Owner, 2026-12-23: a project's cover is its final cut or its first shot, and neither is
+        // what its reader would remix: each shot has a Remix of its own on the project's page.
+        it('offers none on a project, whatever its cover is', () => {
+            const project = { shotCount: 29, hasFinalCut: false };
+            const cover = { generationId: null, mediaItems: [{ creation: { generationId: 'gen-a' }, project }] } as unknown as Partial<ShowcaseFeedItem>;
+            expect(getPostFeedRemixAccess(item({ ...cover, canRemix: true, asset: recipe }))).toBeNull();
+            expect(getPostFeedRemixAccess(locked(cover))).toBeNull();
+        });
+
         it('offers no Remix on a post with no creation, whatever its read says', () => {
             const upload = { generationId: null, sourceKind: 'external' } as const;
 

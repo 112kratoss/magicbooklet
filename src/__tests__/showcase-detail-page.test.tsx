@@ -2853,6 +2853,140 @@ describe('Showcase detail page', () => {
     });
   });
 
+  // Owner, 2026-12-23: one finished work and what it was made of, on one page.
+  describe('a project', () => {
+    const shot = (index: number, overrides: Record<string, unknown> = {}) => ({
+      id: `media-${index}`,
+      mediaKey: `key-${index}`,
+      url: `https://cdn.example.com/showcase/${index}.mp4`,
+      previewUrl: null,
+      mediaKind: 'video',
+      contentType: 'video/mp4',
+      originalName: null,
+      width: 1280,
+      height: 720,
+      durationSeconds: 8,
+      sortOrder: index,
+      projectRole: 'shot',
+      creation: { generationId: `gen-${index}`, model: 'kling-4.5-preview', modelLabel: 'Kling 4.5 Preview' },
+      ...overrides,
+    });
+    const shots = [shot(1, { shotTitle: 'The arrival' }), shot(2), shot(3)];
+    const cut = shot(0, { projectRole: 'final_cut', creation: undefined, durationSeconds: 177, project: { shotCount: 3, hasFinalCut: true } });
+    const freeRecipe = {
+      id: 'bundle-1',
+      accessMode: 'free',
+      priceQuote: { formatted: '$0.00', note: null },
+      resourceKinds: ['prompt', 'remix'],
+      lockedPreview: null,
+      viewerCanAccess: false,
+      viewerIsOwner: false,
+      salesCount: 0,
+      freeUnlockCount: 0,
+      resources: null,
+      title: 'Recipe',
+      summary: '',
+      previewText: '',
+      priceUsdCents: 0,
+      allowRemix: true,
+      status: 'published',
+    };
+    async function projectDetail(overrides: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+      const detail = await getPublicPostDetailMock(POST_ID) as Record<string, unknown>;
+      return {
+        ...detail,
+        generationId: null,
+        category: 'video',
+        mediaKind: 'video',
+        mediaUrl: cut.url,
+        mediaItems: [cut],
+        projectShots: shots,
+        canRemix: false,
+        remixCapability: 'unlock_required',
+        remixTarget: 'video',
+        resourceBundle: freeRecipe,
+        ...overrides,
+      };
+    }
+    async function openProject(overrides: Record<string, unknown> = {}) {
+      getPublicPostDetailMock.mockResolvedValueOnce(await projectDetail(overrides));
+      const page = render(await ShowcaseDetailPage({ params: Promise.resolve({ id: POST_ID }) }));
+      await screen.findByTestId('project-shots');
+      return page;
+    }
+
+    it('plays its final cut, then lists its shots, then its recipe, and says what it is', async () => {
+      await openProject();
+      const media = screen.getByTestId('canonical-post-media');
+      const listed = screen.getByTestId('project-shots');
+      const recipe = screen.getByTestId('post-resource-bundle-panel');
+
+      expect(screen.getByTestId('canonical-post-head')).toHaveTextContent('Project · 3 shots');
+      expect(screen.getByTestId('project-cover-label')).toHaveTextContent('Final cut · 2:57');
+      expect(media).toContainElement(listed);
+      expect(within(listed).getAllByRole('listitem')).toHaveLength(3);
+      expect(within(listed).getByText('The arrival')).toBeInTheDocument();
+      expect(screen.getByTestId('project-cover-label').compareDocumentPosition(listed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(listed.compareDocumentPosition(recipe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('leaves Remix to its shots, names its prompts by them, and gives its creator a project’s tools', async () => {
+      await openProject();
+      const row = screen.getByTestId('showcase-detail-engagement-row');
+      expect(row).toHaveTextContent(`${POST_ID}:false`);
+      expect(row).toHaveAttribute('data-recipe-remix', '');
+      expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: true, remixIncluded: true }));
+      expect(showcaseDetailActionsPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ isProject: true }));
+    });
+
+    it('without a final cut opens on its first shot, and says which it is', async () => {
+      const first = shot(1, { shotTitle: 'The arrival', project: { shotCount: 3, hasFinalCut: false } });
+      await openProject({ mediaItems: [first], projectShots: [first, ...shots.slice(1)] });
+      expect(screen.getByTestId('project-cover-label')).toHaveTextContent('Shot 1 of 3 · The arrival');
+      // The cover is a shot too, and keeps its place among them.
+      expect(within(screen.getByTestId('project-shots')).getAllByRole('listitem')).toHaveLength(3);
+    });
+
+    it('opens the recipe on the page once a shot has taken it, the prompts and every Remix with it', async () => {
+      signInAs('user-2');
+      const viewerBundle: Record<string, unknown> = { ...freeRecipe };
+      stubPageFetch({}, { viewerBundle });
+      await openProject();
+      await waitFor(() => expect(requestsTo(RECIPE_READ)).toHaveLength(1));
+
+      fireEvent.click(within(screen.getByTestId('project-shots')).getAllByRole('button')[0]!);
+      const opened = await screen.findByTestId('shot-viewer');
+      Object.assign(viewerBundle, {
+        viewerCanAccess: true,
+        resources: { promptText: null, notesMarkdown: null, workflowShareUrl: null, attachments: [], allowRemix: true, items: [
+          { id: 'p1', type: 'prompt', title: 'Shot 1', textContent: 'the exact prompt of the arrival', scope: { kind: 'media', mediaKeys: ['key-1'] } },
+        ] },
+      });
+      await act(async () => { fireEvent.click(await within(opened).findByRole('button', { name: /see the exact prompt/i })); });
+
+      expect(await within(opened).findByText('the exact prompt of the arrival')).toBeInTheDocument();
+      expect(requestTo(`/api/posts/${POST_ID}/resource-bundle/unlock-free`)).toBeDefined();
+      expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ viewerCanAccess: true }));
+      expect(within(opened).getByRole('button', { name: /^remix with/i })).toBeEnabled();
+    });
+
+    it('keeps a mature project’s shots behind its cover, and draws them once it is revealed', async () => {
+      signInAs('user-2');
+      const detail = await projectDetail();
+      getPublicPostDetailMock.mockResolvedValueOnce(coverNsfwContent(detail));
+      stubPageFetch({ ...detail, isNsfw: true, nsfwRevealed: true });
+      const { container } = render(await ShowcaseDetailPage({ params: Promise.resolve({ id: POST_ID }) }));
+      expect(screen.queryByTestId('project-shots')).not.toBeInTheDocument();
+      expect(container.innerHTML).not.toContain('The arrival');
+
+      fireEvent.click(screen.getByRole('checkbox', { name: /18 or older/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Reveal post' }));
+      const listed = await screen.findByTestId('project-shots');
+      expect(within(listed).getByText('The arrival')).toBeInTheDocument();
+      expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: true }));
+    });
+  });
+
   it('hands the recipe panel and the owner actions both unlock counts', async () => {
     const detail = await getPublicPostDetailMock(POST_ID);
     getPublicPostDetailMock.mockResolvedValueOnce({

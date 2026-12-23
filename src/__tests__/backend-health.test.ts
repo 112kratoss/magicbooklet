@@ -2641,6 +2641,15 @@ describe('collectBackendHealth', () => {
         ['pending', 'processing', 'failed'],
       );
     });
+
+    // A release is refused on anything but `ok`: three full projects made close together, whose
+    // shots wait behind every other clip on purpose, held them for as long as they took.
+    it('leaves a project\u2019s shots behind its cover out of the clips it judges', async () => {
+      const db = createMediaClient([[], []]);
+      await collectBackendHealth(db.client as never, NOW);
+      expect(db.builders.post_media[0].or).toHaveBeenCalledWith('project_role.is.null,project_role.neq.shot,sort_order.eq.0');
+      expect(db.builders.post_media[1].or).not.toHaveBeenCalled();
+    });
   });
 
   describe('data access contract', () => {

@@ -72,6 +72,20 @@ export function classifyPostPageChange(before: PostPageState | null, after: Post
 }
 
 /**
+ * The same of a write that answers the post it replaced, read under the lock it was written in
+ * (`save_post_project`): nothing can have shown the post in between, so only what was shown and no
+ * longer is expires every page. Null for a post that nobody could open before it or can after it.
+ */
+export function classifyKnownPostPageChange(before: PostPageState, after: PostPageState): PostPageChange | null {
+  const [wasDrawn, isDrawn] = [isPostPageDrawn(before), isPostPageDrawn(after)];
+  if (!wasDrawn && !isDrawn) return null;
+  const leavesView = (wasDrawn && !isDrawn)
+    || (isPostListed(before) && !isPostListed(after))
+    || (wasDrawn && !before.isNsfw && after.isNsfw === true);
+  return leavesView ? { kind: 'removal' } : { kind: 'change', arrived: !wasDrawn };
+}
+
+/**
  * The post columns a feed card or the home shelf draws as words or as its
  * remix button (`resolvePostRowsToFeedItems` in `showcase-feed.ts`): the title,
  * prompt, caption and body, the category and post format that pick its lane

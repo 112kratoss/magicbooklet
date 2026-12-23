@@ -42,7 +42,7 @@ export interface SourceToolSelection {
   createModel?: boolean;
 }
 
-const MAX_SOURCE_TOOL_SELECTIONS = 5;
+export const MAX_SOURCE_TOOL_SELECTIONS = 5;
 const MAX_SOURCE_TOOL_LABEL_LENGTH = 80;
 const MAX_SOURCE_MODEL_LABEL_LENGTH = 80;
 const RESERVED_SOURCE_CATALOG_SLUGS = new Set(['all', 'custom', 'unknown']);

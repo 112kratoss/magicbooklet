@@ -2342,18 +2342,22 @@ html[data-home-chip="unlocks"] [data-feed-lane-list]:not([data-feed-lane="unlock
 }
 
 /* A creator's page: the tab its fragment names (SegmentedControl's thumb), and in the Posts the
-   server drew, only what that tab shows: the recipes for Recipes, nothing for Tools. */
+   server drew, only what that tab shows: the projects for Projects, the recipes for Recipes,
+   nothing for Tools. */
 html[data-creator-tab] #creator-tab-creations > span {
   background-color: transparent;
   color: var(--ui-text-muted);
 }
 
+html[data-creator-tab="projects"] #creator-tab-projects > span,
 html[data-creator-tab="unlocks"] #creator-tab-unlocks > span,
 html[data-creator-tab="tools"] #creator-tab-tools > span {
   background-color: var(--ui-primary);
   color: var(--ui-primary-on);
 }
 
+html[data-creator-tab="projects"] #creator-panel-creations > :not([data-creator-grid]),
+html[data-creator-tab="projects"] #creator-panel-creations [data-creator-card]:not([data-creator-project]),
 html[data-creator-tab="unlocks"] #creator-panel-creations > :not([data-creator-grid]),
 html[data-creator-tab="unlocks"] #creator-panel-creations [data-creator-card]:not([data-creator-recipe]),
 html[data-creator-tab="tools"] #creator-panel-creations {

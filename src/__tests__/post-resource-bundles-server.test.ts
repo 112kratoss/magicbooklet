@@ -62,6 +62,7 @@ let postListReadError: unknown;
 // after a read of post ids that worked.
 let linkedPostReadError: unknown;
 let purchasedRevisionRow: Record<string, unknown> | null;
+let purchasedRevisionReadError: unknown;
 let purchasedMediaRows: Record<string, unknown>[];
 // The seller dashboard's reads: paid orders, deletion audits, buyer profiles,
 // and the blocks between the seller and their buyers.
@@ -157,6 +158,7 @@ vi.mock('@/lib/server-helpers', () => ({
         // The projection is buyer-scoped; returning nothing for anyone else is
         // what the SQL does too.
         const isBuyer = args.p_buyer_user_id === 'buyer-1';
+        if (purchasedRevisionReadError) return { data: null, error: purchasedRevisionReadError };
         return { data: isBuyer && purchasedRevisionRow ? [purchasedRevisionRow] : [], error: null };
       }
       // Nobody in these fixtures has revealed an NSFW post.
@@ -737,6 +739,7 @@ describe('post resource bundle server access', () => {
       created_at: '2026-06-05T00:00:00.000Z',
     };
     purchasedRevisionRow = null;
+    purchasedRevisionReadError = null;
     purchasedMediaRows = [{
       purchase_id: 'purchase-1',
       source_media_id: 'proof-media-1',
@@ -3032,6 +3035,62 @@ describe('post resource bundle server access', () => {
           previewUrl: 'https://public.example.com/owner-1/posts/original-preview.png',
         }),
       ]);
+    });
+
+    // Every other recipe is read as it stands, in private too. A project grows there by whole shots
+    // nobody has been shown, so its holders keep what they took until it is shown again.
+    it('serves a project its creator has in private as it was taken, and no other post', async () => {
+      viewerHasPurchased = true;
+      purchasedRevisionRow = editedRevision;
+      bundleRow = { ...(bundleRow as BundleRow), prompt_text: 'the prompt of a shot added in private', title: 'A new name' };
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+      const read = async (post: Record<string, unknown>, viewerUserId = 'buyer-1') => {
+        postRow = { ...(postRow as Record<string, unknown>), ...post };
+        const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId });
+        return {
+          prompt: detail?.resources?.promptText, title: detail?.title, pinned: Boolean(detail?.purchasedRevision),
+          items: detail?.lockedPreview.itemPreviews.map((item) => item.id),
+          post: [detail?.post?.title, detail?.post?.body, detail?.post?.mediaUrl],
+        };
+      };
+      const inPrivate = { visibility: 'private', is_project: true, title: 'A new name', body: 'PRIVATE STORY', showcase_asset_path: 'private-posts/post-1/new-cut.mp4' };
+      expect(await read(inPrivate)).toEqual({
+        prompt: 'THE PROMPT THEY PAID FOR', title: 'Launch hook recipe', pinned: false, items: ['item-1'],
+        // Nor its new name, Story and cover, which only the post has.
+        post: ['Launch hook recipe', '', null],
+      });
+      // A new Story alone changes nothing of the recipe: they hold the latest version, and not the Story.
+      purchasedRevisionRow = { ...editedRevision, is_latest: true };
+      expect(await read({ title: 'Launch hook recipe' })).toMatchObject({ pinned: false, post: ['A new name', '', null] });
+      purchasedRevisionRow = editedRevision;
+      const asItStands = {
+        prompt: 'the prompt of a shot added in private', title: 'A new name', pinned: true,
+        post: ['A new name', 'PRIVATE STORY', expect.stringContaining('new-cut.mp4')],
+      };
+      await read({ title: 'A new name' });
+      // Its creator, who holds no version of it.
+      expect(await read({}, 'owner-1')).toMatchObject({ ...asItStands, pinned: false });
+      expect(await read({ visibility: 'public', is_project: true })).toMatchObject(asItStands);
+      expect(await read({ visibility: 'private', is_project: false })).toMatchObject(asItStands);
+    });
+
+    // Second review of PR 1165, finding 5: a read that timed out was taken for "they hold the latest
+    // version", and the prompt of a shot added in private was served.
+    it('serves nothing of a project in private while the version its holder took cannot be read', async () => {
+      viewerHasPurchased = true;
+      purchasedRevisionReadError = { code: '57014', message: 'canceling statement due to statement timeout' };
+      bundleRow = { ...(bundleRow as BundleRow), prompt_text: 'the prompt of a shot added in private' };
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+      const read = async (post: Record<string, unknown>) => {
+        postRow = { ...(postRow as Record<string, unknown>), ...post };
+        return (await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'buyer-1' }))?.resources?.promptText;
+      };
+      await expect(read({ visibility: 'private', is_project: true })).rejects.toMatchObject({ code: '57014' });
+      // Any other recipe opens as it stands, which its holder may read.
+      await expect(read({ visibility: 'public' })).resolves.toBe('the prompt of a shot added in private');
+      await expect(read({ visibility: 'private', is_project: false })).resolves.toBe('the prompt of a shot added in private');
+      consoleError.mockRestore();
     });
 
     it('omits the purchased revision while the bundle is unchanged', async () => {

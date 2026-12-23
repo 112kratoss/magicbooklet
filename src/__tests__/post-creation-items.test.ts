@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStoredRows, databaseError } from '@/__tests__/fixtures/stored-rows';
 import { creationRemovalHideKey } from '@/lib/creation-removal-post-hides';
 import {
+  anyMarkedMature,
   loadCreationStandingElsewhere,
   loadPostCreationAnchors,
   loadPostCreationPrompts,
@@ -129,6 +130,21 @@ describe('loadPostCreationAnchors', () => {
     });
     const anchors = await loadPostCreationAnchors(stored.client as unknown as SupabaseClient, posts);
     expect(anchors.get(GROUP_POST)).toBe(SECOND);
+  });
+
+  // Eight full projects on one page name 400 creations, more than one address holds: the read was
+  // refused, and every post of several on the page lost its Remix with them.
+  it('asks for a page of large projects in reads short enough for one address', async () => {
+    const id = (index: number) => `${String(index).padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+    const ids = Array.from({ length: 250 }, (_, index) => id(index));
+    const stored = createStoredRows({
+      post_media: ids.map((generation_id, index) => ({ id: `row-${index}`, post_id: GROUP_POST, generation_id, sort_order: index })),
+      // The first that can still be remixed is in the last of the reads.
+      generations: ids.map((creationId, index) => creation(creationId, index < 240 ? { archived_at: '2026-12-22T00:00:00Z' } : {})),
+    });
+    const anchors = await loadPostCreationAnchors(stored.client as unknown as SupabaseClient, posts);
+    expect(anchors.get(GROUP_POST)).toBe(id(240));
+    expect(stored.reads.filter((read) => read.table === 'generations')).toHaveLength(3);
   });
 
   it('reads nothing where no post could be one', async () => {
@@ -453,6 +469,23 @@ describe('loadPostCreationPrompts', () => {
   });
 });
 
+describe('anyMarkedMature', () => {
+  it('asks each creation\u2019s own post, and nothing for no creation', async () => {
+    const own = (generation_id: string, is_nsfw: boolean) => ({ id: `post of ${generation_id}`, generation_id, is_nsfw });
+    const stored = createStoredRows({ posts: [own(FIRST, false), own(SECOND, true)] });
+    const client = stored.client as unknown as SupabaseClient;
+    expect(await anyMarkedMature(client, [FIRST, THIRD])).toBe(false);
+    expect(await anyMarkedMature(client, [FIRST, SECOND])).toBe(true);
+    expect(await anyMarkedMature(client, [])).toBe(false);
+    expect(stored.reads).toHaveLength(2);
+  });
+
+  it('throws on a read that fails: a guess would uncover what the mark was set for', async () => {
+    const stored = createStoredRows({ posts: databaseError('57014', 'timeout') });
+    await expect(anyMarkedMature(stored.client as unknown as SupabaseClient, [FIRST])).rejects.toBeTruthy();
+  });
+});
+
 /**
  * Where the questions above are asked. The two services' own suites answer their reads from
  * stand-ins that hold no post of several, so these pin the calls themselves: a save that stops
@@ -478,9 +511,11 @@ describe('the single publish and the post edit', () => {
   });
 
   it('read a post of several with its creations\u2019 prompts, and take no recipe but a free one for it', () => {
-    expect(edit).toContain('texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],');
+    expect(edit).toContain('words: [nextTitle, nextDescription, nextBody],');
+    expect(edit).toContain('texts: [post.prompt, ...creationPrompts],');
     expect(edit).toContain("if (holdsCreationItems && hasResourceBundlePayload && requestedAccessMode !== 'free') {");
-    expect(readFileSync('src/lib/post-publish-service.ts', 'utf8'))
-      .toContain('texts: [submission.title, submission.description, submission.body, ...(submission.moderationTexts ?? [])],');
+    const create = readFileSync('src/lib/post-publish-service.ts', 'utf8');
+    expect(create).toContain('words: [submission.title, submission.description, submission.body],');
+    expect(create).toContain('texts: submission.moderationTexts ?? [],');
   });
 });

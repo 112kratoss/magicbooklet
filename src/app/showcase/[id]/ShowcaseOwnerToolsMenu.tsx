@@ -17,6 +17,8 @@ import { rememberOwnerPostVisibility } from '@/lib/owner-page-edits';
 import type { PostVisibility } from '@/lib/post-lifecycle-client';
 import { getCurrentInternalPath } from '@/lib/share';
 
+import { PROJECT_WORDS } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
+
 /**
  * What the creator's Owner tools open onto once the session check names them (`ownerTools`
  * 'ready' in `ShowcaseDetailActions`): the edit links, the visibility menu, Archive and Delete.
@@ -28,6 +30,7 @@ export default function ShowcaseOwnerToolsMenu({
   generationId,
   title,
   hasResourceBundle,
+  isProject = false,
   bundle,
   ownerVisibility,
   onPatch,
@@ -36,6 +39,7 @@ export default function ShowcaseOwnerToolsMenu({
   generationId: string | null;
   title: string;
   hasResourceBundle: boolean;
+  isProject?: boolean;
   /** The owner's bundle as the page holds it now (its status moved by a change made here). */
   bundle: PostLifecycleTarget['bundle'];
   /** The visibility the menu shows: the page's mirror, which moves first and the refresh catches up. */
@@ -93,14 +97,14 @@ export default function ShowcaseOwnerToolsMenu({
   return (
     <div className="flex flex-wrap gap-2 border-t border-white/8 px-5 pb-4 pt-3 sm:px-6">
       <Link
-        href={`/post/${postId}/edit`}
+        href={isProject ? `/post/${postId}/edit?project=1` : `/post/${postId}/edit`}
         className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.08]"
       >
         <PencilLine className="h-4 w-4" />
-        Edit post
+        {isProject ? PROJECT_WORDS.editProject : 'Edit post'}
       </Link>
 
-      {hasResourceBundle ? (
+      {hasResourceBundle && !isProject ? (
         <Link
           href={`/post/${postId}/edit#recipe`}
           className="inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-3.5 py-2 text-sm font-medium text-emerald-50 transition hover:border-emerald-300/35 hover:bg-emerald-500/15"

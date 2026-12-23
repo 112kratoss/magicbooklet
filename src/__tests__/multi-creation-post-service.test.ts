@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
 import {
+  buildCreationItemsMadeWith,
   buildMultiCreationRecipe,
+  PROJECT_LIMITS,
   readSubmittedGenerationIds,
   resolveCreationItemsForPost,
 } from '@/lib/multi-creation-post-service';
@@ -38,6 +40,7 @@ function creation(id: string, overrides: Row = {}): Row {
     category: 'image',
     output_url: `generated_images/${userId}/${id}.png`,
     preview_url: `generated_images/${userId}/${id}.preview.webp`,
+    title: null,
     prompt: `prompt of ${id}`,
     cost: 12,
     preview_width: 1024,
@@ -268,7 +271,7 @@ describe('resolveCreationItemsForPost', () => {
     const mature = await resolve([creation(A), creation(B)], [A, B], {
       posts: [post('post-of-b', { generation_id: B, is_nsfw: true })],
     });
-    expect(mature).toMatchObject({ ok: true, isNsfw: true, moderationTexts: [`prompt of ${A}`, `prompt of ${B}`] });
+    expect(mature).toMatchObject({ ok: true, mature: [false, true], isNsfw: true, moderationTexts: [`prompt of ${A}`, `prompt of ${B}`] });
   });
 
   it('refuses a creation whose own post sells its recipe now: paid stays paid', async () => {
@@ -291,6 +294,60 @@ describe('resolveCreationItemsForPost', () => {
   it('refuses a list that is not 2 to 5 different creations before reading anything', async () => {
     expect(await resolve([creation(A)], [A])).toMatchObject({ ok: false, body: { code: MULTI_CREATION_CODES.count } });
     expect(await resolve([creation(A)], [A, A])).toMatchObject({ ok: false, body: { code: MULTI_CREATION_CODES.count } });
+  });
+});
+
+describe('a project’s creations', () => {
+  it('are one to fifty', () => {
+    const ids = Array.from({ length: 51 }, (_, index) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`);
+    expect(readSubmittedGenerationIds(JSON.stringify([A]), PROJECT_LIMITS)).toEqual([A]);
+    expect(readSubmittedGenerationIds(JSON.stringify(ids.slice(0, 50)), PROJECT_LIMITS)).toHaveLength(50);
+    expect(readSubmittedGenerationIds(JSON.stringify(ids), PROJECT_LIMITS)).toBe('invalid');
+    // One is no post of several, and fifty are too many for one.
+    expect(readSubmittedGenerationIds(JSON.stringify([A]))).toBe('invalid');
+  });
+
+  it('name the one that is refused, so a composer can point at it', async () => {
+    const result = await resolve([creation(A), creation(B, { status: 'running' })], [A, B]);
+    expect(result).toMatchObject({ ok: false, body: { code: MULTI_CREATION_CODES.notFinished, generationId: B } });
+    const missing = await resolve([creation(A)], [A, C]);
+    expect(missing).toMatchObject({ ok: false, status: 404, body: { generationId: C } });
+  });
+
+  it('are asked about once for each identity that made them', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`);
+    const isOwnOrLinkedAccountId = vi.fn(async () => true);
+    const stored = createStoredRows({
+      generations: ids.map((id, index) => creation(id, index % 2 ? { user_id: GUEST_OF_OWNER } : {})),
+      posts: [post('no-post')], post_resource_bundles: [], post_media: [{ id: 'no-media', post_id: 'no-post', generation_id: null }],
+    });
+    const result = await resolveCreationItemsForPost({
+      adminSupabase: stored.client as unknown as SupabaseClient, ownerUserId: OWNER, generationIds: ids, limits: PROJECT_LIMITS, dependencies: { isOwnOrLinkedAccountId },
+    });
+    expect(result).toMatchObject({ ok: true, items: { length: 12 } });
+    expect(isOwnOrLinkedAccountId.mock.calls.map((call) => (call as unknown[])[2]).sort()).toEqual([OWNER, GUEST_OF_OWNER]);
+  });
+
+  it('are made with the five models most of them ran on, in the project’s order', () => {
+    const models = ['kling-4.0', 'nano-banana-2', 'kling-o3', 'kling-3.0', 'kling-2.6', 'kling-4.0-flash', 'kling-4.0-flash', 'nano-banana-2'];
+    const madeWith = buildCreationItemsMadeWith(models).map((row) => row.modelSlug);
+    expect(madeWith).toEqual(['kling-4.0', 'nano-banana-2', 'kling-o3', 'kling-3.0', 'kling-4.0-flash']);
+    expect(buildCreationItemsMadeWith(['kling-4.0', 'kling-4.0'])).toHaveLength(1);
+  });
+
+  it('are named by their shots in the recipe, one entry for shots that share a prompt', () => {
+    const shot = (index: number, title: string | null) => ({ mediaKey: `media-${index + 1}`, modelLabel: 'Kling 4.0', shot: { index, title } });
+    const recipe = buildMultiCreationRecipe([
+      { ...shot(0, 'The arrival'), prompt: 'a gate opens' },
+      { ...shot(1, null), prompt: 'a crowd roars' },
+      { ...shot(2, 'Again'), prompt: 'a crowd roars' },
+      { ...shot(3, 'No prompt'), prompt: null },
+    ]);
+    expect(recipe.resources!.items!.map((item) => [item.title, item.scope])).toEqual([
+      ['Shot 1 · The arrival · Kling 4.0', { kind: 'media', mediaKeys: ['media-1'] }],
+      ['Shots 2 and 3 · Kling 4.0', { kind: 'media', mediaKeys: ['media-2', 'media-3'] }],
+    ]);
+    expect(recipe.previewText).toContain('every shot');
   });
 });
 

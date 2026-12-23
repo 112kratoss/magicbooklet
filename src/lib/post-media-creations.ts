@@ -60,9 +60,11 @@ function isMissingColumn(error: unknown): boolean {
 export async function attachPostMediaCreations(
   adminSupabase: SupabaseClient,
   mediaItemsMap: Map<string, PostMediaSummary[]>,
+  { wholeProjects = false }: { wholeProjects?: boolean } = {},
 ): Promise<void> {
   const postIds = [...mediaItemsMap.entries()]
-    .filter(([, items]) => items.length >= MULTI_CREATION_MIN_ITEMS)
+    // A project read whole is asked about whatever it holds; read for a list it is its cover alone.
+    .filter(([, items]) => items.length >= MULTI_CREATION_MIN_ITEMS || (wholeProjects && items.some((item) => item.projectRole === 'shot')))
     .map(([postId]) => postId);
   if (postIds.length === 0) return;
 
@@ -79,6 +81,13 @@ export async function attachPostMediaCreations(
     const creationOfMedia = new Map<string, string>();
     for (const link of (links.data ?? []) as MediaCreationLink[]) {
       if (link.generation_id) creationOfMedia.set(link.id, link.generation_id);
+    }
+    // A shot's row lost its creation when that was deleted. One that is archived, or that could not
+    // be read, is not named below either, and is not to be called deleted.
+    for (const postId of postIds) {
+      for (const item of mediaItemsMap.get(postId) ?? []) {
+        if (item.projectRole === 'shot' && !creationOfMedia.has(item.id)) item.creationDeleted = true;
+      }
     }
     if (creationOfMedia.size === 0) return;
 

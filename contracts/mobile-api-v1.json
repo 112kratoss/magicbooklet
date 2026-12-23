@@ -3489,7 +3489,7 @@
       "auth": "optional",
       "cacheControl": "public, s-maxage=60, stale-while-revalidate=300",
       "signedInCacheControl": "private, no-store",
-      "description": "A creator's page: the header, its totals with the views of the posts it shows (totalViews, post view counts), and its posts, each with its lifetime views (viewCount). The totals come with the first page (offset 0) only. A reader's token marks their saves and follow and turns the answer private.",
+      "description": "A creator's page: the header, its totals with the views of the posts it shows (totalViews, post view counts), and its posts, each with its lifetime views (viewCount). The totals come with the first page (offset 0) only; projects among them, how many of the posts it shows are projects (owner 2026-12-23), is left out for a creator with none, and a client then offers no Projects filter. A reader's token marks their saves and follow and turns the answer private.",
       "response": {
         "profile": {
           "id": "creator-1",
@@ -3511,6 +3511,7 @@
           "totalViews": 1290,
           "unlocks": 0,
           "totalUnlockSales": 0,
+          "projects": 1,
           "toolsUsed": [
             {
               "slug": "magicbooklet",
@@ -3863,10 +3864,14 @@
         "success": true,
         "postId": "post-1",
         "visibility": "public",
+        "isNsfw": false,
         "showcasePath": "/showcase/post-1",
         "ownerPath": "/posts/post-1",
         "resourceBundlePath": "/marketplace/resources/resource-1",
         "message": "Post created."
+      },
+      "covered": {
+        "rule": "isNsfw in the answer of a create, and of a replay, says whether the post is covered as mature. The content check of a post going on show, or a creation marked mature on its own post, covers one its creator did not mark: a client that sent isNsfw false and is answered true says so. An installed client that does not know the field loses nothing."
       },
       "severalCreations": {
         "rule": "A create whose form carries generationIds (a JSON array of 2 to 5 different ids of the account's own finished creations) makes a post of several creations (multi-creation posts, owner 2026-12-22): the server copies each creation's stored output into the post, in the order given, the first as the cover, and builds its Made with and a free recipe that holds each creation's exact prompt. It sends no media, no recipe and no Made with of its own; title, description and visibility are read as on any create. Each media item of such a post names its creation (mediaItems[n].creation: generationId, model, modelLabel, setup and costCredits where known, and creationMode 'motion' on a motion run, whose Remix opens the motion creator); the post's own generationId is null. A creation that cannot go in such a post is refused with one of the codes below: a 404 for CREATION_ITEM_NOT_FOUND (a creation that does not exist, is someone else's, or was removed, all in the same words) and a 400 for the rest. The post is marked mature where one of its creations is on its own post, and its content check reads each creation's prompt with the post's words. A creation's own post is refused a paid recipe while such a post holds the creation (400 CREATION_FREE_ELSEWHERE, field resourceBundle), since that post shares the prompt free, and is refused going on show while moderation has such a post down (400 CREATION_TAKEN_DOWN_ELSEWHERE). The post of several is refused going on show the same way while one of its creations is removed by an operator or is on a post moderation has down. Going on show is an edit that names a wider visibility than the stored one (private to a link or to public, and a link to public); a save that names no visibility, or the one the post has, is asked nothing. A restore from the archive of either kind of post brings it back private in that state, as a restore the content check holds back does (visibility: private in its answer). An operator's removal of a creation hides every post that holds it, the creation's own and each post of several, whatever its visibility; a post hidden that way is no ruling on the other creations it holds, which may still be posted elsewhere, and it comes back when the operator restores the creation. A creation an operator removed is not deleted while a post still holds its copy: DELETE /api/generations/:id answers 409 CREATION_REMOVED_STILL_IN_POST, and the creator deletes the post first. Where every post that holds it is one the creator already deleted and that is kept for the people who unlocked it, there is nothing left to delete first and the answer is 409 CREATION_REMOVED_POST_KEPT: the creation is kept with that post. Both carry a sentence the client shows as it is.",
@@ -3912,6 +3917,100 @@
           "CREATION_ITEM_NEEDS_PAID_RECIPE"
         ]
       },
+      "project": {
+        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId); a final cut that cannot be used is refused with field finalCut, so the client asks for the file again. The recipe is free and holds every shot's exact prompt, named by its shot. A project is dated the day it is first public or shared by link, once: createdAt moves then and never again. Every list, and an unlock's row, answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it (creationDeleted in its place where that creation has been deleted, and neither where it is archived); an unlock's detail answers every item in mediaItems, for the recipe names them.",
+        "request": {
+          "project": "true",
+          "generationIds": "[\"gen-1\",\"gen-2\"]",
+          "shotTitles": "[\"The arrival\",null]",
+          "finalCut": "{\"storagePath\":\"uploads/user-1/cut.mp4\",\"originalName\":\"cut.mp4\",\"contentType\":\"video/mp4\",\"durationSeconds\":177}",
+          "title": "Part 1",
+          "visibility": "public",
+          "isNsfw": "false",
+          "postFormat": "media"
+        },
+        "mediaItems": [
+          {
+            "id": "media-row-1",
+            "mediaKind": "video",
+            "project": {
+              "shotCount": 2,
+              "hasFinalCut": true
+            },
+            "projectRole": "final_cut"
+          }
+        ],
+        "projectShots": [
+          {
+            "id": "media-row-2",
+            "mediaKind": "video",
+            "projectRole": "shot",
+            "shotTitle": "The arrival",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "costCredits": 143
+            }
+          },
+          {
+            "id": "media-row-3",
+            "mediaKind": "image",
+            "projectRole": "shot",
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          }
+        ],
+        "edit": {
+          "method": "PUT",
+          "path": "/api/posts/:postId/project",
+          "rule": "A project saved whole by its editor, in one request and one transaction: its shots in order with their titles, its final cut, its words, its mature mark and who sees it. base is every row of the project as the editor read it, in order (the final cut first, where it has one), each as its id and title: a project that stands otherwise by now is refused 409 PROJECT_CHANGED and nothing is written, except where it already stands as the save asks, which a save sent again after its answer was lost is answered as saved. One sent again while the first is still copying a new final cut is refused 409 PROJECT_SAVING, which names no field: nothing it sent is wrong, and sent once more when the first has ended it is answered as saved. A shot is a row the project has (mediaId) or a creation put there (generationId), which passes every check of a create; finalCut is the row it has, a staged file, or null to take it off. Every word is sent: an empty body takes the Story off. The answer names the rows as they now stand (mediaIds), the cover as every list answers it (mediaItems) and whether the project is covered as mature by now (isNsfw), whatever was asked. An archived project takes new words and nothing else (409 PROJECT_ARCHIVED).",
+          "request": {
+            "base": [
+              { "mediaId": "media-row-1", "title": null },
+              { "mediaId": "media-row-2", "title": "The arrival" },
+              { "mediaId": "media-row-3", "title": null }
+            ],
+            "shots": [
+              { "title": "The arrival", "mediaId": "media-row-2" },
+              { "title": "The crowd", "generationId": "gen-3" },
+              { "title": null, "mediaId": "media-row-3" }
+            ],
+            "finalCut": { "mediaId": "media-row-1" },
+            "title": "Part 1",
+            "body": "How it was made.",
+            "visibility": "public",
+            "isNsfw": false
+          },
+          "response": {
+            "success": true,
+            "postId": "post-1",
+            "visibility": "public",
+            "isNsfw": false,
+            "mediaIds": ["media-row-1", "media-row-2", "media-row-4", "media-row-3"],
+            "mediaItems": [
+              { "id": "media-row-1", "mediaKey": "media-1" }
+            ],
+            "showcasePath": "/showcase/post-1",
+            "ownerPath": "/post/post-1/edit",
+            "resourceBundlePath": "/showcase/post-1#recipe",
+            "resourceBundleStatus": "published"
+          },
+          "wordsAlone": "An edit of the post (PUT or PATCH /api/posts/:postId) changes a project's title, description, text, mature mark, remix switch and who sees it, and nothing it holds; it is answered as an edit of any post. An installed client sends the cover and the free recipe it read back with every edit: both are left out where they only restate the project. Anything else in them is refused, never dropped: other media or another free recipe with 400 PROJECT_CONTENTS (field mediaItems or resourceBundle), and a recipe taken off or given a price in the words of a post of several (field resourceBundle)."
+        },
+        "codes": [
+          "PROJECT_SHOTS_COUNT",
+          "PROJECT_SHOT_TITLE",
+          "PROJECT_FINAL_CUT",
+          "PROJECT_CHANGED",
+          "PROJECT_SAVING",
+          "PROJECT_ARCHIVED",
+          "PROJECT_CONTENTS"
+        ]
+      },
       "sharedByLink": {
         "rule": "A create that asks for unlisted makes a post shared by link (\"Anyone with the link\"), answered in the shape of any create with that visibility and the path its link opens. A replay of its key answers the post with the visibility it has, whichever of public and unlisted the retry asks for.",
         "request": {
@@ -3921,6 +4020,7 @@
           "success": true,
           "postId": "post-1",
           "visibility": "unlisted",
+          "isNsfw": false,
           "showcasePath": "/showcase/post-1",
           "ownerPath": "/post/post-1/edit",
           "resourceBundlePath": "/showcase/post-1#recipe",
@@ -3938,6 +4038,7 @@
             "success": true,
             "postId": "post-1",
             "visibility": "public",
+            "isNsfw": false,
             "showcasePath": "/showcase/post-1",
             "ownerPath": "/post/post-1/edit",
             "resourceBundlePath": "/showcase/post-1#recipe",
@@ -3991,7 +4092,21 @@
       "path": "/api/posts/creation-draft",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again.",
+      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again. With project=1 it reads for a project's editor (owner 2026-12-23): 1 to 50 ids, and a creation a project cannot hold is left out instead of refusing the rest, named in leftOut (generationId; name, null for one that is gone or someone else's; and the publish's own code and words, in error); leftOut is there only where something was left out.",
+      "project": {
+        "query": {
+          "project": "1",
+          "generationIds": "gen-1,gen-3"
+        },
+        "leftOut": [
+          {
+            "generationId": "gen-3",
+            "name": "The bell before the ring",
+            "code": "CREATION_ITEM_REMIX_OF_OTHERS",
+            "error": "A remix of someone else’s post cannot go in a post with other creations. Publish it on its own, so its original is credited."
+          }
+        ]
+      },
       "query": {
         "generationIds": "gen-1,gen-2"
       },

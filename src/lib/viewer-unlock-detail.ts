@@ -10,6 +10,7 @@ import {
   type PostResourceBundleDetail,
 } from '@/lib/post-resource-bundles-server';
 import { loadPostMediaItemsMap } from '@/lib/post-media';
+import { isProjectInPrivate } from '@/lib/projects-in-private';
 import { loadPurchasedProofMedia } from '@/lib/purchased-proof-media';
 import { withholdCopiesOfCreationsOffView } from '@/lib/recipe-copy-access';
 import {
@@ -300,18 +301,25 @@ export async function getViewerUnlockDetail({
     });
   }
 
-  const currentResources = liveDetail?.resources ?? null;
+  // A project in private is read as its holder took it, its words, its recipe and its media: what
+  // its creator adds there is nobody's to see yet (`projects-in-private.ts`).
+  const keepsTakenVersion = projection.post_id !== null
+    && projection.post_visibility === 'private'
+    && await isProjectInPrivate(adminSupabase, projection.post_id);
+  const live = keepsTakenVersion ? null : liveDetail;
+  const currentResources = live?.resources ?? null;
   // Only a missing bundle or post detaches a purchase. A live read that comes
   // back empty anyway falls back to the purchased version below, whose files
   // still live where the creator keeps them.
   const detached = !projection.bundle_id || !projection.post_id;
-  const title = liveDetail?.title ?? purchasedRevision.title;
-  const summary = liveDetail?.summary ?? purchasedRevision.summary;
-  const previewText = liveDetail?.previewText ?? purchasedRevision.previewText;
+  const title = live?.title ?? purchasedRevision.title;
+  const summary = live?.summary ?? purchasedRevision.summary;
+  const previewText = live?.previewText ?? purchasedRevision.previewText;
   const resourcesForKinds = currentResources ?? purchasedRevision.resources;
   const [currentMediaItems, purchasedMediaItems, postReachable] = await Promise.all([
-    projection.post_id
-      ? loadPostMediaItemsMap(adminSupabase, [projection.post_id])
+    projection.post_id && currentResources
+      // A project's shots too: its recipe names each of them.
+      ? loadPostMediaItemsMap(adminSupabase, [projection.post_id], { wholeProjects: true })
         .then((itemsByPost) => itemsByPost.get(projection.post_id ?? '') ?? [])
         .catch((mediaError) => {
           logBackendError('viewer_unlock_proof_media_load_failed', { error: mediaError });
@@ -329,8 +337,8 @@ export async function getViewerUnlockDetail({
   purchasedRevision.mediaItems = purchasedMediaItems;
   // An empty latest gallery is a valid edit, not a signal to borrow the old
   // revision's outputs. Only a purchase without a live resource version
-  // (detached, or a live read that came back empty) falls back to the
-  // immutable purchase snapshot.
+  // (detached, a project in private, or a live read that came back empty) falls
+  // back to the immutable purchase snapshot.
   const mediaItems = currentResources ? currentMediaItems : purchasedMediaItems;
 
   return {
@@ -354,7 +362,8 @@ export async function getViewerUnlockDetail({
     currentResources,
     purchasedRevision,
     hasNewerRevision: Boolean(
-      projection.current_revision_number
+      !keepsTakenVersion
+      && projection.current_revision_number
       && projection.current_revision_number > projection.purchased_revision_number
     ),
     detached,

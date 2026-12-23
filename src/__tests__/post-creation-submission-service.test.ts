@@ -75,6 +75,29 @@ describe('preparePostCreationSubmission', () => {
       expect(byCreation.ok && byCreation.submission.isNsfw).toBe(true);
     });
 
+    it('holds a project’s shots past a gallery’s five, behind its final cut, which is the cover', async () => {
+      const items = Array.from({ length: 12 }, (_, index) => item(index + 1));
+      const shotTitles = items.map((_, index) => (index === 3 ? 'The arrival' : null));
+      const finalCut = { source: 'uploaded', mediaKey: 'final-cut', filePath: 'user-1/cut.mp4', originalName: 'cut.mp4', contentType: 'video/mp4' };
+      const result = await prepare(form(), creationPost({ items, project: { shotTitles, finalCut } }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.submission.submittedMediaItems.map((media) => media.mediaKey)).toEqual(['final-cut', ...items.map((shot) => shot.mediaKey)]);
+      expect(result.submission.project).toEqual([
+        { projectRole: 'final_cut', shotTitle: null },
+        ...shotTitles.map((shotTitle) => ({ projectRole: 'shot', shotTitle })),
+      ]);
+      expect(result.submission.category).toBe('video');
+      // A title is drawn on the page, so the content check reads it with the prompts.
+      expect(result.submission.moderationTexts).toEqual(['the first prompt', 'the second prompt', 'The arrival']);
+
+      const withoutCut = await prepare(form(), creationPost({ items, project: { shotTitles, finalCut: null } }));
+      expect(withoutCut.ok && withoutCut.submission.category).toBe('image');
+      expect(withoutCut.ok && withoutCut.submission.project).toHaveLength(12);
+      // Twelve are too many for any other post.
+      expect(await prepare(form(), creationPost({ items }))).toMatchObject({ ok: false, status: 400 });
+    });
+
     it('takes the Story as the post’s text, and is then a post with text', async () => {
       const result = await prepare(form({ body: 'How these two were made.', postFormat: 'mixed' }));
       expect(result.ok && result.submission.body).toBe('How these two were made.');

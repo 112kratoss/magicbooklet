@@ -151,6 +151,9 @@ type PostMediaRow = {
   duration_seconds: number | null;
   sort_order: number;
   preview_storage_path?: string | null;
+  project_role?: 'final_cut' | 'shot' | null;
+  shot_title?: string | null;
+  generation_id?: string | null;
 };
 
 let profilesState: ProfileRow[] = [];
@@ -603,26 +606,21 @@ function createServiceClientMock() {
       }
 
       if (table === 'post_media') {
-        let postIds: unknown[] = [];
-
+        // Its filters hold as Postgres's do: a list asks for a post's first rows, a project read by id for them all.
+        let rows = [...postMediaState];
+        const value = (row: PostMediaRow, column: string) => (row as Record<string, unknown>)[column] ?? null;
+        const keep = (matches: (row: PostMediaRow) => boolean) => {
+          rows = rows.filter(matches);
+          return query;
+        };
         const query = {
-          select() {
-            return query;
-          },
-          in(column: string, values: unknown[]) {
-            if (column === 'post_id') {
-              postIds = values;
-            }
-            return query;
-          },
-          async order() {
-            return {
-              data: postMediaState
-                .filter((row) => postIds.includes(row.post_id))
-                .sort((left, right) => left.sort_order - right.sort_order),
-              error: null,
-            };
-          },
+          select: () => query,
+          in: (column: string, values: unknown[]) => keep((row) => values.includes(value(row, column))),
+          eq: (column: string, wanted: unknown) => keep((row) => value(row, column) === wanted),
+          lt: (column: string, limit: number) => keep((row) => Number(value(row, column)) < limit),
+          not: (column: string) => keep((row) => value(row, column) !== null),
+          order: async () => ({ data: rows.sort((left, right) => left.sort_order - right.sort_order), error: null }),
+          then: <T>(resolve: (answer: { data: PostMediaRow[]; error: null }) => T) => Promise.resolve({ data: rows, error: null }).then(resolve),
         };
 
         return query;
@@ -2889,6 +2887,52 @@ describe('showcase feed', () => {
         expect(covered).toMatchObject({ isNsfw: true, nsfwRevealed: false, generationSetup: [] });
         expect(JSON.stringify(covered)).not.toContain('9:16');
       }
+    });
+
+    // The app reads a project's shots here (owner 2026-12-23): its lists hold the cover alone.
+    describe('of a project', () => {
+      const media = (sortOrder: number, over: Partial<PostMediaRow>): PostMediaRow => ({
+        id: `row-${sortOrder}`, post_id: 'post-project', storage_path: null, external_url: `https://cdn.example/${sortOrder}.mp4`,
+        media_kind: 'video', content_type: 'video/mp4', original_name: `${sortOrder}.mp4`, width: 1920, height: 1080,
+        duration_seconds: 8, sort_order: sortOrder, project_role: 'shot', shot_title: null, generation_id: null, ...over,
+      });
+      const project = (over: Partial<PostRow> = {}) => {
+        postsState = [createPostRow({ id: 'post-project', created_at: '2026-03-20T10:00:00.000Z', category: 'video', generation_id: null, output_url: null, ...over })];
+        postMediaState = [
+          media(0, { project_role: 'final_cut' }),
+          media(1, { shot_title: 'The arrival', generation_id: 'gen-1' }),
+          ...Array.from({ length: 6 }, (_, index) => media(index + 2, { generation_id: 'gen-1' })),
+        ];
+        generationModelsState = [{ id: 'gen-1', model: 'nano-banana-2', category: 'image', user_id: 'user-1' }];
+        resourceBundlesState = [];
+      };
+
+      it('brings its cover and every shot in order, each with its title and creation', async () => {
+        project();
+        const { getShowcaseFeedItemById, getShowcaseFeedPage } = await import('@/lib/showcase-feed');
+        const item = await getShowcaseFeedItemById({ postId: 'post-project', viewerUserId: 'viewer-1' });
+        expect(item?.mediaItems?.map((entry) => entry.id)).toEqual(['row-0']);
+        expect(item?.mediaItems?.[0]?.project).toEqual({ shotCount: 7, hasFinalCut: true });
+        expect(item?.projectShots?.map((entry) => entry.id)).toEqual(['row-1', 'row-2', 'row-3', 'row-4', 'row-5', 'row-6', 'row-7']);
+        expect(item?.projectShots?.[0]).toMatchObject({ projectRole: 'shot', shotTitle: 'The arrival', creation: { generationId: 'gen-1' } });
+
+        const page = await getShowcaseFeedPage({ category: 'all', sort: 'recent', offset: 0, limit: 12 });
+        expect(page.items[0]?.mediaItems?.map((entry) => entry.id)).toEqual(['row-0']);
+        expect(page.items[0]).not.toHaveProperty('projectShots');
+      });
+
+      it('brings none under a mature cover, and all of them to a viewer who revealed it', async () => {
+        project({ is_nsfw: true });
+        nsfwRevealsState = [{ postId: 'post-project', viewerId: 'viewer-1' }];
+        const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
+        for (const options of [{ viewerUserId: 'viewer-2', revealNsfw: true }, { viewerUserId: 'viewer-1' }]) {
+          const covered = await getShowcaseFeedItemById({ postId: 'post-project', ...options });
+          expect(covered?.projectShots).toBeUndefined();
+          expect(JSON.stringify(covered)).not.toContain('cdn.example');
+        }
+        const revealed = await getShowcaseFeedItemById({ postId: 'post-project', viewerUserId: 'viewer-1', revealNsfw: true });
+        expect(revealed?.projectShots).toHaveLength(7);
+      });
     });
 
     it("shows none for a post with no creation, and none under an NSFW cover", async () => {

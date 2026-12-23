@@ -57,6 +57,7 @@ describe('posts route adapter service', () => {
         success: true as const,
         postId: 'post-1',
         visibility: 'private' as const,
+        isNsfw: false,
         showcasePath: null,
         ownerPath: '/post/post-1/edit',
         resourceBundlePath: '/post/post-1/edit#recipe',
@@ -85,6 +86,7 @@ describe('posts route adapter service', () => {
       success: true,
       postId: 'post-1',
       visibility: 'private',
+      isNsfw: false,
       showcasePath: null,
       ownerPath: '/post/post-1/edit',
       resourceBundlePath: '/post/post-1/edit#recipe',
@@ -95,6 +97,7 @@ describe('posts route adapter service', () => {
       ownerUserId: 'user-1',
       readFormData: expect.any(Function),
       idempotencyKey: null,
+      runAfterResponse: expect.any(Function),
     });
   });
 
@@ -204,6 +207,7 @@ describe('posts route adapter service', () => {
         success: true as const,
         postId: 'post-2',
         visibility: 'private' as const,
+        isNsfw: false,
         showcasePath: null,
         ownerPath: '/post/post-2/edit',
         resourceBundlePath: '/post/post-2/edit#recipe',
@@ -258,6 +262,7 @@ describe('posts route adapter service', () => {
       success: true,
       postId: 'post-2',
       visibility: 'private',
+      isNsfw: false,
       showcasePath: null,
       ownerPath: '/post/post-2/edit',
       resourceBundlePath: '/post/post-2/edit#recipe',
@@ -272,6 +277,7 @@ describe('posts route adapter service', () => {
       ownerUserId: 'user-1',
       readFormData: expect.any(Function),
       idempotencyKey: null,
+      runAfterResponse: expect.any(Function),
     });
   });
 
@@ -316,6 +322,7 @@ describe('posts route adapter service', () => {
         success: true as const,
         postId: 'post-1',
         visibility: 'public' as const,
+        isNsfw: false,
         showcasePath: '/showcase/post-1',
         ownerPath: '/post/post-1/edit',
         resourceBundlePath: '/showcase/post-1#recipe',

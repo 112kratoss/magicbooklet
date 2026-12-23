@@ -97,6 +97,7 @@ let bundleSummaryRpcCalls = 0;
 let creatorStatsRpcCalls = 0;
 // Every direct read of the recipe table: its columns and filters.
 let bundleTableReads: Array<{ columns: string; filters: Record<string, unknown> }> = [];
+let projectCountFails = false;
 // The generations' saved inputs, which only the read of what a recipe's
 // unlock adds from them (B3) embeds.
 let generationInputsState: Array<Record<string, unknown>> = [];
@@ -308,9 +309,18 @@ function createServiceClientMock() {
 
       if (table === 'posts') {
         return {
-          select(fields?: string) {
+          select(fields?: string, options?: { head?: boolean }) {
             const filters: Record<string, unknown> = {};
             return {
+              // A count with no rows (`head`) is awaited as it stands.
+              ...(options?.head ? {
+                then(resolve: (answer: { count: number | null; error: unknown }) => unknown) {
+                  const count = postsState.filter((row) => Object.entries(filters).every(([key, value]) => (
+                    ((row as unknown as Record<string, unknown>)[key] ?? null) === value
+                  ))).length;
+                  return Promise.resolve(projectCountFails ? { count: null, error: { message: 'timeout' } } : { count, error: null }).then(resolve);
+                },
+              } : {}),
               async in(column: string, values: unknown[]) {
                 return { data: postsState.filter((row) => values.includes((row as unknown as Record<string, unknown>)[column])), error: null };
               },
@@ -400,7 +410,10 @@ function createServiceClientMock() {
           select() {
             return {
               in(column: string, values: unknown[]) {
-                return {
+                const query = {
+                  lt() {
+                    return query;
+                  },
                   async order() {
                     const rows = postMediaState
                       .filter((row) => values.includes((row as Record<string, unknown>)[column]))
@@ -408,6 +421,7 @@ function createServiceClientMock() {
                     return { data: rows, error: null };
                   },
                 };
+                return query;
               },
             };
           },
@@ -731,6 +745,42 @@ describe('creator profile data loader', () => {
     expect(laterPage).not.toBeNull();
     expect(laterPage).not.toHaveProperty('stats');
     expect(creatorStatsRpcCalls).toBe(1);
+  });
+
+  // Owner, 2026-12-23: the count is what the page's Projects tab says, and whether it is there.
+  it('counts the projects the grid shows, and leaves the count out where there are none or it cannot be read', async () => {
+    const post = (id: string, overrides: Record<string, unknown> = {}) => ({
+      ...postsState[0], id, generation_id: null, visibility: 'public', review_status: 'visible', is_nsfw: false, ...overrides,
+    }) as unknown as (typeof postsState)[number];
+    const project = { is_project: true };
+    postsState = [
+      post('post-1'), post('post-2', project), post('post-3', project), post('private', { ...project, visibility: 'private' }),
+      post('held', { ...project, review_status: 'flagged' }), post('archived', { ...project, archived_at: '2026-12-23T10:00:00.000Z' }),
+      post('another', { ...project, user_id: 'user-2' }),
+      // A covered card, which the tab cannot tell from any other: it said "Projects 3" over two.
+      post('mature', { ...project, is_nsfw: true }),
+    ];
+    postMediaState = [];
+    const { getCreatorProfilePageData } = await import('@/lib/creator-profile');
+    expect((await getCreatorProfilePageData('Creator-Name'))?.stats).toMatchObject({ projects: 2 });
+
+    vi.resetModules();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    projectCountFails = true;
+    try {
+      const again = await import('@/lib/creator-profile');
+      const page = await again.getCreatorProfilePageData('Creator-Name');
+      expect(page?.stats).not.toHaveProperty('projects');
+      expect(page?.items.length).toBeGreaterThan(0);
+    } finally {
+      projectCountFails = false;
+      quiet.mockRestore();
+    }
+
+    vi.resetModules();
+    postsState = [post('post-1')];
+    const none = await import('@/lib/creator-profile');
+    expect((await none.getCreatorProfilePageData('Creator-Name'))?.stats).not.toHaveProperty('projects');
   });
 
   it('leaves the totals off later pages of a legacy generations profile too', async () => {

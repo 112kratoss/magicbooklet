@@ -279,6 +279,20 @@ describe('NewPostClient', () => {
     expect(screen.getByRole('radio', { name: /^media$/i })).toBeInTheDocument();
   });
 
+  // Owner, 2026-12-23: a post holds five files; a work made of more is a project, which starts here
+  // too, and goes back to where this composer would have.
+  it('leads to a project from a post begun here, and from no other', () => {
+    searchParamsState.value = new URLSearchParams('from=creations&returnTo=/creations?view=posts&focus=price');
+    const { unmount } = render(<NewPostClient />);
+    const link = screen.getByRole('link', { name: 'Make a project' });
+    expect(link).toHaveAttribute('href', `/post/new?${new URLSearchParams({ project: '1', from: 'creations', returnTo: '/creations?view=posts' })}`);
+    expect(link.parentElement).toHaveTextContent('Made it from many creations? Make a project');
+    unmount();
+    // An edit is of the post it opened, and a creation's own publish is of that creation.
+    render(<NewPostClient initialPost={createLegacyPrivateResourcePost()} />);
+    expect(screen.queryByRole('link', { name: 'Make a project' })).not.toBeInTheDocument();
+  });
+
   it('caps the title input at the limit and shows a live counter', () => {
     render(<NewPostClient />);
 

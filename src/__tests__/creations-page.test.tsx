@@ -2374,6 +2374,108 @@ describe('CreationsPage', () => {
     expect(fetchMock).not.toHaveBeenCalledWith('/api/showcase/publish', expect.anything());
   });
 
+  // Owner, 2026-12-22 ("Post together") and 2026-12-23 (projects): one way to choose, two ways on.
+  describe('choosing creations', () => {
+    const openStudio = async (count: number, overrides: Record<number, Record<string, unknown>> = {}) => {
+      const generations = Array.from({ length: count }, (_, index) => makeGeneration({
+        id: `gen-${index + 1}`,
+        title: `Creation ${index + 1}`,
+        created_at: new Date(Date.UTC(2026, 5, 1, 10, 0, 0) - index * 60_000).toISOString(),
+        ...overrides[index + 1],
+      }));
+      stubStudioFetch((url) => (url === GENERATIONS_PAGE_URL ? Promise.resolve(jsonResponse({ generations })) : null));
+      render(<CreationsPage />);
+      fireEvent.click(await screen.findByTestId('post-together-toggle'));
+    };
+    const mark = (id: string) => within(screen.getByTestId(`creation-card-${id}`)).getByTestId('creation-select-mark');
+    const bar = () => screen.getByTestId('post-together-bar');
+    /** Where a way on leads, with its commas as people read them. */
+    const hrefOf = (testId: string) => {
+      const href = screen.queryByTestId(testId)?.getAttribute('href');
+      return href ? decodeURIComponent(href) : null;
+    };
+
+    it('offers a post of several or a project, each on the creations in the order they were chosen', async () => {
+      await openStudio(3);
+      expect(bar()).toHaveTextContent('Choose creations in play order');
+      expect(hrefOf('make-project')).toBeNull();
+
+      fireEvent.click(mark('gen-3'));
+      // One is a project's beginning, and no post of several.
+      expect(hrefOf('post-together-continue')).toBeNull();
+      expect(hrefOf('make-project')).toBe('/post/new?project=1&generationIds=gen-3&from=creations&returnTo=/creations');
+
+      fireEvent.click(mark('gen-1'));
+      expect(mark('gen-3')).toHaveTextContent('1');
+      expect(mark('gen-1')).toHaveTextContent('2');
+      expect(hrefOf('post-together-continue')).toBe('/post/new?generationIds=gen-3,gen-1&from=creations&returnTo=/creations');
+      expect(hrefOf('make-project')).toBe('/post/new?project=1&generationIds=gen-3,gen-1&from=creations&returnTo=/creations');
+      expect(bar()).toHaveTextContent('2 selected · up to 50');
+
+      fireEvent.click(within(bar()).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByTestId('post-together-bar')).not.toBeInTheDocument();
+    });
+
+    it('leaves a project alone past the five a post holds, and counts the rest of the stack', async () => {
+      await openStudio(7, { 7: { output_url: null, status: 'failed' } });
+      for (const index of [1, 2, 3, 4, 5, 6]) fireEvent.click(mark(`gen-${index}`));
+      expect(hrefOf('post-together-continue')).toBeNull();
+      expect(hrefOf('make-project')).toContain('generationIds=gen-1,gen-2,gen-3,gen-4,gen-5,gen-6&');
+      expect(bar()).toHaveTextContent('6 selected · up to 50');
+      expect(within(bar()).getByText('+1')).toBeInTheDocument();
+    });
+  });
+
+  // Owner, 2026-12-23.
+  it('lists a project as one in Post Library, with its own editor and no recipe to manage', async () => {
+    navigationState.searchParams = new URLSearchParams('view=posts');
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [] }));
+      if (url === '/api/posts?scope=owner&includeArchived=true&limit=36&offset=0') {
+        return Promise.resolve(jsonResponse({
+          posts: [{
+            id: 'post-project',
+            generationId: null,
+            visibility: 'private',
+            archivedAt: null,
+            mediaUrl: 'https://example.com/cut.mp4',
+            mediaKind: 'video',
+            mediaItems: [{ id: 'media-1', url: 'https://example.com/cut.mp4', previewUrl: 'https://example.com/cut.webp', mediaKind: 'video', project: { shotCount: 29, hasFinalCut: true } }],
+            title: 'KING OF ANIME · Part 1',
+            description: '',
+            prompt: '',
+            body: '',
+            category: 'video',
+            postFormat: 'media',
+            sourceKind: 'magicbooklet',
+            sourceTool: 'magicbooklet',
+            sourceLabel: 'magicbooklet',
+            createdAt: '2026-12-23T10:00:00.000Z',
+            updatedAt: '2026-12-23T10:00:00.000Z',
+            publicPath: null,
+            ownerPath: '/post/post-project/edit',
+            resourcePath: null,
+            canShare: false,
+            bundle: { id: 'bundle-1', accessMode: 'free', status: 'draft', priceUsdCents: 0, salesCount: 0, earningsUsdCents: 0, resourceKinds: ['prompt', 'remix'] },
+          }],
+        }));
+      }
+      if (url === '/api/profile') return Promise.resolve(jsonResponse({ username: 'creator-user1', displayName: 'Creator User' }));
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<CreationsPage />);
+
+    expect(await screen.findByRole('link', { name: 'Edit project' })).toHaveAttribute(
+      'href',
+      '/post/post-project/edit?from=creations&project=1&returnTo=%2Fcreations%3Fview%3Dposts',
+    );
+    expect(screen.getByText('Project')).toBeInTheDocument();
+    expect(screen.getByText('29 shots')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /manage recipe|add recipe/i })).not.toBeInTheDocument();
+  });
+
   // Back pressed with a creation's details open left Studio for the page before (owner,
   // 2026-11-15). The details are an entry of the browser's history now, as a reel opened from a
   // tile is (the browser's half: tests/e2e/studio-preview-back.spec.ts).

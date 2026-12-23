@@ -155,6 +155,24 @@ describe('provider fetch', () => {
     }));
   });
 
+  it('records nothing of a slow request let go because another model had answered', async () => {
+    const { fetchWithProviderTimeout, PROVIDER_SLOW_FETCH_WARNING_MS } = await import('@/lib/provider-fetch');
+    const { AnsweredElsewhere } = await import('@/lib/provider-dependency-rules');
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
+    vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(PROVIDER_SLOW_FETCH_WARNING_MS + 40_000);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cancel = new AbortController();
+    const fetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    }));
+
+    const request = fetchWithProviderTimeout('https://api.kie.ai/codex/v1/responses', { method: 'POST' }, 75_000, fetcher as unknown as typeof fetch, 'KIE prompt enhancer', { cancelSignal: cancel.signal });
+    cancel.abort(new AnsweredElsewhere());
+
+    await expect(request).rejects.toMatchObject({ name: 'AnsweredElsewhere' });
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   it('keeps a cancel signal beside the caller’s own signal', async () => {
     const { fetchWithProviderTimeout } = await import('@/lib/provider-fetch');
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');

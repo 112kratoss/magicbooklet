@@ -899,6 +899,90 @@ describe('CreatorContentTabs', () => {
     });
   });
 
+  describe('the Projects tab', () => {
+    const post = (id: string, shots = 0, asset: ShowcaseFeedItem['asset'] = null): ShowcaseFeedItem => ({
+      ...items[0],
+      id,
+      title: `Post ${id}`,
+      mediaItems: items[0].mediaItems?.map((media) => ({
+        ...media,
+        id: `media-${id}`,
+        ...(shots ? { project: { shotCount: shots, hasFinalCut: true } } : {}),
+      })),
+      asset,
+    });
+    const pageData = (projects: number | undefined, pageItems: ShowcaseFeedItem[], hasMore = false): CreatorProfilePageData => ({
+      ...initialData,
+      stats: { ...initialData.stats, projects },
+      items: pageItems,
+      pageInfo: { hasMore, limit: 24, offset: 0, nextOffset: hasMore ? 24 : null, nextLimit: hasMore ? 24 : null },
+    });
+    const draw = (data: CreatorProfilePageData) => render(<CreatorContentTabs initialData={data} profilePath="/creators/creator-name" />);
+    const cards = () => Array.from(document.querySelectorAll<HTMLElement>('[data-creator-card]'));
+
+    it('is there for a creator who has made one, or where the address asks for it', async () => {
+      const none = draw(pageData(0, [post('post-1')]));
+      expect(screen.queryByRole('tab', { name: /projects/i })).not.toBeInTheDocument();
+      none.unmount();
+      // A page read before the count existed has none.
+      const older = draw(pageData(undefined, [post('post-1')]));
+      expect(screen.queryByRole('tab', { name: /projects/i })).not.toBeInTheDocument();
+      older.unmount();
+      window.history.replaceState(null, '', '/creators/creator-name#creator-projects');
+      draw(pageData(0, [post('post-1')]));
+      expect(screen.getByRole('tab', { name: /projects 0/i })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('heading', { name: 'No projects yet' })).toBeInTheDocument();
+    });
+
+    it('shows the projects alone, each with its count of shots, and is named in the address', () => {
+      draw(pageData(1, [post('post-1'), post('project-1', 29), post('post-2')]));
+      // Four choices at 375px: the words stay whole, and the counts stay in their names alone.
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Posts 8', 'Projects 1', 'Recipes 3', 'Tools 1']);
+      expect(within(screen.getByRole('tab', { name: /projects 1/i })).getByText('1')).toHaveClass('max-sm:sr-only');
+      fireEvent.click(screen.getByRole('tab', { name: /projects 1/i }));
+      expect(cards()).toHaveLength(1);
+      expect(within(cards()[0]!).getByText('Project with 29 shots')).toBeInTheDocument();
+      expect(cards()[0]).toHaveAttribute('data-creator-project');
+      expect(window.location.hash).toBe('#creator-projects');
+    });
+
+    // Every project comes with a recipe: beside its badge the count did not fit on a phone's card.
+    it('counts the shots in the corner its recipe’s badge and its views leave free', () => {
+      const recipe = { ...items[1].asset!, id: 'bundle-9', postId: 'project-1' };
+      draw(pageData(1, [{ ...post('project-1', 29, recipe), viewCount: 12 }]));
+      expect(screen.getByTestId('project-chip')).toHaveClass('absolute', 'bottom-3', 'right-3');
+      expect(cards()[0]!.querySelector('.lucide-lock-keyhole')!.parentElement).toHaveClass('left-2.5', 'top-2.5');
+      expect(cards()[0]!.querySelector('[data-media-footer-start]')).not.toBeNull();
+    });
+
+    it('looks for the projects its count promises, and asks for no page once they are here', async () => {
+      vi.stubGlobal('IntersectionObserver', undefined);
+      const fetchMock = vi.fn(async (url: string) => {
+        void url;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            profile: initialData.profile,
+            items: [post('post-3'), post('project-1', 12)],
+            pageInfo: { hasMore: true, limit: 24, offset: 24, nextOffset: 48, nextLimit: 24 },
+          }),
+        };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      draw(pageData(1, [post('post-1')], true));
+      fireEvent.click(screen.getByRole('tab', { name: /projects 1/i }));
+      expect(screen.queryByRole('heading', { name: 'No projects yet' })).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more projects' }));
+      await waitFor(() => expect(cards()).toHaveLength(1));
+      expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // A reel opened on them has no more to come either.
+      fireEvent.click(screen.getAllByRole('button', { name: /post project-1/i })[0]);
+      expect(await screen.findByTestId('reel-has-more')).toHaveTextContent('false');
+    });
+  });
+
   // Saved state: the save hook looks up the first page alone; every later
   // page and a linked post carry the viewer's `isSaved` from the API.
   // The first page is drawn by the server the same for everyone, so a remix

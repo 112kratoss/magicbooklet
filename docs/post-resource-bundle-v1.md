@@ -102,6 +102,14 @@ and each purchase pins the revision that was live at checkout.
   forever, so a correction never takes away what they paid for. Only a
   moderation lock on the post stops an edit; a sold recipe cannot move to
   another post or creator
+- **a project in private is the exception** (2026-12-23): it grows there by
+  whole shots nobody has been shown, so until it is shown again its holders
+  read the version they took, its words and media included, and are told of no
+  update (`src/lib/projects-in-private.ts`)
+- a creation an operator removes is left out of every version that holds it,
+  with its prompt and its file, also where its creator had already taken the
+  shot out of the project (`post_resource_purchase_media.creation_removed_at`,
+  `src/lib/purchased-proof-media.ts`). A restore gives it back
 - removing a recipe that anyone has (a sale or a free unlock) **retires** it:
   delisted (draft), `retired_at` set, no new sales, buyers keep it. It stays
   retired when the post goes public again; saving a recipe on the post again

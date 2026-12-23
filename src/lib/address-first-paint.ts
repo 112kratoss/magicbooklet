@@ -31,11 +31,13 @@ const HOME_MARKED_LANES = FEED_CHIPS.slice(1).map((chip) => chip.id as string);
 /** The creator page's tabs as the address's fragment names them (`CreatorContentTabs`). */
 export const CREATOR_TAB_HASHES = {
   creations: '#creator-creations',
+  projects: '#creator-projects',
   unlocks: '#creator-unlocks',
   tools: '#creator-tools',
 } as const;
 export type CreatorTab = keyof typeof CREATOR_TAB_HASHES;
 const CREATOR_MARKED_TABS: Record<string, CreatorTab> = {
+  [CREATOR_TAB_HASHES.projects]: 'projects',
   [CREATOR_TAB_HASHES.unlocks]: 'unlocks',
   [CREATOR_TAB_HASHES.tools]: 'tools',
 };

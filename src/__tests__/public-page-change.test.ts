@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  classifyKnownPostPageChange,
   classifyPostPageChange,
   editChangesFeedText,
   isPostListed,
@@ -51,6 +52,31 @@ describe('what a write to a post does to the cached public pages', () => {
     ['an unlisted post covered as mature content', unlistedPost, { ...unlistedPost, isNsfw: true }],
   ])('takes %s as a removal: every page expires at once', (_name, before, after) => {
     expect(classifyPostPageChange(before, after)).toEqual({ kind: 'removal' });
+  });
+
+  // A project's save answers the project it replaced, read under the lock it was written in.
+  it.each([
+    ['public to private', publicPost, privatePost],
+    ['a link to private', unlistedPost, privatePost],
+    ['public to a link, out of the lists', publicPost, unlistedPost],
+    ['covered', publicPost, coveredPost],
+    ['covered, open by its link', unlistedPost, { ...unlistedPost, isNsfw: true }],
+  ])('takes %s as a removal of a post known as it was, too', (_name, before, after) => {
+    expect(classifyKnownPostPageChange(before, after)).toEqual({ kind: 'removal' });
+  });
+
+  it.each([
+    ['private, before and after', privatePost, privatePost, null],
+    ['archived, before and after', archivedPost, archivedPost, null],
+    ['opened', privatePost, publicPost, { kind: 'change', arrived: true }],
+    ['opened by its link', privatePost, unlistedPost, { kind: 'change', arrived: true }],
+    ['changed where it stands', publicPost, publicPost, { kind: 'change', arrived: false }],
+    // Any of these expired every cached page while nobody could say what the post had been.
+    ['changed behind its link', unlistedPost, unlistedPost, { kind: 'change', arrived: false }],
+    ['changed under its cover', coveredPost, coveredPost, { kind: 'change', arrived: false }],
+    ['uncovered', coveredPost, publicPost, { kind: 'change', arrived: false }],
+  ])('expires nothing for a post known as it was that is %s', (_name, before, after, change) => {
+    expect(classifyKnownPostPageChange(before, after)).toEqual(change);
   });
 
   // Review, 2026-11-17: a service reads the post at its start and writes it

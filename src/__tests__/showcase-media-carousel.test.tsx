@@ -147,6 +147,17 @@ describe('ShowcaseMediaCarousel', () => {
     });
   });
 
+  // A project's lists read its cover alone, so its card is a post of one picture or clip.
+  it('says a project is one on a frame that names what is in view, and leaves a grid tile to its own chip', () => {
+    const cover = createVideoItem({ project: { shotCount: 29, hasFinalCut: true } });
+    const { unmount } = render(<ShowcaseMediaCarousel mediaItems={[cover]} title="Part 1" namesCreationInView />);
+    expect(screen.getByTestId('project-chip')).toHaveTextContent('Project · 29 shots');
+    expect(screen.queryByTestId('creation-chip')).toBeNull();
+    unmount();
+    render(<ShowcaseMediaCarousel mediaItems={[cover]} title="Part 1" />);
+    expect(screen.queryByTestId('project-chip')).toBeNull();
+  });
+
   it('plays an explicitly autoplaying feed video only while enough of the card is visible', () => {
     const { container } = render(
       <ShowcaseMediaCarousel

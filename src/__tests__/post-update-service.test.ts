@@ -820,7 +820,7 @@ describe('updateOwnerPostForRoute', () => {
       review_status: 'visible',
       is_nsfw: false,
     };
-    const postMedia = [
+    const postMedia: Array<Record<string, unknown>> = [
       { id: 'media-row-1', post_id: POST, generation_id: 'gen-1', media_key: 'media-1', sort_order: 0 },
       { id: 'media-row-2', post_id: POST, generation_id: 'gen-2', media_key: 'media-2', sort_order: 1 },
     ];
@@ -833,10 +833,11 @@ describe('updateOwnerPostForRoute', () => {
       body: Record<string, unknown>,
       creations: Array<Record<string, unknown>> = creationRows,
       stored: Record<string, unknown> = {},
+      recipe: Record<string, unknown> = {},
     ) {
       const { client } = createSupabaseMock({
         post: { ...groupPost, ...stored },
-        bundle: { id: 'bundle-1', access_mode: 'free', status: 'draft' },
+        bundle: { id: 'bundle-1', access_mode: 'free', status: 'draft', ...recipe },
         postMedia,
         creationRows: creations,
         profiles: [{ id: 'user-1', username: 'maker', display_name: 'Maker' }],
@@ -844,6 +845,7 @@ describe('updateOwnerPostForRoute', () => {
       const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
         postId: POST, visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'published' as const,
       }));
+      const updateProjectWordsForRoute = vi.fn(async () => ({ ok: false as const, status: 409 as const, body: { error: 'the project’s own answer' } }));
       const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
       const result = await updateOwnerPostForRoute({
         adminSupabase: client,
@@ -853,6 +855,7 @@ describe('updateOwnerPostForRoute', () => {
         dependencies: {
           listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
           getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          updateProjectWordsForRoute,
           updatePostWithResourceBundleAtomically,
           replacePostSourceTools: vi.fn(async () => undefined),
           replacePostMediaItems: vi.fn(async () => undefined),
@@ -860,7 +863,7 @@ describe('updateOwnerPostForRoute', () => {
           checkPostContent,
         },
       });
-      return { result, checkPostContent, updatePostWithResourceBundleAtomically };
+      return { result, checkPostContent, updateProjectWordsForRoute, updatePostWithResourceBundleAtomically };
     }
 
     it.each([
@@ -910,11 +913,42 @@ describe('updateOwnerPostForRoute', () => {
       expect(sameLink.result, JSON.stringify(sameLink.result)).toMatchObject({ ok: true });
     });
 
+    // Whatever asks for it, a project is saved in one place (`post-project-service.ts`).
+    it('that is a project is handed to the project’s own save, whole and before anything is read of it', async () => {
+      const body = { title: 'Part 1, renamed', mediaItems: [{ existingId: 'media-row-1' }], resourceBundle: { accessMode: 'none' } };
+      const { result, updateProjectWordsForRoute, updatePostWithResourceBundleAtomically } = await save(body, creationRows, { is_project: true });
+      expect(result).toEqual({ ok: false, status: 409, body: { error: 'the project’s own answer' } });
+      expect(updateProjectWordsForRoute).toHaveBeenCalledWith(expect.objectContaining({ ownerUserId: 'user-1', postId: POST, body }));
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      // One moderation holds is refused as any post is.
+      const held = await save(body, creationRows, { is_project: true, review_status: 'hidden' });
+      expect(held.result).toMatchObject({ ok: false, status: 409, body: { error: expect.stringContaining('moderation') } });
+      expect(held.updateProjectWordsForRoute).not.toHaveBeenCalled();
+    });
+
+    // The database takes no `mixed` post without a text: emptying it failed with no reason given.
+    it('is a post of media alone again once its text is taken off', async () => {
+      const { updatePostWithResourceBundleAtomically } = await save({ body: ' ' }, creationRows, { body: 'How they were made.', post_format: 'mixed' });
+      expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ body: null, post_format: 'media' }),
+      }));
+    });
+
+    // Its words apart from the prompts: a post too long for one text is read in parts, and each has
+    // to start with them (second review of PR 1165, finding 3).
     it('is read with each creation’s prompt when it is put on show', async () => {
-      const { result, checkPostContent } = await save({ visibility: 'public' });
+      const { result, checkPostContent } = await save({ title: 'Two takes, renamed', body: 'How they were made.', visibility: 'public' });
       expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      const [[read]] = checkPostContent.mock.calls as unknown as [[{ words: unknown[]; texts: unknown[] }]];
+      expect(read.words).toEqual(['Two takes, renamed', null, 'How they were made.']);
+      expect(read.texts.filter(Boolean)).toEqual(['the first creation’s prompt', 'the second creation’s prompt']);
+    });
+
+    it('is read with the prompt its recipe keeps of a creation that was deleted', async () => {
+      const resource_items = [{ id: 'a', type: 'prompt', title: 'Exact prompt', textContent: 'what the deleted creation was asked for' }];
+      const { checkPostContent } = await save({ visibility: 'public' }, [creationRows[1]!], {}, { resource_items });
       expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        texts: expect.arrayContaining(['the first creation’s prompt', 'the second creation’s prompt']),
+        texts: expect.arrayContaining(['the second creation’s prompt', 'what the deleted creation was asked for']),
       }));
     });
   });
@@ -986,7 +1020,7 @@ describe('updateOwnerPostForRoute', () => {
       const shown = { ...textPost, is_nsfw: false };
       const retitled = await save({ title: 'Lighting notes, revised' }, false, shown);
       expect(retitled.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        texts: expect.arrayContaining(['Lighting notes, revised']),
+        words: expect.arrayContaining(['Lighting notes, revised']),
       }));
       expect(retitled.checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       const untouched = await save({ allowRemixes: true }, false, shown);

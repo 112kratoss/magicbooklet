@@ -737,7 +737,8 @@ export async function publishMediaTemplate(
   // "no need of screening on templates for now"), as a post's is not.
   const wordsCheck = await (dependencies.checkContent ?? checkPostContent)({
     adminSupabase: client,
-    texts: [template.name, template.description],
+    words: [template.name, template.description],
+    texts: [],
     context: { templateId: template.id, userId },
   });
   if (wordsCheck.minors) {

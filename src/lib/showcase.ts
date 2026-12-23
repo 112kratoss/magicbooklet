@@ -11,6 +11,7 @@ import { sanitizePublicPostContent } from '@/lib/post-public-content';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
 import type { RemixCredit } from '../../ugc-mobile/lib/remix-credit/remix-credit';
 import type { PostMediaCreation } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import type { ProjectRole, ProjectSummary } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 export const SHOWCASE_PAGE_SIZE = 12;
 // A full page in the bootstrap keeps the grid from sitting near-empty while
@@ -143,6 +144,13 @@ export interface ShowcaseMediaItem {
      * what its Remix opens. Absent on every other item.
      */
     creation?: PostMediaCreation;
+    /** On the cover of a project (owner, 2026-12-23), what stands behind it: "Project · 28 shots". */
+    project?: ProjectSummary;
+    /** On a project's own page and in its editor: what this item is to it, and a shot's title. */
+    projectRole?: ProjectRole;
+    shotTitle?: string;
+    /** On a shot whose creation was deleted. A creation that is archived or could not be read is not named, and nothing is said of it. */
+    creationDeleted?: true;
 }
 
 export interface ShowcaseFeedItem {
@@ -152,6 +160,8 @@ export interface ShowcaseFeedItem {
     mediaUrl: string | null;
     mediaKind: ShowcaseMediaKind | null;
     mediaItems?: ShowcaseMediaItem[];
+    /** A project's shots in play order (owner, 2026-12-23): on a read by its id alone; a list holds its cover. */
+    projectShots?: ShowcaseMediaItem[];
     /**
      * A creation's catalog model id, or `template-workflow` for a template's
      * result, whose model is the template's (`template-result.ts`); a post with

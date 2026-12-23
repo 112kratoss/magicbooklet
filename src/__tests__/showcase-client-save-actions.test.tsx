@@ -1302,6 +1302,22 @@ describe('ShowcaseClient save actions', () => {
     ]);
   });
 
+  // Owner, 2026-12-23. The kind chip stands in the actions, which only a pointer sees; a project's
+  // is on the picture for everyone, in the same corner, so the kind goes.
+  it('says a project is one on its picture, in the place of the kind of media', () => {
+    const cover = { id: 'media-1', url: 'https://example.com/image.jpg', previewUrl: null, mediaKind: 'image', sortOrder: 0 } as unknown as ShowcaseMediaItem;
+    const { container } = renderShowcase([
+      createShowcaseItem({ mediaItems: [{ ...cover, project: { shotCount: 29, hasFinalCut: false } }] }),
+      createShowcaseItem({ id: 'post-2', mediaItems: [cover] }),
+    ]);
+    const chip = screen.getByTestId('project-chip');
+    expect(chip).toHaveTextContent('Project · 29 shots');
+    expect(chip).toHaveClass('absolute', 'left-3', 'top-3');
+    const [ofProject, ofPost] = [...container.querySelectorAll<HTMLElement>('.showcase-card-actions')];
+    expect(within(ofProject!).queryByText('image')).not.toBeInTheDocument();
+    expect(within(ofPost!).getByText('image')).toBeInTheDocument();
+  });
+
   it('labels paid unlock links with the price instead of a generic view action', () => {
     renderShowcase(createShowcaseItem({
       asset: {

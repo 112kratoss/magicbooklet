@@ -160,6 +160,72 @@ describe('createOwnerPostForRoute', () => {
       expect(publishPreparedPost).not.toHaveBeenCalled();
     });
 
+    describe('made into a project', () => {
+      const uploaded = { storagePath: 'uploads/user-1/cut.mp4', originalName: 'cut.mp4', contentType: 'video/mp4', durationSeconds: 177 };
+      const create = async (fields: Record<string, unknown>, ids: unknown = [A]) => {
+        const resolveCreationItemsForPost = vi.fn(async () => resolution);
+        const preparePostCreationSubmission = vi.fn(async () => ({ ok: true as const, submission: {} as PostCreationSubmission }));
+        const formData = form(ids);
+        formData.set('project', 'true');
+        for (const [name, value] of Object.entries(fields)) formData.set(name, typeof value === 'string' ? value : JSON.stringify(value));
+        const result = await createOwnerPostForRoute({
+          adminSupabase: createRateLimitClient().client,
+          ownerUserId: 'user-1',
+          readFormData: async () => formData,
+          createPostId: () => 'post-1',
+          dependencies: {
+            listSourceToolsCatalog: async () => sourceToolCatalog,
+            resolveCreationItemsForPost: resolveCreationItemsForPost as never,
+            preparePostCreationSubmission: preparePostCreationSubmission as never,
+            publishPreparedPost: (async () => ({ ok: true as const, body: { success: true } })) as never,
+          },
+        });
+        return { result, resolveCreationItemsForPost, preparePostCreationSubmission };
+      };
+
+      it('takes one creation, asks for up to fifty, and hands on their titles and the staged final cut', async () => {
+        const { result, resolveCreationItemsForPost, preparePostCreationSubmission } = await create({ shotTitles: [' The  arrival '], finalCut: uploaded });
+        expect(result.ok).toBe(true);
+        expect(resolveCreationItemsForPost).toHaveBeenCalledWith(expect.objectContaining({
+          generationIds: [A],
+          limits: expect.objectContaining({ min: 1, max: 50 }),
+          projectShots: [{ index: 0, title: 'The arrival' }],
+        }));
+        expect(preparePostCreationSubmission).toHaveBeenCalledWith(expect.objectContaining({
+          creationPost: expect.objectContaining({
+            project: {
+              shotTitles: ['The arrival'],
+              finalCut: expect.objectContaining({ source: 'uploaded', mediaKey: 'final-cut', filePath: 'user-1/cut.mp4', durationSeconds: 177 }),
+            },
+          }),
+        }));
+      });
+
+      it('needs neither titles nor a final cut', async () => {
+        const { preparePostCreationSubmission } = await create({}, [A, B]);
+        expect(preparePostCreationSubmission).toHaveBeenCalledWith(expect.objectContaining({
+          creationPost: expect.objectContaining({ project: { shotTitles: [null, null], finalCut: null } }),
+        }));
+      });
+
+      it('is refused in its own words before any creation is read', async () => {
+        const refused = async (code: string, fields: Record<string, unknown>, ids?: unknown) => {
+          const { result, resolveCreationItemsForPost } = await create(fields, ids);
+          expect(result).toMatchObject({ ok: false, status: 400, body: { code } });
+          expect(resolveCreationItemsForPost).not.toHaveBeenCalled();
+        };
+        await refused('PROJECT_SHOTS_COUNT', {}, '');
+        await refused('PROJECT_SHOTS_COUNT', {}, Array.from({ length: 51 }, (_, index) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`));
+        await refused('PROJECT_SHOT_TITLE', { shotTitles: ['one', 'two'] });
+        await refused('PROJECT_SHOT_TITLE', { shotTitles: ['x'.repeat(81)] });
+        await refused('PROJECT_SHOT_TITLE', { shotTitles: 'not json' });
+        await refused('PROJECT_FINAL_CUT', { finalCut: 'not json' });
+        await refused('PROJECT_FINAL_CUT', { finalCut: { ...uploaded, storagePath: 'uploads/someone-else/cut.mp4' } });
+        await refused('PROJECT_FINAL_CUT', { finalCut: { ...uploaded, contentType: 'audio/mpeg' } });
+        await refused('PROJECT_FINAL_CUT', { finalCut: { ...uploaded, durationSeconds: 601 } });
+      });
+    });
+
     it('refuses a list that is no list of 2 to 5 different ids before reading any creation', async () => {
       const admin = createRateLimitClient();
       const resolveCreationItemsForPost = vi.fn();
@@ -205,6 +271,7 @@ describe('createOwnerPostForRoute', () => {
       success: true,
       postId: 'post-123',
       visibility: 'public',
+      isNsfw: false,
       showcasePath: '/showcase/post-123',
       ownerPath: '/post/post-123/edit',
       resourceBundlePath: '/showcase/post-123#recipe',
@@ -248,6 +315,36 @@ describe('createOwnerPostForRoute', () => {
       postId: 'post-123',
       submission: preparedSubmission,
     });
+  });
+
+  // Its feed copy, and an uploaded clip's picture, come from the repair sweep, which until this ran
+  // only every ten minutes for a post made here.
+  it('starts the repair sweep behind the answer for a post a clip leads, and for no other', async () => {
+    const make = async (mediaMimeType: string, published: Record<string, unknown> = { ok: true, body: { success: true } }) => {
+      const wakeMediaPreviewRepair = vi.fn(async () => 'answered');
+      const behindAnswer: Array<() => Promise<unknown>> = [];
+      await createOwnerPostForRoute({
+        adminSupabase: createRateLimitClient().client,
+        ownerUserId: 'user-1',
+        readFormData: async () => new FormData(),
+        createPostId: () => 'post-1',
+        runAfterResponse: (task) => { behindAnswer.push(task); },
+        dependencies: {
+          listSourceToolsCatalog: async () => sourceToolCatalog,
+          preparePostCreationSubmission: (async () => ({ ok: true, submission: { mediaMimeType } })) as never,
+          publishPreparedPost: (async () => published) as never,
+          wakeMediaPreviewRepair,
+        },
+      });
+      // Never in front of the answer.
+      expect(wakeMediaPreviewRepair).not.toHaveBeenCalled();
+      for (const task of behindAnswer) await task();
+      return wakeMediaPreviewRepair.mock.calls.length;
+    };
+    expect(await make('video/mp4')).toBe(1);
+    expect(await make('image/png')).toBe(0);
+    expect(await make('')).toBe(0);
+    expect(await make('video/mp4', { ok: false, status: 500, body: { error: 'Failed to create post.' } })).toBe(0);
   });
 
   it('returns preparation validation failures without publishing', async () => {
@@ -311,7 +408,7 @@ describe('createOwnerPostForRoute', () => {
     const inProgress = { ok: false, status: idempotency.errors.inProgress.status, body: idempotency.errors.inProgress.response };
     const conflict = { ok: false, status: idempotency.errors.conflict.status, body: idempotency.errors.conflict.response };
 
-    type PostRow = { id: string; user_id: string; visibility: string; post_format: string; created_at: string; tombstoned_at: string | null };
+    type PostRow = { id: string; user_id: string; visibility: string; is_nsfw?: boolean; post_format: string; created_at: string; tombstoned_at: string | null };
     type ClaimRow = { user_id: string; idempotency_key: string; post_id: string; claimed_at: string };
 
     /** Just enough of supabase-js for the create path: posts, post_media, bundles, claims and the limiter. */
@@ -382,12 +479,12 @@ describe('createOwnerPostForRoute', () => {
       const publishPreparedPost = vi.fn(async ({ postId, ownerUserId }: { postId: string; ownerUserId: string }) => {
         await released;
         if (outcome === 'failed') return { ok: false as const, status: 500 as const, body: { error: 'Failed to prepare uploaded media.' } };
-        database.db.posts.push({ id: postId, user_id: ownerUserId, visibility: outcome === 'draft' ? 'private' : 'public', post_format: 'media', created_at: new Date(NOW).toISOString(), tombstoned_at: null });
+        database.db.posts.push({ id: postId, user_id: ownerUserId, visibility: outcome === 'draft' ? 'private' : 'public', is_nsfw: false, post_format: 'media', created_at: new Date(NOW).toISOString(), tombstoned_at: null });
         database.db.post_media.push({ post_id: postId });
         if (outcome === 'draft') {
           return { ok: false as const, status: 500 as const, body: { error: 'Your post was saved as a private draft, but publishing failed. Open it from your posts to publish again.' } };
         }
-        return { ok: true as const, body: { success: true as const, postId, visibility: 'public' as const, showcasePath: `/showcase/${postId}`, ownerPath: `/post/${postId}/edit`, resourceBundlePath: `/showcase/${postId}#recipe`, resourceBundleStatus: null } };
+        return { ok: true as const, body: { success: true as const, postId, visibility: 'public' as const, isNsfw: false, showcasePath: `/showcase/${postId}`, ownerPath: `/post/${postId}/edit`, resourceBundlePath: `/showcase/${postId}#recipe`, resourceBundleStatus: null } };
       });
       return { publishPreparedPost, release };
     }
@@ -542,6 +639,16 @@ describe('createOwnerPostForRoute', () => {
       }
       expect(database.db.posts[0].visibility).toBe(stored);
       expect(publish).not.toHaveBeenCalled();
+    });
+
+    // Its content check, or a creation of it, covered it: the composer has to hear that from a retry too.
+    it('says of a post that went out covered that it is', async () => {
+      const database = memoryDatabase();
+      const first = heldPublish(database);
+      first.release();
+      await create(database, first.publishPreparedPost);
+      database.db.posts[0].is_nsfw = true;
+      expect(await create(database, vi.fn())).toMatchObject({ ok: true, body: { isNsfw: true } });
     });
 
     // A post made private, then the same key sent again asking for public: it stays private.

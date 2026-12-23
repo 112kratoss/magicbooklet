@@ -78,7 +78,7 @@ export const MCP_CODEX_PLUGIN_INSTALL_COMMAND = `codex plugin add ${MCP_PLUGIN_N
  * The plugin's skills on their own, for Cursor, which has no plugin of ours: the `skills` CLI
  * (npm `skills`, vercel-labs/skills) reads `plugins/magicbooklet/skills/` from the same public
  * repository and writes them where Cursor looks. It adds no server: Cursor's comes from its
- * `mcp.json`. `-y` adds all five with no picker, since one skill hands over to another
+ * `mcp.json`. `-y` adds them all with no picker, since one skill hands over to another
  * (`create-ugc-ad` to `publish-creation`) and a subset would leave that step with nothing to
  * follow. Run against plugin 1.2.0 on 2026-12-11 with skills 1.10.1, in a plain terminal: five
  * skills copied to the project's `.agents/skills/`, and with `-g` added to `~/.agents/skills/`,

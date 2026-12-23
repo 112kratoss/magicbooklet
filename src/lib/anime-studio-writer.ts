@@ -77,6 +77,11 @@ export type AnimeStudioScene = Readonly<{
    * person. Kept for the rest of the run, so no other wording of the scene sends them again.
    */
   withoutPictures?: boolean;
+  /**
+   * The first part of a write that takes two: what was read, kept while the rest is written from it
+   * (`AnimeStudioWriteInput.begun`). It has no brief yet, and nothing is made from it.
+   */
+  unfinished?: true;
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
   aspectRatio?: string;
 }>;
@@ -95,6 +100,8 @@ export type AnimeStudioWriteInput = Readonly<{
   ideaRefused: boolean;
   /** Set for a rewrite after a refused try, with the scene that was refused. */
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** What the write's first part answered as `unfinished`, for its second to go on from. */
+  begun?: AnimeStudioScene;
   /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
   runHasFrame?: boolean;
   /** Absolute time (ms since epoch) the whole write must answer by. */
@@ -186,7 +193,9 @@ export const NO_SEXUAL_CONTENT_RULE = 'Keep every scene free of sexual content: 
 export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite']>, wordsAlone: string | null): string[] {
   return [
     'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
-    '- Keep the same characters, place and action.',
+    ...(rewrite.refusal === 'content_filter'
+      ? ['- Keep the same story and place, and the same characters exactly as they look: never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.', '- Name every one of them again, each by the same screenName as in the refused version.']
+      : ['- Keep the same characters, place and action.']),
     '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
     '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
     ...(rewrite.refusal === 'real_person'
@@ -197,7 +206,7 @@ export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite
       : []),
     ...(rewrite.filmWithoutFrame && wordsAlone ? [wordsAlone] : []),
     ...(rewrite.level === 2
-      ? ['- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.']
+      ? ['- This is the second rewrite: stage the same action another way, from other angles and with other words for every blow.']
       : []),
     '',
     'The refused version, as JSON:',
@@ -599,6 +608,45 @@ function joinScenes(answer: Record<string, unknown>, ask: Pick<StudioSceneAsk, '
   return { ...answer, scene: scenes.join('\n') };
 }
 
+/**
+ * A rewrite's cast with the looks they had. A member it renamed is known by the names they were
+ * written from, a name two of them share telling neither. Nobody is guessed at: one it left out, or
+ * renamed past knowing, is an answer to ask for again, never somebody filmed in another's clothes.
+ * Somebody it adds has the look it gave them, and so has one it sees is a real person, whom the first
+ * write took for a character.
+ */
+function withKeptLooks(cast: readonly AnimeStudioCastMember[], previous: readonly AnimeStudioCastMember[]): AnimeStudioCastMember[] {
+  const plain = (name: string) => name.toLowerCase().replace(/[\s-]+/g, ' ').trim();
+  const calledBy = ({ screenName, droppedScreenName }: AnimeStudioCastMember) => [screenName, droppedScreenName ?? ''].filter(Boolean).map(plain);
+  const writtenFrom = ({ sourceNames, plainNames }: AnimeStudioCastMember) => [...new Set([...sourceNames, ...(plainNames ?? [])].map(plain))];
+  const shared = (members: readonly AnimeStudioCastMember[]) => {
+    const all = members.flatMap(writtenFrom);
+    return all.filter((name, index) => all.indexOf(name) !== index);
+  };
+  const family = new Set([...shared(cast), ...shared(previous)]);
+  const pairs = cast.flatMap((member, now) => previous.map((before, then) => {
+    const names = new Set(writtenFrom(member).filter((name) => !family.has(name)));
+    const called = calledBy(before).some((name) => calledBy(member).includes(name));
+    return { now, then, likeness: called ? Infinity : writtenFrom(before).filter((name) => names.has(name)).length };
+  }));
+  // One alone in both is the same one, unless they are written from different names.
+  const alone = cast.length === 1 && previous.length === 1 && [cast[0], previous[0]].some((member) => writtenFrom(member).length === 0);
+
+  const known = new Map<number, AnimeStudioCastMember>(alone ? [[0, previous[0]]] : []);
+  const found = new Set<number>(alone ? [0] : []);
+  for (const { now, then, likeness } of pairs.sort((a, b) => b.likeness - a.likeness)) {
+    if (likeness === 0 || known.has(now) || found.has(then)) continue;
+    known.set(now, previous[then]);
+    found.add(then);
+  }
+  const newlyReal = cast.filter((member, index) => member.realPerson && !known.has(index)).length;
+  if (previous.length - found.size > newlyReal) throw new AnimeStudioWriterError('The rewrite left a character out, or under a name nobody knows.');
+  return cast.map((member, index) => {
+    const before = known.get(index);
+    return !before || (member.realPerson && !before.realPerson) ? member : { ...member, look: before.look };
+  });
+}
+
 /** Writes (or rewrites) Anime Studio's scene and its brief. */
 export async function writeAnimeStudioScene(
   input: AnimeStudioWriteInput,
@@ -665,11 +713,20 @@ export async function writeStudioScene(
   const aspectRatio = studioAspectRatio(ask, previous ?? { aspectRatio: picked });
   const replacements = bannedNameReplacements({ cast: [...named, ...formerCast], sourceWorks });
   const scene = stripBannedNames(casting.scene, replacements);
-  const framePrompt = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
+  const title = stripBannedNames(casting.title, replacements);
+  // Whatever a rewrite says of them, a flagged film is made again of the same people exactly (owner,
+  // 2026-12-23): only somebody real, or a scene that was sexual, is ever told differently.
+  const sameCast = input.rewrite?.refusal === 'content_filter' && leftOut !== true ? withKeptLooks(named, input.rewrite.previous.cast) : null;
+  const cast = (sameCast ?? named).map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+  const drawn = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
     ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
     : '';
-  const title = stripBannedNames(casting.title, replacements);
-  const cast = named.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+  // A frame drawn again is drawn of the same people too: anybody the rewrite described otherwise is
+  // told as they are.
+  const redressed = drawn && sameCast ? cast.filter((_, index) => sameCast[index].look !== named[index].look) : [];
+  const framePrompt = redressed.length
+    ? `${drawn}\n\nWhatever is said above, this is exactly how they look: ${redressed.map(({ screenName, look }) => `${screenName}: ${look}`).join(' ')}`
+    : drawn;
 
   // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them.
   // Pictures a frame was drawn from, and refused as a real person's, are not sent again.

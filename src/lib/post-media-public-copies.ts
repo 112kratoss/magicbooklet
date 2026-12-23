@@ -30,8 +30,11 @@ import { parseCanonicalStorageObjectPath } from '@/lib/storage-ownership';
 export const PUBLIC_POST_MEDIA_COPY_PREFIX = 'public-posts/';
 export const PUBLIC_POST_MEDIA_COPY_BUCKET = 'showcase_media';
 
-/** Copies made at once for one post; a post names 25 objects at most (5 rows × 5 paths). */
-const COPY_CONCURRENCY = 4;
+/**
+ * Copies made, or taken down, at once. A post names 25 objects at most (5 rows × 5 paths) and a
+ * project 255 (51 rows): one at a time, a project's closing outlasted the app's wait for its answer.
+ */
+const COPY_CONCURRENCY = 8;
 /** Queue rows read per page by the removal loop. */
 export const POST_MEDIA_PUBLIC_COPY_QUEUE_PAGE_SIZE = 50;
 /** The job's share of its function's 300 s, after the showcase revocations. */
@@ -354,11 +357,18 @@ export async function removeQueuedPostMediaPublicCopies(
 
     const rows = ((data ?? []) as QueueRow[]).filter((row) => !taken.has(row.public_path));
     if (rows.length === 0) break;
-    for (const row of rows) {
+    const failures: unknown[] = [];
+    await mapWithConcurrency(rows, COPY_CONCURRENCY, async (row) => {
       taken.add(row.public_path);
       summary.due += 1;
-      await removeQueuedCopy(client, row, summary);
-    }
+      try {
+        await removeQueuedCopy(client, row, summary);
+      } catch (removalError) {
+        // The rest of the page still goes: none of it may be read by anyone any more.
+        failures.push(removalError);
+      }
+    });
+    if (failures.length > 0) throw failures[0];
     if ((data ?? []).length < limit) break;
   }
 

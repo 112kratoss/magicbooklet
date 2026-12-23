@@ -364,7 +364,7 @@ describe('making a run of another template', () => {
     row = await drive(db, deps);
     expect(await view(db, row)).toMatchObject({
       status: 'succeeded', frame: { generationId: 'frame-2', url: null },
-      changeNote: 'We filmed the cast as THE BALD HERO after the model refused the names; softened a few details the model would not film; filmed it from words alone.',
+      changeNote: 'We filmed it from words alone.',
     });
   });
 
