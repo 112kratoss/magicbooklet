@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  callAdvancedPromptEnhancer,
+  callPromptEnhancer,
   callPromptEnhancerWithWriter,
   judgeMessagesAnswer,
   PROMPT_ENHANCER_ADVANCED_BUDGET_MS,
@@ -112,6 +114,14 @@ describe('an Advanced Enhance', () => {
     });
     expect(timeouts.map((timeout) => timeout.ms)).toEqual([PROMPT_ENHANCER_ADVANCED_BUDGET_MS]);
     expect(vi.mocked(recordProviderFetchAttempt).mock.calls.map((call) => call[0])).toEqual([PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE]);
+  });
+
+  it('is asked alone, for the whole deadline, by a caller with a second writer of its own', async () => {
+    const sent = stubFetch(() => json({ code: 500, msg: 'busy' }));
+
+    await expect(callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', { ...options, deadlineMs: 130_000 })).rejects.toThrow();
+    expect(sent.map(({ url }) => url)).toEqual([TERRA_AND_ASTRA]);
+    expect(timeouts.map(({ ms }) => ms)).toEqual([130_000]);
   });
 
   it('gives the send what is left of the budget, counted from the start, never more', async () => {
@@ -294,5 +304,38 @@ describe('a Messages answer', () => {
     expect(judgeMessagesAnswer({ code: 455, msg: 'maintenance' }).failure).toBe('error');
     expect(judgeMessagesAnswer({ content: [{ type: 'text', text: '{' }], stop_reason: 'max_tokens' }).failure).toBe('incomplete');
     expect(judgeMessagesAnswer({ content: [], stop_reason: 'end_turn' }).failure).toBe('empty');
+  });
+});
+
+describe('a Fast ask its caller lets go', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIE_AI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('ends at once with every send of it, and asks nobody else', async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      signals.push(init!.signal!);
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true });
+    })));
+    const letGo = new AbortController();
+    const asked = callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000, cancelSignal: letGo.signal });
+    const failure = expect(asked).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+
+    letGo.abort();
+    await failure;
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+
+    await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000, cancelSignal: letGo.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals).toHaveLength(1);
   });
 });

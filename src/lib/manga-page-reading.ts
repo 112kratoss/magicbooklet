@@ -289,27 +289,80 @@ function shareSeconds(needs: readonly number[], total: number): number[] {
   return shares.map((share) => (share + least) / 2);
 }
 
+/** How long a panel's lines take to say. */
+function speechSecondsOf(panel: MangaPanel): number {
+  return panel.lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0);
+}
+
 /**
- * The moments a clip films, in reading order, with their seconds and the lines there is time to
- * say. A long page's speech is cut from its lightest panels first: a clip whose actors talk
- * through every second has no room for the drawing.
+ * The panels a clip films, with their seconds and the lines there is time to say. A long page's
+ * speech is cut from its lightest panels first: a clip whose actors talk through every second has
+ * no room for the drawing.
  */
-export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number): MangaMoment[] {
-  const chosen = choosePanels(panels, mangaMomentCount(durationSeconds)).map((panel) => ({
+function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, index: number) => number, durationSeconds: number): MangaMoment[] {
+  const chosen = filmed.map((panel) => ({
     ...panel,
     lines: panel.lines.filter((line) => mangaSpeechSeconds(line.spoken) > 0).slice(0, MAX_LINES_PER_MOMENT),
   }));
   if (chosen.length === 0) return [];
 
-  const speech = (panel: MangaPanel) => panel.lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0);
-  while (chosen.reduce((all, panel) => all + speech(panel), 0) > durationSeconds * SPEECH_SHARE) {
+  while (chosen.reduce((all, panel) => all + speechSecondsOf(panel), 0) > durationSeconds * SPEECH_SHARE) {
     const lightest = chosen.map((panel, index) => ({ panel, index })).filter(({ panel }) => panel.lines.length > 0)
-      .sort((a, b) => a.panel.weight - b.panel.weight || speech(b.panel) - speech(a.panel))[0];
+      .sort((a, b) => a.panel.weight - b.panel.weight || speechSecondsOf(b.panel) - speechSecondsOf(a.panel))[0];
     chosen[lightest.index] = { ...lightest.panel, lines: lightest.panel.lines.slice(0, -1) };
   }
 
-  const seconds = shareSeconds(chosen.map((panel) => panel.weight + speech(panel) * 1.5), durationSeconds);
+  const seconds = shareSeconds(chosen.map(needOf), durationSeconds);
   return chosen.map((panel, index) => ({ ...panel, seconds: seconds[index] }));
+}
+
+/** The moments a clip films by the reader's own weights, in reading order: what is filmed without a plan. */
+export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number): MangaMoment[] {
+  return timeMoments(
+    choosePanels(panels, mangaMomentCount(durationSeconds)),
+    (panel) => panel.weight + speechSecondsOf(panel) * 1.5,
+    durationSeconds,
+  );
+}
+
+/** A panel the reader wants filmed, by its number in reading order, from 1. */
+export type MangaPlannedPanel = Readonly<{ panel: number; seconds: number }>;
+
+/** A blow is on screen for about this long, so a planned film may hold more of them than panels to look at. */
+const SECONDS_PER_PLANNED_MOMENT = 2.5;
+
+/** The most panels a planned clip of this length films. */
+export function mangaMostMoments(durationSeconds: number): number {
+  return Math.max(2, Math.round(durationSeconds / SECONDS_PER_PLANNED_MOMENT));
+}
+
+/**
+ * The moments of a plan, held to the comic: its own panels, each once, in reading order, none that is
+ * left out, and no more than there is time for. Null when too little of the plan is left to film.
+ */
+export function planMangaMoments(
+  panels: readonly MangaPanel[],
+  plan: readonly MangaPlannedPanel[],
+  durationSeconds: number,
+): MangaMoment[] | null {
+  const planned = new Map<number, number>();
+  for (const { panel, seconds } of plan) {
+    const drawn = panels[panel - 1];
+    if (drawn && !drawn.leaveOut && !planned.has(panel)) planned.set(panel, Number.isFinite(seconds) && seconds > 0 ? seconds : SECONDS_PER_PLANNED_MOMENT);
+  }
+  const film = [...planned].sort(([a], [b]) => a - b).map(([number, seconds]) => ({ panel: panels[number - 1], seconds }));
+  // Too many for the clip: the lightest go, but never the last, which is how the story ends.
+  while (film.length > mangaMostMoments(durationSeconds)) {
+    const lightest = film.slice(0, -1).reduce((least, { panel }, index) => (panel.weight < film[least].panel.weight ? index : least), 0);
+    film.splice(lightest, 1);
+  }
+  if (film.length < Math.min(2, panels.filter((panel) => !panel.leaveOut).length)) return null;
+  // `shareSeconds` gives each a second before it shares the rest, so a plan that adds up is kept as it is.
+  return timeMoments(
+    film.map(({ panel }) => panel),
+    (panel, index) => Math.max(0, Math.max(film[index].seconds, speechSecondsOf(panel) + 0.5) - 1),
+    durationSeconds,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
