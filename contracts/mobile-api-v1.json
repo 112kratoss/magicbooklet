@@ -3967,7 +3967,7 @@
         "edit": {
           "method": "PUT",
           "path": "/api/posts/:postId/project",
-          "rule": "A project saved whole by its editor, in one request and one transaction: its shots in order with their titles, its final cut, its words, its mature mark and who sees it. base is every row of the project as the editor read it, in order (the final cut first, where it has one), each as its id and title: a project that stands otherwise by now is refused 409 PROJECT_CHANGED and nothing is written, except where it already stands as the save asks, which a save sent again after its answer was lost is answered as saved. A shot is a row the project has (mediaId) or a creation put there (generationId), which passes every check of a create; finalCut is the row it has, a staged file, or null to take it off. Every word is sent: an empty body takes the Story off. The answer names the rows as they now stand (mediaIds), the cover as every list answers it (mediaItems) and whether the project is covered as mature by now (isNsfw), whatever was asked. An archived project takes new words and nothing else (409 PROJECT_ARCHIVED).",
+          "rule": "A project saved whole by its editor, in one request and one transaction: its shots in order with their titles, its final cut, its words, its mature mark and who sees it. base is every row of the project as the editor read it, in order (the final cut first, where it has one), each as its id and title: a project that stands otherwise by now is refused 409 PROJECT_CHANGED and nothing is written, except where it already stands as the save asks, which a save sent again after its answer was lost is answered as saved. One sent again while the first is still copying a new final cut is refused 409 PROJECT_SAVING, which names no field: nothing it sent is wrong, and sent once more when the first has ended it is answered as saved. A shot is a row the project has (mediaId) or a creation put there (generationId), which passes every check of a create; finalCut is the row it has, a staged file, or null to take it off. Every word is sent: an empty body takes the Story off. The answer names the rows as they now stand (mediaIds), the cover as every list answers it (mediaItems) and whether the project is covered as mature by now (isNsfw), whatever was asked. An archived project takes new words and nothing else (409 PROJECT_ARCHIVED).",
           "request": {
             "base": [
               { "mediaId": "media-row-1", "title": null },
@@ -4006,6 +4006,7 @@
           "PROJECT_SHOT_TITLE",
           "PROJECT_FINAL_CUT",
           "PROJECT_CHANGED",
+          "PROJECT_SAVING",
           "PROJECT_ARCHIVED",
           "PROJECT_CONTENTS"
         ]

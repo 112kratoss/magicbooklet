@@ -364,6 +364,18 @@ describe('generic upload finalization', () => {
     expect(fake.row?.released_at).toBe('2026-08-19T00:00:00.000Z');
   });
 
+  // A project's save sent twice: the second has only to wait for the first, which holds the upload.
+  it.each(['finalizing', 'consuming'] as const)('says since when an upload another request holds has been held (%s)', async (finalization_status) => {
+    const status_updated_at = '2026-08-19T00:00:00.000Z';
+    const held = createClient({ row: reservation({ finalization_status, status_updated_at }) });
+    await expect(finalizeUploadRequest(held.client, { body: { uploadId: UPLOAD_ID }, userId: 'user-1' }))
+      .resolves.toMatchObject({ ok: false, status: 409, code: 'UPLOAD_NOT_READY', inUseSince: status_updated_at });
+    // One being cleared away is not coming back.
+    const cleared = createClient({ row: reservation({ finalization_status: 'reclaiming', status_updated_at }) });
+    await expect(finalizeUploadRequest(cleared.client, { body: { uploadId: UPLOAD_ID }, userId: 'user-1' }))
+      .resolves.not.toHaveProperty('inUseSince');
+  });
+
   it('keeps expired capacity charged when object deletion cannot be confirmed', async () => {
     const fake = createClient({
       row: reservation({

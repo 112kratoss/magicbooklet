@@ -111,15 +111,19 @@ export async function loadPurchasedProofMedia({
     .eq('purchase_id', purchaseId)
     .order('sort_order', { ascending: true });
 
+  // An older detached purchase, which kept none, still gets numbered selectors
+  // reconstructed from its immutable resource scopes.
+  const placeholders = buildScopedMediaPlaceholders(resources);
   if (error) {
-    // A rolling deployment or an older detached purchase still gets numbered
-    // selectors reconstructed from its immutable resource scopes.
     logBackendError('purchased_proof_media_load_failed', { error });
-    return buildScopedMediaPlaceholders(resources);
+    // Which creations were removed is on the rows that were not read: what is for
+    // some of the media may be one of theirs, and is not served on a guess.
+    if (placeholders.length > 0) throw error;
+    return placeholders;
   }
 
   const kept = (data ?? []) as PurchasedProofMediaRow[];
-  if (kept.length === 0) return buildScopedMediaPlaceholders(resources);
+  if (kept.length === 0) return placeholders;
   const rows = kept.filter((row) => !row.creation_removed_at);
   if (rows.length < kept.length) {
     withholdMedia(resources, new Set(kept.flatMap((row) => (row.creation_removed_at ? [row.media_key] : []))));

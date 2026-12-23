@@ -173,19 +173,21 @@ describe('a project’s shots on its page', () => {
   });
 
   // Finding 23: the final cut ran on under the shot, with its sound.
-  it('stops what was playing on the page under it, and nothing of its own', () => {
+  // One still waiting for its file counts as paused, and starts by itself once that is in: only
+  // pause() keeps it from that (second review, finding 8; seen in Chromium).
+  it('stops what plays on the page under it or is about to, and nothing of its own', () => {
     const cut = document.body.appendChild(document.createElement('video'));
-    const other = document.body.appendChild(document.createElement('video'));
+    const waiting = document.body.appendChild(document.createElement('video'));
     Object.defineProperty(cut, 'paused', { value: false });
     cut.pause = vi.fn();
-    other.pause = vi.fn();
+    waiting.pause = vi.fn();
     draw();
     expect(cut.pause).not.toHaveBeenCalled();
     openShot('Shot 1');
     expect(cut.pause).toHaveBeenCalledTimes(1);
-    expect(other.pause).not.toHaveBeenCalled();
+    expect(waiting.pause).toHaveBeenCalledTimes(1);
     cut.remove();
-    other.remove();
+    waiting.remove();
   });
 
   it('is swiped through by one finger, but not by a hand on the clip’s seek bar or by two', () => {

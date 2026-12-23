@@ -36,6 +36,7 @@ import {
   copyStagedUploadToPost,
   discardPostFiles,
   newPostFiles,
+  PostFileInUseError,
   PostFileRefusedError,
   PROJECT_FILES_AT_ONCE,
   removeStagedUploads,
@@ -50,6 +51,7 @@ import {
   isProjectId,
   newShotKey,
   PROJECT_CHANGED,
+  PROJECT_SAVING,
   projectAsItStands,
   projectStandsAs,
   readProjectEdit,
@@ -431,17 +433,17 @@ async function saveProject(context: SaveContext, request: ProjectSaveRequest, is
         logBackendError('failed_to_prepare_project_files', { error, postId });
         return NOT_SAVED;
       }
-      // The staged file is used up where this save was sent twice and the first has just ended.
+      // This save was sent twice: the staged file is used up where the first has just ended, and in
+      // use while it runs, minutes for a long cut.
       if (!isSecondTry && asked && projectStandsAs(asked, await loadProjectRows(adminSupabase, postId))) {
         return await saveProject(context, request, true);
       }
+      if (error instanceof PostFileInUseError) return PROJECT_SAVING;
       return { ok: false, status: 400, body: { error: error.message, code: PROJECT_CODES.finalCut, field: 'finalCut' } };
     }
 
     const uncovers = project.is_nsfw === true && !isMature;
-    // The words the save names, or all of them where the project was read whole to go on show or
-    // come out of its cover: what was read is what is shown.
-    const written = isOpening || (isShown && uncovers) ? ['title', 'description', 'body'] as const : Object.keys(request.words) as Array<keyof PostWords>;
+    const written = Object.keys(request.words) as Array<keyof PostWords>;
     const patch: Record<string, unknown> = {
       ...Object.fromEntries(written.map((key) => [key, words[key]])),
       ...(written.includes('body') ? { post_format: words.body ? 'mixed' : 'media' } : {}),
@@ -460,8 +462,14 @@ async function saveProject(context: SaveContext, request: ProjectSaveRequest, is
         postId,
         ownerUserId,
         items,
-        base: rows.map((row) => ({ id: row.id, title: row.shot_title })),
-        ...(request.visibility ? {} : { baseVisibility: project.visibility }),
+        // All that was checked together, whichever of it the save changes.
+        base: {
+          items: rows.map((row) => ({ id: row.id, title: row.shot_title })),
+          visibility: project.visibility,
+          title: project.title,
+          description: project.description,
+          body: project.body,
+        },
         patch,
         ...(changesContents ? { bundle: recipe } : {}),
       });
@@ -563,7 +571,9 @@ async function refuseShownProject(
  * the save adds. It is read whole when it goes on show, when its cover comes off, and while it is
  * mature, since what stands on it may be the sexual half. On one that is on show uncovered, what
  * stands was read and rated clean: only what is new is sent again, and the word gate reads it with
- * the rest. A save that changes none of its words, prompts and titles is not read at all.
+ * the rest. If that comes back sexual, all of it is read once more, for minors: OpenAI finds the
+ * child the gate has no word for. A save that changes none of its words, prompts and titles is not
+ * read at all.
  */
 async function readShownProject(
   { adminSupabase, ownerUserId, postId, resolved }: SaveContext,
@@ -588,14 +598,14 @@ async function readShownProject(
 
   const context = { postId, userId: ownerUserId };
   const everything = textsOf(shots);
-  const verdict = await resolved.checkPostContent({
-    adminSupabase,
-    words: said(words),
-    ...(isOpening || uncovers || isMature ? { texts: everything } : { texts: fresh, alongside: everything }),
-    context,
-    minorsOnly: isMature,
-  });
-  if (!verdict.minors) return !isMature && postNeedsCover(verdict) ? 'covered' : 'clean';
+  const read = (texts: { texts: typeof everything; alongside?: typeof everything }, minorsOnly: boolean) => (
+    resolved.checkPostContent({ adminSupabase, words: said(words), ...texts, context, minorsOnly })
+  );
+  const isWhole = isOpening || uncovers || isMature;
+  const verdict = await read(isWhole ? { texts: everything } : { texts: fresh, alongside: everything }, isMature);
+  const isAboutMinors = verdict.minors
+    || (!isWhole && verdict.sexual && (await read({ texts: everything }, true)).minors);
+  if (!isAboutMinors) return !isMature && postNeedsCover(verdict) ? 'covered' : 'clean';
 
   logBackendError('post_content_moderation_minors', context);
   // The save is refused, and what is on show passed this when it went there. It comes down only if

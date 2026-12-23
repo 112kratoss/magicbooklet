@@ -614,12 +614,17 @@ export async function publishPreparedPost({
           bundle: submission.resourceBundle,
         };
         const promoted = projectItems
-          // A project's own save, which also dates it: a project is dated the day it is first shown.
+          // By its own save: as it was checked above, or not at all, should another tab have changed the draft.
           ? await resolvedDependencies.savePostProjectAtomically({
               ...promotion,
               items: projectItems,
-              // As it was checked above, or not at all.
-              base: projectItems.map(({ id, shotTitle }) => ({ id, title: shotTitle })),
+              base: {
+                items: projectItems.map(({ id, shotTitle }) => ({ id, title: shotTitle })),
+                visibility: 'private',
+                title: submission.title,
+                description: submission.description,
+                body: submission.body,
+              },
             })
           : await resolvedDependencies.updatePostWithResourceBundleAtomically({ ...promotion, hasBundlePayload: true });
         finalVisibility = promoted.visibility;

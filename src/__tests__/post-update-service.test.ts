@@ -934,12 +934,14 @@ describe('updateOwnerPostForRoute', () => {
       }));
     });
 
+    // Its words apart from the prompts: a post too long for one text is read in parts, and each has
+    // to start with them (second review of PR 1165, finding 3).
     it('is read with each creation’s prompt when it is put on show', async () => {
-      const { result, checkPostContent } = await save({ visibility: 'public' });
+      const { result, checkPostContent } = await save({ title: 'Two takes, renamed', body: 'How they were made.', visibility: 'public' });
       expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
-      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        texts: expect.arrayContaining(['the first creation’s prompt', 'the second creation’s prompt']),
-      }));
+      const [[read]] = checkPostContent.mock.calls as unknown as [[{ words: unknown[]; texts: unknown[] }]];
+      expect(read.words).toEqual(['Two takes, renamed', null, 'How they were made.']);
+      expect(read.texts.filter(Boolean)).toEqual(['the first creation’s prompt', 'the second creation’s prompt']);
     });
 
     it('is read with the prompt its recipe keeps of a creation that was deleted', async () => {
@@ -1018,7 +1020,7 @@ describe('updateOwnerPostForRoute', () => {
       const shown = { ...textPost, is_nsfw: false };
       const retitled = await save({ title: 'Lighting notes, revised' }, false, shown);
       expect(retitled.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        texts: expect.arrayContaining(['Lighting notes, revised']),
+        words: expect.arrayContaining(['Lighting notes, revised']),
       }));
       expect(retitled.checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       const untouched = await save({ allowRemixes: true }, false, shown);

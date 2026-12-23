@@ -123,6 +123,7 @@ import {
 } from '@/lib/recipe-file-paths';
 import { loadPostMediaItemsMap, type PostMediaPersistInput } from '@/lib/post-media';
 import { isProjectInPrivate } from '@/lib/projects-in-private';
+import type { PostWords } from '@/lib/post-words';
 import { loadPurchasedProofMedia } from '@/lib/purchased-proof-media';
 import type { ProjectRole } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
@@ -3034,10 +3035,11 @@ export async function savePostProjectAtomically(params: {
   postId: string;
   ownerUserId: string;
   items: ProjectItemInput[];
-  /** The rows the save was made from, in order: a project that stands otherwise by now is not written over. */
-  base?: Array<{ id: string; title: string | null }>;
-  /** Who saw the project when it was checked, for a save that does not say who should: refused if that changed. */
-  baseVisibility?: ShowcaseVisibility;
+  /**
+   * The project the save was made from and checked with: its rows in order, its words and who saw
+   * it. One that stands otherwise by now is not written over. Left out for a post that is made one.
+   */
+  base?: PostWords & { items: Array<{ id: string; title: string | null }>; visibility: ShowcaseVisibility };
   patch?: Record<string, unknown>;
   /** Left out, the recipe stays as it is. */
   bundle?: PostResourceBundleInput | null;
@@ -3050,7 +3052,6 @@ export async function savePostProjectAtomically(params: {
     p_post_patch: params.patch ?? {},
     p_has_bundle: Boolean(params.bundle),
     p_bundle: params.bundle ? buildBundleMutationPayload(params.bundle, params.ownerUserId) : null,
-    p_base_visibility: params.baseVisibility ?? null,
   });
   if (result.error) {
     throwSupabaseMutationFailure(result);
@@ -3657,7 +3658,8 @@ type PurchasedRevisionRow = {
 /**
  * Reads the revision this buyer pinned at checkout. Degrades to null rather
  * than throwing: a missing revision must never take down an unlock the buyer
- * is otherwise entitled to read.
+ * is otherwise entitled to read. Not where null would say more than that
+ * (`throwOnError`): a project in private is read as the buyer took it.
  */
 async function loadPurchasedBundleRevision(
   adminSupabase: SupabaseClient,
@@ -3890,11 +3892,15 @@ export async function getPostResourceBundleDetailByPostId(
   // reader, and merged into the items for one with access.
   let referenceCounts: PostResourceItemCounts | null = null;
 
+  // A project in private is read as its holder took it: what its creator adds and writes there is
+  // nobody's to see yet (`projects-in-private.ts`). Its creator, who holds no purchase, reads it live.
+  const isHeldInPrivate = viewerHasPurchased && hydrated.post?.visibility === 'private'
+    && await isProjectInPrivate(adminSupabase, recipePostId);
   // What the buyer actually paid for. Later edits reach them as improvements,
   // but the revision pinned at checkout stays available so a creator cannot
   // hollow out a sold unlock.
   const purchasedRevisionRow = viewerHasPurchased && viewerUserId
-    ? await loadPurchasedBundleRevision(adminSupabase, row.id, viewerUserId)
+    ? await loadPurchasedBundleRevision(adminSupabase, row.id, viewerUserId, { throwOnError: isHeldInPrivate })
     : null;
   const purchasedRevision = viewerCanAccess ? toPurchasedRevision(purchasedRevisionRow) : null;
   if (purchasedRevision && viewerPurchaseId) {
@@ -3949,12 +3955,7 @@ export async function getPostResourceBundleDetailByPostId(
   if (viewerCanAccess && !viewerIsOwner) {
     await withholdCopiesOfCreationsOffView(adminSupabase, [normalizedResources, purchasedRevision?.resources]);
   }
-  // A project in private is read as its holder took it: what its creator adds there is nobody's to
-  // see yet (`projects-in-private.ts`). Its creator, who is asked for no purchase above, reads it live.
-  const taken = purchasedRevision && hydrated.post?.visibility === 'private'
-    && await isProjectInPrivate(adminSupabase, recipePostId)
-    ? purchasedRevision
-    : null;
+  const taken = isHeldInPrivate ? purchasedRevision : null;
   const lockedPreview = taken
     ? sanitizePostResourceBundleLockedPreview(buildPostResourceBundleLockedPreview(taken.resources, taken.purchasedAt)) ?? hydrated.lockedPreview
     : referenceCounts
@@ -3976,6 +3977,12 @@ export async function getPostResourceBundleDetailByPostId(
   return {
     ...hydrated,
     ...(taken ? { title: taken.title, summary: taken.summary, previewText: taken.previewText } : {}),
+    // The recipe is named after the post, so a new name is a new version of it; a Story is not.
+    ...(isHeldInPrivate && hydrated.post ? {
+      post: {
+        ...hydrated.post, title: (taken ?? hydrated).title, body: '', mediaUrl: null, mediaPreviewUrl: null, mediaRenditionUrl: null,
+      },
+    } : {}),
     resourceKinds: lockedPreview.resourceKinds,
     lockedPreview,
     status: row.status,

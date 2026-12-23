@@ -638,12 +638,32 @@ const requestLayoutExportTool = defineTool({
 const CLIP_MODEL_ID = LAYOUT_DOCUMENTED_MODEL_IDS[0]!;
 const CLIP_PROMPT_OPENING = layoutRoleLines(layoutGrammarForModel(CLIP_MODEL_ID)!);
 
+/**
+ * A clip's length as a start measures it: to the hundredth, half up, which is how ffmpeg prints it
+ * (`probeMediaDurationSeconds`). Given as frames over frame rate, 99 frames at 24 a second would be
+ * quoted at 4.125 s and priced at 4.13, and the person asked twice for one credit.
+ */
+export const measuredClipSeconds = (seconds: number): number => Math.floor((Math.round(seconds * 1e6) + 5_000) / 1e4) / 100;
+
+/**
+ * How a run takes the clip, said in both halves of the answer, since a client may show its model
+ * either. Each part is one a run goes wrong without: create_media prices a run before it measures a
+ * file, so a clip sent with no length is refused after the person's yes; a length or shape left out
+ * is the model's default and not the shot's; and get_model shows a referenceMode that takes no clip.
+ */
+const runWords = ({ durationS, aspect }: { durationS: number; aspect: string }): string =>
+  [
+    `Send input as it stands in create_media.inputs[], with the slot get_model names for a reference video: a run is refused without its duration_seconds. For the price, give quote_generation input_counts.videos 1 and input_metadata.reference_video_durations_seconds [${durationS}].`,
+    `Set the run's duration and aspectRatio to the clip's, ${durationS} s and ${aspect}, or the nearest the model offers: left out, they are the model's defaults. Leave referenceMode out.`,
+    `${CLIP_MODEL_ID} is the model documented to follow such a clip.`,
+  ].join(' ');
+
 const getLayoutExportTool = defineTool({
   name: 'get_layout_export',
   title: 'Wait for a layout\'s clip',
   description: [
     `Read a clip asked for with request_layout_export. Pass wait_seconds (${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS} suggested, ${LAYOUT_EXPORT_WAIT_MAX_SECONDS} at most), and call again while settled is false; tell the person if their studio must be opened.`,
-    'Once status is done, input (url and storage_path) goes into create_media.inputs[] as a reference video, in the slot get_model names. It is temporary, so quote and create soon. This spends no credits; the run does.',
+    'Once status is done, input goes into create_media.inputs[] as it stands, as a reference video in the slot get_model names, and the run takes the clip\'s length and shape: about_run says how. It is temporary, so quote and create soon. This spends no credits; the run does.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   inputSchema: z.object({
@@ -686,18 +706,21 @@ const getLayoutExportTool = defineTool({
       return toolSuccess('The clip was made and is no longer stored: a run used it, or it lay unused too long. Request it again.', { ...facts, reason: 'clip_gone' });
     }
     const { export: made } = clip;
+    const durationS = measuredClipSeconds(made.durationS);
+    const about = runWords({ durationS, aspect: made.aspect });
     return toolSuccess(
       [
-        `The clip is made: shot ${made.shotId}, ${made.durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
-        `Send input's url and storage_path in create_media.inputs[] as a reference video, in the slot get_model names. ${CLIP_MODEL_ID} is the model documented to follow such a clip; ask for the clip's length and aspect.`,
+        `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
+        about,
         `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
-        `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored.`,
+        `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.`,
       ].join('\n'),
       {
         ...facts,
-        input: { url: clip.url, storage_path: made.clipPath },
+        input: { kind: 'video', url: clip.url, storage_path: made.clipPath, duration_seconds: durationS },
+        about_run: about,
         kind: 'video',
-        duration_s: made.durationS,
+        duration_s: durationS,
         fps: made.fps,
         aspect: made.aspect,
         width: made.width,

@@ -242,7 +242,8 @@ async function restoredPostNeedsCover(
   const minorsOnly = post.is_nsfw === true;
   const verdict = await checkContent({
     adminSupabase,
-    texts: [post.title, post.description, post.body, post.prompt],
+    words: [post.title, post.description, post.body],
+    texts: [post.prompt],
     context: { postId, userId: ownerUserId },
     minorsOnly,
   });

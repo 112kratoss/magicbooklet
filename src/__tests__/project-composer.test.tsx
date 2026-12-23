@@ -374,6 +374,27 @@ describe('changing a project', () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  // The first save copies a new cut for minutes. Pressed again meanwhile, the editor threw the cut
+  // away and asked for it again (second review of PR 1165, finding 7).
+  it('keeps its final cut while the last save is still going through, and saves when pressed again', async () => {
+    uploadMock.mockResolvedValue({ storagePath: 'user-1/staged.mp4' });
+    answers(
+      { status: 409, body: { error: 'Your last save is still going through. Wait a moment, then save again.', code: 'PROJECT_SAVING' } },
+      saved(),
+    );
+    edit();
+    const input = screen.getByTestId('project-final-cut').querySelector<HTMLInputElement>('input[type=file]')!;
+    await act(async () => { fireEvent.change(input, { target: { files: [new File(['cut'], 'v24.mp4', { type: 'video/mp4' })] } }); });
+    await press(saveButton());
+    expect(screen.getByRole('alert')).toHaveTextContent('still going through');
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+    expect(saveButton()).toBeEnabled();
+    await press(saveButton());
+    expect(jsonOf(1)).toEqual(jsonOf(0));
+    expect(jsonOf(1)).toMatchObject({ finalCut: { storagePath: 'user-1/staged.mp4' } });
+    expect(uploadMock).toHaveBeenCalledTimes(1);
+  });
+
   describe('its list', () => {
     const lastChange = () => screen.queryByTestId('project-last-change');
     const undo = () => fireEvent.click(screen.getByRole('button', { name: 'Undo' }));

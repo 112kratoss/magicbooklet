@@ -53,6 +53,12 @@ export class PostFileRefusedError extends Error {
   }
 }
 
+/** The longest a request can run (`maxDuration` of the publish and of a project's save). */
+const LONGEST_REQUEST_MS = 5 * 60 * 1000;
+
+/** A staged file that another save is copying now: the same save sent twice, most likely. Nothing is wrong with it. */
+export class PostFileInUseError extends PostFileRefusedError {}
+
 /** How many of a project's files are copied at once: each is a few Storage calls and one small preview. */
 export const PROJECT_FILES_AT_ONCE = 6;
 
@@ -322,7 +328,9 @@ export async function copyStagedUploadToPost({
       disposition: 'delete',
     });
     if (!finalization.ok) {
-      throw new PostFileRefusedError(finalization.error);
+      // A request that died holding it never lets it go: past its time the file has to go up again.
+      const isInUse = finalization.inUseSince && Date.now() - Date.parse(finalization.inUseSince) < LONGEST_REQUEST_MS;
+      throw new (isInUse ? PostFileInUseError : PostFileRefusedError)(finalization.error);
     }
     if (finalization.consumptionClaim) {
       files.claims.push(finalization.consumptionClaim);

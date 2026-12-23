@@ -511,7 +511,8 @@ describe('the single publish and the post edit', () => {
   });
 
   it('read a post of several with its creations\u2019 prompts, and take no recipe but a free one for it', () => {
-    expect(edit).toContain('texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],');
+    expect(edit).toContain('words: [nextTitle, nextDescription, nextBody],');
+    expect(edit).toContain('texts: [post.prompt, ...creationPrompts],');
     expect(edit).toContain("if (holdsCreationItems && hasResourceBundlePayload && requestedAccessMode !== 'free') {");
     const create = readFileSync('src/lib/post-publish-service.ts', 'utf8');
     expect(create).toContain('words: [submission.title, submission.description, submission.body],');

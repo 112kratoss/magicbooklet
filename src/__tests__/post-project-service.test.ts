@@ -213,7 +213,10 @@ describe('a project saved whole', () => {
     });
     expect(saves).toEqual([expect.objectContaining({
       // The project it was made from, which the database finds under its lock or refuses it.
-      base: [{ id: CUT, title: null }, { id: ROW_A, title: 'The arrival' }, { id: ROW_B, title: null }],
+      base: {
+        items: [{ id: CUT, title: null }, { id: ROW_A, title: 'The arrival' }, { id: ROW_B, title: null }],
+        visibility: 'private', title: 'Part 1', description: null, body: null,
+      },
       items: [
         { id: CUT, projectRole: 'final_cut', shotTitle: null },
         { id: ROW_B, projectRole: 'shot', shotTitle: 'The fight' },
@@ -493,11 +496,39 @@ describe('a project others can open', () => {
     expect(saves).toEqual([]);
   });
 
-  it('is covered when what was added is rated sexual, and says so', async () => {
+  it('is covered when what was added is rated sexual, once all of it was read for minors, and says so', async () => {
     const { save, saves, resolved } = setUp({ ...shown, dependencies: { checkPostContent: rated({ sexual: true }) } });
     expect(await save(withNew)).toMatchObject({ ok: true, body: { isNsfw: true } });
+    expect(textsRead(resolved.checkPostContent)).toEqual([
+      expect.objectContaining({ texts: [`prompt of ${GEN_NEW}`, 'The crowd'], minorsOnly: false }),
+      expect.objectContaining({ texts: everything, minorsOnly: true }),
+    ]);
     expect(saves[0]!.patch).toMatchObject({ is_nsfw: true });
     expect(resolved.secureNsfwPostMedia).toHaveBeenCalledTimes(1);
+  });
+
+  // Second review, finding 1: the word gate knows no child in "seven candles", and OpenAI was asked
+  // about the new shot alone. The same two shots were refused in one save, and on a mature project.
+  it('is refused when what was added is sexual and what stands there is about a child', async () => {
+    const moderate = vi.fn(async ({ prompts, mode }: { prompts: string[]; mode: string }) => {
+      const pair = prompts.some((text) => text.includes('seven candles') && text.includes('lap dance'));
+      const sexual = prompts.some((text) => text.includes('lap dance'));
+      return pair
+        ? { outcome: 'refused', category: 'sexual/minors' }
+        : sexual && mode === 'full' ? { outcome: 'refused', category: 'sexual' } : { outcome: 'allowed' };
+    });
+    const { save, saves, copied, resolved } = setUp({
+      ...shown,
+      generations: [creation(GEN_A, { prompt: 'Mia blows out the seven candles on her birthday cake, her classmates cheer' }), creation(GEN_B)],
+      dependencies: { checkPostContent: (params: Parameters<typeof checkPostContent>[0]) => checkPostContent(params, { moderate: moderate as never }) },
+    });
+    const answer = await resolved.resolveCreationItemsForPost({ generationIds: [GEN_NEW] });
+    resolved.resolveCreationItemsForPost.mockResolvedValue({ ...answer, prompts: ['She gives a slow lap dance in a red room'] });
+    expect(await save(withNew)).toMatchObject({ ok: false, status: 400, body: { error: 'This post can’t be published on Magic Booklet.' } });
+    expect(saves).toEqual([]);
+    expect(copied).toEqual([]);
+    // What stands is about a child and nothing else: it stays up.
+    expect(resolved.hidePostRatedAboutMinors).not.toHaveBeenCalled();
   });
 });
 
@@ -526,10 +557,10 @@ describe('the mature mark', () => {
     expect(await save({ shots: [KEPT[0]], isNsfw: false })).toMatchObject({ ok: true, body: { isNsfw: false } });
     expect(textsRead(resolved.checkPostContent)).toEqual([expect.objectContaining({ texts: [`prompt of ${GEN_A}`, 'The arrival'], minorsOnly: false })]);
     expect(saves[0]!.patch).toMatchObject({ is_nsfw: false, title: 'Part 1', body: null });
-    // With the words that were read, though an edit of the post names none.
+    // An edit of the post names no word, and is held to those that were read.
     const uncovered = setUp({ project: mature });
     expect(await uncovered.edit({ isNsfw: false })).toMatchObject({ ok: true, body: { isNsfw: false } });
-    expect(uncovered.saves[0]!.patch).toEqual({ is_nsfw: false, title: 'Part 1', description: null, body: null, post_format: 'media' });
+    expect(uncovered.saves[0]).toMatchObject({ patch: { is_nsfw: false }, base: { title: 'Part 1', description: null, body: null } });
   });
 
   it('stays while the project holds a creation marked mature on its own post', async () => {
@@ -711,7 +742,7 @@ describe('a save sent again', () => {
     expect(copied).toEqual([]);
     expect(resolved.resolveCreationItemsForPost).not.toHaveBeenCalled();
     expect(saves[0]).toMatchObject({
-      base: [{ id: uuid('9'), title: null }, { id: ROW_B, title: 'The fight' }, { id: uuid('8'), title: 'The crowd' }],
+      base: { items: [{ id: uuid('9'), title: null }, { id: ROW_B, title: 'The fight' }, { id: uuid('8'), title: 'The crowd' }] },
       patch: expect.objectContaining({ title: 'Part 1, renamed' }),
     });
   });
@@ -754,6 +785,27 @@ describe('a save sent again', () => {
       return { ok: false, status: 409, code: 'UPLOAD_NOT_READY', error: 'That upload was already used.' };
     });
     expect(await save({ finalCut: STAGED })).toMatchObject({ ok: true, body: { mediaIds: [uuid('9'), ROW_A, ROW_B] } });
+  });
+});
+
+// Second review, finding 7: the connection was lost and Save pressed again while the first save was
+// still copying the new final cut. The cut was called bad and asked for again, up to 250 MB of it.
+describe('a save sent again while the first is still running', () => {
+  const inUse = (since: Date) => ({ ok: false, status: 409, code: 'UPLOAD_NOT_READY', error: 'In use.', inUseSince: since.toISOString() });
+
+  it('is told so, and is not asked for its final cut again', async () => {
+    const { save, saves } = setUp();
+    uploads.finalize.mockResolvedValueOnce(inUse(new Date(Date.now() - 60_000)));
+    const answer = await save({ finalCut: STAGED });
+    expect(answer).toMatchObject({ ok: false, status: 409, body: { code: 'PROJECT_SAVING', error: expect.stringContaining('still') } });
+    expect(answer).not.toHaveProperty('body.field');
+    expect(saves).toEqual([]);
+  });
+
+  it('has to bring the file again where the save that held it cannot be running any more', async () => {
+    const { save } = setUp();
+    uploads.finalize.mockResolvedValueOnce(inUse(new Date(Date.now() - 20 * 60_000)));
+    expect(await save({ finalCut: STAGED })).toMatchObject({ ok: false, status: 400, body: { code: 'PROJECT_FINAL_CUT', field: 'finalCut' } });
   });
 });
 
@@ -848,8 +900,7 @@ describe('an edit of the post', () => {
     expect(saves).toEqual([expect.objectContaining({
       patch: { title: 'Part 1, renamed' },
       items: [expect.objectContaining({ id: CUT }), expect.objectContaining({ id: ROW_A, shotTitle: 'The arrival' }), expect.objectContaining({ id: ROW_B })],
-      // It does not say who sees the project: refused if that changed since it was checked.
-      baseVisibility: 'private',
+      base: expect.objectContaining({ visibility: 'private', title: 'Part 1' }),
     })]);
     expect(saves[0]).not.toHaveProperty('bundle');
     expect(resolved.replacePostSourceTools).not.toHaveBeenCalled();
@@ -877,9 +928,25 @@ describe('an edit of the post', () => {
     const { edit, saves, resolved } = setUp();
     expect(await edit({ visibility: 'public' })).toMatchObject({ ok: true, body: { visibility: 'public' } });
     expect(textsRead(resolved.checkPostContent)).toEqual([expect.objectContaining({ texts: expect.arrayContaining([`prompt of ${GEN_A}`, 'The arrival']) })]);
-    // The words that were read, though the edit names none.
-    expect(saves[0]!.patch).toEqual({ title: 'Part 1', description: null, body: null, post_format: 'media', visibility: 'public' });
-    expect(saves[0]).not.toHaveProperty('baseVisibility');
+    // It names no word, and is held to those that were read.
+    expect(saves[0]).toMatchObject({ patch: { visibility: 'public' }, base: { visibility: 'private', title: 'Part 1', description: null, body: null } });
+    expect(Object.keys(saves[0]!.patch!)).toEqual(['visibility']);
+  });
+
+  // Second review, finding 2: a Story written in private in another tab went on show unread with a
+  // save that was on its way, and a new title and a new Story sent apart were never read together.
+  it('is read again with the words another save has given it meanwhile', async () => {
+    const { edit, post, saves, resolved } = setUp({ project: { visibility: 'public' } });
+    resolved.savePostProjectAtomically.mockImplementationOnce(async () => {
+      Object.assign(post, { visibility: 'private', body: 'Written in private.' });
+      throw databaseSays('PROJECT_CHANGED');
+    });
+    expect(await edit({ title: 'Part 1, renamed', visibility: 'public' })).toMatchObject({ ok: true, body: { visibility: 'public' } });
+    // Whole, for it goes on show again.
+    expect(textsRead(resolved.checkPostContent)[1]).toMatchObject({
+      words: ['Part 1, renamed', null, 'Written in private.'], texts: expect.arrayContaining([`prompt of ${GEN_A}`]),
+    });
+    expect(saves[0]).toMatchObject({ base: { visibility: 'private', body: 'Written in private.' } });
   });
 
   it('is checked again as the project now stands when it changed meanwhile', async () => {

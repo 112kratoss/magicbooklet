@@ -64,6 +64,11 @@ export function refuseProject(code: ProjectCode, field: string, status: 400 | 40
 
 export const PROJECT_CHANGED = refuseProject(PROJECT_CODES.changed, 'base', 409);
 
+/** Nothing the creator sent is wrong: no field is named. */
+export const PROJECT_SAVING: ProjectRefusal = {
+  ok: false, status: 409, body: { error: PROJECT_REFUSALS[PROJECT_CODES.saving], code: PROJECT_CODES.saving },
+};
+
 const invalid = (error: string, field: string): ProjectRefusal => ({ ok: false, status: 400, body: { error, field } });
 
 export const isProjectId = (value: string): boolean => UUID_PATTERN.test(value);
