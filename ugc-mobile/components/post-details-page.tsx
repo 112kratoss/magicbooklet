@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { Copy, Crown, FileText, Lock, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
@@ -36,8 +35,6 @@ import {
   getUnlockPriceLabel,
   postRemixesLink,
   prepareUnlockedResourcesForDetails,
-  retainedRecipeUnlock,
-  shouldReadRetainedRecipe,
   type PostDetailsSection,
 } from '@/lib/post-details-view-model';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
@@ -46,6 +43,7 @@ import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useBundleUnlock } from '@/lib/use-bundle-unlock';
 import { usePostGenerationSetup } from '@/lib/use-post-generation-setup';
+import { usePostRecipe } from '@/lib/use-post-recipe';
 import { verticalHitSlop } from '@/lib/hit-target';
 
 /** The creator byline reads as a single line of text; its reach is widened rather than its height. */
@@ -62,10 +60,8 @@ const CREATOR_ROW_HEIGHT = 36;
  */
 const DETAILS_TITLE_MAX_LINES = 6;
 
-/** A read answered "not found": a post with no recipe, which no retry changes. */
-function isNotFound(error: unknown) {
-  return Boolean(error && typeof error === 'object' && (error as { status?: unknown }).status === 404);
-}
+/** Menu rows that open this page: left out of its own. */
+const DETAILS_PAGE_ACTIONS = ['view-details', 'view-shots'];
 
 /**
  * The details behind a post: who made it, the prompt, the story, and the
@@ -149,35 +145,14 @@ export function PostDetailsPage({
   const details = item.details;
   const actionsDrawn = parts >= 2;
   const recipeDrawn = parts >= 3;
-  const listingUnlock = details?.unlock ?? null;
   const { api, user } = useAuth();
-  // A post that came with no listing may still hold a recipe this viewer has:
-  // the creator unlisted or retired it after they unlocked it (B-F7). The
-  // post's own read answers them, so it is asked, and the card drawn from it.
-  const retainedPostId = shouldReadRetainedRecipe(item, user?.id) ? item.showcasePostId : null;
   const [fileLoadingPath, setFileLoadingPath] = useState<string | null>(null);
   const [resourceError, setResourceError] = useState<string | null>(null);
   // Which bundle the reader switched to the version they unlocked; any other
   // bundle shows its latest.
   const [purchasedRevisionFor, setPurchasedRevisionFor] = useState<string | null>(null);
 
-  const resourceQuery = useQuery({
-    // The viewer is part of the answer: `resources` and access come back only
-    // for someone entitled, and sign-out keeps the query cache. Without the id,
-    // an account switch showed the last account's unlocked bundle, and a buyer
-    // who had just signed in saw a stale lock for up to a minute.
-    queryKey: ['post-resource-bundle', listingUnlock?.postId ?? retainedPostId, listingUnlock?.resourceId ?? null, user?.id ?? null],
-    enabled: active && Boolean(listingUnlock || retainedPostId),
-    queryFn: async () => {
-      if (listingUnlock) return api.getMarketplaceResourceDetail(listingUnlock.resourceId, { postId: listingUnlock.postId });
-      if (!retainedPostId) throw new Error('Missing recipe details');
-      return api.getMarketplaceResourceDetail(null, { postId: retainedPostId });
-    },
-    retry: (failureCount, error) => failureCount < 1 && !isNotFound(error),
-    staleTime: 1000 * 60,
-  });
-  const bundle = resourceQuery.data?.bundle;
-  const unlock = listingUnlock ?? (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
+  const { query: resourceQuery, bundle, unlock } = usePostRecipe(item, active);
   // The creation's settings, under Made with: everyone's to see (owner, 2026-11-03).
   const generationSetup = usePostGenerationSetup(item, active);
   // The creations of a post that holds several; none for every other post.
@@ -729,7 +704,7 @@ function DetailsHeader({
       {onActionsOpen ? (
         <ViewerActionsMenu
           item={item}
-          excludeActions={['view-details']}
+          excludeActions={DETAILS_PAGE_ACTIONS}
           accessibilityLabel="More options"
           trigger={iconButtonMenuTrigger(theme.colors)}
           onFallbackPress={onActionsOpen}

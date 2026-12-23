@@ -8,6 +8,7 @@ import {
   suggestMultiCreationTitle,
   type PostMediaCreation,
 } from './multi-creation-post-policy/multi-creation-post-policy';
+import type { LeftOutCreation } from './post-project-policy/project-draft';
 import { readPostVisibilityChoice, type PostVisibilityChoice } from './post-publish-policy/post-visibility';
 import type { ShowcaseMediaItem } from './types';
 
@@ -23,6 +24,11 @@ export interface PostTogetherItem {
   generationId: string;
   mediaKind: 'image' | 'video';
   previewUrl: string | null;
+  /** The size of its picture, where it is known; absent from an older server. */
+  width?: number | null;
+  height?: number | null;
+  /** The creation is marked mature on its own post, which covers any post it is in. */
+  isNsfw?: true;
   creation: PostMediaCreation;
 }
 
@@ -33,6 +39,8 @@ export interface PostCreationDraftResponse {
   suggestedTitle: string;
   /** One of the creations is marked mature on its own post, so this post will be too. Absent from an older server. */
   isNsfw?: boolean;
+  /** Asked for a project: the creations it cannot hold, which it goes on without. */
+  leftOut?: LeftOutCreation[];
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -1420,6 +1420,8 @@ export function HomeDashboard() {
         onCommentControlRef={commentsPanel ? (node) => registerCommentControl(card.item.id, node) : undefined}
         onRemix={(generationId) => void remixItem(card.item, generationId ? { generationId } : {})}
         remixLoading={remixingItemId === card.item.id}
+        // A project's shots lead its Details.
+        onOpenShots={() => openCard(card, { initialPage: 'details' })}
         onShare={() => void shareItem(card.item)}
         onAssetPress={() => {
           recordResourceOpen(card.item);

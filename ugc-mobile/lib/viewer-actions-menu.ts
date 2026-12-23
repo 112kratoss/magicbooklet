@@ -51,6 +51,7 @@ export const VIEWER_ACTION_SYMBOLS: Readonly<Record<string, string>> = {
   'edit-linked-resources': 'slider.horizontal.3',
   'change-linked-visibility': 'eye',
   'view-details': 'info.circle',
+  'view-shots': 'square.stack.3d.up',
   download: 'arrow.down.circle',
   'not-interested': 'eye.slash',
   'hide-creator': 'person.crop.circle.badge.xmark',

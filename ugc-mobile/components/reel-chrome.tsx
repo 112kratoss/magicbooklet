@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { FileText, Globe, Heart, Images, Link2, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
+import { FileText, Globe, Heart, Images, Layers, Link2, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
 import { cloneElement, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, Text, View } from 'react-native';
 
@@ -255,6 +255,19 @@ export function ReelSlideChrome({
         <RailActionButton
           key={slot.id}
           icon={<FileText size={RAIL_GLYPH_SIZE} color="#ffffff" />}
+          label={slot.label}
+          onPress={onOpenDetails}
+        />
+      ) : null;
+    }
+    if (slot.action === 'view-shots') {
+      // The one button to the details page of a project, which its shots lead.
+      return detailsPage && hasImmersiveDetailsPage(item) ? (
+        <RailActionButton
+          key={slot.id}
+          primary
+          accessibilityLabel={slot.a11yLabel ?? slot.label}
+          icon={<Layers size={26} color="#050505" />}
           label={slot.label}
           onPress={onOpenDetails}
         />

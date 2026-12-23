@@ -11,6 +11,7 @@ import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, Sha
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PostViewCountChip, TILE_VIEW_COUNT_INSET, tileViewCountClearance, withSpokenViewCount } from '@/components/post-view-count';
+import { ProjectChip, withSpokenProject } from '@/components/project-chip';
 import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
 import { TEXT_POST_PLATE_FEATURE_LINE_HEIGHT, TextPostPlate } from '@/components/text-post-plate';
 import { buildTextPostPlate, textPostPlateBodyLines, textPostPlateUnderCaption } from '@/lib/text-post-plate-view-model';
@@ -58,6 +59,7 @@ import { READABLE_COLUMN_MAX_WIDTH, readableColumnMaxWidth } from '@/lib/window-
 import { installKeyedMasonryLayouts, keyedGridData } from '@/lib/keyed-masonry-layouts';
 import { useKeyedMasonryPlace } from '@/lib/use-keyed-masonry-place';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
@@ -978,6 +980,7 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
   const accent = accentColor(item.category === 'video' ? 'video' : item.category === 'text' ? 'motion' : 'image', theme.colors);
   const hasVideo = item.mediaKind === 'video' || item.category === 'video' || item.mediaItems?.some((mediaItem) => mediaItem.mediaKind === 'video');
   const tileMediaItems = getShowcasePreviewMediaItems(item);
+  const project = projectOfMedia(tileMediaItems);
   // The picture is what opens: the reel grows out of this rectangle.
   const zoomSource = useMediaZoomSource({
     itemId: item.id,
@@ -1011,7 +1014,7 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
     : TILE_VIEW_COUNT_INSET;
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={withSpokenViewCount(`Open ${item.title || 'creator post'}`, viewLabels)} onPress={open} onPressIn={zoomSource.prepare} style={({ pressed }) => ({ width, opacity: pressed ? appTheme.opacity.pressed : 1 })}>
+    <Pressable accessibilityRole="button" accessibilityLabel={withSpokenViewCount(withSpokenProject(`Open ${item.title || 'creator post'}`, project), viewLabels)} onPress={open} onPressIn={zoomSource.prepare} style={({ pressed }) => ({ width, opacity: pressed ? appTheme.opacity.pressed : 1 })}>
       <View style={{ minHeight: height + TILE_CAPTION_MIN_HEIGHT, overflow: 'hidden', borderRadius: appTheme.radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderSubtle, backgroundColor: theme.colors.panel }}>
         <MediaZoomSourceView source={zoomSource} style={{ width, height }}>
         <View style={{ height, backgroundColor: theme.colors.surfaceInset }}>
@@ -1069,6 +1072,7 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
               <PostViewCountChip labels={viewLabels} />
             </View>
           ) : null}
+          {project ? <ProjectChip project={project} countOnly style={{ position: 'absolute', right: TILE_VIEW_COUNT_INSET, bottom: viewCountInset }} /> : null}
         </View>
         </MediaZoomSourceView>
 

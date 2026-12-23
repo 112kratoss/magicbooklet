@@ -111,7 +111,7 @@ export async function refreshUnlockedBundleCaches(queryClient: UnlockCacheClient
     (current) => applyBundleUnlockToPostResponse(current, unlock.postId)
   );
 
-  for (const queryKey of [['viewer-unlocks'], ['showcase-post', unlock.postId]]) {
+  for (const queryKey of [['viewer-unlocks'], ['showcase-post', unlock.postId], ['project', unlock.postId]]) {
     void Promise.resolve(queryClient.invalidateQueries({ queryKey })).catch(() => undefined);
   }
 

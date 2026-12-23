@@ -24,6 +24,7 @@ import { showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { FeedFeedbackSheet } from '@/components/feed-feedback-sheet';
 import { FeedUndoNotice, type FeedUndoNoticeModel } from '@/components/feed-undo-notice';
 import { NativeMenu } from '@/components/native-menu';
+import { ProjectChip, withSpokenProject } from '@/components/project-chip';
 import { NewPostsPill } from '@/components/new-posts-pill';
 import { BookPullArea, RefreshBookChip, useBookPull } from '@/components/refresh-book';
 import { SEARCH_FIELD_LABEL, SEARCH_PLACEHOLDER } from '@/lib/public-search-policy/public-search-policy';
@@ -47,6 +48,7 @@ import { hideCreatorLabel } from '@/lib/hide-creator-label';
 import { EXPLORE_NEXT_PAGE_RUNWAY_SCREENS, nextFeedPageRequestDelay } from '@/lib/feed-pagination';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
 import type { NativeMenuModel } from '@/lib/native-menu';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { useTabBarAmbientFeed } from '@/lib/tab-bar-ambient';
 import { useAskAgainAfterCooldown } from '@/lib/use-next-feed-page-request';
@@ -1619,6 +1621,7 @@ const MasonryPin = memo(function MasonryPin({
   // The pin is the rectangle the reel grows out of, and empties into while the
   // reel is holding this post.
   const pinMediaItems = getShowcasePreviewMediaItems(card.item);
+  const project = projectOfMedia(pinMediaItems);
   const zoomSource = useMediaZoomSource({
     itemId: card.item.id,
     radius: layout.mediaRadius,
@@ -1636,7 +1639,7 @@ const MasonryPin = memo(function MasonryPin({
       <MotionView style={pressMotion.animatedStyle}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${card.title}. ${card.badge}${signal ? `. ${signal.summary}` : ''}. ${creatorLabel}`}
+        accessibilityLabel={withSpokenProject(`${card.title}. ${card.badge}${signal ? `. ${signal.summary}` : ''}. ${creatorLabel}`, project)}
         accessibilityHint="Opens this post in the full-screen viewer"
         onPress={openPin}
         onPressIn={() => {
@@ -1685,6 +1688,7 @@ const MasonryPin = memo(function MasonryPin({
             dark palette's bright tones in both schemes. */}
         {signal ? <PinBadge label={signal.label} accent={accentColor(signal.accent, themes.dark.colors)} /> : null}
         {isVideoCard && !coverVideoStreaming ? <VideoCornerPlay /> : null}
+        {project ? <ProjectChip project={project} countOnly style={{ position: 'absolute', right: 10, bottom: 10 }} /> : null}
         </MediaZoomSourceView>
       </Pressable>
       </MotionView>

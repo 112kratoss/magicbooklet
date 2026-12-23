@@ -138,6 +138,7 @@ describe("a Home card's picture that would not load", () => {
           onSave={vi.fn()}
           onComments={vi.fn()}
           onRemix={vi.fn()}
+          onOpenShots={vi.fn()}
           onShare={vi.fn()}
           onAssetPress={vi.fn()}
           onMediaUnavailable={onMediaUnavailable}

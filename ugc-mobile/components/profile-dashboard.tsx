@@ -30,6 +30,7 @@ import { ActivityIndicator, PanResponder, Platform, Pressable, Share, Text, useW
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PostViewCountChip, withSpokenViewCount } from '@/components/post-view-count';
+import { ProjectChip, withSpokenProject } from '@/components/project-chip';
 import { StableMediaImage } from '@/components/media-preview';
 import { useSketchesStillWhileScrolling } from '@/components/media-sketch';
 import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
@@ -1846,10 +1847,13 @@ function ProfileMediaTile({
   const accessibilityLabel = choosing
     ? postTogetherTileLabel({ title: item.title, position: choosing.position, refusal: choosing.refusal, full: choosing.full })
     : isSavedTile
-    ? `${item.label}, ${item.title}, ${countLabel} likes`
+    ? withSpokenProject(`${item.label}, ${item.title}, ${countLabel} likes`, item.project ?? null)
     // A tile with views says them too, as its chip draws them (post view
     // counts): a Post's own, and a Creation's, which are its linked post's.
-    : withSpokenViewCount(`${item.label}, ${item.title}, ${getProfileTileState(item).label}${outputsLabel ? `, ${outputsLabel}` : ''}`, item.viewLabels);
+    : withSpokenViewCount(
+      withSpokenProject(`${item.label}, ${item.title}, ${getProfileTileState(item).label}${outputsLabel ? `, ${outputsLabel}` : ''}`, item.project ?? null),
+      item.viewLabels,
+    );
   // UIKit captures this view at its laid-out size. A simultaneous press scale
   // shifts the zoom source.
   const motion = usePressMotion(nativeZoomTile, { scale: appTheme.motion.scale.pressed });
@@ -2043,6 +2047,7 @@ function ProfileSavedFeedOverlay({
           {countLabel}
         </Text>
       </View>
+      {item.project ? <ProjectChip project={item.project} countOnly style={{ position: 'absolute', left: 8, bottom: 8 }} /> : null}
     </View>
   );
 }
@@ -2204,6 +2209,14 @@ function ProfileMinimalMediaOverlay({ item }: { item: ProfileMediaCard }) {
             {item.outputCount}
           </Text>
         </View>
+      ) : null}
+      {/* A project's shots, where a run's files are counted: its cover is one file. */}
+      {item.project ? (
+        <ProjectChip
+          project={item.project}
+          countOnly
+          style={{ position: 'absolute', top: item.mediaKind === 'video' ? 8 + 28 + 4 : 8, right: 8 }}
+        />
       ) : null}
     </View>
   );

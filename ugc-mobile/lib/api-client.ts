@@ -86,6 +86,7 @@ import type {
   SearchSuggestResponse,
   PublicSearchSort,
   PublicSearchType,
+  SaveProjectResponse,
   ShareChannel,
   UndoFeedFeedbackRequest,
   UndoFeedFeedbackResponse,
@@ -116,6 +117,7 @@ import {
   type TemplateReportReason,
 } from './media-templates';
 import type { CreatorPayoutMethod } from './creator-payout-policy/creator-payout-policy';
+import type { ProjectEditBody } from './post-project-policy/post-project-policy';
 import type { PostCreationDraftResponse } from './post-together-composer';
 import type {
   SupportConversationResponse,
@@ -2064,9 +2066,13 @@ export function createApiClient({
       }),
     publishGeneration: (body: Record<string, unknown>) =>
       request<CreatePostResponse>('/api/showcase/publish', { method: 'POST', body: JSON.stringify(body) }),
-    // The composer's read of the creations chosen for one post, through the publish's own checks.
-    getPostCreationDraft: (generationIds: readonly string[]) =>
-      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({ generationIds: generationIds.join(',') })}`),
+    // The composer's read of the creations chosen for one post, through the publish's own checks. A
+    // project's editor asks as one: up to 50, and those it cannot hold are named (`leftOut`).
+    getPostCreationDraft: (generationIds: readonly string[], options: { project?: boolean } = {}) =>
+      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({
+        project: options.project ? '1' : undefined,
+        generationIds: generationIds.join(','),
+      })}`),
     /**
      * `idempotencyKey` is the composed post's key (`lib/post-create-key.ts`): the server makes the
      * post under it and answers a retry with that post, so a lost answer pressed again makes one.
@@ -2366,6 +2372,13 @@ export function createApiClient({
         /** Saved inputs asked for that are not in the recipe. */
         referencesNotCopied?: number;
       }>(`/api/posts/${postId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    // A project saved whole, in one request. The server copies the files of the shots added, so it
+    // may take the create's whole budget.
+    saveProject: (postId: string, body: ProjectEditBody) =>
+      request<SaveProjectResponse>(`/api/posts/${encodeURIComponent(postId)}/project`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }, POST_CREATE_REQUEST_OPTIONS),
     archivePost: (postId: string) =>
       request<{ success: boolean; archived: boolean }>(`/api/posts/${postId}/archive`, { method: 'POST' }),
     restorePost: (postId: string) =>

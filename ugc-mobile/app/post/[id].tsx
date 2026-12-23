@@ -749,7 +749,7 @@ function TextPostContent({
   // Menu rows for what the page is not showing: a details page it does not
   // have, a thread it is holding back.
   const excludeActions = [
-    ...(hasDetails ? [] : ['view-details']),
+    ...(hasDetails ? [] : ['view-details', 'view-shots']),
     ...(commentsHidden ? ['comment'] : []),
   ];
 

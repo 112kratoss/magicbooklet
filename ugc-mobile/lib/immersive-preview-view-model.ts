@@ -16,6 +16,7 @@ import {
 import { UNKNOWN_CREATOR_LABEL } from './hide-creator-label';
 import { formatCompactCount } from './home-view-model';
 import { formatReturnedCredits, type PostDetailsSection } from './post-details-view-model';
+import { PROJECT_WORDS, projectChipLabel, projectOfMedia } from './post-project-policy/post-project-policy';
 import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from './showcase-display';
 import { getShowcaseRemixAccess, type ShowcaseRemixAccess } from './showcase-remix-access';
@@ -133,6 +134,11 @@ export interface ImmersivePreviewItem {
   mediaUrl: string | null;
   mediaKind: 'image' | 'video' | null;
   mediaItems: ShowcaseMediaItem[];
+  /**
+   * A project's shots, where the read that drew this item brought them: a read by id does, a list
+   * brings the cover alone and Details reads the rest (`lib/use-project-shots.ts`).
+   */
+  projectShots?: ShowcaseMediaItem[];
   /** A slide that is words, or sound, rather than a picture or video. */
   previewKind?: 'text' | 'audio';
   /**
@@ -692,11 +698,14 @@ function showcaseToImmersiveItem(
   const textOnly = isTextOnlyShowcasePost(item);
   const creatorLabel = creatorHandle(item.creator.username, item.creator.name);
   const isSaved = Boolean(item.isSaved) || source === 'profile-saved';
-  const remixAccess = getShowcaseRemixAccess(item);
+  // A project is remixed a shot at a time (owner, 2026-12-23): its button opens the shots, each
+  // with a Remix of its own, whatever its cover shows.
+  const project = projectOfMedia(item.mediaItems);
+  const remixAccess = getShowcaseRemixAccess(project && item.projectShots ? { ...item, mediaItems: item.projectShots } : item);
   // A paid unlock is the one case that needs its own action: it opens a sheet
   // before anything is spent. A free one is claimed by the Remix tap itself.
-  const canUnlockRemix = remixAccess === 'paid-unlock';
-  const canRecreate = remixAccess === 'open' || remixAccess === 'free-unlock';
+  const canUnlockRemix = !project && remixAccess === 'paid-unlock';
+  const canRecreate = !project && (remixAccess === 'open' || remixAccess === 'free-unlock');
   // The server takes comments on public posts only.
   const canComment = item.visibility !== 'unlisted';
   // And saves of public posts only: no Save on a post shared by link. A save made while the post
@@ -721,6 +730,7 @@ function showcaseToImmersiveItem(
     mediaUrl: item.mediaUrl,
     mediaKind: item.mediaKind,
     mediaItems: getMediaItemsList(item.id, item.mediaUrl, item.mediaKind, item.mediaItems),
+    ...(project && item.projectShots ? { projectShots: item.projectShots } : {}),
     previewKind: textOnly ? 'text' : undefined,
     creatorLabel,
     creatorAvatar: item.creator.avatar,
@@ -754,7 +764,7 @@ function showcaseToImmersiveItem(
       // with no body, is still the post's story; the owner view reads it the
       // same way.
       body: item.body.trim() || item.description?.trim() || '',
-      categoryLabel: categoryLabel(item.category, item.postFormat),
+      categoryLabel: project ? projectChipLabel(project).text : categoryLabel(item.category, item.postFormat),
       sourceLabel: 'Showcase',
       toolLabel: item.sourceTool?.trim() || null,
       model: item.model ?? null,
@@ -793,7 +803,8 @@ function showcaseToImmersiveItem(
       'share',
       ...(canRecreate ? ['recreate'] : []),
       ...(canUnlockRemix ? ['unlock-remix'] : []),
-      'view-details',
+      // The details page, which a project's shots lead.
+      project ? 'view-shots' : 'view-details',
     ],
     disabledActions: {},
     recommendation: item.recommendation,
@@ -1094,6 +1105,8 @@ function ownerPostToImmersiveItem(
   const deleteActions = ['delete-post'];
   const activeGeneratedPostActions = isManualOwnerPost ? [] : ['recreate'];
   const mediaItems = getMediaItemsList(item.id, item.mediaUrl, item.mediaKind, item.mediaItems);
+  const project = projectOfMedia(mediaItems);
+  const detailsAction = project ? 'view-shots' : 'view-details';
   // A post of words has no file to save: the row only ever answered "No media file".
   const downloadActions = mediaItems.length ? ['download'] : [];
 
@@ -1106,6 +1119,7 @@ function ownerPostToImmersiveItem(
     mediaUrl: item.mediaUrl,
     mediaKind: item.mediaKind,
     mediaItems,
+    ...(project && item.projectShots ? { projectShots: item.projectShots } : {}),
     previewKind: textOnly ? 'text' : undefined,
     creatorLabel: owner.creatorLabel,
     creatorAvatar: owner.creatorAvatar ?? null,
@@ -1139,7 +1153,7 @@ function ownerPostToImmersiveItem(
       title,
       prompt: item.prompt?.trim() ?? '',
       body: item.body?.trim() || item.description?.trim() || '',
-      categoryLabel: categoryLabel(item.category, item.postFormat),
+      categoryLabel: project ? projectChipLabel(project).text : categoryLabel(item.category, item.postFormat),
       sourceLabel: item.sourceLabel?.trim() || 'Post',
       toolLabel: item.sourceLabel?.trim() || null,
       creatorLabel: owner.creatorLabel,
@@ -1164,8 +1178,8 @@ function ownerPostToImmersiveItem(
     archivedAt: item.archivedAt ?? null,
     visibility: item.visibility,
     availableActions: item.archivedAt
-      ? ['restore', ...deleteActions, 'share', ...downloadActions, 'view-details']
-      : ['edit-post', 'change-visibility', 'archive', ...deleteActions, 'share', ...downloadActions, ...activeGeneratedPostActions, 'view-details'],
+      ? ['restore', ...deleteActions, 'share', ...downloadActions, detailsAction]
+      : ['edit-post', 'change-visibility', 'archive', ...deleteActions, 'share', ...downloadActions, ...activeGeneratedPostActions, detailsAction],
     disabledActions: item.archivedAt
       ? {
           'edit-post': 'This post is archived',
@@ -1187,6 +1201,7 @@ function showcaseBadge(item: ShowcaseFeedItem, viewerUserId: string | null) {
   if (item.asset?.viewerHasUnlocked) return 'Unlocked';
   if (item.asset?.accessMode === 'free') return FREE_RECIPE_LABEL;
   if (item.asset) return formatUnlockCreditPrice(item.asset.priceUsdCents);
+  if (projectOfMedia(item.mediaItems)) return PROJECT_WORDS.project;
   if (getShowcaseRemixAccess(item) === 'open') return 'Remix';
   // A text post is "Text", beside Image, Video and Motion (decision 10,
   // 2026-10-17); "Prompt" names a real prompt only.
@@ -1199,6 +1214,7 @@ function showcaseBadge(item: ShowcaseFeedItem, viewerUserId: string | null) {
 function ownerPostBadge(item: OwnerPostListItem) {
   if (item.bundle?.accessMode === 'free') return FREE_RECIPE_LABEL;
   if (item.bundle?.accessMode === 'paid') return 'Paid recipe';
+  if (projectOfMedia(item.mediaItems)) return PROJECT_WORDS.project;
   if (item.category === 'text' || item.postFormat === 'text') return 'Text';
   if (item.mediaKind === 'video' || item.category === 'video') return 'Video';
   return 'Post';

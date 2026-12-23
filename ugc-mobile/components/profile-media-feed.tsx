@@ -599,6 +599,9 @@ export function ProfileMediaFeedScreen() {
       case 'view-details':
         openItem(item);
         return;
+      case 'view-shots':
+        openItem(item, { initialPage: 'details' });
+        return;
       case 'recreate':
       case 'unlock-remix':
         recreateItem(item);

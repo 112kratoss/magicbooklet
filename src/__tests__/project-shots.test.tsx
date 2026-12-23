@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ProjectShots, { type ProjectShotsProps } from '@/app/showcase/[id]/ProjectShots';
-import { addressWithShot, promptOfShot, shotGridRatio, shotOfAddress } from '@/app/showcase/[id]/project-shots';
+import { addressWithShot, shotGridRatio, shotOfAddress } from '@/app/showcase/[id]/project-shots';
 import type { PostResourceItem } from '@/lib/post-resource-bundles';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
+import { promptOfShot } from '../../ugc-mobile/lib/post-project-policy/project-page';
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => routerMock }));

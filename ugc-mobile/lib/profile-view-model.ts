@@ -26,6 +26,7 @@ import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import type { WarmImage } from './media-image-warmup';
 import { mediaItemAspectRatio } from './media-zoom-transition';
 import { POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
+import { projectOfMedia, type ProjectSummary } from './post-project-policy/post-project-policy';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from './pricing';
 import { creationSelectionRefusal, MULTI_CREATION_WORDS } from './multi-creation-post-policy/multi-creation-post-policy';
 import { postViewCountLabels, type ViewCountLabels } from './view-count/view-count';
@@ -81,6 +82,8 @@ export interface ProfileMediaCard {
    * it, and the details slide lists them all.
    */
   outputCount?: number | null;
+  /** On a project's tile, what its count says of it; null on any other post. */
+  project?: ProjectSummary | null;
   badge?: string;
   detailLabel?: string;
   statusLabel?: string;
@@ -630,6 +633,7 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
     previewExpiresAt: descriptor?.expiresAt ?? null,
     previewStatus: descriptor?.status ?? primaryMedia?.previewStatus ?? (previewUrl ? 'ready' : 'pending'),
     mediaKind: item.mediaKind,
+    project: projectOfMedia(item.mediaItems),
     previewKind: isTextPost ? 'text' : undefined,
     previewText,
     previewState: getProfilePreviewState({
@@ -710,6 +714,7 @@ export function showcaseToSavedProfileMediaCard(item: ShowcaseFeedItem): Profile
     // Read exactly as the reel reads its first slide, which is this media: the
     // zoom out of this tile lands where the reel draws it.
     aspectRatio: mediaItemAspectRatio(primaryMedia),
+    project: projectOfMedia(item.mediaItems),
     // Saved tiles open the reel, which lists them as a saved post.
     post: buildImmersiveShowcaseItems('profile-saved', [item])[0] ?? null,
     previewKind: isTextPost ? 'text' : undefined,

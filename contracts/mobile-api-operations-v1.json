@@ -502,6 +502,11 @@
       "path": "/api/posts/:postId",
       "auth": "required"
     },
+    "saveProject": {
+      "method": "PUT",
+      "path": "/api/posts/:postId/project",
+      "auth": "required"
+    },
     "archivePost": {
       "method": "POST",
       "path": "/api/posts/:postId/archive",
