@@ -576,7 +576,7 @@ async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, 
   const retryAfterSeconds = Math.max(1, Math.ceil((resetAt.getTime() - now) / 1000));
   return toolFailure(
     MCP_ERROR_CODES.RATE_LIMITED,
-    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app. If this is a retry of a run that may have started, check list_creations.`,
+    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app. If this repeats a call that never answered, its run may have started: check list_creations before you start another.`,
     {
       retry_after_seconds: retryAfterSeconds,
       reset_at: resetAt.toISOString(),
@@ -846,6 +846,13 @@ const quoteGenerationTool = defineTool({
 const INPUT_LENGTH_WORDS =
   'A clip or track\'s length in seconds. Required where get_model marks the slot durationMetadata "required", as most models that take reference videos do: the run is refused without it, whatever the quote was given. Where you cannot tell it exactly, send your best estimate: the file is measured, and a length that raises the price is answered COST_CHANGED with measured_inputs.';
 
+/**
+ * Closes each answer that asks for a changed call, and so for a new key. The answer speaks for its
+ * own call: a run an earlier call started before its answer was lost may be live and charged, and
+ * under a new key it would be paid for twice.
+ */
+const LOST_CALL_WORDS = 'If an earlier call for this run never answered, look for its run with list_creations before that.';
+
 const CREATE_MEDIA_INPUT = z.object({
   slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
   kind: INPUT_KIND,
@@ -865,7 +872,7 @@ const createMediaTool = defineTool({
     'Start an image, video or motion run with the creator\'s own credits.',
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
-    'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. A call that was refused or answered COST_CHANGED started nothing, so the changed call gets a new key.',
+    'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or UNAVAILABLE, there may be a run: repeat the call unchanged, every url in it as it was, and if that is refused look with list_creations before you start another.',
     'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
@@ -886,7 +893,7 @@ const createMediaTool = defineTool({
     inputs: z.array(CREATE_MEDIA_INPUT).max(64).optional(),
     source_generation_id: z.uuid().optional().describe('The creation this run remixes, when it is one.'),
     expected_cost_credits: z.int().min(0).describe('The cost_credits quote_generation gave for this run. The run is refused, not charged more, if the price is higher now.'),
-    idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), so one you changed after a refusal or COST_CHANGED needs a new key.'),
+    idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), a url signed again included. One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out.'),
   }),
   async handle(args, context) {
     const { services } = context;
@@ -983,8 +990,8 @@ const createMediaTool = defineTool({
       return toolFailure(
         MCP_ERROR_CODES.COST_CHANGED,
         fresh === null
-          ? `The price of this run is no longer the ${credits(args.expected_cost_credits)} you confirmed. Nothing was charged. Call quote_generation again, confirm the new price with the person, then create again with it and a new idempotency_key.`
-          : `This run now costs ${credits(fresh)}, not the ${credits(args.expected_cost_credits)} you confirmed. Nothing was charged. Confirm the new price with the person, then call create_media again with expected_cost_credits ${fresh} and a new idempotency_key.`,
+          ? `The price of this run is no longer the ${credits(args.expected_cost_credits)} you confirmed. This call charged nothing. Call quote_generation again, confirm the new price with the person, then create again with it and a new idempotency_key. ${LOST_CALL_WORDS}`
+          : `This run now costs ${credits(fresh)}, not the ${credits(args.expected_cost_credits)} you confirmed. This call charged nothing. Confirm the new price with the person, then call create_media again with expected_cost_credits ${fresh} and a new idempotency_key. ${LOST_CALL_WORDS}`,
         {
           expected_cost_credits: args.expected_cost_credits,
           cost_credits: fresh,
@@ -1008,22 +1015,26 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message} Nothing was started. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key.`,
+        `${message} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }
     if (code === 'CATALOG_CHANGED') {
-      return toolFailure('CATALOG_CHANGED', `${message} Call list_models again, quote again from its revision, and create with that revision and a new idempotency_key.`);
+      return toolFailure('CATALOG_CHANGED', `${message} Call list_models again, quote again from its revision, and create with that revision and a new idempotency_key. ${LOST_CALL_WORDS}`);
     }
     if (code === 'MODEL_UNAVAILABLE') {
       return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${message} Call list_models for the models on offer.`, { catalog_error: code });
     }
     if (code === 'IDEMPOTENCY_KEY_REUSED') {
-      // The earlier call may be one whose answer was lost, and a new key would then pay for its run twice.
-      return toolFailure(code, `${message} This call started nothing. If the earlier call was refused or answered COST_CHANGED, send this one with a new idempotency_key. If its answer never came, it may have started a run: look with list_creations first.`);
+      // Raised before the start looks for a run under the key, so whether there is one is not known here.
+      return toolFailure(code, `${message} This call started nothing. If the first call with this key was refused or answered COST_CHANGED, send this one with a new idempotency_key. If that first call never answered, it may have started a run: send it again exactly as it was, every url included, or look with list_creations, before you start another.`);
+    }
+    if (code === 'GENERATION_START_IN_PROGRESS' || code === 'submission_pending') {
+      const generationId = stringOrNull(result.body.generationId);
+      return toolFailure(code.toUpperCase(), `${message} The run may be live and charged, and a new idempotency_key could pay for a second one: ${generationId ? `follow it with get_generation (generation_id ${generationId})` : 'send exactly this call again with the same idempotency_key in a moment'}.`, generationId ? { generation_id: generationId } : {});
     }
     if (result.status >= 500 || code === 'provider_unavailable' || code === 'GENERATION_SERVICE_UNAVAILABLE' || code === 'GENERATION_ADAPTER_UNAVAILABLE') {
-      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} Try again in a moment; repeating exactly this call with the same idempotency_key is safe.`, { start_error: code });
+      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} A run may have been started all the same. Try again in a moment by repeating exactly this call with the same idempotency_key: a new one could pay for a second run.`, { start_error: code });
     }
     return toolFailure(code.toUpperCase(), message, {
       ...(isRecord(result.body.fieldErrors) ? { field_errors: result.body.fieldErrors } : {}),

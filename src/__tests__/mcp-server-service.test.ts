@@ -864,7 +864,7 @@ describe('create_media', () => {
     expect(toolFailureCode(refused)).toBe('COST_CHANGED');
     expect(structured(refused).error).toMatchObject({ expected_cost_credits: 19, cost_credits: 25 });
     expect(text(refused)).toContain('25 credits');
-    expect(text(refused)).toContain('Nothing was charged');
+    expect(text(refused)).toContain('This call charged nothing');
     expect(text(refused)).toContain('expected_cost_credits 25 and a new idempotency_key.');
     // The fresh price is quoted for the run as the agent described it.
     expect(createGenerationModelQuote).toHaveBeenCalledTimes(1);
@@ -889,15 +889,23 @@ describe('create_media', () => {
       await answered(409, { code: 'REFERENCE_DURATION_CHANGED', error: 'Longer.', costCredits: 31, quotedCostCredits: 19, inputs: [] }),
       await answered(422, { code: 'INVALID_GENERATION_REQUEST', error: 'Invalid generation request.' }),
       await answered(409, { code: 'CATALOG_CHANGED', error: 'The catalog changed.' }),
-    ]) expect(words).toMatch(/ a new idempotency_key\.$/u);
+    ]) {
+      // The answer speaks for its own call: one whose answer was lost may have a live, charged run.
+      expect(words).toMatch(/ a new idempotency_key\. If an earlier call for this run never answered, look for its run with list_creations before that\.$/u);
+      expect(words).not.toMatch(/Nothing was (?:charged|started)/u);
+    }
     // The same call again is another matter, and keeps its key.
-    expect(await answered(503, { code: 'provider_unavailable', error: 'Busy.' })).toMatch(/repeating exactly this call with the same idempotency_key is safe/u);
+    expect(await answered(503, { code: 'provider_unavailable', error: 'Busy.' })).toMatch(/A run may have been started all the same\. .* repeating exactly this call with the same idempotency_key: a new one could pay for a second run/u);
     // A key taken by a call whose answer never came may already have a run under it.
     const reused = await answered(409, { code: 'IDEMPOTENCY_KEY_REUSED', error: 'This key was used for another request.' });
-    expect(reused).toMatch(/refused or answered COST_CHANGED, send this one with a new idempotency_key/u);
-    expect(reused).toMatch(/may have started a run: look with list_creations first/u);
+    expect(reused).toMatch(/If the first call with this key was refused or answered COST_CHANGED, send this one with a new idempotency_key/u);
+    expect(reused).toMatch(/never answered, it may have started a run: send it again exactly as it was, every url included, or look with list_creations, before you start another/u);
+    // A run still starting, or not yet confirmed, is never a reason for a new key.
+    expect(await answered(409, { code: 'GENERATION_START_IN_PROGRESS', error: 'Already starting.' })).toMatch(/could pay for a second one: send exactly this call again with the same idempotency_key in a moment/u);
+    expect(await answered(409, { code: 'submission_pending', error: 'Not confirmed.', generationId: GENERATION_ID })).toContain(`follow it with get_generation (generation_id ${GENERATION_ID})`);
+    expect(tool('create_media').description).toMatch(/When the first call with a key is refused or answered COST_CHANGED it started nothing.*If no answer came, or UNAVAILABLE, there may be a run: repeat the call unchanged/u);
     const field = tool('create_media').inputSchema.shape.idempotency_key as z.ZodType;
-    expect(field.description).toMatch(/one you changed after a refusal or COST_CHANGED needs a new key/u);
+    expect(field.description).toMatch(/One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged/u);
   });
 
   it('says a file’s length is required where the catalog refuses a run without it', () => {

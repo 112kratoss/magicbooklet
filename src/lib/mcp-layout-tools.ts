@@ -639,6 +639,13 @@ const CLIP_MODEL_ID = LAYOUT_DOCUMENTED_MODEL_IDS[0]!;
 const CLIP_PROMPT_OPENING = layoutRoleLines(layoutGrammarForModel(CLIP_MODEL_ID)!);
 
 /**
+ * A clip's length as a start measures it: to the hundredth, half up, which is how ffmpeg prints it
+ * (`probeMediaDurationSeconds`). Given as frames over frame rate, 99 frames at 24 a second would be
+ * quoted at 4.125 s and priced at 4.13, and the person asked twice for one credit.
+ */
+export const measuredClipSeconds = (seconds: number): number => Math.floor((Math.round(seconds * 1e6) + 5_000) / 1e4) / 100;
+
+/**
  * How a run takes the clip, said in both halves of the answer, since a client may show its model
  * either. Each part is one a run goes wrong without: create_media prices a run before it measures a
  * file, so a clip sent with no length is refused after the person's yes; a length or shape left out
@@ -699,20 +706,21 @@ const getLayoutExportTool = defineTool({
       return toolSuccess('The clip was made and is no longer stored: a run used it, or it lay unused too long. Request it again.', { ...facts, reason: 'clip_gone' });
     }
     const { export: made } = clip;
-    const about = runWords(made);
+    const durationS = measuredClipSeconds(made.durationS);
+    const about = runWords({ durationS, aspect: made.aspect });
     return toolSuccess(
       [
-        `The clip is made: shot ${made.shotId}, ${made.durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
+        `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
         about,
         `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
         `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored.`,
       ].join('\n'),
       {
         ...facts,
-        input: { kind: 'video', url: clip.url, storage_path: made.clipPath, duration_seconds: made.durationS },
+        input: { kind: 'video', url: clip.url, storage_path: made.clipPath, duration_seconds: durationS },
         about_run: about,
         kind: 'video',
-        duration_s: made.durationS,
+        duration_s: durationS,
         fps: made.fps,
         aspect: made.aspect,
         width: made.width,

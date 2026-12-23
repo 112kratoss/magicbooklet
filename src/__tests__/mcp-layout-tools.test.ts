@@ -1,4 +1,9 @@
 // @vitest-environment node
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -14,7 +19,7 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import * as shotReport from '@/lib/layout-shot-report';
-import { LAYOUT_AXES_WORDS, LAYOUT_EXPORT_WAIT_MAX_SECONDS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
+import { LAYOUT_AXES_WORDS, LAYOUT_EXPORT_WAIT_MAX_SECONDS, MCP_LAYOUT_TOOLS, measuredClipSeconds } from '@/lib/mcp-layout-tools';
 import {
   MCP_GENERATION_WAIT_MAX_SECONDS,
   MCP_POSTS_SERVER_INSTRUCTIONS,
@@ -30,6 +35,8 @@ import {
 import { MCP_RESULT_CHARACTER_CAP } from '@/lib/mcp-tool-results';
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
 import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
+import { getFfmpegPath } from '@/lib/video-poster';
+import { probeVideoFile } from '@/lib/video-rendition';
 
 import {
   LAYOUT_TEST_PROJECT as LAYOUT,
@@ -543,6 +550,37 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(input).toMatchObject({ slot: 'videoReferences', kind: 'video', url: 'https://signed.test/clip', storagePath: path, durationSeconds: 7 });
     // The run copies the file from there only where the path is its creator's own staged one.
     expect(parseCanonicalStorageLocation(input!.storagePath ?? '', { allowedBuckets: ['uploads'], ownerUserId: USER })).toMatchObject({ bucket: 'uploads' });
+  });
+
+  it('has the length a start measures, so a yes to its price is asked for once', async () => {
+    const made = (durationS: number) => waiting([{ status: 'done', export_id: REVISION }], {
+      kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600,
+      export: { shotId: 'sh1', durationS, fps: 24, aspect: '16:9', width: 1920, height: 1080, clipBytes: 900, clipPath: `uploads/${USER}/clip.mp4` },
+    });
+    // 99 frames at 24 a second.
+    const { data } = await made(4.125).wait();
+    expect(data).toMatchObject({ duration_s: 4.13, input: { duration_seconds: 4.13 } });
+    expect(data.about_run).toContain('reference_video_durations_seconds [4.13]');
+
+    // The rounding is the measurement's own, read off real files by the parser a start's probe uses.
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'layout-clip-length-'));
+    try {
+      for (const [frames, fps] of [[99, 24], [101, 24], [107, 24], [133, 30], [103, 25]] as const) {
+        const file = path.join(folder, `${frames}-${fps}.mp4`);
+        execFileSync(getFfmpegPath(), ['-v', 'error', '-f', 'lavfi', '-i', `color=gray:s=64x36:r=${fps}`, '-frames:v', String(frames), file]);
+        expect(measuredClipSeconds(frames / fps), `${frames} frames at ${fps}`).toBe((await probeVideoFile(file)).durationSeconds);
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+
+    const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
+    const cost = (seconds: number) => quoteGenerationModel({
+      kind: 'video', modelId: 'seedance-2-5', schemaVersion: 3, settings: { duration: 4, aspectRatio: '16:9', resolution: '1080p' },
+      catalogRevision: catalog.revision, inputCounts: { videos: 1 }, inputMetadata: { referenceVideoDurationsSeconds: [seconds] },
+    }, { catalog }).costCredits;
+    // Quoted by its frames, this clip would have cost a credit more once it was measured.
+    expect(cost(4.13)).toBe(cost(4.125) + 1);
   });
 
   it('never ends without saying what to do: the studio to open, or the person to ask', async () => {
