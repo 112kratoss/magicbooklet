@@ -3,7 +3,7 @@ import { getActiveRequestTrace } from '@/lib/request-trace';
 import { recordProviderDependencyEvent } from '@/lib/provider-dependency-telemetry';
 import { recordProviderFetchAttempt } from '@/lib/provider-fetch-attempts';
 import { withRequestTrace } from '@/lib/request-trace';
-import { ABANDONED_SLOW_REQUEST, PROVIDER_SLOW_CALL_AFTER_MS } from '@/lib/provider-dependency-rules';
+import { ABANDONED_SLOW_REQUEST, AnsweredElsewhere, PROVIDER_SLOW_CALL_AFTER_MS } from '@/lib/provider-dependency-rules';
 
 export const PROVIDER_TASK_CREATE_TIMEOUT_MS = 30_000;
 export const PROVIDER_INTERACTIVE_REQUEST_TIMEOUT_MS = 30_000;
@@ -295,9 +295,9 @@ async function fetchWithTelemetry({
       // Let go by a caller that no longer needs the answer. One that had run past
       // the slow line was a hang another request covered: it is kept as a timeout
       // under its own name, as the hang was before; a quicker one is nothing the
-      // provider did.
+      // provider did, and nor is one that lost to a different model.
       const durationMs = performance.now() - startedAtMs;
-      if (durationMs >= PROVIDER_SLOW_FETCH_WARNING_MS) {
+      if (durationMs >= PROVIDER_SLOW_FETCH_WARNING_MS && !(cancelSignal.reason instanceof AnsweredElsewhere)) {
         emitProviderFetchTelemetry(createProviderFetchTelemetryEvent({
           input: target,
           init: requestInit,
