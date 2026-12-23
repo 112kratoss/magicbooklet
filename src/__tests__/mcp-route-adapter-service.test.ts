@@ -545,6 +545,8 @@ describe('the posting-only MCP route', () => {
     const tools = (await listed.json()).result.tools as Array<{ name: string; title?: string; description?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((tool) => tool.name).sort()).toEqual(mcpToolsFor('posts').map((tool) => tool.name).sort());
     expect(tools).toHaveLength(6);
+    // Schemas included: what a run needs of a key or a file's length is no word of this server's.
+    expect(JSON.stringify(tools)).not.toMatch(/idempotency_key|COST_CHANGED|duration_seconds|durationMetadata/u);
     for (const tool of tools) {
       expect(tool.title, tool.name).toBeTruthy();
       expect(tool.description, tool.name).not.toMatch(/create_media|quote_generation|enhance_prompt|list_models|get_model|get_generation/u);
