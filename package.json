@@ -71,7 +71,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc --project tsconfig.scripts.json --noEmit",
-    "typecheck:tests": "tsc --project tsconfig.tests.json --noEmit",
+    "typecheck:tests": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --project tsconfig.tests.json --noEmit",
     "test": "vitest run",
     "test:quiet": "vitest run --reporter=dot --silent=passed-only",
     "test:e2e": "playwright test",
