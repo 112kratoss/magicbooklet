@@ -181,8 +181,8 @@ describe('the screen of a shot', () => {
     expect(all('redirect')[0]!.props.href).toBe(`/post/${POST}`);
   });
 
-  // Seen on the iPhone: the post's page had an older copy of its own and went on to the reel, which no
-  // longer has the project and opened on somebody else's post.
+  // Seen on the iPhone: it went on to the post's page, which had an older copy of its own and opened a
+  // reel that no longer has the project, on another post.
   it('goes back to the page it was pressed on, which says what became of the project', async () => {
     state.auth.api.getShowcasePost.mockResolvedValue(answer());
     await open({ shot: '2', surface: 'feed' });
