@@ -60,7 +60,8 @@ export function ProjectFinalCut({ finalCut, disabled, width }: {
               </View>
             ) : null}
             <View style={{ flex: 1, minWidth: 0 }}>
-              <AppText variant="label" numberOfLines={1}>{cut.view.name ?? PROJECT_WORDS.finalCut}</AppText>
+              {/* Not the file's name, which a phone gives as "304.mp4" or "IMG_0003". */}
+              <AppText variant="label" numberOfLines={1}>{PROJECT_WORDS.finalCut}</AppText>
               {standing(cut) ? (
                 <AppText variant="caption" color="muted" style={{ fontVariant: ['tabular-nums'] }}>{standing(cut)}</AppText>
               ) : null}
@@ -113,7 +114,8 @@ export function ProjectFinalCut({ finalCut, disabled, width }: {
               ? <ActivityIndicator color={theme.colors.muted} />
               : <Clapperboard size={appTheme.icon.feature} color={theme.colors.muted} />}
           </View>
-          <AppText variant="label" style={{ marginTop: 6 }}>{PROJECT_WORDS.addFinalCut}</AppText>
+          {/* As wide as the box: in one its own width, Android wrapped the last word out of sight. */}
+          <AppText variant="label" style={{ marginTop: 6, alignSelf: 'stretch', textAlign: 'center' }}>{PROJECT_WORDS.addFinalCut}</AppText>
           <AppText variant="caption" color="muted" style={{ textAlign: 'center' }}>{PROJECT_WORDS.finalCutHint}</AppText>
           <AppText variant="caption" color="faint" style={{ textAlign: 'center' }}>{PROJECT_WORDS.finalCutFiles}</AppText>
         </Pressable>

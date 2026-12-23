@@ -16,7 +16,7 @@ import {
 import { UNKNOWN_CREATOR_LABEL } from './hide-creator-label';
 import { formatCompactCount } from './home-view-model';
 import { formatReturnedCredits, type PostDetailsSection } from './post-details-view-model';
-import { PROJECT_WORDS, projectChipLabel, projectOfMedia } from './post-project-policy/post-project-policy';
+import { PROJECT_WORDS, projectOfMedia } from './post-project-policy/post-project-policy';
 import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from './showcase-display';
 import { getShowcaseRemixAccess, type ShowcaseRemixAccess } from './showcase-remix-access';
@@ -764,7 +764,7 @@ function showcaseToImmersiveItem(
       // with no body, is still the post's story; the owner view reads it the
       // same way.
       body: item.body.trim() || item.description?.trim() || '',
-      categoryLabel: project ? projectChipLabel(project).text : categoryLabel(item.category, item.postFormat),
+      categoryLabel: project ? PROJECT_WORDS.project : categoryLabel(item.category, item.postFormat),
       sourceLabel: 'Showcase',
       toolLabel: item.sourceTool?.trim() || null,
       model: item.model ?? null,
@@ -1153,7 +1153,7 @@ function ownerPostToImmersiveItem(
       title,
       prompt: item.prompt?.trim() ?? '',
       body: item.body?.trim() || item.description?.trim() || '',
-      categoryLabel: project ? projectChipLabel(project).text : categoryLabel(item.category, item.postFormat),
+      categoryLabel: project ? PROJECT_WORDS.project : categoryLabel(item.category, item.postFormat),
       sourceLabel: item.sourceLabel?.trim() || 'Post',
       toolLabel: item.sourceLabel?.trim() || null,
       creatorLabel: owner.creatorLabel,

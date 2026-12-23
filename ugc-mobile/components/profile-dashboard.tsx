@@ -1944,10 +1944,11 @@ function ProfileMediaTile({
       >
         <ProfileGalleryPreview item={item} height={height} watchdog={mediaWatchdog} />
         {/* The shade keeps the corner marks legible over a picture. An audio
-            or text plate has no picture, and under the shade its own words went
-            grey. A Saved tile keeps it: its like count is plain type over the
-            tile, with no chip of its own, and was white on a white plate. */}
-        {item.previewKind === 'audio' || (item.previewKind === 'text' && !isSavedTile) ? null : (
+            or text plate has no picture, nor has a cover on its way, and under
+            the shade its own words went grey. A Saved tile keeps it: its like
+            count is plain type over the tile, with no chip of its own, and was
+            white on a white plate. */}
+        {item.isCoverOnItsWay || item.previewKind === 'audio' || (item.previewKind === 'text' && !isSavedTile) ? null : (
           <LinearGradient
             colors={[hexWithAlpha(mediaColors.mediaGround, 0), hexWithAlpha(mediaColors.mediaGround, 0.16), mediaColors.mediaScrimStrong]}
             locations={[0, 0.48, 1]}
@@ -2273,6 +2274,10 @@ function ProfileGalleryPreview({
     );
   }
 
+  if (item.isCoverOnItsWay) {
+    return <ProfileCoverOnItsWay label={item.previewStatusLabel} height={height} />;
+  }
+
   if (item.mediaKind === 'video' && item.mediaUrl) {
     return <ProfileVideoFallback item={item} height={height} />;
   }
@@ -2357,6 +2362,20 @@ function ProfileTextPreview({ item, height }: { item: ProfileMediaCard; height: 
           lineHeight: TEXT_POST_PLATE_BODY_LINE_HEIGHT,
         })}
       />
+    </View>
+  );
+}
+
+/** A project's tile until its cover is made (`useProjectCoverRefresh`), under the count in its corner. */
+function ProfileCoverOnItsWay({ label, height }: { label: string | undefined; height: number }) {
+  const theme = useAppTheme();
+  return (
+    <View
+      testID="profile-cover-on-its-way"
+      style={{ height, alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 36, paddingHorizontal: 8, backgroundColor: theme.colors.surfaceInset }}
+    >
+      <ActivityIndicator size="small" color={theme.colors.muted} />
+      <Text numberOfLines={1} style={{ alignSelf: 'stretch', textAlign: 'center', color: theme.colors.muted, fontSize: 11, fontWeight: '800' }}>{label}</Text>
     </View>
   );
 }

@@ -11,7 +11,6 @@ export interface FinalCutView {
   mediaKind: 'image' | 'video';
   url: string;
   posterUrl: string | null;
-  name: string | null;
   durationSeconds: number | null;
 }
 
@@ -96,7 +95,6 @@ export function useFinalCut(initial: SavedFinalCut | null) {
         mediaKind: isClip ? 'video' : 'image',
         url: file.uri,
         posterUrl: null,
-        name: file.fileName ?? null,
         durationSeconds: isClip ? assetDurationSeconds(file.duration) : null,
       });
     }).catch((error: unknown) => {

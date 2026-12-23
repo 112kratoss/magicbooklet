@@ -988,12 +988,18 @@ function CreatorTabs({ activeTab, data, onChange }: { activeTab: CreatorProfileT
     unlocks: data.stats?.unlocks ?? null,
     tools: data.stats?.toolsUsed.length ?? null,
   };
-  const options = creatorProfileTabs(data.stats, activeTab).map((tab) => {
+  const { fontScale } = useWindowDimensions();
+  const tabs = creatorProfileTabs(data.stats, activeTab);
+  // Four tabs and their counts take a phone's whole width: each has the room its words need, and
+  // larger text leaves the counts to be spoken.
+  const isFull = tabs.length > 3;
+  const options = tabs.map((tab) => {
     const count = counts[tab.id];
-    return { value: tab.id, label: count === null ? tab.label : `${tab.label} ${formatCompactCount(count)}` };
+    const counted = count === null ? tab.label : `${tab.label} ${formatCompactCount(count)}`;
+    return { value: tab.id, label: isFull && fontScale > 1.1 ? tab.label : counted, accessibilityLabel: counted };
   });
 
-  return <SegmentedControl role="tab" options={options} value={activeTab} onChange={onChange} />;
+  return <SegmentedControl role="tab" fill={isFull ? 'by-content' : true} options={options} value={activeTab} onChange={onChange} />;
 }
 
 function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeVideoPreview: boolean; item: ShowcaseFeedItem; onPress: (zoom: AppleZoomOpen | null) => void; width: number }) {

@@ -14,6 +14,7 @@ import { env } from '@/lib/env';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { creationItemLabel, remixWithModelLabel } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import {
   PROJECT_WORDS,
@@ -54,10 +55,12 @@ export function ShotViewer(props: {
   onClose: () => void;
   onIndexChange?: (index: number) => void;
 }) {
-  useNavigationBarSurface('dark');
+  // Not under a screen opened over it, which brings its own bars.
+  const isFocused = useIsFocused();
+  useNavigationBarSurface(isFocused ? 'dark' : null);
   return (
     <ThemeScope scheme="dark">
-      <StatusBar style="light" />
+      {isFocused ? <StatusBar style="light" /> : null}
       <ShotPager {...props} />
     </ThemeScope>
   );
@@ -231,7 +234,8 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
       />
 
       {barHeight > 0 ? (
-        <View style={{ height: barHeight, paddingTop: appTheme.spacing.gap, paddingHorizontal: appTheme.spacing.screen }}>
+        // It grows with its button, which takes two lines at the largest text sizes.
+        <View style={{ minHeight: barHeight, paddingVertical: appTheme.spacing.gap, paddingBottom: appTheme.spacing.gap + insets.bottom, paddingHorizontal: appTheme.spacing.screen }}>
           {remixButton}
         </View>
       ) : null}

@@ -91,7 +91,6 @@ export default function ProjectScreen() {
               mediaKind: cut.mediaKind,
               url: getShowcasePlaybackUrl(cut),
               posterUrl: cut.mediaKind === 'video' ? cut.previewUrl ?? null : null,
-              name: null,
               durationSeconds: cut.durationSeconds ?? null,
             },
           } : null,

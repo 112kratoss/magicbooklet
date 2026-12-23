@@ -1,6 +1,6 @@
 import { GripVertical, ImageIcon, Play, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Text, TextInput, useWindowDimensions, View, type AccessibilityActionEvent, type ScrollView } from 'react-native';
+import { Keyboard, Platform, Text, TextInput, useWindowDimensions, View, type AccessibilityActionEvent, type ScrollView } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
@@ -58,6 +58,8 @@ const PICTURES: Record<ShotFrame, { width: number; height: number }> = {
 const ROW_GAP = 8;
 /** Larger text makes the rows taller, up to here. */
 const MAX_FONT_SCALE = 1.5;
+/** Where a title nobody is writing in rests on Android, which else shows the end of one too long for its field. */
+const TITLE_START = { start: 0, end: 0 };
 const SLIDE = { duration: 180, easing: Easing.out(Easing.cubic) };
 /** The longest a frame may count for: a stall must not throw the page. */
 const LONGEST_FRAME_MS = 48;
@@ -186,8 +188,14 @@ function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, on
   }, []);
   const goOn = useCallback((index: number) => {
     const next = shots[index + 1];
-    if (next) inputsRef.current.get(next.key)?.focus();
-    else Keyboard.dismiss();
+    if (!next) {
+      Keyboard.dismiss();
+      return;
+    }
+    const input = inputsRef.current.get(next.key);
+    input?.focus();
+    // It rests on its start there (`TITLE_START`), and is written on from its end.
+    if (Platform.OS === 'android') input?.setSelection(next.title.length, next.title.length);
   }, [shots]);
 
   // Shots just added come into view at the end of the list, which may be thirty rows down.
@@ -278,6 +286,7 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
   onRemove: (key: string) => void;
 }) {
   const theme = useAppTheme();
+  const [isWriting, setIsWriting] = useState(false);
   const { key } = shot;
   const { places, laidOut, held, raised, heldTop, finger, grab, offset, follow, take, letGo } = drag;
   const y = useSharedValue(index * step);
@@ -401,6 +410,9 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
             accessibilityLabel={`Title of ${shotPlaceLabel(index, total).toLowerCase()}`}
             returnKeyType={index + 1 < total ? 'next' : 'done'}
             submitBehavior="submit"
+            selection={Platform.OS === 'android' && !isWriting ? TITLE_START : undefined}
+            onFocus={() => setIsWriting(true)}
+            onBlur={() => setIsWriting(false)}
             onSubmitEditing={() => onNext(index)}
             style={{ height: field, padding: 0, color: theme.colors.text, ...fieldTypeStyle('bodySm'), fontWeight: '700' }}
           />

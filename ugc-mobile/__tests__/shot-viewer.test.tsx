@@ -16,9 +16,11 @@ const state = vi.hoisted(() => ({
   remixShot: vi.fn(),
   isReduced: false,
   os: 'ios',
+  isFocused: true,
+  barSurface: vi.fn(),
 }));
 
-vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
+vi.mock('expo-status-bar', () => ({ StatusBar: (props: MockProps) => React.createElement('status-bar', props) }));
 vi.mock('react-native', () => ({
   // The pages a real list mounts before it is scrolled: its first set, from its first index.
   FlatList: ({ ref, data, renderItem, initialScrollIndex, initialNumToRender, ...props }: MockProps & {
@@ -40,7 +42,8 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('@/lib/use-content-frame', () => ({ useScreenSideInsets: () => ({ left: 0, right: 0 }) }));
 vi.mock('@/lib/motion', () => ({ useReducedMotion: () => state.isReduced }));
 vi.mock('@/lib/platform-glyphs', () => ({ BackGlyph: 'back', ShareGlyph: 'share' }));
-vi.mock('@/lib/system-bars', () => ({ useNavigationBarSurface: () => undefined }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => state.isFocused }));
+vi.mock('@/lib/system-bars', () => ({ useNavigationBarSurface: state.barSurface }));
 vi.mock('lucide-react-native', () => ({ Lock: 'lock', Repeat2: 'repeat' }));
 vi.mock('@/components/media-preview', () => ({ StableMediaImage: (props: MockProps) => React.createElement('poster', props) }));
 vi.mock('@/components/recoverable-video-preview', () => ({ RecoverableVideoPreview: (props: MockProps) => React.createElement('player', props) }));
@@ -87,6 +90,7 @@ beforeEach(() => {
   state.recipe = { bundle: null, unlock: null };
   state.isReduced = false;
   state.os = 'ios';
+  state.isFocused = true;
 });
 afterEach(() => { act(() => tree.unmount()); vi.useRealTimers(); });
 
@@ -164,6 +168,17 @@ describe('a shot, full screen', () => {
     act(() => tree.unmount());
     open(1, { sourceType: 'owner-post' });
     expect(all('icon-button').map((node) => node.props.label)).toEqual(['Back to the project']);
+  });
+
+  // Seen on the emulator in light, 2026-12-23: a page over it had a white clock on a light ground.
+  it('leaves the system bars to the page over it: Remix opens the creator there', () => {
+    open(0);
+    expect(all('status-bar')).toHaveLength(1);
+    expect(state.barSurface).toHaveBeenLastCalledWith('dark');
+    state.isFocused = false;
+    act(() => { tree.update(<ShotViewer project={project()} shots={shots} initialIndex={0} onClose={onClose} />); });
+    expect(all('status-bar')).toHaveLength(0);
+    expect(state.barSurface).toHaveBeenLastCalledWith(null);
   });
 
   it('stays on its shot through a change of the window’s width', () => {

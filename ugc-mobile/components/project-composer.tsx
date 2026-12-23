@@ -174,7 +174,8 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
   const asked = useRef<Promise<unknown>>(Promise.resolve());
   useLeaveGuard(isDirty && !done, () => {
     if (leaving.current) return Promise.resolve(true);
-    const answer = showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, destructive: true });
+    // The dialog's two buttons share its width: the website's "Leave without saving" was cut short in it.
+    const answer = showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, confirmLabel: 'Leave', destructive: true });
     asked.current = answer;
     return answer;
   });
@@ -280,15 +281,17 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, on
       // The library's picks, kept for a Back from here, end with the project they made.
       clearPostTogetherSelection();
     }
-    // A question still up is answered first: with Leave, there is nothing left to do here.
+    // A question still up is answered first.
     await asked.current;
+    // Said wherever its creator is by now: it did not end as they asked.
+    const covered = answer.isNsfw === true && !isMature;
+    if (answer.savedAsDraft) showMessageDialog({ title: 'Saved as a draft', message: answer.message ?? '' });
+    else if (covered) showMessageDialog({ title: 'Marked as mature', message: PROJECT_WORDS.coveredBySave });
+    // They chose Leave: there is nothing left to do here.
     if (!isHere.current) return;
     haptic.success();
     setDone(true);
     leaving.current = true;
-    const covered = answer.isNsfw === true && !isMature;
-    if (answer.savedAsDraft) showMessageDialog({ title: 'Saved as a draft', message: answer.message ?? '' });
-    else if (covered) showMessageDialog({ title: 'Marked as mature', message: PROJECT_WORDS.coveredBySave });
     if (!editing) {
       router.replace({
         pathname: '/(tabs)/profile',

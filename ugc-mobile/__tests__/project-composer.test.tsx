@@ -501,7 +501,7 @@ describe('leaving the editor', () => {
     expect(one('stack-screen').props.options).toMatchObject({ gestureEnabled: false });
     state.confirm.mockResolvedValueOnce(false);
     await leave();
-    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Leave this project?', destructive: true }));
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Leave this project?', confirmLabel: 'Leave', destructive: true }));
     expect(state.navigation.dispatchSync).not.toHaveBeenCalled();
     await leave();
     expect(state.navigation.dispatchSync).toHaveBeenCalledOnce();
@@ -520,6 +520,27 @@ describe('leaving the editor', () => {
     await act(async () => { refuse(new ApiError('The connection was lost.', 0)); });
     await settle();
     expect(state.message).toHaveBeenCalledWith({ title: 'Your project was not saved', message: 'The connection was lost.' });
+    expect(state.router.back).not.toHaveBeenCalled();
+  });
+
+  it('tells a creator who left where the save ended otherwise than they asked, and nothing else', async () => {
+    const leaveWith = async (answer: object) => {
+      let done: (answer: unknown) => void = () => undefined;
+      state.api.saveProject.mockImplementation(() => new Promise((resolve) => { done = resolve; }));
+      await open({ postId: POST });
+      write('Title', 'King of Anime, part 1');
+      await pressSave();
+      await leave();
+      act(() => { tree.update(<QueryClientProvider client={client}><></></QueryClientProvider>); });
+      await act(async () => { done({ success: true, postId: POST, visibility: 'public', ...answer }); });
+      await settle();
+    };
+    await leaveWith({ savedAsDraft: true, message: 'It was saved privately.' });
+    expect(state.message).toHaveBeenLastCalledWith({ title: 'Saved as a draft', message: 'It was saved privately.' });
+    await leaveWith({ isNsfw: true });
+    expect(state.message).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Marked as mature' }));
+    await leaveWith({});
+    expect(state.message).toHaveBeenCalledTimes(2);
     expect(state.router.back).not.toHaveBeenCalled();
   });
 

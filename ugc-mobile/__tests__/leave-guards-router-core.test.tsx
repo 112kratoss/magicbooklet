@@ -222,7 +222,7 @@ describe('leave guards on Expo Router 58', () => {
     // A project's asks: what is unsaved is lost, and a save on its way goes on without the screen.
     const project = source('components/project-composer.tsx');
     expect(project).toContain('useLeaveGuard(isDirty && !done, () => { if (leaving.current) return Promise.resolve(true);');
-    expect(project).toContain('showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, destructive: true });');
+    expect(project).toContain('showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, confirmLabel: \'Leave\', destructive: true });');
 
     const creator = source('app/create/[tool].tsx');
     // The real route runs in `leave-guards-stacked-pop.test.tsx`; a second Back during the save is

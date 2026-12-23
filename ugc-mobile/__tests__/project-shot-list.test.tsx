@@ -22,7 +22,8 @@ const ui = vi.hoisted(() => ({
   scrolls: [] as { y: number; animated: boolean }[],
   page: { pageY: 100, height: 600 },
   list: { pageY: 100, height: 0 },
-  fields: new Map<string, { focus: () => void }>(),
+  fields: new Map<string, { focus: () => void; setSelection: (start: number, end: number) => void }>(),
+  os: 'ios',
   dismiss: vi.fn(),
   haptic: { select: vi.fn(), medium: vi.fn() },
 }));
@@ -48,10 +49,14 @@ vi.mock('react-native-reanimated', async (importOriginal) => {
 });
 vi.mock('react-native', () => ({
   Keyboard: { dismiss: ui.dismiss },
+  Platform: { get OS() { return ui.os; } },
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   TextInput: ({ ref, ...props }: MockProps) => {
     const name = String(props.accessibilityLabel);
-    React.useImperativeHandle(ref, () => ({ focus: () => ui.fields.get(name)?.focus() }), [name]);
+    React.useImperativeHandle(ref, () => ({
+      focus: () => ui.fields.get(name)?.focus(),
+      setSelection: (start: number, end: number) => ui.fields.get(name)?.setSelection(start, end),
+    }), [name]);
     return React.createElement('text-input', props);
   },
   View: ({ children, ref, ...props }: MockProps) => {
@@ -123,6 +128,7 @@ beforeEach(() => {
   ui.page = { pageY: 100, height: 600 };
   ui.list = { pageY: 100, height: 0 };
   ui.fields.clear();
+  ui.os = 'ios';
 });
 afterEach(() => { act(() => tree.unmount()); });
 
@@ -141,7 +147,8 @@ describe('a shot in its row', () => {
     draw(<Page initial={[shot('a'), shot('b')]} />);
     const [first, last] = all('text-input');
     const focus = vi.fn();
-    ui.fields.set('Title of shot 2 of 2', { focus });
+    const setSelection = vi.fn();
+    ui.fields.set('Title of shot 2 of 2', { focus, setSelection });
 
     act(() => { first!.props.onChangeText('The arrival'); });
     expect(calls.onTitle).toHaveBeenCalledWith('a', 'The arrival');
@@ -154,6 +161,26 @@ describe('a shot in its row', () => {
     expect(ui.dismiss).not.toHaveBeenCalled();
     act(() => { last!.props.onSubmitEditing(); });
     expect(ui.dismiss).toHaveBeenCalledOnce();
+    // iOS shows the start of a long title and writes on from its end by itself.
+    expect(first!.props.selection).toBeUndefined();
+    expect(setSelection).not.toHaveBeenCalled();
+  });
+
+  // Android scrolls a field to the end of a title too long for it: "he crowd waits" (emulator, 2026-12-23).
+  it('rests on the start of its title on Android, and Next goes on from the end of the next one', () => {
+    ui.os = 'android';
+    draw(<Page initial={[shot('a', 'The crowd waits'), shot('b', 'The parade')]} />);
+    const field = () => all('text-input')[0]!;
+    expect(field().props.selection).toEqual({ start: 0, end: 0 });
+    act(() => { field().props.onFocus(); });
+    expect(field().props.selection).toBeUndefined();
+
+    const calledIn: string[] = [];
+    ui.fields.set('Title of shot 2 of 2', { focus: () => calledIn.push('focus'), setSelection: (start, end) => calledIn.push(`${start}-${end}`) });
+    act(() => { field().props.onSubmitEditing(); });
+    expect(calledIn).toEqual(['focus', '10-10']);
+    act(() => { field().props.onBlur(); });
+    expect(field().props.selection).toEqual({ start: 0, end: 0 });
   });
 });
 

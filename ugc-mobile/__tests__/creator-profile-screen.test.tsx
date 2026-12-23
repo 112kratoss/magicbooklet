@@ -777,6 +777,30 @@ describe('the Projects tab', () => {
     expect(tileLabels(tree)[0]).toContain('Post film');
   });
 
+  // Equal quarters of a 360pt phone cut "Projects 2" and "Recipes 2" short (emulator, 2026-12-23).
+  it('makes four, each with the room its words need; larger text leaves the counts to be spoken', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(2) }));
+    const tabs = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable').filter((node) => node.props.accessibilityState?.selected !== undefined);
+    const drawn = (tree: renderer.ReactTestRenderer) => tabs(tree).map((node) => node.findAll((child) => String(child.type) === 'text').map((child) => child.props.children).join(''));
+    const fill = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => node.props.role === 'tab' && Array.isArray(node.props.options))[0]!.props.fill;
+
+    const tree = await renderScreen(newQueryClient());
+    expect(drawn(tree)).toEqual(['Posts 3', 'Projects 2', 'Recipes 0', 'Tools 0']);
+    expect(fill(tree)).toBe('by-content');
+    act(() => tree.unmount());
+
+    mocks.fontScale = 1.3;
+    const larger = await renderScreen(newQueryClient());
+    expect(drawn(larger)).toEqual(['Posts', 'Projects', 'Recipes', 'Tools']);
+    expect(tabs(larger).map((node) => node.props.accessibilityLabel)).toEqual(['Posts 3', 'Projects 2', 'Recipes 0', 'Tools 0']);
+    act(() => larger.unmount());
+
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(0) }));
+    const three = await renderScreen(newQueryClient());
+    expect(drawn(three)).toEqual(['Posts 3', 'Recipes 0', 'Tools 0']);
+    expect(fill(three)).toBe(true);
+  });
+
   it('is not there without one, or on a server that does not count them', async () => {
     for (const given of [0, undefined]) {
       mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(given) }));
