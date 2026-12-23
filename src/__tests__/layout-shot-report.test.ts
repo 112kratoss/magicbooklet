@@ -283,6 +283,87 @@ describe('problems', () => {
   });
 });
 
+const car = (entityId: string, x: number, z: number, extra: Record<string, unknown> = {}) =>
+  person(entityId, x, z, { assetId: 'vehicle.sedan', ...extra });
+const set = (kit: string) => ({ op: 'set_environment', sceneId: 'sc1', kit });
+const messages = (doc: LayoutDoc, severity: string): string[] =>
+  buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.severity === severity).map((problem) => problem.message);
+
+describe('a subject off the floor of its set', () => {
+  const wide = cameraAt(0.5, 0.74, 7.1, { x: 1.15, y: 1.08, z: 0 });
+
+  it('is named, with the floor and how far off it goes: the first real street', () => {
+    // Cars 21 to 62 m ahead on a street 30 m long read "PROBLEMS: none" (2026-12-23).
+    const doc = build([
+      set('env.cityStreet'),
+      car('hero', 1.9, 0),
+      car('taxi', 1.9, -21, { label: undefined }),
+      car('near', -1.9, -14),
+      { op: 'add_mark', shotId: 'sh1', entityId: 'near', mark: { time: 8, x: -1.9, z: 20, gait: 'walk' } },
+      car('far', -3.8, -41),
+      wide,
+    ]);
+    const off = buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'off_floor');
+    expect(off).toHaveLength(1);
+    expect(off[0]).toMatchObject({ severity: 'warning', entityIds: ['taxi', 'far', 'near'] });
+    // With no label a subject is named by what it is and its id, as in every other line.
+    expect(off[0]!.message).toMatch(
+      /^off the floor of City street, which is x -15 to 15 and z -15 to 15: Sedan \(taxi\) from 0s, as far as \(1\.9, -21\), far from 0s, as far as \(-3\.8, -41\), near from \d\.\ds, as far as \(-1\.9, 20\)$/,
+    );
+  });
+
+  it('is not said of what stands on it, of what flies, of a rider beside its car, or without a set', () => {
+    const none = (ops: unknown[]) => expect(kinds(build(ops))).not.toContain('off_floor');
+    none([set('env.cityStreet'), car('a', 1.9, -15), wide]);
+    none([set('env.cityStreet'), person('jet', 0, -80, { assetId: 'vehicle.plane', y: 20 }), wide]);
+    none([car('a', 1.9, -60), wide]);
+    none([set('env.sky'), car('a', 1.9, -60), wide]);
+    const ridden = build([set('env.cityStreet'), car('a', 1.9, -21), person('driver', 1.9, -21), { op: 'attach_entity', entityId: 'driver', parentId: 'a' }, wide]);
+    expect(buildLayoutShotReport(ridden, 'sh1').problems.find((problem) => problem.kind === 'off_floor')!.entityIds).toEqual(['a']);
+  });
+
+  it('stays one line of a size, however many stand off it', () => {
+    const doc = build([set('env.alley'), ...Array.from({ length: 40 }, (_, i) => person(`p${i}`, 30 + i, 0, { label: `Someone with a long name, number ${i}` })), wide]);
+    const [line] = messages(doc, 'warning').filter((message) => message.startsWith('off the floor'));
+    expect(line).toMatch(/ and 34 more$/);
+    expect(line!.length).toBeLessThan(600);
+  });
+});
+
+describe('the speed of a vehicle', () => {
+  const drive = (assetId: string, metres: number, seconds: number, gait?: string) =>
+    build([
+      person('a', 0, 0, { assetId, label: undefined }),
+      { op: 'add_mark', shotId: 'sh1', entityId: 'a', mark: { time: seconds, x: 0, z: -metres, ...(gait ? { gait } : {}) } },
+      cameraAt(0, 30, 30, { x: 0, y: 0, z: 0 }),
+    ]);
+
+  it('is judged as the vehicle’s, whatever word its marks carry: no human gait is ever suggested', () => {
+    // The three edits of the first real use: a car at 3 to 8 m/s as "run", as "jog", and slower still.
+    for (const gait of [undefined, 'walk', 'jog', 'run', 'stand', 'crouch']) {
+      for (const metres of [4, 24, 64]) {
+        expect(buildLayoutShotReport(drive('vehicle.sedan', metres, 8, gait), 'sh1').problems, `${gait} ${metres} m`).toEqual([]);
+      }
+    }
+  });
+
+  it('is still said where no vehicle of the kind does it', () => {
+    const [line, ...rest] = messages(drive('vehicle.sedan', 200, 3), 'warning');
+    expect(rest).toEqual([]);
+    expect(line).toMatch(/^Sedan \(a\) moves at \d+(\.\d)? m\/s at \d(\.\d)?s, faster than its kind goes \(about 33 m\/s at most\): give it more time or less distance$/);
+    expect(messages(drive('vehicle.bicycle', 120, 6), 'warning')).toHaveLength(1);
+    expect(messages(drive('vehicle.motorcycle', 120, 6), 'warning')).toEqual([]);
+    expect(messages(drive('vehicle.plane', 400, 5), 'warning')).toEqual([]);
+  });
+
+  it('leaves the engine’s own car chase and a person’s gait as they were', () => {
+    const chase = build([{ op: 'stage_routine', shotId: 'sh1', kind: 'car_chase', performers: 6, idPrefix: 'c', x: 0, z: 0, style: 'weaving' }]);
+    expect(kinds(chase)).not.toContain('impossible_speed');
+    expect(kinds(chase)).not.toContain('gait_speed');
+    expect(kinds(build([person('a', -10, 0), walkTo('a', 3, 10), cameraAt(0, 1.6, 20, { x: 0, y: 1, z: 0 })]))).toContain('gait_speed');
+  });
+});
+
 describe('the report as a whole', () => {
   it('reports every shot of a scene, each from its own camera over the same blocking', () => {
     const doc = build([
@@ -347,7 +428,7 @@ describe('the report as a whole', () => {
     ]);
     const text = renderLayoutReport(buildLayoutShotReport(doc, 'sh1'));
     expect(text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
-    expect(text).toMatch(/more labelled subjects/);
+    expect(text).toMatch(/\(\+\d+ more labelled subjects: d-\d+, d-\d+, /);
     expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks entities:30');
   });
 });

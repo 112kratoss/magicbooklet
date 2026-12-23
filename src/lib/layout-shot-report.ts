@@ -10,7 +10,8 @@
  *
  * What it cannot tell: whether one thing hides another (a car in front of a person still counts
  * the person as in frame), what a face is doing, light and focus, the limbs of a motion preset
- * (it follows the root), and the walls of an environment kit, which is one entity to it.
+ * (it follows the root), and the walls of an environment kit, which is one entity to it: of a set
+ * it knows only how far the floor goes (layout-set-floors.ts).
  */
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
@@ -19,7 +20,8 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, type LayoutDoc } from './layout-doc-limits';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
+import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
 
@@ -153,8 +155,11 @@ export type LayoutProblemKind =
   | 'never_in_frame'
   | 'static_camera'
   | 'gait_speed'
+  | 'vehicle_speed'
+  | 'off_floor'
   | 'line_crossing';
 
+/** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
   kind: LayoutProblemKind;
   severity: 'error' | 'warning';
@@ -385,6 +390,22 @@ export function layoutProblemSubject(entity: Pick<Entity, 'assetId' | 'label'> |
   return entity.label?.text ?? `${assetSpec(entity.assetId).name} (${id})`;
 }
 
+/**
+ * The fastest a thing with no gait goes in a layout, m/s, or null where nothing says (a chair).
+ * The engine's walk is the pace it calls a car's driving ("a car walk just means drive"), so its
+ * top is a vehicle's: a sedan 33, a bus 24, a bicycle 11, a plane 132. Its run, times the same
+ * scale, would let a sedan do 135.
+ */
+function topDrivingSpeed(assetId: string): number | null {
+  const { speedScale } = assetSpec(assetId);
+  return speedScale > 0 ? GAITS.walk.maxSpeed * speedScale : null;
+}
+
+/** Higher than this, a thing is held up or flying, and the floor under it is not where it stands. */
+const STANDS_BELOW_M = 0.5;
+/** Subjects one line names before it counts the rest. */
+const NAMED_PER_LINE = 6;
+
 export function buildLayoutShotReport(
   doc: LayoutDoc,
   shotId: string,
@@ -410,8 +431,14 @@ export function buildLayoutShotReport(
   const problems: LayoutProblem[] = [];
   const overlapSeen = new Map<string, number>();
   const speedSeen = new Map<string, { t: number; v: number }>();
+  const drivenSeen = new Map<string, { t: number; v: number; top: number }>();
   const belowSeen = new Map<string, number>();
   const insideSeen = new Map<string, number>();
+  const kit = scene.entities.find(isKit);
+  // Every operation leaves the set at the origin, which is where its measures are true.
+  const kitAtRest = kit && kit.transform.scale === 1 && !kit.transform.rotationY && !kit.transform.position.x && !kit.transform.position.z;
+  const floor = kitAtRest ? (LAYOUT_SET_FLOORS[kit.assetId] ?? null) : null;
+  const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
   const inFrameCount = new Map<string, number>();
   const firstIn = new Map<string, number>();
   const lastIn = new Map<string, number>();
@@ -452,6 +479,12 @@ export function buildLayoutShotReport(
       boxes.set(e.id, boxOf(e, s.position, s.heading));
       if (s.position.y < -0.02 && !belowSeen.has(e.id)) belowSeen.set(e.id, t);
       const spec = assetSpec(e.assetId);
+      if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
+        const { x, z } = s.position;
+        const by = Math.hypot(Math.max(floor.x[0] - x, x - floor.x[1], 0), Math.max(floor.z[0] - z, z - floor.z[1], 0));
+        const before = offFloor.get(e.id);
+        if (by > 0.01 && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
+      }
       maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       const prev = lastPos.get(e.id);
       if (prev)
@@ -463,6 +496,9 @@ export function buildLayoutShotReport(
       if (spec.motion === 'biped' || spec.motion === 'quadruped') {
         const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor;
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
+      } else if (!layoutMovesByGait(e.assetId)) {
+        const top = topDrivingSpeed(e.assetId);
+        if (top !== null && s.speed > top * LAYOUT_LIMITS.flagSpeedFactor && !drivenSeen.has(e.id)) drivenSeen.set(e.id, { t, v: s.speed, top });
       }
       if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id))
         insideSeen.set(e.id, t);
@@ -555,7 +591,33 @@ export function buildLayoutShotReport(
       message: 'a camera move was asked for, but the camera does not move',
     });
   }
+  if (floor && offFloor.size > 0) {
+    const all = [...offFloor];
+    const places = all
+      .slice(0, NAMED_PER_LINE)
+      .map(([eid, off]) => `${name(eid)} from ${round1(off.t)}s, as far as (${round1(off.x)}, ${round1(off.z)})`);
+    const more = all.length - places.length;
+    problems.push({
+      kind: 'off_floor',
+      severity: 'warning',
+      message: `off the floor of ${assetSpec(kit!.assetId).name}, which is ${layoutFloorWords(floor)}: ${places.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+      entityIds: all.map(([eid]) => eid),
+      t: round3(all[0]![1].t),
+    });
+  }
+  for (const [eid, s] of drivenSeen) {
+    problems.push({
+      kind: 'vehicle_speed',
+      severity: 'warning',
+      message: `${name(eid)} moves at ${round1(s.v)} m/s at ${round1(s.t)}s, faster than its kind goes (about ${Math.round(s.top)} m/s at most): give it more time or less distance`,
+      entityIds: [eid],
+      t: round3(s.t),
+    });
+  }
   for (const w of evaluator.warnings()) {
+    // The engine checks every mark's gait, and its advice is another gait: nothing to tell a car.
+    const mover = byId.get(w.entityId);
+    if (mover && !layoutMovesByGait(mover.assetId)) continue;
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',
@@ -652,6 +714,12 @@ export function buildLayoutReport(
 /* ------------------------------- rendering --------------------------------- */
 
 export const LAYOUT_REPORT_RENDER_LIMIT = 1500;
+/** The same for a report on the subjects someone named, all of whom it gives. */
+export const LAYOUT_REPORT_ASKED_LIMIT = 6000;
+/** Problems, and warnings, one report gives: in its text and in the lists beside it alike. */
+export const LAYOUT_PROBLEMS_PER_REPORT = 12;
+/** Characters of the ids of the subjects a report left out. */
+const LEFT_OUT_IDS_CHARACTERS = 240;
 
 const f1 = (v: number) => (Math.abs(v) < 0.05 ? '0' : v.toFixed(1));
 const f2 = (v: number) => v.toFixed(2).replace(/^0\./, '.').replace(/^-0\./, '-.');
@@ -662,21 +730,59 @@ const f2 = (v: number) => v.toFixed(2).replace(/^0\./, '.').replace(/^-0\./, '-.
  */
 export function renderLayoutReport(report: LayoutShotReport | LayoutShotReport[]): string {
   const reports = Array.isArray(report) ? report : [report];
-  return reports.map(renderShot).join('\n\n');
+  return reports.map((shot) => renderLayoutShot(shot).text).join('\n\n');
 }
 
-function renderShot(r: LayoutShotReport): string {
-  for (const plan of [
-    { picks: 5, pos: true, subjects: Infinity },
-    { picks: 5, pos: false, subjects: Infinity },
-    { picks: 3, pos: false, subjects: Infinity },
-    { picks: 3, pos: false, subjects: 6 },
-    { picks: 2, pos: false, subjects: 4 },
-  ]) {
-    const text = renderShotWith(r, plan.picks, plan.pos, plan.subjects);
-    if (text.length <= LAYOUT_REPORT_RENDER_LIMIT) return text;
+export interface RenderedLayoutShot {
+  text: string;
+  /** The ids of the labelled subjects the text leaves out, for want of room. */
+  notShown: string[];
+}
+
+/**
+ * One shot's text, and whom it left out. With `only`, it is of those subjects and leaves none out
+ * (the report must have been built with them: `includeUnlabelled` for one with no label).
+ * `askWords` ends the line that names whom it left out: how this reader asks for them, if it can.
+ */
+export function renderLayoutShot(r: LayoutShotReport, { only, askWords }: { only?: readonly string[]; askWords?: string } = {}): RenderedLayoutShot {
+  const report = only ? { ...r, subjects: r.subjects.filter((subject) => only.includes(subject.id)) } : r;
+  const limit = only ? LAYOUT_REPORT_ASKED_LIMIT : LAYOUT_REPORT_RENDER_LIMIT;
+  const everyone = Infinity;
+  const plans = [
+    { picks: 5, pos: true, subjects: everyone },
+    { picks: 5, pos: false, subjects: everyone },
+    { picks: 3, pos: false, subjects: everyone },
+    ...(only
+      ? [{ picks: 2, pos: false, subjects: everyone }]
+      : [
+          { picks: 3, pos: false, subjects: 6 },
+          { picks: 2, pos: false, subjects: 4 },
+          { picks: 2, pos: false, subjects: 2 },
+        ]),
+  ];
+  let text = '';
+  let shown = everyone;
+  for (const plan of plans) {
+    shown = plan.subjects;
+    text = renderShotWith(report, plan.picks, plan.pos, shown, askWords);
+    if (text.length <= limit) break;
   }
-  return renderShotWith(r, 2, false, 2).slice(0, LAYOUT_REPORT_RENDER_LIMIT - 1) + '…';
+  return {
+    text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`,
+    notShown: report.subjects.slice(shown).map((subject) => subject.id),
+  };
+}
+
+/** As many of these ids as there is room for, and how many more there are. */
+function someIds(ids: readonly string[]): string {
+  const named: string[] = [];
+  let characters = 0;
+  for (const id of ids) {
+    characters += id.length + 2;
+    if (characters > LEFT_OUT_IDS_CHARACTERS) break;
+    named.push(id);
+  }
+  return `${named.join(', ')}${named.length < ids.length ? ` and ${ids.length - named.length} more` : ''}`;
 }
 
 function pickIndexes(n: number, picks: number): number[] {
@@ -684,7 +790,7 @@ function pickIndexes(n: number, picks: number): number[] {
   return Array.from({ length: picks }, (_, i) => Math.round((i * (n - 1)) / (picks - 1)));
 }
 
-function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, maxSubjects: number): string {
+function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, maxSubjects: number, askWords?: string): string {
   const idx = pickIndexes(r.times.length, picks);
   const c = r.camera;
   const lines: string[] = [];
@@ -710,12 +816,25 @@ function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, ma
     });
     lines.push(`${s.label} [${s.id} ${s.assetId}] in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
   }
-  if (r.subjects.length > shown.length) lines.push(`(+${r.subjects.length - shown.length} more labelled subjects)`);
-  const errors = r.problems.filter((p) => p.severity === 'error');
-  const warnings = r.problems.filter((p) => p.severity === 'warning');
-  lines.push(errors.length ? `PROBLEMS: ${errors.map((p) => p.message).join('; ')}` : 'PROBLEMS: none');
-  if (warnings.length) lines.push(`WARNINGS: ${warnings.map((p) => p.message).join('; ')}`);
+  const left = r.subjects.slice(shown.length).map((s) => s.id);
+  if (left.length) lines.push(`(+${left.length} more labelled subjects: ${someIds(left)}${askWords ? `. ${askWords}` : ''})`);
+  const { problems, warnings } = layoutProblemsAndWarnings(r);
+  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems) : 'none'}`);
+  if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings)}`);
   return lines.join('\n');
+}
+
+/** What a report found, in the two words its text and its readers use for it. */
+export function layoutProblemsAndWarnings(r: Pick<LayoutShotReport, 'problems'>): { problems: LayoutProblem[]; warnings: LayoutProblem[] } {
+  return {
+    problems: r.problems.filter((p) => p.severity === 'error'),
+    warnings: r.problems.filter((p) => p.severity === 'warning'),
+  };
+}
+
+function messagesOf(found: readonly LayoutProblem[]): string {
+  const more = found.length - LAYOUT_PROBLEMS_PER_REPORT;
+  return `${found.slice(0, LAYOUT_PROBLEMS_PER_REPORT).map((p) => p.message).join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
 }
 
 /* --------------------------------- utils ----------------------------------- */

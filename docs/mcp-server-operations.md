@@ -838,10 +838,10 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
 | Tool | What it does |
 |---|---|
-| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. With nothing asked, an overview and the short lists whole. |
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids) makes the report of those subjects alone. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
@@ -913,6 +913,22 @@ order by created_at desc;
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 29 operations and
   passes their fields through; the server's own parser judges them.
+- **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
+  is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
+  each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
+  that read "PROBLEMS: none". The report of a shot stays under 1,500 characters, so for a crowd it
+  leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
+  under 6,000 characters.
+- **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot, judged by
+  its middle; what flies, rides or is held more than half a metre up is not judged. The floors and
+  roads are a table (`layout-set-floors.ts`), since the server loads no three.js, and
+  `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
+  stands in a set are not measured, so nothing says that a car is on the pavement.
+- **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
+  without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
+  as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only
+  above what its kind does (`vehicle_speed`: about 33 m/s for a car, 11 for a bicycle, times the
+  report's margin of 1.2).
 - **An edit is never applied twice.** It names the version it was made for and applies to no other.
   An agent whose answer was lost sends the same call again. Where the history still holds that
   version, the service applies the batch to it, the save function finds that document already

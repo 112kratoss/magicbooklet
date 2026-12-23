@@ -285,6 +285,8 @@ describe('a message that changes the layout', () => {
     expect(result.body.outcome).toBe('applied');
     for (const problem of result.body.problems) expect(problem).toMatchObject({ shotId: 'shot-1', severity: expect.any(String), message: expect.any(String) });
     expect(result.body.problems.length).toBeLessThanOrEqual(8);
+    // Advice is said as well as what is wrong: 400 m away is off the street's floor.
+    expect(result.body.problems).toContainEqual({ shotId: 'shot-1', severity: 'warning', message: expect.stringContaining('off the floor of City street') });
   });
 
   it('stores an answer to replay without the document', async () => {
