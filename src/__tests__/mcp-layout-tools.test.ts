@@ -8,6 +8,7 @@ import {
   BackendRateLimitError,
   LAYOUT_SAVE_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
+import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
@@ -28,7 +29,7 @@ import {
 } from '@/lib/mcp-server-service';
 import { MCP_RESULT_CHARACTER_CAP } from '@/lib/mcp-tool-results';
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
-import { parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
+import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
 
 import {
   LAYOUT_TEST_PROJECT as LAYOUT,
@@ -511,19 +512,34 @@ describe('a clip of a layout, asked for and waited for', () => {
     });
     const { data, text } = await h.wait(30);
     expect(h.sleep).toHaveBeenCalledTimes(2);
-    expect(data).toMatchObject({ status: 'done', settled: true, input: { url: 'https://signed.test/clip', storage_path: path }, kind: 'video', duration_s: 7, aspect: '16:9', prompt_opening: { model_id: 'seedance-2-5' } });
+    expect(data).toMatchObject({ status: 'done', settled: true, input: { kind: 'video', url: 'https://signed.test/clip', storage_path: path, duration_seconds: 7 }, kind: 'video', duration_s: 7, aspect: '16:9', prompt_opening: { model_id: 'seedance-2-5' } });
     expect(text).toContain(data.prompt_opening.text);
+    // A client may show its model either half: what a run of the clip needs is said in both.
+    expect(text).toContain(data.about_run);
+    for (const need of ['refused without its duration_seconds', 'reference_video_durations_seconds [7]', '7 s and 16:9', 'Leave referenceMode out']) expect(data.about_run).toContain(need);
 
+    const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
     // Handed on as it came: through create_media's own schema, and what a start reads of its request.
     const start = vi.fn<(input: { readRequestBody: () => Promise<unknown> }) => Promise<unknown>>(async () => ({ ok: true, status: 200, body: { predictionId: 'task-1' } }));
     Object.assign(h.context.services, { postUnifiedGenerationForRoute: start, sumAgentSpendSince: async () => 0 });
     const run = await h.call('create_media', {
-      kind: 'video', model_id: data.prompt_opening.model_id, catalog_revision: 'rev-1', prompt: data.prompt_opening.text,
-      inputs: [{ slot: 'videoReferences', kind: data.kind, ...data.input, duration_seconds: data.duration_s }],
+      kind: 'video', model_id: data.prompt_opening.model_id, catalog_revision: catalog.revision, prompt: data.prompt_opening.text, settings: { duration: data.duration_s, aspectRatio: data.aspect },
+      inputs: [{ slot: 'videoReferences', ...data.input }],
       expected_cost_credits: 40, idempotency_key: 'run-1',
     });
     expect(run.failed, run.text).toBe(false);
-    const [input] = parseUnifiedGenerationRequest(await start.mock.calls[0]![0].readRequestBody() as Record<string, unknown>).inputs;
+    const request = parseUnifiedGenerationRequest(await start.mock.calls[0]![0].readRequestBody() as Record<string, unknown>);
+    // The start prices the run from the request before it measures any file, and refuses a clip with no length there.
+    const priced = (sent: typeof request) => quoteGenerationModel(buildUnifiedGenerationQuoteInput(sent), { catalog });
+    expect(priced(request).normalizedSettings).toMatchObject({ duration: 7, aspectRatio: '16:9', referenceMode: 'elements' });
+    expect(() => priced({ ...request, inputs: request.inputs.map((sent) => ({ ...sent, durationSeconds: null })) })).toThrow();
+    // Quoted as the answer says to, it costs what the run does.
+    const quoted = quoteGenerationModel({
+      kind: 'video', modelId: request.modelId, schemaVersion: 3, settings: request.settings, catalogRevision: catalog.revision,
+      inputCounts: { videos: 1 }, inputMetadata: { referenceVideoDurationsSeconds: [7] },
+    }, { catalog });
+    expect(quoted.costCredits).toBe(priced(request).costCredits);
+    const [input] = request.inputs;
     expect(input).toMatchObject({ slot: 'videoReferences', kind: 'video', url: 'https://signed.test/clip', storagePath: path, durationSeconds: 7 });
     // The run copies the file from there only where the path is its creator's own staged one.
     expect(parseCanonicalStorageLocation(input!.storagePath ?? '', { allowedBuckets: ['uploads'], ownerUserId: USER })).toMatchObject({ bucket: 'uploads' });
