@@ -524,6 +524,8 @@ describe('a clip of a layout, asked for and waited for', () => {
     // A client may show its model either half: what a run of the clip needs is said in both.
     expect(text).toContain(data.about_run);
     for (const need of ['refused without its duration_seconds', 'reference_video_durations_seconds [7]', '7 s and 16:9', 'Leave referenceMode out']) expect(data.about_run).toContain(need);
+    // A fresh link makes a repeat another call, and its key is then refused.
+    expect(text).toContain('a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.');
 
     const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
     // Handed on as it came: through create_media's own schema, and what a start reads of its request.

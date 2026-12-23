@@ -713,7 +713,7 @@ const getLayoutExportTool = defineTool({
         `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
         about,
         `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
-        `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored.`,
+        `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.`,
       ].join('\n'),
       {
         ...facts,

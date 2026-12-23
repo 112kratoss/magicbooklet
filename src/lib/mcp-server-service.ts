@@ -543,6 +543,14 @@ async function refuseCatalogReadOverLimit(context: McpToolContext): Promise<Call
 }
 
 /**
+ * How an agent finds the run of a `create_media` call whose answer it lost. The run's row is
+ * written when its credits are held, after its files are measured and its prompt checked, and the
+ * start's lock lasts two minutes (`generation-start-idempotency.ts`): an empty list before that
+ * proves nothing. A start charges a lower price as it is, so the run can cost less than was allowed.
+ */
+const FIND_LOST_RUN_WORDS = 'A run can take up to two minutes to be listed: wait that long, then look with list_creations for one created since that call, on its model and at its cost or less (get_generation gives its whole prompt), and start another only if there is none, or it failed.';
+
+/**
  * The agents' daily spend cap (`AGENT_DAILY_SPEND_LIMIT_CREDITS`), asked before a tool that
  * charges: what agents have spent for the account today plus this charge may not pass it. The
  * sum is read from the audit ledger, as the publish cap's count is, and its rows are written
@@ -559,7 +567,7 @@ async function refuseCatalogReadOverLimit(context: McpToolContext): Promise<Call
  */
 const spendPassedInRequest = new WeakMap<McpToolContext, number>();
 
-async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, what: string): Promise<CallToolResult | null> {
+async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, what: string, retryWords = ''): Promise<CallToolResult | null> {
   const now = context.services.now();
   const recorded = await context.services.sumAgentSpendSince(context.createAdminSupabase(), {
     userId: context.userId,
@@ -576,7 +584,7 @@ async function refuseSpendOverDailyLimit(context: McpToolContext, cost: number, 
   const retryAfterSeconds = Math.max(1, Math.ceil((resetAt.getTime() - now) / 1000));
   return toolFailure(
     MCP_ERROR_CODES.RATE_LIMITED,
-    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app. If this repeats a call that never answered, its run may have started: check list_creations before you start another.`,
+    `Agents may spend ${credits(AGENT_DAILY_SPEND_LIMIT_CREDITS)} per UTC day for this creator, all connected apps together, and ${credits(spent)} are spent today: ${what} at ${credits(cost)} would pass it. Nothing was charged. The count starts again at ${resetAt.toISOString()}; the person can still create on the website or in the app.${retryWords}`,
     {
       retry_after_seconds: retryAfterSeconds,
       reset_at: resetAt.toISOString(),
@@ -844,14 +852,21 @@ const quoteGenerationTool = defineTool({
  * such file is measured, and what the agent sent only decides whether the price must be asked again.
  */
 const INPUT_LENGTH_WORDS =
-  'A clip or track\'s length in seconds. Required where get_model marks the slot durationMetadata "required", as most models that take reference videos do: the run is refused without it, whatever the quote was given. Where you cannot tell it exactly, send your best estimate: the file is measured, and a length that raises the price is answered COST_CHANGED with measured_inputs.';
+  'A clip or track\'s length in seconds. Required where get_model marks the slot durationMetadata "required", as most models that take reference videos do: the run is refused without it, whatever the quote was given. Where you cannot tell it exactly, send your best estimate within the slot\'s limit: the file is measured, and a length that raises the price is answered COST_CHANGED with measured_inputs.';
 
 /**
  * Closes each answer that asks for a changed call, and so for a new key. The answer speaks for its
  * own call: a run an earlier call started before its answer was lost may be live and charged, and
  * under a new key it would be paid for twice.
  */
-const LOST_CALL_WORDS = 'If an earlier call for this run never answered, look for its run with list_creations before that.';
+const LOST_CALL_WORDS = `If an earlier call for this run never answered, look for its run before that. ${FIND_LOST_RUN_WORDS}`;
+
+/**
+ * Closes a refusal that names no key itself. A start refused after its hold leaves a failed run
+ * under the key, and the same call is then refused for good; one refused before it only ties the
+ * key to its call. A new key is right in both.
+ */
+const NEXT_TRY_WORDS = `The next try takes a new idempotency_key: this one is tied to this call and may be spent. ${LOST_CALL_WORDS}`;
 
 const CREATE_MEDIA_INPUT = z.object({
   slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
@@ -872,7 +887,7 @@ const createMediaTool = defineTool({
     'Start an image, video or motion run with the creator\'s own credits.',
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
-    'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or UNAVAILABLE, there may be a run: repeat the call unchanged, every url in it as it was, and if that is refused look with list_creations before you start another.',
+    'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged, every url in it as it was. If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.',
     'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
@@ -907,7 +922,7 @@ const createMediaTool = defineTool({
         { field_errors: { idempotency_key: 'Required.' } },
       );
     }
-    const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run');
+    const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run', ` If this repeats a call that never answered, its run may have started. ${FIND_LOST_RUN_WORDS}`);
     if (overSpend) return overSpend;
     const body: Record<string, unknown> = {
       kind: args.kind,
@@ -1023,20 +1038,27 @@ const createMediaTool = defineTool({
       return toolFailure('CATALOG_CHANGED', `${message} Call list_models again, quote again from its revision, and create with that revision and a new idempotency_key. ${LOST_CALL_WORDS}`);
     }
     if (code === 'MODEL_UNAVAILABLE') {
-      return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${message} Call list_models for the models on offer.`, { catalog_error: code });
+      return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${message} Call list_models for the models on offer. ${NEXT_TRY_WORDS}`, { catalog_error: code });
     }
     if (code === 'IDEMPOTENCY_KEY_REUSED') {
-      // Raised before the start looks for a run under the key, so whether there is one is not known here.
-      return toolFailure(code, `${message} This call started nothing. If the first call with this key was refused or answered COST_CHANGED, send this one with a new idempotency_key. If that first call never answered, it may have started a run: send it again exactly as it was, every url included, or look with list_creations, before you start another.`);
+      // Two refusals share this code, and only the message tells them apart. The claim's comes before
+      // the start looks for a run, so whether the key has one is not known here. The database's comes
+      // after it found one that failed, and answers every repeat of the call.
+      return toolFailure(code, `${message} This call started nothing. If the key was used by a failed start, that run is over and its credits come back: send this call with a new idempotency_key. If it was used for a different request that was refused or answered COST_CHANGED, send this one with a new idempotency_key too. If that request never answered, it may have started a run: send it again exactly as it was, every url included, or look for its run. ${FIND_LOST_RUN_WORDS}`);
     }
     if (code === 'GENERATION_START_IN_PROGRESS' || code === 'submission_pending') {
       const generationId = stringOrNull(result.body.generationId);
-      return toolFailure(code.toUpperCase(), `${message} The run may be live and charged, and a new idempotency_key could pay for a second one: ${generationId ? `follow it with get_generation (generation_id ${generationId})` : 'send exactly this call again with the same idempotency_key in a moment'}.`, generationId ? { generation_id: generationId } : {});
+      return toolFailure(code.toUpperCase(), `${message} The run may be live and charged, and a new idempotency_key could pay for a second one: ${generationId ? `follow it with get_generation (generation_id ${generationId})` : 'send exactly this call again with the same idempotency_key in half a minute'}.`, generationId ? { generation_id: generationId } : {});
     }
-    if (result.status >= 500 || code === 'provider_unavailable' || code === 'GENERATION_SERVICE_UNAVAILABLE' || code === 'GENERATION_ADAPTER_UNAVAILABLE') {
+    // Answered once the hold is returned, or before one is placed: no run is live, and the same key
+    // would find the failed one.
+    if (code === 'provider_unavailable') {
+      return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} ${NEXT_TRY_WORDS}`, { start_error: code });
+    }
+    if (result.status >= 500 || code === 'GENERATION_SERVICE_UNAVAILABLE' || code === 'GENERATION_ADAPTER_UNAVAILABLE') {
       return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${message} A run may have been started all the same. Try again in a moment by repeating exactly this call with the same idempotency_key: a new one could pay for a second run.`, { start_error: code });
     }
-    return toolFailure(code.toUpperCase(), message, {
+    return toolFailure(code.toUpperCase(), `${message} ${NEXT_TRY_WORDS}`, {
       ...(isRecord(result.body.fieldErrors) ? { field_errors: result.body.fieldErrors } : {}),
       ...(typeof result.body.generationId === 'string' ? { generation_id: result.body.generationId } : {}),
     });
