@@ -682,6 +682,14 @@ export function getGenerationPromptSafetyViolation(
   return firstCategory;
 }
 
+/** Whether any of the prompts names somebody under age, by the words the check itself knows them by. */
+export function promptsNameMinor(prompts: Iterable<string | null | undefined>): boolean {
+  for (const prompt of prompts) {
+    if (typeof prompt === 'string' && prompt.trim() && mentionsMinor(wordView(prompt), ageView(prompt))) return true;
+  }
+  return false;
+}
+
 /**
  * Collects every positive `prompt` string in a provider request body, at any
  * depth: `input.prompt`, the legacy Veo body's top-level `prompt`, and each

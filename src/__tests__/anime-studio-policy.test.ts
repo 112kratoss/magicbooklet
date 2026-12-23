@@ -99,14 +99,16 @@ describe('animeStudioStartFailure', () => {
 });
 
 describe('animeStudioChangeNote', () => {
-  it('says nothing for a first try that only used descriptive names', () => {
-    expect(animeStudioChangeNote({ renamed: ['THE RUBBER PIRATE'], realPeopleReplaced: false, softened: false, madeNonSexual: false }, 0)).toBeNull();
+  it('says nothing of a film of the same characters, whatever a run stored before says of names and details', () => {
+    expect(animeStudioChangeNote({ realPeopleReplaced: false, madeNonSexual: false })).toBeNull();
+    const stored = { renamed: ['THE RUBBER PIRATE'], softened: true, realPeopleReplaced: false, madeNonSexual: false };
+    expect(animeStudioChangeNote(stored)).toBeNull();
   });
 
   it('says which of the person\'s pictures a refused film was made without', () => {
-    const changes = { renamed: [], realPeopleReplaced: false, softened: false, madeNonSexual: false, frameDropped: true };
-    expect(animeStudioChangeNote(changes, 2)).toBe('We filmed it without the start frame, which the model would not film from.');
-    expect(animeStudioChangeNote({ ...changes, endFrameDropped: true }, 2))
+    const changes = { realPeopleReplaced: false, madeNonSexual: false, frameDropped: true };
+    expect(animeStudioChangeNote(changes)).toBe('We filmed it without the start frame, which the model would not film from.');
+    expect(animeStudioChangeNote({ ...changes, endFrameDropped: true }))
       .toBe('We filmed it without the start and end frames, which the model would not film from.');
   });
 });
