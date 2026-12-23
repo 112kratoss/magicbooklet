@@ -26,6 +26,10 @@ import {
   SHOWCASE_PUBLISH_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import { markGenerationStartRefusal } from '@/lib/generation-public-failure';
+import { GenerationServiceError } from '@/lib/generation-service-core';
+import { hashGenerationStartRequest, withGenerationStartIdempotency } from '@/lib/generation-start-idempotency';
 import {
   MCP_ENHANCE_CALLER_WAIT_MS,
   MCP_ENHANCE_RETRY_AFTER_SECONDS,
@@ -60,6 +64,7 @@ import { preparePostCreationSubmission } from '@/lib/post-creation-submission-se
 import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
 import { PROMPT_ENHANCEMENT_RUNNING_STATUS } from '@/lib/prompt-enhancement-service';
 import { promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
+import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
 
 const SITE = 'https://magicbooklet.test';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -747,7 +752,7 @@ describe('create_media', () => {
     expect(parsed.success).toBe(false);
     expect(parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join('.'))).toContain('idempotency_key');
     expect(tool('create_media').inputSchema.safeParse({ ...run, idempotency_key: '' }).success).toBe(false);
-    expect(tool('create_media').description).toContain('reuse the same key');
+    expect(tool('create_media').description).toContain('reuse the same key only to repeat exactly the same call');
 
     const { context, services } = harness();
     const result = await tool('create_media').handle(withoutKey as never, context);
@@ -862,18 +867,104 @@ describe('create_media', () => {
     expect(toolFailureCode(refused)).toBe('COST_CHANGED');
     expect(structured(refused).error).toMatchObject({ expected_cost_credits: 19, cost_credits: 25 });
     expect(text(refused)).toContain('25 credits');
-    expect(text(refused)).toContain('Nothing was charged');
-    expect(text(refused)).toContain('expected_cost_credits 25');
+    expect(text(refused)).toContain('This call charged nothing');
+    expect(text(refused)).toContain('expected_cost_credits 25 and a new idempotency_key.');
     // The fresh price is quoted for the run as the agent described it.
     expect(createGenerationModelQuote).toHaveBeenCalledTimes(1);
     const [{ body }] = createGenerationModelQuote.mock.calls[0] as unknown as [{ body: Record<string, unknown> }];
     expect(body).toMatchObject({ kind: 'image', modelId: 'img-1', catalogRevision: 'rev-1', inputCounts: { images: 1 } });
 
-    const started = await tool('create_media').handle({ ...run, expected_cost_credits: 25 }, context);
+    const started = await tool('create_media').handle({ ...run, expected_cost_credits: 25, idempotency_key: 'run-after-the-new-price' }, context);
     expect(started.isError).toBeUndefined();
     expect(structured(started)).toMatchObject({ generation_id: GENERATION_ID, cost_credits: 25, balance_credits: 75 });
     const [, second] = postUnifiedGenerationForRoute.mock.calls as unknown as [unknown, [{ readRequestBody: () => Promise<Record<string, unknown>> }]];
     expect((await second[0].readRequestBody()).expectedCostCredits).toBe(25);
+  });
+
+  it('asks for a new key wherever it asks for a changed call, since a key stays with the call it came with', async () => {
+    // What the start claims a key with: the whole request, so the new price alone makes it another call.
+    expect(hashGenerationStartRequest({ expectedCostCredits: 25, idempotencyKey: 'k' })).not.toBe(hashGenerationStartRequest({ expectedCostCredits: 19, idempotencyKey: 'k' }));
+    const answered = async (status: number, body: Record<string, unknown>, overrides = {}) =>
+      text(await tool('create_media').handle(run, harness({ postUnifiedGenerationForRoute: vi.fn(async () => ({ ok: false, status, body })) as never, ...overrides }).context));
+    const unread = { createGenerationModelQuote: vi.fn(async () => { throw new Error('down'); }) as never };
+    // A run is listed up to two minutes after its call, and can have cost less than the call allowed.
+    const lostCall = /If an earlier call for this run never answered, look for its run before that\. A run can take up to two minutes to be listed: wait that long, then look with list_creations for one created since that call, on its model and at its cost or less \(get_generation gives its whole prompt\), and start another only if there is none, or it failed\.$/u;
+    for (const words of [
+      await answered(409, { code: 'cost_changed', error: 'The price of this run changed.' }, unread),
+      await answered(409, { code: 'REFERENCE_DURATION_CHANGED', error: 'Longer.', costCredits: 31, quotedCostCredits: 19, inputs: [] }),
+      await answered(422, { code: 'INVALID_GENERATION_REQUEST', error: 'Invalid generation request.' }),
+      await answered(409, { code: 'CATALOG_CHANGED', error: 'The catalog changed.' }),
+    ]) {
+      // The answer speaks for its own call: one whose answer was lost may have a live, charged run.
+      expect(words).toMatch(/ a new idempotency_key\. If an earlier call/u);
+      expect(words).toMatch(lostCall);
+      expect(words).not.toMatch(/Nothing was (?:charged|started)/u);
+    }
+    // So is a refusal that only says to try again: after a hold the key is spent, and its repeat is refused for good.
+    for (const [status, code] of [
+      [503, 'provider_unavailable'], [429, 'provider_busy'], [422, 'provider_rejected'], [422, 'invalid_input_media'], [409, 'MODEL_UNAVAILABLE'],
+    ] as const) {
+      const words = await answered(status, { code, error: 'Refused. No credits were used.' });
+      expect(words, code).toContain('The next try takes a new idempotency_key: this one is tied to this call and may be spent.');
+      expect(words, code).toMatch(lostCall);
+      expect(words, code).not.toMatch(/may have been started|same idempotency_key/u);
+    }
+    // Where nobody can say whether a run began, the same call goes again and keeps its key.
+    expect(await answered(500, { code: 'GENERATION_START_FAILED', error: 'Failed.' })).toMatch(/A run may have been started all the same\. .* repeating exactly this call with the same idempotency_key: a new one could pay for a second run/u);
+    // A run still starting, or not yet confirmed, is never a reason for a new key.
+    expect(await answered(409, { code: 'GENERATION_START_IN_PROGRESS', error: 'Already starting.' })).toMatch(/could pay for a second one: send exactly this call again with the same idempotency_key in half a minute/u);
+    expect(await answered(409, { code: 'submission_pending', error: 'Not confirmed.', generationId: GENERATION_ID })).toContain(`follow it with get_generation (generation_id ${GENERATION_ID})`);
+    expect(tool('create_media').description).toMatch(/When the first call with a key is refused or answered COST_CHANGED it started nothing.*If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged/u);
+    expect(tool('create_media').description).toContain('If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.');
+    const field = tool('create_media').inputSchema.shape.idempotency_key as z.ZodType;
+    expect(field.description).toMatch(/One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out/u);
+    expect(field.description).toMatch(/any other call under it is refused \(IDEMPOTENCY_KEY_REUSED\), a url signed again included/u);
+    expect((tool('create_media').inputSchema.shape.inputs as unknown as z.ZodOptional<z.ZodArray<z.ZodObject>>).unwrap().element.shape.duration_seconds.description).toContain('best estimate within the slot\'s limit');
+  });
+
+  it('tells a key a failed start spent from one another call holds, in the start’s own two refusals', async () => {
+    const answered = async (error: unknown) => {
+      const refusal = mapGenerationStartRouteError(error, { logEvent: 'test', fallbackMessage: 'Failed.' });
+      const result = await tool('create_media').handle(run, harness({ postUnifiedGenerationForRoute: vi.fn(async () => refusal) as never }).context);
+      expect(toolFailureCode(result)).toBe('IDEMPOTENCY_KEY_REUSED');
+      return text(result);
+    };
+    // The claim refuses another request under the key before it looks for a run.
+    const claimed = await answered(await withGenerationStartIdempotency({
+      client: { rpc: vi.fn(async () => ({ data: 'payload_mismatch', error: null })) } as never,
+      userId: USER_ID, idempotencyKey: 'run-1', requestHash: 'another', owner: 'test', start: vi.fn(),
+    }).catch((error: unknown) => error));
+    // The database refuses every repeat of a call whose run failed at its start (the words `startGenerationRecord` gives it).
+    const failed = new GenerationServiceError('This idempotency key was already used by a failed generation start. Retry with a new key.', 409);
+    markGenerationStartRefusal(failed, 'key_already_used');
+    const spent = await answered(failed);
+
+    expect(claimed).toContain('already used for a different generation request.');
+    expect(spent).toContain('already used by a failed generation start.');
+    // Each message picks its own sentence of the answer.
+    for (const words of [claimed, spent]) {
+      expect(words).toContain('If the key was used by a failed start, that run is over and its credits come back: send this call with a new idempotency_key.');
+      expect(words).toContain('If it was used for a different request that was refused or answered COST_CHANGED, send this one with a new idempotency_key too.');
+      expect(words).toMatch(/If that request never answered, it may have started a run: send it again exactly as it was, every url included, or look for its run\. A run can take up to two minutes to be listed/u);
+    }
+  });
+
+  it('says a file’s length is required where the catalog refuses a run without it', () => {
+    const clipSlots = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models
+      .flatMap((model) => (model.inputModes ?? []).flatMap((mode) => mode.slots))
+      .filter((slot) => slot.key === 'videoReferences');
+    const required = clipSlots.filter((slot) => slot.durationMetadata === 'required');
+    expect(required.length, 'most models that take reference videos').toBeGreaterThan(clipSlots.length / 2);
+    const inputs = tool('create_media').inputSchema.shape.inputs as unknown as { unwrap(): { element: { shape: Record<string, z.ZodType> } } };
+    const metadata = tool('quote_generation').inputSchema.shape.input_metadata as unknown as { unwrap(): { shape: Record<string, z.ZodType> } };
+    for (const words of [
+      inputs.unwrap().element.shape.duration_seconds!.description,
+      metadata.unwrap().shape.reference_video_durations_seconds!.description,
+      tool('get_model').description,
+      tool('upload_input').description,
+    ]) expect(words).toContain('durationMetadata "required"');
+    // The quote's own lengths do not reach the run.
+    expect(metadata.unwrap().shape.reference_video_durations_seconds!.description).toContain('does not carry over to create_media');
   });
 
   it('answers a reference that measured longer as COST_CHANGED with the measured lengths', async () => {
@@ -963,6 +1054,8 @@ describe('the agents\' daily spend cap', () => {
       retry_after_seconds: 85_400,
     });
     expect(text(result)).toContain('Nothing was charged.');
+    // The cap is asked before the key, so a repeat meets it while the run it asks after is live.
+    expect(text(result)).toMatch(/If this repeats a call that never answered, its run may have started\. A run can take up to two minutes to be listed/u);
     expect(services.postUnifiedGenerationForRoute).not.toHaveBeenCalled();
     // The day's sum is the account's, every connected app together, from the day's first moment.
     // It may stop reading once past the cap: any sum above it is refused.
@@ -1002,6 +1095,7 @@ describe('the agents\' daily spend cap', () => {
     const result = await tool('enhance_prompt').handle({ prompt: 'red bike', medium: 'image', model_id: 'img-1' }, context);
     expect(toolFailureCode(result)).toBe('RATE_LIMITED');
     expect(structured(result).error).toMatchObject({ limit_credits: AGENT_DAILY_SPEND_LIMIT_CREDITS, cost_credits: 1 });
+    expect(text(result)).not.toContain('list_creations');
     // The cap is put to the service as its check before a new press is charged, so an ask
     // collecting a press already paid for is never refused by it (prompt-enhancement-service.ts).
     expect(services.enhancePromptForUser).toHaveBeenCalledTimes(1);
@@ -1375,6 +1469,7 @@ describe('upload_input', () => {
       source_url: 'https://cdn.example.com/a.jpg',
     });
     expect(text(result)).toContain('create_media.inputs[]');
+    expect(text(result)).not.toContain('duration_seconds');
     // "an image", not "a image": the answer names the staged kind with its article.
     expect(text(result)).toContain('Staged an image of 4096 bytes (image/jpeg).');
     expect(services.stageAgentInput).toHaveBeenCalledWith({ admin, userId: USER_ID, source: { url: 'https://cdn.example.com/a.jpg' } });
@@ -1387,6 +1482,17 @@ describe('upload_input', () => {
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
     ]);
     expect(AGENT_UPLOAD_INPUT_RATE_LIMIT).toEqual({ scope: 'agent:upload-input', limit: 30, windowSeconds: 10 * 60 });
+  });
+
+  it('asks for a clip’s length with the input, which the server that posts only has no use for', async () => {
+    const clip = {
+      ok: true, kind: 'video', bytes: 900, mimeType: 'video/mp4', expiresInSeconds: 3600, sourceUrl: 'https://cdn.example.com/a.mp4',
+      input: { url: 'https://signed.test/a', storagePath: `uploads/${USER_ID}/a.mp4` },
+    };
+    const { context } = harness({ stageAgentInput: vi.fn(async () => clip) as never });
+    const staged = text(await tool('upload_input').handle({ url: clip.sourceUrl }, context));
+    expect(staged).toMatch(/its length as duration_seconds: a slot get_model marks durationMetadata "required" refuses the run without it/u);
+    expect(text(await tool('upload_input').handle({ url: clip.sourceUrl }, { ...context, surface: 'posts' }))).not.toMatch(/duration|a run\b|create_media/iu);
   });
 
   it('refuses a call over the upload limit before fetching anything', async () => {

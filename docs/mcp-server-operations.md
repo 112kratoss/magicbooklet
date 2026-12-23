@@ -844,7 +844,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
-| `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL and its `storage_path`) that `create_media` takes as a reference video, and the lines a prompt opens with. Otherwise it says what to do. |
+| `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
   budgets, the 50 layouts of an account and the version counter hold as they do for the studio
