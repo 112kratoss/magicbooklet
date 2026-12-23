@@ -52,8 +52,7 @@ describe('post projects migration', () => {
         postId: 'p',
         ownerUserId: 'o',
         items: [{ id: 'a', projectRole: 'final_cut', shotTitle: null }, { ...added, projectRole: 'shot', shotTitle: 'One' }],
-        base: [{ id: 'a', title: null }],
-        baseVisibility: 'public',
+        base: { items: [{ id: 'a', title: null }], visibility: 'public', title: 'Part one', description: null, body: null },
         patch: { title: 'Part 1' },
         bundle: { accessMode: 'free', resources: { items: [], allowRemix: true } } as never,
       });
@@ -65,9 +64,18 @@ describe('post projects migration', () => {
       const { name, args } = await call();
       expect(name).toBe('save_post_project');
       expect(Object.keys(args).sort()).toEqual(names(save.slice(0, save.indexOf('RETURNS TABLE')), /\b(p_[a-z_]+)\s+(?:uuid|jsonb|boolean|text)/g));
-      expect(args).toMatchObject({ p_base: [{ id: 'a', title: null }], p_base_visibility: 'public', p_has_bundle: true, p_post_patch: { title: 'Part 1' } });
+      expect(args).toMatchObject({ p_has_bundle: true, p_post_patch: { title: 'Part 1' } });
       // Left out, each is the function's own default.
-      expect(names(save, /\b(p_[a-z_]+) [a-z]+ DEFAULT/g)).toEqual(['p_base', 'p_base_visibility', 'p_bundle', 'p_has_bundle', 'p_post_patch']);
+      expect(names(save, /\b(p_[a-z_]+) [a-z]+ DEFAULT/g)).toEqual(['p_base', 'p_bundle', 'p_has_bundle', 'p_post_patch']);
+    });
+
+    // One name off and no project could ever be saved again: it is compared whole.
+    it('in the project a save was checked as', async () => {
+      const { args } = await call();
+      const [, words] = save.match(/jsonb_build_object\(([^)]+)\) AS words/)!;
+      expect(Object.keys(args.p_base as object).sort()).toEqual([...names(words!, /'([a-z]+)', project\./g), 'items'].sort());
+      expect(save).toContain("jsonb_build_object('items', v_standing)");
+      expect(save).toContain("jsonb_build_object('id', media.id, 'title', media.shot_title)");
     });
 
     it('in an item', async () => {
@@ -99,7 +107,7 @@ describe('post projects migration', () => {
   // in two places would have spun instead of being told.
   it('never reports a changed project as a serialization failure', () => {
     expect(statements).not.toContain('40001');
-    expect(statements.match(/RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001'/g)).toHaveLength(3);
+    expect(statements.match(/RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001'/g)).toHaveLength(2);
   });
 
   // The order itself is asserted by pgTAP (post_projects.test.sql). Nothing else about the claim,

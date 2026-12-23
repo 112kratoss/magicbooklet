@@ -1442,19 +1442,22 @@ describe('publishPreparedPost with creations as its media', () => {
     const refusal = (message: string) => new DefinitiveSupabaseMutationRejection({ message, code: 'P0001' }, 400);
     const storageThatTakes = () => storageOf(() => ({ error: null }));
 
-    // The post's own update would put it on show dated the day it was begun.
-    it('goes on show by its own save too, as it was saved, which dates it', async () => {
+    // The post's own update would show whatever another tab had made of the draft in between.
+    it('goes on show by its own save too, held to what was checked', async () => {
       const { result, savePostProjectAtomically, updatePostWithResourceBundleAtomically } = await publish(
-        submissionOf({ submittedMediaItems: shots, project }), storageThatTakes(),
+        submissionOf({ submittedMediaItems: shots, project, body: 'How it was made.' }), storageThatTakes(),
       );
       expect(result).toMatchObject({ ok: true, body: { visibility: 'public', isNsfw: false, resourceBundleStatus: 'published' } });
       expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
-      const [, [promotion]] = savePostProjectAtomically.mock.calls as unknown as [unknown, [{ items: unknown[]; base: unknown[]; patch: unknown }]];
-      expect(promotion).toMatchObject({ patch: { visibility: 'public' } });
+      const [, [promotion]] = savePostProjectAtomically.mock.calls as unknown as [unknown, [{ items: unknown[]; base: { items: unknown[] }; patch: unknown }]];
+      expect(promotion).toMatchObject({
+        patch: { visibility: 'public' },
+        base: { visibility: 'private', title: 'Two takes on a harbour', description: null, body: 'How it was made.' },
+      });
       expect(promotion.items.slice(0, 2)).toEqual([
         { id: 'row-0', projectRole: 'shot', shotTitle: null }, { id: 'row-1', projectRole: 'shot', shotTitle: 'The arrival' },
       ]);
-      expect(promotion.base.slice(0, 2)).toEqual([{ id: 'row-0', title: null }, { id: 'row-1', title: 'The arrival' }]);
+      expect(promotion.base.items.slice(0, 2)).toEqual([{ id: 'row-0', title: null }, { id: 'row-1', title: 'The arrival' }]);
     });
 
     // Up to 255 copies: the answer does not wait for them, and the pages are drawn again after.

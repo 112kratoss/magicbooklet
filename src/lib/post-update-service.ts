@@ -1879,7 +1879,8 @@ export async function updateOwnerPostForRoute({
       }
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
-        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],
+        words: [nextTitle, nextDescription, nextBody],
+        texts: [post.prompt, ...creationPrompts],
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });

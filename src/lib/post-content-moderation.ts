@@ -92,11 +92,9 @@ export function postNeedsCover(verdict: PostContentVerdict): boolean {
 export async function checkPostContent(
   params: {
     adminSupabase: SupabaseClient;
-    /**
-     * The post's own words, where it may hold more than one text can carry (a project): each part
-     * it is read in starts with them. Any other post sends everything in `texts`.
-     */
-    words?: ReadonlyArray<string | null | undefined>;
+    /** The post's own words, its title, description and body: each part it is read in starts with them. */
+    words: ReadonlyArray<string | null | undefined>;
+    /** What stands under them: the prompts of the creations it shows, and a project's shot titles. */
     texts: ReadonlyArray<string | null | undefined>;
     /**
      * What stood on the post already and was read when it went on show. The word gate reads it with

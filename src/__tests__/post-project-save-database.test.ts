@@ -22,13 +22,17 @@ describe.skipIf(!connectionString)('a project saved while something else changes
     projectRole: 'shot', mediaKey: `shot-${index}`, shotTitle: `Shot ${index}`, generationId: creations[index], mediaKind: 'image',
     storagePath: `private-posts/${post}/shot-${index}/${index}.png`,
   });
-  const save = (client: Client, items: unknown[], base: unknown[] | null = null) => client.query(
+  const save = (client: Client, items: unknown[], base: Record<string, unknown> | null = null) => client.query(
     'select media_ids from public.save_post_project($1, $2, $3::jsonb, $4::jsonb)',
     [post, owner, JSON.stringify(items), base && JSON.stringify(base)],
   );
   const read = async () => (await db.query(
     'select id, shot_title as title, generation_id as creation from public.post_media where post_id = $1 order by sort_order', [post],
   )).rows as Array<{ id: string; title: string; creation: string }>;
+  /** The project as an editor of its shots and one of its words both read it. */
+  const checked = (stood: Array<{ id: string; title: string }>) => ({
+    items: stood.map(({ id, title }) => ({ id, title })), visibility: 'private', title: 'Part 1', description: null, body: null,
+  });
   const remove = (client: Client, creation: string) => client.query('update public.generations set moderation_removed_at = now() where id = $1', [creation]);
 
   /** Runs `second` while `first` has written and not yet committed, and says whether it had to wait for that. */
@@ -91,12 +95,25 @@ describe.skipIf(!connectionString)('a project saved while something else changes
   // what the first one writes: asked before the post was locked, it would have written over it.
   it('refuses the second of two saves made from one read', async () => {
     const stood = await read();
-    const base = stood.map(({ id, title }) => ({ id, title }));
+    const base = checked(stood);
     const renamed = (title: string) => stood.map(({ id }) => ({ id, projectRole: 'shot', shotTitle: title }));
     const { waited, outcome } = await during((client) => save(client, renamed('First'), base), (client) => save(client, renamed('Second'), base));
     expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'P0001', message: 'PROJECT_CHANGED' } });
     expect(waited).toBe(true);
     expect((await read()).map(({ title }) => title)).toEqual(['First', 'First']);
+  });
+
+  // Each was checked with the words the other had not written yet: neither may show the two together.
+  it('refuses a save of the shots while its words are being changed', async () => {
+    const stood = await read();
+    const renamed = stood.map(({ id }) => ({ id, projectRole: 'shot', shotTitle: 'Second' }));
+    const { waited, outcome } = await during(
+      (client) => client.query("update public.posts set body = 'Written in private.' where id = $1", [post]),
+      (client) => save(client, renamed, checked(stood)),
+    );
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'P0001', message: 'PROJECT_CHANGED' } });
+    expect(waited).toBe(true);
+    expect((await read()).map(({ title }) => title)).toEqual(['Shot 0', 'Shot 1']);
   });
 
   // A take-down looks for the posts that show a creation once it has marked it: a save that did not

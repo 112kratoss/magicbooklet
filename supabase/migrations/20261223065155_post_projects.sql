@@ -37,7 +37,7 @@ ALTER TABLE public.posts
 COMMENT ON COLUMN public.posts.is_project IS
   'A project: its media rows carry a project_role. Set by save_post_project and by nothing else.';
 COMMENT ON COLUMN public.posts.first_shown_at IS
-  'When a project was first public or shared by link, which is what created_at says of it from then on. Null on every other post and on a project that was never shown.';
+  'When a project was first public or shared by link, out of the archive, which is what created_at says of it from then on. Null on every other post and on a project that was never shown.';
 
 CREATE INDEX IF NOT EXISTS posts_user_projects_idx
   ON public.posts (user_id, created_at DESC)
@@ -95,12 +95,13 @@ ALTER TABLE public.post_resource_purchase_media
 -- is and as it is named write none: a change of the words alone covers nothing again for a viewer
 -- who had revealed it (advance_nsfw_media_revision).
 --
--- p_base is what the save was made from: the rows its caller last read, in order, each as its id
--- and title. The checks were made on that project, so one that stands otherwise by now refuses the
--- save (PROJECT_CHANGED) rather than lose a shot, an order or a name its creator never saw. So does
--- one that is no longer seen by whom p_base_visibility says, given where the save does not itself
--- say who should see it. Raised as plain exceptions, never as a serialization failure (40001):
--- PostgREST repeats a call that raises one, without end.
+-- p_base is the project the save was made from and checked as: its rows in order, each as its id and
+-- title, its words and who saw it. One that stands otherwise by now refuses the save
+-- (PROJECT_CHANGED), whatever of it the save changes: another save can have moved a shot its creator
+-- never saw move, or written words in private that this one would show unread. Its mature mark is not
+-- part of that: a cover is put on without waiting for a save, and comes off only where a save says
+-- so. Raised as plain exceptions, never as a serialization failure (40001): PostgREST repeats a call
+-- that raises one, without end.
 --
 -- A creation an operator removed, or its creator deleted, while its file was being copied is refused
 -- too (PROJECT_CREATION_REMOVED). The creations are locked for that before the post is, the order in
@@ -117,8 +118,7 @@ CREATE OR REPLACE FUNCTION public.save_post_project(
   p_base jsonb DEFAULT NULL,
   p_post_patch jsonb DEFAULT '{}'::jsonb,
   p_has_bundle boolean DEFAULT false,
-  p_bundle jsonb DEFAULT NULL,
-  p_base_visibility text DEFAULT NULL
+  p_bundle jsonb DEFAULT NULL
 )
 RETURNS TABLE(
   post_id uuid, visibility text, bundle_id uuid, bundle_status text, media_ids uuid[],
@@ -160,7 +160,14 @@ BEGIN
     RAISE EXCEPTION 'PROJECT_CREATION_REMOVED' USING ERRCODE = 'P0001';
   END IF;
 
-  SELECT project.visibility, project.is_nsfw INTO v_before
+  SELECT
+    project.visibility,
+    project.is_nsfw,
+    jsonb_build_object(
+      'visibility', project.visibility, 'title', project.title,
+      'description', project.description, 'body', project.body
+    ) AS words
+  INTO v_before
   FROM public.posts AS project
   WHERE project.id = p_post_id
     AND project.user_id = p_owner_user_id
@@ -170,9 +177,6 @@ BEGIN
   FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'PROJECT_NOT_FOUND' USING ERRCODE = 'P0001';
-  END IF;
-  IF p_base_visibility IS NOT NULL AND v_before.visibility <> p_base_visibility THEN
-    RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001';
   END IF;
 
   -- A new post has no rows yet. One whose rows have no role is another kind of post.
@@ -190,7 +194,7 @@ BEGIN
   INTO v_standing
   FROM public.post_media AS media
   WHERE media.post_id = p_post_id;
-  IF p_base IS NOT NULL AND p_base <> v_standing THEN
+  IF p_base IS NOT NULL AND p_base <> (v_before.words || jsonb_build_object('items', v_standing)) THEN
     RAISE EXCEPTION 'PROJECT_CHANGED' USING ERRCODE = 'P0001';
   END IF;
 
@@ -315,17 +319,6 @@ BEGIN
       AND cover.sort_order = 0;
   END IF;
 
-  -- The feeds sort by created_at and weigh a post by its age, and a project is made in private over
-  -- days: shown at last, it would arrive as old as its first shot. Once, or closing and opening it
-  -- would put it first again.
-  UPDATE public.posts AS project
-  SET
-    first_shown_at = timezone('utc'::text, now()),
-    created_at = timezone('utc'::text, now())
-  WHERE project.id = p_post_id
-    AND project.visibility <> 'private'
-    AND project.first_shown_at IS NULL;
-
   RETURN QUERY
   SELECT
     v_result.post_id::uuid, v_result.visibility::text, v_result.bundle_id::uuid, v_result.bundle_status::text,
@@ -334,10 +327,35 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)
+REVOKE ALL ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)
+GRANT EXECUTE ON FUNCTION public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb)
   TO service_role;
+
+-- The feeds sort by created_at and weigh a post by its age, and a project is made in private over
+-- days: shown at last, it would arrive as old as its first shot. Once, or closing and opening it
+-- would put it first again. On the post and not in the save: one opened up while it is archived is
+-- first shown by its restore, which writes the post alone.
+CREATE OR REPLACE FUNCTION public.date_project_when_first_shown()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  NEW.first_shown_at := now();
+  NEW.created_at := now();
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.date_project_when_first_shown() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS posts_date_project_when_first_shown ON public.posts;
+CREATE TRIGGER posts_date_project_when_first_shown
+  BEFORE UPDATE ON public.posts
+  FOR EACH ROW
+  WHEN (NEW.is_project AND NEW.first_shown_at IS NULL AND NEW.archived_at IS NULL AND NEW.visibility <> 'private')
+  EXECUTE FUNCTION public.date_project_when_first_shown();
 
 -- What the holder of a recipe keeps names the creation it came from, and says when an operator
 -- removed that creation. Written on the row, so it still says so once the creator has deleted the

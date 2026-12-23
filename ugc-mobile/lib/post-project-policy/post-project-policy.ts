@@ -218,6 +218,8 @@ export const PROJECT_CODES = {
   finalCut: 'PROJECT_FINAL_CUT',
   /** The project is not as the editor read it: read it again. */
   changed: 'PROJECT_CHANGED',
+  /** The same save, sent before, is still copying its files: sent again in a moment, it is found saved. */
+  saving: 'PROJECT_SAVING',
   /** An archived project is put back before it is changed. */
   archived: 'PROJECT_ARCHIVED',
   /** An edit of the post sent other media or another recipe than the project has. */
@@ -231,6 +233,7 @@ export const PROJECT_REFUSALS: Record<ProjectCode, string> = {
   PROJECT_SHOT_TITLE: `Shot titles are limited to ${SHOT_TITLE_MAX_LENGTH} characters.`,
   PROJECT_FINAL_CUT: 'The final cut must be one picture or clip you uploaded.',
   PROJECT_CHANGED: 'This project was changed somewhere else. Reload it to go on from there.',
+  PROJECT_SAVING: 'Your last save is still going through. Wait a moment, then save again.',
   PROJECT_ARCHIVED: 'This project is archived. Restore it to change it.',
   PROJECT_CONTENTS: 'A project’s shots, final cut and recipe are changed in its own editor, on the website.',
 };

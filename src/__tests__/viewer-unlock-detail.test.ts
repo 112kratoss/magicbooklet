@@ -75,7 +75,8 @@ const purchasedProofMedia = [
 
 function adminClient(
   projection: Record<string, unknown>,
-  proofRows: Record<string, unknown>[] = purchasedProofMedia,
+  /** An error is a read of them that failed. */
+  proofRows: Record<string, unknown>[] | Error = purchasedProofMedia,
   revisionRow: Record<string, unknown> = revision,
   {
     nsfwPostIds = [] as string[],
@@ -148,7 +149,7 @@ function adminClient(
           return { data: null, error: null };
         },
         order: async () => table === 'post_resource_purchase_media'
-          ? { data: proofRows, error: null }
+          ? proofRows instanceof Error ? { data: null, error: proofRows } : { data: proofRows, error: null }
           : { data: [], error: null },
         then: (
           onFulfilled: (value: { data: unknown; error: unknown }) => unknown,
@@ -447,6 +448,19 @@ describe('viewer unlock entitlement and state', () => {
       items: [['one', ['proof-one']], ['two', ['proof-two']], ['both', ['proof-one', 'proof-two']], ['cut', 'all']],
       sections: 1,
     });
+  });
+
+  // Second review, finding 6: the mark is on the rows that were not read, and the removed creation's
+  // prompt was served with the rest.
+  it('serves no shot’s prompt while nobody can say which creations were removed', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read = (revisionRow: Record<string, unknown>) => getViewerUnlockDetail({
+      adminSupabase: adminClient(liveProjection(), new Error('statement timeout'), revisionRow) as never, unlockId: UNLOCK_ID, viewerUserId: 'buyer-1',
+    });
+    await expect(read(TAKEN_PROJECT)).rejects.toThrow('statement timeout');
+    // A recipe that is for no media in particular has nothing to hold back, and opens without them.
+    await expect(read(revision)).resolves.toMatchObject({ purchasedRevision: { mediaItems: [], resources: { promptText: 'Purchased prompt' } } });
+    consoleError.mockRestore();
   });
 
   it('draws no placeholder where every creation of the version was removed', async () => {

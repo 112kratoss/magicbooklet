@@ -230,14 +230,15 @@ function ShotViewer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, step]);
 
-  // The page under it neither scrolls nor keeps the focus, and what was playing there stops: the
-  // final cut ran on under a shot, with its sound.
+  // The page under it neither scrolls nor keeps the focus, and nothing there plays: the final cut ran
+  // on under a shot, with its sound. A clip still waiting for its file is paused as well, or it would
+  // start by itself once that was in.
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     dialogRef.current?.focus();
     for (const media of document.querySelectorAll<HTMLMediaElement>('video, audio')) {
-      if (!media.paused && !dialogRef.current?.contains(media)) media.pause();
+      if (!dialogRef.current?.contains(media)) media.pause();
     }
     return () => {
       document.body.style.overflow = previousOverflow;

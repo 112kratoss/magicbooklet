@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(83);
+select plan(89);
 
 insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data, created_at)
 select
@@ -55,10 +55,12 @@ returns void language sql as $$
     ('ad300000-0000-4000-8000-00000000000' || post)::uuid,
     ('ad10000' || owner || '-0000-4000-8000-000000000001')::uuid, items, base, patch)
 $$;
--- The project as an editor reads it, which a save is made from, and as it is sent back unchanged.
+-- The project as it is read and checked, which a save is made from, and as it is sent back unchanged.
 create function pg_temp.read() returns jsonb language sql as $$
-  select jsonb_agg(jsonb_build_object('id', id, 'title', shot_title) order by sort_order)
-  from public.post_media where post_id = 'ad300000-0000-4000-8000-000000000001'
+  select jsonb_build_object('visibility', visibility, 'title', title, 'description', description, 'body', body, 'items', (
+    select jsonb_agg(jsonb_build_object('id', media.id, 'title', media.shot_title) order by media.sort_order)
+    from public.post_media as media where media.post_id = project.id))
+  from public.posts as project where id = 'ad300000-0000-4000-8000-000000000001'
 $$;
 create function pg_temp.unchanged() returns jsonb language sql as $$
   select jsonb_agg(jsonb_build_object('id', id, 'projectRole', project_role, 'shotTitle', shot_title) order by sort_order)
@@ -138,11 +140,12 @@ select is((select category || ' ' || showcase_asset_path from public.posts where
 -- An editor that read the project before that edit, or read less, or other names and another order.
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3')), (select base from read_before_edit))$$,
   'P0001', 'PROJECT_CHANGED', 'a save made from an older read is refused');
-select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3')), jsonb_build_array(pg_temp.read()->0))$$,
+select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3')), jsonb_set(pg_temp.read(), '{items}', jsonb_build_array(pg_temp.read()->'items'->0)))$$,
   'P0001', 'PROJECT_CHANGED', 'so is one that never saw a shot');
-select throws_ok($$select pg_temp.save(pg_temp.unchanged(), jsonb_set(pg_temp.read(), '{1,title}', '"The beach"'))$$,
+select throws_ok($$select pg_temp.save(pg_temp.unchanged(), jsonb_set(pg_temp.read(), '{items,1,title}', '"The beach"'))$$,
   'P0001', 'PROJECT_CHANGED', 'one that read a shot under its old name');
-select throws_ok($$select pg_temp.save(pg_temp.unchanged(), jsonb_build_array(pg_temp.read()->1, pg_temp.read()->0, pg_temp.read()->2))$$,
+select throws_ok($$select pg_temp.save(pg_temp.unchanged(), jsonb_set(pg_temp.read(), '{items}',
+    jsonb_build_array(pg_temp.read()->'items'->1, pg_temp.read()->'items'->0, pg_temp.read()->'items'->2)))$$,
   'P0001', 'PROJECT_CHANGED', 'and one that read them in another order');
 select throws_ok($$select pg_temp.save(jsonb_build_array((select jsonb_build_object('id', id, 'projectRole', 'shot') from before_edit where media_key = 'shot-2')))$$,
   'P0001', 'PROJECT_CHANGED', 'a shot already gone is not kept');
@@ -188,9 +191,9 @@ select is(
 update public.posts set is_nsfw = false where id = 'ad300000-0000-4000-8000-000000000001';
 
 -- A project is dated the day it is first shown, once.
-create function pg_temp.dated() returns text language sql as $$
+create function pg_temp.dated(post integer default 1) returns text language sql as $$
   select concat_ws(' ', case when created_at = now() then 'now' else 'before' end, case when first_shown_at is null then 'never shown' else 'shown' end)
-  from public.posts where id = 'ad300000-0000-4000-8000-000000000001'
+  from public.posts where id = ('ad300000-0000-4000-8000-00000000000' || post)::uuid
 $$;
 update public.posts set created_at = now() - interval '30 days' where id = 'ad300000-0000-4000-8000-000000000001';
 select lives_ok($$select pg_temp.save(pg_temp.unchanged(), patch => '{"title":"Still private"}')$$, 'a private project is changed');
@@ -206,13 +209,26 @@ select is(
 select lives_ok($$select pg_temp.save(pg_temp.unchanged(), patch => '{"visibility":"public"}')$$, 'and opened to everyone');
 select is(pg_temp.dated(), 'before shown', 'which does not make it new again');
 
--- A save that says nothing of who sees the project was checked for whom it was seen by.
-create function pg_temp.save_while(p_visibility text) returns uuid language sql as $$
-  select post_id from public.save_post_project(
-    'ad300000-0000-4000-8000-000000000001', 'ad100001-0000-4000-8000-000000000001', pg_temp.unchanged(), p_base_visibility => p_visibility)
+-- One opened to everyone in the archive is first shown by its restore, which writes the post alone.
+insert into public.posts (id, user_id, visibility, category, source_kind, post_format, title, showcase_asset_path, is_project, created_at, archived_at)
+select ('ad300000-0000-4000-8000-00000000000' || n)::uuid, 'ad100001-0000-4000-8000-000000000001', 'private', 'image', 'magicbooklet', 'media', 'In the archive',
+  'private-posts/ad300000-0000-4000-8000-00000000000' || n || '/0/a.jpg', n = 7, now() - interval '30 days', now()
+from generate_series(7, 8) as n;
+update public.posts set visibility = 'public' where title = 'In the archive';
+select is(pg_temp.dated(7), 'before never shown', 'a project made public in the archive is not shown yet');
+update public.posts set archived_at = null where title = 'In the archive';
+select is(pg_temp.dated(7), 'now shown', 'and is as new as its restore');
+select is(pg_temp.dated(8), 'before never shown', 'no other post is dated by either');
+
+-- A save was checked with the project as it was read, whatever of it the save changes.
+create function pg_temp.save_after(change jsonb) returns void language sql as $$
+  select pg_temp.save(pg_temp.unchanged(), pg_temp.read() || change)
 $$;
-select throws_ok($$select pg_temp.save_while('private')$$, 'P0001', 'PROJECT_CHANGED', 'one opened up in the meantime refuses it');
-select lives_ok($$select pg_temp.save_while('public')$$, 'one still seen as it was takes it');
+select throws_ok($$select pg_temp.save_after('{"visibility":"private"}')$$, 'P0001', 'PROJECT_CHANGED', 'one opened up in the meantime refuses it');
+select throws_ok($$select pg_temp.save_after('{"title":"Its old name"}')$$, 'P0001', 'PROJECT_CHANGED', 'so does one renamed');
+select throws_ok($$select pg_temp.save_after('{"body":null}')$$, 'P0001', 'PROJECT_CHANGED', 'or told otherwise');
+select throws_ok($$select pg_temp.save_after('{"description":"Its old one"}')$$, 'P0001', 'PROJECT_CHANGED', 'or described otherwise');
+select lives_ok($$select pg_temp.save_after('{}')$$, 'one that stands as it was read takes it');
 
 -- An operator removes a creation, or its creator deletes it, while a save copies its file.
 update public.generations set moderation_removed_at = now() where id = 'ad200000-0000-4000-8000-000000000007';
@@ -332,10 +348,10 @@ select is((
   join public.post_media as media on media.id = claim.id
 ), array['later', 'queued-2'], 'and its bytes are counted in that order');
 
-select ok(not has_function_privilege('anon', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)', 'execute')
-  and not has_function_privilege('authenticated', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)', 'execute'),
+select ok(not has_function_privilege('anon', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb)', 'execute'),
   'no client role writes a project');
-select ok(has_function_privilege('service_role', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)', 'execute'), 'the server does');
+select ok(has_function_privilege('service_role', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb)', 'execute'), 'the server does');
 
 select * from finish();
 rollback;

@@ -22,8 +22,8 @@ Nothing about where creations live changes: each shot is a `post_media` row that
 - `post_media.project_role` (`final_cut` or `shot`, null on every other post's rows) and `post_media.shot_title`;
 - the five-item cap as "five, or a project's rows". A project's own cap (50 shots and a final cut) is held by the one function that writes its rows;
 - the same room in `post_resource_purchase_media`, which copies a post's media rows at every unlock, free ones too: without it a project's recipe could not be unlocked;
-- `save_post_project`, which writes a project's items, its cover, its words, who sees it and its recipe in one transaction. Kept rows keep their id, so their previews, feed copies and public copies stay. It refuses a save made from an older read of the project, and a creation that was removed or deleted while its file was copied;
-- `posts.first_shown_at`: a project is dated the day it is first public or shared by link, once, or one made in private over a month would arrive in Home as old as its first shot;
+- `save_post_project`, which writes a project's items, its cover, its words, who sees it and its recipe in one transaction. Kept rows keep their id, so their previews, feed copies and public copies stay. It refuses a save unless the project still stands as it was read and checked, its words and who sees it included, and a creation that was removed or deleted while its file was copied;
+- `posts.first_shown_at`, set by a trigger on `posts`: a project is dated the day it is first public or shared by link, once, whether a save or a restore from the archive shows it. One made in private over a month would otherwise arrive in Home as old as its first shot;
 - `post_resource_purchase_media.generation_id` and `creation_removed_at`: what a recipe's holder keeps names its creations, and an operator's removal takes the item, its prompt and its file from them too.
 
 A project's repair work waits its turn: `claim_media_rendition_repairs` takes the shots behind a cover after every other clip, the queue-age alert leaves them out, and a new clip in front wakes the sweep behind the answer.

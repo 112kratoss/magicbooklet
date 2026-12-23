@@ -215,24 +215,54 @@ describe('listViewerUnlocks', () => {
     expect(page.items[0].hasNewerRevision).toBe(true);
   });
 
-  // They are shown the version they took until it is shown again (`projects-in-private.ts`).
-  it('announces no update of a project its creator has in private', async () => {
+  // Second review of PR 1165, finding 4: the name and Story its creator wrote in private were listed
+  // to everyone who had taken the recipe.
+  describe('of a project its creator has in private', () => {
     const unlock = (n: number, overrides: Record<string, unknown> = {}) => createRow({
-      purchase_id: `purchase-${n}`, post_id: `post-${n}`, has_newer_revision: true, post_visibility: 'private', ...overrides,
+      purchase_id: `purchase-${n}`, post_id: `post-${n}`, has_newer_revision: true, post_visibility: 'private',
+      bundle_title: `New name ${n}`, preview_text: `New preview ${n}`, post_title: `New name ${n}`, post_body: 'PRIVATE STORY',
+      post_showcase_asset_path: `private-posts/post-${n}/new-cut.mp4`, ...overrides,
     });
-    const rows = [unlock(1), unlock(2), unlock(3, { post_visibility: 'public' })];
-    const list = async (projects: () => { data: unknown; error: unknown }) => {
-      const mock = createSupabaseMock(rows, { posts: (filters) => ('is_project' in filters.eq ? projects() : postsTable()(filters)) });
+    const taken = (n: number) => ({ id: `purchase-${n}`, post_title: `Taken as ${n}`, revision: { title: `Taken as ${n}`, preview_text: `Taken preview ${n}` } });
+    const list = async (
+      projects: () => { data: unknown; error: unknown },
+      versions: TableReader = (filters) => ({ data: [taken(1), taken(2)].filter((row) => (filters.in.id as string[]).includes(row.id)), error: null }),
+      rows = [unlock(1), unlock(2), unlock(3, { post_visibility: 'public' })],
+    ) => {
+      const mock = createSupabaseMock(rows, {
+        posts: (filters) => ('is_project' in filters.eq ? projects() : postsTable()(filters)),
+        post_resource_bundle_purchases: versions,
+      });
       const page = await listViewerUnlocks({ adminSupabase: mock.client, viewerUserId: 'buyer-1' });
-      return { updates: page.items.map((item) => item.hasNewerRevision), reads: mock.reads };
+      return {
+        reads: mock.reads,
+        items: page.items.map((item) => [item.title, item.previewText, item.post?.title, item.post?.mediaUrl, item.hasNewerRevision]),
+      };
     };
+    const asItStands = (n: number, folder = `private-posts/post-${n}`) => [
+      `New name ${n}`, `New preview ${n}`, `New name ${n}`, `https://media.example.com/${folder}/new-cut.mp4`, true,
+    ];
+    const asTaken = (n: number) => [`Taken as ${n}`, `Taken preview ${n}`, `Taken as ${n}`, null, false];
 
-    const { updates, reads } = await list(() => ({ data: [{ id: 'post-1' }], error: null }));
-    expect(updates).toEqual([false, true, true]);
-    expect(reads.find((read) => 'is_project' in read.filters.eq)?.filters)
-      .toMatchObject({ in: { id: ['post-1', 'post-2'] }, eq: { visibility: 'private', is_project: true } });
-    // The library still opens where nobody can say.
-    expect((await list(() => ({ data: null, error: new Error('the read failed') }))).updates).toEqual([true, true, true]);
+    it('lists it as its holder took it, and every other post as it stands', async () => {
+      const { items, reads } = await list(() => ({ data: [{ id: 'post-1' }], error: null }));
+      expect(items).toEqual([asTaken(1), asItStands(2), asItStands(3)]);
+      expect(reads.find((read) => 'is_project' in read.filters.eq)?.filters)
+        .toMatchObject({ in: { id: ['post-1', 'post-2'] }, eq: { visibility: 'private', is_project: true } });
+    });
+
+    // Its Story alone changes nothing of the recipe, so no newer version says so.
+    it('asks about a private post whose recipe is as it was taken', async () => {
+      const { items } = await list(() => ({ data: [{ id: 'post-1' }], error: null }), undefined, [unlock(1, { has_newer_revision: false })]);
+      expect(items).toEqual([asTaken(1)]);
+    });
+
+    it('takes every private post for one where nobody can say, and never lists the new words instead', async () => {
+      const failed = () => ({ data: null, error: new Error('the read failed') });
+      expect((await list(failed)).items).toEqual([asTaken(1), asTaken(2), asItStands(3)]);
+      const { items } = await list(() => ({ data: [{ id: 'post-1' }], error: null }), failed);
+      expect(items[0]).toEqual(['Unlock', '', 'Untitled creation', null, false]);
+    });
   });
 
   it('draws no cover from a creation an operator removed', async () => {
