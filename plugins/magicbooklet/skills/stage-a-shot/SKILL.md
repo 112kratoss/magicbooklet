@@ -20,7 +20,7 @@ If the Magic Booklet tools are missing, the server is not connected or not signe
 
 ## 1. The shot
 
-Ask only for what is missing: who and what is in it, what they do, how the camera moves, how long it is and its shape (vertical 9:16, wide 16:9). If they want a video from it, look up the model first with `get_model`, so the shot has a length and a shape that model makes.
+Ask only for what is missing: who and what is in it, what they do, how the camera moves, how long it is and its shape (vertical 9:16, wide 16:9). If they want a video from it, choose the model before you stage: find it with `list_models`, then read its lengths and shapes with `get_model`, so the shot has ones it makes. Take the model documented to follow a layout, which `get_layout_export` will name with the clip. Today that is Seedance 2.5 (`seedance-2-5`).
 
 For a layout they already have, find it with `list_layouts` and read it with `get_layout` before you change anything. Ask before you clear or replace what they staged themselves.
 
@@ -37,7 +37,7 @@ Call `create_layout` with a title and the first operations. A new layout has one
 
 - Send the `doc_version` your last answer gave.
 - A batch holds at most 80 operations and applies whole or not at all. A refusal names the operation and why: fix it and send the whole batch again.
-- `LAYOUT_VERSION_CONFLICT` means the layout has moved on, perhaps by the person's own hand. Read it with `get_layout`, work your change out again from what it holds, and send that.
+- `LAYOUT_VERSION_CONFLICT` means the layout has moved on since that version. Look first whether your edit is already there: after a lost answer, the change may be your own. If it is not, work it out again from what `get_layout` says the layout holds now, and send that.
 - If the answer to an edit is lost, send the same call again: an edit is never applied twice. If the answer to `create_layout` is lost, look for the layout with `list_layouts` before you make another.
 
 Every answer reports what the camera sees: who is in frame, how large and from which side. Read it, and fix what it calls a problem before you say the shot is ready. It is text, and it cannot tell whether one thing hides another, so do not say you have seen the shot.
@@ -52,7 +52,7 @@ Stop here unless they want a video. They can also export the clip themselves in 
 
 ## 5. The clip, for a video
 
-Their own open studio draws the clip, so first ask them to open the `studio_url` on a computer and keep it in front.
+Their own open studio draws the clip, so first ask them to open the `studio_url` on a computer, keep it in front and leave nothing unsaved. Ask for the clip only once they say it is so: a studio with unsaved work does not take the request, and then they wait ten minutes for nothing and one of the day's requests is spent.
 
 1. Call `request_layout_export` with the `layout_id`, and the `shot_id` if it is not the first shot. A layout has one open request at a time, and an account's agents together have 20 a day.
 2. Call `get_layout_export` with the `export_request_id` and `wait_seconds` 30, and again while `settled` is false. Do not edit the layout until the clip is made: that ends the request.
@@ -60,13 +60,15 @@ Their own open studio draws the clip, so first ask them to open the `studio_url`
 
 ## 6. The price, then the run
 
-The finished answer gives an `input` (its `url` with its `storage_path`), the clip's length and shape, the model documented to follow such a clip, and the words to open the prompt with. Tell the person which model you mean to use, and use another only if `get_model` says it takes a reference video.
+The finished answer gives an `input` (its `url` with its `storage_path`), the clip's length and shape, the model documented to follow such a clip, and the words to open the prompt with. Use the model it names. Use another only if the person asks for it, and only if `get_model` says it takes a reference video: the opening words are written for the named model, and others may follow a layout loosely. Tell them so first.
 
 After those opening words, write what the grey cannot show: who the people are, the place, the light and the look.
 
-Call `quote_generation` with the kind, `model_id` and settings you will create with, the clip counted in `input_counts` as a video, and its length in `input_metadata`. Quoting is free. Tell the person the cost (`cost_credits`) and their balance (`balance_credits`), and wait for a clear yes. If `affordable` is false, say how many credits they are short and that they can top up on magicbooklet.com.
+Make the run match the clip. Set `duration` to the clip's length, or the nearest the model offers, and `aspectRatio` to its shape. Left out, they take the model's defaults, and the person would pay for a video of another length and shape than the shot they staged.
 
-Only after the yes, call `create_media` with the clip's `input` as a reference video in the slot `get_model` names, the quote's `cost_credits` as `expected_cost_credits` and its `catalog_revision`, and a UUID you mint as `idempotency_key`. Keep the key: a retry of the same run reuses it, and a new one would start and charge a second run. If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again.
+Call `quote_generation` with the kind, `model_id` and those settings, the same you will create with, the clip counted in `input_counts` as a video, and its length in `input_metadata`. Quoting is free. Tell the person the cost (`cost_credits`), what it buys (the model, the length, the shape and the resolution) and their balance (`balance_credits`), and wait for a clear yes. If `affordable` is false, say how many credits they are short and that they can top up on magicbooklet.com.
+
+Only after the yes, call `create_media` with the same settings, the clip's `input` as a reference video in the slot `get_model` names, the quote's `cost_credits` as `expected_cost_credits` and its `catalog_revision`, and a UUID you mint as `idempotency_key`. Keep the key: a retry of the same run reuses it, and a new one would start and charge a second run. If the answer is `COST_CHANGED`, nothing was charged: tell the person the new price and ask again.
 
 The clip's link is temporary. If it has run out, `get_layout_export` gives a fresh one while the clip is stored.
 

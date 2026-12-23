@@ -56,6 +56,8 @@ import {
   POST_RESOURCE_PRICE_INCREMENT_USD_CENTS,
 } from '@/lib/post-resource-bundles';
 
+import { LAYOUT_DOCUMENTED_MODEL_IDS } from '../../ugc-mobile/lib/layout-reference/layout-reference';
+
 /**
  * The plugin marketplace: Claude Code's (`.claude-plugin/marketplace.json`), Codex's
  * (`.agents/plugins/marketplace.json`) and the one plugin both list, `plugins/magicbooklet/`,
@@ -157,7 +159,7 @@ const COMING_TOOLS: readonly string[] = [];
  * (`create_media`, `get_generation`). Parameter and field names (`wait_seconds`, `cost_credits`)
  * start with no such verb and are left alone.
  */
-const TOOL_LIKE_NAME = /^(?:list|get|quote|create|enhance|publish|delete|upload|request|update|run|search|remove|set)_[a-z]+(?:_[a-z]+)*$/;
+const TOOL_LIKE_NAME = /^(?:list|get|quote|create|edit|enhance|publish|delete|upload|request|update|run|search|remove|set)_[a-z]+(?:_[a-z]+)*$/;
 
 describe('the Claude Code plugin marketplace', () => {
   const marketplace = readJson<Marketplace>(ROOT, '.claude-plugin', 'marketplace.json');
@@ -365,6 +367,19 @@ describe('the Claude Code plugin marketplace', () => {
       expect(LAYOUT_AXES_WORDS, sentence).toContain(sentence);
       expect(body, sentence).toContain(sentence);
     }
+    // The run is the clip's length and shape, set before the quote: left out, they would be the
+    // model's defaults, and the person would agree to the price of another video than the one staged.
+    const priced = body.slice(body.indexOf('## 6. The price'), body.indexOf('Call `quote_generation`'));
+    expect(priced).toMatch(/Set `duration` to the clip's length, or the nearest the model offers, and `aspectRatio` to its shape\./);
+    expect(body).toMatch(/Tell the person the cost \(`cost_credits`\), what it buys \(the model, the length, the shape and the resolution\)/);
+    expect(body).toMatch(/call `create_media` with the same settings/);
+    // The opening words are one model's own, so the run is that model's unless the person asks for another.
+    expect(priced).toMatch(/Use the model it names\. Use another only if the person asks for it/);
+    expect(LAYOUT_DOCUMENTED_MODEL_IDS).toHaveLength(1);
+    expect(body).toContain(`Today that is Seedance 2.5 (\`${LAYOUT_DOCUMENTED_MODEL_IDS[0]}\`).`);
+    // A lost answer's edit may be the change it meets, and unsaved work keeps a studio from the request.
+    expect(body).toMatch(/Look first whether your edit is already there/);
+    expect(body).toMatch(/keep it in front and leave nothing unsaved/);
     // The limits it names are the server's.
     expect(body).toContain(`A batch holds at most ${LAYOUT_LIMITS.opsPerBatch} operations`);
     expect(body).toContain(`an account's agents together have ${LAYOUT_EXPORT_REQUEST_LIMITS.perDay} a day`);
