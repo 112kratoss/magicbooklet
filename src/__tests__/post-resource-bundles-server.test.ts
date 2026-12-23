@@ -54,7 +54,6 @@ let generationInputRows: Array<{
   metadata: Record<string, unknown> | null;
 }>;
 let viewerHasPurchased: boolean;
-let purchasedBy: string;
 let bundlePresenceError: unknown;
 let postRow: Record<string, unknown> | null;
 // Fails every list read of posts (the recipe's own post lookup among them).
@@ -157,7 +156,7 @@ vi.mock('@/lib/server-helpers', () => ({
       if (name === 'get_purchased_post_resource_bundle_revision') {
         // The projection is buyer-scoped; returning nothing for anyone else is
         // what the SQL does too.
-        const isBuyer = args.p_buyer_user_id === purchasedBy;
+        const isBuyer = args.p_buyer_user_id === 'buyer-1';
         return { data: isBuyer && purchasedRevisionRow ? [purchasedRevisionRow] : [], error: null };
       }
       // Nobody in these fixtures has revealed an NSFW post.
@@ -710,7 +709,6 @@ describe('post resource bundle server access', () => {
       sort_order: 0,
       metadata: {},
     }];
-    purchasedBy = 'buyer-1';
     viewerHasPurchased = false;
     bundlePresenceError = null;
     postListReadError = null;
@@ -3055,10 +3053,8 @@ describe('post resource bundle server access', () => {
         prompt: 'THE PROMPT THEY PAID FOR', title: 'Launch hook recipe', pinned: false, items: ['item-1'],
       });
       const asItStands = { prompt: 'the prompt of a shot added in private', title: 'A new name', pinned: true };
-      // Its creator may hold an unlock too: one their guest identity took before they signed up.
-      purchasedBy = 'owner-1';
-      expect(await read({}, 'owner-1')).toMatchObject(asItStands);
-      purchasedBy = 'buyer-1';
+      // Its creator, who holds no version of it.
+      expect(await read({}, 'owner-1')).toMatchObject({ ...asItStands, pinned: false });
       expect(await read({ visibility: 'public', is_project: true })).toMatchObject(asItStands);
       expect(await read({ visibility: 'private', is_project: false })).toMatchObject(asItStands);
     });

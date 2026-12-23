@@ -2919,6 +2919,11 @@ export async function getMarketplaceQualityErrorForPostBundle(params: {
   });
 }
 
+/** Who sees a post, as a write answers it; null where it does not say. */
+function readAnsweredVisibility(value: unknown): ShowcaseVisibility | null {
+  return value === 'public' || value === 'unlisted' || value === 'private' ? value : null;
+}
+
 function normalizeMutationResult(row: unknown): PostResourceBundleMutationResult {
   const record = row as {
     post_id?: unknown;
@@ -2931,16 +2936,13 @@ function normalizeMutationResult(row: unknown): PostResourceBundleMutationResult
     throw new Error('Post publish transaction did not return a post id.');
   }
 
-  const visibility = record.visibility === 'public' || record.visibility === 'unlisted' || record.visibility === 'private'
-    ? record.visibility
-    : 'private';
   const bundleStatus = record.bundle_status === 'draft' || record.bundle_status === 'published'
     ? record.bundle_status
     : null;
 
   return {
     postId: record.post_id,
-    visibility,
+    visibility: readAnsweredVisibility(record.visibility) ?? 'private',
     bundleId: typeof record.bundle_id === 'string' ? record.bundle_id : null,
     bundleStatus,
   };
@@ -3061,7 +3063,7 @@ export async function savePostProjectAtomically(params: {
     mediaIds: Array.isArray(row?.media_ids) ? row.media_ids as string[] : [],
     // Read as shown where the answer does not say: what may have been on show is taken out of view.
     before: {
-      visibility: row?.visibility_before === 'private' || row?.visibility_before === 'unlisted' ? row.visibility_before : 'public',
+      visibility: readAnsweredVisibility(row?.visibility_before) ?? 'public',
       isNsfw: row?.is_nsfw_before === true,
     },
   };
@@ -3948,8 +3950,8 @@ export async function getPostResourceBundleDetailByPostId(
     await withholdCopiesOfCreationsOffView(adminSupabase, [normalizedResources, purchasedRevision?.resources]);
   }
   // A project in private is read as its holder took it: what its creator adds there is nobody's to
-  // see yet (`projects-in-private.ts`).
-  const taken = purchasedRevision && !viewerIsOwner && hydrated.post?.visibility === 'private'
+  // see yet (`projects-in-private.ts`). Its creator, who is asked for no purchase above, reads it live.
+  const taken = purchasedRevision && hydrated.post?.visibility === 'private'
     && await isProjectInPrivate(adminSupabase, recipePostId)
     ? purchasedRevision
     : null;

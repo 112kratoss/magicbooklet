@@ -936,9 +936,9 @@ describe('CreatorContentTabs', () => {
 
     it('shows the projects alone, each with its count of shots, and is named in the address', () => {
       draw(pageData(1, [post('post-1'), post('project-1', 29), post('post-2')]));
-      // Four choices at 375px: the words stay whole and the counts go.
+      // Four choices at 375px: the words stay whole, and the counts stay in their names alone.
       expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Posts 8', 'Projects 1', 'Recipes 3', 'Tools 1']);
-      expect(within(screen.getByRole('tab', { name: /projects 1/i })).getByText('1')).toHaveClass('max-sm:hidden');
+      expect(within(screen.getByRole('tab', { name: /projects 1/i })).getByText('1')).toHaveClass('max-sm:sr-only');
       fireEvent.click(screen.getByRole('tab', { name: /projects 1/i }));
       expect(cards()).toHaveLength(1);
       expect(within(cards()[0]!).getByText('Project with 29 shots')).toBeInTheDocument();

@@ -119,7 +119,7 @@ describe('EditPostPage', () => {
       projectShots: [
         media('shot-a', { projectRole: 'shot', shotTitle: 'The gate', creation }),
         // Its creation was deleted: the project keeps the clip.
-        media('shot-b', { projectRole: 'shot', shotTitle: null }),
+        media('shot-b', { projectRole: 'shot', shotTitle: null, creationDeleted: true }),
       ],
     };
     getOwnerPostDetailMock.mockResolvedValue(project);
@@ -137,7 +137,7 @@ describe('EditPostPage', () => {
       returnTo: '/showcase/post-1',
       initialShots: [
         { key: 'shot-a', mediaId: 'shot-a', generationId: 'generation-1', title: 'The gate', creation },
-        { key: 'shot-b', mediaId: 'shot-b', generationId: null, title: '', creation: null },
+        { key: 'shot-b', mediaId: 'shot-b', generationId: null, title: '', creation: null, isDeleted: true },
       ],
       editing: {
         postId: 'post-1',
@@ -145,13 +145,20 @@ describe('EditPostPage', () => {
         story: 'How it was made.',
         visibility: 'unlisted',
         // Drawn from its light copy, and named by its file.
-        finalCut: { mediaKind: 'video', url: '/api/media/cut-720.mp4', posterUrl: '/api/media/cut.webp', name: 'cut.mp4', durationSeconds: 177 },
-        mediaIds: ['cut', 'shot-a', 'shot-b'],
+        finalCut: {
+          mediaId: 'cut',
+          view: { mediaKind: 'video', url: '/api/media/cut-720.mp4', posterUrl: '/api/media/cut.webp', name: 'cut.mp4', durationSeconds: 177 },
+        },
+        // What a save is made on: every row it was drawn from, in order, as it was named.
+        base: [{ mediaId: 'cut', title: null }, { mediaId: 'shot-a', title: 'The gate' }, { mediaId: 'shot-b', title: null }],
       },
     });
 
     // With no final cut its cover is its first shot, and its rows are the shots alone.
     getOwnerPostDetailMock.mockResolvedValue({ ...project, mediaItems: [project.projectShots[0]] });
-    expect((await open()).props.editing).toMatchObject({ finalCut: null, mediaIds: ['shot-a', 'shot-b'] });
+    expect((await open()).props.editing).toMatchObject({
+      finalCut: null,
+      base: [{ mediaId: 'shot-a', title: 'The gate' }, { mediaId: 'shot-b', title: null }],
+    });
   });
 });

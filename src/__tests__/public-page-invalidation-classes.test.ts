@@ -141,8 +141,8 @@ const CLASSIFIED: Record<string, Classified> = {
   },
 
   'src/lib/post-project-service.ts': {
-    uses: { invalidateShowcaseFeedCache: 3, invalidateShowcaseFeedAndRefreshPostPages: 3 },
-    why: 'removal: a shot added to a project on show that puts it behind the mature cover; change: any other save of what a project on show holds, its own page at once when a shot or the final cut was taken off (each the dependency or its default, called)',
+    uses: { invalidateShowcaseFeedCache: 2, invalidateShowcaseFeedAndRefreshPostPages: 2 },
+    why: 'removal: a save that takes a project out of view, off the lists or behind the mature cover; change: any other save of one others can open, its own page at once when a shot or the final cut was taken off, and once more when its public copies are made (each the dependency, and its call)',
   },
 
   // Changes to one post: the feeds and the post's pages in the background.
