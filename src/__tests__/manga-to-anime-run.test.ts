@@ -14,9 +14,12 @@ vi.mock('@/lib/server-helpers', () => ({ resolveOwnedStoredMediaUrl: vi.fn(async
 const models = vi.hoisted(() => ({ reading: '' as string, asks: [] as Array<{ system: string; user: string; imageUrls?: string[] }> }));
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
   ...await original<typeof import('@/lib/prompt-enhancer')>(),
+  callAdvancedPromptEnhancer: vi.fn(async (_writer: string, system: string, user: string, options: { imageUrls?: string[] }) => {
+    models.asks.push({ system, user, imageUrls: options.imageUrls });
+    return { enhancedPrompt: models.reading };
+  }),
   callPromptEnhancer: vi.fn(async (system: string, user: string, options: { imageUrls?: string[] }) => {
     models.asks.push({ system, user, imageUrls: options.imageUrls });
-    if (system.startsWith('You read comic pages')) return { enhancedPrompt: models.reading };
     if (system.startsWith('You rewrite a short anime film')) return { enhancedPrompt: JSON.stringify({ moments: [{ moment: 'She leaps over the river.', spoken: [], sounds: [] }] }) };
     return { enhancedPrompt: 'THE RAIN SWORDSWOMAN leaps, and one slash of light opens the storm.' };
   }),

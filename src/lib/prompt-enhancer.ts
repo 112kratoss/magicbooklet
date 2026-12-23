@@ -5085,6 +5085,8 @@ export interface PromptEnhancerCallOptions {
    * waits until only `PROMPT_ENHANCER_SECOND_ASK_ROOM_MS` of the deadline is left.
    */
   slowSecondAskAfterMs?: number;
+  /** Lets every open ask go and rejects, both with the signal's reason, for a caller that got its answer elsewhere. */
+  cancelSignal?: AbortSignal;
 }
 
 type EnhancerContentBlock =
@@ -5409,13 +5411,20 @@ export async function callPromptEnhancer(
   const fallbackEnabled = isFallbackWriterEnabled();
   const openAsks = new Set<AbortController>();
   let hedge: ReturnType<typeof setTimeout> | undefined;
+  let letGo: (() => void) | undefined;
 
   try {
+    options.cancelSignal?.throwIfAborted();
     return await new Promise<KieEnhancementResponse>((resolve, reject) => {
       const failures: unknown[] = [];
       let asked = 0;
       let pending = 0;
       let settled = false;
+      letGo = () => {
+        settled = true;
+        reject(options.cancelSignal?.reason);
+      };
+      options.cancelSignal?.addEventListener('abort', letGo, { once: true });
       // Whether the same writer was asked a second time, and whether the second writer was asked.
       let askedSameAgain = false;
       let askedFallback = false;
@@ -5533,7 +5542,8 @@ export async function callPromptEnhancer(
     });
   } finally {
     clearTimeout(hedge);
-    for (const cancel of openAsks) cancel.abort();
+    if (letGo) options.cancelSignal?.removeEventListener('abort', letGo);
+    for (const cancel of openAsks) cancel.abort(options.cancelSignal?.aborted ? options.cancelSignal.reason : undefined);
   }
 }
 
@@ -5767,6 +5777,24 @@ function meetsPlanSchema(value: unknown, schema: Record<string, unknown>): boole
   }
   // Asked for an object or a list and nothing else, any other value is not one.
   return !(types.length > 0 && types.every((type) => type === 'object' || type === 'array'));
+}
+
+/**
+ * One ask of an Advanced model, for as long as the deadline lets it answer, with no other writer
+ * behind it: for a caller that arranges its own second writer (Manga to anime's page reader, whose
+ * second one starts beside a slow first and gives way when that answers).
+ */
+export async function callAdvancedPromptEnhancer(
+  writer: AdvancedEnhanceWriterId,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+): Promise<KieEnhancementResponse> {
+  const apiKey = process.env.KIE_AI_API_KEY;
+  if (!apiKey) {
+    throw new Error('KIE_AI_API_KEY is not configured');
+  }
+  return askAdvancedWriter(apiKey, writer, systemPrompt, userPrompt, options, options.deadlineMs, options.cancelSignal ?? new AbortController().signal);
 }
 
 /** An Enhance's text and the writer that wrote it: the one chosen, or Fast after it failed. */

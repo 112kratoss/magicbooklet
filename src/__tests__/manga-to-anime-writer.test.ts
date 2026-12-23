@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}));
 
 import { AnimeStudioWriterError, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
+import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
   applyMangaRewrite,
@@ -11,6 +12,7 @@ import {
   buildMangaReadingPrompt,
   buildMangaRewritePrompt,
   composeMangaStory,
+  MANGA_READER,
   MANGA_READING_SCHEMA,
   MANGA_WRITE_BUDGET_MS,
   mangaEnhancerContext,
@@ -66,17 +68,26 @@ const PLAN = JSON.stringify({
   ],
 });
 
-type Ask = { system: string; user: string; imageUrls?: string[]; deadlineMs: number };
+type Ask = { by: string; system: string; user: string } & AskOptions;
+type AskOptions = { imageUrls?: string[]; deadlineMs: number; cancelSignal?: AbortSignal };
+
+/** Both kinds of writer: the first ask of either is answered `first`, and the rest the brief's plan. */
+function writers(first: string) {
+  const asks: Ask[] = [];
+  const answerAs = (by: string, system: string, user: string, options: AskOptions) => {
+    asks.push({ by, system, user, imageUrls: options.imageUrls, deadlineMs: options.deadlineMs, cancelSignal: options.cancelSignal });
+    return { enhancedPrompt: asks.length === 1 ? first : PLAN };
+  };
+  const call = vi.fn(async (system: string, user: string, options: AskOptions) => answerAs('everyday', system, user, options));
+  const read = vi.fn(async (writer: string, system: string, user: string, options: AskOptions) => answerAs(writer, system, user, options));
+  return { asks, call: call as never, read: read as never };
+}
 
 async function write(input: Partial<MangaWriteInput> = {}, first = answer()) {
-  const asks: Ask[] = [];
-  const call = vi.fn(async (system: string, user: string, options: { imageUrls?: string[]; deadlineMs: number }) => {
-    asks.push({ system, user, imageUrls: options.imageUrls, deadlineMs: options.deadlineMs });
-    return { enhancedPrompt: asks.length === 1 ? first : PLAN };
-  });
+  const { asks, call, read } = writers(first);
   const scene = await writeMangaScene({
     pageUrls: ['https://s/1.png'], durationSeconds: 10, quality: '480p', opening: 'panel', rewrite: null, answerBy: Date.now() + 100_000, ...input,
-  }, { call: call as never });
+  }, { call, read });
   return { scene, asks };
 }
 
@@ -176,6 +187,13 @@ describe('reading the pages', () => {
     const sorted = (shape: Shape) => Object.keys(shape.properties).sort();
     const reading = MANGA_READING_SCHEMA as unknown as Shape;
     expect(sorted(reading)[0]).toBe('blockingProblem');
+    // The story is told before its panels, and the panels before the plan that picks from them.
+    const fields = sorted(reading);
+    expect(fields.indexOf('gist')).toBeLessThan(fields.indexOf('panels'));
+    expect(fields.indexOf('panels')).toBeLessThan(fields.indexOf('plan'));
+    // Who is who is shown before what they do is said.
+    const panel = sorted(reading.properties.panels.items);
+    expect(panel.indexOf('evidence')).toBeLessThan(panel.indexOf('moment'));
     const line = sorted(reading.properties.panels.items.properties.lines.items);
     expect(line.indexOf('lettering')).toBeLessThan(line.indexOf('spoken'));
   });
@@ -280,9 +298,9 @@ describe('writing the film', () => {
     expect(mangaNameGuard(reading).text('A black cat watches from the roof.')).toBe('A black cat watches from the roof.');
   });
 
-  it('gives the reading of a dense page about a minute and a half of its write', () => {
-    // Pages of seven and eight panels ran past the 58 s a 110 s write left the reading (2026-12-23).
-    expect(mangaReadingBudgetMs(MANGA_WRITE_BUDGET_MS - 5_000)).toBeGreaterThanOrEqual(85_000);
+  it('gives the reading of dense pages two minutes of its write', () => {
+    // The strong reader took up to 106 s over four dense pages (2026-12-23).
+    expect(mangaReadingBudgetMs(MANGA_WRITE_BUDGET_MS - 5_000)).toBeGreaterThanOrEqual(120_000);
     expect(mangaReadingBudgetMs(1_000)).toBe(15_000);
   });
 
@@ -323,6 +341,144 @@ describe('writing the film', () => {
   });
 });
 
+describe('who reads the pages', () => {
+  const input: MangaWriteInput = {
+    pageUrls: ['https://s/1.png'], durationSeconds: 10, quality: '480p', opening: 'panel', rewrite: null, answerBy: Date.now() + 175_000,
+  };
+  const weak = answer({ title: 'Read by the everyday writers' });
+
+  it('is the strong reader, and the everyday writers write only the brief', async () => {
+    const { asks } = await write();
+    expect(asks.map(({ by }) => by)).toEqual([MANGA_READER, 'everyday']);
+  });
+
+  it('is the everyday writers when the strong reader fails or answers nothing that can be read', async () => {
+    for (const read of [async () => { throw new Error('Kie API returned 500'); }, async () => ({ enhancedPrompt: 'not json' })]) {
+      const { asks, call } = writers(weak);
+      const scene = await writeMangaScene(input, { call, read: read as never });
+      expect(scene.title).toBe('Read by the everyday writers');
+      expect(asks[0].imageUrls).toEqual(input.pageUrls);
+    }
+  });
+
+  it('asks nobody else about pages the strong reader turned down', async () => {
+    const { asks, call } = writers(weak);
+    const read = async () => ({ enhancedPrompt: answer({ blockingProblem: 'sexual', panels: [] }) });
+    await expect(writeMangaScene(input, { call, read: read as never })).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    expect(asks).toEqual([]);
+  });
+
+  it('has the everyday writers read beside a slow strong reader, and still takes its answer when it comes', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = (ms: number, result: () => { enhancedPrompt: string }) => (() => new Promise((resolve, reject) => {
+        setTimeout(() => { try { resolve(result()); } catch (error) { reject(error); } }, ms);
+      })) as never;
+      const inTime = writers(weak);
+      const kept = writeMangaScene({ ...input, answerBy: Date.now() + 175_000 }, { call: inTime.call, read: slow(100_000, () => ({ enhancedPrompt: answer({ title: 'Read slowly' }) })) });
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect((await kept).title).toBe('Read slowly');
+      expect(inTime.asks[0].imageUrls).toEqual(input.pageUrls);
+      // The reading nobody waits for is let go, not left to run out its time as a failure of the provider.
+      expect(inTime.asks[0].cancelSignal?.reason).toBeInstanceOf(AnsweredElsewhere);
+
+      // It hangs: the reading made beside it is taken while the brief still has time, and it is let go.
+      const never = writers(weak);
+      let hung: AbortSignal | undefined;
+      const saved = writeMangaScene({ ...input, answerBy: Date.now() + 175_000 }, {
+        call: never.call,
+        read: ((_writer: string, _system: string, _user: string, options: AskOptions) => { hung = options.cancelSignal; return new Promise(() => undefined); }) as never,
+      });
+      await vi.advanceTimersByTimeAsync(110_000);
+      expect((await saved).title).toBe('Read by the everyday writers');
+      expect(never.asks.filter(({ imageUrls }) => imageUrls)).toHaveLength(1);
+      expect(never.asks[1].deadlineMs).toBeGreaterThanOrEqual(65_000);
+      // A hang of the strong reader is the provider's, so it is let go as one and stays recorded.
+      expect(hung?.aborted).toBe(true);
+      expect(hung?.reason).not.toBeInstanceOf(AnsweredElsewhere);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('what the reader understood of the story', () => {
+  // The panels as listed in PAGE: 1 the eye, 2 the bridge, 3 the thumb, 4 the leap. The comic reads 2 1 3 4.
+  const told = answer({
+    gist: 'Ren waits for the storm and cuts it open.',
+    outcome: 'Ren has won.',
+    tvLook: 'Thin dark contours, cold rain light and hard cel shadows, as in Ink and Thunder.',
+    tvMotion: 'Ink and Thunder holds still, then cuts on the blow.',
+    cast: [{ ...PAGE.cast[0], voice: 'a low, unhurried voice, and Ren never raises it' }, PAGE.cast[1]],
+    plan: [{ atPanel: 2, because: 'the two sides', seconds: 3 }, { atPanel: 3, because: 'she decides', seconds: 2 }, { atPanel: 4, because: 'she wins', seconds: 5 }],
+  });
+
+  it('films the panels it planned, counted as it listed them, in the order the comic reads', async () => {
+    const { scene } = await write({}, told);
+    expect(scene.moments.map(({ camera, seconds }) => [camera, seconds])).toEqual([['low wide shot', 3], ['close-up', 2], ['wide shot from below', 5]]);
+    expect(scene.framePrompt).toContain('at the top right');
+  });
+
+  it('films the heaviest panels when its plan names none that can be filmed', async () => {
+    const { scene } = await write({}, answer({ plan: [{ atPanel: 9, because: '', seconds: 10 }, { atPanel: 'two', because: '', seconds: 1 }] }));
+    expect(scene.moments.map(({ camera }) => camera)).toEqual((await write()).scene.moments.map(({ camera }) => camera));
+  });
+
+  it('gives the brief the story, who comes out on top, each voice and the look of the series, with no name in them', async () => {
+    const { scene, asks } = await write({}, told);
+    expect(scene.scene).toContain('THE RAIN SWORDSWOMAN waits for the storm and cuts it open.');
+    expect(scene.scene).toContain('What must be understood at the end: THE RAIN SWORDSWOMAN has won.');
+    expect(scene.scene).toContain('Voice: a low, unhurried voice');
+    expect(scene.scene).toContain('Look: A prestige TV anime in full colour');
+    for (const text of [scene.scene, scene.framePrompt]) expect(text).toContain('Thin dark contours, cold rain light');
+    // How it is cut is the film's alone: a still picture told of cuts is drawn as several.
+    expect(scene.scene).toContain('holds still, then cuts on the blow.');
+    expect(scene.framePrompt).not.toContain('cuts on the blow');
+    for (const text of [asks[1].user, scene.scene, scene.framePrompt, scene.brief]) expect(text).not.toMatch(NAMES);
+  });
+
+  it('films in the studio\'s own look when the reader gave none', async () => {
+    expect((await write()).scene.scene).toContain('Precise line art, cel shading');
+  });
+
+  it('refuses the same words in the story as anywhere else', () => {
+    for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
+      expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
+    }
+  });
+
+  it('films clean pages without a voice or a look that the prompt check refuses, which are the reader\'s own words', async () => {
+    const voiced = (voice: string) => ({ cast: [{ ...PAGE.cast[0], voice }, PAGE.cast[1]] });
+    for (const change of [voiced('a low, sultry voice'), { tvLook: 'An erotic thriller mood, harsh reds.' }, { tvMotion: NAKED }]) {
+      const reading = parseMangaReading(answer({ gist: 'She wins.', ...change }), 1);
+      expect(reading).toMatchObject({ gist: 'She wins.', tvLook: '', tvMotion: '' });
+      expect(reading.cast.map(({ voice }) => voice)).toEqual(['', '']);
+    }
+    const { scene: previous } = await write({}, told);
+    expect(applyMangaRewrite(previous, JSON.stringify({ moments: [{ moment: 'Her eye narrows.' }], tvLook: NAKED })).reading.tvLook).toBe('');
+  });
+
+  it('writes nothing in quotes but what is said, since quoted words are kept as text in the film', async () => {
+    const { scene } = await write({}, answer({
+      gist: 'Ren, "the slowest blade alive", wins.', outcome: 'She is “the fastest” after all.', tvLook: 'A "wet ink" line.', tvMotion: 'It "snaps" to the blow.',
+      cast: [{ ...PAGE.cast[0], voice: 'a "smoky" voice' }, PAGE.cast[1]],
+    }));
+    expect(scene.scene.match(/["“”]([^"“”]*)["“”]/g)).toEqual(scene.moments.flatMap(({ lines }) => lines.map(({ spoken }) => `"${spoken}"`)));
+    expect(scene.scene).toContain('the slowest blade alive');
+    expect(scene.brief).not.toMatch(/slowest blade|the fastest|wet ink|snaps|smoky/);
+  });
+
+  it('has the lines spoken in the film\'s language, whatever they are lettered in', () => {
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toContain('the line in the language you gave above');
+    expect(prompt).not.toContain('the same line in the same language');
+  });
+
+  it('asks for a plan the length of the clip', () => {
+    expect(buildMangaReadingPrompt(1, { durationSeconds: 30 })).toContain('a film of 30 seconds is made of, in the comic\'s order, at most 12 of them');
+  });
+});
+
 describe('writing it again after a refusal', () => {
   const REWRITE = JSON.stringify({
     cast: [{ screenName: 'THE RAIN SWORDSWOMAN', look: 'A tall woman in a wide reed hat and a grey coat.' }],
@@ -349,6 +505,33 @@ describe('writing it again after a refusal', () => {
     expect(scene.reading.light).toBe(previous.reading.light);
     expect(scene.scene).not.toMatch(NAMES);
     expect(scene.aspectRatio).toBe(previous.aspectRatio);
+  });
+
+  it('tells the story again in the new words, and never keeps the one that was refused', async () => {
+    const refused = answer({ gist: 'Ren cuts the storm to bloody pieces.', outcome: 'The storm bleeds out.' });
+    const { scene: previous } = await write({}, refused);
+    const rewritten = JSON.stringify({ ...JSON.parse(REWRITE), gist: 'Ren opens the storm.', outcome: 'The sky is clear.' });
+    for (const [text, story] of [[rewritten, 'THE RAIN SWORDSWOMAN opens the storm.'], [REWRITE, 'Light opens the sky.']]) {
+      const { scene } = await write({ rewrite: { ...refusal, previous } as MangaWriteInput['rewrite'] }, text);
+      expect(scene.scene).toContain(story);
+      expect(scene.scene).not.toMatch(/bloody|bleeds/);
+    }
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+  });
+
+  it('takes the voices and the look in new words too, and films without them when they are left out', async () => {
+    const refused = answer({ tvLook: 'Thick arterial blood sprays.', tvMotion: 'Each hit severs a limb.', cast: [{ ...PAGE.cast[0], voice: 'a throat full of blood' }, PAGE.cast[1]] });
+    const { scene: previous } = await write({}, refused);
+    const softened = JSON.parse(REWRITE);
+    const rewritten = JSON.stringify({ ...softened, cast: [{ ...softened.cast[0], voice: 'a hoarse voice' }], tvLook: 'Hard cel shadows.', tvMotion: 'Each hit is a flash.' });
+    const redraw = { rewrite: { ...refusal, refusedStep: 'frame', redrawFrame: true, previous } as MangaWriteInput['rewrite'] };
+    const { scene: told } = await write(redraw, rewritten);
+    for (const words of ['Voice: a hoarse voice.', 'Hard cel shadows.', 'Each hit is a flash.']) expect(told.scene).toContain(words);
+    expect(told.framePrompt).toContain('Hard cel shadows.');
+    const { scene: left } = await write(redraw, REWRITE);
+    expect(left.scene).toContain('Precise line art, cel shading');
+    for (const text of [told.scene, told.framePrompt, left.scene, left.framePrompt]) expect(text).not.toMatch(/blood|severs/);
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('Each hit severs a limb.');
   });
 
   it('draws the frame again only when the frame was what was refused', async () => {
@@ -414,15 +597,11 @@ describe('the person\'s note', () => {
 
 describe('the recipe\'s write', () => {
   const run = (change: Partial<AnimeStudioWriteInput> = {}, first = answer()) => {
-    const asks: Ask[] = [];
-    const call = vi.fn(async (system: string, user: string, options: { imageUrls?: string[]; deadlineMs: number }) => {
-      asks.push({ system, user, imageUrls: options.imageUrls, deadlineMs: options.deadlineMs });
-      return { enhancedPrompt: asks.length === 1 ? first : PLAN };
-    });
+    const { asks, call, read } = writers(first);
     const written = writeMangaToAnimeScene({
       idea: 'Ren wins.', durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png', 'https://s/2.png'],
       ideaRefused: false, rewrite: null, answerBy: Date.now() + 100_000, ...change,
-    }, { call: call as never });
+    }, { call, read });
     return { written, asks };
   };
 
