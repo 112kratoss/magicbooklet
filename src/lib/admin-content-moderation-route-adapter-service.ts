@@ -119,8 +119,13 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
       const left = error.stillUp === null
         ? 'its posts could not be gone over'
         : `${error.stillUp} post${error.stillUp === 1 ? ' that holds' : 's that hold'} it could not be hidden`;
+      // A restore whose own answer was lost may have gone through: the creation is not said to
+      // be removed where nothing read it as removed (sixth review, minor note 8).
+      const said = error.creationKnownRemoved
+        ? `The creation is removed, but ${left}. Press the button again to finish.`
+        : 'The restore\'s answer was lost and the creation\'s posts could not be gone over, so it may or may not be restored. Reload the page, then press the button again if it still reads removed.';
       return NextResponse.json(
-        { error: `The creation is removed, but ${left}. Press the button again to finish.`, code: 'REMOVED_CREATION_POSTS_STILL_UP' },
+        { error: said, code: 'REMOVED_CREATION_POSTS_STILL_UP' },
         { status: 500, headers },
       );
     }

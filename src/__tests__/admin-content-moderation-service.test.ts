@@ -235,6 +235,43 @@ describe('applyAdminGenerationModeration', () => {
       expect(result).toEqual({ status: 'invalid', actionId: null, action: null, error: CREATION_NOT_RESTORED_OWN_POST_NOT_BACK });
     });
 
+    // Sixth review, finding 2. The first step brings the own post back and then reads it again.
+    // Where that read failed, the creation's restore was never sent and nothing hid the post
+    // again: it stood on show beside its removed creation.
+    it('leave no post up when the first step fails after it brought the own post back', async () => {
+      const calls: unknown[][] = [];
+      const restorePosts = vi.fn(async () => { throw new Error('Failed to read the posts a restore brought back'); });
+      const hidePosts = swept(['own-post']);
+      await expect(applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'restore' }, calls), options, hidePosts, restorePosts))
+        .rejects.toThrow('Failed to read the posts a restore brought back');
+      expect(hidePosts).toHaveBeenCalledWith(expect.anything(), hiddenAgain);
+      // The creation's restore is not sent: its own post could not be vouched for.
+      expect(calls).toEqual([]);
+      // A post that could not be hidden again is what the operator is told, as on every such ending.
+      const stuck = vi.fn(async () => { throw new RemovedCreationPostsStillUpError(1, ' rpc failed'); });
+      await expect(applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'restore' }), options, stuck, restorePosts))
+        .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: 1, creationKnownRemoved: true });
+    });
+
+    // Sixth review, minor note 8. A restore whose answer was lost may have committed. Where the
+    // pass over its posts then cannot read the creation either, nothing has read it as removed.
+    it('do not say the creation is removed when the restore’s answer was lost and its posts could not be read', async () => {
+      const unreadable = vi.fn(async () => { throw new Error('timeout'); });
+      const lost = { rpc: () => Promise.resolve({ data: null, error: { message: 'TypeError: fetch failed' } }) } as unknown as SupabaseClient;
+      await expect(applyAdminGenerationModeration(lost, options, unreadable, back()))
+        .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: null, creationKnownRemoved: false });
+      const garbled = rpcClient({ status: 'done' });
+      await expect(applyAdminGenerationModeration(garbled, options, unreadable, back()))
+        .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: null, creationKnownRemoved: false });
+      // A refusal the database answered is a restore that did not happen: the creation is removed.
+      const refused = { rpc: () => Promise.resolve({ data: null, error: { code: 'XX000', message: 'boom' } }) } as unknown as SupabaseClient;
+      await expect(applyAdminGenerationModeration(refused, options, unreadable, back()))
+        .rejects.toMatchObject({ name: 'RemovedCreationPostsStillUpError', stillUp: null, creationKnownRemoved: true });
+      // And a removal's pass always knows: the removal stands.
+      await expect(applyAdminGenerationModeration(rpcClient({ status: 'applied', action: 'remove' }), { ...options, action: 'remove' }, unreadable, back()))
+        .rejects.toMatchObject({ stillUp: null, creationKnownRemoved: true });
+    });
+
     it('let the restore stand when the rest cannot be gone over, and say so; a removal asks for none', async () => {
       const restorePosts = vi.fn(async (_client: SupabaseClient, asked: { ownPostOnly?: boolean }) => {
         if (!asked.ownPostOnly) throw new Error('read failed');

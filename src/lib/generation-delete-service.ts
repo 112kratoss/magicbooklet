@@ -1,4 +1,5 @@
 import { cancelQueuedSubmission } from '@/lib/generation-submission-queue';
+import { idsInReads } from '@/lib/creation-removal-post-hides';
 import { requireIdentity, resolveLinkedAccountIds } from '@/lib/account-identity';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logBackendError } from '@/lib/backend-logger';
@@ -73,6 +74,13 @@ const GENERATED_MEDIA_BUCKETS: readonly MediaBucket[] = ['generated_images', 'ge
 
 export const CREATION_REMOVED_STILL_IN_POST = 'This creation was removed by moderation and is still in a post. Delete that post first, then the creation.';
 export const CREATION_REMOVED_STILL_IN_POST_CODE = 'CREATION_REMOVED_STILL_IN_POST';
+/**
+ * Said when the creator has nothing left to delete first: every post that holds the creation is
+ * one they already deleted, kept as a tombstone for the people who unlocked it (sixth review of
+ * PR 1156, finding 1). "Delete that post first" would send them to do what they have done.
+ */
+export const CREATION_REMOVED_POST_KEPT = 'This creation was removed by moderation and cannot be deleted: the post it is in is kept for the people who unlocked it.';
+export const CREATION_REMOVED_POST_KEPT_CODE = 'CREATION_REMOVED_POST_KEPT';
 
 const REMAINING_POST_COLUMNS = `id, output_url, showcase_asset_path, post_media(${POST_MEDIA_PATH_COLUMNS.join(', ')})`;
 
@@ -375,7 +383,7 @@ export async function deleteOwnerGenerationForRoute({
 
     const { data: linkedPosts, error: linkedPostsError } = await adminSupabase
       .from('posts')
-      .select('id')
+      .select('id, tombstoned_at')
       .eq('generation_id', generationId)
       .in('user_id', ownerUserIds);
 
@@ -401,10 +409,38 @@ export async function deleteOwnerGenerationForRoute({
         logBackendError('failed_to_load_posts_holding_removed_generation_before_delete', { error: holdingError });
         return { ok: false, body: { error: 'Failed to delete creation.' }, status: 500 };
       }
-      if (hasLinkedPosts || (Array.isArray(holdingRows) && holdingRows.length > 0)) {
+      const holdingPostIds = [...new Set(((holdingRows ?? []) as Array<{ post_id: string | null }>)
+        .map((row) => row.post_id)
+        .filter((postId): postId is string => Boolean(postId)))];
+      if (hasLinkedPosts || holdingPostIds.length > 0) {
+        // A post people unlocked is never deleted: its creator's delete leaves a tombstone, and
+        // the link to the creation stays with it. The creation stays too, and the refusal says
+        // why. Letting it go would cut the link, and a later restore of the tombstone would hand
+        // its unlockers the removed picture's copy. Any post not read as a tombstone is one the
+        // creator can still delete, and they are told to.
+        const tombstoned = new Set(((linkedPosts ?? []) as Array<{ id: string; tombstoned_at?: string | null }>)
+          .filter((post) => Boolean(post.tombstoned_at))
+          .map((post) => post.id));
+        const ownPostIds = ((linkedPosts ?? []) as Array<{ id: string }>).map((post) => post.id);
+        for (const postIds of idsInReads(holdingPostIds)) {
+          const { data: holdingPosts, error: holdingPostsError } = await adminSupabase
+            .from('posts')
+            .select('id, tombstoned_at')
+            .in('id', postIds);
+          if (holdingPostsError) {
+            logBackendError('failed_to_load_posts_holding_removed_generation_before_delete', { error: holdingPostsError });
+            return { ok: false, body: { error: 'Failed to delete creation.' }, status: 500 };
+          }
+          for (const post of (holdingPosts ?? []) as Array<{ id: string; tombstoned_at?: string | null }>) {
+            if (post.tombstoned_at) tombstoned.add(post.id);
+          }
+        }
+        const everyPostIsKept = [...ownPostIds, ...holdingPostIds].every((postId) => tombstoned.has(postId));
         return {
           ok: false,
-          body: { error: CREATION_REMOVED_STILL_IN_POST, code: CREATION_REMOVED_STILL_IN_POST_CODE },
+          body: everyPostIsKept
+            ? { error: CREATION_REMOVED_POST_KEPT, code: CREATION_REMOVED_POST_KEPT_CODE }
+            : { error: CREATION_REMOVED_STILL_IN_POST, code: CREATION_REMOVED_STILL_IN_POST_CODE },
           status: 409,
         };
       }

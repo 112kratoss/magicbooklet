@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { idsInReads, loadCreationRemovalHides } from '@/lib/creation-removal-post-hides';
+import { idsInReads, loadCreationRemovalHides, pagedReadIsDone } from '@/lib/creation-removal-post-hides';
 import {
   CREATION_FREE_ELSEWHERE,
   CREATION_FREE_ELSEWHERE_CODE,
@@ -221,10 +221,10 @@ export async function loadPostsHoldingCreations(
   // Read to the end, and the posts in lists short enough for one request: a post left unread is
   // a taken-down post nobody asked about.
   const pairs: Array<{ post_id: string; generation_id: string }> = [];
-  for (let from = 0; ; from += HOLDING_ROWS_PER_READ) {
+  for (let from = 0; ;) {
     const held = await adminSupabase
       .from('post_media')
-      .select('post_id, generation_id')
+      .select('post_id, generation_id', { count: 'exact' })
       .in('generation_id', ids)
       .order('id', { ascending: true })
       .range(from, from + HOLDING_ROWS_PER_READ - 1);
@@ -234,7 +234,8 @@ export async function loadPostsHoldingCreations(
     }
     const rows = (held.data ?? []) as Array<{ post_id: string; generation_id: string | null }>;
     pairs.push(...rows.filter((row): row is { post_id: string; generation_id: string } => Boolean(row.generation_id)));
-    if (rows.length < HOLDING_ROWS_PER_READ) break;
+    from += rows.length;
+    if (pagedReadIsDone(rows.length, from, held.count, HOLDING_ROWS_PER_READ)) break;
   }
   if (pairs.length === 0) return [];
   const reviewStatusOf = new Map<string, string | null>();

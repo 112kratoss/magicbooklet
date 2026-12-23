@@ -16,6 +16,7 @@ import {
   creationRestoreKeyFor,
   idsInReads,
   loadCreationRemovalHides,
+  pagedReadIsDone,
   type CreationRemovalHide,
 } from '@/lib/creation-removal-post-hides';
 import { listAgentPublishedPosts } from '@/lib/agent-tool-calls';
@@ -1304,10 +1305,10 @@ const HOLDING_ROWS_PER_READ = 1000;
 async function postIdsHoldingCreations(supabase: SupabaseClient, generationIds: readonly string[]): Promise<string[]> {
   const postIds = new Set<string>();
   for (const ids of idsInReads([...new Set(generationIds)])) {
-    for (let from = 0; ; from += HOLDING_ROWS_PER_READ) {
-      const { data, error } = await supabase
+    for (let from = 0; ;) {
+      const { data, error, count } = await supabase
         .from('post_media')
-        .select('post_id')
+        .select('post_id', { count: 'exact' })
         .in('generation_id', ids)
         .order('id', { ascending: true })
         .range(from, from + HOLDING_ROWS_PER_READ - 1);
@@ -1318,7 +1319,8 @@ async function postIdsHoldingCreations(supabase: SupabaseClient, generationIds: 
       }
       const rows = (data ?? []) as Array<{ post_id: string | null }>;
       for (const row of rows) if (row.post_id) postIds.add(row.post_id);
-      if (rows.length < HOLDING_ROWS_PER_READ) break;
+      from += rows.length;
+      if (pagedReadIsDone(rows.length, from, count, HOLDING_ROWS_PER_READ)) break;
     }
   }
   return [...postIds];
@@ -1357,8 +1359,14 @@ async function postIdsOfCreation(supabase: SupabaseClient, generationId: string)
  */
 export class RemovedCreationPostsStillUpError extends Error {
   readonly stillUp: number | null;
+  /**
+   * False where the caller cannot say the creation is removed: a restore whose answer was lost,
+   * followed by a pass that could not read the creation either (sixth review, minor note 8). The
+   * restore may have gone through, and the operator is not told that the creation is removed.
+   */
+  readonly creationKnownRemoved: boolean;
 
-  constructor(stillUp: number | null, cause: string) {
+  constructor(stillUp: number | null, cause: string, creationKnownRemoved = true) {
     super(
       stillUp === null
         ? `The posts that hold the removed creation could not be gone over; send the removal again.${cause}`
@@ -1366,6 +1374,7 @@ export class RemovedCreationPostsStillUpError extends Error {
     );
     this.name = 'RemovedCreationPostsStillUpError';
     this.stillUp = stillUp;
+    this.creationKnownRemoved = creationKnownRemoved;
   }
 }
 

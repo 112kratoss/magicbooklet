@@ -81,6 +81,18 @@ describe('POST /api/admin/moderation/generations', () => {
     expect((await response.json()).error).toBe('The creation is removed, but its posts could not be gone over. Press the button again to finish.');
   });
 
+  // Sixth review, minor note 8. A restore whose answer was lost may have gone through, and the
+  // pass after it could not read the creation either: nothing read it as removed.
+  it('does not say the creation is removed where a restore’s outcome is not known', async () => {
+    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(null, '', false));
+    const response = await post({ ...removal, action: 'restore' });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: 'The restore\'s answer was lost and the creation\'s posts could not be gone over, so it may or may not be restored. Reload the page, then press the button again if it still reads removed.',
+      code: 'REMOVED_CREATION_POSTS_STILL_UP',
+    });
+  });
+
   // Fourth review, minor note 6: "Hide its posts" is its own action, and records no removal.
   it('goes over a removed creation’s posts again without asking for a removal', async () => {
     mocks.applyAdminCreationPostHides.mockResolvedValue({ status: 'applied', actionId: null, action: null, error: null, hiddenPostIds: ['post-a'] });

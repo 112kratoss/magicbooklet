@@ -77,6 +77,9 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
       await db.query('delete from public.moderation_reports where id=any($1::uuid[])', [subjectReportIds]);
       for (const table of ['admin_post_moderation_actions','admin_generation_moderation_actions','admin_user_sanctions']) await db.query(`delete from public.${table} where reviewer_id=$1`, [reviewerId]);
       await db.query('delete from public.contact_messages where id=any($1::uuid[])', [contactIds]);
+      // A post people unlocked is not hard-deleted while its unlocks stand.
+      await db.query('delete from public.post_resource_bundle_purchases where bundle_id in (select id from public.post_resource_bundles where post_id=any($1::uuid[]))', [postIds]);
+      await db.query('delete from public.post_resource_bundles where post_id=any($1::uuid[])', [postIds]);
       await db.query('delete from public.posts where id=any($1::uuid[])', [postIds]);
       await db.query('delete from public.generations where id=any($1::uuid[])', [generationIds]);
       await db.query('delete from public.admin_sessions where session_id=$1', [sessionId]);
@@ -353,9 +356,72 @@ describe.skipIf(!configPath || !connectionString)('admin moderation through actu
     expect(firstBack.status).toBe(200); expect(await firstBack.json()).toMatchObject({postsStillHiddenIds:[post]});
     expect((await db.query('select review_status from public.posts where id=$1', [post])).rows[0]).toEqual({review_status:'hidden'});
 
-    // With the post gone, the removed creation is its creator's to delete.
-    await db.query('delete from public.posts where id=$1', [post]);
+    // With the post gone, the removed creation is its creator's to delete. The post goes by the
+    // creator's own delete (sixth review, minor note 6): it is what the refusal sends them to.
+    const { deleteOwnerPostForRoute } = await import('@/lib/post-delete-service');
+    expect(await deleteOwnerPostForRoute({ adminSupabase: admin, ownerUserId: reviewerId, postId: post, removeQueuedPublicCopies: (async () => undefined) as never }))
+      .toMatchObject({ok:true,body:{deleted:true}});
+    expect((await db.query('select count(*)::int as kept from public.posts where id=$1', [post])).rows[0]).toEqual({kept:0});
     expect(await deleteAsCreator(second)).toMatchObject({ok:true,body:{deleted:true}});
     expect((await db.query('select count(*)::int as kept from public.generations where id=$1', [second])).rows[0]).toEqual({kept:0});
+  });
+
+  // Sixth review, finding 1. A post people unlocked is never deleted: the creator's delete leaves
+  // a tombstone that still names its creations, and the database refuses the hard delete. So the
+  // removed creation in it stays, and "Delete that post first" asked the creator, for good, for
+  // what they had already done. The creation is still kept (letting it go would cut the link a
+  // later restore of the tombstone depends on), and the refusal now says that it is kept.
+  it('keeps a removed creation whose post is a tombstone people unlocked, and says so', async () => {
+    const send = async (body: Record<string, unknown>) => postAdminGenerationModeration(request('/api/admin/moderation/generations', JSON.stringify(body)));
+    const { deleteOwnerGenerationForRoute } = await import('@/lib/generation-delete-service');
+    const { deleteOwnerPostForRoute } = await import('@/lib/post-delete-service');
+    const deleteAsCreator = (generationId: string) => deleteOwnerGenerationForRoute({
+      createAdminSupabase: () => admin,
+      createUserSupabase: () => admin,
+      generationId,
+      invalidateShowcaseFeedCache: vi.fn(),
+      requireIdentity: (async () => ({ ok: true, identity: { userId: reviewerId } })) as never,
+      request: new Request(`http://127.0.0.1/api/generations/${generationId}`, { method: 'DELETE' }),
+    });
+    const deletePostAsCreator = (postId: string, forceDelete = false) => deleteOwnerPostForRoute({
+      adminSupabase: admin, ownerUserId: reviewerId, postId, forceDelete, removeQueuedPublicCopies: (async () => undefined) as never,
+    });
+    const buyer = await admin.auth.admin.createUser({ email: `admin-moderation-audit-${randomUUID()}@example.invalid`, password: randomUUID()+'aZ7!', email_confirm: true });
+    expect(buyer.error).toBeNull(); const buyerId = buyer.data.user!.id; fixtureUsers.push(buyerId);
+    await db.query('update public.profiles set credits=500,promotional_credits=0 where id=$1', [buyerId]);
+
+    const first = randomUUID(), second = randomUUID(), post = randomUUID(), bundle = randomUUID();
+    generationIds.push(first, second); postIds.push(post);
+    // The removal, and the one hide it made of the post, which stays as a tombstone.
+    expectedActions = {posts:1,generations:1,sanctions:0};
+    for (const id of [first, second]) await db.query("insert into public.generations(id,user_id,status,model,category,cost,is_public) values($1,$2,'succeeded','audit-inert','image',0,false)", [id,reviewerId]);
+    await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,review_status,post_format,title,body) values($1,$2,'public','text','external','visible','text','Fixture','Fixture body long enough for public text.')", [post,reviewerId]);
+    for (const [index, generationId] of [first, second].entries()) await db.query("insert into public.post_media(post_id,media_kind,storage_path,generation_id,sort_order) values($1,'image',$2,$3,$4)", [post,`private-posts/${post}/${index}/fixture.png`,generationId,index]);
+    await db.query("insert into public.post_resource_bundles(id,post_id,owner_user_id,access_mode,status,title,prompt_text) values($1,$2,$3,'free','published','Recipe','The exact prompt')", [bundle,post,reviewerId]);
+    const unlock = await admin.rpc('unlock_free_post_resource_bundle', { p_buyer_user_id: buyerId, p_post_id: post, p_order_reference: `fixture-${randomUUID()}`, p_payment_reference: `fixture-${randomUUID()}` });
+    expect(unlock.error).toBeNull();
+    expect((await db.query('select count(*)::int as unlocks from public.post_resource_bundle_purchases where bundle_id=$1', [bundle])).rows[0]).toEqual({unlocks:1});
+
+    const removal = await send({generationId:first,action:'remove',reason:'Fixture moderation',idempotencyKey:randomUUID()});
+    expect(removal.status).toBe(200); expect((await removal.json()).hiddenPostIds).toEqual([post]);
+    // While the post is one the creator can still delete, they are told to delete it.
+    expect(await deleteAsCreator(first)).toMatchObject({ok:false,status:409,body:{code:'CREATION_REMOVED_STILL_IN_POST'}});
+
+    // Their delete of an unlocked post asks first, then leaves a tombstone.
+    expect(await deletePostAsCreator(post)).toMatchObject({ok:false,status:409});
+    expect(await deletePostAsCreator(post, true)).toMatchObject({ok:true,body:{deleted:true,tombstoned:true}});
+    expect((await db.query('select tombstoned_at is not null as tombstoned, review_status, visibility from public.posts where id=$1', [post])).rows[0])
+      .toEqual({tombstoned:true,review_status:'hidden',visibility:'private'});
+    expect((await db.query('select count(*)::int as linked from public.post_media where post_id=$1 and generation_id is not null', [post])).rows[0]).toEqual({linked:2});
+
+    // Nothing is left for the creator to delete first, and the refusal no longer asks for it.
+    expect(await deleteAsCreator(first)).toMatchObject({
+      ok:false,status:409,
+      body:{code:'CREATION_REMOVED_POST_KEPT',error:'This creation was removed by moderation and cannot be deleted: the post it is in is kept for the people who unlocked it.'},
+    });
+    expect((await db.query('select count(*)::int as kept from public.generations where id=$1', [first])).rows[0]).toEqual({kept:1});
+    // A creation of the same post that is not removed is deleted as before.
+    expect(await deleteAsCreator(second)).toMatchObject({ok:true,body:{deleted:true}});
+    await db.query('delete from public.post_deletion_audits where owner_user_id=any($1::uuid[])', [fixtureUsers]).catch(() => undefined);
   });
 });

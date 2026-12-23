@@ -68,6 +68,20 @@ export function idsInReads<T>(ids: readonly T[]): T[][] {
   return reads;
 }
 
+/**
+ * Whether a read taken a page at a time has reached its end (sixth review of PR 1156, minor
+ * note 5). A page shorter than the one asked for used to end it, which is right only while the
+ * Data API's own row cap (`max_rows`, 1,000 here) is no lower than the page: under a lower cap
+ * the first page comes back short and the rest was never read, and a post left unread is a post
+ * a removal leaves up. Each read asks for the exact total with its rows, so the end is the
+ * total; the short page decides only where an answer carries no total.
+ */
+export function pagedReadIsDone(rowsInPage: number, rowsSoFar: number, total: number | null | undefined, pageSize: number): boolean {
+  if (rowsInPage === 0) return true;
+  if (typeof total === 'number') return rowsSoFar >= total;
+  return rowsInPage < pageSize;
+}
+
 type HideActionRow = { id: string; post_id: string; idempotency_key: string | null; created_at: string | null };
 
 /** A post's latest hide, where a removal made it: the creation it was made for, and the hide's key. */
@@ -90,10 +104,10 @@ export async function loadCreationRemovalHides(
   for (const read of idsInReads(ids)) {
     const latest = new Map<string, HideActionRow>();
     // Read to the end: an answer cut short at the Data API's cap could leave a later hide unread.
-    for (let from = 0; ; from += ROWS_PER_READ) {
-      const { data, error } = await supabase
+    for (let from = 0; ;) {
+      const { data, error, count } = await supabase
         .from('admin_post_moderation_actions')
-        .select('id, post_id, idempotency_key, created_at')
+        .select('id, post_id, idempotency_key, created_at', { count: 'exact' })
         .in('post_id', read)
         .in('action', ['hide', 'take_down'])
         .order('created_at', { ascending: false })
@@ -109,7 +123,8 @@ export async function loadCreationRemovalHides(
           || ((row.created_at ?? '') === (held.created_at ?? '') && row.id > held.id);
         if (isNewer) latest.set(row.post_id, row);
       }
-      if (rows.length < ROWS_PER_READ) break;
+      from += rows.length;
+      if (pagedReadIsDone(rows.length, from, count, ROWS_PER_READ)) break;
     }
     for (const [postId, row] of latest) {
       const generationId = creationOfRemovalHideKey(row.idempotency_key);
@@ -119,10 +134,10 @@ export async function loadCreationRemovalHides(
   // A report upheld on the post is a ruling on the post, whenever it was made: a taken-down post
   // is never restored, so it stands for good.
   for (const read of idsInReads([...hides.keys()])) {
-    for (let from = 0; ; from += ROWS_PER_READ) {
-      const { data, error } = await supabase
+    for (let from = 0; ;) {
+      const { data, error, count } = await supabase
         .from('post_reports')
-        .select('post_id')
+        .select('post_id', { count: 'exact' })
         .in('post_id', read)
         .eq('resolution_action', 'take_down')
         .order('id', { ascending: true })
@@ -130,7 +145,8 @@ export async function loadCreationRemovalHides(
       if (error) throw error;
       const rows = (data ?? []) as Array<{ post_id: string }>;
       for (const report of rows) hides.delete(report.post_id);
-      if (rows.length < ROWS_PER_READ) break;
+      from += rows.length;
+      if (pagedReadIsDone(rows.length, from, count, ROWS_PER_READ)) break;
     }
   }
   return hides;

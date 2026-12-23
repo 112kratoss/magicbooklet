@@ -7,6 +7,7 @@ import {
   creationRemovalHideKey,
   creationRestoreKeyFor,
   loadCreationRemovalHides,
+  pagedReadIsDone,
 } from '@/lib/creation-removal-post-hides';
 import {
   applyPostModerationAction,
@@ -319,6 +320,71 @@ describe('the hides a removal makes, told from a hide made by hand', () => {
       post_reports: databaseError('57014', 'canceling statement due to statement timeout'),
     } as never);
     await expect(loadCreationRemovalHides(stored.client as unknown as SupabaseClient, [SHOWN])).rejects.toBeTruthy();
+  });
+
+  // Sixth review of PR 1156, minor note 5. A page shorter than the one asked for ended the read,
+  // which is right only while the Data API's row cap is no lower than the page. Under a lower cap
+  // the first page came back short and the rest was never read.
+  describe('read a page at a time', () => {
+    /** A Data API that answers at most `cap` rows a request, with the exact total when asked for it. */
+    const capped = (tables: Record<string, Array<Record<string, unknown>>>, cap: number) => {
+      const reads: string[] = [];
+      const client = {
+        from(table: string) {
+          let rows = [...(tables[table] ?? [])];
+          let from = 0;
+          let to = Number.POSITIVE_INFINITY;
+          let counted = false;
+          const query = {
+            select(_columns: string, options?: { count?: string }) { counted = options?.count === 'exact'; return query; },
+            in(column: string, values: unknown[]) { rows = rows.filter((row) => values.includes(row[column])); return query; },
+            eq(column: string, value: unknown) { rows = rows.filter((row) => row[column] === value); return query; },
+            order() { return query; },
+            range(start: number, end: number) { from = start; to = end; return query; },
+            then(resolve: (value: { data: unknown; error: null; count: number | null }) => void) {
+              reads.push(`${table}:${from}`);
+              const page = rows.slice(from, Math.min(to + 1, from + cap));
+              return Promise.resolve({ data: page, error: null, count: counted ? rows.length : null }).then(resolve);
+            },
+          };
+          return query;
+        },
+      };
+      return { client: client as unknown as SupabaseClient, reads };
+    };
+
+    it('reads to the end under a row cap lower than its page', async () => {
+      const stored = capped({
+        admin_post_moderation_actions: [
+          // Oldest first, so that the removal's hide of SHOWN is on the last page.
+          action('a1', SHOWN, 'by-hand-1', '2026-12-23T01:00:01Z'),
+          action('a2', BY_LINK, removalKey(BY_LINK), '2026-12-23T01:00:02Z'),
+          action('a3', PRIVATE, removalKey(PRIVATE), '2026-12-23T01:00:03Z'),
+          action('a4', BY_LINK, 'by-hand-2', '2026-12-23T01:00:04Z'),
+          action('a5', SHOWN, removalKey(SHOWN), '2026-12-23T01:00:05Z'),
+        ],
+        post_reports: [
+          { id: 'r1', post_id: SHOWN, resolution_action: 'dismiss' },
+          { id: 'r2', post_id: SHOWN, resolution_action: 'dismiss' },
+          { id: 'r3', post_id: PRIVATE, resolution_action: 'take_down' },
+        ],
+      }, 2);
+      const hides = await loadCreationRemovalHides(stored.client, [SHOWN, BY_LINK, PRIVATE]);
+      // SHOWN's latest hide is the removal's (read on the third page); BY_LINK's is by hand; the
+      // report upheld on PRIVATE is a ruling on the post.
+      expect([...hides.keys()]).toEqual([SHOWN]);
+      expect(stored.reads.filter((read) => read.startsWith('admin_post_moderation_actions'))).toEqual([
+        'admin_post_moderation_actions:0', 'admin_post_moderation_actions:2', 'admin_post_moderation_actions:4',
+      ]);
+    });
+
+    it('ends on the total, on an empty page, or on a short page where no total is told', () => {
+      expect(pagedReadIsDone(2, 2, 5, 1000)).toBe(false);
+      expect(pagedReadIsDone(1, 5, 5, 1000)).toBe(true);
+      expect(pagedReadIsDone(0, 4, 5, 1000)).toBe(true);
+      expect(pagedReadIsDone(1000, 1000, null, 1000)).toBe(false);
+      expect(pagedReadIsDone(3, 3, undefined, 1000)).toBe(true);
+    });
   });
 });
 

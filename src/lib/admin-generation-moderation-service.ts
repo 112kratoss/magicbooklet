@@ -135,20 +135,46 @@ export async function applyAdminGenerationModeration(
   const reason = options.reason.trim();
   const forPosts: PostsOfCreation = { generationId: options.generationId, reviewerId: options.reviewerId, reason };
 
-  // Before a restore: the creation's own post, hidden for its removal, comes back first. The
-  // database refuses to make a creation public again while its own post is hidden.
-  const ownPosts = options.action === 'restore' ? await restorePosts(client, { ...forPosts, ownPostOnly: true }) : null;
-  const ownPostsBack = ownPosts?.restoredPostIds ?? [];
   // A restore that leaves the creation removed leaves none of its posts up: its own post that
-  // came back above goes down again, and so does one that was up for any other reason. Asked on
+  // came back below goes down again, and so does one that was up for any other reason. Asked on
   // every such ending and not only when a post came back in this request, so that sending the
   // restore again always finishes what an earlier try left (fifth review, minor note 5). The
   // sweep hides nothing for a creation that is not removed. Where it cannot hide a post it
   // throws, and the operator is told the post is still up.
-  const leaveNoPostUp = async () => {
+  //
+  // `outcomeKnown: false` is for an ending where the restore may have gone through all the same
+  // (its answer was lost, or could not be read). A pass that then cannot read the creation
+  // either does not say it is removed (sixth review, minor note 8).
+  const leaveNoPostUp = async ({ outcomeKnown }: { outcomeKnown: boolean } = { outcomeKnown: true }) => {
     if (options.action !== 'restore') return;
-    await hidePostsOfStandingRemoval(client, { ...forPosts, reason: 'Its restore did not go through.' }, hidePosts);
+    try {
+      await hidePostsOfStandingRemoval(client, { ...forPosts, reason: 'Its restore did not go through.' }, hidePosts);
+    } catch (error) {
+      if (!outcomeKnown && error instanceof RemovedCreationPostsStillUpError && error.stillUp === null) {
+        // The pass's own failure is logged where it was caught.
+        throw new RemovedCreationPostsStillUpError(null, '', false);
+      }
+      throw error;
+    }
   };
+
+  // Before a restore: the creation's own post, hidden for its removal, comes back first. The
+  // database refuses to make a creation public again while its own post is hidden.
+  //
+  // This step can bring the post back and then fail (the read after its restore), before the
+  // creation's restore is ever sent. That ending leaves the creation removed like any other, so
+  // it too leaves no post up (sixth review, finding 2): the post stood on show beside its
+  // removed creation, and the operator was told only that the action failed.
+  let ownPosts: Awaited<ReturnType<typeof restorePostsHiddenForCreation>> | null = null;
+  if (options.action === 'restore') {
+    try {
+      ownPosts = await restorePosts(client, { ...forPosts, ownPostOnly: true });
+    } catch (error) {
+      await leaveNoPostUp();
+      throw error;
+    }
+  }
+  const ownPostsBack = ownPosts?.restoredPostIds ?? [];
 
   const { data, error } = await client.rpc('apply_admin_generation_moderation', {
     p_generation_id: options.generationId,
@@ -158,7 +184,9 @@ export async function applyAdminGenerationModeration(
     p_idempotency_key: options.idempotencyKey?.trim() || randomUUID(),
   });
   if (error) {
-    await leaveNoPostUp();
+    // An error the database answered with a code is a refusal: nothing was restored. One with no
+    // code never came from it (the connection dropped), and the restore may have committed.
+    await leaveNoPostUp({ outcomeKnown: Boolean(error.code) });
     // The trigger that keeps a creation from being public beside a hidden post of its own. Said
     // in words: the catch-all would blame the migrations (fourth review, finding 4).
     if (options.action === 'restore' && error.code === '42501' && OWN_POST_IS_DOWN.test(error.message ?? '')) {
@@ -171,7 +199,7 @@ export async function applyAdminGenerationModeration(
   const result = (data ?? {}) as Record<string, unknown>;
   const status = result.status;
   if (status !== 'applied' && status !== 'already_applied' && status !== 'not_found' && status !== 'invalid') {
-    await leaveNoPostUp();
+    await leaveNoPostUp({ outcomeKnown: false });
     throw new Error('Generation moderation resolver returned an invalid response.');
   }
   const answeredAction = result.action === 'remove' || result.action === 'restore' ? result.action : null;
