@@ -79,6 +79,110 @@ describe('createOwnerPostForRoute', () => {
     expect(publishPreparedPost).not.toHaveBeenCalled();
   });
 
+  // Max review of PR 1156: no test sent `generationIds` through this route, and the creations'
+  // prompts and mature mark, read by the resolution for the content check (finding 1), were
+  // dropped here before the submission was prepared, so a real publish checked the title alone.
+  describe('a post of several creations', () => {
+    const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const form = (ids: unknown) => {
+      const formData = new FormData();
+      formData.set('generationIds', typeof ids === 'string' ? ids : JSON.stringify(ids));
+      formData.set('title', 'Two takes');
+      return formData;
+    };
+    const resolution = {
+      ok: true as const,
+      items: [
+        { source: 'creation' as const, mediaKey: 'media-1', generationId: A },
+        { source: 'creation' as const, mediaKey: 'media-2', generationId: B },
+      ],
+      sourceTools: [{ slug: 'magicbooklet', label: 'Magic Booklet', models: ['Kling 4.0'] }],
+      resourceBundle: { accessMode: 'free' },
+      modelLabels: ['Kling 4.0', 'Nano Banana 2.0'],
+      moderationTexts: ['the first creation’s prompt', 'the second creation’s prompt'],
+      isNsfw: true,
+    };
+
+    it('hands the submission everything the resolution read: items, Made with, recipe, prompts and the mature mark', async () => {
+      const admin = createRateLimitClient();
+      const resolveCreationItemsForPost = vi.fn(async () => resolution);
+      const preparePostCreationSubmission = vi.fn(async () => ({ ok: true as const, submission: {} as PostCreationSubmission }));
+      const publishPreparedPost = vi.fn(async () => ({ ok: true as const, body: { success: true } }));
+
+      const result = await createOwnerPostForRoute({
+        adminSupabase: admin.client,
+        ownerUserId: 'user-1',
+        readFormData: async () => form([A, B]),
+        createPostId: () => 'post-1',
+        dependencies: {
+          listSourceToolsCatalog: async () => sourceToolCatalog,
+          resolveCreationItemsForPost: resolveCreationItemsForPost as never,
+          preparePostCreationSubmission: preparePostCreationSubmission as never,
+          publishPreparedPost: publishPreparedPost as never,
+        },
+      });
+
+      expect(result.ok).toBe(true);
+      expect(resolveCreationItemsForPost).toHaveBeenCalledWith({ adminSupabase: admin.client, ownerUserId: 'user-1', generationIds: [A, B] });
+      expect(preparePostCreationSubmission).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'user-1',
+        creationPost: {
+          items: resolution.items,
+          sourceTools: resolution.sourceTools,
+          resourceBundle: resolution.resourceBundle,
+          moderationTexts: resolution.moderationTexts,
+          isNsfw: true,
+        },
+      }));
+      expect(publishPreparedPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers the resolution’s refusal and prepares nothing', async () => {
+      const admin = createRateLimitClient();
+      const refusal = { ok: false as const, status: 400 as const, body: { error: 'Refused.', code: 'CREATION_ITEM_NEEDS_PAID_RECIPE' } };
+      const preparePostCreationSubmission = vi.fn();
+      const publishPreparedPost = vi.fn();
+      const result = await createOwnerPostForRoute({
+        adminSupabase: admin.client,
+        ownerUserId: 'user-1',
+        readFormData: async () => form([A, B]),
+        createPostId: () => 'post-1',
+        dependencies: {
+          listSourceToolsCatalog: async () => sourceToolCatalog,
+          resolveCreationItemsForPost: (async () => refusal) as never,
+          preparePostCreationSubmission,
+          publishPreparedPost,
+        },
+      });
+      expect(result).toEqual(refusal);
+      expect(preparePostCreationSubmission).not.toHaveBeenCalled();
+      expect(publishPreparedPost).not.toHaveBeenCalled();
+    });
+
+    it('refuses a list that is no list of 2 to 5 different ids before reading any creation', async () => {
+      const admin = createRateLimitClient();
+      const resolveCreationItemsForPost = vi.fn();
+      for (const ids of [[A], [A, A], 'not json', [A, 'nope']]) {
+        const result = await createOwnerPostForRoute({
+          adminSupabase: admin.client,
+          ownerUserId: 'user-1',
+          readFormData: async () => form(ids),
+          createPostId: () => 'post-1',
+          dependencies: {
+            listSourceToolsCatalog: async () => sourceToolCatalog,
+            resolveCreationItemsForPost: resolveCreationItemsForPost as never,
+            preparePostCreationSubmission: vi.fn(),
+            publishPreparedPost: vi.fn(),
+          },
+        });
+        expect(result.ok, JSON.stringify(ids)).toBe(false);
+        expect(result).toMatchObject({ status: 400, body: { code: 'CREATION_ITEMS_COUNT' } });
+      }
+      expect(resolveCreationItemsForPost).not.toHaveBeenCalled();
+    });
+  });
+
   it('prepares and publishes posts with a generated post id after rate limiting', async () => {
     const admin = createRateLimitClient();
     const formData = new FormData();

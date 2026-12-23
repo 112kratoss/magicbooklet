@@ -10,6 +10,81 @@ const sourceToolCatalog: SourceToolOption[] = [
 ];
 
 describe('preparePostCreationSubmission', () => {
+  // A post of several creations (`creationPost`): its media, Made with and recipe are the
+  // creations', and so are two things the publish reads beside the form (max review of PR 1156,
+  // finding 1): each creation's prompt, for the content check, and the mature mark of a creation
+  // whose own post carries it. No test reached this branch before.
+  describe('a post of several creations', () => {
+    const item = (index: number) => ({
+      source: 'creation' as const,
+      mediaKey: `media-${index}`,
+      generationId: `gen-${index}`,
+      bucket: 'generations',
+      filePath: `user-1/gen-${index}.png`,
+      originalName: `gen-${index}.png`,
+      contentType: 'image/png',
+      width: 1024,
+      height: 1024,
+      posterPath: null,
+    });
+    const creationPost = (overrides: Record<string, unknown> = {}) => ({
+      items: [item(1), item(2)],
+      sourceTools: [{ toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet', models: ['Kling 4.0'] }],
+      resourceBundle: {
+        accessMode: 'free' as const,
+        summary: null,
+        previewText: 'The recipe holds each creation’s exact prompt.',
+        priceUsdCents: null,
+        resources: { items: [], allowRemix: true },
+      },
+      moderationTexts: ['the first prompt', 'the second prompt'],
+      isNsfw: false,
+      ...overrides,
+    });
+    const form = (fields: Record<string, string> = {}) => {
+      const formData = new FormData();
+      formData.set('title', 'Two takes');
+      formData.set('visibility', 'public');
+      formData.set('postFormat', 'media');
+      for (const [name, value] of Object.entries(fields)) formData.set(name, value);
+      return formData;
+    };
+    const prepare = (formData: FormData, post = creationPost()) => preparePostCreationSubmission({
+      formData,
+      userId: 'user-1',
+      sourceToolCatalog,
+      creationPost: post as never,
+    });
+
+    it('is its creations’ media, Made with and recipe, with their prompts for the content check', async () => {
+      const result = await prepare(form({ sourceTool: 'CapCut' }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.submission.submittedMediaItems.map((media) => media.mediaKey)).toEqual(['media-1', 'media-2']);
+      expect(result.submission.sourceKind).toBe('magicbooklet');
+      expect(result.submission.sourceTools).toEqual(creationPost().sourceTools);
+      expect(result.submission.moderationTexts).toEqual(['the first prompt', 'the second prompt']);
+      expect(result.submission.postFormat).toBe('media');
+      expect(result.submission.isNsfw).toBe(false);
+    });
+
+    it('is mature where its creator says so, and where a creation’s own post is, whatever the form says', async () => {
+      const byCreator = await prepare(form({ isNsfw: 'true' }));
+      expect(byCreator.ok && byCreator.submission.isNsfw).toBe(true);
+      const byCreation = await prepare(form({ isNsfw: 'false' }), creationPost({ isNsfw: true }));
+      expect(byCreation.ok && byCreation.submission.isNsfw).toBe(true);
+    });
+
+    it('takes the Story as the post’s text, and is then a post with text', async () => {
+      const result = await prepare(form({ body: 'How these two were made.', postFormat: 'mixed' }));
+      expect(result.ok && result.submission.body).toBe('How these two were made.');
+      expect(result.ok && result.submission.postFormat).toBe('mixed');
+      // Never a text post, whatever the form asks for.
+      const asText = await prepare(form({ body: 'How these two were made.', postFormat: 'text' }));
+      expect(asText.ok && asText.submission.postFormat).toBe('media');
+    });
+  });
+
   it('normalizes mixed posts from uploaded storage references', async () => {
     const formData = new FormData();
     formData.set('title', 'Studio lighting reference');

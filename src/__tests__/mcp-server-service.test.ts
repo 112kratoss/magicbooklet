@@ -3271,7 +3271,7 @@ describe('get_post', () => {
     const orphaned = harness({ readPostForAgent: vi.fn(async () => ({ ok: true, post: post({ generationId: null, source: 'creation' }) })) as never });
     const kept = await tool('get_post').handle({ post_id: POST_ID }, orphaned.context);
     expect(structured(kept)).toMatchObject({ generation_id: null, source: 'creation' });
-    expect(text(kept)).toContain('It was made from a creation here that has been deleted since.');
+    expect(text(kept)).toContain('It shows media made here: several creations in one post, or one creation that has been deleted since.');
     expect(text(kept)).not.toContain('uploaded media');
   });
 

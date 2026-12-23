@@ -3,7 +3,7 @@
 import NsfwPostReveal from '@/components/NsfwPostReveal';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Suspense, useRef } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import { BookText, ShoppingBag } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -20,10 +20,12 @@ import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-serve
 import type { PublicPostDetail } from '@/lib/public-posts';
 
 import RemixCreditLine from '@/app/showcase/RemixCreditLine';
+import { CreationItemLine, CreationRail } from '@/app/showcase/CreationRail';
 import { usePostViewOnScreen } from '@/app/showcase/post-view-reporter';
 
 import { postViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import { remixWithModelLabel } from '../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 import PostGenerationSetupLine from './PostGenerationSetupLine';
 import PostRelativeTime from './PostRelativeTime';
@@ -235,6 +237,16 @@ export default function ShowcaseDetailBody({
     remixCapability: detail.remixCapability,
     remixTarget: detail.remixTarget,
   };
+  // A post of several creations (owner, 2026-12-22): its media items name their creations, and
+  // the one in view is what the page's Remix opens. In the carousel's own order.
+  const creationItems = useMemo(
+    () => (detail.mediaItems ?? []).slice().sort((left, right) => left.sortOrder - right.sortOrder),
+    [detail.mediaItems],
+  );
+  const isMultiCreation = creationItems.some((item) => item.creation);
+  const [mediaIndex, setMediaIndex] = useState(0);
+  const viewedCreation = isMultiCreation ? creationItems[mediaIndex]?.creation ?? null : null;
+  const firstCreationId = creationItems.find((item) => item.creation)?.creation?.generationId ?? null;
   const viewer = useShowcasePostViewer({
     postId: detail.id,
     creatorId: detail.creator.id,
@@ -243,7 +255,7 @@ export default function ShowcaseDetailBody({
     pageBundle: detail.resourceBundle,
     pageRemix,
     pageRemixCredit: detail.remixCredit ?? null,
-    hasCreation: Boolean(detail.generationId),
+    hasCreation: Boolean(detail.generationId) || isMultiCreation,
   });
   // For the owner, the visibility they just saved here: the cached page may not have caught up.
   const { bundle, lockedViewer, ownership, deliveryId, returnContext, visibility } = viewer;
@@ -357,13 +369,15 @@ export default function ShowcaseDetailBody({
   // for a viewer without it, and named in the panel either way (B-F3).
   const remixOffer = getRecipeRemixOffer({
     ...viewer.remix,
-    generationId: detail.generationId,
+    // The post's own creation, or on a post of several the one in view; an item whose creation
+    // is gone has no Remix.
+    generationId: isMultiCreation ? viewedCreation?.generationId ?? null : detail.generationId,
     bundle,
   });
   // Whether the recipe includes the Remix is the recipe's to say, whoever is looking: read from the
   // page's own offer, it reads the same for the post's creator and everyone else. A post with no
   // creation has no Remix for its recipe to include (owner, 2026-11-17).
-  const recipeIncludesRemix = getRecipeRemixOffer({ ...pageRemix, generationId: detail.generationId, bundle }).remixIncluded;
+  const recipeIncludesRemix = getRecipeRemixOffer({ ...pageRemix, generationId: detail.generationId ?? firstCreationId, bundle }).remixIncluded;
   const resourceBundlePanel = bundle ? (
     <PostResourceBundlePanel
       // Starts again from the viewer's own read of the recipe when it lands;
@@ -447,7 +461,12 @@ export default function ShowcaseDetailBody({
       creatorId={detail.creator.id}
       title={displayTitle}
       shareDescription={shareDescription}
-      canRemix={viewer.remix.canRemix || remixWaitsForRead}
+      canRemix={(viewer.remix.canRemix || remixWaitsForRead) && (!isMultiCreation || viewedCreation !== null)}
+      remixGenerationId={viewedCreation?.generationId ?? null}
+      remixLabel={viewedCreation ? remixWithModelLabel(viewedCreation.modelLabel) : undefined}
+      remixLabelChoices={isMultiCreation
+        ? creationItems.flatMap((item) => (item.creation ? [remixWithModelLabel(item.creation.modelLabel)] : []))
+        : undefined}
       saveCount={detail.saveCount}
       commentCount={detail.commentCount}
       remixCount={detail.remixCount}
@@ -613,6 +632,20 @@ export default function ShowcaseDetailBody({
                             mode="detail"
                             allowFullscreen
                             viewportClassName="canonical-post-media-viewport w-full border border-white/8"
+                            onIndexChange={setMediaIndex}
+                            // A post of several creations: the rail that names them takes the
+                            // thumbnail strip's place, with the line for the one in view under it.
+                            renderDetailFooter={isMultiCreation
+                              ? ({ items, activeIndex, selectIndex }) => (
+                                  <>
+                                    <CreationRail items={items} activeIndex={activeIndex} onSelect={selectIndex} />
+                                    {items[activeIndex]?.creation
+                                      // Keyed by the creation, so the line fades in anew when the item changes.
+                                      ? <CreationItemLine key={items[activeIndex].creation.generationId} creation={items[activeIndex].creation} />
+                                      : null}
+                                  </>
+                                )
+                              : undefined}
                           />
                         </div>
                       ) : null}

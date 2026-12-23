@@ -2685,6 +2685,67 @@ describe('generation services', () => {
     });
   });
 
+  // Max review of PR 1156, finding 4: a run recorded only the creation it came from, so a remix
+  // started through a post of several creations was counted and credited on the creation's own
+  // post, or on none. The start now writes the post it came through on the run, once it is made
+  // (`generations.remix_source_post_id`, 20261222231553: the database keeps it only for a post
+  // that holds the source, and makes it the run's credit).
+  describe('the post a remix was started through', () => {
+    const mockProvider = () => vi.mocked(fetch).mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ code: 200, data: { taskId: 'task-image-remix-post-1' } }),
+    }) as Response);
+
+    it('is written on the run once it is made', async () => {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      mockProvider();
+      const { supabase, generations } = createSupabaseMock();
+      const result = await startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'Remix of one of three takes.',
+        model: 'nano-banana-2',
+        sourceGenerationId: 'gen-source',
+        sourcePostId: 'post-of-several',
+      });
+      const run = generations.find((row) => row.id === result.generationId) as Record<string, unknown> | undefined;
+      expect(run?.remix_source_post_id).toBe('post-of-several');
+    });
+
+    it('is not written for a run that is no remix, whatever post the start names', async () => {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      mockProvider();
+      const { supabase, generations } = createSupabaseMock();
+      const result = await startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A run of its own.',
+        model: 'nano-banana-2',
+        sourcePostId: 'post-of-several',
+      });
+      const run = generations.find((row) => row.id === result.generationId) as Record<string, unknown> | undefined;
+      expect(run).toBeTruthy();
+      expect(run && 'remix_source_post_id' in run).toBe(false);
+    });
+
+    it('never fails a start: a write that does not land leaves the run as it was', async () => {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      mockProvider();
+      const { supabase } = createSupabaseMock([], { generationUpdateErrors: [new Error('column does not exist')] });
+      await expect(startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'Remix of one of three takes.',
+        model: 'nano-banana-2',
+        sourceGenerationId: 'gen-source',
+        sourcePostId: 'post-of-several',
+      })).resolves.toMatchObject({ predictionId: 'task-image-remix-post-1' });
+    });
+  });
+
   // "Use as reference" on a remix hands the start the original's result as the remix source
   // gave it out: the post's public showcase copy. Every start path refused it as someone
   // else's media ("must belong to the authenticated user") until resolveRemixResultMedia.

@@ -19,6 +19,8 @@ type Outcome = {
   revokedMediaCount?: number;
   mediaRevocationVerified?: boolean;
   externalMediaRevocationRequired?: boolean;
+  postsShowingSameCreations?: unknown;
+  ownCreationRemoved?: boolean;
 };
 
 /**
@@ -105,6 +107,20 @@ function describeOutcome(payload: Outcome): string {
     parts.push(
       'ACTION STILL REQUIRED: this post also references provider-hosted media that '
       + 'this tool cannot delete. Revoke it at the provider before closing the case.',
+    );
+  }
+  if (payload.ownCreationRemoved) {
+    parts.push(
+      'ACTION STILL REQUIRED: this post\'s creation is still removed by moderation, so the post '
+      + 'shows a removed picture. Restore the creation next on the creator\'s page, or hide this post again.',
+    );
+  }
+  // Hiding marks this post, not its creations: the same picture is still up on these.
+  const others = Array.isArray(payload.postsShowingSameCreations) ? payload.postsShowingSameCreations.length : 0;
+  if (others > 0) {
+    parts.push(
+      `STILL ON SHOW: ${others} other post${others === 1 ? '' : 's'} of this creator show${others === 1 ? 's' : ''} `
+      + 'the same creation. Look at each, or remove the creation itself on the creator\'s page, which hides them all.',
     );
   }
 

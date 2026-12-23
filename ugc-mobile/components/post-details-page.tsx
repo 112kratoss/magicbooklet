@@ -19,7 +19,10 @@ import { NO_SIDE_INSETS, type SideInsets } from '@/lib/app-shell-layout';
 import { useAuth } from '@/lib/auth';
 import { copyToClipboard } from '@/lib/copy-to-clipboard';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
+import { SourceToolLogo } from '@/components/source-tool-logo';
 import { describeGenerationSetup, formatGenerationSetupLine } from '@/lib/generation-setup/generation-setup';
+import { creationItemLabel, MULTI_CREATION_WORDS, remixWithModelLabel, type PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { postCreations } from '@/lib/post-creations';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import {
@@ -83,6 +86,7 @@ export function PostDetailsPage({
   onComments,
   onCreatorOpen,
   onRecreate,
+  remixCreation = null,
   onSave,
   onShare,
   parts = Number.POSITIVE_INFINITY,
@@ -118,6 +122,8 @@ export function PostDetailsPage({
   onComments?: () => void;
   onCreatorOpen?: (item: ImmersivePreviewItem) => void;
   onRecreate: (item: ImmersivePreviewItem) => void;
+  /** On a post of several creations: the creation Remix starts from, the one last in view. */
+  remixCreation?: PostMediaCreation | null;
   onSave: (item: ImmersivePreviewItem) => void;
   onShare: (item: ImmersivePreviewItem) => void;
   /**
@@ -174,6 +180,8 @@ export function PostDetailsPage({
   const unlock = listingUnlock ?? (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
   // The creation's settings, under Made with: everyone's to see (owner, 2026-11-03).
   const generationSetup = usePostGenerationSetup(item, active);
+  // The creations of a post that holds several; none for every other post.
+  const creations = postCreations(item.mediaItems);
 
   const bundleUnlock = useBundleUnlock({
     authReturnTo,
@@ -516,6 +524,49 @@ export function PostDetailsPage({
               {' '}
             </Text>
           ) : null}
+          {/* A post of several creations (owner, 2026-12-22): each one's model, the settings its
+              creator chose and what the run cost, in the post's order, as the web post page's
+              rail and line say them. */}
+          {creations.length > 0 ? (
+            <View style={{ gap: 10, paddingTop: 4 }}>
+              <Text
+                accessibilityRole="header"
+                style={{ color: theme.colors.muted, ...appTheme.type.caption, textTransform: 'uppercase' }}
+              >
+                {MULTI_CREATION_WORDS.rail}
+              </Text>
+              {creations.map((creation, index) => {
+                const label = creationItemLabel(creation);
+                // The one the reader came from, which is the one the button below would remix.
+                const inView = remixCreation?.generationId === creation.generationId;
+                return (
+                  <View
+                    key={creation.generationId}
+                    accessible
+                    accessibilityLabel={`${index + 1}. ${label.spoken}${inView ? `, ${MULTI_CREATION_WORDS.inView.toLowerCase()}` : ''}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                  >
+                    <SourceToolLogo label={label.name} size={24} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '800' }}>
+                        {label.name}
+                      </Text>
+                      {label.detail ? (
+                        <Text style={{ color: theme.colors.muted, ...appTheme.type.caption, fontVariant: ['tabular-nums'] }}>
+                          {label.detail}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {inView ? (
+                      <Text style={{ color: theme.colors.primary, ...appTheme.type.caption, fontWeight: '800' }}>
+                        {MULTI_CREATION_WORDS.inView}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
         {resourcesLead && recipeDrawn ? resourcesCard : null}
 
@@ -550,7 +601,8 @@ export function PostDetailsPage({
         <View style={{ gap: 10 }}>
           {primaryAction ? (
             <PrimaryButton
-              label={primaryAction.label}
+              // On a post of several creations, the one Remix starts from is named.
+              label={remixCreation && primaryAction.label === 'Remix' ? remixWithModelLabel(remixCreation.modelLabel) : primaryAction.label}
               icon={Repeat2}
               loading={remixLoading}
               onPress={() => void onRecreate(item)}

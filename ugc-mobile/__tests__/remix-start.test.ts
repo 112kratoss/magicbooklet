@@ -35,8 +35,8 @@ function createApi({
         calls.push(`unlock:${postId}`);
         return unlock();
       }),
-      remixShowcasePost: vi.fn(async (postId: string) => {
-        calls.push(`remix:${postId}`);
+      remixShowcasePost: vi.fn(async (postId: string, generationId?: string | null) => {
+        calls.push(generationId ? `remix:${postId}:${generationId}` : `remix:${postId}`);
         return remix();
       }),
     },
@@ -44,6 +44,18 @@ function createApi({
 }
 
 describe('startShowcaseRemix', () => {
+
+  // A post of several creations (owner, 2026-12-22): the start names the one in view.
+  it('names the creation in view on a post of several creations, and none on any other post', async () => {
+    const several = createApi();
+    await startShowcaseRemix({ api: several.api, postId: 'post-1', generationId: 'gen-2', claimFreeUnlock: false });
+    expect(several.calls).toEqual(['remix:post-1:gen-2']);
+    expect(several.api.remixShowcasePost).toHaveBeenCalledWith('post-1', 'gen-2');
+
+    const single = createApi();
+    await startShowcaseRemix({ api: single.api, postId: 'post-1', claimFreeUnlock: false });
+    expect(single.api.remixShowcasePost).toHaveBeenCalledWith('post-1');
+  });
   it('starts an open remix with the one request it needs', async () => {
     const { api, calls } = createApi();
 

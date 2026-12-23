@@ -1,3 +1,10 @@
+import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  loadPostCreationPrompts,
+  postHasCreationItems,
+  refuseOwnPostOverPostsOfSeveral,
+  refuseShowingPostOfSeveral,
+} from '@/lib/post-creation-items';
 import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
@@ -1410,7 +1417,12 @@ export async function updateOwnerPostForRoute({
     // The creation the post's media is filed under: the one it links, or the
     // one whose delete unlinked it, which keeps the post's copy in its folder.
     const creationId = post.generation_id ?? post.deleted_generation_id ?? null;
-    const isGenerationBacked = Boolean(creationId);
+    // A multi-creation post links no creation itself: its media rows name theirs
+    // (`post_media.generation_id`). It keeps its creations' media, category and
+    // Made with as a single creation's post does; a save changes its words, who
+    // sees it and its recipe.
+    const holdsCreationItems = !creationId && await postHasCreationItems(adminSupabase, postId);
+    const isGenerationBacked = Boolean(creationId) || holdsCreationItems;
     // A post made from a creation keeps that creation's media; the only way to
     // change it is to publish a different creation. Both editors read a post
     // whose creation was deleted as an uploaded one and send its stored media
@@ -1444,6 +1456,18 @@ export async function updateOwnerPostForRoute({
       && await resolvedDependencies.isTemplateLinkedGeneration(adminSupabase, post.generation_id)
     ) {
       return { ok: false, status: 400, body: { error: TEMPLATE_RESULT_RECIPE_ERROR } };
+    }
+    // A multi-creation post's recipe is free for now: the terms a paid recipe puts on its
+    // remixes are recorded by the creation's own post (`record_generation_remix_terms`), which
+    // such a post is not. Neither Paid nor No recipe is taken until that is built.
+    // Asked of any recipe the save sends, a null one included: `resourceBundle: null` reads as
+    // no recipe further down, which such a post does not take either.
+    if (holdsCreationItems && hasResourceBundlePayload && requestedAccessMode !== 'free') {
+      return {
+        ok: false,
+        status: 400,
+        body: { error: MULTI_CREATION_RECIPE_STAYS_FREE, field: 'resourceBundle' },
+      };
     }
 
     const {
@@ -1793,6 +1817,32 @@ export async function updateOwnerPostForRoute({
     const termsHeldByLink = requestedVisibility === 'unlisted'
       && (hasResourceBundlePayload || post.visibility !== 'unlisted')
       && (recipeAccessOnSave === 'free' || recipeAccessOnSave === 'paid');
+    // A creation may also be in a post of several creations (owner, 2026-12-22), whose recipe is
+    // free and holds this creation's exact prompt: its own post sells no recipe while such a post
+    // holds it, and is not put on show while moderation has one of them down
+    // (`refuseOwnPostOverPostsOfSeveral`). Held where the save sends a recipe or puts the post on
+    // show, as the terms above are.
+    //
+    // "On show" is what this save itself asks for (third review, finding 7): a visibility it
+    // names, wider than the stored one. Private to a link or to public, and a link to public,
+    // which takes a post its link holders saw into the feeds and search. A save that names none
+    // leaves the post where it is, so it is asked nothing here: held as a public save, as the
+    // content check holds it, it was refused for a post that stayed private.
+    const storedVisibility = normalizeVisibility(post.visibility) ?? 'private';
+    const putsOnShow = (requestedVisibility === 'public' && storedVisibility !== 'public')
+      || (requestedVisibility === 'unlisted' && storedVisibility === 'private');
+    const elsewhereRefusal = await refuseOwnPostOverPostsOfSeveral(adminSupabase, {
+      generationId: post.generation_id,
+      sellsRecipe: recipeAccessOnSave === 'paid' && (hasResourceBundlePayload || putsOnShow),
+      goesOnShow: putsOnShow,
+    });
+    if (elsewhereRefusal) return elsewhereRefusal;
+    // The post of several itself going on show: asked of each creation it holds, as its create
+    // asked (second review, finding 2). A private one made before a take-down went on show after.
+    if (putsOnShow && holdsCreationItems) {
+      const showingRefusal = await refuseShowingPostOfSeveral(adminSupabase, postId);
+      if (showingRefusal) return showingRefusal;
+    }
     if (termsHeldAsPublic || termsHeldByLink) {
       const remixTermsRefusal = getRemixRecipeTermsRefusalBody(
         { mode: isRemixRecipeMode(post.remix_recipe_mode) ? post.remix_recipe_mode : null },
@@ -1853,9 +1903,20 @@ export async function updateOwnerPostForRoute({
     if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
       // A post staying mature is read from its words, for minors alone.
       const minorsOnly = nextIsNsfw;
+      // A post of several creations is read with each creation's prompt, as a single
+      // creation's post is with its own (`post.prompt`): it has none itself.
+      let creationPrompts: string[] = [];
+      if (holdsCreationItems) {
+        try {
+          creationPrompts = await loadPostCreationPrompts(adminSupabase, postId);
+        } catch (error) {
+          logBackendError('failed_to_read_post_creation_prompts', { error, postId });
+          return { ok: false, status: 500, body: { error: 'Could not check this post. Try again.' } };
+        }
+      }
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
-        texts: [nextTitle, nextDescription, nextBody, post.prompt],
+        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });

@@ -552,6 +552,8 @@ function RootLayoutNav() {
                 <Stack.Screen name="edit-profile" options={{ headerShown: false, presentation: 'modal', animation: reducedMotion ? 'none' : 'slide_from_bottom' }} />
                 <Stack.Screen name="seller-dashboard" options={{ title: 'Recipe Sales' }} />
                 <Stack.Screen name="payout-request" options={{ title: 'Withdraw' }} />
+                {/* The composer of a post of several creations, and its editor (owner, 2026-12-22). */}
+                <Stack.Screen name="post/together" options={{ title: 'Post Together' }} />
                 <Stack.Screen name="unlocks" options={{ title: 'Unlocked' }} />
                 <Stack.Screen name="post/remixes/[id]" options={{ title: 'Remixes' }} />
                 <Stack.Screen name="credit-history" options={{ title: 'Credit History' }} />

@@ -10,6 +10,7 @@ import {
 import { sanitizePublicPostContent } from '@/lib/post-public-content';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
 import type { RemixCredit } from '../../ugc-mobile/lib/remix-credit/remix-credit';
+import type { PostMediaCreation } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 
 export const SHOWCASE_PAGE_SIZE = 12;
 // A full page in the bootstrap keeps the grid from sitting near-empty while
@@ -136,6 +137,12 @@ export interface ShowcaseMediaItem {
     height: number | null;
     durationSeconds: number | null;
     sortOrder: number;
+    /**
+     * On a multi-creation post, the creation this item is (owner, 2026-12-22): its
+     * model, the settings its creator chose and what it cost. The item's label, and
+     * what its Remix opens. Absent on every other item.
+     */
+    creation?: PostMediaCreation;
 }
 
 export interface ShowcaseFeedItem {

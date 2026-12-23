@@ -14,6 +14,18 @@ export function initialViewerPosition(item: ImmersivePreviewItem, initialPage?: 
   return { itemId: item.id, pageKey: opensDetails ? 'details' : pageKey, mediaPageKey: pageKey };
 }
 
+/**
+ * The media a reel stands on for this post: the media page in view, or the one it was on before
+ * Details was opened. Nothing for another post's position, which says nothing of this one, and
+ * for a post with no media. What a Remix started outside the slide (the ••• menu, the panel
+ * beside a wide reel) reads, so it starts the creation the rail's button would.
+ */
+export function mediaAtViewerPosition(item: ImmersivePreviewItem, position: ViewerPosition | null | undefined) {
+  if (!position || position.itemId !== item.id) return null;
+  const page = buildImmersiveSlidePages(item).find((candidate) => slidePageKey(candidate) === position.mediaPageKey);
+  return page?.type === 'media' ? page.mediaItem : null;
+}
+
 /** Keep identity through refetch/reordering; only missing content needs a fallback. */
 export function resolveViewerPosition(items: ImmersivePreviewItem[], saved: ViewerPosition | null, initialId: string, initialPage?: 'details') {
   const item = items.find((candidate) => candidate.id === saved?.itemId)

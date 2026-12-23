@@ -1260,3 +1260,143 @@ describe('publishPreparedPost', () => {
     expect(clearedIntents).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A post of several creations (owner, 2026-12-22): its media are copies of the creations' stored
+ * outputs. The max review of PR 1156 found no test that handed the publish such an item.
+ */
+describe('publishPreparedPost with creations as its media', () => {
+  const GENERATION_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const GENERATION_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  function creationItem(generationId: string, index: number) {
+    return {
+      source: 'creation' as const,
+      mediaKey: `media-${index + 1}`,
+      generationId,
+      bucket: 'generated_images',
+      filePath: `user-1/${generationId}.png`,
+      originalName: `${generationId}.png`,
+      contentType: 'image/png',
+      width: 1024,
+      height: 576,
+      poster: null,
+    };
+  }
+
+  function submissionOf(overrides: Record<string, unknown> = {}) {
+    const items = [creationItem(GENERATION_A, 0), creationItem(GENERATION_B, 1)];
+    return {
+      submittedMediaItems: items,
+      hasSubmittedMedia: true,
+      body: null,
+      postFormat: 'media',
+      mediaMimeType: 'image/png',
+      category: 'image',
+      visibility: 'public',
+      isNsfw: false,
+      moderationTexts: ['a quiet harbour at dawn', 'the same harbour at night'],
+      title: 'Two takes on a harbour',
+      description: null,
+      sourceTools: [{ toolLabel: 'Magic Booklet', toolSlug: 'magicbooklet' }],
+      normalizedSourceTool: { label: 'Magic Booklet', slug: 'magicbooklet' },
+      sourceKind: 'magicbooklet',
+      resourceBundle: null,
+      ...overrides,
+    } as unknown as Parameters<typeof publishPreparedPost>[0]['submission'];
+  }
+
+  /** Storage as the copy sees it: an older output, read and written to the post's own path. */
+  function storageOf(upload: (path: string) => { error: unknown }) {
+    const uploads: string[] = [];
+    const bucket = {
+      info: vi.fn(async () => ({ data: { cacheControl: 'no-cache', contentType: 'image/png' }, error: null })),
+      download: vi.fn(async () => ({ data: new Blob(['png-bytes'], { type: 'image/png' }), error: null })),
+      upload: vi.fn(async (path: string) => {
+        uploads.push(path);
+        return upload(path);
+      }),
+      copy: vi.fn(async () => ({ data: null, error: null })),
+      remove: vi.fn(async () => ({ data: [], error: null })),
+    };
+    return { storage: { from: vi.fn(() => bucket) }, bucket, uploads };
+  }
+
+  async function publish(
+    submission: ReturnType<typeof submissionOf>,
+    storage: ReturnType<typeof storageOf>,
+    checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+  ) {
+    const insertPostMediaItems = vi.fn(async () => undefined);
+    const createPostWithResourceBundleAtomically = vi.fn(async () => ({
+      postId: 'post-of-several',
+      visibility: 'public' as const,
+      bundleId: null,
+      bundleStatus: null,
+    }));
+    const result = await publishPreparedPost({
+      adminSupabase: adminSupabaseDouble({ storage: storage.storage }),
+      ownerUserId: 'user-1',
+      postId: 'post-of-several',
+      submission,
+      dependencies: {
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+        createPostWithResourceBundleAtomically,
+        insertPostMediaItems,
+        insertPostSourceTools: vi.fn(async () => undefined),
+        createPostMediaPreview: vi.fn(async () => null),
+        checkPostContent,
+      } as unknown as Partial<PostPublishDependencies>,
+    });
+    return { result, insertPostMediaItems, createPostWithResourceBundleAtomically, checkPostContent };
+  }
+
+  it('copies each creation to the post\u2019s own path and records which creation each row shows', async () => {
+    const storage = storageOf(() => ({ error: null }));
+    // Private: the post is made and nothing more is asked (no content check, no promotion).
+    const { result, insertPostMediaItems } = await publish(submissionOf({ visibility: 'private' }), storage);
+    expect(result).toMatchObject({ ok: true });
+    expect(storage.uploads).toEqual([
+      `private-posts/post-of-several/0/${GENERATION_A}.png`,
+      `private-posts/post-of-several/1/${GENERATION_B}.png`,
+    ]);
+    const rows = (insertPostMediaItems.mock.calls[0] as unknown as [{ mediaItems: Array<{ generationId?: string; sortOrder: number }> }])[0].mediaItems;
+    expect(rows.map((row) => [row.sortOrder, row.generationId])).toEqual([[0, GENERATION_A], [1, GENERATION_B]]);
+  });
+
+  // Finding 1: a single creation's publish reads its prompt; a post of several read none of them.
+  it('has the content check read the creations\u2019 prompts with the post\u2019s own words', async () => {
+    const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
+    const { createPostWithResourceBundleAtomically } = await publish(submissionOf(), storageOf(() => ({ error: null })), checkPostContent);
+    expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+      texts: ['Two takes on a harbour', null, null, 'a quiet harbour at dawn', 'the same harbour at night'],
+    }));
+    expect(createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: true }),
+    }));
+  });
+
+  it('refuses the post when a creation\u2019s prompt is rated sexual about a minor', async () => {
+    const checkPostContent = vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true }));
+    const { result, createPostWithResourceBundleAtomically } = await publish(submissionOf(), storageOf(() => ({ error: null })), checkPostContent);
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(createPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
+  // A try that copied the files and then failed leaves them under the post's own path, and the
+  // same post tried again (the same key) met "already exists" once for each file.
+  it('takes a copy left by an earlier try of the same post as made', async () => {
+    const storage = storageOf((path) => (path.includes('/0/')
+      ? { error: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } }
+      : { error: null }));
+    const { result, insertPostMediaItems } = await publish(submissionOf({ visibility: 'private' }), storage);
+    expect(result).toMatchObject({ ok: true });
+    expect(insertPostMediaItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('still fails on any other storage error', async () => {
+    const storage = storageOf(() => ({ error: { statusCode: '500', message: 'storage is down' } }));
+    const { result } = await publish(submissionOf({ visibility: 'private' }), storage);
+    expect(result).toMatchObject({ ok: false, status: 500 });
+  });
+});

@@ -39,6 +39,7 @@ import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { getShowcasePlaybackUrl } from '@/lib/showcase-media';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
+import { PostTogetherBar, PostTogetherSwitch, PostTogetherTileMark, postTogetherTileLabel } from '@/components/post-together';
 import { PushOfferCard } from '@/components/push-offer-card';
 import { Reveal } from '@/components/reveal';
 import { ProfileGridSkeleton } from '@/components/skeleton';
@@ -54,6 +55,8 @@ import { env } from '@/lib/env';
 import { isClaimedProfileUsername } from '@/lib/edit-profile-form';
 import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
 import { haptic } from '@/lib/haptics';
+import { MULTI_CREATION_MIN_ITEMS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { formatOutputCount, immersiveViewerHref, profileMediaFeedHref, textPostViewerHref } from '@/lib/immersive-preview-view-model';
 import { MotionView, usePressMotion } from '@/lib/motion';
@@ -200,6 +203,9 @@ export function ProfileDashboard({
   // dialog promises they can be restored from the profile, so they have to be
   // reachable here.
   const [creationsScope, setCreationsScope] = useState<ProfileCreationsScope>('active');
+  // "Post together": which creations are being chosen for one post (`lib/post-together-selection.ts`).
+  const postTogether = usePostTogetherSelection();
+  const cancelPostTogether = postTogether.cancel;
   // The library whose Failed scope has been opened: its query stays on from
   // then, since an infinite query that goes from off to on while stale requests
   // every page it holds again. Kept as the owner, not a flag, so the render in
@@ -576,18 +582,22 @@ export function ProfileDashboard({
     requestNextPage();
   }, [isMediaLoading, requestNextPage, tabCards.length]);
 
+  // Leaving the finished creations (another tab, another filter) ends a choosing in progress.
   const handleMediaTabChange = useCallback((tab: ProfileMediaTab) => {
+    cancelPostTogether();
     setActiveTab(tab);
-  }, []);
+  }, [cancelPostTogether]);
   // Choosing Failed turns its query on for this library from then on.
   const changeCreationsScope = useCallback((scope: ProfileCreationsScope) => {
+    cancelPostTogether();
     setCreationsScope(scope);
     if (scope === 'failed') setFailedScopeOwner(creationsUserId);
     if (scope === 'archived') setArchivedScopeOwner(creationsUserId);
-  }, [creationsUserId]);
+  }, [cancelPostTogether, creationsUserId]);
   const handleMediaSwipe = useCallback((direction: ProfileMediaSwipeDirection) => {
+    cancelPostTogether();
     setActiveTab((currentTab) => getProfileMediaSwipeTarget(currentTab, direction));
-  }, []);
+  }, [cancelPostTogether]);
   // Collapse back to a single page before refetching, otherwise React Query refetches every
   // page the user has scrolled through.
   // `pullRefreshing` keeps the RefreshControl off query fetch state: on iOS a
@@ -665,17 +675,29 @@ export function ProfileDashboard({
   // Said once the guest has something to keep, so it never names an empty grid;
   // failed runs wait under their own chip.
   const guestHasCreations = allCreationCards.length > 0 || renderingCreations.length > 0;
+  // "Post together" (owner, 2026-12-22): offered to an account looking at its finished creations,
+  // once two of them can go in a post. A guest has no posts, and Failed and Archived hold none.
+  const postTogetherOffered = Boolean(user)
+    && activeTab === 'Creations'
+    && creationsScope === 'active'
+    && activeCreationCards.filter((card) => !card.postTogetherRefusal).length >= MULTI_CREATION_MIN_ITEMS;
   const scopeControl = activeTab === 'Creations' ? (
-    <ProfileMediaScopeControl
-      label="Filter creations"
-      value={creationsScope}
-      options={getProfileCreationsScopeOptions(creationsScope, getOwnerCreationScopeCounts(profile?.stats, {
-        active: activeCreationCards.length,
-        failed: failedCreations.length,
-        archived: archivedCreationCards.length,
-      }))}
-      onChange={changeCreationsScope}
-    />
+    // The filter, and at the row's end the way to post several creations together.
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <ProfileMediaScopeControl
+          label="Filter creations"
+          value={creationsScope}
+          options={getProfileCreationsScopeOptions(creationsScope, getOwnerCreationScopeCounts(profile?.stats, {
+            active: activeCreationCards.length,
+            failed: failedCreations.length,
+            archived: archivedCreationCards.length,
+          }))}
+          onChange={changeCreationsScope}
+        />
+      </View>
+      {postTogetherOffered ? <PostTogetherSwitch selection={postTogether} /> : null}
+    </View>
   ) : activeTab === 'Posts' ? (
     <ProfileMediaScopeControl
       label="Filter posts"
@@ -699,6 +721,7 @@ export function ProfileDashboard({
       fallbackAvatarInitials={initials}
       fallbackAvatarUrl={profile?.avatarUrl}
       scopeControl={scopeControl}
+      postTogether={postTogetherOffered && postTogether.active ? postTogether : null}
       renderingCreations={showRenderingStrip ? renderingCreations : undefined}
       // Times on the strip are as of the page they were read from, which the
       // 15 s refresh renews; a clock read during render would be kept by memo.
@@ -798,6 +821,7 @@ function ProfileMediaList({
   onSwipeTab,
   onTabChange,
   scopeControl,
+  postTogether = null,
   renderingAsOf = 0,
   renderingCreations,
   onRenderingRunOpen,
@@ -828,6 +852,8 @@ function ProfileMediaList({
   onTabChange: (tab: ProfileMediaTab) => void;
   /** The chips under the tabs, which the dashboard builds from the shown tab's own scopes. */
   scopeControl?: React.ReactNode;
+  /** Set while "Post together" is choosing: tiles choose instead of opening, and the bar is up. */
+  postTogether?: PostTogetherSelection | null;
   renderingAsOf?: number;
   renderingCreations?: GenerationListItem[];
   /** A Rendering tile opened its run's status page. */
@@ -953,7 +979,7 @@ function ProfileMediaList({
         onMomentumScrollBegin={sketchesStill.onMomentumScrollBegin}
         onMomentumScrollEnd={sketchesStill.onMomentumScrollEnd}
         drawDistance={400}
-        extraData={`${activeTab}:${isFocused}`}
+        extraData={`${activeTab}:${isFocused}:${postTogether ? postTogether.ids.join(',') || 'choosing' : ''}`}
         getItemType={(item) => (item.runFailed ? 'failed' : item.mediaKind ?? item.previewKind)}
         keyExtractor={(item) => `${item.label}-${item.id}`}
         ListHeaderComponent={(
@@ -1049,6 +1075,16 @@ function ProfileMediaList({
                 fallbackAvatarUrl={fallbackAvatarUrl}
                 fallbackAvatarInitials={fallbackAvatarInitials}
                 highlighted={activeTab === 'Posts' && highlightedPostId === item.sourceId}
+                choosing={postTogether && item.label === 'Creation' ? {
+                  position: postTogetherPosition(postTogether.ids, item.sourceId),
+                  refusal: item.postTogetherRefusal ?? null,
+                  full: !postTogether.canAdd,
+                  // Choosing answers with a tick, as a toggle does.
+                  onToggle: () => {
+                    haptic.select();
+                    postTogether.toggle(item.sourceId);
+                  },
+                } : null}
               />
             )}
           </Reveal>
@@ -1067,6 +1103,19 @@ function ProfileMediaList({
       <TopScrim topInset={topInset} />
 
       <RefreshBookChip refreshing={Boolean(isRefreshing)} pull={onRefresh ? pull : undefined} contentTop={topInset} />
+
+      {postTogether ? (
+        <PostTogetherBar
+          count={postTogether.ids.length}
+          bottom={contentBottomPadding}
+          onCancel={postTogether.cancel}
+          onPost={() => {
+            // The composer takes the creations from its link. The picks stay until it has made
+            // the post, so Back from it returns to them (`post-together-selection`).
+            router.push(postTogetherHref(postTogether.ids) as never);
+          }}
+        />
+      ) : null}
     </View>
     </MediaZoomSurface>
   );
@@ -1760,6 +1809,7 @@ function ProfileMediaTile({
   fallbackAvatarInitials,
   highlighted,
   mediaWatchdog = false,
+  choosing = null,
 }: {
   item: ProfileMediaCard;
   width: number;
@@ -1768,6 +1818,12 @@ function ProfileMediaTile({
   fallbackAvatarInitials: string;
   highlighted?: boolean;
   mediaWatchdog?: boolean;
+  /**
+   * Set while "Post together" is choosing: the tile's press chooses it or takes it out, and its
+   * corner carries its number in the post. `refusal` says why it cannot go in one; `full`, that
+   * five are chosen already.
+   */
+  choosing?: { position: number | null; refusal: string | null; full: boolean; onToggle: () => void } | null;
 }) {
   const theme = useAppTheme();
   const avatarUrl = item.avatarUrl ?? fallbackAvatarUrl ?? null;
@@ -1786,7 +1842,10 @@ function ProfileMediaTile({
   // Public or Private and the label reported neither, so the state was
   // available to sighted users alone. Both tiles now read out the state their
   // badge draws, from the one place that decides it.
-  const accessibilityLabel = isSavedTile
+  const choosingBlocked = Boolean(choosing && choosing.position === null && (choosing.refusal || choosing.full));
+  const accessibilityLabel = choosing
+    ? postTogetherTileLabel({ title: item.title, position: choosing.position, refusal: choosing.refusal, full: choosing.full })
+    : isSavedTile
     ? `${item.label}, ${item.title}, ${countLabel} likes`
     // A tile with views says them too, as its chip draws them (post view
     // counts): a Post's own, and a Creation's, which are its linked post's.
@@ -1813,12 +1872,19 @@ function ProfileMediaTile({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected: Boolean(choosing && choosing.position !== null), disabled: choosingBlocked }}
       onPressIn={() => {
         motion.onPressIn();
-        zoomSource.prepare();
+        if (!choosing) zoomSource.prepare();
       }}
       onPressOut={motion.onPressOut}
       onPress={() => {
+        if (choosing) {
+          // A tile that cannot be chosen says why in its label and does nothing.
+          if (choosingBlocked) return;
+          choosing.onToggle();
+          return;
+        }
         // No haptic: the press and the open's own motion answer the tap (owner,
         // 2026-11-27). Saved media is for looking at, so it opens the reel. Creations and Posts
         // are for managing, so they open the card feed with their controls inline.
@@ -1875,13 +1941,18 @@ function ProfileMediaTile({
             style={{ position: 'absolute', inset: 0 }}
           />
         )}
-        {item.mediaKind === 'video' ? (
-          <ReturnedVideoCornerMark>
-            <View style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: mediaColors.mediaScrim }}>
-              <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
-            </View>
-          </ReturnedVideoCornerMark>
-        ) : null}
+        {/* While "Post together" is choosing, that corner is the tile's place in the post. */}
+        {choosing ? null : (
+          <>
+            {item.mediaKind === 'video' ? (
+              <ReturnedVideoCornerMark>
+                <View style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: mediaColors.mediaScrim }}>
+                  <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
+                </View>
+              </ReturnedVideoCornerMark>
+            ) : null}
+          </>
+        )}
         {isSavedTile ? (
           <ProfileSavedFeedOverlay
             item={item}
@@ -1892,6 +1963,7 @@ function ProfileMediaTile({
         ) : (
           <ProfileMinimalMediaOverlay item={item} />
         )}
+        {choosing ? <PostTogetherTileMark position={choosing.position} blocked={choosingBlocked} /> : null}
       </View>
       </MediaZoomSourceView>
     </Pressable>

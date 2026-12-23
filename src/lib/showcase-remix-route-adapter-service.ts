@@ -68,6 +68,9 @@ async function handleShowcaseRemixPOST(
     const result = await dependencies.remixShowcasePostForRoute({
       actorUserId: user.id,
       referenceId,
+      // A post and a creation sent together: the creation of that post to remix, where the post
+      // holds several (`itemGenerationId`). A request that names one of the two is read as before.
+      ...(typeof postId === 'string' && typeof generationId === 'string' ? { itemGenerationId: generationId } : {}),
       serviceClient: adminSupabase,
     });
 

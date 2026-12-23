@@ -124,6 +124,29 @@ describe('ShowcaseMediaCarousel', () => {
     });
   });
 
+  // Max review of PR 1156: the model chip was drawn on every frame but the post page's, grid
+  // tiles included, where it took the count's place beside the recipe chip in a 4:5 tile.
+  describe('a post of several creations', () => {
+    const items = [
+      createVideoItem({ id: 'm1', creation: { generationId: 'g1', model: 'kling-4.0', modelLabel: 'Kling 4.0' } }),
+      createVideoItem({ id: 'm2', sortOrder: 1, creation: { generationId: 'g2', model: 'nano-banana-2', modelLabel: 'Nano Banana 2.0' } }),
+    ];
+
+    it('keeps the plain count on a grid tile, which has no room for a name', () => {
+      render(<ShowcaseMediaCarousel mediaItems={items} title="Two takes" />);
+      expect(screen.queryByTestId('creation-chip')).toBeNull();
+      expect(screen.getByLabelText('Media 1 of 2')).toBeTruthy();
+    });
+
+    it('names the creation in view on a frame that asks for it, and on the reel', () => {
+      const { unmount } = render(<ShowcaseMediaCarousel mediaItems={items} title="Two takes" namesCreationInView />);
+      expect(screen.getByTestId('creation-chip').textContent).toContain('Kling 4.0');
+      unmount();
+      render(<ShowcaseMediaCarousel mediaItems={items} title="Two takes" mode="reel" />);
+      expect(screen.getByTestId('creation-chip').textContent).toContain('Kling 4.0');
+    });
+  });
+
   it('plays an explicitly autoplaying feed video only while enough of the card is visible', () => {
     const { container } = render(
       <ShowcaseMediaCarousel

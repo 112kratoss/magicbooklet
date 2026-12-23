@@ -12,6 +12,7 @@ type GenerationRow = {
   preview_url?: string | null;
   display_url?: string | null;
   workflow_settings?: Record<string, unknown> | null;
+  moderation_removed_at?: string | null;
   /** Read by the queue before a delete: whether the run still holds credits for a start that was never sent. */
   status?: string | null;
   prediction_id?: string | null;
@@ -74,13 +75,17 @@ function createAdminSupabaseMock({
   queuedRequest = null,
   queueClaimError = null,
   queueRefundError = null,
+  postsOfSeveralHolding = [],
+  postsOfSeveralError = null,
+  postsById = [],
+  postsByIdError = null,
 }: {
   generation?: GenerationRow | null;
   inputMediaRows?: Array<{ user_id: string; storage_path: string | null }>;
   identityLookupError?: Error | null;
   identityState?: IdentityState | null;
   linkedGuestIds?: string[];
-  linkedPosts?: Array<{ id: string }>;
+  linkedPosts?: Array<{ id: string; tombstoned_at?: string | null }>;
   rateLimitAllowed?: boolean;
   deletedPlaybackPath?: string;
   /**
@@ -98,12 +103,20 @@ function createAdminSupabaseMock({
   storageFolders?: Record<string, Array<{ id: string | null; name: string }>>;
   /** The creation is waiting in the queue: the claim hands back its stored provider request. */
   queuedRequest?: Record<string, unknown> | null;
+  /** The posts of several creations that hold the creation, as its media rows name them. */
+  postsOfSeveralHolding?: Array<{ post_id: string }>;
+  postsOfSeveralError?: Error | null;
+  /** The posts a read by id answers: the posts of several that hold a removed creation. */
+  postsById?: Array<{ id: string; tombstoned_at?: string | null }>;
+  postsByIdError?: Error | null;
   /** The queue could not be asked. */
   queueClaimError?: { message: string } | null;
   /** The credits of a run taken out of the queue could not be returned. */
   queueRefundError?: { message: string } | null;
 } = {}) {
   const deletes: string[] = [];
+  /** The `is` filters the delete itself carried. */
+  const deleteFilters: Array<[string, string, unknown]> = [];
   /** What the delete did to a queued run, in order, among its row deletes. */
   const queueEvents: string[] = [];
   const ownerFilters: Array<{ operation: 'delete' | 'select'; table: string; values: unknown[] }> = [];
@@ -154,6 +167,7 @@ function createAdminSupabaseMock({
 
   return {
     deletes,
+    deleteFilters,
     queueEvents,
     ownerFilters,
     postReads,
@@ -229,8 +243,20 @@ function createAdminSupabaseMock({
                     }).then(resolve);
                 }
 
+                if (table === 'posts' && 'id' in filters && !('generation_id' in filters)) {
+                  return Promise.resolve(postsByIdError
+                    ? { data: null, error: postsByIdError }
+                    : { data: postsById, error: null }).then(resolve);
+                }
+
                 if (table === 'posts') {
                   return Promise.resolve({ data: linkedPosts, error: null }).then(resolve);
+                }
+
+                if (table === 'post_media' && 'generation_id' in filters) {
+                  return Promise.resolve(postsOfSeveralError
+                    ? { data: null, error: postsOfSeveralError }
+                    : { data: postsOfSeveralHolding, error: null }).then(resolve);
                 }
 
                 if (table === 'generation_input_media') {
@@ -268,7 +294,8 @@ function createAdminSupabaseMock({
                 }
                 return query;
               },
-              is() {
+              is(column: string, value: unknown) {
+                deleteFilters.push(['is', column, value]);
                 return query;
               },
               then(resolve: (value: { error: null }) => void) {
@@ -488,6 +515,116 @@ describe('generation delete service', () => {
 
       expect(result.ok).toBe(true);
       expect(admin.queueEvents).toEqual(['claim:gen-1']);
+    });
+  });
+
+  // Fifth review of PR 1156, finding 1. A post of several names its creations by
+  // `post_media.generation_id`, which the database sets to null when a creation is deleted, and
+  // the post keeps its own copy of the file. A creation an operator removed could be deleted by
+  // its creator, and with it went the only thing that held its posts down: a post hidden for
+  // another reason came back on show with the removed picture in it.
+  describe('a creation moderation removed', () => {
+    const removed = {
+      id: 'gen-1',
+      user_id: 'user-1',
+      output_url: 'generated_images/user-1/output.png',
+      showcase_asset_path: null,
+      moderation_removed_at: '2026-12-23T01:00:00Z',
+    };
+    const remove = async (admin: ReturnType<typeof createAdminSupabaseMock>) => {
+      createAdminSupabase.mockReturnValueOnce(admin.client);
+      const { deleteOwnerGenerationForRoute } = await import('@/lib/generation-delete-service');
+      return deleteOwnerGenerationForRoute({
+        createAdminSupabase,
+        createUserSupabase,
+        generationId: 'gen-1',
+        invalidateShowcaseFeedCache: vi.fn(),
+        request: new Request('http://localhost/api/generations/gen-1'),
+      });
+    };
+    const refused = {
+      ok: false,
+      status: 409,
+      body: {
+        error: 'This creation was removed by moderation and is still in a post. Delete that post first, then the creation.',
+        code: 'CREATION_REMOVED_STILL_IN_POST',
+      },
+    };
+
+    it('is not deleted while a post of several still holds its copy', async () => {
+      const admin = createAdminSupabaseMock({ generation: removed, postsOfSeveralHolding: [{ post_id: 'post-of-several' }] });
+      expect(await remove(admin)).toEqual(refused);
+      expect(admin.deletes).toEqual([]);
+      expect(admin.storageRemovals).toEqual([]);
+    });
+
+    it('is not deleted while its own post still holds its copy', async () => {
+      const admin = createAdminSupabaseMock({ generation: removed, linkedPosts: [{ id: 'post-1' }] });
+      expect(await remove(admin)).toEqual(refused);
+      expect(admin.deletes).toEqual([]);
+    });
+
+    // Sixth review, finding 1. A post people unlocked is never deleted: its creator's delete
+    // leaves a tombstone that still names the creation. "Delete that post first" then asked the
+    // creator for what they had already done, for good.
+    describe('in a post its creator already deleted, kept for the people who unlocked it', () => {
+      const kept = {
+        ok: false,
+        status: 409,
+        body: {
+          error: 'This creation was removed by moderation and cannot be deleted: the post it is in is kept for the people who unlocked it.',
+          code: 'CREATION_REMOVED_POST_KEPT',
+        },
+      };
+      const tombstone = { id: 'post-of-several', tombstoned_at: '2026-12-23T02:00:00Z' };
+
+      it('is still not deleted, and says why instead of asking for the post’s delete again', async () => {
+        const several = createAdminSupabaseMock({ generation: removed, postsOfSeveralHolding: [{ post_id: 'post-of-several' }], postsById: [tombstone] });
+        expect(await remove(several)).toEqual(kept);
+        expect(several.deletes).toEqual([]);
+        const own = createAdminSupabaseMock({ generation: removed, linkedPosts: [{ id: 'post-1', tombstoned_at: '2026-12-23T02:00:00Z' }] });
+        expect(await remove(own)).toEqual(kept);
+        expect(own.deletes).toEqual([]);
+      });
+
+      it('asks for the delete of any post that is not one, even beside a tombstone', async () => {
+        const mixed = createAdminSupabaseMock({
+          generation: removed,
+          linkedPosts: [{ id: 'post-1' }],
+          postsOfSeveralHolding: [{ post_id: 'post-of-several' }],
+          postsById: [tombstone],
+        });
+        expect(await remove(mixed)).toEqual(refused);
+        // A post that could not be read is not taken for a tombstone.
+        const unread = createAdminSupabaseMock({ generation: removed, postsOfSeveralHolding: [{ post_id: 'post-of-several' }], postsById: [] });
+        expect(await remove(unread)).toEqual(refused);
+      });
+
+      it('is not deleted when those posts cannot be read', async () => {
+        const admin = createAdminSupabaseMock({ generation: removed, postsOfSeveralHolding: [{ post_id: 'post-of-several' }], postsByIdError: new Error('timeout') });
+        expect(await remove(admin)).toMatchObject({ ok: false, status: 500 });
+        expect(admin.deletes).toEqual([]);
+      });
+    });
+
+    it('is deleted once no post holds it', async () => {
+      const admin = createAdminSupabaseMock({ generation: removed });
+      expect(await remove(admin)).toMatchObject({ ok: true, body: { deleted: true } });
+      expect(admin.deletes).toEqual(['generations']);
+    });
+
+    it('is not deleted when its posts cannot be read: a guess would free a post that holds it', async () => {
+      const admin = createAdminSupabaseMock({ generation: removed, postsOfSeveralError: new Error('timeout') });
+      expect(await remove(admin)).toMatchObject({ ok: false, status: 500 });
+      expect(admin.deletes).toEqual([]);
+    });
+
+    it('leaves a creation that is not removed to be deleted from a post of several as before', async () => {
+      const admin = createAdminSupabaseMock({ postsOfSeveralHolding: [{ post_id: 'post-of-several' }] });
+      expect(await remove(admin)).toMatchObject({ ok: true, body: { deleted: true } });
+      // Asked of the creation as stored, so a removal that lands between the read and the delete
+      // deletes nothing.
+      expect(admin.deleteFilters).toContainEqual(['is', 'moderation_removed_at', null]);
     });
   });
 

@@ -1,3 +1,4 @@
+import { holdsCreations } from './post-creations';
 import type { ShowcaseFeedItem } from './types';
 
 /**
@@ -20,8 +21,10 @@ import type { ShowcaseFeedItem } from './types';
 export type ShowcaseRemixAccess = 'open' | 'free-unlock' | 'paid-unlock';
 
 export function getShowcaseRemixAccess(item: ShowcaseFeedItem): ShowcaseRemixAccess | null {
-  // Only a creation made in the app has a prompt and settings to start from.
-  if (typeof item.generationId !== 'string' || item.generationId.trim().length === 0) return null;
+  // Only a creation made in the app has a prompt and settings to start from: the post's own, or
+  // on a post of several creations the ones its media names (`lib/post-creations.ts`).
+  const hasOwnCreation = typeof item.generationId === 'string' && item.generationId.trim().length > 0;
+  if (!hasOwnCreation && !holdsCreations(item.mediaItems)) return null;
   if (item.canRemix) return 'open';
 
   // When the source says why, believe it. When it says nothing (saved media,
