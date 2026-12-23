@@ -41,13 +41,16 @@ describe('admin post moderation migration', () => {
     expect(migration).toContain("FROM public.post_reports\n      WHERE post_id = p_post_id\n        AND resolution_action = 'take_down'");
   });
 
-  it('restores only the paid surfaces a removal actually pulled down', () => {
+  it('records the paid surfaces a removal actually pulled down', () => {
     // Recorded ids rather than a blanket republish, so a bundle the creator had
-    // drafted themselves is not resurrected by an unrelated restore.
+    // drafted themselves is not resurrected by an unrelated restore. Which
+    // rows' ids a restore reads is no longer this file's: it read the latest
+    // removal alone, and 20261223062906 replaced that with every hide since the
+    // post's last restore (admin-post-moderation-restore-every-hide-migration.test.ts).
     expect(migration).toContain('drafted_bundle_ids uuid[] NOT NULL');
     expect(migration).toContain('unlisted_asset_ids uuid[] NOT NULL');
-    expect(migration).toContain('WHERE id = ANY (v_last_removal.drafted_bundle_ids)');
-    expect(migration).toContain('WHERE id = ANY (v_last_removal.unlisted_asset_ids)');
+    expect(migration).toContain("WHERE post_id = p_post_id\n        AND status = 'published'\n      RETURNING id");
+    expect(migration).toContain("WHERE post_id = p_post_id\n        AND status = 'active'\n      RETURNING id");
   });
 
   it('returns a restored post to flagged, not visible, while a report is still open', () => {
