@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
+import { resolvePlaybackUrl } from '@/lib/media-descriptor';
 import { getOwnerPostDetail } from '@/lib/owner-posts';
 import { createNoIndexMetadata } from '@/lib/seo';
 import { getServerAuthState, getServerPublicIdentity } from '@/lib/supabase-server';
@@ -10,6 +11,8 @@ import { composerHeading } from '@/app/post/new/composer-heading';
 import type { EditablePostDraft } from '@/app/post/new/post-editor-types';
 import NewPostClient from '@/app/post/new/NewPostClient';
 import PostTogetherComposer from '@/app/post/new/PostTogetherComposer';
+import ProjectComposer from '@/app/post/new/ProjectComposer';
+import { savedShot } from '@/app/post/new/project-shot-drafts';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
 import { postHasCreationItems } from '@/lib/post-creation-items';
 import { postTogetherEditorReturnPath } from '@/lib/post-together-submit';
@@ -36,6 +39,7 @@ export async function generateMetadata({ searchParams }: EditPostPageProps): Pro
   return createNoIndexMetadata(
     composerHeading({
       editing: true,
+      project: firstValue(query.project) === '1',
       recipe: firstValue(query.recipe),
       from: firstValue(query.from),
       focus: firstValue(query.focus),
@@ -84,6 +88,8 @@ function toCreationStripItems(post: NonNullable<Awaited<ReturnType<typeof getOwn
     generationId: item.creation?.generationId ?? item.id,
     mediaKind: item.mediaKind === 'video' ? 'video' : 'image',
     previewUrl: item.previewUrl ?? (item.mediaKind === 'image' ? item.displayUrl ?? item.url : null),
+    width: item.width ?? null,
+    height: item.height ?? null,
     creation: item.creation ?? {
       generationId: item.id,
       model: '',
@@ -119,6 +125,46 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
 
   if (!post) {
     notFound();
+  }
+
+  // A project has an editor of its own: its shots and final cut change too (owner, 2026-12-23).
+  if (post.projectShots) {
+    const cover = post.mediaItems[0];
+    const finalCut = cover?.projectRole === 'final_cut' ? cover : null;
+    return (
+      <AuthProvider
+        initialSession={auth.session}
+        initialCredits={auth.credits}
+        hasResolvedInitialState
+      >
+        <ProjectComposer
+          initialShots={post.projectShots.map(savedShot)}
+          returnTo={postTogetherEditorReturnPath(post, firstValue(resolvedSearchParams.returnTo))}
+          initialPublicIdentity={getServerPublicIdentity(auth)}
+          editing={{
+            postId: post.id,
+            title: post.rawTitle ?? post.title ?? '',
+            story: multiCreationStory(post),
+            visibility: readPostVisibilityChoice(post.visibility),
+            isNsfw: post.isNsfw === true,
+            finalCut: finalCut ? {
+              mediaId: finalCut.id,
+              view: {
+                mediaKind: finalCut.mediaKind,
+                url: resolvePlaybackUrl(finalCut),
+                posterUrl: finalCut.previewUrl,
+                name: finalCut.originalName,
+                durationSeconds: finalCut.durationSeconds,
+              },
+            } : null,
+            base: [
+              ...(finalCut ? [{ mediaId: finalCut.id, title: null }] : []),
+              ...post.projectShots.map((shot) => ({ mediaId: shot.id, title: shot.shotTitle ?? null })),
+            ],
+          }}
+        />
+      </AuthProvider>
+    );
   }
 
   // A post of several creations (its media rows name them; the post links none itself) has an

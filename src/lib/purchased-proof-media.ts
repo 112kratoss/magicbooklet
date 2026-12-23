@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { postMediaReadUrl } from '@/lib/post-media-storage';
 import { logBackendError } from '@/lib/backend-logger';
-import type { PostResourceBundleResources } from '@/lib/post-resource-bundles';
+import type { PostResourceBundleResources, PostResourceItemScope } from '@/lib/post-resource-bundles';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
 type PurchasedProofMediaRow = {
@@ -23,6 +23,7 @@ type PurchasedProofMediaRow = {
   height: number | null;
   duration_seconds: number | string | null;
   sort_order: number;
+  creation_removed_at: string | null;
 };
 
 /**
@@ -72,6 +73,27 @@ function buildScopedMediaPlaceholders(resources: PostResourceBundleResources): S
   }));
 }
 
+/**
+ * Takes what is for these media alone out of a holder's version, in place, and these media out of
+ * what is for others too.
+ */
+function withholdMedia(resources: PostResourceBundleResources, withheld: ReadonlySet<string>): void {
+  const forWhatIsLeft = <T extends { scope?: PostResourceItemScope | null }>(entries: T[]): T[] => entries.flatMap((entry) => {
+    if (entry.scope?.kind !== 'media') return [entry];
+    const mediaKeys = entry.scope.mediaKeys.filter((mediaKey) => !withheld.has(mediaKey));
+    return mediaKeys.length > 0 ? [{ ...entry, scope: { ...entry.scope, mediaKeys } }] : [];
+  });
+  if (resources.items) resources.items = forWhatIsLeft(resources.items);
+  if (resources.sections) resources.sections = forWhatIsLeft(resources.sections);
+}
+
+/**
+ * The media a holder's version was taken with. A creation an operator has removed since is left out,
+ * and its prompt is taken out of `resources`, in place, as `withholdCopiesOfCreationsOffView` takes
+ * its copied files: hiding every post that shows a creation retracts their recipes, but a shot its
+ * creator had already taken out of a project is shown by none (max review of PR 1165). The database
+ * writes the mark on these rows and takes it back when the creation is restored.
+ */
 export async function loadPurchasedProofMedia({
   adminSupabase,
   purchaseId,
@@ -85,19 +107,27 @@ export async function loadPurchasedProofMedia({
 }): Promise<ShowcaseMediaItem[]> {
   const { data, error } = await adminSupabase
     .from('post_resource_purchase_media')
-    .select('purchase_id, source_media_id, media_key, storage_path, external_url, preview_storage_path, rendition_storage_path, preview_thumbhash, media_kind, content_type, original_name, width, height, duration_seconds, sort_order')
+    .select('purchase_id, source_media_id, media_key, storage_path, external_url, preview_storage_path, rendition_storage_path, preview_thumbhash, media_kind, content_type, original_name, width, height, duration_seconds, sort_order, creation_removed_at')
     .eq('purchase_id', purchaseId)
     .order('sort_order', { ascending: true });
 
+  // An older detached purchase, which kept none, still gets numbered selectors
+  // reconstructed from its immutable resource scopes.
+  const placeholders = buildScopedMediaPlaceholders(resources);
   if (error) {
-    // A rolling deployment or an older detached purchase still gets numbered
-    // selectors reconstructed from its immutable resource scopes.
     logBackendError('purchased_proof_media_load_failed', { error });
-    return buildScopedMediaPlaceholders(resources);
+    // Which creations were removed is on the rows that were not read: what is for
+    // some of the media may be one of theirs, and is not served on a guess.
+    if (placeholders.length > 0) throw error;
+    return placeholders;
   }
 
-  const rows = (data ?? []) as PurchasedProofMediaRow[];
-  if (rows.length === 0) return buildScopedMediaPlaceholders(resources);
+  const kept = (data ?? []) as PurchasedProofMediaRow[];
+  if (kept.length === 0) return placeholders;
+  const rows = kept.filter((row) => !row.creation_removed_at);
+  if (rows.length < kept.length) {
+    withholdMedia(resources, new Set(kept.flatMap((row) => (row.creation_removed_at ? [row.media_key] : []))));
+  }
 
   const publicUrl = (storagePath: string | null) => storagePath && includeStoredUrls
     ? purchasedProofMediaUrl(adminSupabase, storagePath)

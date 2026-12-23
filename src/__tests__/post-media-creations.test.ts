@@ -139,6 +139,30 @@ describe('attachPostMediaCreations', () => {
     }
   });
 
+  // Max review of PR 1165, finding 33: the page took "not named" for deleted, and said so of every
+  // shot whose creation had only been archived.
+  it('says of a project’s shot that its creation was deleted, and of no other', async () => {
+    const project = () => new Map([[POST, [
+      { ...media('cut', 0), projectRole: 'final_cut' as const },
+      ...['shown', 'archived', 'deleted'].map((id, index) => ({ ...media(id, index + 1), projectRole: 'shot' as const })),
+    ]]]);
+    const links: Answer = { data: [{ id: 'shown', generation_id: 'gen-1' }, { id: 'archived', generation_id: 'gen-2' }], error: null };
+    const deletedIn = (map: Map<string, PostMediaSummary[]>) => map.get(POST)!.filter((item) => item.creationDeleted).map((item) => item.id);
+    const read = async (answers: Parameters<typeof createClient>[0], map: Map<string, PostMediaSummary[]> = project()) => {
+      await attachPostMediaCreations(createClient(answers).client, map, { wholeProjects: true });
+      return map;
+    };
+    const archived = { data: [creation('gen-1'), creation('gen-2', { archived_at: '2026-12-22T00:00:00Z' })], error: null };
+    const drawn = await read({ post_media: links, generations: archived });
+    expect(drawn.get(POST)!.map((item) => item.creation?.generationId)).toEqual([undefined, 'gen-1', undefined, undefined]);
+    expect(deletedIn(drawn)).toEqual(['deleted']);
+    // Every one of them deleted, and none that could be asked about.
+    expect(deletedIn(await read({ post_media: { data: [], error: null } }))).toEqual(['shown', 'archived', 'deleted']);
+    expect(deletedIn(await read({ post_media: { data: null, error: { code: '57014', message: 'timeout' } } }))).toEqual([]);
+    // A post of several says nothing of one that is gone, as before.
+    expect(deletedIn(await read({ post_media: { data: [], error: null } }, groupPost()))).toEqual([]);
+  });
+
   it('reads a database from before the column as one with no such post, without a word', async () => {
     const map = groupPost();
     const { client, reads } = createClient({

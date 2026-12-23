@@ -249,6 +249,58 @@ describe('after unlocking', () => {
     expect(screen.getByText('Remix included — use Remix on this post')).toBeInTheDocument();
   });
 
+  // Owner, 2026-12-23: thirty prompts in full ran to eighty screens, with the comments under them.
+  describe('a project’s recipe', () => {
+    const prompts = (count: number) => normalizePostResourceItems(Array.from({ length: count }, (_, index) => ({
+      type: 'prompt', role: 'primary', title: `Shot ${index + 1} · Kling 4.5`, textContent: `The exact prompt of shot ${index + 1}.`,
+      scope: { kind: 'media', mediaKeys: [`key-${index}`] },
+    })));
+    const renderProject = (count: number, overrides: Parameters<typeof renderPanel>[0] = {}) => renderPanel({
+      viewerCanAccess: true,
+      itemsNameOutputs: true,
+      remixIncluded: true,
+      mediaItems: Array.from({ length: count }, (_, index) => ({ id: `m-${index}`, mediaKey: `key-${index}`, url: `https://example.com/${index}.jpg`, mediaKind: 'image', sortOrder: index })) as never,
+      initialResources: { ...unlockedBundle.resources, items: prompts(count) },
+      ...overrides,
+    });
+
+    it('is a row for each shot, which opens on its prompt and copies it closed', async () => {
+      const writeText = vi.fn(async () => undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      renderProject(3);
+
+      const rows = Array.from(document.querySelectorAll('details'));
+      expect(rows.map((row) => row.querySelector('summary')?.textContent)).toEqual(['Shot 1 · Kling 4.5', 'Shot 2 · Kling 4.5', 'Shot 3 · Kling 4.5']);
+      expect(rows.every((row) => !row.open)).toBe(true);
+      fireEvent.click(screen.getAllByRole('button', { name: /^copy/i })[1]!);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('The exact prompt of shot 2.'));
+      // Each title says which shot it is: "Applies to 1 selected output" is not said under every one.
+      expect(screen.queryByText(/selected output/i)).toBeNull();
+    });
+
+    it('draws the first six, and the rest on request', () => {
+      renderProject(29);
+      expect(document.querySelectorAll('details')).toHaveLength(6);
+      fireEvent.click(screen.getByRole('button', { name: 'Show all 29 prompts' }));
+      expect(document.querySelectorAll('details')).toHaveLength(29);
+      expect(screen.queryByRole('button', { name: /^show all/i })).toBeNull();
+    });
+
+    it('shows a lone prompt open, and says a shot is where its Remix is', () => {
+      renderProject(1);
+      expect(document.querySelector('details')).toBeNull();
+      expect(screen.getByText('The exact prompt of shot 1.')).toBeInTheDocument();
+      expect(screen.getByText('Remix included — open a shot to remix it')).toBeInTheDocument();
+    });
+
+    it('leaves another post’s prompts whole, with the outputs they are for', () => {
+      renderProject(8, { itemsNameOutputs: false });
+      expect(document.querySelector('details')).toBeNull();
+      expect(screen.getAllByText(/The exact prompt of shot/)).toHaveLength(8);
+      expect(screen.getAllByText(/selected output/i).length).toBeGreaterThan(0);
+    });
+  });
+
   it('calls a newer version an update to the recipe', () => {
     renderPanel({
       viewerCanAccess: true,

@@ -207,6 +207,13 @@ describe('ShowcaseDetailActions owner tools', () => {
     });
   });
 
+  // Owner, 2026-12-23: a project's recipe is its shots' prompts, with nothing of it to manage.
+  it('edits a project as one, and offers no recipe to manage', async () => {
+    renderOwnerTools({ isProject: true });
+    expect(await screen.findByRole('link', { name: 'Edit project' })).toHaveAttribute('href', '/post/post-1/edit?project=1');
+    expect(screen.queryByRole('link', { name: /recipe/i })).not.toBeInTheDocument();
+  });
+
   it('hides the owner tools from other viewers', () => {
     renderOwnerTools({ ownerTools: null });
     expect(screen.queryByText('Owner tools')).not.toBeInTheDocument();

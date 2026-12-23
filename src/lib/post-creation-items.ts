@@ -86,8 +86,8 @@ export function mayHoldCreationItems(post: Omit<MaybeCreationItemsPost, 'id'>): 
  * no Remix with its recipe. A creation its creator archived or an operator removed lends nothing
  * (`remix-access.ts`), so it is passed over as a deleted one is: a post whose first creation is
  * gone still offers the Remix its others have, and one with none left offers none.
- * Two reads for the page, and none where no post could be one. A failed read answers none, the
- * answer every reader gave before such posts.
+ * Two rounds of reads for the page, and none where no post could be one. A failed read answers
+ * none, the answer every reader gave before such posts.
  */
 export async function loadPostCreationAnchors(
   adminSupabase: SupabaseClient,
@@ -114,16 +114,18 @@ export async function loadPostCreationAnchors(
       // order the rows came back in.
       .sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0));
     if (held.length === 0) return anchors;
-    const creations = await adminSupabase
-      .from('generations')
-      .select('id, archived_at, moderation_removed_at')
-      .in('id', [...new Set(held.map((row) => row.generation_id))]);
-    if (creations.error) throw creations.error;
-    const lending = new Set(
-      ((creations.data ?? []) as Array<{ id: string; archived_at: string | null; moderation_removed_at: string | null }>)
-        .filter((creation) => !creation.archived_at && !creation.moderation_removed_at)
-        .map((creation) => creation.id),
-    );
+    // In lists short enough for one address: a page of large projects names several hundred.
+    const lending = new Set<string>();
+    await Promise.all(idsInReads([...new Set(held.map((row) => row.generation_id))]).map(async (ids) => {
+      const creations = await adminSupabase
+        .from('generations')
+        .select('id, archived_at, moderation_removed_at')
+        .in('id', ids);
+      if (creations.error) throw creations.error;
+      for (const creation of (creations.data ?? []) as Array<{ id: string; archived_at: string | null; moderation_removed_at: string | null }>) {
+        if (!creation.archived_at && !creation.moderation_removed_at) lending.add(creation.id);
+      }
+    }));
     for (const row of held) {
       if (lending.has(row.generation_id) && !anchors.has(row.post_id)) anchors.set(row.post_id, row.generation_id);
     }
@@ -267,7 +269,7 @@ export async function loadPostsHoldingCreations(
 export type OwnPostRefusal = {
   ok: false;
   status: 400 | 500;
-  body: { error: string; code?: string; field?: 'resourceBundle' };
+  body: { error: string; code?: string; field?: 'resourceBundle'; generationId?: string };
 };
 
 /**
@@ -342,19 +344,52 @@ export async function refuseShowingPostOfSeveral(adminSupabase: SupabaseClient, 
       if (isMissingColumn(held.error)) return null;
       throw held.error;
     }
-    const ids = [...new Set(((held.data ?? []) as Array<{ generation_id: string | null }>).flatMap((row) => (row.generation_id ? [row.generation_id] : [])))];
-    if (ids.length === 0) return null;
-    const creations = await adminSupabase.from('generations').select('id, moderation_removed_at').in('id', ids);
-    if (creations.error) throw creations.error;
-    const removed = ((creations.data ?? []) as Array<{ moderation_removed_at: string | null }>).some((creation) => creation.moderation_removed_at);
-    if (removed || (await loadCreationStandingElsewhere(adminSupabase, ids)).takenDown.size > 0) {
-      return { ok: false, status: 400, body: { error: CREATION_TAKEN_DOWN_ELSEWHERE, code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE } };
-    }
-    return null;
+    const ids = ((held.data ?? []) as Array<{ generation_id: string | null }>).flatMap((row) => (row.generation_id ? [row.generation_id] : []));
+    return await refuseShowingCreations(adminSupabase, ids);
   } catch (error) {
     logBackendError('failed_to_read_post_creations_before_showing', { error, postId });
-    return { ok: false, status: 500, body: { error: 'Could not check this post’s creations. Try again.' } };
+    return SHOWING_NOT_CHECKED;
   }
+}
+
+const SHOWING_NOT_CHECKED: OwnPostRefusal = {
+  ok: false,
+  status: 500,
+  body: { error: 'Could not check this post’s creations. Try again.' },
+};
+
+/** The same question of the creations a save leaves on the post, naming the one that is refused. */
+export async function refuseShowingCreations(
+  adminSupabase: SupabaseClient,
+  generationIds: readonly string[],
+): Promise<OwnPostRefusal | null> {
+  const ids = [...new Set(generationIds)];
+  if (ids.length === 0) return null;
+  const creations = await adminSupabase.from('generations').select('id, moderation_removed_at').in('id', ids);
+  if (creations.error) throw creations.error;
+  const removed = ((creations.data ?? []) as Array<{ id: string; moderation_removed_at: string | null }>)
+    .find((creation) => creation.moderation_removed_at)?.id;
+  const [refused] = removed ? [removed] : (await loadCreationStandingElsewhere(adminSupabase, ids)).takenDown;
+  return refused
+    ? {
+      ok: false,
+      status: 400,
+      body: { error: CREATION_TAKEN_DOWN_ELSEWHERE, code: CREATION_TAKEN_DOWN_ELSEWHERE_CODE, generationId: refused },
+    }
+    : null;
+}
+
+/** Whether any of these creations is marked mature on its own post: that mark was set for what a post of several shows too. */
+export async function anyMarkedMature(adminSupabase: SupabaseClient, generationIds: readonly string[]): Promise<boolean> {
+  if (generationIds.length === 0) return false;
+  const { data, error } = await adminSupabase
+    .from('posts')
+    .select('id')
+    .in('generation_id', [...generationIds])
+    .eq('is_nsfw', true)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
 }
 
 /**

@@ -4,7 +4,7 @@ import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-serve
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import { formatRecipeCreditPrice } from '@/lib/showcase-asset-labels';
 
-import type { PostResourceBundlePanelProps } from './PostResourceBundlePanel';
+import type { BundleRefreshPayload, PostResourceBundlePanelProps } from './PostResourceBundlePanel';
 
 /**
  * One reading of a post's recipe for every place that draws its panel: the
@@ -58,6 +58,17 @@ export function getRecipeRemixOffer(post: {
       : post.bundle && remixAccess === 'free-unlock'
         ? { access: 'free', priceLabel: 'Free' }
         : null,
+  };
+}
+
+/** The recipe as the viewer now has it, after the panel or a project's shot took it or read it again. */
+export function recipeWithAccess(bundle: PostResourceBundleDetail, access: BundleRefreshPayload): PostResourceBundleDetail {
+  return {
+    ...bundle,
+    viewerCanAccess: access.viewerCanAccess,
+    viewerIsOwner: access.viewerIsOwner,
+    // What the panel draws from now on; the page reads no more of it than the panel does.
+    resources: access.resources ? { workflowSnapshot: null, ...bundle.resources, ...access.resources } : null,
   };
 }
 

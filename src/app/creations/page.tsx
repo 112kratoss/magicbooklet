@@ -55,6 +55,7 @@ import {
 } from '@/app/creations/PostTogether';
 import { keepAvailablePicks } from '@/lib/post-together-picks';
 import { creationSelectionRefusal } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_WORDS, projectOfMedia, shotCountLabel } from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
     buildCreationComposerPath,
     buildPostRecipeManagementPath,
@@ -187,6 +188,7 @@ interface OwnerPost {
       renditionUrl?: string | null;
       previewUrl?: string | null;
       sourceUnavailableAt?: string | null;
+      project?: unknown;
     }>;
     title: string;
     description: string;
@@ -3042,7 +3044,7 @@ export default function CreationsPage() {
                 {activeView === 'creations' && filteredSuccessful.length > 0 && (
                     <div className="mb-10">
                         {/* The grid's own row: its heading where runs are still processing above it,
-                            and the way to post several creations together, which two or more allow. */}
+                            and the way to choose creations, for one post or a project. */}
                         {processingGenerations.length > 0 || filteredSuccessful.length >= 2 ? (
                             <div className="mb-4 flex items-center justify-between gap-3">
                                 {processingGenerations.length > 0 ? (
@@ -3172,8 +3174,8 @@ export default function CreationsPage() {
                                         ? gen.preview_url ?? primaryMediaUrl
                                         : resolvePlaybackUrl({ url: primaryMediaUrl, renditionUrl: gen.media?.renditionUrl })
                                     : null;
-                                // While "Post together" is choosing: this creation's number in the post, or
-                                // why it cannot go in one. The server checks each again at publish.
+                                // While creations are chosen: this one's number, or why it cannot go in a
+                                // post of several or a project. The server checks each again at publish.
                                 const selectPosition = postTogether.active ? postTogether.positionOf(gen.id) : null;
                                 const selectRefusal = !postTogether.active
                                     ? null
@@ -3365,9 +3367,8 @@ export default function CreationsPage() {
                                             : null,
                                     };
                                 })}
-                                composerHref={postTogether.ids.length >= 2
-                                    ? withStudioReturn(`/post/new?generationIds=${postTogether.ids.join(',')}&from=creations`)
-                                    : null}
+                                togetherHref={withStudioReturn(`/post/new?generationIds=${postTogether.ids.join(',')}&from=creations`)}
+                                projectHref={withStudioReturn(`/post/new?project=1&generationIds=${postTogether.ids.join(',')}&from=creations`)}
                                 onCancel={postTogether.cancel}
                             />
                         ) : null}
@@ -3592,9 +3593,11 @@ export default function CreationsPage() {
                                     : post.mediaKind === 'image'
                                         ? 'sky'
                                         : 'neutral';
+                                const project = projectOfMedia(post.mediaItems);
                                 const pendingAction = postLifecycle.pendingAction(post.id);
                                 const isBusy = Boolean(pendingAction);
-                                const editorHref = withStudioReturn(appendCreationsSource(post.ownerPath));
+                                const ownerHref = appendCreationsSource(post.ownerPath);
+                                const editorHref = withStudioReturn(project ? withSearchParam(ownerHref, 'project', '1') : ownerHref);
                                 const overflowItems: StudioOverflowMenuItem[] = [];
                                 if (post.canShare) {
                                     overflowItems.push({
@@ -3663,9 +3666,10 @@ export default function CreationsPage() {
                                                 <span className="line-clamp-6">{post.body || 'Text post'}</span>
                                             </div>
                                         )}
-                                        badge={<StudioKindBadge tone={kindTone}>{categoryLabel}</StudioKindBadge>}
-                                        chips={post.archivedAt || post.bundle ? (
+                                        badge={<StudioKindBadge tone={kindTone}>{project ? PROJECT_WORDS.project : categoryLabel}</StudioKindBadge>}
+                                        chips={post.archivedAt || post.bundle || project ? (
                                             <>
+                                                {project ? <StudioChip tone="neutral">{shotCountLabel(project.shotCount)}</StudioChip> : null}
                                                 {/* Live visibility is the menu in the action row; only the archived state needs a chip. */}
                                                 {post.archivedAt ? <StudioChip tone="muted">Archived</StudioChip> : null}
                                                 {post.bundle ? (
@@ -3725,7 +3729,7 @@ export default function CreationsPage() {
                                                     className={studioActionClass('primary', { size: 'md' })}
                                                 >
                                                     <PencilLine className="h-4 w-4" />
-                                                    Edit post
+                                                    {project ? PROJECT_WORDS.editProject : 'Edit post'}
                                                 </Link>
                                                 {post.publicPath ? (
                                                     <IntentLink
@@ -3745,7 +3749,8 @@ export default function CreationsPage() {
                                                         label={`Visibility of ${post.title}`}
                                                     />
                                                 ) : null}
-                                                {!post.archivedAt ? (
+                                                {/* A project's recipe is its shots' prompts: there is nothing of it to manage. */}
+                                                {!post.archivedAt && !project ? (
                                                     <Link
                                                         href={withStudioReturn(buildPostRecipeManagementPath(post))}
                                                         className={studioActionClass('emerald', { size: 'md' })}

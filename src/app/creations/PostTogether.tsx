@@ -7,16 +7,21 @@ import { Check, Layers } from 'lucide-react';
 import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 
 import {
-  MULTI_CREATION_MAX_ITEMS,
   MULTI_CREATION_WORDS,
   multiCreationSelectionState,
 } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  PROJECT_MAX_SHOTS,
+  PROJECT_WORDS,
+  projectSelectionState,
+} from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 /**
- * Studio's "Post together" (owner, 2026-12-22): Select turns each finished creation's tile into a
- * choice, numbered in the order it was chosen, which is the order the post shows them in; a bar
- * rises along the bottom with what is chosen and the way on to the composer. Two to five go in a
- * post (`multi-creation-post-policy`). The server checks every creation again at publish.
+ * Studio's choosing of several creations (owner, 2026-12-22 and 2026-12-23): Select turns each
+ * finished creation's tile into a choice, numbered in the order it was chosen, which is the order
+ * they are shown in; a bar rises along the bottom with what is chosen and the two ways on. Two to
+ * five can go in one post (`multi-creation-post-policy`), up to fifty in a project
+ * (`post-project-policy`). The server checks every creation again at publish.
  */
 
 export interface PostTogetherSelection {
@@ -48,11 +53,11 @@ export function usePostTogetherSelection(): PostTogetherSelection {
     setIds((current) => (
       current.includes(id)
         ? current.filter((chosen) => chosen !== id)
-        : current.length < MULTI_CREATION_MAX_ITEMS ? [...current, id] : current
+        : current.length < PROJECT_MAX_SHOTS ? [...current, id] : current
     ));
   }, []);
 
-  const replace = useCallback((next: string[]) => setIds(next.slice(0, MULTI_CREATION_MAX_ITEMS)), []);
+  const replace = useCallback((next: string[]) => setIds(next.slice(0, PROJECT_MAX_SHOTS)), []);
 
   return useMemo(() => ({
     active,
@@ -65,7 +70,7 @@ export function usePostTogetherSelection(): PostTogetherSelection {
       const index = ids.indexOf(id);
       return index < 0 ? null : index + 1;
     },
-    canAdd: ids.length < MULTI_CREATION_MAX_ITEMS,
+    canAdd: ids.length < PROJECT_MAX_SHOTS,
   }), [active, cancel, ids, replace, start, toggle]);
 }
 
@@ -80,15 +85,15 @@ export function PostTogetherToggle({ selection }: { selection: PostTogetherSelec
       className="ui-focus-ring inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 text-sm font-semibold text-zinc-100 transition hover:border-white/20 hover:bg-white/[0.08]"
     >
       {selection.active ? null : <Layers className="h-4 w-4" aria-hidden="true" />}
-      {selection.active ? MULTI_CREATION_WORDS.cancel : MULTI_CREATION_WORDS.postTogether}
+      {selection.active ? MULTI_CREATION_WORDS.cancel : PROJECT_WORDS.select}
     </button>
   );
 }
 
 /**
  * The mark on a creation's tile while selecting: an empty ring, or the creation's number in the
- * post. A creation that cannot go in such a post is dimmed and says why; so is any other once five
- * are chosen. The whole tile chooses too (the page gives the frame the same press).
+ * post. A creation that cannot go in one is dimmed and says why; so is any other once a project
+ * is full. The whole tile chooses too (the page gives the frame the same press).
  */
 export function CreationSelectMark({
   position,
@@ -108,7 +113,7 @@ export function CreationSelectMark({
   const chosen = position !== null;
   const full = !chosen && !canAdd;
   const blocked = Boolean(refusal) || full;
-  const reason = refusal ?? (full ? `A post holds up to ${MULTI_CREATION_MAX_ITEMS} creations` : null);
+  const reason = refusal ?? (full ? PROJECT_WORDS.selectFull : null);
   return (
     <button
       type="button"
@@ -151,35 +156,46 @@ export function CreationSelectVeil({ reason }: { reason: string }) {
   );
 }
 
+/** The chosen creations the bar's stack shows; the rest are a count on the end of it. */
+const STACK_SHOWN = 5;
+
+const BAR_ACTION = 'ui-focus-ring inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-full px-5 text-sm font-extrabold transition';
+const BAR_PRIMARY = `${BAR_ACTION} bg-[var(--ui-primary)] text-[var(--ui-primary-on)] hover:bg-[var(--ui-primary-strong)]`;
+const BAR_SECONDARY = `${BAR_ACTION} bg-[var(--ui-surface-3)] text-[var(--ui-text-primary)] hover:bg-white/15`;
+
 /**
- * The bar along the bottom while selecting: the chosen creations as a stack, how many, and Post
- * together, which opens the composer on them in this order. It sticks to the bottom of the view
- * inside the grid's own column (so it is centred under the creations, clear of the shell's
- * sidebar), above the shell's bottom navigation, and rests under the grid once that is passed.
+ * The bar along the bottom while selecting: the chosen creations as a stack, how many, and the two
+ * ways on, each to its composer with them in this order. Post together is there for as many as one
+ * post holds, a project for any number; past five only the project is left. It sticks to the bottom
+ * of the view inside the grid's own column (so it is centred under the creations, clear of the
+ * shell's sidebar), above the shell's bottom navigation, and rests under the grid once that is
+ * passed.
  */
 export function PostTogetherBar({
   chosen,
-  composerHref,
+  togetherHref,
+  projectHref,
   onCancel,
 }: {
   chosen: ReadonlyArray<{ id: string; thumbUrl: string | null }>;
-  /** The composer on the chosen creations; null while fewer than two are chosen. */
-  composerHref: string | null;
+  /** The composer of one post holding them, and of a project. Followed only where the count allows it. */
+  togetherHref: string;
+  projectHref: string;
   onCancel: () => void;
 }) {
-  const state = multiCreationSelectionState(chosen.length);
+  const { canPost } = multiCreationSelectionState(chosen.length);
+  const { canMake, hint } = projectSelectionState(chosen.length);
   return (
     <div
       role="region"
-      aria-label={MULTI_CREATION_WORDS.postTogether}
+      aria-label={PROJECT_WORDS.selected}
       data-testid="post-together-bar"
-      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-xl items-center gap-3 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] py-2 pl-3 pr-2 shadow-ui-panel"
+      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-2xl flex-wrap items-center gap-2 rounded-4xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] p-2 shadow-ui-panel sm:flex-nowrap"
     >
       {chosen.length > 0 ? (
-        // From the first medium width: on a phone the stack, the count and the two buttons ran
-        // past the bar's side from four picks, and each tile already carries its number.
-        <span aria-hidden="true" className="hidden shrink-0 pl-2 sm:flex">
-          {chosen.map((item, index) => (
+        // From the first medium width: on a phone each tile already carries its number.
+        <span aria-hidden="true" className="hidden shrink-0 items-center pl-2 sm:flex">
+          {chosen.slice(0, STACK_SHOWN).map((item, index) => (
             <span
               key={item.id}
               className={`ui-enter-pop relative inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border-2 border-zinc-800 bg-[var(--ui-surface-inset)] text-[var(--ui-text-muted)] ${index > 0 ? '-ml-2.5' : ''}`}
@@ -189,13 +205,13 @@ export function PostTogetherBar({
                 : <Check className="h-3.5 w-3.5" />}
             </span>
           ))}
+          {chosen.length > STACK_SHOWN ? (
+            <span className="pl-2 text-xs font-bold tabular-nums text-[var(--ui-text-muted)]">{`+${chosen.length - STACK_SHOWN}`}</span>
+          ) : null}
         </span>
       ) : null}
-      {/* Two short lines on a phone, where one line was cut to its first words. Written with
-          utilities the signed-in sheet already holds: it is within a hundred bytes of its ceiling
-          (`route-style-two-sheet-order.test.ts`), and a variant of its own for each width put it over. */}
-      <span aria-live="polite" className="line-clamp-2 min-w-0 flex-1 pl-2 text-[13px] font-medium leading-4 tabular-nums text-[var(--ui-text-secondary)] sm:text-sm">
-        {state.hint}
+      <span aria-live="polite" className="line-clamp-2 min-w-0 flex-1 pl-3 text-[13px] font-medium leading-4 tabular-nums text-[var(--ui-text-secondary)] sm:text-sm">
+        {hint}
       </span>
       <button
         type="button"
@@ -204,23 +220,18 @@ export function PostTogetherBar({
       >
         {MULTI_CREATION_WORDS.cancel}
       </button>
-      {state.canPost && composerHref ? (
-        <Link
-          href={composerHref}
-          prefetch={false}
-          data-testid="post-together-continue"
-          className="ui-focus-ring inline-flex min-h-11 shrink-0 items-center rounded-full bg-[var(--ui-primary)] px-5 text-sm font-extrabold text-[var(--ui-primary-on)] transition hover:bg-[var(--ui-primary-strong)]"
-        >
-          {MULTI_CREATION_WORDS.postTogether}
-        </Link>
-      ) : (
-        <span
-          aria-disabled="true"
-          className="inline-flex min-h-11 shrink-0 cursor-not-allowed items-center rounded-full bg-[var(--ui-surface-3)] px-5 text-sm font-extrabold text-[var(--ui-text-faint)]"
-        >
-          {MULTI_CREATION_WORDS.postTogether}
-        </span>
-      )}
+      {canMake ? (
+        <div className="flex w-full gap-2 sm:w-auto">
+          {canPost ? (
+            <Link href={togetherHref} prefetch={false} data-testid="post-together-continue" className={BAR_PRIMARY}>
+              {MULTI_CREATION_WORDS.postTogether}
+            </Link>
+          ) : null}
+          <Link href={projectHref} prefetch={false} data-testid="make-project" className={canPost ? BAR_SECONDARY : BAR_PRIMARY}>
+            {PROJECT_WORDS.makeProject}
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }

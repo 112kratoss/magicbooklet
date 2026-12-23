@@ -32,7 +32,10 @@ const APP_ROOT = path.join(process.cwd(), 'src', 'app');
 // at again on 2026-11-22 for the support chat (src/components/support-chat/):
 // it reuses the existing utilities but for the bubble's tail corners, its
 // hover tools and its inline time, 335,119 bytes after trimming (338,072 before).
-const SUPPLEMENT_BYTES_CEILING = 337_000;
+// And on 2026-12-23 for projects, 337,456 bytes (336,924 before): the three that set
+// the editor's two columns (src/app/post/new/ProjectComposer.tsx), and the one that
+// keeps a tab's count in its name on a phone (`max-sm:sr-only`, DesignSystem.tsx).
+const SUPPLEMENT_BYTES_CEILING = 337_500;
 
 type CompiledSheet = {
   bytes: number;

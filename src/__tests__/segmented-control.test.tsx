@@ -58,6 +58,15 @@ describe('SegmentedControl', () => {
     expect(screen.getByRole('radio', { name: 'Old' })).toHaveAccessibleDescription('Earliest first');
   });
 
+  it('keeps the counts out of a phone’s width where a page asks, and in the choice’s name', () => {
+    const counted = ORDERS.map((order, index) => ({ ...order, count: index + 7 }));
+    const { rerender } = render(<Picker options={counted} />);
+    expect(screen.getByText('7')).not.toHaveClass('max-sm:sr-only');
+    rerender(<Picker options={counted} hideCountsOnPhone />);
+    expect(screen.getByText('7')).toHaveClass('max-sm:sr-only');
+    expect(screen.getByRole('radio', { name: 'Top 7' })).toBeInTheDocument();
+  });
+
   it('moves the choice with the arrow keys, Home and End, and takes the focus with it', () => {
     const onChange = vi.fn();
     render(<Picker onChange={onChange} />);

@@ -155,6 +155,7 @@ import {
   type OwnSourceRecipe,
   type RemixRecipeMode,
 } from '../../../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import { PROJECT_WORDS } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import { LINK_ONLY_RECIPE_NOTICE, POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import ComposerMediaLightbox, { getComposerMediaLabel } from './ComposerMediaLightbox';
 import CreationInputStrip from './CreationInputStrip';
@@ -3651,6 +3652,13 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
             : isEditMode || entrySurface === 'creations'
               ? 'Back to studio'
               : 'Back to Explore';
+  const projectHref = `/post/new?${new URLSearchParams({
+    project: '1',
+    ...Object.fromEntries(['from', 'returnTo'].flatMap((key) => {
+      const value = searchParams.get(key);
+      return value ? [[key, value]] : [];
+    })),
+  }).toString()}`;
   // A new post is saved private or published public. An edit keeps the post's
   // visibility with Save changes, and the other button is the one that changes it.
   const primarySubmit: { target: PostVisibility; label: string; detail: string } = isEditMode
@@ -3766,6 +3774,15 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
                         ? 'Edit post content, visibility, and recipe settings.'
                         : 'Share your work and add an optional reusable recipe.'}
               </p>
+              {/* A post holds five files; a work made of more is a project, which starts here too. */}
+              {!isEditMode && !hasGeneratedProof ? (
+                <p className="mt-2 text-sm text-zinc-400">
+                  {PROJECT_WORDS.fromComposer}{' '}
+                  <Link href={projectHref} data-testid="composer-make-project" className="ui-focus-ring rounded-lg font-semibold text-zinc-100 underline">
+                    {PROJECT_WORDS.makeProject}
+                  </Link>
+                </p>
+              ) : null}
             </div>
 
             {/* noValidate: the browser's own bubble (a price of 95 against step=10)

@@ -1,19 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { keepAvailablePicks, type PostTogetherPicks } from '@/lib/post-together-picks';
+import { PROJECT_MAX_SHOTS } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 /**
- * Studio's "Post together" picks, held to the creations still in the library. Max review of PR
- * 1156: a pick archived or deleted while choosing stayed counted, so the bar said four where three
- * tiles carried a number, the fifth could not be chosen, and the composer opened on a refusal.
+ * Studio's picks, for a post of several or a project, held to the creations still in the library.
+ * Max review of PR 1156: a pick archived or deleted while choosing stayed counted, so the bar said
+ * four where three tiles carried a number, the last place could not be filled, and the composer
+ * opened on a refusal. A selection takes as many as a project holds (owner, 2026-12-23).
  */
+const FULL = Array.from({ length: PROJECT_MAX_SHOTS }, (_, index) => `c${index}`);
+
 function picks(ids: string[]) {
   return {
     ids,
     toggle: vi.fn<PostTogetherPicks['toggle']>(),
     replace: vi.fn<PostTogetherPicks['replace']>(),
     positionOf: (id: string) => (ids.includes(id) ? ids.indexOf(id) + 1 : null),
-    canAdd: ids.length < 5,
+    canAdd: ids.length < PROJECT_MAX_SHOTS,
   } satisfies PostTogetherPicks;
 }
 
@@ -31,9 +35,8 @@ describe('picks held to the library', () => {
     expect(live.positionOf('gone')).toBeNull();
   });
 
-  it('leave room for one more where a pick that is gone held the fifth place', () => {
-    const live = keepAvailablePicks(picks(['a', 'b', 'c', 'd', 'gone']), new Set(['a', 'b', 'c', 'd', 'e']));
-    expect(live.canAdd).toBe(true);
+  it('leave room for one more where a pick that is gone held the last place', () => {
+    expect(keepAvailablePicks(picks([...FULL.slice(1), 'gone']), new Set(FULL)).canAdd).toBe(true);
   });
 
   it('choose and take out against what is left, so the stored picks forget the one that is gone', () => {
@@ -46,10 +49,9 @@ describe('picks held to the library', () => {
     expect(selection.toggle).not.toHaveBeenCalled();
   });
 
-  it('take no sixth', () => {
-    const selection = picks(['a', 'b', 'c', 'd', 'e', 'gone']);
-    const live = keepAvailablePicks(selection, new Set(['a', 'b', 'c', 'd', 'e', 'f']));
-    live.toggle('f');
-    expect(selection.replace).toHaveBeenLastCalledWith(['a', 'b', 'c', 'd', 'e']);
+  it('take no more than a project holds', () => {
+    const selection = picks([...FULL, 'gone']);
+    keepAvailablePicks(selection, new Set([...FULL, 'one more'])).toggle('one more');
+    expect(selection.replace).toHaveBeenLastCalledWith(FULL);
   });
 });

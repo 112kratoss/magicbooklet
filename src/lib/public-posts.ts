@@ -28,6 +28,7 @@ import {
 import {
   buildLegacyPostMediaItems,
   loadPostMediaItemsMap,
+  splitProjectMedia,
   type PostMediaSummary,
 } from '@/lib/post-media';
 import { createServiceClient } from '@/lib/server-helpers';
@@ -108,6 +109,8 @@ export interface PublicPostDetail {
   mediaUrl: string | null;
   mediaKind: ShowcaseMediaKind | null;
   mediaItems: PostMediaSummary[];
+  /** A project's shots, in play order; its `mediaItems` is the cover alone. Absent on any other post. */
+  projectShots?: PostMediaSummary[];
   model: string;
   title: string;
   description: string;
@@ -283,7 +286,7 @@ async function loadPublicPostMediaItems(
   adminSupabase: ReturnType<typeof createServiceClient>,
   row: PublicPostRow,
 ) {
-  const mediaItemsMap = await loadPostMediaItemsMap(adminSupabase, [row.id]);
+  const mediaItemsMap = await loadPostMediaItemsMap(adminSupabase, [row.id], { wholeProjects: true });
   return mediaItemsMap.get(row.id) ?? await buildLegacyPostMediaItems({
     supabase: adminSupabase,
     postId: row.id,
@@ -463,7 +466,7 @@ export async function getPublicPostDetail(
 
   // The four reads below depend only on the row, so they run together; a
   // post page used to pay for them one after the other.
-  const [mediaItems, creator, resourceBundle, generation, remixCredit] = await Promise.all([
+  const [allMedia, creator, resourceBundle, generation, remixCredit] = await Promise.all([
     loadPublicPostMediaItems(adminSupabase, row),
     loadPublicPostCreator(adminSupabase, row.user_id),
     getPostResourceBundleDetailByPostId(row.id, {
@@ -479,6 +482,7 @@ export async function getPublicPostDetail(
     loadPublicPostGeneration(adminSupabase, row.generation_id),
     loadPostRemixCredit(adminSupabase, row),
   ]);
+  const { mediaItems, projectShots } = splitProjectMedia(allMedia);
   const coverMedia = mediaItems[0] ?? null;
   const mediaUrl = coverMedia?.url ?? null;
   const mediaKind = coverMedia?.mediaKind ?? null;
@@ -510,7 +514,7 @@ export async function getPublicPostDetail(
   const openRemix = resolvePostRemixCapability({
     // A post of several creations links none itself: its items are what Remix opens, each under
     // the post's own recipe and switch (`mediaItems[n].creation`).
-    generationId: row.generation_id ?? mediaItems.find((media) => media.creation)?.creation?.generationId ?? null,
+    generationId: row.generation_id ?? allMedia.find((media) => media.creation)?.creation?.generationId ?? null,
     postFormat: row.post_format,
     category: row.category,
     creationMode: row.creation_mode,
@@ -563,6 +567,7 @@ export async function getPublicPostDetail(
     mediaUrl,
     mediaKind,
     mediaItems,
+    ...(projectShots ? { projectShots } : {}),
     model,
     title,
     description,

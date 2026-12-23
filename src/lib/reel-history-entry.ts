@@ -22,8 +22,8 @@
 /** How a reel's close leaves history: Back to the entry under its own, or by replacing the entry it was opened on. */
 export type ReelHistoryMode = 'pushed' | 'direct' | null;
 
-/** The address parameter an entry was pushed to open: a post's reel, or the profile's creation viewer. */
-export type ReelEntryParam = 'post' | 'generation';
+/** The address parameter an entry was pushed to open: a post's reel, the profile's creation viewer, or a shot of a project. */
+export type ReelEntryParam = 'post' | 'generation' | 'shot';
 
 const PUSHED_FOR_KEY = 'reelPushedFor';
 
@@ -39,7 +39,7 @@ export function createReelEntryState(param: ReelEntryParam): Record<string, Reel
 function readReelEntryParam(state: unknown): ReelEntryParam | null {
   if (!state || typeof state !== 'object') return null;
   const value = (state as Record<string, unknown>)[PUSHED_FOR_KEY];
-  return value === 'post' || value === 'generation' ? value : null;
+  return value === 'post' || value === 'generation' || value === 'shot' ? value : null;
 }
 
 /**

@@ -34,6 +34,7 @@ function adminSupabaseDouble(overrides: Record<string, unknown> = {}): SupabaseC
 
 vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
 
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import { preparePostCreationSubmission } from '@/lib/post-creation-submission-service';
 import {
   publishPreparedPost,
@@ -280,6 +281,7 @@ describe('publishPreparedPost', () => {
         success: true,
         postId: 'post-1',
         visibility: 'public',
+        isNsfw: false,
         showcasePath: '/showcase/post-1',
         ownerPath: '/post/post-1/edit',
         resourceBundlePath: '/showcase/post-1#recipe',
@@ -1326,8 +1328,21 @@ describe('publishPreparedPost with creations as its media', () => {
     submission: ReturnType<typeof submissionOf>,
     storage: ReturnType<typeof storageOf>,
     checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+    { runAfterResponse, ...dependencies }: { runAfterResponse?: RunAfterResponse } & Partial<Record<keyof PostPublishDependencies, unknown>> = {},
   ) {
     const insertPostMediaItems = vi.fn(async () => undefined);
+    const savePostProjectAtomically = vi.fn(async ({ items, patch }: { items: unknown[]; patch?: { visibility?: string } }) => ({
+      postId: 'post-of-several',
+      visibility: patch?.visibility ?? 'private',
+      bundleId: 'bundle-1',
+      bundleStatus: patch?.visibility ? 'published' : 'draft',
+      mediaIds: items.map((_, index) => `row-${index}`),
+    }));
+    const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
+      postId: 'post-of-several', visibility: 'public' as const, bundleId: null, bundleStatus: null,
+    }));
+    const syncPostMediaPublicCopies = vi.fn(async () => undefined);
+    const deletePost = vi.fn(async () => ({ error: null }));
     const createPostWithResourceBundleAtomically = vi.fn(async () => ({
       postId: 'post-of-several',
       visibility: 'public' as const,
@@ -1335,20 +1350,28 @@ describe('publishPreparedPost with creations as its media', () => {
       bundleStatus: null,
     }));
     const result = await publishPreparedPost({
-      adminSupabase: adminSupabaseDouble({ storage: storage.storage }),
+      adminSupabase: adminSupabaseDouble({ storage: storage.storage, from: () => ({ delete: () => ({ eq: deletePost }) }) }),
       ownerUserId: 'user-1',
       postId: 'post-of-several',
       submission,
+      runAfterResponse,
       dependencies: {
         getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
         createPostWithResourceBundleAtomically,
+        updatePostWithResourceBundleAtomically,
         insertPostMediaItems,
+        savePostProjectAtomically,
         insertPostSourceTools: vi.fn(async () => undefined),
         createPostMediaPreview: vi.fn(async () => null),
+        syncPostMediaPublicCopies,
         checkPostContent,
+        ...dependencies,
       } as unknown as Partial<PostPublishDependencies>,
     });
-    return { result, insertPostMediaItems, createPostWithResourceBundleAtomically, checkPostContent };
+    return {
+      result, savePostProjectAtomically, updatePostWithResourceBundleAtomically, insertPostMediaItems,
+      createPostWithResourceBundleAtomically, checkPostContent, syncPostMediaPublicCopies, deletePost,
+    };
   }
 
   it('copies each creation to the post\u2019s own path and records which creation each row shows', async () => {
@@ -1369,11 +1392,144 @@ describe('publishPreparedPost with creations as its media', () => {
     const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
     const { createPostWithResourceBundleAtomically } = await publish(submissionOf(), storageOf(() => ({ error: null })), checkPostContent);
     expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-      texts: ['Two takes on a harbour', null, null, 'a quiet harbour at dawn', 'the same harbour at night'],
+      words: ['Two takes on a harbour', null, null],
+      texts: ['a quiet harbour at dawn', 'the same harbour at night'],
     }));
     expect(createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
       post: expect.objectContaining({ is_nsfw: true }),
     }));
+  });
+
+  describe('as a project', () => {
+    const shots = Array.from({ length: 9 }, (_, index) => ({ ...creationItem(GENERATION_A, index), originalName: `shot-${index}.png` }));
+    const project = shots.map((_, index) => ({ projectRole: 'shot' as const, shotTitle: index === 1 ? 'The arrival' : null }));
+
+    it('writes its rows through the project\u2019s own save, in order, with each shot\u2019s title', async () => {
+      // The first file is the slowest: order comes from the project, not from which copy lands first.
+      const storage = storageOf(() => ({ error: null }));
+      let startedMeanwhile = 0;
+      storage.bucket.info.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        startedMeanwhile = storage.bucket.info.mock.calls.length;
+        return { data: { cacheControl: 'no-cache', contentType: 'image/png' }, error: null };
+      });
+      const { result, insertPostMediaItems, savePostProjectAtomically } = await publish(
+        submissionOf({ visibility: 'private', submittedMediaItems: shots, project }), storage,
+      );
+      expect(result).toMatchObject({ ok: true });
+      expect(insertPostMediaItems).not.toHaveBeenCalled();
+      // Fifty in turn would outlast the request.
+      expect(startedMeanwhile).toBeGreaterThan(1);
+      const [{ items }] = savePostProjectAtomically.mock.calls[0] as unknown as [{ items: Array<Record<string, unknown>> }];
+      expect(items.map((item) => [item.mediaKey, item.projectRole, item.shotTitle])).toEqual(
+        shots.map((shot, index) => [shot.mediaKey, 'shot', index === 1 ? 'The arrival' : null]),
+      );
+    });
+
+    it('takes every copy back when one fails, those still under way included', async () => {
+      const storage = storageOf((path) => (path.includes('/2/') ? { error: { statusCode: '500', message: 'storage is down' } } : { error: null }));
+      const { result, savePostProjectAtomically } = await publish(
+        submissionOf({ visibility: 'private', submittedMediaItems: shots, project }), storage,
+      );
+      expect(result).toMatchObject({ ok: false, status: 500 });
+      expect(savePostProjectAtomically).not.toHaveBeenCalled();
+      const [taken] = storage.bucket.remove.mock.calls[0] as unknown as [string[]];
+      expect([...taken].sort()).toEqual([...storage.uploads].sort());
+      // The rest were never started.
+      expect(storage.uploads.length).toBeLessThan(shots.length);
+    });
+
+    const refusal = (message: string) => new DefinitiveSupabaseMutationRejection({ message, code: 'P0001' }, 400);
+    const storageThatTakes = () => storageOf(() => ({ error: null }));
+
+    // The post's own update would show whatever another tab had made of the draft in between.
+    it('goes on show by its own save too, held to what was checked', async () => {
+      const { result, savePostProjectAtomically, updatePostWithResourceBundleAtomically } = await publish(
+        submissionOf({ submittedMediaItems: shots, project, body: 'How it was made.' }), storageThatTakes(),
+      );
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'public', isNsfw: false, resourceBundleStatus: 'published' } });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      const [, [promotion]] = savePostProjectAtomically.mock.calls as unknown as [unknown, [{ items: unknown[]; base: { items: unknown[] }; patch: unknown }]];
+      expect(promotion).toMatchObject({
+        patch: { visibility: 'public' },
+        base: { visibility: 'private', title: 'Two takes on a harbour', description: null, body: 'How it was made.' },
+      });
+      expect(promotion.items.slice(0, 2)).toEqual([
+        { id: 'row-0', projectRole: 'shot', shotTitle: null }, { id: 'row-1', projectRole: 'shot', shotTitle: 'The arrival' },
+      ]);
+      expect(promotion.base.items.slice(0, 2)).toEqual([{ id: 'row-0', title: null }, { id: 'row-1', title: 'The arrival' }]);
+    });
+
+    // Up to 255 copies: the answer does not wait for them, and the pages are drawn again after.
+    it('answers before its public copies are made', async () => {
+      cacheMocks.invalidateShowcaseFeedAndRefreshPostPages.mockClear();
+      const behindAnswer: Array<() => Promise<unknown>> = [];
+      const { result, syncPostMediaPublicCopies } = await publish(
+        submissionOf({ submittedMediaItems: shots, project }), storageThatTakes(), undefined,
+        { runAfterResponse: (task) => { behindAnswer.push(task); } },
+      );
+      expect(result).toMatchObject({ ok: true });
+      expect(syncPostMediaPublicCopies).not.toHaveBeenCalled();
+      expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).toHaveBeenCalledTimes(1);
+      for (const task of behindAnswer) await task();
+      expect(syncPostMediaPublicCopies).toHaveBeenCalledTimes(1);
+      expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).toHaveBeenCalledTimes(2);
+    });
+
+    // The post is gone and no row ever named the files: nothing else would find them, not even the
+    // deletion of the account.
+    it('leaves no file behind when the database refuses it', async () => {
+      const storage = storageThatTakes();
+      const { result, deletePost } = await publish(
+        submissionOf({ submittedMediaItems: shots, project }), storage, undefined,
+        { savePostProjectAtomically: vi.fn(async () => { throw refusal('no such creation'); }) },
+      );
+      expect(result).toMatchObject({ ok: false, status: 500 });
+      expect(deletePost).toHaveBeenCalledTimes(1);
+      const [taken] = storage.bucket.remove.mock.calls[0] as unknown as [string[]];
+      expect([...taken].sort()).toEqual([...storage.uploads].sort());
+    });
+
+    it('keeps its files where nobody knows whether it was saved', async () => {
+      const storage = storageThatTakes();
+      await publish(submissionOf({ submittedMediaItems: shots, project }), storage, undefined,
+        { savePostProjectAtomically: vi.fn(async () => { throw new Error('fetch failed'); }) });
+      expect(storage.bucket.remove).not.toHaveBeenCalled();
+    });
+
+    it('says so when one of its creations is removed while its file is copied', async () => {
+      const { result } = await publish(submissionOf({ submittedMediaItems: shots, project }), storageThatTakes(), undefined,
+        { savePostProjectAtomically: vi.fn(async () => { throw refusal('PROJECT_CREATION_REMOVED'); }) });
+      expect(result).toMatchObject({ ok: false, status: 404, body: { code: 'CREATION_ITEM_NOT_FOUND' } });
+    });
+
+    // The composer kept calling the file ready, and every press failed the same way.
+    it('names the final cut when its file cannot be used, so the composer asks for it again', async () => {
+      const cut = {
+        source: 'uploaded' as const, mediaKey: 'media-10', filePath: `user-1/${'x'.repeat(8)}.mp4`,
+        originalName: 'cut.mp4', contentType: 'video/mp4', durationSeconds: 12,
+      };
+      const storage = storageThatTakes();
+      storage.bucket.info.mockResolvedValue({ data: { size: 900_000_000, contentType: 'video/mp4' }, error: null } as never);
+      const { result } = await publish(
+        submissionOf({
+          visibility: 'private', submittedMediaItems: [cut], project: [{ projectRole: 'final_cut', shotTitle: null }],
+        }),
+        storage,
+      );
+      expect(result).toMatchObject({
+        ok: false, status: 400, body: { code: 'PROJECT_FINAL_CUT', field: 'finalCut', error: expect.stringContaining('cut.mp4 is larger') },
+      });
+    });
+
+    it('is refused for a shot title no public post could have', async () => {
+      const titles = project.map((mark) => ({ ...mark, shotTitle: 'go kill yourself' }));
+      const { result, createPostWithResourceBundleAtomically } = await publish(
+        submissionOf({ submittedMediaItems: shots, project: titles }), storageOf(() => ({ error: null })),
+      );
+      expect(result).toMatchObject({ ok: false, status: 400, body: { field: 'shotTitles' } });
+      expect(createPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses the post when a creation\u2019s prompt is rated sexual about a minor', async () => {

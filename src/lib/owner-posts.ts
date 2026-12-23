@@ -40,6 +40,7 @@ import {
 import {
   buildLegacyPostMediaItems,
   loadPostMediaItemsMap,
+  splitProjectMedia,
   type PostMediaSummary,
 } from '@/lib/post-media';
 import {
@@ -48,6 +49,7 @@ import {
   type GenerationPreviewInfo,
 } from '@/lib/generation-preview-info';
 import { getOwnerPostTitleFallback } from '@/lib/owner-post-title-fallback';
+import { loadPostCreationAnchors } from '@/lib/post-creation-items';
 import { createServiceClient } from '@/lib/server-helpers';
 import type { SourceToolSelection } from '@/lib/source-tools';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
@@ -205,6 +207,8 @@ export interface OwnerPostListItem {
 }
 
 export interface OwnerPostDetail extends OwnerPostListItem {
+  /** A project's shots, in play order; its `mediaItems` is the cover alone. Absent on any other post. */
+  projectShots?: PostMediaSummary[];
   resourceBundleInput: PostResourceBundleInput;
   /** Always false since sold recipes became editable; kept for app builds that still read it. */
   hasPaidOrders: boolean;
@@ -731,6 +735,9 @@ async function toOwnerPostListItem(
   // What a recipe the compact summary names by its Remix alone holds, by item
   // type, for one that sells no Remix (`loadRemixOnlyRecipeItemCounts`).
   remixOnlyItemCounts: ReadonlyMap<string, PostResourceItemCounts> = new Map(),
+  // The first creation of each project whose media here, its cover alone, names none: its final cut
+  // is in front, and its recipe sells a Remix all the same, as the marketplace lists it.
+  projectCreations: ReadonlyMap<string, string> = new Map(),
 ) {
   const rawMediaItems = mediaItemsMap.get(row.id) ?? await buildLegacyPostMediaItems({
     supabase: adminSupabase,
@@ -757,6 +764,7 @@ async function toOwnerPostListItem(
   // (which links none itself) the first one its media names.
   const remixCreationId = row.generation_id
     ?? mediaItemsMap.get(row.id)?.find((media) => media.creation)?.creation?.generationId
+    ?? projectCreations.get(row.id)
     ?? null;
   // A creation post's published recipe includes its Remix whatever its stored
   // switch says (2026-10-27), which the summary RPC's kinds do not know.
@@ -894,6 +902,13 @@ export async function getOwnerPostList(
   // moving the generation read off the parallel path — see
   // `loadGenerationPreviewInfoMap`.
   const mediaItemsPromise = loadPostMediaItemsMap(adminSupabase, postIds);
+  const projectCreationsPromise = mediaItemsPromise.then((mediaItems) => loadPostCreationAnchors(
+    adminSupabase,
+    rows.filter((row) => {
+      const cover = mediaItems.get(row.id)?.[0];
+      return Boolean(cover?.project && !cover.creation);
+    }),
+  ));
   const bundleMapPromise = loadBundleMap(adminSupabase, postIds);
   // Only a page with a recipe on it asks for the seller's identity.
   const sellerProfilePromise = bundleMapPromise.then((bundles) => (
@@ -921,6 +936,7 @@ export async function getOwnerPostList(
     sellerProfile,
     creationReferenceCounts,
     remixOnlyItemCounts,
+    projectCreations,
   ] = await Promise.all([
     bundleMapPromise,
     loadSourceToolsMap(adminSupabase, postIds),
@@ -939,6 +955,7 @@ export async function getOwnerPostList(
     sellerProfilePromise,
     creationReferenceCountsPromise,
     remixOnlyItemCountsPromise,
+    projectCreationsPromise,
   ]);
   const filteredRows = rows.filter((row) => {
     if (visibility === 'archived') {
@@ -963,6 +980,7 @@ export async function getOwnerPostList(
       sellerProfile,
       creationReferenceCounts,
       remixOnlyItemCounts,
+      projectCreations,
     )
   ));
 }
@@ -980,7 +998,11 @@ export async function getOwnerPostDetail(
     return null;
   }
 
-  const mediaItemsPromise = loadPostMediaItemsMap(adminSupabase, [row.id]);
+  const mediaPromise = loadPostMediaItemsMap(adminSupabase, [row.id], { wholeProjects: true })
+    .then((items) => splitProjectMedia(items.get(row.id) ?? []));
+  const mediaItemsPromise = mediaPromise.then(({ mediaItems }) => (
+    new Map(mediaItems.length > 0 ? [[row.id, mediaItems]] : [])
+  ));
   const bundleMapPromise = loadBundleMap(adminSupabase, [row.id]);
   const sellerProfilePromise = bundleMapPromise.then((bundles) => (
     bundles.size > 0 ? loadOwnerSellerProfile(adminSupabase, userId) : null
@@ -1012,6 +1034,8 @@ export async function getOwnerPostDetail(
   // it shares merged in (B3): read once, for the editor and its kinds, and for
   // its grade, which counts what it holds (review of #853).
   const ownUnlockCounts = new Map(liveBundle?.lockedPreview ? [[row.id, liveBundle.lockedPreview.itemCounts]] : []);
+  const { projectShots } = await mediaPromise;
+  const projectCreationId = projectShots?.find((shot) => shot.creation)?.creation?.generationId;
   const listItem = await toOwnerPostListItem(
     adminSupabase,
     row,
@@ -1022,10 +1046,12 @@ export async function getOwnerPostDetail(
     sellerProfile,
     ownUnlockCounts,
     ownUnlockCounts,
+    new Map(projectCreationId ? [[row.id, projectCreationId]] : []),
   );
 
   return {
     ...listItem,
+    ...(projectShots ? { projectShots } : {}),
     // The recipe as stored: the read merges the creation's references into a
     // recipe that includes its Remix (every published creation recipe since
     // 2026-10-27), and every save drops them again, so they are not offered to

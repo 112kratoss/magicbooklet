@@ -26,6 +26,13 @@ import { usePostViewOnScreen } from '@/app/showcase/post-view-reporter';
 import { postViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import { remixWithModelLabel } from '../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  clipLengthLabel,
+  projectChipLabel,
+  projectOfMedia,
+  PROJECT_WORDS,
+  shotPlaceLabel,
+} from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 import PostGenerationSetupLine from './PostGenerationSetupLine';
 import PostRelativeTime from './PostRelativeTime';
@@ -94,6 +101,9 @@ const InviteHandoffBar = dynamic(
   () => import('@/components/InviteHandoffBar').then((loaded) => loaded.InviteHandoffBar),
   { ssr: false },
 );
+// A project's shots (owner, 2026-12-23), drawn by the server with the rest of the page: code of
+// their own, so no other post's page brings it.
+const ProjectShots = dynamic(() => import('./ProjectShots'));
 
 /**
  * The post detail page body: full-bleed background, ambient glow, the return
@@ -243,10 +253,16 @@ export default function ShowcaseDetailBody({
     () => (detail.mediaItems ?? []).slice().sort((left, right) => left.sortOrder - right.sortOrder),
     [detail.mediaItems],
   );
-  const isMultiCreation = creationItems.some((item) => item.creation);
+  // A project (owner, 2026-12-23): its cover here, the final cut or its first shot, and its shots
+  // below, each with a Remix of its own, so the page's own Remix goes.
+  const project = projectOfMedia(detail.mediaItems);
+  const projectShots = project ? detail.projectShots ?? [] : [];
+  const isMultiCreation = !project && creationItems.some((item) => item.creation);
   const [mediaIndex, setMediaIndex] = useState(0);
+  const [recipesTaken, setRecipesTaken] = useState(0);
   const viewedCreation = isMultiCreation ? creationItems[mediaIndex]?.creation ?? null : null;
-  const firstCreationId = creationItems.find((item) => item.creation)?.creation?.generationId ?? null;
+  const firstCreationId = (project ? projectShots : creationItems)
+    .find((item) => item.creation)?.creation?.generationId ?? null;
   const viewer = useShowcasePostViewer({
     postId: detail.id,
     creatorId: detail.creator.id,
@@ -255,7 +271,7 @@ export default function ShowcaseDetailBody({
     pageBundle: detail.resourceBundle,
     pageRemix,
     pageRemixCredit: detail.remixCredit ?? null,
-    hasCreation: Boolean(detail.generationId) || isMultiCreation,
+    hasCreation: Boolean(detail.generationId) || isMultiCreation || firstCreationId !== null,
   });
   // For the owner, the visibility they just saved here: the cached page may not have caught up.
   const { bundle, lockedViewer, ownership, deliveryId, returnContext, visibility } = viewer;
@@ -311,12 +327,14 @@ export default function ShowcaseDetailBody({
   const viewLabels = postViewCountLabels({ viewCount: detail.viewCount, visibility });
   const previewKinds = bundle?.lockedPreview?.resourceKinds ?? bundle?.resourceKinds ?? [];
   const previewKindSummary = formatResourceKinds(previewKinds);
-  const postTypeLabel = getPostTypeLabel({
-    category: detail.category,
-    creationMode: detail.creationMode,
-    mediaKind: detail.mediaKind,
-    postFormat: detail.postFormat,
-  });
+  const postTypeLabel = project
+    ? projectChipLabel(project).text
+    : getPostTypeLabel({
+        category: detail.category,
+        creationMode: detail.creationMode,
+        mediaKind: detail.mediaKind,
+        postFormat: detail.postFormat,
+      });
   const isTextOnlyPost = (detail.postFormat === 'text' || detail.category === 'text') && !detail.mediaUrl;
   const detailMediaItems = detail.mediaItems?.length
     ? detail.mediaItems
@@ -370,8 +388,8 @@ export default function ShowcaseDetailBody({
   const remixOffer = getRecipeRemixOffer({
     ...viewer.remix,
     // The post's own creation, or on a post of several the one in view; an item whose creation
-    // is gone has no Remix.
-    generationId: isMultiCreation ? viewedCreation?.generationId ?? null : detail.generationId,
+    // is gone has no Remix. A project's offer is asked for its shots.
+    generationId: project ? firstCreationId : isMultiCreation ? viewedCreation?.generationId ?? null : detail.generationId,
     bundle,
   });
   // Whether the recipe includes the Remix is the recipe's to say, whoever is looking: read from the
@@ -380,15 +398,16 @@ export default function ShowcaseDetailBody({
   const recipeIncludesRemix = getRecipeRemixOffer({ ...pageRemix, generationId: detail.generationId ?? firstCreationId, bundle }).remixIncluded;
   const resourceBundlePanel = bundle ? (
     <PostResourceBundlePanel
-      // Starts again from the viewer's own read of the recipe when it lands;
-      // the panel's own unlock moves the rest of the page with it instead.
-      key={viewer.bundlePanelKey}
+      // Starts again from the viewer's own read of the recipe when it lands, and from the one a
+      // shot of a project took; the panel's own unlock moves the rest of the page with it instead.
+      key={`${viewer.bundlePanelKey}:${recipesTaken}`}
       {...buildRecipePanelProps(bundle, {
         postId: detail.id,
         mediaItems: detailMediaItems,
         displayTitle,
         remixIncluded: recipeIncludesRemix,
       })}
+      itemsNameOutputs={project !== null}
       creatorHold={creatorHold}
       readerChecking={recipeChecking}
       onRetryCreatorRead={viewer.retryCreatorRecipe}
@@ -461,7 +480,7 @@ export default function ShowcaseDetailBody({
       creatorId={detail.creator.id}
       title={displayTitle}
       shareDescription={shareDescription}
-      canRemix={(viewer.remix.canRemix || remixWaitsForRead) && (!isMultiCreation || viewedCreation !== null)}
+      canRemix={!project && (viewer.remix.canRemix || remixWaitsForRead) && (!isMultiCreation || viewedCreation !== null)}
       remixGenerationId={viewedCreation?.generationId ?? null}
       remixLabel={viewedCreation ? remixWithModelLabel(viewedCreation.modelLabel) : undefined}
       remixLabelChoices={isMultiCreation
@@ -474,12 +493,40 @@ export default function ShowcaseDetailBody({
       shareVisitCount={detail.shareVisitCount}
       showComments={commentsAreOpen}
       savesOpen={visibility !== 'unlisted'}
-      recipeRemix={remixWaitsForRead ? null : remixOffer.recipeRemix}
+      recipeRemix={project || remixWaitsForRead ? null : remixOffer.recipeRemix}
       creatorRemixMark={recipeMark}
-      creatorCanRemix={viewer.creatorRemix.canRemix}
+      creatorCanRemix={!project && viewer.creatorRemix.canRemix}
       remixHeld={ownership === 'owner-checking' || remixWaitsForRead}
     />
   );
+
+  const cover = creationItems[0];
+  const coverLength = clipLengthLabel(cover?.durationSeconds);
+  const coverLabel = project
+    ? [
+        project.hasFinalCut ? PROJECT_WORDS.finalCut : shotPlaceLabel(0, project.shotCount),
+        project.hasFinalCut ? coverLength : cover?.shotTitle,
+      ].filter(Boolean).join(' · ')
+    : null;
+  const shotsBlock = projectShots.length > 0 ? (
+    <PostPagePartBoundary
+      part="a project's shots"
+      fallback={<p className="mt-8 text-sm text-zinc-400">The shots could not be loaded. Reload the page to see them.</p>}
+    >
+      <ProjectShots
+        postId={detail.id}
+        shots={projectShots}
+        recipeItems={bundle?.resources?.items ?? null}
+        canRemix={viewer.remix.canRemix || (viewerIsCreator && viewer.creatorRemix.canRemix)}
+        recipeRemix={remixOffer.recipeRemix}
+        checking={recipeChecking || ownership === 'unread' || ownership === 'owner-checking'}
+        onRecipeTaken={(taken) => {
+          viewer.applyBundleAccess(taken);
+          setRecipesTaken((count) => count + 1);
+        }}
+      />
+    </PostPagePartBoundary>
+  ) : null;
 
   if (viewer.blocked) {
     return (
@@ -647,6 +694,9 @@ export default function ShowcaseDetailBody({
                                 )
                               : undefined}
                           />
+                          {coverLabel ? (
+                            <p data-testid="project-cover-label" className="mt-3 text-sm font-medium tabular-nums text-zinc-400">{coverLabel}</p>
+                          ) : null}
                         </div>
                       ) : null}
 
@@ -667,6 +717,7 @@ export default function ShowcaseDetailBody({
 
                       {engagementRow}
                   </article>
+                  {shotsBlock}
                   {promptBlock}
                   {recipeBlock}
                 </>
@@ -721,6 +772,7 @@ export default function ShowcaseDetailBody({
                   ownerTools={ownerTools}
                   ownerToolsMark={detail.creator.id}
                   hasResourceBundle={Boolean(bundle)}
+                  isProject={project !== null}
                   bundle={bundle
                     ? {
                         accessMode: bundle.accessMode,

@@ -11,6 +11,7 @@ paths:
   - "**/ugc-mobile/lib/media-upload/**"
   - "**/ugc-mobile/lib/saver-notice-policy/**"
   - "**/ugc-mobile/lib/post-publish-policy/**"
+  - "**/ugc-mobile/lib/post-project-policy/**"
   - "**/ugc-mobile/lib/creator-settings-summary/**"
   - "**/ugc-mobile/lib/creator-run-fit/**"
   - "**/ugc-mobile/lib/recipe-reading/**"

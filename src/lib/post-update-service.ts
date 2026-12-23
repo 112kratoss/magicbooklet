@@ -32,7 +32,6 @@ import {
   type PostResourceBundleInput,
   type PostResourceItem,
 } from '@/lib/post-resource-bundles';
-import { DESCRIPTION_MAX_LENGTH } from '@/lib/post-description-limit';
 import {
   applyCopiedGenerationReferences,
   copyPlannedGenerationReferences,
@@ -47,10 +46,11 @@ import {
   type CopiedGenerationReferences,
 } from '@/lib/post-resource-bundles-server';
 import { creationMaySharePostInputs } from '@/lib/generation-input-media';
-import { isOwnerPostTitleFallback } from '@/lib/owner-post-title-fallback';
 import { createPostDeletedRefusal } from '@/lib/post-lifecycle-service';
+import { updateProjectWordsForRoute } from '@/lib/post-project-service';
 import { PostSourceToolsWriteError, replacePostSourceTools } from '@/lib/post-source-tools-server';
-import { BODY_MAX_LENGTH, TITLE_MAX_LENGTH, isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
+import { readPostWords } from '@/lib/post-words';
+import { isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
 import {
   getMediaKindFromContentType,
   MAX_POST_MEDIA_ITEMS,
@@ -193,6 +193,7 @@ type MutablePostRow = {
   is_nsfw?: boolean;
   /** Read so an edit can tell whether it changed the card's remix button (`editChangesFeedText`). */
   remixes_allowed?: boolean | null;
+  is_project?: boolean | null;
 };
 
 type BundleStatusRow = {
@@ -298,6 +299,8 @@ export type PostUpdateDependencies = {
   copyPlannedGenerationReferences?: typeof copyPlannedGenerationReferences;
   /** The post's creation as its recipe reads it: its prompt, and whether it was removed or archived. */
   loadCreationRecipeSource?: typeof loadCreationRecipeSource;
+  /** An edit of a project's words: a project is saved by its own service, whoever asks. */
+  updateProjectWordsForRoute?: typeof updateProjectWordsForRoute;
   updatePostWithResourceBundleAtomically?: typeof updatePostWithResourceBundleAtomically;
   replacePostSourceTools?: typeof replacePostSourceTools;
   replacePostMediaItems?: typeof replacePostMediaItems;
@@ -379,6 +382,7 @@ function resolveDependencies(dependencies: PostUpdateDependencies | undefined): 
     planGenerationReferenceCopies: dependencies?.planGenerationReferenceCopies ?? planGenerationReferenceCopies,
     copyPlannedGenerationReferences: dependencies?.copyPlannedGenerationReferences ?? copyPlannedGenerationReferences,
     loadCreationRecipeSource: dependencies?.loadCreationRecipeSource ?? loadCreationRecipeSource,
+    updateProjectWordsForRoute: dependencies?.updateProjectWordsForRoute ?? updateProjectWordsForRoute,
     updatePostWithResourceBundleAtomically:
       dependencies?.updatePostWithResourceBundleAtomically ?? updatePostWithResourceBundleAtomically,
     replacePostSourceTools: dependencies?.replacePostSourceTools ?? replacePostSourceTools,
@@ -428,12 +432,6 @@ function recipeHasHolders(bundle: Pick<BundleStatusRow, 'sales_count' | 'free_un
 
 function normalizeText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
-
-function normalizeBody(value: unknown): string | null {
-  return typeof value === 'string' && value.replace(/\r\n/g, '\n').trim()
-    ? value.replace(/\r\n/g, '\n').trim()
-    : null;
 }
 
 // Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
@@ -694,7 +692,7 @@ async function loadOwnedPost(
   const { data, error } = await adminSupabase
     .from('posts')
     .select(
-      'id, user_id, generation_id, deleted_generation_id, visibility, title, description, prompt, body, category, post_format, source_tool, source_tool_slug, source_kind, archived_at, tombstoned_at, showcase_asset_path, output_url, review_status, is_nsfw, remix_recipe_mode, remixes_allowed',
+      'id, user_id, generation_id, deleted_generation_id, visibility, title, description, prompt, body, category, post_format, source_tool, source_tool_slug, source_kind, archived_at, tombstoned_at, showcase_asset_path, output_url, review_status, is_nsfw, remix_recipe_mode, remixes_allowed, is_project',
     )
     .eq('id', postId)
     .eq('user_id', ownerUserId)
@@ -1407,6 +1405,11 @@ export async function updateOwnerPostForRoute({
         body: { error: 'This post is locked while a moderation decision is in effect.' },
       };
     }
+    if (post.is_project) {
+      return await resolvedDependencies.updateProjectWordsForRoute({
+        adminSupabase, ownerUserId, postId, body: requestBody, runAfterResponse,
+      });
+    }
     const existingBundle = await loadOwnedBundleStatus(adminSupabase, postId, ownerUserId);
     // A recipe removed while people had it stays as a retired row for them,
     // but it is not this post's recipe any more: a visibility change never
@@ -1651,19 +1654,12 @@ export async function updateOwnerPostForRoute({
       }
     }
 
-    const nextBody = Object.prototype.hasOwnProperty.call(body, 'body') ? normalizeBody(body.body) : post.body;
+    const writing = readPostWords(post, body);
+    if ('refusal' in writing) return { ok: false, status: 400, body: writing.refusal };
+    // The title as given: a paid recipe may replace it below.
+    const { title: titleAsGiven, description: nextDescription, body: nextBody } = writing.words;
     if (post.post_format === 'text' && !nextBody) {
       return { ok: false, status: 400, body: { error: 'Text posts need a note or tip to save.' } };
-    }
-    // Checked only when this request changes the text, as the title is below:
-    // composers PATCH the whole draft, and edits went unchecked until now, so a
-    // longer text already stored must not block a change to another field.
-    if (nextBody && nextBody !== post.body && nextBody.length > BODY_MAX_LENGTH) {
-      return {
-        ok: false,
-        status: 400,
-        body: { error: `Post text is limited to ${BODY_MAX_LENGTH} characters.`, field: 'body' },
-      };
     }
 
     const requestedVisibility = normalizeVisibility(body.visibility);
@@ -1693,44 +1689,6 @@ export async function updateOwnerPostForRoute({
         : Object.prototype.hasOwnProperty.call(body, 'category') && isShowcaseItemCategory(body.category as string)
           ? body.category
           : post.category;
-    const submittedTitle = Object.prototype.hasOwnProperty.call(body, 'title') ? normalizeText(body.title) : post.title;
-    // The owner read APIs substitute "Untitled post"/"Untitled note" for an
-    // empty title, and both composers PATCH the whole hydrated draft back, so
-    // the display fallback round-trips into a stored title — which the
-    // marketplace placeholder gate then rejects on every public save. An exact
-    // fallback echoed over an empty stored title means "unchanged".
-    const titleAsGiven = submittedTitle && !normalizeText(post.title) && isOwnerPostTitleFallback(submittedTitle)
-      ? post.title
-      : submittedTitle;
-    // Grandfathered: the cap applies only when this request actually changes the
-    // title. Both composers PATCH the whole draft rather than a sparse patch, so
-    // without the equality check a post written before the limit existed would
-    // become unsavable — its author could not fix a typo in the description
-    // without first rewriting a title that was legal when they wrote it.
-    if (titleAsGiven && titleAsGiven !== post.title && titleAsGiven.length > TITLE_MAX_LENGTH) {
-      return {
-        ok: false,
-        status: 400,
-        body: { error: `Titles are limited to ${TITLE_MAX_LENGTH} characters.`, field: 'title' },
-      };
-    }
-    const nextDescription = Object.prototype.hasOwnProperty.call(body, 'description')
-      ? normalizeText(body.description)
-      : post.description;
-    // Grandfathered as the title is: only a changed description is held to the
-    // cap. Both sides are trimmed, as a submitted one is, because an older row
-    // may keep whitespace and a save that leaves the field out carries it.
-    if (
-      nextDescription
-      && normalizeText(nextDescription) !== normalizeText(post.description)
-      && nextDescription.length > DESCRIPTION_MAX_LENGTH
-    ) {
-      return {
-        ok: false,
-        status: 400,
-        body: { error: `Descriptions are limited to ${DESCRIPTION_MAX_LENGTH} characters.`, field: 'description' },
-      };
-    }
     // A paid recipe keeps the creation's prompt private, so a title cut from it
     // is stored as the recipe's kind title, the swap both composers make; a free
     // one hands its prompt to anyone, so its title may be cut from it (owner,
@@ -1908,7 +1866,12 @@ export async function updateOwnerPostForRoute({
       let creationPrompts: string[] = [];
       if (holdsCreationItems) {
         try {
-          creationPrompts = await loadPostCreationPrompts(adminSupabase, postId);
+          // With the prompts its recipe holds: of a deleted creation nothing else is left to read.
+          creationPrompts = [...new Set([
+            ...await loadPostCreationPrompts(adminSupabase, postId),
+            ...normalizePostResourceItems(bundleForSafetyCheck?.resources?.items)
+              .flatMap((item) => (item.type === 'prompt' && item.textContent ? [item.textContent.trim()] : [])),
+          ])];
         } catch (error) {
           logBackendError('failed_to_read_post_creation_prompts', { error, postId });
           return { ok: false, status: 500, body: { error: 'Could not check this post. Try again.' } };
@@ -1916,7 +1879,8 @@ export async function updateOwnerPostForRoute({
       }
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
-        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],
+        words: [nextTitle, nextDescription, nextBody],
+        texts: [post.prompt, ...creationPrompts],
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });
@@ -1944,7 +1908,8 @@ export async function updateOwnerPostForRoute({
     }
     if (Object.prototype.hasOwnProperty.call(body, 'body')) {
       updatePayload.body = nextBody;
-      updatePayload.post_format = nextBody ? (post.post_format === 'media' ? 'mixed' : post.post_format) : post.post_format;
+      // A post with both is `mixed`, and the database takes no `mixed` post without a text.
+      if (post.post_format !== 'text') updatePayload.post_format = nextBody ? 'mixed' : 'media';
     }
     const hasSourceToolsPayload = Object.prototype.hasOwnProperty.call(body, 'sourceTools');
     let sourceToolsValidationError: string | null = null;

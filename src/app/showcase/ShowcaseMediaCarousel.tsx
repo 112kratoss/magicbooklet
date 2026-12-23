@@ -17,6 +17,7 @@ import { buildOptimizedPreviewImageUrl } from '@/lib/preview-images';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import UnavailableMediaNote from '@/components/UnavailableMediaNote';
 import { CreationChip } from '@/app/showcase/CreationRail';
+import ProjectChip from '@/app/showcase/ProjectChip';
 import { holdTilePicture, releaseTilePicture, type TilePictureStandIn } from '@/app/showcase/tile-pictures';
 
 interface ShowcaseMediaCarouselProps {
@@ -1047,8 +1048,9 @@ export default function ShowcaseMediaCarousel({
           </>
         ) : null}
 
-        {items.length > 1 || allowFullscreen ? (
+        {items.length > 1 || allowFullscreen || namesCreationInView ? (
           <div className="absolute right-3 top-3 z-[5] flex items-center gap-2">
+            {namesCreationInView ? <ProjectChip mediaItems={items} /> : null}
             {items.length > 1 && (isReel || namesCreationInView) && renderedActiveItem.creation ? (
               // A post of several creations names the one in view where a gallery counts its
               // place: its model, then "2/3". The post page's rail names it instead, and a grid

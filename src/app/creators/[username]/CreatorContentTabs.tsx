@@ -10,6 +10,7 @@ import {
   FileText,
   Heart,
   Images,
+  Layers,
   Layers3,
   Loader2,
   LockKeyhole,
@@ -21,6 +22,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { SegmentedControl } from '@/components/DesignSystem';
 import PostViewCount from '@/components/PostViewCount';
 import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
+import ProjectChip from '@/app/showcase/ProjectChip';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
 import ShowcaseReel from '@/app/showcase/ShowcaseReel';
 import { SHOWCASE_REEL_WARM_IDLE_TIMEOUT_MS, warmShowcaseReelViewer } from '@/app/showcase/showcase-reel-loader';
@@ -54,6 +56,7 @@ import { useCreatorOwnership } from '@/lib/creator-ownership';
 import { ownRecipeFirstPaintRules } from '@/lib/own-recipe-first-paint';
 import { useFirstPaintMark } from '@/lib/use-first-paint-mark';
 import { useViewerUnlockedRecipeIds, withViewerUnlockedRecipes } from '@/lib/viewer-unlocked-recipes';
+import { PROJECT_WORDS, projectOfMedia } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import { itemsWithoutBlockedRemixCredits } from '../../../../ugc-mobile/lib/remix-credit/remix-credit';
 import { postViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 
@@ -66,11 +69,19 @@ const creatorPagesKey = (username: string) => `creator:${username}`;
 const tabHashes: Record<CreatorTab, string> = CREATOR_TAB_HASHES;
 
 function getTabFromHash(hash: string): CreatorTab {
+  if (hash === tabHashes.projects) return 'projects';
   if (hash === tabHashes.unlocks) return 'unlocks';
   if (hash === tabHashes.tools) return 'tools';
   return 'creations';
 }
 
+
+/** What an empty tab says, by the tab. */
+const EMPTY_TABS: Record<'creations' | 'projects' | 'unlocks', { title: string; body: string }> = {
+  creations: { title: 'No posts yet', body: 'Published creator work will appear here.' },
+  projects: { title: 'No projects yet', body: 'Finished work, with every shot it was made of, will appear here.' },
+  unlocks: { title: 'No recipes yet', body: 'Reusable prompts, files, notes, and remix access will appear here.' },
+};
 
 function itemDisplayText(item: ShowcaseFeedItem) {
   return item.body?.trim() || item.prompt?.trim() || item.title || 'Creator note';
@@ -124,9 +135,9 @@ function CreatorContentTabsView({
   const ownership = useCreatorOwnership(creatorId);
   const viewerIsCreator = ownership === 'owner' || ownership === 'owner-checking';
   const ownRecipeMark = ownership === 'unread' ? creatorId : undefined;
-  // The server draws Posts. A `#creator-unlocks` or `#creator-tools` link
-  // picks its tab once the page is live (below), so hydration meets the
-  // markup the server sent.
+  // The server draws Posts. A link that names another tab (`#creator-unlocks`)
+  // picks it once the page is live (below), so hydration meets the markup the
+  // server sent.
   const [activeTab, setActiveTab] = useState<CreatorTab>('creations');
   // The tab the address named was drawn from the first paint by the stylesheet; the page takes
   // it over once it draws that tab (src/lib/address-first-paint.ts).
@@ -199,20 +210,34 @@ function CreatorContentTabsView({
   );
 
   const unlockItems = useMemo(() => items.filter((item) => Boolean(item.asset)), [items]);
-  const visibleItems = activeTab === 'unlocks' ? unlockItems : items;
+  const projectItems = useMemo(() => items.filter((item) => projectOfMedia(item.mediaItems) !== null), [items]);
+  const visibleItems = activeTab === 'unlocks' ? unlockItems : activeTab === 'projects' ? projectItems : items;
   const viewerItems = selectedItemId && !visibleItems.some((item) => item.id === selectedItemId)
     ? items
     : visibleItems;
-  // Recipes arrive among the posts, page by page, and the count says how many
-  // there are: the Recipes tab (and a reel opened on it) asks for pages only
-  // while some are still to come, instead of walking every page under an
+  // Recipes and projects arrive among the posts, page by page, and their counts
+  // say how many there are: the tab (and a reel opened on it) asks for pages
+  // only while some are still to come, instead of walking every page under an
   // empty tab, and says "No recipes yet" only when none can come.
+  const projectCount = initialData.stats.projects ?? 0;
   const recipesStillToCome = pageInfo.hasMore && unlockItems.length < initialData.stats.unlocks;
-  const tabWantsMore = activeTab === 'unlocks' ? recipesStillToCome : pageInfo.hasMore;
-  const isLookingForRecipes = activeTab === 'unlocks' && unlockItems.length === 0 && recipesStillToCome;
-  const reelHasMore = viewerItems === unlockItems ? recipesStillToCome : pageInfo.hasMore;
+  const projectsStillToCome = pageInfo.hasMore && projectItems.length < projectCount;
+  const tabWantsMore = activeTab === 'unlocks'
+    ? recipesStillToCome
+    : activeTab === 'projects' ? projectsStillToCome : pageInfo.hasMore;
+  const isLookingForMore = visibleItems.length === 0 && (
+    (activeTab === 'unlocks' && recipesStillToCome) || (activeTab === 'projects' && projectsStillToCome)
+  );
+  const tabWord = activeTab === 'unlocks' ? 'recipes' : activeTab === 'projects' ? 'projects' : 'posts';
+  const reelHasMore = viewerItems === unlockItems
+    ? recipesStillToCome
+    : viewerItems === projectItems ? projectsStillToCome : pageInfo.hasMore;
   const tabs = [
     { id: 'creations' as const, label: 'Posts', count: initialData.stats.publicCreations },
+    // Only on the page of a creator who has made one, or whose address asks for them.
+    ...(projectCount > 0 || activeTab === 'projects'
+      ? [{ id: 'projects' as const, label: PROJECT_WORDS.projects, count: projectCount }]
+      : []),
     { id: 'unlocks' as const, label: 'Recipes', count: initialData.stats.unlocks },
     { id: 'tools' as const, label: 'Tools', count: initialData.stats.toolsUsed.length },
   ];
@@ -275,8 +300,8 @@ function CreatorContentTabsView({
     closeViewer();
   };
 
-  // The tab a `#creator-unlocks` or `#creator-tools` address names, before the first paint: read
-  // after it, Back from a recipe to the Recipes tab drew a frame of Posts first.
+  // The tab the address names, before the first paint: read after it, Back from a recipe to the
+  // Recipes tab drew a frame of Posts first.
   useLayoutEffect(() => {
     setActiveTab(getTabFromHash(window.location.hash));
   }, []);
@@ -586,6 +611,7 @@ function CreatorContentTabsView({
         }))}
         value={activeTab}
         onChange={handleTabSelect}
+        hideCountsOnPhone={tabs.length > 3}
         className="sticky top-16 z-20 -mx-1 shadow-lg sm:top-20 sm:mx-0"
       />
 
@@ -617,13 +643,12 @@ function CreatorContentTabsView({
               />
             ))}
           </div>
-        ) : isLookingForRecipes ? null : (
+        ) : isLookingForMore ? null : (
           <EmptyState
-            icon={activeTab === 'unlocks' ? <LockKeyhole className="h-6 w-6" /> : <Images className="h-6 w-6" />}
-            title={activeTab === 'unlocks' ? 'No recipes yet' : 'No posts yet'}
-            body={activeTab === 'unlocks'
-              ? 'Reusable prompts, files, notes, and remix access will appear here.'
-              : 'Published creator work will appear here.'}
+            icon={activeTab === 'unlocks'
+              ? <LockKeyhole className="h-6 w-6" />
+              : activeTab === 'projects' ? <Layers className="h-6 w-6" /> : <Images className="h-6 w-6" />}
+            {...EMPTY_TABS[activeTab]}
           />
         )}
       </div>
@@ -640,13 +665,13 @@ function CreatorContentTabsView({
                 <RefreshCw className="h-4 w-4" /> Retry
               </button>
             </div>
-          ) : isLoadingMore || (isLookingForRecipes && observerSupported) ? (
+          ) : isLoadingMore || (isLookingForMore && observerSupported) ? (
             <div className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin" /> {activeTab === 'unlocks' ? 'Loading recipes' : 'Loading posts'}
+              <Loader2 className="h-4 w-4 animate-spin" /> {`Loading ${tabWord}`}
             </div>
           ) : !observerSupported ? (
             <button type="button" onClick={() => void loadMore()} className="ui-focus-ring min-h-11 rounded-full border border-white/12 bg-white/[0.05] px-5 text-sm font-bold text-white">
-              {activeTab === 'unlocks' ? 'Load more recipes' : 'Load more posts'}
+              {`Load more ${tabWord}`}
             </button>
           ) : null}
         </div>
@@ -720,11 +745,12 @@ function CreatorCard({
   ) : null;
 
   return (
-    // A recipe says so, for the Recipes tab drawn from the address before the page's script
+    // A recipe and a project say so, for their tab drawn from the address before the page's script
     // (src/lib/address-first-paint.ts).
     <article
       data-creator-card
       data-creator-recipe={item.asset ? '' : undefined}
+      data-creator-project={projectOfMedia(item.mediaItems) ? '' : undefined}
       className="group min-w-0 overflow-hidden rounded-ui-xl border border-white/8 bg-[#111215] transition hover:border-white/18 hover:bg-[#15161a] has-[:focus-visible:not([data-quiet-focus])]:border-white/24"
     >
       <div className="relative aspect-[4/5] overflow-hidden bg-black">
@@ -767,6 +793,9 @@ function CreatorCard({
           </>
         ) : null}
 
+        {/* Its count alone, in the corner across from the recipe's badge and the views: beside the
+            badge the two did not fit on a phone's narrow card. */}
+        <ProjectChip mediaItems={mediaItems} countOnly className="absolute bottom-3 right-3 z-[5]" />
         {unlockLabel ? (
           <div className="pointer-events-none absolute left-2.5 top-2.5 z-[5] inline-flex max-w-[75%] items-center gap-1.5 rounded-full border border-amber-300/20 bg-black/75 px-2.5 py-1 text-[11px] font-black text-amber-300 backdrop-blur-md">
             <LockKeyhole className="h-3.5 w-3.5 shrink-0" />

@@ -122,7 +122,10 @@ import {
   RECIPE_FILES_BUCKET,
 } from '@/lib/recipe-file-paths';
 import { loadPostMediaItemsMap, type PostMediaPersistInput } from '@/lib/post-media';
+import { isProjectInPrivate } from '@/lib/projects-in-private';
+import type { PostWords } from '@/lib/post-words';
 import { loadPurchasedProofMedia } from '@/lib/purchased-proof-media';
+import type { ProjectRole } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
   MARKETPLACE_DEFAULT_PAGE_SIZE,
   shouldCacheMarketplaceResourceListBasePage,
@@ -2917,6 +2920,11 @@ export async function getMarketplaceQualityErrorForPostBundle(params: {
   });
 }
 
+/** Who sees a post, as a write answers it; null where it does not say. */
+function readAnsweredVisibility(value: unknown): ShowcaseVisibility | null {
+  return value === 'public' || value === 'unlisted' || value === 'private' ? value : null;
+}
+
 function normalizeMutationResult(row: unknown): PostResourceBundleMutationResult {
   const record = row as {
     post_id?: unknown;
@@ -2929,16 +2937,13 @@ function normalizeMutationResult(row: unknown): PostResourceBundleMutationResult
     throw new Error('Post publish transaction did not return a post id.');
   }
 
-  const visibility = record.visibility === 'public' || record.visibility === 'unlisted' || record.visibility === 'private'
-    ? record.visibility
-    : 'private';
   const bundleStatus = record.bundle_status === 'draft' || record.bundle_status === 'published'
     ? record.bundle_status
     : null;
 
   return {
     postId: record.post_id,
-    visibility,
+    visibility: readAnsweredVisibility(record.visibility) ?? 'private',
     bundleId: typeof record.bundle_id === 'string' ? record.bundle_id : null,
     bundleStatus,
   };
@@ -2997,6 +3002,72 @@ export async function updatePostWithResourceBundleAtomically(params: {
 
   const row = Array.isArray(result.data) ? result.data[0] : result.data;
   return normalizeMutationResult(row);
+}
+
+/** One item of a project as `save_post_project` takes it: a row the project has, or a new one. */
+export type ProjectItemInput =
+  | { id: string; projectRole: ProjectRole; shotTitle: string | null }
+  | (PostMediaPersistInput & { projectRole: ProjectRole; shotTitle: string | null });
+
+/** Why `save_post_project` wrote nothing, where the project is not what the save was made for. */
+export function readProjectSaveRefusal(error: unknown): 'changed' | 'not_found' | 'creation_removed' | null {
+  switch ((error as { message?: unknown } | null)?.message) {
+    case 'PROJECT_CHANGED': return 'changed';
+    case 'PROJECT_NOT_FOUND': return 'not_found';
+    case 'PROJECT_CREATION_REMOVED': return 'creation_removed';
+    default: return null;
+  }
+}
+
+export type ProjectSaveResult = PostResourceBundleMutationResult & {
+  /** The project's rows as they now stand, in order. */
+  mediaIds: string[];
+  /** The project this write replaced: what was shown until then, and to whom. */
+  before: { visibility: ShowcaseVisibility; isNsfw: boolean };
+};
+
+/**
+ * Writes a project's items in the order given, with its cover, its words and its recipe where they
+ * are sent, in one transaction. A row left out of `items` is taken off the project.
+ */
+export async function savePostProjectAtomically(params: {
+  supabase: SupabaseClient;
+  postId: string;
+  ownerUserId: string;
+  items: ProjectItemInput[];
+  /**
+   * The project the save was made from and checked with: its rows in order, its words and who saw
+   * it. One that stands otherwise by now is not written over. Left out for a post that is made one.
+   */
+  base?: PostWords & { items: Array<{ id: string; title: string | null }>; visibility: ShowcaseVisibility };
+  patch?: Record<string, unknown>;
+  /** Left out, the recipe stays as it is. */
+  bundle?: PostResourceBundleInput | null;
+}): Promise<ProjectSaveResult> {
+  const result = await params.supabase.rpc('save_post_project', {
+    p_post_id: params.postId,
+    p_owner_user_id: params.ownerUserId,
+    p_items: params.items,
+    p_base: params.base ?? null,
+    p_post_patch: params.patch ?? {},
+    p_has_bundle: Boolean(params.bundle),
+    p_bundle: params.bundle ? buildBundleMutationPayload(params.bundle, params.ownerUserId) : null,
+  });
+  if (result.error) {
+    throwSupabaseMutationFailure(result);
+  }
+  const row = (Array.isArray(result.data) ? result.data[0] : result.data) as {
+    media_ids?: unknown; visibility_before?: unknown; is_nsfw_before?: unknown;
+  } | null;
+  return {
+    ...normalizeMutationResult(row),
+    mediaIds: Array.isArray(row?.media_ids) ? row.media_ids as string[] : [],
+    // Read as shown where the answer does not say: what may have been on show is taken out of view.
+    before: {
+      visibility: readAnsweredVisibility(row?.visibility_before) ?? 'public',
+      isNsfw: row?.is_nsfw_before === true,
+    },
+  };
 }
 
 export async function publishGenerationPostWithResourceBundleAtomically(params: {
@@ -3587,7 +3658,8 @@ type PurchasedRevisionRow = {
 /**
  * Reads the revision this buyer pinned at checkout. Degrades to null rather
  * than throwing: a missing revision must never take down an unlock the buyer
- * is otherwise entitled to read.
+ * is otherwise entitled to read. Not where null would say more than that
+ * (`throwOnError`): a project in private is read as the buyer took it.
  */
 async function loadPurchasedBundleRevision(
   adminSupabase: SupabaseClient,
@@ -3820,11 +3892,15 @@ export async function getPostResourceBundleDetailByPostId(
   // reader, and merged into the items for one with access.
   let referenceCounts: PostResourceItemCounts | null = null;
 
+  // A project in private is read as its holder took it: what its creator adds and writes there is
+  // nobody's to see yet (`projects-in-private.ts`). Its creator, who holds no purchase, reads it live.
+  const isHeldInPrivate = viewerHasPurchased && hydrated.post?.visibility === 'private'
+    && await isProjectInPrivate(adminSupabase, recipePostId);
   // What the buyer actually paid for. Later edits reach them as improvements,
   // but the revision pinned at checkout stays available so a creator cannot
   // hollow out a sold unlock.
   const purchasedRevisionRow = viewerHasPurchased && viewerUserId
-    ? await loadPurchasedBundleRevision(adminSupabase, row.id, viewerUserId)
+    ? await loadPurchasedBundleRevision(adminSupabase, row.id, viewerUserId, { throwOnError: isHeldInPrivate })
     : null;
   const purchasedRevision = viewerCanAccess ? toPurchasedRevision(purchasedRevisionRow) : null;
   if (purchasedRevision && viewerPurchaseId) {
@@ -3879,9 +3955,12 @@ export async function getPostResourceBundleDetailByPostId(
   if (viewerCanAccess && !viewerIsOwner) {
     await withholdCopiesOfCreationsOffView(adminSupabase, [normalizedResources, purchasedRevision?.resources]);
   }
-  const lockedPreview = referenceCounts
-    ? addPostResourceItemCountsToLockedPreview(hydrated.lockedPreview, referenceCounts)
-    : hydrated.lockedPreview;
+  const taken = isHeldInPrivate ? purchasedRevision : null;
+  const lockedPreview = taken
+    ? sanitizePostResourceBundleLockedPreview(buildPostResourceBundleLockedPreview(taken.resources, taken.purchasedAt)) ?? hydrated.lockedPreview
+    : referenceCounts
+      ? addPostResourceItemCountsToLockedPreview(hydrated.lockedPreview, referenceCounts)
+      : hydrated.lockedPreview;
   const remix = resolvePostRemixCapability({
     generationId: hydrated.post?.generationId ?? hydrated.post?.remixCreationId ?? null,
     postFormat: hydrated.post?.postFormat ?? null,
@@ -3897,14 +3976,21 @@ export async function getPostResourceBundleDetailByPostId(
 
   return {
     ...hydrated,
+    ...(taken ? { title: taken.title, summary: taken.summary, previewText: taken.previewText } : {}),
+    // The recipe is named after the post, so a new name is a new version of it; a Story is not.
+    ...(isHeldInPrivate && hydrated.post ? {
+      post: {
+        ...hydrated.post, title: (taken ?? hydrated).title, body: '', mediaUrl: null, mediaPreviewUrl: null, mediaRenditionUrl: null,
+      },
+    } : {}),
     resourceKinds: lockedPreview.resourceKinds,
     lockedPreview,
     status: row.status,
-    resources: viewerCanAccess ? normalizedResources : null,
+    resources: viewerCanAccess ? taken?.resources ?? normalizedResources : null,
     viewerHasPurchased,
     viewerIsOwner,
     viewerCanAccess,
-    purchasedRevision,
+    purchasedRevision: taken ? null : purchasedRevision,
     retiredAt: row.retired_at ?? null,
     tombstoned: Boolean(hydrated.post?.tombstoned),
     remixCapability: remix.capability,

@@ -162,6 +162,20 @@ describe('showcase feed cache', () => {
       expect(cacheMocks.revalidateTag).not.toHaveBeenCalledWith(PUBLIC_PAGE_CACHE_TAG, expect.anything());
     });
 
+    // A project's editor goes back to the project's page: served from the cache
+    // once more, it showed the shots as they were before the save.
+    it('draws the page its author returns to again at once, and nothing else because of it', async () => {
+      const { client } = remixesClient({ data: [] });
+
+      await invalidateShowcaseFeedAndRefreshPostPages(client, { ...post, arrived: false, authorReturnsToPage: true });
+
+      expect(cacheMocks.revalidateTag).toHaveBeenCalledWith(publicPostArrivalTag('post-1'), AT_ONCE);
+      expect(cacheMocks.revalidateTag).toHaveBeenCalledWith(publicCreatorPageTag('creator-1'), IN_THE_BACKGROUND);
+      expect(cacheMocks.revalidateTag).toHaveBeenCalledWith(SHOWCASE_FEED_REFRESH_TAG, IN_THE_BACKGROUND);
+      expect(cacheMocks.revalidateTag).not.toHaveBeenCalledWith(SHOWCASE_FEED_CACHE_TAG, expect.anything());
+      expect(cacheMocks.revalidateTag).not.toHaveBeenCalledWith(PUBLIC_PAGE_CACHE_TAG, expect.anything());
+    });
+
     // A listed post's words edited (a phone number out of a title): every cached
     // card draws them, so the feeds are drawn again at once (review of #918).
     // Its pages still refresh in the background, as before this change.

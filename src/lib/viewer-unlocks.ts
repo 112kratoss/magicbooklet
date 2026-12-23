@@ -7,6 +7,7 @@ import { loadNsfwPostIds } from '@/lib/nsfw-content-server';
 import { loadPostMediaItemsMap } from '@/lib/post-media';
 import { getPostMediaKind, resolvePostMediaUrl } from '@/lib/posts-server';
 import { getCreatorDisplayName } from '@/lib/profile';
+import { loadProjectsInPrivate, loadWordsTaken, type WordsTaken } from '@/lib/projects-in-private';
 import { purchasedProofMediaUrl } from '@/lib/purchased-proof-media';
 import type {
   PersistedPostResourceBundleAccessMode,
@@ -194,6 +195,8 @@ async function loadPurchaseSnapshotCovers(
     .from('post_resource_purchase_media')
     .select('purchase_id, storage_path, external_url, preview_storage_path, preview_thumbhash, media_kind, sort_order')
     .in('purchase_id', purchaseIds)
+    // One an operator removed since is served to nobody (`loadPurchasedProofMedia`).
+    .is('creation_removed_at', null)
     .order('sort_order', { ascending: true });
 
   if (error) {
@@ -317,9 +320,19 @@ export async function listViewerUnlocks({
   const purchaseIds = rows.map((row) => row.purchase_id);
   const postIds = Array.from(new Set(rows.flatMap((row) => (row.post_id ? [row.post_id] : []))));
 
-  const [nsfwPostIds, snapshotCovers, payments, mediaUrls] = await Promise.all([
+  // A project in private is listed as its holder took it, by the unlock.
+  const loadTaken = async (): Promise<ReadonlyMap<string, WordsTaken>> => {
+    const inPrivate = rows.filter((row) => row.post_id && row.post_visibility === 'private');
+    const projects = await loadProjectsInPrivate(adminSupabase, [...new Set(inPrivate.map((row) => row.post_id!))]);
+    const held = inPrivate.flatMap((row) => (projects.has(row.post_id!) ? [row.purchase_id] : []));
+    const words = await loadWordsTaken(adminSupabase, held);
+    return new Map(held.map((id) => [id, words.get(id) ?? { title: '', previewText: '', postTitle: '' }]));
+  };
+
+  const [nsfwPostIds, takenWords, snapshotCovers, payments, mediaUrls] = await Promise.all([
     // Throws on failure: a content warning must never silently drop.
     loadNsfwPostIds(adminSupabase, postIds),
+    loadTaken(),
     loadPurchaseSnapshotCovers(adminSupabase, purchaseIds),
     loadViewerUnlockPayments(adminSupabase, purchaseIds),
     Promise.all(rows.map((row) => (row.post_id
@@ -346,6 +359,7 @@ export async function listViewerUnlocks({
     const hasPost = Boolean(row.post_id);
     const detached = isDetached(row);
     const isNsfw = Boolean(row.post_id && nsfwPostIds.has(row.post_id));
+    const taken = takenWords.get(row.purchase_id);
     // An NSFW row keeps its cover: the buyer may read it (the purchase is the
     // entitlement, 20261015013717) and the client covers the tile until a tap.
     const cover = row.post_id && !detached
@@ -356,13 +370,13 @@ export async function listViewerUnlocks({
       unlockId: row.purchase_id,
       bundleId: row.bundle_id,
       postId: row.post_id,
-      title: row.bundle_title?.trim() || 'Unlock',
-      previewText: row.preview_text ?? '',
+      title: (taken ? taken.title : row.bundle_title)?.trim() || 'Unlock',
+      previewText: (taken ? taken.previewText : row.preview_text) ?? '',
       accessMode: row.access_mode,
       priceUsdCents: row.price_usd_cents ?? 0,
       purchasedAt: row.purchased_at,
       purchasePriceUsdCents: row.purchase_price_usd_cents ?? 0,
-      hasNewerRevision: Boolean(row.has_newer_revision),
+      hasNewerRevision: Boolean(row.has_newer_revision) && !taken,
       retired: Boolean(row.bundle_retired),
       tombstoned: Boolean(row.post_tombstoned),
       detached,
@@ -370,10 +384,10 @@ export async function listViewerUnlocks({
       ...(payments.get(row.purchase_id) ?? unreadViewerUnlockPayment(row.purchase_price_usd_cents ?? 0)),
       post: hasPost
         ? {
-            title: derivePostTitle(row),
+            title: derivePostTitle(taken ? { ...row, post_title: taken.postTitle, post_body: null } : row),
             category: row.post_category ?? 'image',
             postFormat: row.post_format ?? 'media',
-            mediaUrl: mediaUrls[index],
+            mediaUrl: taken ? null : mediaUrls[index],
             mediaKind: getPostMediaKind(row.post_category ?? 'image', row.post_format ?? 'media'),
             previewUrl: cover?.previewUrl ?? null,
             previewThumbhash: cover?.previewThumbhash ?? null,

@@ -6,6 +6,8 @@ import {
     isFreeRecipeAsset,
 } from '@/lib/showcase-asset-labels';
 
+import { projectOfMedia } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
+
 /**
  * How a post presents in a single-column feed.
  *
@@ -259,9 +261,12 @@ export function getPostFeedRemixAccess(
     item: Pick<ShowcaseFeedItem, 'generationId' | 'canRemix' | 'remixCapability' | 'remixTarget'> & {
         asset: Pick<NonNullable<ShowcaseFeedItem['asset']>, 'allowRemix' | 'accessMode'> | null;
         /** Read for a post of several creations, which links none itself: its items are its creations. */
-        mediaItems?: ReadonlyArray<{ creation?: { generationId: string } | null }> | null;
+        mediaItems?: ReadonlyArray<{ creation?: { generationId: string } | null; project?: unknown }> | null;
     },
 ): PostFeedRemixAccess | null {
+    // A project's Remix is each shot's own, on its page: a card and the reel lead there instead,
+    // whatever its cover is (owner, 2026-12-23).
+    if (projectOfMedia(item.mediaItems)) return null;
     // Only a creation has a prompt and settings to start from, and the remix
     // route refuses any other post: one with none (a picture made elsewhere, a
     // text post) offers no Remix, whatever a read says of it (owner,

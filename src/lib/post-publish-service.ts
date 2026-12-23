@@ -4,6 +4,8 @@ import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
+import { CREATION_REMOVED_REFUSAL } from '@/lib/multi-creation-post-service';
 import {
   isMissingPostsSchemaError,
   isMissingPostResourceBundlesSchemaError,
@@ -11,6 +13,8 @@ import {
 import {
   createPostWithResourceBundleAtomically,
   getMarketplaceQualityErrorForPostBundle,
+  readProjectSaveRefusal,
+  savePostProjectAtomically,
   updatePostWithResourceBundleAtomically,
   type PostResourceBundleMutationResult,
 } from '@/lib/post-resource-bundles-server';
@@ -26,11 +30,8 @@ import {
   isMissingPostMediaSchemaError,
   type PostMediaPersistInput,
 } from '@/lib/post-media';
-import {
-  getConfirmedRemovedPaths,
-  markMediaUploadIntentsConsumed,
-} from '@/lib/media-upload-intents';
 import { createPostMediaPreview } from '@/lib/post-media-preview';
+import { PRIVATE_POST_MEDIA_BUCKET } from '@/lib/post-media-storage';
 import { syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
 import { createPostMediaRendition, type PostMediaTeaserOutcome } from '@/lib/post-media-rendition';
 import type { VideoProbeResult } from '@/lib/video-rendition';
@@ -52,8 +53,19 @@ import {
   inferExtension,
   sanitizeFileStem,
   type PostCreationSubmission,
+  type ProjectItemMark,
 } from '@/lib/post-creation-submission-service';
 import type { ShowcaseVisibility } from '@/lib/showcase';
+import {
+  copyCreationToPost,
+  copyEach,
+  copyStagedUploadToPost,
+  discardPostFiles,
+  newPostFiles,
+  PostFileRefusedError,
+  PROJECT_FILES_AT_ONCE,
+  removeStagedUploads,
+} from '@/lib/post-file-copies';
 import { formatUploadByteLimit, getMaxUploadBytesForContentType } from '@/lib/temporary-media-upload-sign';
 import { finalizeUploadForConsumption } from '@/lib/upload-finalization';
 import {
@@ -64,9 +76,8 @@ import {
 } from '@/lib/upload-byte-admission';
 import { parseCanonicalStorageObjectPath } from '@/lib/storage-ownership';
 import { truncateMediaToolMessage } from '@/lib/media-tool-error';
+import { PROJECT_CODES } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
-const PRIVATE_POST_MEDIA_BUCKET = 'post_media';
-const UPLOADS_BUCKET = 'uploads';
 const POST_RESOURCE_FILES_BUCKET = 'post_resource_files';
 
 const MISSING_POSTS_SCHEMA_ERROR =
@@ -81,6 +92,7 @@ export type PostPublishDependencies = {
   createPostWithResourceBundleAtomically?: typeof createPostWithResourceBundleAtomically;
   updatePostWithResourceBundleAtomically?: typeof updatePostWithResourceBundleAtomically;
   insertPostMediaItems?: typeof insertPostMediaItems;
+  savePostProjectAtomically?: typeof savePostProjectAtomically;
   insertPostSourceTools?: typeof insertPostSourceTools;
   createPostMediaPreview?: typeof createPostMediaPreview;
   createPostMediaRendition?: typeof createPostMediaRendition;
@@ -98,6 +110,8 @@ export type PostPublishResult =
         success: true;
         postId: string;
         visibility: ShowcaseVisibility;
+        /** Whether it went out covered as mature, whatever was asked. */
+        isNsfw: boolean;
         showcasePath: string | null;
         ownerPath: string;
         resourceBundlePath: string;
@@ -109,6 +123,7 @@ export type PostPublishResult =
       status: 400 | 404 | 409 | 500;
       body: {
         error: string;
+        code?: string;
         field?: string;
         actionHref?: string;
         actionLabel?: string;
@@ -124,64 +139,13 @@ function resolveDependencies(dependencies: PostPublishDependencies | undefined):
     updatePostWithResourceBundleAtomically:
       dependencies?.updatePostWithResourceBundleAtomically ?? updatePostWithResourceBundleAtomically,
     insertPostMediaItems: dependencies?.insertPostMediaItems ?? insertPostMediaItems,
+    savePostProjectAtomically: dependencies?.savePostProjectAtomically ?? savePostProjectAtomically,
     insertPostSourceTools: dependencies?.insertPostSourceTools ?? insertPostSourceTools,
     createPostMediaPreview: dependencies?.createPostMediaPreview ?? createPostMediaPreview,
     createPostMediaRendition: dependencies?.createPostMediaRendition ?? createPostMediaRendition,
     syncPostMediaPublicCopies: dependencies?.syncPostMediaPublicCopies ?? syncPostMediaPublicCopies,
     checkPostContent: dependencies?.checkPostContent ?? checkPostContent,
   };
-}
-
-const PUBLIC_MEDIA_CACHE_HEADER = `max-age=${SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL}`;
-
-/**
- * Whether Storage refused a write because the object is already there. The post's own path holds
- * only what an earlier try of the same post copied to it (the path is the post's id and the
- * item's place, and a post is made once under its key), so such a file is the copy already made:
- * a try that copied and then failed left it, and the next try met this once for every file.
- */
-function isAlreadyStored(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const { statusCode, status, error: name, message } = error as Record<string, unknown>;
-  return statusCode === '409' || statusCode === 409 || status === 409 || name === 'Duplicate'
-    || (typeof message === 'string' && /already exists/i.test(message));
-}
-
-/**
- * Copies one creation's stored output to the post's own path, for a multi-creation post
- * (`multi-creation-post-service.ts`). The copy is made inside Storage where the output already
- * carries the header and type a post's media is stored with (a creation written since 2026-11-04
- * does, `persistGeneratedOutput`): `copy()` keeps the source's own and offers no override. An
- * older output is read and written with them, as `createGenerationShowcaseDerivative` does. The
- * creation's own file is never moved or changed.
- */
-async function copyCreationOutputToPostMedia(
-  adminSupabase: SupabaseClient,
-  source: { bucket: string; filePath: string; contentType: string },
-  storagePath: string,
-): Promise<void> {
-  const sourceFiles = adminSupabase.storage.from(source.bucket);
-  const info = await sourceFiles.info(source.filePath);
-  if (info.error || !info.data) {
-    throw info.error ?? new Error('The creation\u2019s stored output could not be read.');
-  }
-  if (info.data.cacheControl === PUBLIC_MEDIA_CACHE_HEADER && info.data.contentType === source.contentType) {
-    const copied = await sourceFiles.copy(source.filePath, storagePath, {
-      destinationBucket: PRIVATE_POST_MEDIA_BUCKET,
-    });
-    if (copied.error && !isAlreadyStored(copied.error)) throw copied.error;
-    return;
-  }
-  const downloaded = await sourceFiles.download(source.filePath);
-  if (downloaded.error || !downloaded.data) {
-    throw downloaded.error ?? new Error('The creation\u2019s stored output could not be read.');
-  }
-  const uploaded = await adminSupabase.storage.from(PRIVATE_POST_MEDIA_BUCKET).upload(storagePath, downloaded.data, {
-    cacheControl: SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL,
-    contentType: source.contentType,
-    upsert: false,
-  });
-  if (uploaded.error && !isAlreadyStored(uploaded.error)) throw uploaded.error;
 }
 
 function getSubmissionSourceMediaKind(submission: PostCreationSubmission): 'image' | 'video' | null {
@@ -201,12 +165,15 @@ export async function publishPreparedPost({
   ownerUserId,
   postId,
   submission: submittedSubmission,
+  runAfterResponse,
   dependencies,
 }: {
   adminSupabase: SupabaseClient;
   ownerUserId: string;
   postId: string;
   submission: PostCreationSubmission;
+  /** Where work that need not hold the answer goes (Next's `after`): a project's public copies. */
+  runAfterResponse?: RunAfterResponse;
   dependencies?: PostPublishDependencies;
 }): Promise<PostPublishResult> {
   const resolvedDependencies = resolveDependencies(dependencies);
@@ -223,6 +190,7 @@ export async function publishPreparedPost({
         title: submission.title,
         description: submission.description,
         body: submission.body,
+        shotTitles: submission.project?.map((mark) => mark.shotTitle),
         ...getPublicUgcRecipeTextFields(submission.resourceBundle),
       })
     : null;
@@ -266,276 +234,32 @@ export async function publishPreparedPost({
     };
   }
 
-  const persistedMediaItems: PostMediaPersistInput[] = [];
-  const storagePathsToCleanup: string[] = [];
-  const temporaryUploadPathsToCleanup: string[] = [];
-  const mediaConsumptionClaims: UploadConsumptionClaim[] = [];
+  let persistedMediaItems: PostMediaPersistInput[] = [];
+  const files = newPostFiles();
   const resourceConsumptionClaims: UploadConsumptionClaim[] = [];
-  const finalizedUploadedMedia = new Map<string, {
-    canonicalPath: string;
-    descriptor: { sizeBytes: number; contentType: string } | null;
-  }>();
 
-  const abortPreparedClaims = async () => {
-    await Promise.all([
-      ...mediaConsumptionClaims,
-      ...resourceConsumptionClaims,
-    ].map((claim) => abortNullableUploadByteConsumption(adminSupabase, claim)));
+  // Takes back everything a publish that failed had prepared: its claims and its files.
+  const discardPrepared = async () => {
+    await Promise.all(resourceConsumptionClaims.map((claim) => abortNullableUploadByteConsumption(adminSupabase, claim)));
+    await discardPostFiles(adminSupabase, files);
   };
-
-  const cleanupUploadedMedia = async () => {
-    if (storagePathsToCleanup.length > 0) {
-      try {
-        const cleanupShowcase = await adminSupabase.storage
-          .from(PRIVATE_POST_MEDIA_BUCKET)
-          .remove(storagePathsToCleanup);
-        if (cleanupShowcase.error) {
-          logBackendWarning('failed_to_remove_uploaded_showcase_media_after_post_failure', { error: cleanupShowcase.error });
-        }
-      } catch (error) {
-        logBackendWarning('failed_to_remove_uploaded_showcase_media_after_post_failure', { error });
-      }
-    }
-  };
-
-  let mediaRejection: string | null = null;
 
   try {
-    for (const [index, mediaItem] of submission.submittedMediaItems.entries()) {
+    // One file at a time, but for a project's shots: 50 of them in turn would outlast the request.
+    const atOnce = submission.project ? PROJECT_FILES_AT_ONCE : 1;
+    persistedMediaItems = await copyEach(submission.submittedMediaItems, atOnce, async (mediaItem, index) => {
       const extension = inferExtension(mediaItem.originalName, mediaItem.contentType);
       const storagePath = `private-posts/${postId}/${index}/${sanitizeFileStem(mediaItem.originalName)}.${extension}`;
-      let mediaKind = getSubmittedMediaKind(mediaItem);
-
-      if (mediaItem.source === 'creation') {
-        // One of the creator's own creations: the post gets a copy of its stored output, so the
-        // post's media has the life of any gallery's and the creation's own files are untouched.
-        // Registered before the copy, as below: a copy that lands and then fails to answer would
-        // otherwise leave an object no cleanup knows about.
-        storagePathsToCleanup.push(storagePath);
-        await copyCreationOutputToPostMedia(adminSupabase, mediaItem, storagePath);
-
-        // A picture keeps an inline preview, as an uploaded one does: its thumbhash is what the
-        // feed draws first. A clip is not pulled into this function: its preview is made from the
-        // creation's own poster, a small picture, so the post shows the clip's first frame from
-        // its first view; the feed copy and teaser are left to the sweeps, as is the poster of a
-        // clip whose creation has none stored.
-        let preview: Awaited<ReturnType<typeof createPostMediaPreview>> = null;
-        const previewSource = mediaKind === 'image'
-          ? { bucket: mediaItem.bucket, filePath: mediaItem.filePath, contentType: mediaItem.contentType }
-          : mediaItem.poster
-            ? { ...mediaItem.poster, contentType: 'image/webp' }
-            : null;
-        if (previewSource) {
-          try {
-            const downloadedMedia = await adminSupabase.storage.from(previewSource.bucket).download(previewSource.filePath);
-            if (downloadedMedia.error || !downloadedMedia.data) {
-              throw downloadedMedia.error ?? new Error('Failed to load the creation.');
-            }
-            const downloadedType = downloadedMedia.data.type;
-            preview = await resolvedDependencies.createPostMediaPreview({
-              body: downloadedMedia.data,
-              // A poster is a picture whatever its stored name says; the path it is filed
-              // beside is the clip's.
-              contentType: mediaKind === 'image'
-                ? previewSource.contentType || downloadedType
-                : downloadedType.startsWith('image/') ? downloadedType : previewSource.contentType,
-              storagePath,
-              supabase: adminSupabase,
-            });
-            if (preview?.previewStoragePath) {
-              storagePathsToCleanup.push(preview.previewStoragePath);
-              if (preview.displayStoragePath) storagePathsToCleanup.push(preview.displayStoragePath);
-            }
-            if (preview && mediaKind === 'video') {
-              // A clip's row holds no display picture and keeps the clip's own size. One made
-              // from a large poster is taken back.
-              if (preview.displayStoragePath) {
-                await adminSupabase.storage
-                  .from(PRIVATE_POST_MEDIA_BUCKET)
-                  .remove([preview.displayStoragePath])
-                  .catch(() => undefined);
-              }
-              preview = { ...preview, displayStoragePath: null, width: null, height: null };
-            }
-          } catch (previewError) {
-            logBackendWarning('failed_to_create_post_media_preview', { error: previewError });
-          }
-        }
-
-        persistedMediaItems.push({
-          mediaKey: mediaItem.mediaKey,
-          storagePath,
-          ...(preview
-            ? {
-              previewStoragePath: preview.previewStoragePath,
-              displayStoragePath: preview.displayStoragePath ?? null,
-              previewThumbhash: preview.previewThumbhash,
-              previewStatus: preview.previewStatus,
-              previewAttemptCount: 1,
-              previewError: null,
-              previewGeneratedAt: new Date().toISOString(),
-            }
-            : {}),
-          mediaKind,
-          contentType: mediaItem.contentType,
-          originalName: mediaItem.originalName,
-          width: preview?.width ?? mediaItem.width,
-          height: preview?.height ?? mediaItem.height,
-          durationSeconds: null,
-          sortOrder: index,
-          generationId: mediaItem.generationId,
-        });
-        continue;
-      }
-
-      if (mediaItem.source === 'uploaded') {
-        // Staged bytes are already in Storage, so the object moves between
-        // buckets server-side. Nothing is pulled into this function: a 250 MB
-        // video used to be downloaded, re-uploaded, and transcoded inline,
-        // which is the whole latency and memory profile of a publish.
-        //
-        // The tradeoff `copy()` forces: it carries the source object's
-        // cache-control and offers no override, which is why both clients stage
-        // at the public 300s policy.
-        let finalizedSource = finalizedUploadedMedia.get(mediaItem.filePath);
-        if (!finalizedSource) {
-          const finalization = await finalizeUploadForConsumption(adminSupabase, {
-            bucket: UPLOADS_BUCKET,
-            storagePath: mediaItem.filePath,
-            userId: ownerUserId,
-            disposition: 'delete',
-          });
-          if (!finalization.ok) {
-            mediaRejection = finalization.error;
-            throw new Error('post_media_upload_finalization_failed');
-          }
-          if (finalization.consumptionClaim) {
-            mediaConsumptionClaims.push(finalization.consumptionClaim);
-          }
-          finalizedSource = {
-            canonicalPath: finalization.canonicalPath,
-            descriptor: finalization.descriptor,
-          };
-          finalizedUploadedMedia.set(mediaItem.filePath, finalizedSource);
-          finalizedUploadedMedia.set(finalization.canonicalPath, finalizedSource);
-        }
-        const canonicalSourcePath = finalizedSource.canonicalPath;
-
-        const info = finalizedSource.descriptor
-          ? {
-              data: {
-                size: finalizedSource.descriptor.sizeBytes,
-                contentType: finalizedSource.descriptor.contentType,
-              },
-              error: null,
-            }
-          : await adminSupabase.storage.from(UPLOADS_BUCKET).info(canonicalSourcePath);
-        const storedSize = (info.data as { size?: unknown } | null | undefined)?.size;
-        if (info.error || typeof storedSize !== 'number') {
-          // Fail closed. The sign step could only trust a client-declared size,
-          // so this metadata read is the only authoritative check there is --
-          // proceeding without it makes the 25 MB image cap decoration and the
-          // real ceiling the bucket's 250 MB. Nothing is registered for cleanup
-          // here: a metadata failure is retryable, and deleting the staged
-          // object would turn that retry into a permanent failure. The reclaim
-          // sweep owns anything left behind.
-          throw info.error ?? new Error('Uploaded media metadata was unavailable.');
-        }
-
-        // The object is confirmed to exist, so every rejection from here on
-        // must roll it back -- an oversized upload can never be published, and
-        // leaving it in the staging bucket reintroduces the exact leak the
-        // intents table was built to end.
-        if (!temporaryUploadPathsToCleanup.includes(canonicalSourcePath)) {
-          temporaryUploadPathsToCleanup.push(canonicalSourcePath);
-        }
-        // Registered before the copy, not after: a copy that materializes the
-        // destination and then fails to answer would otherwise leak an object
-        // no cleanup knows about. Removing a path that was never written is a
-        // no-op, so the pessimistic order costs nothing.
-        storagePathsToCleanup.push(storagePath);
-
-        const infoContentType = (info.data as { contentType?: unknown } | null | undefined)?.contentType;
-        const resolvedContentType = (typeof infoContentType === 'string' ? infoContentType : '')
-          || mediaItem.contentType
-          || null;
-        mediaKind = getSubmittedMediaKind({
-          ...mediaItem,
-          contentType: resolvedContentType ?? mediaItem.contentType,
-        });
-        const maxBytes = getMaxUploadBytesForContentType(resolvedContentType);
-        if (maxBytes !== null && storedSize > maxBytes) {
-          mediaRejection = `${mediaItem.originalName || 'That file'} is larger than the ${formatUploadByteLimit(maxBytes)} limit for this media type.`;
-          throw new Error('post_media_exceeds_size_limit');
-        }
-
-        const showcaseCopy = await adminSupabase.storage
-          .from(UPLOADS_BUCKET)
-          .copy(canonicalSourcePath, storagePath, { destinationBucket: PRIVATE_POST_MEDIA_BUCKET });
-        if (showcaseCopy.error) {
-          throw showcaseCopy.error;
-        }
-
-        // Video work is deferred entirely: the transcode is the expensive part
-        // and the feed falls back to the source until it lands. Images keep an
-        // inline preview because the thumbhash placeholder is what the feed
-        // renders first, and an image is capped at 25 MB.
-        let preview: Awaited<ReturnType<typeof createPostMediaPreview>> = null;
-        if (mediaKind === 'image') {
-          try {
-            const downloadedMedia = await adminSupabase.storage
-              .from(UPLOADS_BUCKET)
-              .download(canonicalSourcePath);
-            if (downloadedMedia.error || !downloadedMedia.data) {
-              throw downloadedMedia.error ?? new Error('Failed to load uploaded media.');
-            }
-
-            preview = await resolvedDependencies.createPostMediaPreview({
-              body: downloadedMedia.data,
-              contentType: resolvedContentType || downloadedMedia.data.type,
-              storagePath,
-              supabase: adminSupabase,
-            });
-            if (preview?.previewStoragePath) {
-              storagePathsToCleanup.push(preview.previewStoragePath);
-              if (preview.displayStoragePath) storagePathsToCleanup.push(preview.displayStoragePath);
-            }
-          } catch (previewError) {
-            logBackendWarning('failed_to_create_post_media_preview', { error: previewError });
-          }
-        }
-
-        persistedMediaItems.push({
-          mediaKey: mediaItem.mediaKey,
-          storagePath,
-          // Preview and rendition fields are omitted rather than marked failed
-          // when there is nothing to record: insertPostMediaItems defaults them
-          // to pending with zero attempts, which is the state the repair sweep
-          // acts on. Writing `failed`/1 here would spend one of three attempts
-          // on work that was never tried.
-          ...(preview
-            ? {
-              previewStoragePath: preview.previewStoragePath,
-              displayStoragePath: preview.displayStoragePath ?? null,
-              previewThumbhash: preview.previewThumbhash,
-              previewStatus: preview.previewStatus,
-              previewAttemptCount: 1,
-              previewError: null,
-              previewGeneratedAt: new Date().toISOString(),
-            }
-            : {}),
-          mediaKind,
-          contentType: resolvedContentType,
-          originalName: mediaItem.originalName,
-          width: preview?.width ?? null,
-          height: preview?.height ?? null,
-          // Client-reported seed; the rendition sweep's probe of the actual
-          // file overwrites it and is the value of record.
-          durationSeconds: mediaKind === 'video' ? mediaItem.durationSeconds ?? null : null,
-          sortOrder: index,
-        });
-        continue;
-      }
+      const target = {
+        adminSupabase,
+        storagePath,
+        sortOrder: index,
+        files,
+        createPostMediaPreview: resolvedDependencies.createPostMediaPreview,
+      };
+      if (mediaItem.source === 'creation') return copyCreationToPost({ ...target, item: mediaItem });
+      if (mediaItem.source === 'uploaded') return copyStagedUploadToPost({ ...target, ownerUserId, item: mediaItem });
+      const mediaKind = getSubmittedMediaKind(mediaItem);
 
       // The legacy multipart path still arrives as bytes in the request, so
       // there is nothing to copy and the work is already in memory.
@@ -543,8 +267,7 @@ export async function publishPreparedPost({
 
       const maxBytes = getMaxUploadBytesForContentType(mediaItem.contentType || mediaBody.type);
       if (maxBytes !== null && typeof mediaBody.size === 'number' && mediaBody.size > maxBytes) {
-        mediaRejection = `${mediaItem.originalName || 'That file'} is larger than the ${formatUploadByteLimit(maxBytes)} limit for this media type.`;
-        throw new Error('post_media_exceeds_size_limit');
+        throw new PostFileRefusedError(`${mediaItem.originalName || 'That file'} is larger than the ${formatUploadByteLimit(maxBytes)} limit for this media type.`);
       }
 
       const showcaseUpload = await adminSupabase.storage
@@ -559,7 +282,7 @@ export async function publishPreparedPost({
         throw showcaseUpload.error;
       }
 
-      storagePathsToCleanup.push(storagePath);
+      files.storagePaths.push(storagePath);
       let preview: Awaited<ReturnType<typeof createPostMediaPreview>> = null;
       try {
         preview = await resolvedDependencies.createPostMediaPreview({
@@ -569,8 +292,8 @@ export async function publishPreparedPost({
           supabase: adminSupabase,
         });
         if (preview?.previewStoragePath) {
-          storagePathsToCleanup.push(preview.previewStoragePath);
-          if (preview.displayStoragePath) storagePathsToCleanup.push(preview.displayStoragePath);
+          files.storagePaths.push(preview.previewStoragePath);
+          if (preview.displayStoragePath) files.storagePaths.push(preview.displayStoragePath);
         }
       } catch (previewError) {
         logBackendWarning('failed_to_create_post_media_preview', { error: previewError });
@@ -598,7 +321,7 @@ export async function publishPreparedPost({
           onTeaserOutcome: (outcome) => { captured.teaserOutcome = outcome; },
         });
         if (rendition.status === 'ready') {
-          storagePathsToCleanup.push(rendition.renditionStoragePath);
+          files.storagePaths.push(rendition.renditionStoragePath);
         }
       } catch (renditionError) {
         renditionFailed = true;
@@ -607,10 +330,10 @@ export async function publishPreparedPost({
       const teaserOutcome = captured.teaserOutcome;
       const inputProbe = captured.inputProbe;
       if (teaserOutcome?.status === 'ready') {
-        storagePathsToCleanup.push(teaserOutcome.teaserStoragePath);
+        files.storagePaths.push(teaserOutcome.teaserStoragePath);
       }
 
-      persistedMediaItems.push({
+      return {
         mediaKey: mediaItem.mediaKey,
         storagePath,
         previewStoragePath: preview?.previewStoragePath ?? null,
@@ -646,13 +369,20 @@ export async function publishPreparedPost({
           ?? inputProbe?.durationSeconds
           ?? null,
         sortOrder: index,
-      });
-    }
+      };
+    });
   } catch (mediaUploadError) {
-    await abortPreparedClaims();
-    await cleanupUploadedMedia();
-    if (mediaRejection) {
-      return { ok: false, status: 400, body: { error: mediaRejection } };
+    await discardPrepared();
+    if (mediaUploadError instanceof PostFileRefusedError) {
+      return {
+        ok: false,
+        status: 400,
+        body: {
+          error: mediaUploadError.message,
+          // The one file its creator uploads to a project: named, so the composer asks for it again.
+          ...(submission.project ? { code: PROJECT_CODES.finalCut, field: 'finalCut' } : {}),
+        },
+      };
     }
 
     logBackendError('failed_to_prepare_uploaded_post_media', { error: mediaUploadError });
@@ -677,8 +407,7 @@ export async function publishPreparedPost({
         ownerUserId,
       });
       if (!canonicalPath) {
-        await abortPreparedClaims();
-        await cleanupUploadedMedia();
+        await discardPrepared();
         return { ok: false, status: 400, body: { error: 'Resource files must belong to the authenticated user.' } };
       }
       const finalization = await finalizeUploadForConsumption(adminSupabase, {
@@ -688,8 +417,7 @@ export async function publishPreparedPost({
         disposition: 'preserve',
       });
       if (!finalization.ok) {
-        await abortPreparedClaims();
-        await cleanupUploadedMedia();
+        await discardPrepared();
         return { ok: false, status: finalization.status, body: { error: finalization.error } };
       }
       if (finalization.consumptionClaim) {
@@ -697,8 +425,7 @@ export async function publishPreparedPost({
       }
     }
   } catch (error) {
-    await abortPreparedClaims();
-    await cleanupUploadedMedia();
+    await discardPrepared();
     logBackendError('failed_to_prepare_post_resource_uploads', { error });
     return { ok: false, status: 500, body: { error: 'Failed to prepare resource uploads.' } };
   }
@@ -718,16 +445,16 @@ export async function publishPreparedPost({
       adminSupabase,
       // Marked mature by its creator: its words, for minors alone.
       minorsOnly: isNsfw,
-      // With the prompts of the creations a post of several shows (`moderationTexts`): a single
-      // creation's publish reads its prompt, and the same creation must not go out unread here.
-      texts: [submission.title, submission.description, submission.body, ...(submission.moderationTexts ?? [])],
+      words: [submission.title, submission.description, submission.body],
+      // The prompts of the creations a post of several shows: a single creation's publish reads its
+      // prompt, and the same creation must not go out unread here.
+      texts: submission.moderationTexts ?? [],
       context: { postId, userId: ownerUserId },
     });
     if (contentCheck.minors) {
       // Never live, mature or not: the moderators read the log.
       logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-      await abortPreparedClaims();
-      await cleanupUploadedMedia();
+      await discardPrepared();
       return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
     }
     if (!isNsfw) isNsfw = postNeedsCover(contentCheck);
@@ -762,8 +489,7 @@ export async function publishPreparedPost({
   } catch (publishError) {
     logBackendError('failed_to_create_external_post', { error: publishError });
     if (publishError instanceof DefinitiveSupabaseMutationRejection) {
-      await abortPreparedClaims();
-      await cleanupUploadedMedia();
+      await discardPrepared();
     }
     // The database refused the recipe's title by its own count (#677's
     // re-review): answered as the route's own check answers it.
@@ -783,7 +509,7 @@ export async function publishPreparedPost({
   // media and resource references. From here on a compensating delete may fail,
   // so claims must be completed before any later enrichment work.
   const completedClaims = await completeUploadByteConsumptions(adminSupabase, [
-    ...mediaConsumptionClaims,
+    ...files.claims,
     ...resourceConsumptionClaims,
   ]);
   if (!completedClaims.ok) {
@@ -791,14 +517,35 @@ export async function publishPreparedPost({
   }
 
   let didMutateSharedFeed = false;
+  /** A project's rows as saved, which its promotion names again. */
+  let projectItems: Array<{ id: string } & ProjectItemMark> | null = null;
+  // A post new to everyone: its page, its creator's page and the storefront, in the background (no
+  // remix can credit it yet).
+  const refreshPages = () => invalidateShowcaseFeedAndRefreshPostPages(adminSupabase, {
+    postId: post.postId,
+    creatorId: ownerUserId,
+    arrived: true,
+    isNew: true,
+  });
 
   try {
     try {
-      await resolvedDependencies.insertPostMediaItems({
-        supabase: adminSupabase,
-        postId: post.postId,
-        mediaItems: persistedMediaItems,
-      });
+      if (submission.project) {
+        const marks = submission.project;
+        const saved = await resolvedDependencies.savePostProjectAtomically({
+          supabase: adminSupabase,
+          postId: post.postId,
+          ownerUserId,
+          items: persistedMediaItems.map((item, index) => ({ ...item, ...marks[index]! })),
+        });
+        projectItems = saved.mediaIds.map((id, index) => ({ id, ...marks[index]! }));
+      } else {
+        await resolvedDependencies.insertPostMediaItems({
+          supabase: adminSupabase,
+          postId: post.postId,
+          mediaItems: persistedMediaItems,
+        });
+      }
     } catch (mediaError) {
       logBackendError('failed_to_save_post_media', { error: mediaError });
       const cleanupPost = await adminSupabase.from('posts').delete().eq('id', post.postId);
@@ -807,48 +554,20 @@ export async function publishPreparedPost({
         // is reachable — this row is cruft, not a user-facing post.
         logBackendWarning('failed_to_remove_post_after_media_failure', { error: cleanupPost.error });
       }
+      if (mediaError instanceof DefinitiveSupabaseMutationRejection) {
+        // A project is refused whole: no row names its files, so nothing else will ever find them,
+        // not even the deletion of the account. Their claims are settled.
+        await discardPostFiles(adminSupabase, { ...files, claims: [] });
+      }
+      // Removed by an operator, or deleted in another tab, while its file was being copied.
+      if (readProjectSaveRefusal(mediaError) === 'creation_removed') return CREATION_REMOVED_REFUSAL;
       if (isMissingPostMediaSchemaError(mediaError)) {
         return { ok: false, status: 500, body: { error: MISSING_POST_MEDIA_SCHEMA_ERROR } };
       }
       return { ok: false, status: 500, body: { error: 'Failed to save post media.' } };
     }
 
-    if (temporaryUploadPathsToCleanup.length > 0) {
-      const cleanupUpload = await adminSupabase.storage
-        .from(UPLOADS_BUCKET)
-        .remove(temporaryUploadPathsToCleanup);
-      if (cleanupUpload.error) {
-        logBackendWarning('failed_to_remove_temporary_uploaded_post_media', { error: cleanupUpload.error });
-      }
-
-      // Only what storage confirmed deleted is marked cleared. A failed or
-      // partial remove stays consumed-but-uncleared, which is exactly the state
-      // the reclaim sweep retries -- marking it cleared would hide the object
-      // from the sweep forever.
-      const removal = getConfirmedRemovedPaths(temporaryUploadPathsToCleanup, cleanupUpload);
-      if (removal.confirmed.length > 0) {
-        await markMediaUploadIntentsConsumed(adminSupabase, {
-          storagePaths: removal.confirmed,
-          userId: ownerUserId,
-          consumedBy: 'post_publish',
-          storageCleared: true,
-        });
-      }
-      if (removal.unconfirmed.length > 0) {
-        if (!cleanupUpload.error) {
-          logBackendWarning('partially_removed_temporary_uploaded_post_media', {
-            requested: temporaryUploadPathsToCleanup.length,
-            removed: removal.confirmed.length,
-          });
-        }
-        await markMediaUploadIntentsConsumed(adminSupabase, {
-          storagePaths: removal.unconfirmed,
-          userId: ownerUserId,
-          consumedBy: 'post_publish',
-          storageCleared: false,
-        });
-      }
-    }
+    await removeStagedUploads(adminSupabase, files, ownerUserId);
 
     try {
       await resolvedDependencies.insertPostSourceTools({
@@ -887,23 +606,47 @@ export async function publishPreparedPost({
         // the bundle mutation, because both RPCs force bundles to draft while a
         // post is non-public — a bare write would leave a paid bundle stuck in
         // draft on a live post. The sparse patch keeps every other field.
-        const promoted = await resolvedDependencies.updatePostWithResourceBundleAtomically({
+        const promotion = {
           supabase: adminSupabase,
           postId: post.postId,
           ownerUserId,
           patch: { visibility: requestedVisibility },
-          hasBundlePayload: true,
           bundle: submission.resourceBundle,
-        });
+        };
+        const promoted = projectItems
+          // By its own save: as it was checked above, or not at all, should another tab have changed the draft.
+          ? await resolvedDependencies.savePostProjectAtomically({
+              ...promotion,
+              items: projectItems,
+              base: {
+                items: projectItems.map(({ id, shotTitle }) => ({ id, title: shotTitle })),
+                visibility: 'private',
+                title: submission.title,
+                description: submission.description,
+                body: submission.body,
+              },
+            })
+          : await resolvedDependencies.updatePostWithResourceBundleAtomically({ ...promotion, hasBundlePayload: true });
         finalVisibility = promoted.visibility;
         finalBundleStatus = promoted.bundleStatus;
         didMutateSharedFeed = finalVisibility === 'public';
-        if (finalVisibility === 'public' && storagePathsToCleanup.length > 0) {
-          // Before the pages below are refreshed, so they name the copies.
-          await resolvedDependencies.syncPostMediaPublicCopies(adminSupabase, post.postId).catch((copyError) => {
-            // The media is served through /api/media until the next sync.
-            logBackendWarning('failed_to_copy_public_post_media', { error: copyError });
-          });
+        if (finalVisibility === 'public' && files.storagePaths.length > 0) {
+          const copyForReaders = () => (
+            resolvedDependencies.syncPostMediaPublicCopies(adminSupabase, post.postId).catch((copyError) => {
+              // The media is served through /api/media until the next sync.
+              logBackendWarning('failed_to_copy_public_post_media', { error: copyError });
+            })
+          );
+          if (projectItems && runAfterResponse) {
+            // Up to 255 copies: behind the answer, and its pages are drawn again once they are made.
+            runAfterResponse(async () => {
+              await copyForReaders();
+              await refreshPages();
+            });
+          } else {
+            // Before the pages below are refreshed, so they name the copies.
+            await copyForReaders();
+          }
         }
       } catch (promoteError) {
         // Everything the user made exists, just privately. Do not tear it down —
@@ -925,6 +668,7 @@ export async function publishPreparedPost({
         success: true,
         postId: post.postId,
         visibility: finalVisibility,
+        isNsfw,
         showcasePath: finalVisibility === 'private' ? null : `/showcase/${post.postId}`,
         ownerPath: `/post/${post.postId}/edit`,
         resourceBundlePath:
@@ -935,15 +679,6 @@ export async function publishPreparedPost({
       },
     };
   } finally {
-    if (didMutateSharedFeed) {
-      // A post new to everyone: its page, its creator's page and the
-      // storefront, in the background (no remix can credit it yet).
-      await invalidateShowcaseFeedAndRefreshPostPages(adminSupabase, {
-        postId: post.postId,
-        creatorId: ownerUserId,
-        arrived: true,
-        isNew: true,
-      });
-    }
+    if (didMutateSharedFeed) await refreshPages();
   }
 }

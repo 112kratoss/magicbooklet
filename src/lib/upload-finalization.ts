@@ -145,6 +145,11 @@ export type UploadFinalizationResult =
         | 'UPLOAD_METADATA_MISMATCH'
         | 'UPLOAD_FINALIZATION_UNAVAILABLE';
       error: string;
+      /**
+       * When another request took the upload, which may still let it go or use it up: now, where it
+       * was free as this one began.
+       */
+      inUseSince?: string;
     };
 
 type StorageInfo = {
@@ -480,16 +485,21 @@ async function finalizeReservationRow(
       error: 'That upload was already consumed with a non-reusable disposition.',
     };
   }
-  if (
-    row.finalization_status === 'finalizing'
-    || row.finalization_status === 'reclaiming'
-    || row.finalization_status === 'released'
-  ) {
+  if (row.finalization_status === 'finalizing' || row.finalization_status === 'consuming') {
     return {
       ok: false,
       status: 409,
       code: 'UPLOAD_NOT_READY',
-      error: 'That upload is already being finalized or reclaimed.',
+      error: 'That upload is being used by another request.',
+      inUseSince: row.status_updated_at,
+    };
+  }
+  if (row.finalization_status === 'reclaiming' || row.finalization_status === 'released') {
+    return {
+      ok: false,
+      status: 409,
+      code: 'UPLOAD_NOT_READY',
+      error: 'That upload is already being reclaimed.',
     };
   }
   if (
@@ -516,6 +526,7 @@ async function finalizeReservationRow(
       error: claim.error
         ? 'Failed to claim the upload for finalization.'
         : 'That upload could not be claimed for finalization.',
+      ...(claim.error ? {} : { inUseSince: new Date().toISOString() }),
     };
   }
 
@@ -822,6 +833,7 @@ export async function finalizeUploadForConsumption(
         ? 'UPLOAD_NOT_READY'
         : 'UPLOAD_FINALIZATION_UNAVAILABLE',
       error: claimed.error,
+      ...(claimed.kind === 'conflict' ? { inUseSince: new Date().toISOString() } : {}),
     };
   }
   return {

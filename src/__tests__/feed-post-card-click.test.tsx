@@ -282,6 +282,24 @@ describe('FeedPostCard click routing', () => {
         expect(onRemix).toHaveBeenCalledTimes(1);
     });
 
+    // Owner, 2026-12-23: what a project offers is its shots, each with a Remix of its own there.
+    it('leads from a project to its shots, where another post offers Remix', () => {
+        const project = { shotCount: 29, hasFinalCut: true };
+        const { onOpenPost, onRecordOpen, onRemix } = renderCard({ mediaItems: [mediaItem({ project })] });
+
+        expect(screen.getByTestId('project-chip')).toHaveTextContent('Project · 29 shots');
+        expect(screen.queryByRole('button', { name: /^remix/i })).not.toBeInTheDocument();
+        const shots = screen.getByRole('link', { name: 'See the shots: A launch frame, 29 shots' });
+        expect(shots).toHaveAttribute('href', expect.stringMatching(/^\/showcase\/post-1\?.*#shots$/));
+
+        shots.addEventListener('click', (event) => event.preventDefault());
+        fireEvent.click(shots);
+        // Its own link: the card does not open the post as well, and the ranker is told once.
+        expect(onOpenPost).not.toHaveBeenCalled();
+        expect(onRecordOpen).toHaveBeenCalledTimes(1);
+        expect(onRemix).not.toHaveBeenCalled();
+    });
+
     it('does not navigate from inside the expanded comments', () => {
         const { onOpenPost, onOpenMedia } = renderCard({}, { commentsOpen: true });
 
