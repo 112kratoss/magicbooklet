@@ -114,6 +114,8 @@ const DEFAULT_DEPENDENCIES: AnimeStudioWriterDependencies = {
 /** The casting ask's share of the time left; the brief, the longer write, gets the rest. */
 const CASTING_SHARE = 0.4;
 const MIN_ASK_MS = 15_000;
+/** A shorter text is no scene: "N/A", or a name alone. */
+const MIN_SCENE_LENGTH = 20;
 
 export class AnimeStudioWriterError extends Error {
   constructor(message: string, readonly cause?: unknown) {
@@ -317,7 +319,7 @@ export function readCast(cast: unknown): AnimeStudioCastMember[] {
  */
 function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = false): CastingAnswer {
   const scene = stringOr(record.scene);
-  if (scene.length < 20) throw new AnimeStudioWriterError('The casting answer had no scene.');
+  if (scene.length < MIN_SCENE_LENGTH) throw new AnimeStudioWriterError('The casting answer had no scene.');
   const drawsFrame = alwaysDraws || record.drawsFrame === true;
   const framePrompt = drawsFrame ? stringOr(record.framePrompt) : '';
   return {
@@ -425,7 +427,8 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
  * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
  * character called "Light" never takes the word "light" out of a brief. A name of several words
- * is matched in any case, so a franchise's name never slips through in lower case. A screen name
+ * is matched in any case, so a franchise's name never slips through in lower case. An article
+ * does not make a name several words: "The Kid" goes, "the kid" stays. A screen name
  * that was dropped is matched only as it stood, in capitals: THE STORM is a name, the storm is not.
  * A plain word is matched only as a name is spelled: "Giant Crab", never "a giant crab".
  */
@@ -436,8 +439,9 @@ export function bannedNameReplacements(
   const add = (name: string, replacement: string, exact = false) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
-    const caseSensitive = exact || !/\s/.test(trimmed);
-    const key = caseSensitive ? trimmed : trimmed.toLowerCase();
+    const caseSensitive = exact || !/\s/.test(trimmed.replace(ARTICLE, ''));
+    // A dropped screen name must not stand in for a listed name of the same letters.
+    const key = `${exact ? '=' : ''}${caseSensitive ? trimmed : trimmed.toLowerCase()}`;
     if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive, ...(exact ? { exact } : {}) });
   };
   for (const member of answer.cast) {
@@ -449,11 +453,26 @@ export function bannedNameReplacements(
   return [...replacements.values()].sort((a, b) => b.name.length - a.name.length);
 }
 
+const ARTICLE = /^(?:the|an?)\s+/i;
+
+/** A word as written, capitalised, as a name is spelled ("Lamp" of "LAMP"), and in capitals. */
+function spellings(word: string): string[] {
+  return [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1), spelledAsName(word), word.toUpperCase()])];
+}
+
+function anyOf(words: readonly string[]): string {
+  return `(?:${words.map(escapeRegExp).join('|')})`;
+}
+
 function bannedNamePattern({ name, caseSensitive, exact }: Pick<BannedName, 'name' | 'caseSensitive' | 'exact'>, flags: string): RegExp {
   // A one-word name is matched as written, capitalised ("luffy" listed, "Luffy" written) or in
-  // capitals, never in lower case unless it was listed so.
-  const variants = exact ? [name] : [...new Set([name, name.charAt(0).toUpperCase() + name.slice(1), name.toUpperCase()])];
-  const body = caseSensitive ? `(?:${variants.map(escapeRegExp).join('|')})` : escapeRegExp(name);
+  // capitals, never in lower case unless it was listed so. Its article does not make it two:
+  // "The Kid" and "the Kid" are a name, "the kid" is a kid.
+  const article = exact ? '' : ARTICLE.exec(name)?.[0].trim() ?? '';
+  const word = article ? name.replace(ARTICLE, '') : name;
+  const body = caseSensitive
+    ? `${article && `${anyOf(spellings(article.toLowerCase()))} `}${anyOf(exact ? [name] : spellings(word))}`
+    : escapeRegExp(name);
   // Letters around the name end the match, so "Ace" never matches inside "space".
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?:['’][sS])?(?![\\p{L}\\p{N}])`, caseSensitive ? flags : `${flags}i`);
 }
@@ -516,7 +535,11 @@ export type StudioSceneAsk = Readonly<{
   pictures: readonly string[];
   /** The template's shapes, the usual one first. */
   aspectRatios: StudioRecipe['aspectRatios'];
-  /** What the template asks for before the scene, as further properties of the answer's schema. */
+  /**
+   * What the template asks for before the scene, as further properties of the answer's schema. One
+   * that decides what the rest may be needs a name that sorts before `cast`: every answer kept from
+   * the real writers (2026-12-23) was filled in the order of its fields' names, not the schema's.
+   */
   fields?: Readonly<Record<string, unknown>>;
   /**
    * Reads the whole answer before a scene is made of it. What it returns is stored with the scene;
@@ -532,6 +555,13 @@ export type StudioSceneAsk = Readonly<{
   read?: (answer: Readonly<Record<string, unknown>>) => Readonly<
     Pick<AnimeStudioScene, 'aspectRatio' | 'photographed' | 'withoutPictures'> & Record<string, unknown>
   >;
+  /**
+   * How many scenes the clip is cut into, where that is more than one. The answer then gives each in
+   * a field of its own (`scene01`, `scene02`) in place of `scene`, and one that leaves a scene out is
+   * asked for again. Asked for seven scenes in one text, a real model wrote one (2026-12-23), and the
+   * brief filmed that moment from seven angles.
+   */
+  scenes?: number;
   /** The film always opens on a frame drawn for it: a first write that brings none is asked again. */
   alwaysDraws?: boolean;
   /** How the template is filmed ("one take, no cuts"), told to the brief's writer under the scene. */
@@ -540,14 +570,33 @@ export type StudioSceneAsk = Readonly<{
   fallbackTitle: string;
 }>;
 
+/**
+ * The fields an answer gives its scenes in: one each, or `scene` alone for a clip of one. Numbered
+ * in two digits, so that sorted by name the tenth is still written last.
+ */
+export function sceneFields({ scenes = 1 }: Pick<StudioSceneAsk, 'scenes'>): string[] {
+  return scenes > 1 ? Array.from({ length: scenes }, (_, index) => `scene${String(index + 1).padStart(2, '0')}`) : ['scene'];
+}
+
 /** The answer's schema with a template's own fields first, so the scene is written after them. */
-function castingSchema(fields: StudioSceneAsk['fields']): Record<string, unknown> {
-  if (!fields) return ANIME_STUDIO_CASTING_SCHEMA;
+function castingSchema({ fields = {}, scenes }: Pick<StudioSceneAsk, 'fields' | 'scenes'>): Record<string, unknown> {
+  const named = (field: string) => (field === 'scene' ? sceneFields({ scenes }) : [field]);
+  const properties = Object.entries(ANIME_STUDIO_CASTING_SCHEMA.properties as Record<string, unknown>)
+    .flatMap(([field, shape]) => named(field).map((name) => [name, shape]));
   return {
     ...ANIME_STUDIO_CASTING_SCHEMA,
-    required: [...Object.keys(fields), ...ANIME_STUDIO_CASTING_SCHEMA.required as string[]],
-    properties: { ...fields, ...ANIME_STUDIO_CASTING_SCHEMA.properties as Record<string, unknown> },
+    required: [...Object.keys(fields), ...(ANIME_STUDIO_CASTING_SCHEMA.required as string[]).flatMap(named)],
+    properties: { ...fields, ...Object.fromEntries(properties) },
   };
+}
+
+/** The answer with its scenes in one text, a line each, throwing on one that leaves a scene out. */
+function joinScenes(answer: Record<string, unknown>, ask: Pick<StudioSceneAsk, 'scenes'>): Record<string, unknown> {
+  const fields = sceneFields(ask);
+  if (fields.length === 1) return answer;
+  const scenes = fields.map((field) => stringOr(answer[field]));
+  if (scenes.some((scene) => scene.length < MIN_SCENE_LENGTH)) throw new AnimeStudioWriterError('The casting answer left a scene out.');
+  return { ...answer, scene: scenes.join('\n') };
 }
 
 /** Writes (or rewrites) Anime Studio's scene and its brief. */
@@ -582,13 +631,13 @@ export async function writeStudioScene(
   let own: ReturnType<NonNullable<StudioSceneAsk['read']>> = {};
   try {
     const answer = await call(ask.castingPrompt, ask.request, {
-      responseSchema: castingSchema(ask.fields),
+      responseSchema: castingSchema(ask),
       deadlineMs: castingBudget,
       ...(ask.pictures.length ? { imageUrls: [...ask.pictures] } : {}),
     });
     const record = readCastingJson(answer.enhancedPrompt);
     if (ask.read) own = ask.read(record);
-    casting = castingOf(record, ask.alwaysDraws);
+    casting = castingOf(joinScenes(record, ask), ask.alwaysDraws);
     // Filmed without its frame, such a run would lose the picture it was made from, and be charged.
     if (ask.alwaysDraws && !input.rewrite && !input.givenFrameUrl && !casting.drawsFrame) {
       throw new AnimeStudioWriterError('The casting answer had no first frame.');

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -129,6 +129,17 @@ describe('a template on the studio page', () => {
     const frame = screen.getByTestId('clip').parentElement!;
     expect(frame.style.aspectRatio).toBe('9 / 16');
     expect(frame).toHaveClass('max-w-xs');
+  });
+
+  it('says why a scene could not be made in the title, and what to do about it under it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    mocks.answers['GET /api/anime-studio/runs'] = { runs: [RUN] };
+    render(<PortraitsPage />);
+    await screen.findByRole('heading', { level: 2, name: 'Portraits' });
+    mocks.answers['GET /api/anime-studio/runs/run-1'] = { run: { ...RUN, status: 'failed', failureMessage: 'There is nobody in this picture. Try another one. Nothing was charged.' } };
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(within(screen.getByRole('alert')).getByRole('heading')).toHaveTextContent(/^There is nobody in this picture$/);
+    expect(screen.getByRole('alert')).toHaveTextContent('Try another one. Nothing was charged.');
   });
 
   it('says why there is no price, and asks for it again when told to', async () => {

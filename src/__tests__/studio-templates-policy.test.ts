@@ -15,10 +15,32 @@ import {
   animeStudioStartFailure,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
+  studioFailureText,
   studioPath,
   studioSceneShape,
   type AnimeStudioRunView,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+
+describe('the words of a scene that could not be made', () => {
+  it('says what happened, and what to do about it apart from that', () => {
+    expect(studioFailureText('The model refused it. Try another one. Nothing was charged.'))
+      .toEqual({ title: 'The model refused it', body: 'Try another one. Nothing was charged.' });
+    expect(studioFailureText('The model refused it.')).toEqual({ title: 'The model refused it.' });
+    expect(studioFailureText(null)).toEqual({ title: 'This one could not be made.' });
+  });
+
+  it('leaves what was charged out of the title, whatever a template says', () => {
+    const own = STUDIO_RECIPES.flatMap(({ words }) => [...Object.values(words.failures ?? {}), ...Object.values(words.pictureRefusals ?? {})]);
+    expect(own.length).toBeGreaterThan(4);
+    for (const message of own) {
+      const { title, body } = studioFailureText(message);
+      expect(title, message).not.toMatch(/charged/);
+      // Two lines of a phone's title type.
+      expect(title.length, title).toBeLessThanOrEqual(60);
+      expect(body, message).toMatch(/charged/);
+    }
+  });
+});
 
 describe('the templates the engine makes', () => {
   it('each has a name of its own, words for giving it nothing, and something to film from', () => {

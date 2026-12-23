@@ -20,10 +20,14 @@ import {
   TemplateRunStepper,
   TemplateSlotUpload,
 } from '@/components/templates/TemplatePrimitives';
+import { InTheHoodCard } from '@/components/templates/InTheHoodCard';
 import { isStepCutShort, shouldPollTemplateRun, type MediaTemplate, type TemplateRunStep } from '@/components/templates/types';
 
 vi.mock('@/components/templates/anime-studio-poster.webp', () => ({
   default: { src: '/_next/static/media/anime-studio-poster.webp', width: 848, height: 474 },
+}));
+vi.mock('@/components/templates/in-the-hood-poster.webp', () => ({
+  default: { src: '/_next/static/media/in-the-hood-poster.webp', width: 704, height: 880 },
 }));
 
 const template: MediaTemplate = {
@@ -66,6 +70,14 @@ describe('template web primitives', () => {
 
     expect(screen.getByRole('link')).toHaveAttribute('href', '/templates/anime-studio');
     expect(screen.getByRole('img', { name: 'Anime Studio example' })).toHaveAttribute('src', '/_next/static/media/anime-studio-poster.webp');
+  });
+
+  it('shows where the template\'s first film opens on the In the Hood card', () => {
+    render(<InTheHoodCard />);
+
+    const card = screen.getByRole('link', { name: /In the Hood.+Make a clip/ });
+    expect(card).toHaveAttribute('href', '/templates/in-the-hood');
+    expect(screen.getByRole('img', { name: 'In the Hood example' })).toHaveAttribute('src', '/_next/static/media/in-the-hood-poster.webp');
   });
 
   it('says "1 use" for a template used once', () => {
