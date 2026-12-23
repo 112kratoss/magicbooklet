@@ -79,6 +79,10 @@ describe('what the layout assistant\'s model is told, once', () => {
     expect(system).toContain('{"reply": "...", "ops": [...]}');
   });
 
+  it('leaves alone what the report finds that nobody asked about, advice as well as problems', () => {
+    expect(system).toContain('If REPORT shows a problem or a warning the request did not ask about, leave it alone, and mention it in reply only when your change caused it.');
+  });
+
   it('places things as an agent over MCP is told they are placed', () => {
     expect(LAYOUT_ASSISTANT_AXES_WORDS).toBe(LAYOUT_AXES_WORDS);
     expect(system).toContain(LAYOUT_AXES_WORDS);

@@ -136,7 +136,7 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'The open shot is named under REQUEST. "The shot" and "the camera" mean that one unless the creator names another.',
     'One shot: the studio shows the open shot of its scene and cannot open another yet, so you cannot make a new shot or a new scene. Asked for one (a second shot, a close-up as its own shot, a new scene), send no operations for it and say in reply that the studio shows one shot for now, and what you can do in this shot instead (reframe it, move its camera, change its length).',
     `Limits: ${LAYOUT_LIMITS.entitiesPerScene} entities a scene, a shot of ${LAYOUT_LIMITS.shotDurationMinS} to ${LAYOUT_LIMITS.shotDurationMaxS} s. If a request cannot fit, do the nearest thing that does and say what you left out.`,
-    'If REPORT shows a problem the request did not ask about, leave it alone, and mention it in reply only when your change caused it.',
+    'If REPORT shows a problem or a warning the request did not ask about, leave it alone, and mention it in reply only when your change caused it.',
     '',
     'OPERATIONS (name(fields) - what it does; "?" marks a field you may leave out; "id" is an id as above; a..b is a range)',
     ...operationLines(),

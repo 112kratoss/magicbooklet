@@ -182,8 +182,11 @@ function operationsRefusal(errors: Extract<LayoutOpsResult, { kind: 'operations'
   );
 }
 
+/** Subjects one report may be asked to be of; a report on that many still fits its limit. */
+const REPORT_ON_MAX = 20;
+
 /** The end of the line that names the subjects a report left out. */
-const askForSubjects = (shotId: string): string => `get_layout with shot_id ${shotId} and report_on gives theirs`;
+const askForSubjects = (shotId: string): string => `get_layout with shot_id ${shotId} and report_on (up to ${REPORT_ON_MAX} ids) gives theirs`;
 
 /**
  * The reports of these shots, or none. A layout that was saved is saved whatever happens to its
@@ -441,9 +444,6 @@ function outline(scenes: Array<Record<string, unknown>>): string {
   return lines.join('\n');
 }
 
-/** Subjects one report may be asked to be of; a report on that many still fits its limit. */
-const REPORT_ON_MAX = 20;
-
 const getLayoutTool = defineTool({
   name: 'get_layout',
   title: 'Read a layout',
@@ -462,7 +462,7 @@ const getLayoutTool = defineTool({
     marks_of: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(20).optional()
       .describe('Entity ids, for their marks, and shot ids, for their camera keys.'),
     report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
-      .describe(`Entity ids to report on alone, such as the not_shown of a report.`),
+      .describe('Subject ids to report on alone, labelled or not, such as not_shown.'),
   }),
   async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_READ_RATE_LIMIT);

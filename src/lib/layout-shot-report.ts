@@ -482,8 +482,10 @@ export function buildLayoutShotReport(
       if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
         const { x, z } = s.position;
         const by = Math.hypot(Math.max(floor.x[0] - x, x - floor.x[1], 0), Math.max(floor.z[0] - z, z - floor.z[1], 0));
+        // Up to its own half length past the edge it still reaches the floor: a car that drives in.
+        const reach = spec.footprint * e.transform.scale;
         const before = offFloor.get(e.id);
-        if (by > 0.01 && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
+        if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
       }
       maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       const prev = lastPos.get(e.id);
@@ -726,7 +728,7 @@ const f2 = (v: number) => v.toFixed(2).replace(/^0\./, '.').replace(/^-0\./, '-.
 
 /**
  * Compact plain text for a language model: at most LAYOUT_REPORT_RENDER_LIMIT characters per shot. Detail is
- * dropped in steps (fewer samples, then fewer subjects) until the shot fits.
+ * dropped in steps (`renderPlans`) until the shot fits.
  */
 export function renderLayoutReport(report: LayoutShotReport | LayoutShotReport[]): string {
   const reports = Array.isArray(report) ? report : [report];
@@ -739,6 +741,49 @@ export interface RenderedLayoutShot {
   notShown: string[];
 }
 
+/** How much of a report one try at its text gives. */
+interface RenderPlan {
+  /** Moments of the shot. */
+  picks: number;
+  /** Whether each moment has the subject's place on the ground. */
+  pos: boolean;
+  subjects: number;
+  /** Whether the subjects left out are named, or only counted. */
+  leftOutIds: boolean;
+  problems: number;
+  warnings: number;
+}
+
+/**
+ * The plans to try in turn, each giving less than the one before, until the text fits. Detail of the
+ * subjects goes first. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
+ * comes last, is whole. Only a shot with the longest words and every kind of fault gets past that:
+ * it stops naming whom it left out, then gives fewer warnings, then no subjects. A line that gives
+ * fewer messages than its list says so, and no line is cut in two.
+ */
+function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderPlan> {
+  const { problems, warnings } = layoutProblemsAndWarnings(r);
+  let plan: RenderPlan = {
+    picks: 5,
+    pos: true,
+    subjects: Infinity,
+    leftOutIds: true,
+    problems: Math.min(problems.length, LAYOUT_PROBLEMS_PER_REPORT),
+    warnings: Math.min(warnings.length, LAYOUT_PROBLEMS_PER_REPORT),
+  };
+  const less = (change: Partial<RenderPlan>): RenderPlan => (plan = { ...plan, ...change });
+  yield plan;
+  yield less({ pos: false });
+  yield less({ picks: 3 });
+  if (!everyone) yield less({ subjects: 6 });
+  yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
+  if (!everyone) yield less({ subjects: 2 });
+  while (plan.problems > 1) yield less({ problems: plan.problems - 1 });
+  yield less({ leftOutIds: false });
+  while (plan.warnings > 1) yield less({ warnings: plan.warnings - 1 });
+  while (!everyone && plan.subjects > 0) yield less({ subjects: plan.subjects - 1 });
+}
+
 /**
  * One shot's text, and whom it left out. With `only`, it is of those subjects and leaves none out
  * (the report must have been built with them: `includeUnlabelled` for one with no label).
@@ -747,27 +792,15 @@ export interface RenderedLayoutShot {
 export function renderLayoutShot(r: LayoutShotReport, { only, askWords }: { only?: readonly string[]; askWords?: string } = {}): RenderedLayoutShot {
   const report = only ? { ...r, subjects: r.subjects.filter((subject) => only.includes(subject.id)) } : r;
   const limit = only ? LAYOUT_REPORT_ASKED_LIMIT : LAYOUT_REPORT_RENDER_LIMIT;
-  const everyone = Infinity;
-  const plans = [
-    { picks: 5, pos: true, subjects: everyone },
-    { picks: 5, pos: false, subjects: everyone },
-    { picks: 3, pos: false, subjects: everyone },
-    ...(only
-      ? [{ picks: 2, pos: false, subjects: everyone }]
-      : [
-          { picks: 3, pos: false, subjects: 6 },
-          { picks: 2, pos: false, subjects: 4 },
-          { picks: 2, pos: false, subjects: 2 },
-        ]),
-  ];
   let text = '';
-  let shown = everyone;
-  for (const plan of plans) {
+  let shown = 0;
+  for (const plan of renderPlans(report, only !== undefined)) {
     shown = plan.subjects;
-    text = renderShotWith(report, plan.picks, plan.pos, shown, askWords);
+    text = renderShotWith(report, plan, askWords);
     if (text.length <= limit) break;
   }
   return {
+    // No layout the validator takes is known to need the cut: it is what makes the limit a limit.
     text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`,
     notShown: report.subjects.slice(shown).map((subject) => subject.id),
   };
@@ -790,8 +823,8 @@ function pickIndexes(n: number, picks: number): number[] {
   return Array.from({ length: picks }, (_, i) => Math.round((i * (n - 1)) / (picks - 1)));
 }
 
-function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, maxSubjects: number, askWords?: string): string {
-  const idx = pickIndexes(r.times.length, picks);
+function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string): string {
+  const idx = pickIndexes(r.times.length, plan.picks);
   const c = r.camera;
   const lines: string[] = [];
   lines.push(
@@ -803,12 +836,12 @@ function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, ma
   lines.push(
     `CAM moved:${c.moved ? 'yes' : 'no'} travel ${f1(c.travelM)}m turn ${Math.round(c.turnDeg)}° height ${f1(c.heightRangeM[0])}-${f1(c.heightRangeM[1])}m lens ${Math.round(c.focalRangeMm[0])}-${Math.round(c.focalRangeMm[1])}mm`,
   );
-  const shown = r.subjects.slice(0, maxSubjects);
+  const shown = r.subjects.slice(0, plan.subjects);
   for (const s of shown) {
     const parts = idx.map((i) => {
       const x = s.samples[i];
       if (!x) return '-';
-      const pos = withPos
+      const pos = plan.pos
         ? ` (${f1(x.position.x)},${f1(x.position.z)}${x.position.y > 0.05 ? `,y${f1(x.position.y)}` : ''})`
         : '';
       const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)} ${x.facing}` : `off-frame ${x.facing}`;
@@ -817,10 +850,10 @@ function renderShotWith(r: LayoutShotReport, picks: number, withPos: boolean, ma
     lines.push(`${s.label} [${s.id} ${s.assetId}] in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
   }
   const left = r.subjects.slice(shown.length).map((s) => s.id);
-  if (left.length) lines.push(`(+${left.length} more labelled subjects: ${someIds(left)}${askWords ? `. ${askWords}` : ''})`);
+  if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
-  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems) : 'none'}`);
-  if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings)}`);
+  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
+  if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);
   return lines.join('\n');
 }
 
@@ -832,9 +865,12 @@ export function layoutProblemsAndWarnings(r: Pick<LayoutShotReport, 'problems'>)
   };
 }
 
-function messagesOf(found: readonly LayoutProblem[]): string {
-  const more = found.length - LAYOUT_PROBLEMS_PER_REPORT;
-  return `${found.slice(0, LAYOUT_PROBLEMS_PER_REPORT).map((p) => p.message).join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
+/** The first so many of these messages, how many more there are, and where, when the list beside the text has more. */
+function messagesOf(found: readonly LayoutProblem[], most: number, list: 'problems' | 'warnings'): string {
+  const said = found.slice(0, most).map((p) => p.message).join('; ');
+  if (found.length <= most) return said;
+  const listed = found.length > LAYOUT_PROBLEMS_PER_REPORT ? `the first ${LAYOUT_PROBLEMS_PER_REPORT}` : 'them all';
+  return `${said}; and ${found.length - most} more${most < LAYOUT_PROBLEMS_PER_REPORT ? ` (the ${list} list has ${listed})` : ''}`;
 }
 
 /* --------------------------------- utils ----------------------------------- */

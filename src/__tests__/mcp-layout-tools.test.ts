@@ -233,7 +233,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     op: 'add_entity', sceneId: 'sc1', entityId, assetId, x, z, label, ...(y === undefined ? {} : { y }),
   });
   const signs = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i * 1.2, i % 2 ? -10 : -13, `SIGN ${i + 1}`, 3));
-  const street = () => staged(
+  const street = (placed = signs) => staged(
     { op: 'set_environment', sceneId: 'sc1', kit: 'env.cityStreet', lighting: 'night' },
     at('hero', 'vehicle.sedan', 1.9, 0, 'HERO'),
     at('taxi', 'vehicle.sedan', 1.9, -21, 'TAXI'),
@@ -242,7 +242,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     at('car3', 'vehicle.sedan', -1.9, -62, 'CAR 3'),
     { op: 'add_mark', shotId: 'sh1', entityId: 'car1', mark: { time: 8, x: -1.9, z: 6 } },
     at('hydrant', 'prop.fireHydrant', 6.5, -6, 'HYDRANT', 0.2),
-    ...signs,
+    ...placed,
     { op: 'set_camera', shotId: 'sh1', mark: { x: -0.9, y: 0.74, z: 7.1, lookAt: { x: 1.15, y: 1.08, z: 0 }, focalLengthMm: 35 } },
   );
 
@@ -267,7 +267,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     const { report, not_shown: left } = read.data.reports[0] as { report: string; not_shown: string[] };
     expect(left.length).toBeGreaterThan(0);
     const line = report.split('\n').find((words) => words.startsWith('(+'))!;
-    expect(line).toBe(`(+${left.length} more labelled subjects: ${left.join(', ')}. get_layout with shot_id sh1 and report_on gives theirs)`);
+    expect(line).toBe(`(+${left.length} more labelled subjects: ${left.join(', ')}. get_layout with shot_id sh1 and report_on (up to 20 ids) gives theirs)`);
 
     const asked = await call('get_layout', { layout_id: LAYOUT, shot_id: 'sh1', report_on: left });
     const again = asked.data.reports[0] as { report: string; not_shown?: string[] };
@@ -277,6 +277,24 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     for (const id of ['hero', 'taxi']) expect(again.report).not.toContain(`[${id} `);
     // What is wrong with the shot does not depend on whom was asked about.
     expect(asked.data.reports[0].warnings).toEqual(read.data.reports[0].warnings);
+  });
+
+  it('keeps the advice whole in the text of a crowded shot with many problems: it gives fewer of those', async () => {
+    // The same street with its signs in a heap behind the camera, under long labels.
+    const heap = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i === 7 ? 6 : i * 0.6, 12, `NEON SIGN NUMBER ${i + 1} OVER THE NOODLE BAR`));
+    const read = await harness({ doc: street(heap) }).call('get_layout', { layout_id: LAYOUT });
+    const { report, problems, warnings } = read.data.reports[0] as { report: string; problems: { message: string }[]; warnings: { message: string }[] };
+    expect(problems).toHaveLength(12);
+    expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);
+    const lines = report.split('\n');
+    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings[0]!.message}`);
+    expect(warnings[0]!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
+    // The first few problems, whole, and where the rest are.
+    const [, given, more] = /^PROBLEMS: (.*); and (\d+) more \(the problems list has the first 12\)$/u.exec(lines.at(-2)!)!;
+    const said = given!.split('; ');
+    expect(said).toEqual(problems.slice(0, said.length).map((problem) => problem.message));
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.length + Number(more)).toBeGreaterThan(12);
   });
 
   it('gives twenty at once inside a bound, one with no label too, and refuses an id that is not in the shot', async () => {

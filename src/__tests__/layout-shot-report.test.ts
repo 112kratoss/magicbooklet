@@ -11,10 +11,12 @@ import {
   buildLayoutShotReport,
   layoutProblemSubject,
   projectPoint,
+  renderLayoutShot,
   renderLayoutReport,
   sizeFromFill,
   type LayoutProblemKind,
 } from '@/lib/layout-shot-report';
+import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
 import { verticalFov } from '@/vendor/blockout/engine/camera';
 
 // The shot report says what the camera sees without drawing anything (plan decision 4): who is in
@@ -322,6 +324,26 @@ describe('a subject off the floor of its set', () => {
     expect(buildLayoutShotReport(ridden, 'sh1').problems.find((problem) => problem.kind === 'off_floor')!.entityIds).toEqual(['a']);
   });
 
+  it('is not said of a thing with some of itself still over the edge, such as a car that drives in', () => {
+    // The studio's own sample has a sedan that starts a metre past the edge of the street.
+    const sample = buildSampleLayout();
+    for (const { shots } of sample.scenes) for (const shot of shots) expect(buildLayoutShotReport(sample, shot.id).problems, shot.id).toEqual([]);
+
+    const off = (ops: unknown[]) => kinds(build([set('env.cityStreet'), ...ops, wide])).includes('off_floor');
+    // Its own half length is what a sedan may be past the edge (2.4 m), and a person (0.3 m).
+    expect([off([car('a', 1.9, -17.3)]), off([car('a', 1.9, -17.5)])]).toEqual([false, true]);
+    expect([off([car('a', 1.9, -19, { scale: 2 })]), off([car('a', 1.9, -20, { scale: 2 })])]).toEqual([false, true]);
+    expect([off([person('a', 15.2, 0)]), off([person('a', 15.5, 0)])]).toEqual([false, true]);
+  });
+
+  it('is not said where the set does not stand where its measures are true', () => {
+    // No operation moves a set. A document that has one moved is not judged by a floor it has not got.
+    const doc = build([set('env.cityStreet'), car('a', 1.9, -40), wide]);
+    expect(kinds(doc)).toContain('off_floor');
+    doc.scenes[0]!.entities.find((entity) => entity.assetId === 'env.cityStreet')!.transform.position.z = -40;
+    expect(kinds(doc)).not.toContain('off_floor');
+  });
+
   it('stays one line of a size, however many stand off it', () => {
     const doc = build([set('env.alley'), ...Array.from({ length: 40 }, (_, i) => person(`p${i}`, 30 + i, 0, { label: `Someone with a long name, number ${i}` })), wide]);
     const [line] = messages(doc, 'warning').filter((message) => message.startsWith('off the floor'));
@@ -430,5 +452,27 @@ describe('the report as a whole', () => {
     expect(text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
     expect(text).toMatch(/\(\+\d+ more labelled subjects: d-\d+, d-\d+, /);
     expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks entities:30');
+  });
+
+  it('never cuts a line in two, with the longest words a layout takes and every kind of fault in it', () => {
+    const long = (word: string, i: number, length: number) => `${word}-${i}-`.padEnd(length, 'x');
+    const crowd = build([
+      set('env.houseInterior'),
+      // In one heap off the floor, behind the camera, each with a mark at a run it could walk.
+      ...Array.from({ length: 38 }, (_, i) => person(long('p', i, 32), 30, 60 + (i % 3) * 0.2, { label: long('L', i, 40) })),
+      ...Array.from({ length: 14 }, (_, i) => ({ op: 'add_mark', shotId: 'sh1', entityId: long('p', i, 32), mark: { time: 8, x: 32, z: 60, gait: 'run' } })),
+      { op: 'update_shot', shotId: 'sh1', name: 'N'.repeat(60) },
+      cameraAt(0, 1.6, 8, { x: 0, y: 1, z: 0 }),
+    ]);
+    const report = buildLayoutShotReport(crowd, 'sh1');
+    const { text, notShown } = renderLayoutShot(report, { askWords: 'get_layout with shot_id sh1 and report_on (up to 20 ids) gives theirs' });
+    expect(text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
+    expect(text).not.toContain('…');
+    const lines = text.split('\n');
+    expect(lines.at(-2)).toMatch(/^PROBLEMS: L-.* and \d+ more \(the problems list has the first 12\)$/);
+    expect(lines.at(-1)).toMatch(/^WARNINGS \(advice\): off the floor of House interior, .* and 32 more; .*and \d+ more \(the warnings list has the first 12\)$/i);
+    // Whoever the text has no line for is among those it says it left out.
+    expect(notShown).toHaveLength(38 - lines.filter((line) => line.startsWith('L-')).length);
+    expect(text).toContain(`(+${notShown.length} more labelled subjects`);
   });
 });

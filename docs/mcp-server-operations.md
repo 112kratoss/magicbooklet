@@ -918,9 +918,11 @@ order by created_at desc;
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
   that read "PROBLEMS: none". The report of a shot stays under 1,500 characters, so for a crowd it
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
-  under 6,000 characters.
-- **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot, judged by
-  its middle; what flies, rides or is held more than half a metre up is not judged. The floors and
+  under 6,000 characters. Where that is not enough the PROBLEMS line gives fewer messages and says
+  that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
+  more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
+  drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and
   roads are a table (`layout-set-floors.ts`), since the server loads no three.js, and
   `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
   stands in a set are not measured, so nothing says that a car is on the pavement.
