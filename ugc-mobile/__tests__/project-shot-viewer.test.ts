@@ -27,7 +27,9 @@ describe('the address of a shot', () => {
     expect(projectShotHref(project({ sourceType: 'owner-post' }), 0)).toBe(`/post/shots/${POST}?shot=1&own=1`);
     expect(projectShotHref(project({ isNsfw: true }), 0)).toBe(`/post/shots/${POST}?shot=1&uncovered=1`);
     // And from which delivery of a feed, for what is done there to count.
-    expect(projectShotHref(project(), 0, '4711')).toBe(`/post/shots/${POST}?shot=1&delivery=4711`);
+    expect(projectShotHref(project(), 0, { deliveryId: '4711' })).toBe(`/post/shots/${POST}?shot=1&delivery=4711`);
+    // And from which page, for a share of it to count there.
+    expect(projectShotHref(project(), 0, { deliveryId: '4711', surface: 'feed' })).toBe(`/post/shots/${POST}?shot=1&delivery=4711&surface=feed`);
     expect(shotSharePath(POST, 2)).toBe(`/showcase/${POST}?shot=3`);
   });
 });

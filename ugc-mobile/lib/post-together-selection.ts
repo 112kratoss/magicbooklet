@@ -82,6 +82,14 @@ export function clearPostTogetherSelection() {
   if (selection !== NOTHING_CHOSEN) setSelection(NOTHING_CHOSEN);
 }
 
+/**
+ * Ends the choice a project was made of, and no other: one changed since, or one that has nothing to
+ * do with it (a project started from New Post), is still its creator's.
+ */
+export function endPostTogetherSelectionOf(ids: readonly string[]) {
+  if (ids.length > 0 && ids.length === selection.ids.length && ids.every((id, index) => id === selection.ids[index])) clearPostTogetherSelection();
+}
+
 export function usePostTogetherSelection(): PostTogetherSelection {
   const state = useSyncExternalStore(subscribe, readSelection, readSelection);
   return useMemo(

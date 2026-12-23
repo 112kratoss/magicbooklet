@@ -90,6 +90,17 @@ export function projectPromptTitle(shots: readonly ProjectShotOfRecipe[], modelL
   return [`Shots ${listed}`, models].filter(Boolean).join(' · ');
 }
 
+/**
+ * Whether a recipe is a project's, by the names of its prompts (`projectPromptTitle`): what a version
+ * someone took still says of itself once its post is gone. A post of several names each by its model.
+ */
+export function isProjectRecipe(
+  items: readonly { type?: string | null; title?: string | null; scope?: { kind: string } | null }[] | null | undefined,
+): boolean {
+  const prompts = (items ?? []).filter((item) => item.type === 'prompt' && item.scope?.kind === 'media');
+  return prompts.length > 0 && prompts.every((item) => /^Shots? \d/.test(item.title ?? ''));
+}
+
 /** "0:08", "2:57", "1:02:03"; empty where the length is unknown. */
 export function clipLengthLabel(seconds: number | null | undefined): string {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return '';

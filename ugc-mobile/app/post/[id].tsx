@@ -534,6 +534,7 @@ export default function PostScreen() {
       }}
       onShare={() => void shareItem()}
       saveLoading={isSaving}
+      shareSurface="detail-page"
       topInset={topInset}
       width={detailsWidth}
     />

@@ -1,6 +1,7 @@
 import type { ImmersivePreviewItem } from './immersive-preview-view-model';
 import type { ShotFrame } from './post-project-policy/post-project-policy';
 import { SHOT_PARAM, SHOTS_SHOWN_FIRST } from './post-project-policy/project-page';
+import type { GenerationShareSourceSurface } from './types';
 
 /**
  * A project's shot, full screen (owner, 2026-12-23): where it opens, how its grid is laid out, and
@@ -11,8 +12,12 @@ import { SHOT_PARAM, SHOTS_SHOWN_FIRST } from './post-project-policy/project-pag
 export function projectShotHref(
   item: Pick<ImmersivePreviewItem, 'showcasePostId' | 'sourceType' | 'isNsfw'>,
   index: number,
-  /** The feed's delivery it was opened from, which what is done there counts for. */
-  deliveryId?: string | null,
+  { deliveryId, surface }: {
+    /** The feed's delivery it was opened from, which what is done there counts for. */
+    deliveryId?: string | null;
+    /** The page it was opened from, which a share of it is counted for. */
+    surface?: GenerationShareSourceSurface;
+  } = {},
 ): string {
   const params = [
     `${SHOT_PARAM}=${index + 1}`,
@@ -20,8 +25,16 @@ export function projectShotHref(
     ...(item.sourceType === 'owner-post' ? ['own=1'] : []),
     ...(item.isNsfw ? ['uncovered=1'] : []),
     ...(deliveryId ? [`delivery=${encodeURIComponent(deliveryId)}`] : []),
+    ...(surface ? [`surface=${surface}`] : []),
   ];
   return `/post/shots/${encodeURIComponent(item.showcasePostId ?? '')}?${params.join('&')}`;
+}
+
+const SHOT_SURFACES: readonly GenerationShareSourceSurface[] = ['showcase-reel', 'feed', 'creator-profile', 'my-creations', 'detail-page'];
+
+/** The page an address says its shot was opened from; one that names none is a link, to the post's own page. */
+export function readShotSurface(value: string | null): GenerationShareSourceSurface {
+  return SHOT_SURFACES.find((surface) => surface === value) ?? 'detail-page';
 }
 
 /** The web's address of one shot, for Share: the page opens on it, in the app where it is installed. */

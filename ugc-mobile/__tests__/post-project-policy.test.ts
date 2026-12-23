@@ -6,6 +6,7 @@ import {
   normalizeShotTitle,
   PROJECT_MAX_SHOTS,
   projectChipLabel,
+  isProjectRecipe,
   projectCreateFields,
   projectOfMedia,
   projectPromptTitle,
@@ -74,6 +75,19 @@ describe('the name of a prompt in the recipe', () => {
     expect(projectPromptTitle([2, 3, 8].map((index) => ({ index, title: 'x' })), ['Kling 4.5'])).toBe('Shots 3, 4 and 9 · Kling 4.5');
     expect(projectPromptTitle(Array.from({ length: 12 }, (_, index) => ({ index, title: null })), ['Kling 4.5']))
       .toBe('Shots 1, 2, 3, 4, 5 and 7 more · Kling 4.5');
+  });
+
+  it('says of the recipe that it is a project’s', () => {
+    const media = { kind: 'media', mediaKeys: ['a'] };
+    const prompts = [[0], [1, 2]].map((places) => ({ type: 'prompt', scope: media, title: projectPromptTitle(places.map((index) => ({ index, title: null })), ['Kling 4.5']) }));
+    expect(isProjectRecipe(prompts)).toBe(true);
+    // Its creator's own notes beside them change nothing.
+    expect(isProjectRecipe([...prompts, { type: 'note', scope: null, title: 'How it was cut' }])).toBe(true);
+    // A post of several names its prompts by their model, and an ordinary recipe is for no media.
+    expect(isProjectRecipe([{ type: 'prompt', scope: media, title: 'Exact prompt · Kling 4.5' }])).toBe(false);
+    expect(isProjectRecipe([{ type: 'prompt', scope: null, title: 'Shot 1' }])).toBe(false);
+    expect(isProjectRecipe([])).toBe(false);
+    expect(isProjectRecipe(undefined)).toBe(false);
   });
 });
 

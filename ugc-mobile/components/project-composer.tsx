@@ -27,6 +27,7 @@ import { showConfirmDialog, showMessageDialog } from '@/lib/dialog';
 import { env } from '@/lib/env';
 import { haptic } from '@/lib/haptics';
 import { useLeaveGuard } from '@/lib/leave-guard';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { CloseGlyph } from '@/lib/platform-glyphs';
 import { createPostUnderKey } from '@/lib/post-create-key';
 import { BODY_MAX_LENGTH, TITLE_MAX_LENGTH } from '@/lib/post-new-view-model';
@@ -54,7 +55,7 @@ import {
   type ProjectDraftShot,
 } from '@/lib/post-project-policy/project-draft';
 import { POST_VISIBILITY_WORDS, type PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
-import { clearPostTogetherSelection } from '@/lib/post-together-selection';
+import { endPostTogetherSelectionOf } from '@/lib/post-together-selection';
 import { sendWithPublicIdentity } from '@/lib/public-identity-prompt';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { shareLinkContent } from '@/lib/share-sheet-content';
@@ -115,10 +116,12 @@ export function leaveProjectComposer(isEdit: boolean) {
   else router.replace((isEdit ? '/(tabs)/profile?tab=posts' : '/(tabs)/profile?tab=creations') as never);
 }
 
-export function ProjectComposer({ initialShots, initialLeftOut = [], editing, address, onReload }: {
+export function ProjectComposer({ initialShots, initialLeftOut = [], chosen = [], editing, address, onReload }: {
   initialShots: ProjectDraftShot[];
   /** The creations chosen in the library that a project cannot hold. */
   initialLeftOut?: LeftOutCreation[];
+  /** The creations it was opened on, in the order chosen. */
+  chosen?: readonly string[];
   editing: ProjectEditing | null;
   /** The address it was opened on: a sign-in made over it comes back to it. */
   address: string;
@@ -164,7 +167,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
   const [isHeld, setIsHeld] = useState(false);
   const [saving, setSaving] = useState(false);
   // Saved, and on the way to the next screen: the button stays held.
-  const [done, setDone] = useState(false);
+  const [landed, setLanded] = useState<SaveAnswer | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [isReloading, setIsReloading] = useState(false);
   // One key per project made, kept across retries (`lib/post-create-key.ts`).
@@ -177,6 +180,7 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
     return () => { isHere.current = false; };
   }, []);
 
+  const done = landed !== null;
   const busy = saving || done;
   // Signed out under it: the work stays as it is until its account is back.
   const locked = busy || !user;
@@ -189,12 +193,17 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
     // The dialog's two buttons share its width: the website's "Leave without saving" was cut short in it.
     const answer = showConfirmDialog(saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, confirmLabel: 'Leave', destructive: true });
     asked.current = answer;
-    // The library's picks end with the project being made of them: chosen still, they would make a second.
-    if (saving && !editing) void answer.then((leaves) => { if (leaves) clearPostTogetherSelection(); });
     return answer;
   });
-  /** Whether its creator has gone, or chose to just now: a question still up is answered first. */
-  const hasLeft = async () => (await asked.current) || !isHere.current;
+  /**
+   * Whether its creator has gone, or chose to just now: a question still up is answered first, and
+   * one asked in its place since (a session that ends moves the app on, which asks again).
+   */
+  const hasLeft = async (): Promise<boolean> => {
+    const question = asked.current;
+    if (await question) return true;
+    return question === asked.current ? !isHere.current : hasLeft();
+  };
 
   // ─── The shots ─────────────────────────────────────────────────────────────
   const change = useCallback((said: string, now: ShotsChange, undo: ShotsChange) => {
@@ -298,6 +307,10 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
       // The feed lanes are not read again for an edit: their copy is brought up to date, or leaves
       // if the project is no longer public.
       void applyEditedPostToShowcaseFeedLanes(queryClient, api, editing.postId, words.visibility);
+    } else {
+      // The library's choice stays for a Back from here, and for a save that fails after one. It ends
+      // with the project made of it: chosen still, it would make a second.
+      endPostTogetherSelectionOf(chosen);
     }
     const left = await hasLeft();
     // Said wherever its creator is by now: it did not end as they asked.
@@ -307,11 +320,12 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
     // They chose Leave: there is nothing left to do here.
     if (left) return;
     haptic.success();
-    setDone(true);
     leaving.current = true;
+    setLanded(answer);
+  };
+
+  const goOn = async (answer: SaveAnswer) => {
     if (!editing) {
-      // The library's picks, kept for a Back from here, end with the project they made.
-      clearPostTogetherSelection();
       router.replace({
         pathname: '/(tabs)/profile',
         params: {
@@ -336,6 +350,15 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], editing, ad
     }
     leaveProjectComposer(true);
   };
+  // Once nothing stands over the editor. A save of many shots leaves time to open another page, from a
+  // notification, and going on or back acts on the page in front.
+  const isFocused = useIsFocused();
+  const wentOn = useRef(false);
+  useEffect(() => {
+    if (!landed || !isFocused || wentOn.current) return;
+    wentOn.current = true;
+    void goOn(landed);
+  });
 
   const send = (cut: Exclude<typeof cutOfSave, undefined>): Promise<SaveAnswer> => {
     if (editing) {

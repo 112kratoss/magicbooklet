@@ -82,7 +82,7 @@ let tree: renderer.ReactTestRenderer;
 const onClose = vi.fn();
 const onIndexChange = vi.fn();
 const viewer = (initialIndex: number, over: Partial<React.ComponentProps<typeof ShotViewer>> = {}) => (
-  <ShotViewer project={project()} shots={shots} initialIndex={initialIndex} onClose={onClose} onIndexChange={onIndexChange} {...over} />
+  <ShotViewer project={project()} shots={shots} initialIndex={initialIndex} surface="showcase-reel" onClose={onClose} onIndexChange={onIndexChange} {...over} />
 );
 function open(initialIndex: number, over: Partial<ImmersivePreviewItem> = {}, props: Partial<React.ComponentProps<typeof ShotViewer>> = {}) {
   act(() => { tree = renderer.create(viewer(initialIndex, { project: project(over), ...props })); });
@@ -190,7 +190,7 @@ describe('a shot, full screen', () => {
     expect(all('icon-button').map((node) => node.props.label)).toEqual(['Back to the project']);
     act(() => tree.unmount());
     // Their public one has a link, opened from Profile too (review of #1169, finding 16).
-    open(1, { sourceType: 'owner-post', source: 'profile-posts' });
+    open(1, { sourceType: 'owner-post', source: 'profile-posts' }, { surface: 'my-creations' });
     await share();
     expect(JSON.stringify(state.share.mock.lastCall)).toContain(`/showcase/${POST}?shot=2&s=my-creations`);
   });
@@ -199,7 +199,7 @@ describe('a shot, full screen', () => {
   it('counts a share and a started remix for the project, and for the feed that dealt it', async () => {
     open(1, {}, { deliveryId: '4711' });
     // Signing in on the way comes back to the same address, that feed with it.
-    expect(state.returnTo).toBe(`/post/shots/${POST}?shot=2&delivery=4711`);
+    expect(state.returnTo).toBe(`/post/shots/${POST}?shot=2&delivery=4711&surface=showcase-reel`);
     await share();
     expect(state.api.shareShowcasePost.mock.calls).toEqual([[POST, { sourceSurface: 'showcase-reel' }]]);
     act(() => { state.onRemixStarted!(); });
@@ -209,10 +209,13 @@ describe('a shot, full screen', () => {
     act(() => tree.unmount());
     vi.clearAllMocks();
 
-    // From a link there was no feed. A sheet put away shared nothing, and Android cannot say.
-    open(1);
+    // From a creator's page there was no feed, and the share is that page's, in its link too
+    // (second look, finding 7). A sheet put away shared nothing, and Android cannot say.
+    open(1, {}, { surface: 'creator-profile' });
     act(() => { state.onRemixStarted!(); });
     await share();
+    expect(state.api.shareShowcasePost.mock.calls).toEqual([[POST, { sourceSurface: 'creator-profile' }]]);
+    expect(JSON.stringify(state.share.mock.calls.at(-1))).toContain('s=creator-profile');
     expect(state.api.recordShowcaseFeedEvent).not.toHaveBeenCalled();
     expect(state.api.shareShowcasePost).toHaveBeenCalledOnce();
     state.share.mockResolvedValueOnce({ action: 'dismissedAction' });
@@ -285,7 +288,7 @@ describe('a shot, full screen', () => {
     expect(all('status-bar')).toHaveLength(1);
     expect(state.barSurface).toHaveBeenLastCalledWith('dark');
     state.isFocused = false;
-    act(() => { tree.update(<ShotViewer project={project()} shots={shots} initialIndex={0} onClose={onClose} />); });
+    act(() => { tree.update(viewer(0)); });
     expect(all('status-bar')).toHaveLength(0);
     expect(state.barSurface).toHaveBeenLastCalledWith(null);
   });
@@ -294,7 +297,7 @@ describe('a shot, full screen', () => {
     open(2);
     act(() => { vi.runAllTimers(); });
     state.window = { width: 700, height: 900, fontScale: 1, scale: 3 };
-    act(() => { tree.update(<ShotViewer project={project()} shots={shots} initialIndex={2} onClose={onClose} onIndexChange={onIndexChange} />); });
+    act(() => { tree.update(viewer(2)); });
     expect(state.scrollToOffset).toHaveBeenCalledWith({ offset: 1400, animated: false });
   });
 });

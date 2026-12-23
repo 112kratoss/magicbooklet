@@ -159,6 +159,7 @@ export default function ProjectScreen() {
       key={`${account}:${chosen!.join(',')}`}
       initialShots={(draftQuery.data?.items ?? []).map(draftShot)}
       initialLeftOut={draftQuery.data?.leftOut}
+      chosen={chosen!}
       editing={null}
       address={address}
     />

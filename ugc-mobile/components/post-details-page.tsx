@@ -42,6 +42,7 @@ import {
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { formatLockedBundleFacts, formatPostResourceBundleCountSummary } from '@/lib/post-resource-bundle-view-model';
 import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
+import type { GenerationShareSourceSurface } from '@/lib/types';
 import { useAppTheme } from '@/lib/theme-context';
 import { useBundleUnlock } from '@/lib/use-bundle-unlock';
 import { usePostGenerationSetup } from '@/lib/use-post-generation-setup';
@@ -93,6 +94,7 @@ export function PostDetailsPage({
   parts = Number.POSITIVE_INFINITY,
   remixLoading,
   saveLoading,
+  shareSurface,
   sideInsets = NO_SIDE_INSETS,
   topInset,
   width,
@@ -137,6 +139,8 @@ export function PostDetailsPage({
   parts?: number;
   remixLoading?: boolean;
   saveLoading: boolean;
+  /** What a share made on this page counts for, where the item's source does not say: a post's own page. */
+  shareSurface?: GenerationShareSourceSurface;
   /**
    * The window's side insets the page spans (W8): its header and text keep
    * clear of them. None where the page stands inside them already (the reel's
@@ -631,7 +635,7 @@ export function PostDetailsPage({
         ) : null}
 
         {actionsDrawn && project ? (
-          <ProjectShots active={active} item={item} width={width - PAGE_MARGIN * 2 - sideInsets.left - sideInsets.right} />
+          <ProjectShots active={active} item={item} shareSurface={shareSurface} width={width - PAGE_MARGIN * 2 - sideInsets.left - sideInsets.right} />
         ) : null}
 
         {actionsDrawn && initialSection === 'story' && captionText ? (

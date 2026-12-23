@@ -27,7 +27,7 @@ const state = vi.hoisted(() => ({
   invalidated: vi.fn(async () => undefined),
   invalidatedEdit: vi.fn(async () => undefined),
   lanes: vi.fn(async () => undefined),
-  clearSelection: vi.fn(),
+  isFocused: true,
   pickMediaList: vi.fn(),
   uploadPickedMedia: vi.fn(),
 }));
@@ -39,6 +39,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => state.params,
 }));
 vi.mock('@/lib/navigation-hooks', () => ({
+  useIsFocused: () => state.isFocused,
   useNavigation: () => state.navigation,
   usePreventRemove: (prevent: boolean, callback: (event: { data: { action: unknown } }) => void) => {
     state.navigation.prevent = prevent;
@@ -87,7 +88,6 @@ vi.mock('@/lib/dialog', () => ({ showConfirmDialog: state.confirm, showMessageDi
 vi.mock('@/lib/env', () => ({ env: { siteUrl: 'https://example.test' } }));
 vi.mock('@/lib/creation-publish', () => ({ invalidatePostCaches: state.invalidated, invalidateEditedPostCaches: state.invalidatedEdit, MATURE_POST_LABEL: 'Mature', MATURE_POST_DETAIL: 'Covered' }));
 vi.mock('@/lib/showcase-feed-lane-refresh', () => ({ applyEditedPostToShowcaseFeedLanes: state.lanes }));
-vi.mock('@/lib/post-together-selection', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/post-together-selection')>(), clearPostTogetherSelection: state.clearSelection }));
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 390, inset: 0 }) }));
 vi.mock('@/lib/media', () => ({
   assetDurationSeconds: (ms: number) => ms / 1000,
@@ -100,6 +100,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import ProjectScreen from '@/app/post/project';
 import { ApiError } from '@/lib/api-client';
+import { clearPostTogetherSelection, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
 import type { FinalCutHandle } from '@/lib/use-final-cut';
 import { registerPublicIdentityPresenter } from '@/lib/public-identity-prompt';
 
@@ -161,6 +162,11 @@ const list = () => one('shot-list').props as unknown as List;
 const shots = () => (all('shot-list').length > 0 ? list().shots.map(({ key, title }) => (title ? `${key}:${title}` : key)) : []);
 const standing = () => tree.root.findAll((node) => String(node.type) === 'app-text' && node.props.testID === 'project-standing')[0]!.props.children as string;
 const undoBar = () => tree.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'undo-bar')[0];
+/** What is chosen in the library, which the editor is opened from. */
+let library: PostTogetherSelection;
+let shelf: renderer.ReactTestRenderer;
+function Library() { library = usePostTogetherSelection(); return null; }
+const choose = (...ids: string[]) => { for (const id of ids) act(() => library.toggle(id)); };
 const failure = () => all('status-block')[0]?.props as { title: string; body: string } | undefined;
 const sentForm = (call = 0) => Object.fromEntries((state.api.createPost.mock.calls[call]![0] as FormData).entries()) as Record<string, string>;
 const cut = () => one('final-cut').props.finalCut as unknown as FinalCutHandle;
@@ -176,6 +182,8 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   state.user = { id: 'creator-1' };
   state.platform.OS = 'ios';
+  state.isFocused = true;
+  act(() => { shelf = renderer.create(<Library />); });
   state.router.canGoBack.mockReturnValue(true);
   state.confirm.mockResolvedValue(true);
   state.api.getPostCreationDraft.mockImplementation(async (ids: string[]) => ({ success: true, items: ids.map((id) => item(id)), suggestedTitle: '' }));
@@ -183,7 +191,7 @@ beforeEach(() => {
   state.api.createPost.mockResolvedValue({ success: true, postId: POST, visibility: 'public' });
   state.api.saveProject.mockResolvedValue({ success: true, postId: POST, visibility: 'private' });
 });
-afterEach(() => { act(() => tree.unmount()); client.clear(); });
+afterEach(() => { act(() => { tree.unmount(); clearPostTogetherSelection(); shelf.unmount(); }); client.clear(); });
 
 describe('making a project', () => {
   it('opens on the chosen creations in their order, asked for as a project’s', async () => {
@@ -206,6 +214,7 @@ describe('making a project', () => {
   });
 
   it('sends the whole project under one key, and goes to it', async () => {
+    choose(A, B);
     await open({ generationIds: `${A},${B}` });
     write('Title', 'King of Anime');
     write('Story', '  How it was made ');
@@ -226,7 +235,7 @@ describe('making a project', () => {
       isNsfw: 'false',
     });
     expect(state.api.createPost.mock.calls[0]![1]).toMatch(/^[0-9a-f-]{36}$/);
-    expect(state.clearSelection).toHaveBeenCalledOnce();
+    expect(library).toMatchObject({ active: false, ids: [] });
     expect(state.router.replace).toHaveBeenCalledWith({ pathname: '/(tabs)/profile', params: { tab: 'posts', postId: POST, published: '1' } });
   });
 
@@ -701,14 +710,99 @@ describe('leaving the editor', () => {
     expect(state.router.replace).not.toHaveBeenCalled();
   });
 
-  // Finding 8: they made a second project while the first was saved, and creations chosen since were let go.
-  it('ends the library’s picks as a project being made of them is left, and none chosen since', async () => {
+  // Second look, finding 1: the choice went as Leave was pressed, and a save that then failed left neither it nor the project.
+  it('leaves the library its choice until the project made of it is saved', async () => {
+    choose(B, A);
+    const failed = await askWhileSaving({ generationIds: `${B},${A}` });
+    await failed.answer(true);
+    goAway();
+    await failed.fails();
+    expect(state.message).toHaveBeenCalledWith(expect.objectContaining({ title: 'Your project was not saved' }));
+    expect(library.ids).toEqual([B, A]);
+    act(() => tree.unmount());
+
+    // One that lands once they have left ends it: chosen still, it would make a second.
+    const late = await askWhileSaving({ generationIds: `${B},${A}` });
+    await late.answer(true);
+    goAway();
+    await late.lands();
+    expect(library).toMatchObject({ active: false, ids: [] });
+  });
+
+  // Finding 8, and its other half: a project made from New Post ended a choice it had nothing to do with.
+  it('never ends a choice the project was not made of', async () => {
+    choose(A);
     const making = await askWhileSaving({ generationIds: A });
-    expect(state.clearSelection).not.toHaveBeenCalled();
     await making.answer(true);
-    expect(state.clearSelection).toHaveBeenCalledOnce();
+    goAway();
+    choose(B);
     await making.lands();
-    expect(state.clearSelection).toHaveBeenCalledOnce();
+    expect(library.ids).toEqual([A, B]);
+    act(() => tree.unmount());
+
+    state.api.createPost.mockResolvedValue({ success: true, postId: POST, visibility: 'public' });
+    await open({ generationIds: C });
+    write('Title', 'King of Anime');
+    await pressSave();
+    expect(state.router.replace).toHaveBeenCalledOnce();
+    expect(library.ids).toEqual([A, B]);
+  });
+
+  // Second look, finding 3: a session that ends moves the app on, which asks again in the first question's place.
+  it('waits for a question asked since as well, before it says how the save ended', async () => {
+    const saving = await askWhileSaving({ postId: POST });
+    await saving.fails();
+    let answerAgain: (leaves: boolean) => void = () => undefined;
+    state.confirm.mockImplementation(() => new Promise((resolve) => { answerAgain = resolve; }));
+    await leave();
+    // The dialog answers the question it replaced.
+    await saving.answer(false);
+    expect(failure()).toBeUndefined();
+    await act(async () => answerAgain(true));
+    await settle();
+    expect(state.message).toHaveBeenCalledWith({ title: 'Your project was not saved', message: 'The connection was lost.' });
+  });
+});
+
+// Second look, finding 4: a page opened over the editor, from a notification, was turned into Profile, or closed.
+describe('a save that lands under another screen', () => {
+  const show = async (isFocused: boolean) => {
+    state.isFocused = isFocused;
+    act(() => { tree.update(screen()); });
+    await settle();
+  };
+  const saveUnder = async (params: Record<string, string>) => {
+    let land: (answer: unknown) => void = () => undefined;
+    (params.postId ? state.api.saveProject : state.api.createPost).mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+    await open(params);
+    write('Title', 'King of Anime, part 1');
+    await pressSave();
+    await show(false);
+    await act(async () => { land({ success: true, postId: POST, visibility: 'public' }); });
+    await settle();
+  };
+
+  it('goes to the new project once the editor is in front again', async () => {
+    await saveUnder({ generationIds: A });
+    expect(state.router.replace).not.toHaveBeenCalled();
+    // Saved: there is nothing left to press, or to lose.
+    expect(save()).toMatchObject({ disabled: true, loading: true });
+    expect(state.navigation.prevent).toBe(false);
+    await show(true);
+    expect(state.router.replace).toHaveBeenCalledWith({ pathname: '/(tabs)/profile', params: { tab: 'posts', postId: POST, published: '1' } });
+    await show(false);
+    await show(true);
+    expect(state.router.replace).toHaveBeenCalledOnce();
+  });
+
+  it('shares an edited one, and closes the editor, from the editor', async () => {
+    state.share.mockResolvedValue({ action: 'sharedAction' });
+    await saveUnder({ postId: POST, shareAfterPublish: '1' });
+    expect(state.share).not.toHaveBeenCalled();
+    expect(state.router.back).not.toHaveBeenCalled();
+    await show(true);
+    expect(state.share).toHaveBeenCalledOnce();
+    expect(state.router.back).toHaveBeenCalledOnce();
   });
 });
 

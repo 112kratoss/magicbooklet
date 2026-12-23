@@ -20,18 +20,21 @@ import {
 import { handOverUncoveredProject, projectShotHref, shotGrid, shotsShownFirst, type ShotGrid } from '@/lib/project-shot-viewer';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
-import type { ShowcaseMediaItem } from '@/lib/types';
+import type { GenerationShareSourceSurface, ShowcaseMediaItem } from '@/lib/types';
 import { seedProject, useProjectShots } from '@/lib/use-project-shots';
+import { getViewerShareSourceSurface } from '@/lib/viewer-actions';
 
 /**
  * What a project was made of (owner, 2026-12-23), on its Details page: every shot in play order,
  * numbered, with its title and model. A press opens the shot full screen, where it plays with what
  * it was made with, its exact prompt and a Remix of its own (`app/post/shots/[id].tsx`).
  */
-export function ProjectShots({ item, active, width }: {
+export function ProjectShots({ item, active, shareSurface, width }: {
   item: ImmersivePreviewItem;
   /** Whether the page is the one on screen: its shots are read then, and not for a reel's next slide. */
   active: boolean;
+  /** The page they are on, where it is not the one its item came from (a post's own page). */
+  shareSurface?: GenerationShareSourceSurface;
   /** The column the grid is drawn in. */
   width: number;
 }) {
@@ -52,7 +55,10 @@ export function ProjectShots({ item, active, width }: {
     if (!project) return;
     if (project.isNsfw) handOverUncoveredProject(project);
     else seedProject(queryClient, project, user?.id);
-    router.push(projectShotHref(project, index, item.recommendation?.deliveryId) as never);
+    router.push(projectShotHref(project, index, {
+      deliveryId: item.recommendation?.deliveryId,
+      surface: shareSurface ?? getViewerShareSourceSurface(item.source),
+    }) as never);
   };
 
   return (
@@ -63,7 +69,9 @@ export function ProjectShots({ item, active, width }: {
           {shotCountLabel(total)}
         </Text>
       </View>
-      {read.failed ? (
+      {read.withdrawn ? (
+        <AppText variant="bodySm" color="muted">These shots are no longer on show.</AppText>
+      ) : read.failed ? (
         <View style={{ gap: 10 }}>
           <AppText variant="bodySm" color="muted">Could not load the shots. Check your connection, then try again.</AppText>
           <SecondaryButton label="Try again" loading={read.retrying} loadingLabel="Loading…" onPress={read.retry} />

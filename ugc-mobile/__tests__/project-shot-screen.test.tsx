@@ -47,6 +47,7 @@ import ProjectShotScreen from '../app/post/shots/[id]';
 import { ApiError } from '@/lib/api-client';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { forgetUncoveredProject, handOverUncoveredProject } from '@/lib/project-shot-viewer';
+import { projectQueryKey } from '@/lib/use-project-shots';
 
 /** The screen of one shot (owner, 2026-12-23): what it reads, and where it goes when there is none. */
 
@@ -154,10 +155,61 @@ describe('the screen of a shot', () => {
     expect(all('redirect')[0]!.props.href).toBe(`/post/${POST}`);
   });
 
-  it('hands on the feed that dealt the project, for what is done from a shot', async () => {
+  it('hands on the feed that dealt the project and the page it was opened from, for what is done from a shot', async () => {
     state.auth.api.getShowcasePost.mockResolvedValue(answer());
-    await open({ shot: '2', delivery: '4711' });
-    expect(all('viewer')[0]!.props.deliveryId).toBe('4711');
+    await open({ shot: '2', delivery: '4711', surface: 'feed' });
+    expect(all('viewer')[0]!.props).toMatchObject({ deliveryId: '4711', surface: 'feed' });
+    act(() => tree.unmount());
+    // Any other word is no page of ours: a link is a page's.
+    await open({ shot: '2', surface: 'elsewhere' });
+    expect(all('viewer')[0]!.props).toMatchObject({ deliveryId: null, surface: 'detail-page' });
+  });
+
+  // Second look, finding 2: the copy its page had read was drawn over the server's answer, on Android too.
+  it.each([
+    ['covered as mature', () => Promise.resolve(answer({ isNsfw: true, mediaItems: [], projectShots: undefined }))],
+    ['made private or deleted', () => Promise.reject(new ApiError('Not found', 404))],
+  ])('shows nothing kept from before of a project %s since', async (_name, given) => {
+    state.auth.api.getShowcasePost.mockResolvedValue(answer());
+    await open({ shot: '2' });
+    expect(all('viewer')).toHaveLength(1);
+    act(() => tree.unmount());
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    state.auth.api.getShowcasePost.mockImplementation(given);
+    await open({ shot: '2' });
+    expect(all('viewer')).toHaveLength(0);
+    expect(all('redirect')[0]!.props.href).toBe(`/post/${POST}`);
+  });
+
+  // Seen on the iPhone: the post's page had an older copy of its own and went on to the reel, which no
+  // longer has the project and opened on somebody else's post.
+  it('goes back to the page it was pressed on, which says what became of the project', async () => {
+    state.auth.api.getShowcasePost.mockResolvedValue(answer());
+    await open({ shot: '2', surface: 'feed' });
+    act(() => tree.unmount());
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    state.auth.api.getShowcasePost.mockRejectedValue(new ApiError('Not found', 404));
+    state.isFocused = false;
+    await open({ shot: '2', surface: 'feed' });
+    expect(all('viewer')).toHaveLength(0);
+    expect(all('redirect')).toHaveLength(0);
+    // Not from under another screen: going back closes the one in front.
+    expect(state.router.back).not.toHaveBeenCalled();
+    state.isFocused = true;
+    act(() => { tree.update(screen()); });
+    expect(state.router.back).toHaveBeenCalledOnce();
+    expect(state.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('goes on showing what was read when the connection is what failed', async () => {
+    client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    state.auth.api.getShowcasePost.mockResolvedValue(answer());
+    await open({ shot: '2' });
+    act(() => tree.unmount());
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    state.auth.api.getShowcasePost.mockRejectedValue(new Error('offline'));
+    await open({ shot: '2' });
+    expect(all('viewer')).toHaveLength(1);
   });
 });
 
@@ -194,6 +246,18 @@ describe('a mature project uncovered on its page', () => {
     state.isFocused = true;
     act(() => { tree.update(screen()); });
     expect(state.router.back).toHaveBeenCalledOnce();
+  });
+
+  // Second look, finding 2: covered under another screen, it was drawn again from a copy read before it was mature.
+  it('is not drawn again from an older copy', async () => {
+    client.setQueryData(projectQueryKey(POST, 'viewer-1', false), { id: POST, showcasePostId: POST, projectShots: shots });
+    await openUncovered();
+    state.isFocused = false;
+    act(() => { tree.update(screen()); });
+    act(() => { state.appState!('background'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(all('viewer')).toHaveLength(0);
+    expect(state.auth.api.getShowcasePost).not.toHaveBeenCalled();
   });
 
   // Finding 19: each shot opened began ten more.

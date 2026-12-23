@@ -6,18 +6,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ShotGround, ShotViewer } from '@/components/shot-viewer';
 import { AppText, IconButton, SecondaryButton } from '@/components/ui';
-import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { readCachedProfile } from '@/lib/immersive-preview-source-data';
 import { useIsFocused } from '@/lib/navigation-hooks';
-import { IncompleteAnswerError, retryUnlessRefused } from '@/lib/one-time-post-read';
+import { retryUnlessRefused } from '@/lib/one-time-post-read';
 import { BackGlyph } from '@/lib/platform-glyphs';
 import { readShotParam } from '@/lib/post-project-policy/project-page';
 import { getProfileHandle } from '@/lib/profile-view-model';
-import { forgetUncoveredProject, readUncoveredProject, SHOT_BAR_HEIGHT } from '@/lib/project-shot-viewer';
+import { forgetUncoveredProject, readShotSurface, readUncoveredProject, SHOT_BAR_HEIGHT } from '@/lib/project-shot-viewer';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { useScreenSideInsets } from '@/lib/use-content-frame';
-import { projectQueryKey, readProject } from '@/lib/use-project-shots';
+import { isProjectWithdrawn, projectQueryKey, readProject } from '@/lib/use-project-shots';
 
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? null;
 
@@ -26,7 +25,7 @@ const one = (value: string | string[] | undefined) => (Array.isArray(value) ? va
  * page opens it with the project already read; a link to a shot opens it alone, over nothing.
  */
 export default function ProjectShotScreen() {
-  const params = useLocalSearchParams<{ id: string; shot?: string; own?: string; uncovered?: string; delivery?: string }>();
+  const params = useLocalSearchParams<{ id: string; shot?: string; own?: string; uncovered?: string; delivery?: string; surface?: string }>();
   const postId = one(params.id);
   const own = one(params.own) === '1';
   const { api, user, isLoading: isAuthLoading } = useAuth();
@@ -38,7 +37,7 @@ export default function ProjectShotScreen() {
   const uncovered = isCoveredAgain ? null : handedOver;
   const query = useQuery({
     queryKey: projectQueryKey(postId ?? '', user?.id, own),
-    enabled: Boolean(postId) && !uncovered && (!own || Boolean(user)),
+    enabled: Boolean(postId) && !uncovered && !isCoveredAgain && (!own || Boolean(user)),
     queryFn: () => {
       const profile = readCachedProfile(queryClient, user?.id);
       return readProject(api, postId!, {
@@ -64,10 +63,15 @@ export default function ProjectShotScreen() {
       forgetUncoveredProject();
     };
   }, [uncovered]);
+  // The server's no since: covered as mature, private, deleted, or not a project any more.
+  const isWithdrawn = isProjectWithdrawn(query.error);
   // Then back to that page, once nothing stands over this one: going back closes whatever is in front.
+  // So does one withdrawn that was pressed there, which says so. (The post's page, where a link's goes,
+  // may still have an older copy of its own, and goes on to a reel that no longer has the project.)
+  const isOver = isCoveredAgain || (isWithdrawn && one(params.surface) !== null);
   useEffect(() => {
-    if (isCoveredAgain && isFocused) leave(postId);
-  }, [isCoveredAgain, isFocused, postId]);
+    if (isOver && isFocused) leave(postId);
+  }, [isOver, isFocused, postId]);
 
   const onIndexChange = useCallback((index: number) => {
     // What comes back here (sign-in, a creator screen closed) comes back to the shot on screen. The
@@ -75,7 +79,9 @@ export default function ProjectShotScreen() {
     if (isFocused) router.setParams({ shot: String(index + 1) } as never);
   }, [isFocused]);
 
-  const project = uncovered ?? query.data ?? null;
+  // What was read before is not drawn over the server's no, nor one covered again from a copy read
+  // before it was mature.
+  const project = uncovered ?? (isCoveredAgain || isWithdrawn ? null : query.data ?? null);
   const shots = project?.projectShots;
   if (project && shots?.length) {
     return (
@@ -85,19 +91,19 @@ export default function ProjectShotScreen() {
         shots={shots}
         initialIndex={readShotParam(one(params.shot), shots.length) ?? 0}
         deliveryId={one(params.delivery)}
+        surface={readShotSurface(one(params.surface))}
         onClose={() => leave(postId)}
         onIndexChange={onIndexChange}
       />
     );
   }
-  if (isCoveredAgain) return <ShotGround><View style={{ flex: 1, backgroundColor: mediaColors.mediaGround }} /></ShotGround>;
+  if (isOver) return <ShotGround><View style={{ flex: 1, backgroundColor: mediaColors.mediaGround }} /></ShotGround>;
   // Not a project, one under its mature cover, its creator's own with nobody signed in, or gone: its
   // own page says which.
   const isElsewhere = !postId
     || one(params.uncovered) === '1'
     || (own && !user && !isAuthLoading)
-    || query.error instanceof IncompleteAnswerError
-    || (query.error instanceof ApiError && query.error.status === 404);
+    || isWithdrawn;
   if (isElsewhere) return <Redirect href={(postId ? `/post/${encodeURIComponent(postId)}` : '/(tabs)/showcase') as never} />;
   return <ShotPlaceholderScreen failed={query.isError} retrying={query.isFetching} onRetry={() => void query.refetch()} onClose={() => leave(postId)} />;
 }

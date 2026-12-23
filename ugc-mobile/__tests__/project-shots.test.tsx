@@ -58,8 +58,8 @@ const answered = (count: number) => ({
 let client: QueryClient;
 let tree: renderer.ReactTestRenderer;
 const settle = () => act(async () => { for (let turn = 0; turn < 8; turn += 1) await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); });
-async function draw(item: ImmersivePreviewItem, active = true) {
-  act(() => { tree = renderer.create(<QueryClientProvider client={client}><ProjectShots item={item} active={active} width={358} /></QueryClientProvider>); });
+async function draw(item: ImmersivePreviewItem, active = true, surface?: 'detail-page') {
+  act(() => { tree = renderer.create(<QueryClientProvider client={client}><ProjectShots item={item} active={active} shareSurface={surface} width={358} /></QueryClientProvider>); });
   await settle();
 }
 const all = (type: string) => tree.root.findAll((node) => String(node.type) === type);
@@ -101,8 +101,23 @@ describe('a project’s shots', () => {
     state.api.getShowcasePost.mockResolvedValue(answered(3));
     await draw(listed(3));
     act(() => { tiles()[1]!.props.onPress(); });
-    expect(state.push).toHaveBeenCalledWith(`/post/shots/${POST}?shot=2`);
+    expect(state.push).toHaveBeenCalledWith(`/post/shots/${POST}?shot=2&surface=showcase-reel`);
     expect((client.getQueryData(projectQueryKey(POST, 'viewer-1', false)) as ImmersivePreviewItem).projectShots).toHaveLength(3);
+  });
+
+  // Second look, finding 7: a shot shared from Home or a creator's page was counted for the reel.
+  it('say which page they are opened from', async () => {
+    state.api.getShowcasePost.mockResolvedValue(answered(3));
+    const openedFrom = async (source: ImmersivePreviewItem['source'], surface?: 'detail-page') => {
+      await draw(listed(3, { source }), true, surface);
+      act(() => { tiles()[0]!.props.onPress(); });
+      act(() => tree.unmount());
+      return String(state.push.mock.calls.at(-1)![0]).split('surface=')[1];
+    };
+    expect(await openedFrom('home-community')).toBe('feed');
+    expect(await openedFrom('creator-profile')).toBe('creator-profile');
+    expect(await openedFrom('showcase-feed', 'detail-page')).toBe('detail-page');
+    await draw(listed(3));
   });
 
   it('show four rows first, and the rest on a press', async () => {
@@ -115,7 +130,7 @@ describe('a project’s shots', () => {
   });
 
   it('say that they did not load, and load on another try', async () => {
-    state.api.getShowcasePost.mockRejectedValueOnce(new ApiError('Down', 404)).mockResolvedValue(answered(3));
+    state.api.getShowcasePost.mockRejectedValueOnce(new ApiError('Slow down', 429)).mockResolvedValue(answered(3));
     await draw(listed(3));
     expect(all('app-text').map((node) => node.props.children)).toContain('Could not load the shots. Check your connection, then try again.');
     expect(tiles()).toHaveLength(0);
@@ -124,12 +139,33 @@ describe('a project’s shots', () => {
     expect(tiles()).toHaveLength(3);
   });
 
+  // Second look, finding 2.
+  it('go, with every copy kept from before, once the project is no longer to be seen', async () => {
+    for (const since of [
+      () => Promise.reject(new ApiError('Not found', 404)),
+      () => Promise.resolve({ ...answered(3), item: { ...answered(3).item, isNsfw: true, mediaItems: [], projectShots: undefined } }),
+    ]) {
+      state.api.getShowcasePost.mockResolvedValueOnce(answered(3)).mockImplementation(since);
+      await draw(listed(3));
+      expect(tiles()).toHaveLength(3);
+      await act(async () => { await client.refetchQueries({ queryKey: projectQueryKey(POST, 'viewer-1', false) }); });
+      await settle();
+      expect(tiles()).toHaveLength(0);
+      expect(all('app-text').map((node) => node.props.children)).toContain('These shots are no longer on show.');
+      expect(button('Try again')).toBeUndefined();
+      act(() => tree.unmount());
+      client.clear();
+    }
+    state.api.getShowcasePost.mockReset().mockResolvedValue(answered(3));
+    await draw(listed(3));
+  });
+
   it('come with a mature project its reader uncovered, and go to a shot by hand, out of every cache', async () => {
     const uncovered = listed(3, { isNsfw: true, projectShots: shots(3) });
     await draw(uncovered);
     expect(state.api.getShowcasePost).not.toHaveBeenCalled();
     act(() => { tiles()[0]!.props.onPress(); });
-    expect(state.push).toHaveBeenCalledWith(`/post/shots/${POST}?shot=1&uncovered=1`);
+    expect(state.push).toHaveBeenCalledWith(`/post/shots/${POST}?shot=1&uncovered=1&surface=showcase-reel`);
     expect(readUncoveredProject(POST)).toBe(uncovered);
     expect(client.getQueryData(projectQueryKey(POST, 'viewer-1', false))).toBeUndefined();
   });

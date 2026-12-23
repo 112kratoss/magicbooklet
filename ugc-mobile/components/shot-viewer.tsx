@@ -32,12 +32,12 @@ import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, resolveShowcaseView
 import { useNavigationBarSurface } from '@/lib/system-bars';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { ThemeScope, useAppTheme } from '@/lib/theme-context';
-import type { ShowcaseMediaItem } from '@/lib/types';
+import type { GenerationShareSourceSurface, ShowcaseMediaItem } from '@/lib/types';
 import { useBundleUnlock } from '@/lib/use-bundle-unlock';
 import { useScreenSideInsets } from '@/lib/use-content-frame';
 import { usePostRecipe } from '@/lib/use-post-recipe';
 import { useShotRemix } from '@/lib/use-shot-remix';
-import { buildShareUrl, getViewerShareSourceSurface } from '@/lib/viewer-actions';
+import { buildShareUrl } from '@/lib/viewer-actions';
 
 /** The words beside the picture, where the window is wide enough for both. */
 const PANEL_WIDTH = 340;
@@ -64,6 +64,8 @@ interface ShotViewerProps {
   initialIndex: number;
   /** The feed's delivery the project was opened from: a share and a Remix count for it. */
   deliveryId?: string | null;
+  /** The page it was opened from: a share counts there, in its link and in the count. */
+  surface: GenerationShareSourceSurface;
   onClose: () => void;
   onIndexChange?: (index: number) => void;
 }
@@ -77,7 +79,7 @@ export function ShotViewer(props: ShotViewerProps) {
   return <ShotGround><ShotPager {...props} /></ShotGround>;
 }
 
-function ShotPager({ project, shots, initialIndex, deliveryId, onClose, onIndexChange }: ShotViewerProps) {
+function ShotPager({ project, shots, initialIndex, deliveryId, surface, onClose, onIndexChange }: ShotViewerProps) {
   const theme = useAppTheme();
   const { api } = useAuth();
   const insets = useSafeAreaInsets();
@@ -101,7 +103,7 @@ function ShotPager({ project, shots, initialIndex, deliveryId, onClose, onIndexC
   const width = window.width - sides.left - sides.right;
   const beside = width >= 760 && width > window.height;
   const shot = shots[index]!;
-  const returnTo = projectShotHref(project, index, deliveryId);
+  const returnTo = projectShotHref(project, index, { deliveryId, surface });
   const { query: recipeQuery, bundle, unlock } = usePostRecipe(project, true);
   const recipeItems = bundle?.resources?.items ?? null;
   const recipeState = getResourceSectionState({ hasUnlock: Boolean(unlock), bundle, isError: recipeQuery.isError });
@@ -171,12 +173,11 @@ function ShotPager({ project, shots, initialIndex, deliveryId, onClose, onIndexC
   const canShare = Boolean(postId && project.canShare && project.sharePath);
   const share = async () => {
     if (!postId) return;
-    const sourceSurface = getViewerShareSourceSurface(project.source);
-    const url = buildShareUrl(env.siteUrl, shotSharePath(postId, index), sourceSurface);
+    const url = buildShareUrl(env.siteUrl, shotSharePath(postId, index), surface);
     const result = await Share.share(shareLinkContent({ title: `${shotName(shot.shotTitle, index)} · ${project.title}`, url }, Platform.OS)).catch(() => null);
     // Counted for the project, on iOS as in the reel: Android's sheet answers "shared" either way.
     if (Platform.OS !== 'ios' || result?.action !== Share.sharedAction) return;
-    void api.shareShowcasePost(postId, { sourceSurface }).catch(() => undefined);
+    void api.shareShowcasePost(postId, { sourceSurface: surface }).catch(() => undefined);
     record('share');
   };
 

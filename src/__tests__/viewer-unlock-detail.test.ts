@@ -510,6 +510,32 @@ describe('viewer unlock entitlement and state', () => {
     });
   });
 
+  // Second look at PR 1169, finding 6: with the post gone nothing said whose recipe it was, and its
+  // holder was given up to fifty prompts written out in full.
+  it('says a project’s recipe is one where the post can no longer say so', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read = async (projected: Record<string, unknown>, revisionRow: Record<string, unknown>) => (await getViewerUnlockDetail({
+      adminSupabase: adminClient(projected, purchasedProofMedia, revisionRow) as never, unlockId: UNLOCK_ID, viewerUserId: 'buyer-1',
+    }))?.isProject;
+    const together = {
+      ...TAKEN_PROJECT,
+      resource_items: TAKEN_PROJECT.resource_items.map((item, index) => (item.type === 'prompt' ? { ...item, title: `Exact prompt · Model ${index}` } : item)),
+    };
+    // The creator's account is gone, the live recipe came back empty, and its media could not be read.
+    for (const projected of [projection(), liveProjection()]) {
+      expect(await read(projected, TAKEN_PROJECT)).toBe(true);
+      expect(await read(projected, together)).toBe(false);
+      expect(await read(projected, revision)).toBe(false);
+    }
+    getLiveDetail.mockResolvedValue(liveDetail());
+    loadMediaItems.mockRejectedValue(new Error('statement timeout'));
+    expect(await read(liveProjection(), TAKEN_PROJECT)).toBe(true);
+    // While the post can say, it does.
+    loadMediaItems.mockReset().mockResolvedValue(new Map([['post-1', [{ id: 'a', mediaKey: 'a' }]]]));
+    expect(await read(liveProjection(), TAKEN_PROJECT)).toBe(false);
+    consoleError.mockRestore();
+  });
+
   it('opens an NSFW purchase without a reveal: live bundle, current files signed, not detached, flagged', async () => {
     const admin = adminClient(liveProjection(), purchasedProofMedia, revision, { nsfwPostIds: ['post-1'] });
 

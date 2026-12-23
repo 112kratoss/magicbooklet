@@ -1,6 +1,6 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 
-import type { MagicbookletApiClient } from '@/lib/api-client';
+import { ApiError, type MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import {
   buildImmersiveOwnerPostItems,
@@ -49,12 +49,23 @@ export async function readProject(
   return item;
 }
 
+/**
+ * Whether a read says its project is no longer this reader's to see: covered as mature, made private,
+ * taken down or deleted. A copy read before that is not shown then, though the query keeps it. Over a
+ * dropped connection it is.
+ */
+export function isProjectWithdrawn(error: unknown): boolean {
+  return error instanceof IncompleteAnswerError || (error instanceof ApiError && error.status === 404);
+}
+
 export interface ProjectShotsRead {
   /** In play order; empty until they are here. */
   shots: ShowcaseMediaItem[];
   /** The project as that read answered it, or null until then. */
   project: ImmersivePreviewItem | null;
   failed: boolean;
+  /** Failed because it is no longer to be seen, where another try would answer the same. */
+  withdrawn: boolean;
   retrying: boolean;
   retry: () => void;
 }
@@ -81,11 +92,13 @@ export function useProjectShots(item: ImmersivePreviewItem | null, active: boole
     staleTime: 1000 * 60,
     retry: retryUnlessRefused,
   });
-  const project = isProject ? (brought ? item : query.data ?? null) : null;
+  const withdrawn = isProjectWithdrawn(query.error);
+  const project = isProject ? (brought ? item : withdrawn ? null : query.data ?? null) : null;
   return {
     shots: project?.projectShots ?? [],
     project,
     failed: isProject && !project && query.isError,
+    withdrawn: isProject && !project && withdrawn,
     retrying: query.isFetching,
     retry: () => void query.refetch(),
   };
