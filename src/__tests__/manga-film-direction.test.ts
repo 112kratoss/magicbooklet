@@ -17,6 +17,8 @@ import {
   type DirectedFilm,
 } from '@/lib/manga-film-direction';
 import type { MangaLine, MangaMoment } from '@/lib/manga-page-reading';
+import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
 const said = (speaker: string, spoken: string, kind: MangaLine['kind'] = 'speech'): MangaLine => ({ kind, speaker, words: spoken, spoken });
 const moment = (text: string, lines: MangaLine[] = []): MangaMoment => ({
@@ -103,9 +105,22 @@ describe('reading the direction', () => {
     expect(plan({ shots: [shot(1, 'A boot whips past the lens.'), ...SHOTS] }).shots[0].act).toBe('A boot whips past the lens.');
   });
 
-  it('calls a view from the front what the prompt check does not take for nudity', () => {
-    const { shots, firstFrame } = plan({ shots: [shot(1, 'He charges.', { camera: 'Full-frontal, low.' }), ...SHOTS], firstFrame: 'A full frontal wide.' });
-    expect([shots[0].camera, firstFrame]).toEqual(['front-on, low.', 'A front-on wide.']);
+  it('keeps every act that only passes a limb by', () => {
+    const speaking = (act: string) => plan({ shots: SHOTS.map((entry, index) => (index === 4 ? { ...entry, act } : entry)) }).shots[4].act;
+    for (const act of [
+      'THE WAITER is lifted off the ground by a rising knee.',
+      'THE WAITER hooks an arm around the cook\'s leg and slams him down.',
+      'THE WAITER leaps over a low kick and lands on one knee.',
+      'His heel splinters the door frame.',
+    ]) expect(speaking(act)).toBe(act);
+  });
+
+  it('says the lines of a moment in the order they are lettered, whatever shots were asked for', () => {
+    const film = { ...FILM, moments: [FILM.moments[0], moment('They talk.', [said('THE WAITER', 'First.'), said('THE RED HAIRED COOK', 'Second.')]), FILM.moments[2]] };
+    for (const [first, second] of [[[2], [1]], [[2], []], [[1, 2], []], [[], [1]]]) {
+      const { shots } = plan({ shots: SHOTS.map((entry, index) => ({ ...entry, says: index === 3 ? first : index === 4 ? second : [] })) }, film);
+      expect(shots.flatMap((entry) => entry.says)).toEqual([0, 1]);
+    }
   });
 
   it('never runs the story backwards, and is nothing without a shot', () => {
@@ -155,6 +170,12 @@ describe('the review', () => {
       { shot: 2, evidence: '', fault: 'nothing to put in its place', repairedAct: '' },
     ] }, FILM);
     expect(faults).toEqual(['Shot 5: the wrong one speaks']);
+    // The second thing wrong with a shot is left for another look: two whole acts cannot both be its act.
+    const twice = repairMangaPlan(before, { faults: [
+      { shot: 1, evidence: '', fault: 'a', repairedAct: 'THE WAITER runs.' }, { shot: 1, evidence: '', fault: 'b', repairedAct: 'He stops.' },
+    ] }, FILM);
+    expect(twice.plan.shots[0].act).toBe('THE WAITER runs.');
+    expect(twice.left).toEqual(['Shot 1: b']);
     expect(after.shots[4]).toEqual({ ...before.shots[4], act: 'THE RED HAIRED COOK gapes' });
     expect(after.shots.filter((_, index) => index !== 4)).toEqual(before.shots.filter((_, index) => index !== 4));
   });
@@ -190,6 +211,18 @@ describe('the brief', () => {
     for (const { act } of acts) expect(brief).toContain(act.split(' ').slice(-20).join(' '));
   });
 
+  it('says everything there is to say of a film of the usual size', () => {
+    // The film model takes 20,480 characters. Held to half of that, a 15-second fight of two lost its
+    // physics, its camera and its geography for nothing (the review of PR 1168).
+    const words = (count: number) => Array.from({ length: count }, (_, index) => `word${index}`).join(' ');
+    const film: DirectedFilm = { ...FILM, cast: FILM.cast.map((member) => ({ ...member, look: words(100), marks: words(35) })), gist: words(80), tvLook: words(50), tvMotion: words(50), place: words(50) };
+    const full = answer({ physics: words(40), cameraLife: words(35), geography: words(35), worldRules: words(40), audio: words(35), shots: SHOTS.map((entry) => ({ ...entry, act: words(48), camera: words(18) })) });
+    const brief = composeMangaBrief(film, readMangaFilmPlan(full, film)!);
+    for (const section of ['PHYSICS', 'CAMERA', 'GEOGRAPHY', 'WORLD RULES', 'AUDIO', 'LOCATION', 'QUALITY']) expect(brief).toContain(`${section}:\n`);
+    expect(brief.match(/never changes clothes/g)).toHaveLength(2);
+    expect(brief.length).toBeLessThanOrEqual(startPromptMaxLength(ANIME_STUDIO_VIDEO_MODEL_ID, { kind: 'video' }));
+  });
+
   it('never outgrows what the film model takes, and shortens the characters last', () => {
     const long = (words: number) => Array.from({ length: words }, (_, index) => `word${index % 90}${index % 9 === 8 ? ',' : ''}`).join(' ');
     const film = (people: number): DirectedFilm => ({
@@ -206,6 +239,6 @@ describe('the brief', () => {
     // What is told shorter ends where one of its parts did: "his left fist at his" is a broken act.
     const told = written(8).match(/^[\d.]+-[\d.]+s: .*$/gm)!;
     expect(told).toHaveLength(24);
-    for (const line of told) expect(line.replace(/ THE GUEST.*$/, '')).toMatch(/word\d*8\.$/);
+    for (const line of told) expect(line.replace(/ THE GUEST.*$/, '')).toMatch(/word(?:8|17|26|35)\.$/);
   });
 });

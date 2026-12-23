@@ -12,7 +12,9 @@
  * Nothing in this file calls a model, reads the database or spends a credit.
  */
 
-import { cameraWords, mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
+import { mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
+import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
 /** A character as the film's brief needs them. */
 export type DirectedCastMember = Readonly<{
@@ -63,8 +65,8 @@ export type MangaFilmPlan = Readonly<{
   worldRules: string;
 }>;
 
-/** The most a brief may hold: the start refuses a prompt over 10,000 characters. */
-export const MANGA_BRIEF_MAX_LENGTH = 9_800;
+/** The most a brief may hold: what a start takes for the film model, with a little to spare. */
+export const MANGA_BRIEF_MAX_LENGTH = startPromptMaxLength(ANIME_STUDIO_VIDEO_MODEL_ID, { kind: 'video' }) - 480;
 /** The longest a shot of an action film runs when nobody speaks in it, which one of them may. */
 const LONGEST_SILENT_SHOT = 3.5;
 /** The longest the rest of them run: longer drags, however much is asked for. */
@@ -108,7 +110,7 @@ export const MANGA_DIRECTION_SCHEMA: Record<string, unknown> = record({
 /** The fewest and the most shots an action film of this length is cut into. */
 export function mangaShotCount(durationSeconds: number): { least: number; most: number } {
   // A shot every 1.5 to 2 seconds, as in the fights that were studied (2026-12-17); a long film's a
-  // little longer, so that its brief still fits.
+  // little longer, so that its director still answers in time.
   const slowest = durationSeconds > 15 ? 2.3 : 2;
   const fastest = durationSeconds > 15 ? 1.9 : 1.4;
   return { least: Math.max(2, Math.round(durationSeconds / slowest)), most: Math.max(3, Math.round(durationSeconds / fastest)) };
@@ -143,7 +145,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     'SHOTS OF AN ACTION FILM',
     `- ${least} to ${most} shots for these ${durationSeconds} seconds. Most run 0.8 to 1.8 seconds. One may be a continuous take of 2.5 to 3.5 seconds for the densest exchange, the camera flying with it. Nothing else is longer, unless a line needs it.`,
     '- Full speed. Never write slow motion, slowly, floats, lingers, holds, pauses, poses or faces off. The one still beat allowed is a dead stop of up to 0.4 seconds just before the biggest hit.',
-    `- act: at most ${long ? 24 : 48} words, present tense, no filler: three to six distinct moves in the order they happen, each with the limb, its direction and what meets it. "They trade blows" is not a move. A good act reads like this one, from another film: "THE COOK snaps two jabs, THE WAITER slips both and hooks a tray at his ribs; THE COOK drops an elbow on it, the tray folds, he spins off the rebound into a back kick that THE WAITER catches on crossed forearms, skidding two metres through the plates."`,
+    `- act: at most ${long ? 28 : 48} words, present tense, no filler: three to six distinct moves in the order they happen, each with the limb, its direction and what meets it. "They trade blows" is not a move. A good act reads like this one, from another film: "THE COOK snaps two jabs, THE WAITER slips both and hooks a tray at his ribs; THE COOK drops an elbow on it, the tray folds, he spins off the rebound into a back kick that THE WAITER catches on crossed forearms, skidding two metres through the plates."`,
     '- Every move starts from where the last one left the bodies, on the other foot, off the wall, out of the skid. A strike has its whip of a wind-up, a smear, the contact and what it does: heads snap, feet leave the ground, asphalt cracks, dust jumps. Whoever is hit is thrown and tumbles.',
     '- A blow that misses must be seen to miss. The target has left its path before it comes through: say how far away they already are and what it tears instead, hair, dust, the ground. Shoot it from the side, with open air between the fist and the face.',
     '- The fighters move differently, and the fight travels: walls, kerbs, rails, wreckage and height are used, and what breaks stays broken.',
@@ -154,7 +156,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '',
     'EVERY SHOT',
     '- atMoment: the moment it films or leads into, from 1. Every moment has at least one shot.',
-    `- camera: at most ${long ? 7 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). Never the same view twice running, and never two people side by side seen from the front.`,
+    `- camera: at most ${long ? 10 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). A view from the front is front-on, never full frontal. Never the same view twice running, and never two people side by side seen from the front.`,
     '- How a moment is drawn is a still picture: take its angle and its force, not what stands in front of it. No limb, foot or object covers the face that matters or fills the picture: one drawn towards the reader whips past the lens in a shot of its own, before the face.',
     '- A shot with a line is close on the speaker\'s face and upper body, seen clearly, and no longer than the line needs. Whatever happens before it has its own shot.',
     '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
@@ -235,8 +237,10 @@ function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number;
 }
 
 const LIMB = '(?:sandals?|foot|feet|soles?|heels?|shoes?|boots?|legs?|knees?|thighs?)';
-/** A limb between the lens and somebody: "past the raised sole", "the leg swings toward the lens". */
-const IN_THE_WAY = new RegExp(`\\b(?:past|behind|beneath|under|through|around|over|by)\\b[^.;]{0,40}\\b${LIMB}\\b|\\b${LIMB}\\b[^.;]{0,60}\\b(?:foreground|lens|camera|viewer|frame|foreshortened)\\b`, 'i');
+/** A camera set behind a limb: "past the raised sole". */
+const CAMERA_PAST_A_LIMB = new RegExp(`\\b(?:past|behind|beneath|under|through|around|over|by)\\b[^.;]{0,40}\\b${LIMB}\\b`, 'i');
+/** A limb brought to the lens: "the sole swings past the lens". One that only strikes or trips somebody is an act. */
+const LIMB_AT_THE_LENS = new RegExp(`\\b${LIMB}\\b[^.;]{0,60}\\b(?:foreshortened|(?:the\\s+)?(?:foreground|lens|camera|viewer|screen)|(?:fill|fills|filling|into|toward|towards)\\s+the\\s+(?:frame|picture))\\b`, 'i');
 
 /**
  * A shot somebody speaks in, with nothing in front of their face. A panel drawn with a sole towards
@@ -246,10 +250,10 @@ const IN_THE_WAY = new RegExp(`\\b(?:past|behind|beneath|under|through|around|ov
 function seenSpeaking(act: string, camera: string, says: readonly MangaLine[]): Pick<MangaShot, 'act' | 'camera'> {
   const speaker = says.find((line) => line.kind === 'speech' && line.speaker)?.speaker;
   if (!speaker) return { act, camera };
-  const clear = act.split(/(?<=[.;,])\s+/).filter((part) => !IN_THE_WAY.test(part)).join(' ').replace(/[;,\s]+$/, '');
+  const clear = act.split(/(?<=[.;,])\s+/).filter((part) => !LIMB_AT_THE_LENS.test(part)).join(' ').replace(/[;,\s]+$/, '');
   return {
     act: clear || `${speaker}'s face changes`,
-    camera: IN_THE_WAY.test(camera) || !camera ? `Close on ${speaker}'s face and upper body, seen clearly, pushing in` : camera,
+    camera: !camera || CAMERA_PAST_A_LIMB.test(camera) || LIMB_AT_THE_LENS.test(camera) ? `Close on ${speaker}'s face and upper body, seen clearly, pushing in` : camera,
   };
 }
 
@@ -270,22 +274,25 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     reached = Number.isFinite(at) ? Math.min(moments.length - 1, Math.max(reached, at)) : reached;
     const seconds = Number(shot.seconds);
     const says = Array.isArray(shot.says) ? shot.says.map((number) => Math.round(Number(number)) - 1) : [];
-    return [{ act, camera: cameraWords(told(shot.camera)), at: reached, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1.5, says }];
+    return [{ act, camera: told(shot.camera), at: reached, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1.5, says }];
   });
   if (shots.length === 0) return null;
 
-  // Each line goes to the first shot of its moment that asked for it, or to that moment's last shot.
+  // Each line goes to the first shot of its moment that asked for it, or to that moment's last shot,
+  // and never before the line it answers.
+  let spokenBy = 0;
   const said = shots.map((): number[] => []);
   lines.forEach((line, index) => {
-    const own = shots.map((_, at) => at).filter((at) => shots[at].at === line.moment);
+    const own = shots.map((_, at) => at).filter((at) => shots[at].at === line.moment && at >= spokenBy);
     const asked = own.find((at) => shots[at].says.includes(index));
-    const place = asked ?? own.at(-1) ?? shots.reduce((last, shot, at) => (shot.at <= line.moment ? at : last), 0);
+    const place = asked ?? own.at(-1) ?? shots.reduce((last, shot, at) => (shot.at <= line.moment ? at : last), spokenBy);
+    spokenBy = place;
     said[place].push(index);
   });
   const action = answer.actionFilm !== false;
   const silent = shots.flatMap((shot, index) => (said[index].length ? [] : [shot.seconds]));
   const longTake = shots.findIndex((shot, index) => said[index].length === 0 && shot.seconds === Math.max(...silent));
-  // A long film is cut a little slower, so that its brief still fits.
+  // A long film is cut a little slower (`mangaShotCount`).
   const fast = Math.max(LONGEST_FAST_SHOT, (1.2 * durationSeconds) / shots.length);
   const seconds = timeShots(shots.map((shot, index) => {
     const least = speechRoom(said[index].map((at) => lines[at]));
@@ -296,8 +303,8 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
   return {
     action,
     audio: told(answer.audio),
-    cameraLife: cameraWords(told(answer.cameraLife)),
-    firstFrame: cameraWords(told(answer.firstFrame)),
+    cameraLife: told(answer.cameraLife),
+    firstFrame: told(answer.firstFrame),
     geography: told(answer.geography),
     movement: new Map(records(answer.movement).map((entry) => [told(entry.screenName).toUpperCase(), told(entry.moves)])),
     physics: told(answer.physics),
@@ -351,7 +358,7 @@ export const MANGA_REVIEW_PROMPT = [
   '- the wrong one with the upper hand at the end.',
   'Movement that joins two acts, and blows that are blocked, dodged or glance off, are the director\'s to add and are never a fault. Neither is a camera, a timing, a small detail of a pose, or a matter of taste.',
   'evidence: the words of the story and the words of the shot that contradict each other. fault: what is wrong, in at most fifteen words.',
-  'shot: the number of the shot to put right; for an act no shot shows, the shot it belongs in.',
+  'shot: the number of the shot to put right; for an act no shot shows, the shot it belongs in. One entry for each shot: when several things are wrong with it, its one repairedAct puts them all right.',
   'repairedAct: the whole of what happens in that shot, written again with the fault put right and everything else kept, at most 45 words, in the present tense and at full speed. Characters only by the names in the story, spelled exactly so, with nothing of how they look. No camera, no times, no spoken words, nothing in quotation marks.',
   'An empty list is the usual answer. Answer with JSON in the given schema.',
 ].join('\n');
@@ -360,23 +367,31 @@ export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'mome
   return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}`;
 }
 
-/** The plan with the acts the reviewer put right, and what was wrong with them. */
+/** The plan with the acts the reviewer put right, what was wrong with them, and what a second look is `left` for. */
 export function repairMangaPlan(
   plan: MangaFilmPlan,
   answer: Readonly<Record<string, unknown>>,
   film: Pick<DirectedFilm, 'cast' | 'moments'>,
-): { plan: MangaFilmPlan; faults: string[] } {
+): { plan: MangaFilmPlan; faults: string[]; left: string[] } {
   const lines = filmLines(film.moments);
   const repaired = new Map<number, string>();
+  const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
     const act = spellScreenNames(textOf(entry.repairedAct), film.cast);
     if (!act || !plan.shots[at]) return [];
+    const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
+    // Two whole acts for one shot cannot both be its act.
+    if (repaired.has(at)) {
+      left.push(said);
+      return [];
+    }
     repaired.set(at, act);
-    return [`Shot ${at + 1}: ${textOf(entry.fault)}`];
+    return [said];
   });
   return {
     faults,
+    left,
     plan: {
       ...plan,
       shots: plan.shots.map((shot, index) => (repaired.has(index) ? { ...shot, ...seenSpeaking(repaired.get(index)!, shot.camera, shot.says.map((at) => lines[at])) } : shot)),
@@ -434,8 +449,10 @@ function firstWords(text: string, count: number): string {
  * least first; a character is told shorter only when everything else has been.
  */
 export function composeMangaBrief(film: DirectedFilm, plan: MangaFilmPlan): string {
-  const cameras = (words: number, of = plan): MangaFilmPlan => ({ ...of, shots: of.shots.map((shot) => ({ ...shot, camera: firstWords(shot.camera, words) })) });
-  const acts = (words: number): MangaFilmPlan => cameras(6, { ...plan, movement: new Map(), shots: plan.shots.map((shot) => ({ ...shot, act: firstWords(shot.act, words) })) });
+  const acts = (words: number): MangaFilmPlan => ({
+    ...plan,
+    shots: plan.shots.map((shot) => ({ ...shot, act: firstWords(shot.act, words), camera: firstWords(shot.camera, 8) })),
+  });
   // The marks are in the looks already: they are said twice only while there is room.
   const once: DirectedFilm = { ...film, cast: film.cast.map((member) => ({ ...member, marks: '' })) };
   const plain: DirectedFilm = { ...once, tvLook: '', tvMotion: '' };
@@ -443,11 +460,8 @@ export function composeMangaBrief(film: DirectedFilm, plan: MangaFilmPlan): stri
   const versions: Array<() => string> = [
     ...Array.from({ length: GIVES_WAY.length + 1 }, (_, count) => () => writeBrief(film, plan, GIVES_WAY.slice(0, count))),
     () => writeBrief(once, plan, GIVES_WAY),
-    () => writeBrief({ ...once, tvMotion: '' }, plan, GIVES_WAY),
     () => writeBrief(plain, plan, GIVES_WAY),
-    ...[7, 5].map((words) => () => writeBrief(plain, cameras(words), GIVES_WAY)),
-    () => writeBrief(plain, cameras(5, { ...plan, movement: new Map() }), GIVES_WAY),
-    ...[28, 24, 20, 16, 12, 8].map((words) => () => writeBrief(plain, acts(words), GIVES_WAY)),
+    ...[32, 24, 16, 8].map((words) => () => writeBrief(plain, acts(words), GIVES_WAY)),
     ...[70, 50, 35, 20].map((words) => () => writeBrief(people(words), acts(8), GIVES_WAY)),
   ];
   let brief = '';
@@ -469,10 +483,16 @@ function shotLines(film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'lan
   });
 }
 
+/** Who is in the shots or speaks in them, by the names the cast has. */
+export function directedNames(film: Pick<DirectedFilm, 'cast' | 'moments'>, plan: MangaFilmPlan): string[] {
+  const told = [plan.firstFrame, ...plan.shots.map(({ act, camera }) => `${camera} ${act}`), ...filmLines(film.moments).map(({ speaker }) => speaker)].join('\n');
+  return film.cast.map(({ screenName }) => screenName).filter((name) => told.includes(name));
+}
+
 function writeBrief(film: DirectedFilm, plan: MangaFilmPlan, without: readonly string[]): string {
   const lines = filmLines(film.moments);
   const speakers = new Set(lines.map(({ speaker }) => speaker));
-  const names = film.cast.map(({ screenName }) => screenName);
+  const names = directedNames(film, plan);
   const wide = film.aspectRatio === '16:9' ? 'widescreen ' : '';
 
   const sections: ReadonlyArray<readonly [string, string]> = [

@@ -608,6 +608,29 @@ function joinScenes(answer: Record<string, unknown>, ask: Pick<StudioSceneAsk, '
   return { ...answer, scene: scenes.join('\n') };
 }
 
+/**
+ * A rewrite's cast with the looks they had. A member it renamed is known by a name they were written
+ * from, or else by their place among those nobody was found for. Somebody it sees is a real person,
+ * whom the first write took for a character, keeps the new look they were given instead.
+ */
+function withKeptLooks(cast: readonly AnimeStudioCastMember[], previous: readonly AnimeStudioCastMember[]): AnimeStudioCastMember[] {
+  const plain = (name: string) => name.toLowerCase().replace(/[\s-]+/g, ' ').trim();
+  const left = [...previous];
+  const take = (matches: (before: AnimeStudioCastMember) => boolean) => {
+    const at = left.findIndex(matches);
+    return at < 0 ? undefined : left.splice(at, 1)[0];
+  };
+  const found = cast.map((member) => take((before) => plain(before.screenName) === plain(member.screenName)));
+  cast.forEach((member, index) => {
+    const names = new Set(member.sourceNames.map(plain));
+    found[index] ??= take((before) => before.sourceNames.some((name) => names.has(plain(name))));
+  });
+  return cast.map((member, index) => {
+    const before = found[index] ?? left.shift();
+    return !before || (member.realPerson && !before.realPerson) ? member : { ...member, look: before.look };
+  });
+}
+
 /** Writes (or rewrites) Anime Studio's scene and its brief. */
 export async function writeAnimeStudioScene(
   input: AnimeStudioWriteInput,
@@ -674,16 +697,20 @@ export async function writeStudioScene(
   const aspectRatio = studioAspectRatio(ask, previous ?? { aspectRatio: picked });
   const replacements = bannedNameReplacements({ cast: [...named, ...formerCast], sourceWorks });
   const scene = stripBannedNames(casting.scene, replacements);
-  const framePrompt = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
-    ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
-    : '';
   const title = stripBannedNames(casting.title, replacements);
   // Whatever a rewrite says of them, a flagged film is made again of the same people exactly (owner,
   // 2026-12-23): only somebody real, or a scene that was sexual, is ever told differently.
-  const keptLooks = new Map(input.rewrite?.refusal === 'content_filter' && leftOut !== true
-    ? input.rewrite.previous.cast.map(({ screenName, look }) => [screenName, look])
-    : []);
-  const cast = named.map((member) => ({ ...member, look: stripBannedNames(keptLooks.get(member.screenName) || member.look, replacements) }));
+  const sameCast = input.rewrite?.refusal === 'content_filter' && leftOut !== true ? withKeptLooks(named, input.rewrite.previous.cast) : null;
+  const cast = (sameCast ?? named).map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+  const drawn = (input.rewrite ? input.rewrite.redrawFrame : casting.drawsFrame)
+    ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
+    : '';
+  // A frame drawn again is drawn of the same people too: anybody the rewrite described otherwise is
+  // told as they are.
+  const redressed = drawn && sameCast ? cast.filter((_, index) => sameCast[index].look !== named[index].look) : [];
+  const framePrompt = redressed.length
+    ? `${drawn}\n\nWhatever is said above, this is exactly how they look: ${redressed.map(({ screenName, look }) => `${screenName}: ${look}`).join(' ')}`
+    : drawn;
 
   // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them.
   // Pictures a frame was drawn from, and refused as a real person's, are not sent again.

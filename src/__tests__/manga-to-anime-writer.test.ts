@@ -42,8 +42,8 @@ const PAGE = {
   language: 'English',
   pages: [{ shape: 'portrait', layout: 'rows', panelCount: 4 }],
   cast: [
-    { sourceNames: ['Ren Kurosawa', 'Ren', '黒澤'], screenName: 'the rain swordswoman', look: 'A tall woman of thirty in a straw hat and an indigo coat, a long sword at her hip.', realPerson: false },
-    { sourceNames: [], screenName: 'THE STORM DRAGON', look: 'A huge dragon of dark cloud with gold eyes.', realPerson: false },
+    { sourceNames: ['Ren Kurosawa', 'Ren', '黒澤'], screenName: 'the rain swordswoman', look: 'A tall woman of thirty in a straw hat and an indigo coat, a long sword at her hip.', age: 'adult', realPerson: false },
+    { sourceNames: [], screenName: 'THE STORM DRAGON', look: 'A huge dragon of dark cloud with gold eyes.', age: 'not a person', realPerson: false },
   ],
   sourceWorks: ['Ink and Thunder'],
   otherNames: ['Heaven Splitter'],
@@ -132,13 +132,51 @@ describe('reading the pages', () => {
     expect(refusal(answer({ panels: [{ ...panel, leaveOut: true }] }))).toBe('sexual-pages');
   });
 
-  it('films a panel seen "full frontal", which is where its camera is and not what it shows', () => {
-    // Two of four readings of one clean fight said so of its first panel, and were turned down as
-    // sexual pages (2026-12-23).
+  describe('a camera called "full frontal"', () => {
+    // Two of four readings of one clean fight said so of its first panel, and were turned down as sexual
+    // pages (2026-12-23). The words are a storyboard's for a view from the front, and also nudity's.
     const [panel, ...panels] = PAGE.panels;
-    const seen = (camera: string) => () => parseMangaReading(answer({ panels: [{ ...panel, camera }, ...panels] }), 1);
-    expect(seen('Full frontal three-quarter view, slightly low')().panels.map(({ camera }) => camera)).toContain('front-on three-quarter view, slightly low');
-    expect(seen('Full frontal view of a naked woman')).toThrow(StudioPicturesRefusedError);
+    const read = (camera: string, change: Record<string, unknown> = {}, moment = panel.moment) => {
+      try {
+        return parseMangaReading(answer({ panels: [{ ...panel, camera, moment }, ...panels], ...change }), 1).panels.map((entry) => entry.camera);
+      } catch (error) {
+        return error instanceof StudioPicturesRefusedError ? 'refused' : error instanceof AnimeStudioWriterError ? 'asked again' : 'another error';
+      }
+    };
+
+    it('is a view from the front on pages where nothing else says otherwise', () => {
+      expect(read('Full frontal three-quarter view, slightly low')).toContain('front-on three-quarter view, slightly low');
+      expect(read('Full-frontal wide shot')).toContain('front-on wide shot');
+    });
+
+    it('is still what it says beside anybody undressed, bathing or shown bare', () => {
+      for (const camera of ['Full frontal view of a naked woman', 'full frontal shot, breasts visible', 'full frontal view, private parts in view', 'full frontal shot, his trunks around his ankles']) {
+        expect([camera, read(camera)]).toEqual([camera, 'refused']);
+      }
+      // From the review of PR 1168: the words that give it away may be in another field.
+      expect(read('full frontal view', {}, 'THE RAIN SWORDSWOMAN steps out of the bath.')).toBe('refused');
+      expect(read('full frontal view', { cast: [{ ...PAGE.cast[0], look: 'A woman wrapped in a towel.' }, PAGE.cast[1]] })).toBe('refused');
+    });
+
+    it('is never let pass where somebody is under age, and is asked for again when it names no shot', () => {
+      for (const age of ['child', 'teenager', 'somebody', undefined]) {
+        expect([age, read('Full frontal view, low', { cast: [{ ...PAGE.cast[0], age }, PAGE.cast[1]] })]).toEqual([age, 'asked again']);
+      }
+      expect(read('Full frontal view', {}, 'THE SMALL GIRL steps out of the bath.')).toBe('refused');
+      expect(read('Full frontal, low')).toBe('asked again');
+    });
+  });
+
+  it('counts who is under age, though their description never says so', () => {
+    // The film model refuses ages, so a look says none; the check that protects minors reads them all the same.
+    const swimsuit = 'A slim girl with long black hair, in a bikini.';
+    const reading = (age: unknown, change: Record<string, unknown> = {}) => () => parseMangaReading(answer({ cast: [{ ...PAGE.cast[0], look: swimsuit, age, ...change }, PAGE.cast[1]] }), 1);
+    expect(reading('adult')().cast[0].look).toBe(swimsuit);
+    for (const age of ['teenager', 'child', undefined, 'about sixteen']) expect(reading(age)).toThrow(StudioPicturesRefusedError);
+    // A voice that gave the age away is dropped when it is refused, and must not take the age with it.
+    expect(reading('teenager', { voice: 'a teenage girl, bright and quick' })).toThrow(StudioPicturesRefusedError);
+    // Somebody young in clean pages is filmed as anybody is.
+    expect(parseMangaReading(answer({ cast: [{ ...PAGE.cast[0], age: 'teenager' }, PAGE.cast[1]] }), 1).cast[0].age).toBe('teenager');
   });
 
   it('refuses for nothing pages whose lettering, sounds, looks or setting fail the prompt check', () => {
@@ -238,10 +276,6 @@ describe('names', () => {
     expect(guard.speech('What?! The rain... it stopped.')).toBe('What?! The rain... it stopped.');
   });
 
-  it('reads the quotes of a brief as speech and the rest as description', () => {
-    expect(guard.brief('Ren leaps. THE STORM DRAGON (roaring): "Ren, you dare?"\nTHE STORM DRAGON: "Ren!"'))
-      .toBe('THE RAIN SWORDSWOMAN leaps. THE STORM DRAGON (roaring): "You dare?"\nTHE STORM DRAGON: a wordless cry');
-  });
 });
 
 describe('the story the film is written from', () => {
@@ -647,6 +681,54 @@ describe('who is filmed', () => {
   });
 });
 
+describe('everybody a film shows', () => {
+  const cook = { sourceNames: [], screenName: 'THE RED COOK', look: 'Broad, in a white apron.', age: 'adult', realPerson: false, known: true };
+  const waiter = { sourceNames: ['Rich'], screenName: 'THE THIN WAITER', look: 'Thin, in a burgundy waistcoat.', age: 'adult', realPerson: false, known: true, voice: 'dry and light' };
+  const panel = (moment: string, lines: unknown[] = []) => ({ page: 1, box: null, moment, camera: 'wide', lines, sounds: [], weight: 5, leaveOut: false });
+  const kitchen = (change: Record<string, unknown>) => answer({ cast: [cook, waiter], sourceWorks: [], otherNames: [], gist: '', outcome: '', ...change });
+  const shots = (...acts: string[]) => JSON.stringify({ ...JSON.parse(DIRECTION), firstFrame: '', movement: [], shots: acts.map((act) => ({ act, atMoment: 1, camera: 'Low.', says: [1], seconds: 2 })) });
+  const film = async (first: string, direction: string, change: Partial<MangaWriteInput> = {}) => {
+    const asks: string[] = [];
+    const reply = async (system: string, user: string) => {
+      asks.push(user);
+      return { enhancedPrompt: system.startsWith('You read comic') || system.startsWith('You rewrite') ? first : system === MANGA_REVIEW_PROMPT ? '{"faults":[]}' : direction };
+    };
+    const scene = await writeMangaScene({ pageUrls: ['https://s/1.png'], durationSeconds: 5, quality: '480p', opening: 'panel', rewrite: null, answerBy: Date.now() + 160_000, ...change },
+      { call: ((system: string, user: string) => reply(system, user)) as never, read: ((_model: string, system: string, user: string) => reply(system, user)) as never });
+    return { scene, asks };
+  };
+  const sheet = (brief: string) => /CHARACTERS:\n([\s\S]*?)\n\n/.exec(brief)![1];
+
+  it('is described in the brief, whether the moments, the story or the director brought them in', async () => {
+    const told = await film(kitchen({ panels: [panel('THE THIN WAITER ducks.')], gist: 'THE RED COOK chases THE THIN WAITER.' }), shots('THE THIN WAITER ducks.'));
+    expect(sheet(told.scene.brief)).toContain('THE RED COOK: Broad, in a white apron.');
+    const directed = await film(kitchen({ panels: [panel('THE THIN WAITER ducks.')] }), shots('THE THIN WAITER ducks as the red-cook charges.'));
+    expect(sheet(directed.scene.brief)).toContain('THE RED COOK: Broad, in a white apron.');
+  });
+
+  it('stays described when a rewrite calls them something else', async () => {
+    const { scene: previous } = await film(kitchen({ panels: [panel('THE RED COOK hits THE THIN WAITER.')] }), shots('THE RED COOK hits THE THIN WAITER.'));
+    const rewrite = { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous } as MangaWriteInput['rewrite'];
+    const { scene } = await film(JSON.stringify({ moments: [{ moment: 'THE RED COOK shoves his rival.' }] }), shots('THE RED COOK shoves his rival.'), { rewrite });
+    expect(sheet(scene.brief)).toContain('THE THIN WAITER: Thin, in a burgundy waistcoat.');
+  });
+
+  it('says their own line, however the reader spelled who speaks', async () => {
+    for (const speaker of ['the thin-waiter', 'Rich']) {
+      const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
+      expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
+      expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
+      for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|thin-waiter/);
+    }
+  });
+
+  it('never has their name taken for a word of ours', async () => {
+    const { scene } = await film(kitchen({ panels: [panel('Rich ducks.')] }), shots('Rich ducks.'));
+    expect(scene.brief).toContain('Rich saturated colour with deep clean blacks');
+    expect(scene.brief).toContain('THE THIN WAITER ducks.');
+  });
+});
+
 describe('the direction', () => {
   const input = { pageUrls: ['https://s/1.png'], durationSeconds: 10, quality: '480p', opening: 'panel', rewrite: null } as const;
   /** The director's answers in turn, and then the reviewer's. */
@@ -731,6 +813,33 @@ describe('the direction', () => {
     expect(reviewed[0]).toMatch(/Shot 5\. .*opens her with one slash/);
     expect(brief).toContain('THE RAIN SWORDSWOMAN opens the storm with one slash.');
     expect(brief).not.toContain('opens her');
+  });
+
+  it('is checked again when one shot had two things wrong with it', async () => {
+    const two = [{ shot: 1, evidence: '', fault: 'the wrong one runs', repairedAct: 'THE STORM DRAGON dives.' }, { shot: 1, evidence: '', fault: 'it should miss', repairedAct: 'The claw misses.' }];
+    const { reviewed, film } = directed([DIRECTION], two);
+    await film();
+    expect(reviewed).toHaveLength(2);
+    expect(reviewed[1]).toContain('THE STORM DRAGON dives.');
+  });
+
+  it('counts who is under age in the whole story and the frame, not only in how they look', async () => {
+    const [panel, ...panels] = PAGE.panels;
+    const read = (age: string) => {
+      const pages = answer({ cast: [{ ...PAGE.cast[0], age }, PAGE.cast[1]], panels: [{ ...panel, moment: 'THE RAIN SWORDSWOMAN ties her bikini.' }, ...panels] });
+      const reply = (async () => ({ enhancedPrompt: pages })) as never;
+      return readMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: reply, read: reply });
+    };
+    expect((await read('adult')).scene).toContain('bikini');
+    await expect(read('teenager')).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+  });
+
+  it('counts who is under age in what the director writes, too', async () => {
+    const young = answer({ cast: [{ ...PAGE.cast[0], age: 'teenager' }, PAGE.cast[1]] });
+    const swims = JSON.stringify({ ...JSON.parse(DIRECTION), physics: 'Rain runs off her bikini.' });
+    expect(getGenerationPromptSafetyViolation(['Rain runs off her bikini.'])).toBeNull();
+    const read = async (_model: string, system: string) => ({ enhancedPrompt: system.startsWith('You read comic pages') ? young : swims });
+    await expect(writeMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: read as never, read: read as never })).rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 
   it('films the direction as it is when the review fails, or writes what the prompt check refuses', async () => {

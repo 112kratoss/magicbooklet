@@ -243,14 +243,15 @@ export function mangaMomentCount(durationSeconds: number): number {
 /** Every writing system without spaces between its words, where a line is measured in characters. */
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu;
 
+/** "Full frontal" where a shot is what is full frontal: "full frontal three-quarter view". */
+const SHOT_FROM_THE_FRONT = /\bfull[\s-]*frontal\b(?=(?:[\s,-]+[\w-]+){0,2}?[\s,-]+(?:views?|shots?|angles?|framing|close[\s-]?ups?|composition|perspective|two-shot)\b)/gi;
+
 /**
- * What a camera sees, in words the prompt check reads as they are meant. "Full frontal" is a
- * storyboard's for a view from the front, and nudity to the check: two of four readings of one clean
- * fight were turned down as sexual pages for it (2026-12-23). Whatever is said to be in front of
- * that camera is still checked.
+ * A camera's view from the front in words the prompt check does not take for nudity. Only for a
+ * reading where nothing else says that it is (`seenFromTheFront` in `manga-to-anime-writer.ts`).
  */
-export function cameraWords(value: string): string {
-  return value.replace(/\bfull[\s-]*frontal(?:ly)?\b/gi, 'front-on');
+export function cameraFromTheFront(camera: string): string {
+  return camera.replace(SHOT_FROM_THE_FRONT, 'front-on');
 }
 
 /** How long a line takes to say, at an actor's pace, with a breath after it. */
