@@ -4,11 +4,14 @@ import type { ComponentType } from 'react';
 import { Pressable, View } from 'react-native';
 
 import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
+import inTheHoodPoster from '../assets/images/in-the-hood-poster.jpg';
 import animeStudioLoop from '../assets/video/anime-studio-loop.mp4';
+import inTheHoodLoop from '../assets/video/in-the-hood-loop.mp4';
 
 import { BundledClipLoop } from '@/components/bundled-clip-loop';
 import { AppText, Card, Pill } from '@/components/ui';
 import { ANIME_STUDIO_NAME, ANIME_STUDIO_TAGLINE } from '@/lib/anime-studio-policy/anime-studio-policy';
+import { IN_THE_HOOD_NAME, IN_THE_HOOD_TAGLINE } from '@/lib/in-the-hood-policy/in-the-hood-policy';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -76,10 +79,25 @@ function AnimeStudioCard() {
   );
 }
 
+/** The clip is a tall one and the card a wide strip, so it plays the clip's three scenes side by side. */
+function InTheHoodCard() {
+  return (
+    <StudioCatalogCard
+      route="/templates/in-the-hood"
+      name={IN_THE_HOOD_NAME}
+      tagline={IN_THE_HOOD_TAGLINE}
+      action="Make a clip"
+      clip={inTheHoodLoop}
+      firstFrame={inTheHoodPoster}
+    />
+  );
+}
+
 /**
  * The templates Anime Studio's engine makes, as Templates shows them ahead of the catalog's own: a
  * new one is its card and a line here. The web's list is `src/components/templates/studio-template-cards.ts`.
  */
 export const STUDIO_TEMPLATE_CARDS: ReadonlyArray<Readonly<{ template: string; Card: ComponentType }>> = [
   { template: 'anime-studio', Card: AnimeStudioCard },
+  { template: 'in-the-hood', Card: InTheHoodCard },
 ];

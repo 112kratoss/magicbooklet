@@ -25,6 +25,7 @@ import {
 import {
   ANIME_STUDIO_IDEA_MAX_CHARS,
   isAnimeStudioRunActive,
+  studioFailureText,
   studioSceneShape,
   type AnimeStudioRunView,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
@@ -282,7 +283,7 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
         <SecondaryButton label="Open Studio" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/studio')} />
       ) : null}
       {run.status === 'failed' ? (
-        <StatusBlock tone="danger" title={run.failureMessage ?? 'This one could not be made.'} />
+        <StatusBlock tone="danger" {...studioFailureText(run.failureMessage)} />
       ) : null}
       {run.status === 'needs_credits' ? (
         <View style={{ gap: 10 }}>

@@ -241,7 +241,8 @@ export function StudioTemplateCard({ href, name, tagline, action, poster, poster
           />
         </div>
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
-        <div className="absolute left-4 top-4">
+        {/* The pill is glass, and a poster may be bright behind it. */}
+        <div className="absolute left-4 top-4 rounded-full bg-black/60 backdrop-blur-md">
           <Pill accent="video" icon={Sparkles}>New</Pill>
         </div>
       </MediaFrame>

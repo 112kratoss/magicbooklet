@@ -171,6 +171,24 @@ describe('writeStudioScene', () => {
     expect([second.scene, third.scene]).toEqual([renamed, renamed]);
   });
 
+  // A real writer listed an actor's films among his names, "A Woman" and "The Kid" (2026-12-23).
+  it('takes a name of an article and one word for one word: only where it is spelled as a name', async () => {
+    const sourceNames = ['The Lamp', 'A Baker', 'the owl', 'Bram Oates'];
+    const cast = [{ sourceNames, screenName: 'THE RED LORD', look: 'Red hair, a grey coat.', realPerson: false }];
+    const scene = async (text: string) => (await write({}, writers({ ...CASTING, sourceWorks: [], cast, scene: text }))).scene;
+    const kept = 'Beside the lamp a baker folds towels. A baker sings to an owl.';
+    expect(await scene(kept)).toBe(kept);
+    expect(await scene('The Lamp bows, the Lamp nods, THE LAMP waves.')).toBe('THE RED LORD bows, THE RED LORD nods, THE RED LORD waves.');
+    // Typed small, it is a name wherever it stands; and a longer name is one in any case.
+    expect(await scene('Then the owl bows, and bram oates laughs.')).toBe('Then THE RED LORD bows, and THE RED LORD laughs.');
+
+    // Listed in capitals alone, and used as the screen name too, it goes however it is spelled.
+    const typed = { ...CASTING, sourceWorks: [], cast: [{ ...cast[0], sourceNames: ['THE LAMP', 'Bram Oates'], screenName: 'THE LAMP' }], scene: 'The Lamp bows beside the lamp.' };
+    const first = await write({}, writers(typed));
+    const second = await write({}, writers({ ...typed, cast: [{ ...typed.cast[0], sourceNames: [] }] }), { runHasFrame: true, ...rewriteOf(first) });
+    expect([first.scene, second.scene]).toEqual(Array(2).fill('THE MAIN CHARACTER bows beside the lamp.'));
+  });
+
   it('keeps the plain words it found when a later look explains another', async () => {
     const lord = (sourceNames: string[], look: string) => ({ sourceNames, screenName: 'THE RED LORD', look, realPerson: false });
     const first = await write({}, writers({ ...CASTING, sourceWorks: [], cast: [lord(['ember', 'night baker'], 'Red hair, an ember in one hand.')] }));

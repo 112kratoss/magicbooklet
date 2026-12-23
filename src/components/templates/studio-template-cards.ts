@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 
+import { InTheHoodCard } from './InTheHoodCard';
 import { AnimeStudioCard } from './TemplatePrimitives';
 
 /**
@@ -8,4 +9,5 @@ import { AnimeStudioCard } from './TemplatePrimitives';
  */
 export const STUDIO_TEMPLATE_CARDS: ReadonlyArray<Readonly<{ template: string; Card: ComponentType }>> = [
   { template: 'anime-studio', Card: AnimeStudioCard },
+  { template: 'in-the-hood', Card: InTheHoodCard },
 ];

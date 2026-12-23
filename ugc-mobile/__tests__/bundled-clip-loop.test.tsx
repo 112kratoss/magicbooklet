@@ -104,11 +104,11 @@ describe('a clip shipped with the app, playing by itself', () => {
   });
 });
 
-describe('the Anime Studio preview', () => {
+describe('a studio template\'s preview', () => {
   const root = path.resolve(__dirname, '..');
 
-  it('is light enough to ship with the app, and carries no sound', () => {
-    const clip = path.join(root, 'assets/video/anime-studio-loop.mp4');
+  it.each(['anime-studio', 'in-the-hood'])('is light enough to ship with the app, and carries no sound: %s', (template) => {
+    const clip = path.join(root, `assets/video/${template}-loop.mp4`);
     expect(statSync(clip).size).toBeLessThan(400_000);
     // An MP4's sound track names its handler `soun`.
     expect(readFileSync(clip).includes(Buffer.from('soun'))).toBe(false);

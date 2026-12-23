@@ -175,6 +175,15 @@ describe('a template on the studio screen', () => {
     expect(hosts(tree, 'text').some((node) => node.props.children === 'Portraits')).toBe(true);
   });
 
+  it('says why a scene could not be made in the title, and what to do about it under it', async () => {
+    answers['GET /api/anime-studio/runs'] = { body: { runs: [RUN] } };
+    const tree = await open();
+    answers['GET /api/anime-studio/runs/run-1'] = { body: { run: { ...RUN, status: 'failed', failureMessage: 'There is nobody in this picture. Try another one. Nothing was charged.' } } };
+    await renderer.act(async () => { await vi.advanceTimersByTimeAsync(ANIME_STUDIO_POLL_MS); });
+    expect(hosts(tree, 'status-block').map(({ props }) => props))
+      .toEqual([{ tone: 'danger', title: 'There is nobody in this picture', body: 'Try another one. Nothing was charged.' }]);
+  });
+
   it('says it is the template that is paused, and brings a person who signs in back to it', async () => {
     answers['POST /api/anime-studio/quote'] = { status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Portraits is paused for now.' } };
     const tree = await open();
