@@ -1313,7 +1313,7 @@ words follow:
 Cursor has no plugin, so its second part adds the skills by themselves:
 `npx skills add 112kratoss/magicbooklet-claude-plugin -a cursor -y` (`MCP_CURSOR_SKILLS_ADD_COMMAND`),
 the `skills` CLI of npm reading `plugins/magicbooklet/skills/` from the public repository. `-y`
-adds all five with no picker, because `create-ugc-ad` ends by following `publish-creation` and a
+adds them all with no picker, because `create-ugc-ad` (and since 1.3.0 `stage-a-shot`) ends by following `publish-creation` and a
 picked subset could leave that with nothing to follow. Run on 2026-12-11 with skills 1.10.1
 against plugin 1.2.0, in a plain terminal and a scratch home: five skills copied to the
 project's `.agents/skills/`, and with `-g` to `~/.agents/skills/`. Cursor's Agent Skills
@@ -1329,7 +1329,8 @@ The marketplace is `.claude-plugin/marketplace.json` (name `magicbooklet`) and p
 from a public repository of its own, `112kratoss/magicbooklet-claude-plugin`, which is published
 from this one ("Publishing the plugin", below). It lists one plugin, `plugins/magicbooklet/`,
 which declares the server with
-the Claude Code client and port 8976, and five skills: `post` (since plugin 1.2.0, below),
+the Claude Code client and port 8976, and six skills: `post` (since plugin 1.2.0, below),
+`stage-a-shot` (since plugin 1.3.0, below),
 `create-ugc-ad` (models, quote, the
 person's yes, `create_media` with `expected_cost_credits` and one `idempotency_key`, the wait,
 an offer to publish), `publish-creation` (a finished creation, a title that is no placeholder,
@@ -1356,7 +1357,8 @@ and signs in with `/mcp`.
   unreadable to a reviewer, and the test refuses one beside the manifest.
 - The skills pre-approve only the server's free reads (`allowed-tools`); `create_media`,
   `enhance_prompt`, `publish_post`, `delete_post`, `upload_input` and `request_upload` always
-  reach the person's permission prompt, which the manifest test holds.
+  reach the person's permission prompt, which the manifest test holds. So do `create_layout`,
+  `edit_layout` and `request_layout_export`: free, but no reads.
 - Any change to the plugin raises `version` in both manifests, Claude Code's and Codex's (see
   "Filling in a client id"); the test holds them equal and the mirror refuses a commit where
   they differ.
@@ -1378,6 +1380,21 @@ person's own. For a creation that already has a post it says so and asks first, 
 `visibility` out unless the person asked to change it, because the same call would change who
 can see that post. The two older posting skills stay, and any of the three is used when the
 person asks for what it does. The manifest test holds its order and rules.
+
+#### The `stage-a-shot` skill (plugin 1.3.0, 2026-12-23)
+
+The layout tools ("Layouts", above) as a skill, with the card "Stage a shot in 3D" on the setup page
+(owner, 2026-12-23). It follows the server's own instructions: `list_layout_assets` for what there
+is and an operation's fields, `create_layout`, `edit_layout` with the last answer's `doc_version`
+until the report has no problem left, then `studio_url`. It stops there unless the person wants a
+video. Then their open studio makes the clip (`request_layout_export`, `get_layout_export`), and
+the run is quoted and started only on their yes. The manifest test holds that order, the
+directions and the limits the skill names to the server's own (80 operations, 20 clips a day, ten
+minutes). The posting-only server has no layout tools, so its page does not name any of this.
+
+The setup page counts the plugin's skills and says what each does, and its Cursor command copies
+them from the public repository: that repository holds 1.3.0 before the page's change is merged
+("Publishing the plugin", step 2).
 
 #### The Codex package (plugin 1.2.0, 2026-12-08)
 
@@ -1579,8 +1596,9 @@ step 4 describes.
 
 1.4.0 (2026-12-22) adds `request_layout_export` and `get_layout_export` ("Layouts"), and 1.3.0 the same
 day is the five layout tools before them ("Layouts"). The description is unchanged and still
-true. It is not published to the registry until the owner says so, by the steps above, once the
-release that carries it is live.
+true. 1.4.0 was published on 2026-12-22 at 23:54:53 UTC, on the owner's word, by the steps above
+with the HTTP login, from the entry of the build production served (`f1afb28c3`). 1.3.0 was never
+published.
 
 The DNS alternative needs no deploy: a TXT record on the apex, `magicbooklet.com`, never under
 a selector such as `_mcp-auth.magicbooklet.com`:

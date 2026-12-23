@@ -1,7 +1,7 @@
 {
   "name": "magicbooklet",
-  "version": "1.2.0",
-  "description": "Post the pictures and videos you make to your Magic Booklet profile, create AI images and videos with your Magic Booklet credits, every run priced before it starts, and share prompts, guides and skills.",
+  "version": "1.3.0",
+  "description": "Post the pictures and videos you make to your Magic Booklet profile, create AI images and videos with your Magic Booklet credits, every run priced before it starts, stage a shot in 3D before you make it, and share prompts, guides and skills.",
   "author": {
     "name": "Magic Booklet",
     "email": "info@magicbooklet.com",
@@ -24,7 +24,7 @@
   "interface": {
     "displayName": "Magic Booklet",
     "shortDescription": "Post what you make, and create AI media",
-    "longDescription": "Post a picture or video you just made, with Codex or any other tool, to your Magic Booklet profile and Explore, saying what made it. Create AI images and videos with your Magic Booklet credits, every run priced before it starts, and share prompts, guides and skills as posts.",
+    "longDescription": "Post a picture or video you just made, with Codex or any other tool, to your Magic Booklet profile and Explore, saying what made it. Create AI images and videos with your Magic Booklet credits, every run priced before it starts. Stage a shot in 3D before you make it, with grey stand-ins and a camera, and watch it in Layout Studio. Share prompts, guides and skills as posts.",
     "developerName": "Magic Booklet",
     "category": "Creativity",
     "capabilities": ["Interactive", "Write"],

@@ -1,8 +1,8 @@
 {
   "name": "magicbooklet",
   "displayName": "Magic Booklet",
-  "version": "1.2.0",
-  "description": "Post the pictures and videos you make to your Magic Booklet profile, create AI images and videos with your Magic Booklet credits from Claude Code, every run priced before it starts, and share prompts, guides and skills.",
+  "version": "1.3.0",
+  "description": "Post the pictures and videos you make to your Magic Booklet profile, create AI images and videos with your Magic Booklet credits from Claude Code, every run priced before it starts, stage a shot in 3D before you make it, and share prompts, guides and skills.",
   "author": {
     "name": "Magic Booklet",
     "email": "info@magicbooklet.com",

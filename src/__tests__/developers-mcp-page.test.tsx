@@ -100,18 +100,33 @@ describe('/developers/mcp', () => {
     // A file on the computer is claimed only for the clients that have a shell there.
     expect(words).toMatch(/In Claude Code, Codex and Cursor, which can run commands on your computer, it can also send a file from there\./);
     expect(words).not.toMatch(/ChatGPT|Claude\.ai|Claude Desktop/);
-    expect(screen.getByText(/publish the ones you choose, post media you made\s+elsewhere, and write text posts that share a prompt, a guide or a skill\./)).toBeInTheDocument();
+    expect(screen.getByText(/publish the ones you\s+choose, post media you made elsewhere, and write text posts that share a prompt, a guide or a skill\./)).toBeInTheDocument();
 
-    // Six capability cards sit in two rows of three, as the three account cards sit in one.
+    // Seven capability cards fill three rows of three, two of them being two columns wide.
     const capabilities = heading.closest('article')?.parentElement;
-    expect(capabilities?.querySelectorAll('article')).toHaveLength(6);
+    const cards = [...(capabilities?.querySelectorAll('article') ?? [])];
+    expect(cards).toHaveLength(7);
+    const columns = cards.map((card) => (card.classList.contains('md:col-span-2') ? 2 : 1));
+    expect(columns).toEqual([2, 1, 2, 1, 1, 1, 1]);
     expect(capabilities).toHaveClass('md:grid-cols-3');
     const controls = screen.getByRole('heading', { level: 3, name: 'You approve each app' }).closest('article')?.parentElement;
     expect(controls?.querySelectorAll('article')).toHaveLength(3);
     expect(controls).toHaveClass('md:grid-cols-3');
 
     // The plugin carries a skill for it.
-    expect(within(block('Claude Code')).getByText(/adds the server and five skills: one that posts what you just made, .* one that posts media made elsewhere, and one that shares a skill, a prompt or a guide\./)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/adds the server and six skills: one that posts what you just made, .* one that posts media made elsewhere, one that shares a skill, a prompt or a guide, and one that stages a shot in 3D\./)).toBeInTheDocument();
+  });
+
+  it('says an agent can stage a shot in 3D: what the person gets, that the clip needs their open studio, and what it costs', () => {
+    render(<McpDeveloperGuide clientIds={ALL_REGISTERED} />);
+
+    const words = screen.getByRole('heading', { level: 3, name: 'Stage a shot in 3D' }).closest('article')?.textContent ?? '';
+    expect(words).toContain('grey stand-ins, a camera and a timeline');
+    expect(words).toContain('give you a link to watch it move');
+    // The server draws nothing: the clip is made by the studio the person has open.
+    expect(words).toMatch(/With the studio open on your computer, it can have the shot’s clip made and use it as the reference for a video\./);
+    expect(words).toMatch(/Staging spends no credits, and a video from it is quoted first like any run\.$/);
+    expect(screen.getByText(/A connected agent can stage a\s+shot in 3D, make images and videos with your credits/)).toBeInTheDocument();
   });
 
   it('says an agent can write a text post and share prompts, guides and skills, free or at a price the person approves', () => {
@@ -232,18 +247,18 @@ describe('/developers/mcp', () => {
     expect(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND).toBe(MCP_PLUGIN_MARKETPLACE_ADD_COMMAND.replace(/^claude /, 'codex '));
     expect(within(codex).getByText(/Use the commands above or the plugin, not both/)).toBeInTheDocument();
     expect(within(codex).getByText(/port 8977/)).toBeInTheDocument();
-    expect(within(block('Claude Code')).getByText(/adds the server and five skills/)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/adds the server and six skills/)).toBeInTheDocument();
 
     const cursor = block('Cursor');
     expect(within(cursor).getByText(/"CLIENT_ID": "cursor-client-id"/)).toBeInTheDocument();
     // Cursor has no plugin, so the skills are an addition to its steps, never another server.
     expect(within(cursor).getByRole('heading', { level: 4, name: 'Add the skills' })).toBeInTheDocument();
     expect(within(cursor).getByText(MCP_CURSOR_SKILLS_ADD_COMMAND)).toBeInTheDocument();
-    // -y adds all five: a subset would leave one skill's hand-over to another with nothing to follow.
+    // -y adds them all: a subset would leave one skill's hand-over to another with nothing to follow.
     expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor -y`);
     expect(within(cursor).getByText(/They use the server you added above\./)).toBeInTheDocument();
     const skillsStep = within(cursor).getByText(/Run this in a project/).textContent ?? '';
-    expect(skillsStep).toMatch(/copies all five into that project’s \.agents\/skills folder,\s+where Cursor reads them; add -g to the command to have them in every project\./);
+    expect(skillsStep).toMatch(/copies all six into that project’s \.agents\/skills folder,\s+where Cursor reads them; add -g to the command to have them in every project\./);
     expect(within(cursor).queryByText(/not both/)).toBeNull();
   });
 
