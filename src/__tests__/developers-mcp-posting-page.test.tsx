@@ -39,6 +39,8 @@ describe('the posting connector page', () => {
     const words = container.textContent ?? '';
     expect(words).toContain('It creates no media and spends no credits.');
     expect(words).not.toMatch(/create_media|quote_generation|enhance_prompt|list_models|get_model|get_generation/u);
+    // That server has no layout tools, so the full server's 3D staging is not promised here.
+    expect(words).not.toMatch(/layout|stage a shot|\b3D\b/iu);
     // The full server's path is the posting server's without its last segment: it appears only inside it.
     expect(words.replaceAll('/api/mcp/posts', '')).not.toContain('/api/mcp');
     const links = [...container.querySelectorAll('a')].map((link) => link.getAttribute('href'));
