@@ -1,3 +1,4 @@
+import { isPublicIdentityRefusal } from './public-identity';
 import type { ProfileResponse } from './types';
 
 /**
@@ -37,4 +38,20 @@ export function requestPublicIdentity(): Promise<PublicIdentityOutcome> {
   const present = presenter;
   if (!present) return Promise.resolve({ status: 'unavailable' });
   return new Promise((resolve) => present(resolve));
+}
+
+/**
+ * Sends a post that everyone will see. One refused because its creator has no name or handle yet
+ * asks for both, saves them and sends it once more; null where the sheet was put away instead.
+ */
+export async function sendWithPublicIdentity<T>(send: () => Promise<T>, isPublic: boolean): Promise<T | null> {
+  try {
+    return await send();
+  } catch (error) {
+    if (!isPublic || !isPublicIdentityRefusal(error)) throw error;
+    const identity = await requestPublicIdentity();
+    if (identity.status === 'cancelled') return null;
+    if (identity.status !== 'saved') throw error;
+  }
+  return send();
 }

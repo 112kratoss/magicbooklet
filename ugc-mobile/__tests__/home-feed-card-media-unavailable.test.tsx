@@ -113,8 +113,9 @@ function mediaCard(): HomeFeedCard {
 
 /** The picture the card hands its shell, as the shell would draw it. */
 function cardPicture() {
-  const media = shell.props?.media as React.ReactElement<{ children: React.ReactElement<Record<string, unknown>> }>;
-  const picture = media.props.children;
+  const media = shell.props?.media as React.ReactElement<{ children: React.ReactNode }>;
+  // A project's chip can stand over it.
+  const picture = React.Children.toArray(media.props.children)[0] as React.ReactElement<Record<string, unknown>>;
   expect(picture.type).toBe(ShowcaseMediaPreview);
   return picture.props;
 }

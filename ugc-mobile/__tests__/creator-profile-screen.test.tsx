@@ -80,6 +80,7 @@ vi.mock('lucide-react-native', () => {
     Eye: icon('eye'),
     FileText: icon('file-text'),
     Globe: icon('globe'),
+    Clapperboard: icon('clapperboard'),
     Heart: icon('heart'),
     ImageIcon: icon('image'),
     Layers3: icon('layers'),

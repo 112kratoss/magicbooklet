@@ -35,11 +35,6 @@ export function newProjectHref(ids: readonly string[] = []): string {
   return ids.length > 0 ? `/post/project?generationIds=${ids.map(encodeURIComponent).join(',')}` : '/post/project';
 }
 
-/** The editor of a project that exists. */
-export function editProjectHref(postId: string): string {
-  return `/post/project?postId=${encodeURIComponent(postId)}`;
-}
-
 export interface PostTogetherSelection {
   /** Selecting is on: tiles choose instead of opening. */
   active: boolean;

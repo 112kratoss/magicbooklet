@@ -347,7 +347,7 @@ describe('a covered NSFW post', () => {
     expect(comments().props.unavailableMessage).toBe('Comments appear once you reveal this post.');
     // Save and Share; no Comment for a thread it cannot open, no Details.
     expect(actionLabels(tree)).toEqual(['2', 'Share']);
-    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'comment']);
+    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'view-shots', 'comment']);
     expect(byType(tree, 'post-details-page')).toHaveLength(0);
 
     const notice = byType(tree, 'nsfw-post-notice')[0]!;
@@ -356,7 +356,7 @@ describe('a covered NSFW post', () => {
     expect(comments().props.enabled).toBe(true);
     expect(comments().props.unavailableMessage).toBeNull();
     expect(actionLabels(tree)).toEqual(['2', '3', 'Share']);
-    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details']);
+    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'view-shots']);
 
     // Hidden again (Hide, the ten-minute expiry, the app leaving the
     // foreground): the thread goes with the post.

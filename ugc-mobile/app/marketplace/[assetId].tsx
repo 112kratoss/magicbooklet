@@ -10,6 +10,7 @@ import { AppText, Card, Pill, PrimaryButton, Screen, SecondaryButton, SectionTit
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { copyToClipboard } from '@/lib/copy-to-clipboard';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { resourceKindLabel } from '@/lib/post-resource-bundle-view-model';
 import { CREDIT_BALANCE_LOADING_LABEL, FREE_RECIPE_LABEL, formatCreditAmount } from '@/lib/pricing';
 import { appTheme, type ToolAccent } from '@/lib/theme';
@@ -206,6 +207,8 @@ export default function MarketplaceAssetScreen() {
               fileLoadingPath={fileLoadingPath}
               lockedPreview={detail.lockedPreview}
               mediaItems={resourceMediaItems}
+              // A project's prompts are each named by their shot.
+              itemsNameOutputs={projectOfMedia(resourceMediaItems) !== null}
               onCopy={(text) => copyToClipboard(text)}
               onError={setResourceError}
               onOpenFile={openResourceFile}

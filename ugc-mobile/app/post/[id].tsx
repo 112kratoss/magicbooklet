@@ -42,6 +42,9 @@ import { getCommentCountLabel } from '@/lib/comments-view-model';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { canRevealNsfwInApp } from '@/lib/nsfw-reveal-policy';
 import { readPostDetailsSection } from '@/lib/post-details-view-model';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
+import { readShotParam } from '@/lib/post-project-policy/project-page';
+import { projectShotHref } from '@/lib/project-shot-viewer';
 import { reelPanelLayout } from '@/lib/reel-panel-layout';
 import { useContentFrame, useScreenSideInsets } from '@/lib/use-content-frame';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
@@ -75,7 +78,7 @@ const CREATOR_ROW_HEIGHT = 32;
  */
 export default function PostScreen() {
   const theme = useAppTheme();
-  const params = useLocalSearchParams<{ id: string; source?: string; comments?: string; replyTo?: string; deliveryId?: string; s?: string; r?: string; page?: string; section?: string }>();
+  const params = useLocalSearchParams<{ id: string; source?: string; comments?: string; replyTo?: string; deliveryId?: string; s?: string; r?: string; page?: string; section?: string; shot?: string }>();
   const postId = Array.isArray(params.id) ? params.id[0] : params.id;
   const source = Array.isArray(params.source) ? params.source[0] : params.source;
   const requestedCommentsPostId = Array.isArray(params.comments) ? params.comments[0] : params.comments;
@@ -465,6 +468,12 @@ export default function PostScreen() {
   // This route is the canonical post resolver — shared links land here without
   // knowing the post's kind. Prose stays; media belongs to the reel.
   if (item.previewKind !== 'text') {
+    // A link to one shot of a project opens on that shot.
+    const shot = readShotParam(
+      Array.isArray(params.shot) ? params.shot[0] : params.shot,
+      projectOfMedia(item.mediaItems)?.shotCount ?? 0,
+    );
+    if (shot !== null) return <Redirect href={projectShotHref(item, shot) as never} />;
     return (
       <Redirect
         href={immersiveViewerHref({
@@ -595,6 +604,8 @@ export default function PostScreen() {
                           setRecipeRequested(true);
                           goToPage(1);
                         }}
+                        // Beside the post, on an expanded window, the details are on screen already.
+                        onOpenShots={detailsBeside ? undefined : () => goToPage(1)}
                       />
                     ) : null}
                     topInset={topInset}

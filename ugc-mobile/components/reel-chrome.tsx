@@ -267,7 +267,7 @@ export function ReelSlideChrome({
           key={slot.id}
           primary
           accessibilityLabel={slot.a11yLabel ?? slot.label}
-          icon={<Layers size={26} color="#050505" />}
+          icon={<Layers size={appTheme.icon.feature} color="#050505" />}
           label={slot.label}
           onPress={onOpenDetails}
         />

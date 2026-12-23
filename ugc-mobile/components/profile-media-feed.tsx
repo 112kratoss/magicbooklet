@@ -53,6 +53,7 @@ import {
   type FeedLandingCardPlace,
   type ProfileFeedCard,
 } from '@/lib/profile-feed-card-view-model';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { refreshProfileLibraryHead } from '@/lib/profile-library-head';
 import { PROFILE_MEDIA_LOAD_MORE_COOLDOWN_MS } from '@/lib/profile-media-query';
 import { getProfileHandle } from '@/lib/profile-view-model';
@@ -710,7 +711,8 @@ export function ProfileMediaFeedScreen() {
     } : undefined,
     onDetails: () => {
       setActionsOpenItemId(null);
-      openItem(item);
+      // A project's shots head its Details page; anything else opens as its card does.
+      openItem(item, projectOfMedia(item.mediaItems) ? { initialPage: 'details' } : {});
     },
     onRecreate: () => recreateItem(item),
     onShare: () => void shareItem(item),

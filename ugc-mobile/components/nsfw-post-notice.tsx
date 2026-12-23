@@ -5,6 +5,7 @@ import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
 import { useAuth } from '@/lib/auth';
 import { env } from '@/lib/env';
 import { canRevealNsfwInApp } from '@/lib/nsfw-reveal-policy';
+import { PROJECT_WORDS, projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type { ShowcaseFeedItem } from '@/lib/types';
@@ -21,6 +22,7 @@ export function NsfwPostNotice({
   width,
   onRevealedChange,
   onOpenRecipe,
+  onOpenShots,
 }: {
   postId: string;
   /** The column the notice is drawn in; revealed media fills it. */
@@ -35,6 +37,8 @@ export function NsfwPostNotice({
   onRevealedChange?: (revealed: boolean, item: ShowcaseFeedItem | null) => void;
   /** Opens the revealed post's Details at its recipe; offered while the revealed post carries one. */
   onOpenRecipe?: () => void;
+  /** Opens the revealed post's Details, which a project's shots head; offered on a project. */
+  onOpenShots?: () => void;
 }) {
   const { api, user } = useAuth();
   const theme = useAppTheme();
@@ -78,6 +82,7 @@ export function NsfwPostNotice({
       /></View> : null}
       {/* A recipe on a mature post is reachable once the post is (D4): the
           cover drops it, and before this nothing showed it after a reveal. */}
+      {onOpenShots && projectOfMedia(item.mediaItems) ? <PrimaryButton label={PROJECT_WORDS.seeShots} onPress={onOpenShots} /> : null}
       {item.asset && onOpenRecipe ? <PrimaryButton label="View recipe" onPress={onOpenRecipe} /> : null}
       <SecondaryButton label="Hide this post" onPress={() => setItem(null)} />
     </> : !revealAllowed ? <>

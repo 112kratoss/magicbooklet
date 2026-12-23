@@ -66,7 +66,7 @@ function profile(overrides: Partial<CreatorProfileResponse['profile']> = {}): Cr
 
 describe('creator profile view model', () => {
   it('normalizes tabs and exposes expected v1 tabs', () => {
-    expect(CREATOR_PROFILE_TABS.map((tab) => tab.id)).toEqual(['creations', 'unlocks', 'tools']);
+    expect(CREATOR_PROFILE_TABS.map((tab) => tab.id)).toEqual(['creations', 'projects', 'unlocks', 'tools']);
     expect(normalizeCreatorProfileTab('unlocks')).toBe('unlocks');
     expect(normalizeCreatorProfileTab(['tools'])).toBe('tools');
     expect(normalizeCreatorProfileTab('posts')).toBe('creations');

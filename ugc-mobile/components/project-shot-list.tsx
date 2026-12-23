@@ -1,11 +1,12 @@
 import { GripVertical, ImageIcon, Play, X } from 'lucide-react-native';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Text, TextInput, useWindowDimensions, View, type AccessibilityActionEvent, type ScrollView } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
   measure,
   runOnJS,
+  runOnUI,
   scrollTo,
   useAnimatedReaction,
   useAnimatedRef,
@@ -79,6 +80,8 @@ type ShotListProps = {
   shots: readonly ProjectDraftShot[];
   disabled: boolean;
   page: ShotListPage;
+  /** The first of the shots just added, which the page scrolls to. */
+  reveal: string | null;
   onMove: (key: string, to: number) => void;
   onTitle: (key: string, title: string) => void;
   onRemove: (key: string) => void;
@@ -95,7 +98,7 @@ export function ProjectShotList(props: ShotListProps) {
   return <ShotRows key={field} {...props} field={field} label={label} />;
 }
 
-function ShotRows({ shots, disabled, page, onMove, onTitle, onRemove, onHeld, field, label }: ShotListProps & {
+function ShotRows({ shots, disabled, page, reveal, onMove, onTitle, onRemove, onHeld, field, label }: ShotListProps & {
   /** The heights of a row's two lines. */
   field: number;
   label: number;
@@ -119,7 +122,7 @@ function ShotRows({ shots, disabled, page, onMove, onTitle, onRemove, onHeld, fi
   const raised = useSharedValue('');
   const heldTop = useSharedValue(0);
   const finger = useSharedValue(0);
-  const grab = useSharedValue({ y: 0, offset: 0, top: 0, pageTop: 0, pageHeight: 0 });
+  const grab = useSharedValue({ y: 0, offset: 0, top: 0 });
   useLayoutEffect(() => {
     places.set(order);
     laidOut.set(order);
@@ -145,9 +148,17 @@ function ShotRows({ shots, disabled, page, onMove, onTitle, onRemove, onHeld, fi
   const ticker = useFrameCallback((tick) => {
     'worklet';
     if (!held.get()) return;
-    const { y, pageTop, pageHeight } = grab.get();
-    const by = shotScrollStep(finger.get() - pageTop, y - pageTop, pageHeight, Math.min(tick.timeSincePreviousFrame ?? 16, LONGEST_FRAME_MS));
-    if (by !== 0) scrollTo(scrollRef, 0, Math.max(0, Math.min(offset.get() + by, contentHeight.get() - pageHeight)), false);
+    // Measured each time: on Android the page grows as the keyboard, put away at the pick-up, leaves.
+    const view = measure(scrollRef);
+    if (!view) return;
+    const ms = Math.min(tick.timeSincePreviousFrame ?? 16, LONGEST_FRAME_MS);
+    const by = shotScrollStep(finger.get() - view.pageY, grab.get().y - view.pageY, view.height, ms);
+    const next = Math.max(0, Math.min(offset.get() + by, contentHeight.get() - view.height));
+    if (by !== 0 && next !== offset.get()) {
+      scrollTo(scrollRef, 0, next, false);
+      // The page reports the scroll a frame later: the row must not wait for it.
+      offset.set(next);
+    }
     follow();
   }, false);
 
@@ -165,8 +176,8 @@ function ShotRows({ shots, disabled, page, onMove, onTitle, onRemove, onHeld, fi
     if (to !== from) onMove(key, to);
   }, [onHeld, onMove, ticker]);
   const drag = useMemo(
-    () => ({ places, laidOut, held, raised, heldTop, finger, grab, offset, scrollRef, follow, take, letGo }),
-    [finger, follow, grab, held, heldTop, laidOut, letGo, offset, places, raised, scrollRef, take],
+    () => ({ places, laidOut, held, raised, heldTop, finger, grab, offset, follow, take, letGo }),
+    [finger, follow, grab, held, heldTop, laidOut, letGo, offset, places, raised, take],
   );
 
   const register = useCallback((key: string, input: TextInput | null) => {
@@ -179,8 +190,25 @@ function ShotRows({ shots, disabled, page, onMove, onTitle, onRemove, onHeld, fi
     else Keyboard.dismiss();
   }, [shots]);
 
+  // Shots just added come into view at the end of the list, which may be thirty rows down.
+  const listRef = useAnimatedRef<View>();
+  const shownKey = useRef<string | null>(null);
+  const revealed = reveal === null ? undefined : order[reveal];
+  useEffect(() => {
+    // Once: the place it has later is its creator's doing.
+    if (revealed === undefined || shownKey.current === reveal) return;
+    shownKey.current = reveal;
+    runOnUI(() => {
+      const view = measure(scrollRef);
+      const list = measure(listRef);
+      if (!view || !list) return;
+      const top = list.pageY - view.pageY + revealed * step;
+      if (top < 0 || top + step > view.height) scrollTo(scrollRef, 0, offset.get() + top - view.height / 3, true);
+    })();
+  }, [listRef, offset, reveal, revealed, scrollRef, step]);
+
   return (
-    <View testID="project-shot-list" style={{ height: count * step - ROW_GAP }}>
+    <View ref={listRef} collapsable={false} testID="project-shot-list" style={{ height: count * step - ROW_GAP }}>
       {shots.map((shot, index) => (
         <ShotRow
           key={shot.key}
@@ -215,9 +243,8 @@ type ShotDrag = {
   raised: SharedValue<string>;
   heldTop: SharedValue<number>;
   finger: SharedValue<number>;
-  grab: SharedValue<{ y: number; offset: number; top: number; pageTop: number; pageHeight: number }>;
+  grab: SharedValue<{ y: number; offset: number; top: number }>;
   offset: SharedValue<number>;
-  scrollRef: ShotListPage['scrollRef'];
   follow: () => void;
   take: (key: string, at: number) => void;
   letGo: (key: string, from: number, to: number) => void;
@@ -252,7 +279,7 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
 }) {
   const theme = useAppTheme();
   const { key } = shot;
-  const { places, laidOut, held, raised, heldTop, finger, grab, offset, scrollRef, follow, take, letGo } = drag;
+  const { places, laidOut, held, raised, heldTop, finger, grab, offset, follow, take, letGo } = drag;
   const y = useSharedValue(index * step);
   useAnimatedReaction(
     () => (held.get() === key ? null : places.get()[key] ?? null),
@@ -279,9 +306,8 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
     .onBegin((event) => {
       'worklet';
       if (held.get()) return;
-      const page = measure(scrollRef);
       const top = (places.get()[key] ?? index) * step;
-      grab.set({ y: event.absoluteY, offset: offset.get(), top, pageTop: page?.pageY ?? 0, pageHeight: page?.height ?? 0 });
+      grab.set({ y: event.absoluteY, offset: offset.get(), top });
       finger.set(event.absoluteY);
       heldTop.set(top);
       raised.set(key);
@@ -303,7 +329,7 @@ const ShotRow = memo(function ShotRow({ shot, index, place, total, step, rowHeig
       laidOut.set(places.get());
       held.set('');
       runOnJS(letGo)(key, index, to);
-    }), [canMove, finger, follow, grab, held, heldTop, index, key, laidOut, letGo, offset, places, raised, scrollRef, step, take, y]);
+    }), [canMove, finger, follow, grab, held, heldTop, index, key, laidOut, letGo, offset, places, raised, step, take, y]);
 
   const onAction = (event: AccessibilityActionEvent) => {
     const last = total - 1;

@@ -181,6 +181,7 @@ function ShotPager({ project, shots, initialIndex, onClose, onIndexChange }: {
       <FlatList
         ref={listRef}
         data={shots}
+        keyboardShouldPersistTaps="never"
         horizontal
         pagingEnabled
         decelerationRate="fast"
@@ -288,12 +289,12 @@ const ShotPage = memo(function ShotPage({
     return (
       <View {...hidden} style={{ width, flexDirection: 'row' }}>
         {media}
-        <ScrollView style={{ width: PANEL_WIDTH }}>{words}</ScrollView>
+        <ScrollView keyboardShouldPersistTaps="never" style={{ width: PANEL_WIDTH }}>{words}</ScrollView>
       </View>
     );
   }
   return (
-    <ScrollView {...hidden} style={{ width }} showsVerticalScrollIndicator={false}>
+    <ScrollView {...hidden} keyboardShouldPersistTaps="never" style={{ width }} showsVerticalScrollIndicator={false}>
       {media}
       {words}
     </ScrollView>

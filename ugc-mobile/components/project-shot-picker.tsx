@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, Play } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { StableMediaImage } from '@/components/media-preview';
@@ -60,6 +60,8 @@ export function ProjectShotPicker({ visible, ...props }: PickerProps & { visible
   const drag = useSheetDismissDrag({ onDismiss: props.onClose, visible, takesTouchDown: false });
   const presentation = useSheetPresentation({ visible, reducedMotion });
   useHardwareBack(visible, props.onClose);
+  // The sheet takes no window focus: the keyboard of the page under it is put away here.
+  useEffect(() => { if (visible) Keyboard.dismiss(); }, [visible]);
   const motion = sheetMotion(drag, presentation);
   return (
     <Overlay visible={presentation.rendered}>
@@ -158,6 +160,7 @@ function ShotPicks({ drag, inProject, room, onAdd, onClose }: PickerProps & { dr
       />
       <FlatList
         {...drag.scrollProps}
+        keyboardShouldPersistTaps="never"
         key={columns}
         data={shown}
         numColumns={columns}

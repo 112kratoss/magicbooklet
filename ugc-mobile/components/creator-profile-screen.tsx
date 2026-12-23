@@ -5,8 +5,8 @@ import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'ex
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router } from 'expo-router';
-import { ChevronRight, ExternalLink, Globe, Heart, ImageIcon, Layers3, Lock, MapPin, MoreVertical, Pencil, Play, Repeat2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+import { ChevronRight, Clapperboard, ExternalLink, Globe, Heart, ImageIcon, Layers3, Lock, MapPin, MoreVertical, Pencil, Play, Repeat2 } from 'lucide-react-native';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -30,11 +30,12 @@ import { useAuth } from '@/lib/auth';
 import { openSignUpSheet } from '@/lib/join-navigation';
 import { UNBLOCK_CONFIRM_MESSAGE, blockedUsersQueryKey, withoutBlockedUser } from '@/lib/blocked-users-view-model';
 import {
-  CREATOR_PROFILE_TABS,
   creatorInitial,
   creatorProfileLoadErrorCopy,
   creatorProfileSocialLinks,
   creatorProfileTabItems,
+  creatorProfileTabs,
+  creatorProjectsToCome,
   flattenCreatorProfilePages,
   setCachedCreatorProfileBlocked,
   type CreatorProfileTab,
@@ -118,6 +119,14 @@ type CreatorListItem =
   | { kind: 'empty'; key: 'empty'; tab: CreatorProfileTab }
   | { kind: 'blocked'; key: 'blocked' }
   | { kind: 'placeholder'; key: string; index: number };
+
+/** What a tab with nothing in it says. */
+const EMPTY_TABS: Record<CreatorProfileTab, { icon: typeof Lock; title: string; body: string }> = {
+  creations: { icon: ImageIcon, title: 'No posts yet', body: 'Published creator work will appear here.' },
+  projects: { icon: Clapperboard, title: 'No projects yet', body: 'Finished work, with every shot it was made of, will appear here.' },
+  unlocks: { icon: Lock, title: 'No recipes yet', body: 'Reusable prompts, files, notes, and remix access will appear here.' },
+  tools: { icon: Layers3, title: 'No tagged tools yet', body: 'Tools will appear when this creator tags where a post was made.' },
+};
 
 /**
  * The page before its first read lands, drawn from a post of the creator's:
@@ -213,6 +222,11 @@ export function CreatorProfileScreen({
   const items = useMemo(() => flattenCreatorProfilePages(profileQuery.data?.pages), [profileQuery.data?.pages]);
   const profilePageCount = profileQuery.data?.pages.length ?? 0;
   const currentTabItems = useMemo(() => creatorProfileTabItems(items, activeTab), [activeTab, items]);
+  const projectsToCome = activeTab === 'projects'
+    ? creatorProjectsToCome(data?.stats, currentTabItems.length, Boolean(profileQuery.hasNextPage))
+    : 0;
+  // Stand-ins for them while the pages they are on are read.
+  const projectStandIns = profileQuery.isFetchNextPageError ? 0 : Math.min(projectsToCome, columns * 2);
   const socialLinks = useMemo(() => data ? creatorProfileSocialLinks(data.profile) : [], [data]);
   const blockedByViewer = Boolean(data?.viewer.blockedByViewer);
   const listItems = useMemo<CreatorListItem[]>(() => {
@@ -224,14 +238,17 @@ export function CreatorProfileScreen({
 
     const content: CreatorListItem[] = activeTab === 'tools'
       ? (data?.stats?.toolsUsed ?? []).map((tool) => ({ kind: 'tool', key: `tool:${tool.slug}`, tool }))
-      : currentTabItems.map((item) => ({ kind: 'post', key: `post:${item.id}`, item }));
+      : [
+        ...currentTabItems.map((item) => ({ kind: 'post' as const, key: `post:${item.id}`, item })),
+        ...Array.from({ length: projectStandIns }, (_, index) => ({ kind: 'placeholder' as const, key: `placeholder:${index}`, index })),
+      ];
 
     return [
       { kind: 'header', key: 'header' },
       { kind: 'tabs', key: 'tabs' },
       ...(content.length ? content : [{ kind: 'empty', key: 'empty', tab: activeTab } as const]),
     ];
-  }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage]);
+  }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage, projectStandIns]);
   // Named as this tab's posts: when posts arrive or leave above the screen,
   // the list follows the reader's post, and a fold, an unfold, a turn or a
   // change of density brings the reader back to it, each cell drawn before
@@ -515,9 +532,12 @@ export function CreatorProfileScreen({
   // can land inside the gate's cooldown with the grid still that near its end:
   // FlashList asks as it lands, is refused, and asks no more until its data
   // changes. A request refused only for the cooldown is asked again as it ends.
+  const projectsAskedAtRef = useRef(0);
   const requestNextPage = useCallback(() => {
     cancelAskAgain();
-    if (activeTab === 'tools') return;
+    // Nothing more can come to Tools, nor to Projects once all of them are here.
+    if (activeTab === 'tools' || (activeTab === 'projects' && projectsToCome === 0)) return;
+    projectsAskedAtRef.current = currentTabItems.length;
     const now = Date.now();
     const wait = nextFeedPageRequestDelay({
       cooldownMs: LOAD_MORE_COOLDOWN_MS,
@@ -541,10 +561,17 @@ export function CreatorProfileScreen({
     void profileQuery.fetchNextPage().finally(() => {
       loadingMoreRef.current = false;
     });
-  }, [activeTab, askAgainIn, cancelAskAgain, profilePageCount, profileQuery]);
+  }, [activeTab, askAgainIn, cancelAskAgain, currentTabItems.length, profilePageCount, profileQuery, projectsToCome]);
   useEffect(() => {
     requestNextPageRef.current = requestNextPage;
   }, [requestNextPage]);
+  // A page of posts with no project among them changes nothing on this list, which then asks for
+  // no more by itself: the tab reads on until one has come.
+  const isReadingPages = profileQuery.isFetching || profileQuery.isFetchNextPageError;
+  useEffect(() => {
+    if (projectsToCome === 0 || isReadingPages) return;
+    if (currentTabItems.length === 0 || currentTabItems.length === projectsAskedAtRef.current) requestNextPageRef.current();
+  }, [currentTabItems.length, isReadingPages, profilePageCount, projectsToCome]);
 
   const retryNextPage = useCallback(() => {
     lastLoadMorePageCountRef.current = null;
@@ -671,13 +698,9 @@ export function CreatorProfileScreen({
     if (item.kind === 'empty') {
       return framed(
         <EmptyState
-          icon={item.tab === 'unlocks' ? <Lock size={appTheme.icon.hero} color={theme.colors.faint} /> : item.tab === 'tools' ? <Layers3 size={appTheme.icon.hero} color={theme.colors.faint} /> : <ImageIcon size={appTheme.icon.hero} color={theme.colors.faint} />}
-          title={item.tab === 'unlocks' ? 'No recipes yet' : item.tab === 'tools' ? 'No tagged tools yet' : 'No posts yet'}
-          body={item.tab === 'unlocks'
-            ? 'Reusable prompts, files, notes, and remix access will appear here.'
-            : item.tab === 'tools'
-              ? 'Tools will appear when this creator tags where a post was made.'
-              : 'Published creator work will appear here.'}
+          icon={createElement(EMPTY_TABS[item.tab].icon, { size: appTheme.icon.hero, color: theme.colors.faint })}
+          title={EMPTY_TABS[item.tab].title}
+          body={EMPTY_TABS[item.tab].body}
         />
       );
     }
@@ -961,10 +984,11 @@ function CreatorStats({ stats }: { stats: CreatorProfileStats }) {
 function CreatorTabs({ activeTab, data, onChange }: { activeTab: CreatorProfileTab; data: CreatorProfileResponse; onChange: (tab: CreatorProfileTab) => void }) {
   const counts: Record<CreatorProfileTab, number | null> = {
     creations: data.stats?.publicCreations ?? null,
+    projects: data.stats?.projects ?? 0,
     unlocks: data.stats?.unlocks ?? null,
     tools: data.stats?.toolsUsed.length ?? null,
   };
-  const options = CREATOR_PROFILE_TABS.map((tab) => {
+  const options = creatorProfileTabs(data.stats, activeTab).map((tab) => {
     const count = counts[tab.id];
     return { value: tab.id, label: count === null ? tab.label : `${tab.label} ${formatCompactCount(count)}` };
   });

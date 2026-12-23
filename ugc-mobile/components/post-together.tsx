@@ -161,7 +161,7 @@ export function PostTogetherBar({
           maxWidth: 520,
           gap: 4,
           padding: 6,
-          borderRadius: appTheme.radii.xl + 6,
+          borderRadius: appTheme.radii.xl,
           borderCurve: 'continuous',
           borderWidth: 1,
           borderColor: theme.colors.border,

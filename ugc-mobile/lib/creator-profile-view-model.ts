@@ -1,11 +1,13 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 
+import { PROJECT_WORDS, projectOfMedia } from './post-project-policy/post-project-policy';
 import type { CreatorProfileResponse, ShowcaseFeedItem } from './types';
 
-export type CreatorProfileTab = 'creations' | 'unlocks' | 'tools';
+export type CreatorProfileTab = 'creations' | 'projects' | 'unlocks' | 'tools';
 
 export const CREATOR_PROFILE_TABS: Array<{ id: CreatorProfileTab; label: string }> = [
   { id: 'creations', label: 'Posts' },
+  { id: 'projects', label: PROJECT_WORDS.projects },
   { id: 'unlocks', label: 'Recipes' },
   { id: 'tools', label: 'Tools' },
 ];
@@ -13,12 +15,31 @@ export const CREATOR_PROFILE_TABS: Array<{ id: CreatorProfileTab; label: string 
 export function normalizeCreatorProfileTab(value: string | string[] | undefined): CreatorProfileTab {
   const rawValue = Array.isArray(value) ? value[0] : value;
   const tab = rawValue?.toLowerCase();
-  return tab === 'unlocks' || tab === 'tools' ? tab : 'creations';
+  return tab === 'projects' || tab === 'unlocks' || tab === 'tools' ? tab : 'creations';
+}
+
+/** The page's tabs: Projects only for a creator who has shown one, or where a link asks for them (owner, 2026-12-23). */
+export function creatorProfileTabs(stats: CreatorProfileResponse['stats'] | undefined, activeTab: CreatorProfileTab) {
+  return CREATOR_PROFILE_TABS.filter((tab) => (
+    tab.id !== 'projects' || activeTab === 'projects' || (stats?.projects ?? 0) > 0
+  ));
+}
+
+/**
+ * How many projects are still to come with later pages: they arrive among the posts, and their
+ * count says how many there are, so the tab reads on only while some are missing.
+ */
+export function creatorProjectsToCome(stats: CreatorProfileResponse['stats'] | undefined, loaded: number, hasMore: boolean): number {
+  return hasMore ? Math.max(0, (stats?.projects ?? 0) - loaded) : 0;
 }
 
 export function creatorProfileTabItems(items: ShowcaseFeedItem[], tab: CreatorProfileTab) {
   if (tab === 'unlocks') {
     return items.filter((item) => Boolean(item.asset));
+  }
+
+  if (tab === 'projects') {
+    return items.filter((item) => projectOfMedia(item.mediaItems) !== null);
   }
 
   if (tab === 'tools') {

@@ -40,6 +40,10 @@ vi.mock('lucide-react-native', () => ({
   Workflow: (props: MockProps) => React.createElement('workflow-icon', props),
 }));
 
+vi.mock('@/components/ui', () => ({
+  SecondaryButton: ({ label, ...props }: MockProps) => React.createElement('pressable', { ...props, accessibilityLabel: label }, label as string),
+}));
+
 vi.mock('@/components/feed-media-frame', () => ({
   FeedMediaFrame: (props: MockProps) => React.createElement('feed-media-frame', props),
 }));

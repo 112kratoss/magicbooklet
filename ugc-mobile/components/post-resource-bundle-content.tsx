@@ -153,6 +153,7 @@ export function PostResourceBundleContent({
             {visibleCardPreviews.map((card) => (
               <LockedResourceCard
                 card={card}
+                itemsNameOutputs={itemsNameOutputs}
                 key={card.sectionId}
                 mediaItems={selectableMedia}
               />
@@ -368,9 +369,11 @@ function ResourceMediaSelector({
 
 function LockedResourceCard({
   card,
+  itemsNameOutputs,
   mediaItems,
 }: {
   card: PostResourceCardPreview;
+  itemsNameOutputs: boolean;
   mediaItems: ShowcaseMediaItem[];
 }) {
   const theme = useAppTheme();
@@ -397,7 +400,7 @@ function LockedResourceCard({
           </View>
         ) : null}
       </View>
-      <ScopeSummary mediaItems={mediaItems} scope={card.scope} />
+      {itemsNameOutputs ? null : <ScopeSummary mediaItems={mediaItems} scope={card.scope} />}
     </View>
   );
 }

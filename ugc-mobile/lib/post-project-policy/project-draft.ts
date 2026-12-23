@@ -78,7 +78,7 @@ interface SavedMedia {
   height?: number | null;
   projectRole?: ProjectRole;
   shotTitle?: string;
-  creation?: PostMediaCreation;
+  creation?: PostMediaCreation | null;
   creationDeleted?: true;
 }
 
