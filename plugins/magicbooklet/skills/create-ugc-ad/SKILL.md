@@ -38,9 +38,11 @@ Only after the yes, call `create_media` with:
 - the quote's `cost_credits` as `expected_cost_credits`, and its `catalog_revision`;
 - a UUID you mint as `idempotency_key`. Reuse it only to repeat exactly the same call, as after a timeout or a dropped connection, when the run may have started: a new key would start and charge a second run.
 
-If the answer is `COST_CHANGED`, that call charged nothing: tell the person the new price and ask again before you create at it. `INSUFFICIENT_CREDITS` states the shortfall.
+If the answer is `COST_CHANGED`, that call charged nothing: tell the person the new price and ask again before you create at it. If you change the length, the shape, the resolution or the model for any reason, quote again and ask again too: `expected_cost_credits` stops a higher price, not another image or video than the one they agreed to. `INSUFFICIENT_CREDITS` states the shortfall.
 
-When the first call with a key is refused or answered `COST_CHANGED`, it started nothing, so the changed call gets a new key: the old one is tied to the call it came with. If no answer came, or the answer is `UNAVAILABLE` or says the run may be starting, there may be a run and it may be charged: repeat the call unchanged, every `url` in it as it was, even one that has run out. If that repeat is refused, look with `list_creations` for the run before you start another.
+When the first call with a key is refused or answered `COST_CHANGED`, it started nothing, so the changed call gets a new key: the old one is tied to the call it came with. If no answer came, or the answer says a run may have started or is starting, or it is `UNAVAILABLE` and does not ask for a new key, there may be a run and it may be charged: repeat the call unchanged, every `url` in it as it was, even one that has run out. If an answer gives a `generation_id`, follow that run with `get_generation` instead.
+
+If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with `list_creations` for a run created since your first call, on its model and at its cost or less (`get_generation` gives its whole prompt). Start another only if there is none, or it failed.
 
 ## 6. Wait
 

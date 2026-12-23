@@ -464,8 +464,15 @@ describe('the Claude Code plugin marketplace', () => {
       // A refusal tells of a run only for the first call with a key. A retry can be refused while the
       // run the lost answer was about is live and charged, so nothing sends it on under a new key.
       expect(body, skill).toMatch(/When the first call with a key is refused or answered `COST_CHANGED`, it started nothing, so the changed call gets a new key/);
-      expect(body, skill).toMatch(/If no answer came, or the answer is `UNAVAILABLE` or says the run may be starting, .* repeat the call unchanged, every `url` in it as it was, even one that has run out/);
-      expect(body, skill).toMatch(/If that repeat is refused, look with `list_creations` for the run before you start another\./);
+      expect(body, skill).toMatch(/If no answer came, or the answer says a run may have started or is starting, or it is `UNAVAILABLE` and does not ask for a new key, .* repeat the call unchanged, every `url` in it as it was, even one that has run out/);
+      // A run is listed only once its credits are held, after its files are measured and its prompt
+      // checked, and the start's lock lasts two minutes: until then an empty list proves nothing.
+      expect(body, skill).toContain('If the repeat says the run is starting, wait half a minute and send it again, unchanged.');
+      expect(body, skill).toContain('If it is refused for another reason, wait two minutes, then look with `list_creations` for a run created since your first call');
+      // A start charges a lower price as it is, so the run can have cost less than the call allowed.
+      expect(body, skill).toContain('on its model and at its cost or less (`get_generation` gives its whole prompt). Start another only if there is none, or it failed.');
+      // The price holds the cost, not what is made for it.
+      expect(body, skill).toMatch(/If you change the length, the shape, the resolution or the model for any reason, quote again and ask again too/);
       expect(body, skill).not.toMatch(/(?:^|[.:] )A call that was refused/m);
     }
   });
