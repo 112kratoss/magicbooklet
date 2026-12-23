@@ -286,7 +286,8 @@ export function ProjectComposer({ initialShots, initialLeftOut = [], chosen = []
   };
 
   const refuse = (error: unknown): Promise<void> => {
-    const said = messageOf(error);
+    // The server's word for a session it no longer takes is "Unauthorized".
+    const said = error instanceof ApiError && error.status === 401 ? 'Your session ended before it was saved.' : messageOf(error);
     const { field, generationId } = (error instanceof ApiError && error.details && typeof error.details === 'object'
       ? error.details
       : {}) as { field?: unknown; generationId?: unknown };

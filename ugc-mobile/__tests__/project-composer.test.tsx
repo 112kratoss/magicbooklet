@@ -831,6 +831,15 @@ describe('a session that ends under the editor', () => {
     expect(state.api.saveProject.mock.calls[0]![1]).toMatchObject({ title: 'King of Anime, part 1' });
   });
 
+  // Seen on the emulator: "Could not save this project. Unauthorized", the server's word for it.
+  it('says a save refused for it in the app’s words', async () => {
+    state.api.saveProject.mockRejectedValueOnce(new ApiError('Unauthorized', 401));
+    await open({ postId: POST });
+    write('Title', 'King of Anime, part 1');
+    await pressSave();
+    expect(failure()).toMatchObject({ title: 'Could not save this project', body: 'Your session ended before it was saved.' });
+  });
+
   it('shows another account nothing of it', async () => {
     await open({ generationIds: `${B},${A}` });
     write('Title', 'King of Anime');
