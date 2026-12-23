@@ -171,7 +171,7 @@ describe('hidePostsShowingRemovedCreation', () => {
       stored.client as unknown as SupabaseClient,
       { generationId: REMOVED, reviewerId: REVIEWER, reason: 'Depicts a real person without consent.' },
       apply as never,
-    )).rejects.toThrow(/^1 post that hold the removed creation could not be hidden/);
+    )).rejects.toThrow(/^1 post that holds the removed creation could not be hidden/);
     expect(asked(apply).sort()).toEqual([...TO_HIDE].sort());
   });
 
@@ -182,8 +182,8 @@ describe('hidePostsShowingRemovedCreation', () => {
   });
 
   it('reports a post as hidden only when it reads hidden: an answer that changed nothing throws', async () => {
-    await expect(ask(rows(), { [BY_LINK]: 'already_applied' })).rejects.toThrow(/^1 post that hold the removed creation could not be hidden/);
-    await expect(ask(rows(), { [BY_LINK]: 'invalid' })).rejects.toThrow(/^1 post that hold the removed creation could not be hidden/);
+    await expect(ask(rows(), { [BY_LINK]: 'already_applied' })).rejects.toThrow(/^1 post that holds the removed creation could not be hidden/);
+    await expect(ask(rows(), { [BY_LINK]: 'invalid' })).rejects.toThrow(/^1 post that holds the removed creation could not be hidden/);
   });
 
   it('finishes on a second try: the posts the first hid are left, the rest are hidden', async () => {
@@ -374,6 +374,7 @@ describe('restorePostsHiddenForCreation', () => {
     // Down by hand, so not this pass's to bring back, and the operator is told it is still down
     // (fourth review, minor note 5). A post that does not hold the creation is not asked about.
     expect(sweep.stillHiddenPostIds).toEqual([HIDDEN]);
+    expect(sweep.notBroughtBackPostIds).toEqual([]);
     expect(sweep.creationRemoved).toBe(false);
     expect(apply.mock.calls.map(([, options]) => options.postId).sort()).toEqual([SHOWN, OWN_POST].sort());
     expect(apply).toHaveBeenCalledWith(expect.anything(), {
@@ -390,10 +391,13 @@ describe('restorePostsHiddenForCreation', () => {
     const sweep = await ask(stored, restoreAction(stored, { [SHOWN]: 'not_restorable' }));
     expect(sweep.restoredPostIds).toEqual([OWN_POST]);
     expect([...sweep.stillHiddenPostIds].sort()).toEqual([SHOWN, HIDDEN].sort());
+    // What it tried and could not bring back, apart from what was never its to try.
+    expect(sweep.notBroughtBackPostIds).toEqual([SHOWN]);
     const failing = hiddenRows();
     const afterThrow = await ask(failing, restoreAction(failing, { [OWN_POST]: 'throws' }));
     expect(afterThrow.restoredPostIds).toEqual([SHOWN]);
     expect([...afterThrow.stillHiddenPostIds].sort()).toEqual([HIDDEN, OWN_POST].sort());
+    expect(afterThrow.notBroughtBackPostIds).toEqual([OWN_POST]);
   });
 
   // Fourth review, finding 1. The database answers a key it has seen with `already_applied`
@@ -402,29 +406,36 @@ describe('restorePostsHiddenForCreation', () => {
   it('brings nothing back while the creation reads removed, whatever its restore was answered', async () => {
     const stored = hiddenRows(stillRemoved);
     const apply = restoreAction(stored);
-    expect(await ask(stored, apply)).toEqual({ restoredPostIds: [], stillHiddenPostIds: [], creationRemoved: true });
+    expect(await ask(stored, apply)).toEqual({ restoredPostIds: [], stillHiddenPostIds: [], notBroughtBackPostIds: [], creationRemoved: true });
     expect(apply).not.toHaveBeenCalled();
   });
 
   it('brings back the creation’s own post alone ahead of the creation’s restore, as the one exception', async () => {
     const stored = hiddenRows(stillRemoved);
     const apply = restoreAction(stored);
-    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [OWN_POST], stillHiddenPostIds: [], creationRemoved: true });
+    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [OWN_POST], stillHiddenPostIds: [], notBroughtBackPostIds: [], creationRemoved: true });
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ postId: OWN_POST }), { creationBeingRestored: REMOVED });
+    // Its audit row says what it is: the creation's restore may yet not go through.
+    expect(apply).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      postId: OWN_POST,
+      reason: "Brought back ahead of its creation's restore. Removed by mistake.",
+    }), { creationBeingRestored: REMOVED });
   });
 
   it('brings nothing back ahead of a restore for a creation that is not removed', async () => {
     const stored = hiddenRows();
     const apply = restoreAction(stored);
-    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [], stillHiddenPostIds: [], creationRemoved: false });
+    expect(await ask(stored, apply, true)).toEqual({ restoredPostIds: [], stillHiddenPostIds: [], notBroughtBackPostIds: [], creationRemoved: false });
     expect(apply).not.toHaveBeenCalled();
   });
 
-  // Fourth review, finding 2. Post P holds A and B. B is removed (P is hidden for B) and its
-  // creator deletes it, which leaves P its copy of B's file with no creation to ask about. A is
-  // removed and restored: P, down for *a* removal, was put back on show by the restore itself.
-  it('leaves down a post hidden for another removed creation that has since been deleted', async () => {
+  // Fourth review, finding 2, and what the fifth found in its fix (findings 1 and 4). A creation
+  // an operator removed is not deleted while a post holds its copy (`generation-delete-service`),
+  // so a hide whose creation is gone was made for a removal that was undone before the creation
+  // was deleted. Read as "removed, then deleted", it kept the post down for good with a refusal
+  // that was not true; and that reading never covered a post already down when the second
+  // creation was removed, which is why the delete is what had to be refused.
+  it('brings back a post whose hide was for a creation that was restored and then deleted', async () => {
     const DELETED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const rpc = vi.fn(() => ({ status: 'applied', action: 'restore', post_id: SHOWN, post_review_status: 'visible' }));
     const stored = createStoredRows({
@@ -434,13 +445,12 @@ describe('restorePostsHiddenForCreation', () => {
       admin_post_moderation_actions: [action('a1', SHOWN, removalKey(SHOWN, DELETED), '2026-12-22T01:00:05Z')],
       post_reports: [],
     } as never, { apply_admin_post_moderation: rpc });
-    // The post's real restore, so the refusal is the one production makes.
-    const sweep = await restorePostsHiddenForCreation(
+    // The post's real restore, so the rule is the one production applies.
+    await restorePostsHiddenForCreation(
       stored.client as unknown as SupabaseClient,
       { generationId: REMOVED, reviewerId: REVIEWER, reason: 'Removed by mistake.' },
     );
-    expect(sweep).toEqual({ restoredPostIds: [], stillHiddenPostIds: [SHOWN], creationRemoved: false });
-    expect(rpc).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 
   it('brings back a post hidden for another creation’s removal once that creation is restored too', async () => {
@@ -459,6 +469,19 @@ describe('restorePostsHiddenForCreation', () => {
     // Both stand: the post's own restore is asked.
     await restorePostsHiddenForCreation(stored(null).client as unknown as SupabaseClient, ofThisCreation);
     expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a post its creator deleted during the pass as neither back nor still hidden', async () => {
+    const stored = hiddenRows();
+    const apply = vi.fn(async (_client: SupabaseClient, options: { postId: string }): Promise<PostModerationActionResult> => {
+      // The post goes while its restore is under way.
+      if (options.postId === SHOWN) await stored.client.from('posts').update({ id: UNRELATED.replace(/06$/, '99') }).eq('id', SHOWN);
+      else await stored.client.from('posts').update({ review_status: 'visible' }).eq('id', options.postId);
+      return { ...answer(options.postId, 'applied'), action: 'restore', postReviewStatus: 'visible' };
+    });
+    const sweep = await ask(stored, apply as never);
+    expect(sweep.restoredPostIds).toEqual([OWN_POST]);
+    expect(sweep.stillHiddenPostIds).toEqual([HIDDEN]);
   });
 
   it('keys each restore by the hide it undoes, so a later hide of the same post is undone again', () => {
@@ -521,7 +544,7 @@ describe('restoring a hidden post by hand', () => {
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses for good a post hidden for a removed creation that has since been deleted', async () => {
+  it('restores a post whose hide was for a creation that is gone: that removal was undone first', async () => {
     const DELETED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const rpc = restoring(SHOWN);
     const result = await restore(stored({
@@ -530,8 +553,21 @@ describe('restoring a hidden post by hand', () => {
       posts: [post(SHOWN, { review_status: 'hidden' })],
       admin_post_moderation_actions: [action('a1', SHOWN, removalKey(SHOWN, DELETED), '2026-12-22T01:00:05Z')],
     }, rpc), SHOWN);
+    expect(result.status).toBe('applied');
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a post that is down for a removal while that creation is still removed, though it no longer names it', async () => {
+    // The link is gone from the media row, as for a post made before the creation was named
+    // there; the hide's own record of the creation still holds.
+    const rpc = restoring(SHOWN);
+    const result = await restore(stored({
+      generations: [{ id: REMOVED, moderation_removed_at: REMOVED_AT }],
+      post_media: [{ id: 'row-1', post_id: SHOWN, generation_id: null }],
+      posts: [post(SHOWN, { review_status: 'hidden' })],
+      admin_post_moderation_actions: [action('a1', SHOWN, removalKey(SHOWN), '2026-12-23T01:00:05Z')],
+    }, rpc), SHOWN);
     expect(result.status).toBe('not_restorable');
-    expect(result.error).toMatch(/has since been deleted/);
     expect(rpc).not.toHaveBeenCalled();
   });
 

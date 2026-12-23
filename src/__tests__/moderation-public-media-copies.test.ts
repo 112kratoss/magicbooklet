@@ -89,6 +89,7 @@ function moderatedUploadPost({
       in: () => query,
       lte: () => query,
       order: () => query,
+      range: () => query,
       maybeSingle: async () => ({ data, error: null }),
       limit: async () => ({ data, error: null }),
       then: (resolve: (value: { data: unknown; count?: number; error: null }) => unknown) => Promise.resolve(head

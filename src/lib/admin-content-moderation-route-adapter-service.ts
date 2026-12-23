@@ -118,7 +118,7 @@ export async function postAdminGenerationModeration(request: Request): Promise<N
       }));
       const left = error.stillUp === null
         ? 'its posts could not be gone over'
-        : `${error.stillUp} post${error.stillUp === 1 ? '' : 's'} that hold it could not be hidden`;
+        : `${error.stillUp} post${error.stillUp === 1 ? ' that holds' : 's that hold'} it could not be hidden`;
       return NextResponse.json(
         { error: `The creation is removed, but ${left}. Press the button again to finish.`, code: 'REMOVED_CREATION_POSTS_STILL_UP' },
         { status: 500, headers },

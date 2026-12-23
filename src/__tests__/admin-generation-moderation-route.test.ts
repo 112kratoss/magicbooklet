@@ -63,10 +63,15 @@ describe('POST /api/admin/moderation/generations', () => {
     const response = await post(removal);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({
-      error: 'The creation is removed, but 1 post that hold it could not be hidden. Press the button again to finish.',
+      error: 'The creation is removed, but 1 post that holds it could not be hidden. Press the button again to finish.',
       code: 'REMOVED_CREATION_POSTS_STILL_UP',
     });
     expect(mocks.logBackendRouteError).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts them as it says them', async () => {
+    mocks.applyAdminCreationModeration.mockRejectedValue(new RemovedCreationPostsStillUpError(3, ''));
+    expect((await (await post(removal)).json()).error).toBe('The creation is removed, but 3 posts that hold it could not be hidden. Press the button again to finish.');
   });
 
   it('says so when the posts could not even be gone over', async () => {

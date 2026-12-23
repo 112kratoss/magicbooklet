@@ -225,7 +225,11 @@ function createAdminClientMock(
 
         // Why a hidden post of several is down: none of these was hidden for a removal.
         if (table === 'admin_post_moderation_actions') {
-          const actions = { in: vi.fn(() => actions), order: vi.fn(async () => ({ data: [], error: null })) };
+          const actions = {
+            in: vi.fn(() => actions),
+            order: vi.fn(() => actions),
+            range: vi.fn(async () => ({ data: [], error: null })),
+          };
           return { select: vi.fn(() => actions) };
         }
 

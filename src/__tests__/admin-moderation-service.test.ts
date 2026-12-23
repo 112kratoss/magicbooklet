@@ -444,6 +444,20 @@ describe('applyAdminCreationModeration', () => {
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshEveryPage).not.toHaveBeenCalled();
   });
 
+  // Fifth review, minor note 9: a pass over the posts that failed part-way may have brought back
+  // posts the answer does not name; and a restore that was refused may have brought its own post
+  // back and hidden it again.
+  it('refreshes the pages when a restore’s posts could not all be gone over, and expires them when the restore was refused', async () => {
+    const unchecked = vi.fn(async () => ({ status: 'applied' as const, actionId: 'a2', action: 'restore' as const, error: null, postsUnchecked: true as const }));
+    await applyAdminCreationModeration(client, { ...options, action: 'restore' }, unchecked);
+    expect(cacheMocks.invalidateShowcaseFeedAndRefreshEveryPage).toHaveBeenCalledWith({ postIds: [CREATION_ID] });
+    expect(cacheMocks.invalidateShowcaseFeedCache).not.toHaveBeenCalled();
+
+    const refused = vi.fn(async () => ({ status: 'invalid' as const, actionId: null, action: null, error: 'This creation was removed again after that restore was recorded.' }));
+    await applyAdminCreationModeration(client, { ...options, action: 'restore' }, refused);
+    expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
+  });
+
   it('drops the not-founds of the posts a restore brought back, and of the creation’s own address', async () => {
     const apply = vi.fn(async () => ({ status: 'applied' as const, actionId: 'a2', action: 'restore' as const, error: null, restoredPostIds: [POST_ID] }));
     await applyAdminCreationModeration(client, { ...options, action: 'restore' }, apply);

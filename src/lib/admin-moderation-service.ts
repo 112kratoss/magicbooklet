@@ -308,8 +308,13 @@ export async function applyAdminCreationModeration(
   const stands = result.status === 'applied' || result.status === 'already_applied';
   if (stands && options.action === 'remove') {
     invalidateShowcaseFeedCache();
-  } else if (stands && (result.restoredPostIds?.length ?? 0) > 0) {
+  } else if (stands && ((result.restoredPostIds?.length ?? 0) > 0 || result.postsUnchecked)) {
+    // Also where the pass over its posts failed part-way: some may be back that the answer
+    // does not name, and every page is refreshed in the background either way.
     invalidateShowcaseFeedAndRefreshEveryPage({ postIds: [...(result.restoredPostIds ?? []), options.generationId] });
+  } else if (!stands && options.action === 'restore') {
+    // A restore that was refused may have brought its own post back and hidden it again.
+    invalidateFeedAfterFailure();
   }
   return result;
 }

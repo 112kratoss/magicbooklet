@@ -32,9 +32,12 @@ import {
  * creation's removal come back with it, each by the post's own restore. The creation's own post
  * comes back first, because the database will not make a creation public again while its own post
  * is hidden; the rest follow once the creation reads restored. Whenever the creation still reads
- * removed afterwards, whatever the database answered, nothing else comes back and its own post is
- * hidden again (fourth review of PR 1156, finding 1). A post that could not come back, such as one
- * that holds another creation still removed, stays hidden and is named in the answer.
+ * removed afterwards, whatever the database answered, nothing else comes back and every post that
+ * holds it is hidden again (fourth review of PR 1156, finding 1). A post that could not come back,
+ * such as one that holds another creation still removed, stays hidden and is named in the answer.
+ *
+ * Both directions are answered by what the creation reads afterwards, not by the database's word
+ * for the key: `already_applied` says what a key first did, which may since have been undone.
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -63,8 +66,15 @@ export type AdminGenerationModerationResult = {
 const OWN_POST_IS_DOWN = /linked to hidden content/i;
 
 export const CREATION_NOT_RESTORED_OWN_POST_DOWN = 'This creation\'s own post is down by a separate moderation decision, '
-  + 'and a creation is not made public again while its own post is down. If that post was hidden, '
+  + 'and a creation that was public is not made public again while its own post is down. If that post was hidden, '
   + 'restore the post first and then the creation. If it was taken down, the creation cannot be restored.';
+
+/** The same refusal where the post is down for the removal alone and could not be brought back just now. */
+export const CREATION_NOT_RESTORED_OWN_POST_NOT_BACK = 'This creation\'s own post could not be brought back just now, '
+  + 'so the creation was not restored. Send the restore again.';
+
+/** What the database answers a removal of a creation that already stands removed. */
+const ALREADY_REMOVED = 'generation is already removed by moderation';
 
 export type AdminGenerationModerationEntry = {
   id: string;
@@ -91,8 +101,8 @@ function refusalOf(options: { generationId: string; reviewerId: string; reason: 
 }
 
 /**
- * The removal's pass over its posts, for a removal that stands. Any way it fails leaves a removed
- * creation with posts that may be up, and the same answer serves all of them: send it again.
+ * The pass that hides a removed creation's posts. Any way it fails leaves a removed creation with
+ * posts that may be up, and the same answer serves all of them: send it again.
  */
 async function hidePostsOfStandingRemoval(
   client: SupabaseClient,
@@ -127,16 +137,17 @@ export async function applyAdminGenerationModeration(
 
   // Before a restore: the creation's own post, hidden for its removal, comes back first. The
   // database refuses to make a creation public again while its own post is hidden.
-  const ownPostsBack = options.action === 'restore'
-    ? (await restorePosts(client, { ...forPosts, ownPostOnly: true })).restoredPostIds
-    : [];
-  // A restore that leaves the creation removed takes its own post down again. The sweep hides
-  // every post that holds a removed creation, which is where they all belong.
-  const hideOwnPostsAgain = async () => {
-    if (ownPostsBack.length === 0) return;
-    await hidePosts(client, { ...forPosts, reason: 'Its restore did not go through.' }).catch((hideError: unknown) => {
-      logBackendError('failed_to_hide_posts_again_after_failed_creation_restore', { error: hideError, generationId: options.generationId });
-    });
+  const ownPosts = options.action === 'restore' ? await restorePosts(client, { ...forPosts, ownPostOnly: true }) : null;
+  const ownPostsBack = ownPosts?.restoredPostIds ?? [];
+  // A restore that leaves the creation removed leaves none of its posts up: its own post that
+  // came back above goes down again, and so does one that was up for any other reason. Asked on
+  // every such ending and not only when a post came back in this request, so that sending the
+  // restore again always finishes what an earlier try left (fifth review, minor note 5). The
+  // sweep hides nothing for a creation that is not removed. Where it cannot hide a post it
+  // throws, and the operator is told the post is still up.
+  const leaveNoPostUp = async () => {
+    if (options.action !== 'restore') return;
+    await hidePostsOfStandingRemoval(client, { ...forPosts, reason: 'Its restore did not go through.' }, hidePosts);
   };
 
   const { data, error } = await client.rpc('apply_admin_generation_moderation', {
@@ -147,12 +158,12 @@ export async function applyAdminGenerationModeration(
     p_idempotency_key: options.idempotencyKey?.trim() || randomUUID(),
   });
   if (error) {
-    await hideOwnPostsAgain();
-    // Its own post is down for another reason than the removal, so it did not come back above.
-    // Said in words: the catch-all would blame the migrations, and nothing the operator presses
-    // here can finish it (fourth review, finding 4).
+    await leaveNoPostUp();
+    // The trigger that keeps a creation from being public beside a hidden post of its own. Said
+    // in words: the catch-all would blame the migrations (fourth review, finding 4).
     if (options.action === 'restore' && error.code === '42501' && OWN_POST_IS_DOWN.test(error.message ?? '')) {
-      return invalid(CREATION_NOT_RESTORED_OWN_POST_DOWN);
+      // Down for the removal alone, and its own restore failed just now: the next try may not.
+      return invalid((ownPosts?.notBroughtBackPostIds.length ?? 0) > 0 ? CREATION_NOT_RESTORED_OWN_POST_NOT_BACK : CREATION_NOT_RESTORED_OWN_POST_DOWN);
     }
     throw error;
   }
@@ -160,36 +171,45 @@ export async function applyAdminGenerationModeration(
   const result = (data ?? {}) as Record<string, unknown>;
   const status = result.status;
   if (status !== 'applied' && status !== 'already_applied' && status !== 'not_found' && status !== 'invalid') {
-    await hideOwnPostsAgain();
+    await leaveNoPostUp();
     throw new Error('Generation moderation resolver returned an invalid response.');
   }
   const answeredAction = result.action === 'remove' || result.action === 'restore' ? result.action : null;
+  const rejection = typeof result.error === 'string' ? result.error : null;
   const answer: AdminGenerationModerationResult = {
     status,
     actionId: typeof result.action_id === 'string' ? result.action_id : null,
     action: answeredAction,
-    error: typeof result.error === 'string' ? result.error : null,
+    error: rejection,
   };
   const stands = status === 'applied' || status === 'already_applied';
 
   // The database answers a key it has seen with what that key first did. A restore sent with a
   // removal's key (or the other way about) has done nothing, and is not answered as done.
   if (stands && answeredAction !== null && answeredAction !== options.action) {
-    await hideOwnPostsAgain();
+    await leaveNoPostUp();
     return invalid(`This submission was already recorded as a ${answeredAction === 'remove' ? 'removal' : 'restore'}. Send the ${options.action === 'remove' ? 'removal' : 'restore'} again.`);
   }
 
   if (options.action === 'remove') {
-    // Asked of the creation as it stands, not of this call's answer: a removal repeated with a
-    // new key answers `invalid` (already removed) and still has posts to hide if its first try
-    // failed half-way. A creation that is not removed has none.
-    if (status === 'not_found') return answer;
-    const sweep = stands ? await hidePostsOfStandingRemoval(client, forPosts, hidePosts) : await hidePosts(client, forPosts);
+    // A removal that did not go through hides nothing. One refused because the creation is
+    // already removed used to go over its posts all the same, then answered 400 with nothing
+    // said of what it hid and no cached page expired (fifth review, finding 2): "Hide its posts"
+    // is the action for that, and the answer says so.
+    if (!stands) {
+      return rejection === ALREADY_REMOVED
+        ? invalid('This creation is already removed by moderation. Reload the page: its row offers Hide its posts.')
+        : answer;
+    }
+    const sweep = await hidePostsOfStandingRemoval(client, forPosts, hidePosts);
+    // The key's removal was recorded, and the creation has been restored since: this answer is
+    // of that earlier removal, and nothing is removed now (fifth review, finding 3).
+    if (!sweep.creationRemoved) return invalid('This creation was restored again after that removal was recorded. Send a new removal.');
     return { ...answer, ...(sweep.hiddenPostIds.length > 0 ? { hiddenPostIds: sweep.hiddenPostIds } : {}) };
   }
 
   if (!stands) {
-    await hideOwnPostsAgain();
+    await leaveNoPostUp();
     return answer;
   }
   // After a restore that stands: the other posts hidden for the removal. The restore stands
@@ -205,7 +225,7 @@ export async function applyAdminGenerationModeration(
   // The creation still reads removed: this answer is of an earlier restore, and the creation was
   // removed again since. Nothing came back, and its own post goes down again.
   if (postsBack.creationRemoved) {
-    await hideOwnPostsAgain();
+    await leaveNoPostUp();
     return invalid('This creation was removed again after that restore was recorded. Send a new restore.');
   }
   const restoredPostIds = [...new Set([...ownPostsBack, ...postsBack.restoredPostIds])];
@@ -229,7 +249,7 @@ export async function hidePostsOfRemovedCreation(
 ): Promise<AdminGenerationModerationResult> {
   const refusal = refusalOf(options);
   if (refusal) return refusal;
-  const sweep = await hidePosts(client, { ...options, reason: options.reason.trim() });
+  const sweep = await hidePostsOfStandingRemoval(client, { ...options, reason: options.reason.trim() }, hidePosts);
   if (!sweep.creationRemoved) return invalid('This creation is not removed by moderation, so none of its posts was hidden.');
   return {
     status: 'applied',

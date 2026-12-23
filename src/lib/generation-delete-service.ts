@@ -34,6 +34,7 @@ type GenerationDeleteRow = {
   user_id: string;
   output_url: string | null;
   showcase_asset_path: string | null;
+  moderation_removed_at?: string | null;
   playback_rendition_path?: string | null;
   preview_url?: string | null;
   display_url?: string | null;
@@ -69,6 +70,9 @@ const GENERATION_DELETE_COLUMNS = [
 ].join(', ');
 
 const GENERATED_MEDIA_BUCKETS: readonly MediaBucket[] = ['generated_images', 'generated_videos', 'generated_audio'];
+
+export const CREATION_REMOVED_STILL_IN_POST = 'This creation was removed by moderation and is still in a post. Delete that post first, then the creation.';
+export const CREATION_REMOVED_STILL_IN_POST_CODE = 'CREATION_REMOVED_STILL_IN_POST';
 
 const REMAINING_POST_COLUMNS = `id, output_url, showcase_asset_path, post_media(${POST_MEDIA_PATH_COLUMNS.join(', ')})`;
 
@@ -337,7 +341,7 @@ export async function deleteOwnerGenerationForRoute({
     const ownerUserIds = await resolveLinkedAccountIds(adminSupabase, userId);
     const { data: generationData, error: generationError } = await adminSupabase
       .from('generations')
-      .select('id, user_id, output_url, showcase_asset_path, playback_rendition_path')
+      .select('id, user_id, output_url, showcase_asset_path, playback_rendition_path, moderation_removed_at')
       .eq('id', generationId)
       .in('user_id', ownerUserIds)
       .is('template_run_id', null)
@@ -381,6 +385,30 @@ export async function deleteOwnerGenerationForRoute({
     }
 
     const hasLinkedPosts = Array.isArray(linkedPosts) && linkedPosts.length > 0;
+
+    // A creation an operator removed is not deleted while a post still holds its copy (fifth
+    // review of PR 1156, finding 1). The database unlinks a deleted creation from its posts
+    // (`post_media.generation_id` and `posts.generation_id` go null) and each post keeps the file.
+    // What holds such a post down is its link to the removed creation: with the creation gone,
+    // a post hidden for any other reason came back on show with the removed picture in it. The
+    // creator deletes the post first; the creation with no post left is theirs to delete.
+    if (generation.moderation_removed_at) {
+      const { data: holdingRows, error: holdingError } = await adminSupabase
+        .from('post_media')
+        .select('post_id')
+        .eq('generation_id', generationId);
+      if (holdingError) {
+        logBackendError('failed_to_load_posts_holding_removed_generation_before_delete', { error: holdingError });
+        return { ok: false, body: { error: 'Failed to delete creation.' }, status: 500 };
+      }
+      if (hasLinkedPosts || (Array.isArray(holdingRows) && holdingRows.length > 0)) {
+        return {
+          ok: false,
+          body: { error: CREATION_REMOVED_STILL_IN_POST, code: CREATION_REMOVED_STILL_IN_POST_CODE },
+          status: 409,
+        };
+      }
+    }
     const removablePaths: RemovablePath[] = [];
 
     const { data: inputMediaRows, error: inputMediaError } = await adminSupabase
@@ -403,14 +431,19 @@ export async function deleteOwnerGenerationForRoute({
       }
     }
 
-    const { data: deletedRows, error: deleteError } = await adminSupabase
+    const deletion = adminSupabase
       .from('generations')
       .delete()
       .eq('id', generationId)
       .in('user_id', ownerUserIds)
       .is('template_run_id', null)
-      .is('template_run_step_id', null)
-      .select(GENERATION_DELETE_COLUMNS);
+      .is('template_run_step_id', null);
+    // A creation read as not removed is deleted only while it still is not: a removal that lands
+    // between the read above and this delete deletes nothing, and the next try meets the refusal.
+    const { data: deletedRows, error: deleteError } = await (generation.moderation_removed_at
+      ? deletion
+      : deletion.is('moderation_removed_at', null)
+    ).select(GENERATION_DELETE_COLUMNS);
 
     if (deleteError) {
       logBackendError('failed_to_delete_generation', { error: deleteError });

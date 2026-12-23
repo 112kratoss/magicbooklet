@@ -17,6 +17,8 @@ const KEY_PREFIX = 'creation-removal:';
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 /** PostgREST puts an `in()` list in the URL: a few hundred ids are too long for one request. */
 const IDS_PER_READ = 100;
+/** Rows asked for in one read: under the Data API's own cap of 1,000 rows an answer. */
+const ROWS_PER_READ = 1000;
 
 /** What every such hide's audit row opens with, before the operator's own reason for the removal. */
 export const CREATION_REMOVAL_HIDE_REASON = 'Shows a creation removed by moderation.';
@@ -45,6 +47,12 @@ export function creationRestoreKeyFor(hideKey: string): string {
 
 /** What the audit row of such a restore opens with, before the operator's reason. */
 export const CREATION_RESTORE_REASON = 'Hidden for a creation whose removal was undone.';
+
+/**
+ * The same for the creation's own post, which comes back before its creation's restore is known
+ * to stand: said as what it is, so the row is true whichever way that restore ends.
+ */
+export const CREATION_RESTORE_AHEAD_REASON = 'Brought back ahead of its creation\'s restore.';
 
 /** The creation a hide was made for, from its key; null for a hide made by hand. */
 export function creationOfRemovalHideKey(key: string | null | undefined): string | null {
@@ -80,21 +88,28 @@ export async function loadCreationRemovalHides(
   const hides = new Map<string, CreationRemovalHide>();
   const ids = [...new Set(postIds)].filter((id) => UUID_PATTERN.test(id));
   for (const read of idsInReads(ids)) {
-    const { data, error } = await supabase
-      .from('admin_post_moderation_actions')
-      .select('id, post_id, idempotency_key, created_at')
-      .in('post_id', read)
-      .in('action', ['hide', 'take_down'])
-      .order('created_at', { ascending: false });
-    if (error) throw error;
     const latest = new Map<string, HideActionRow>();
-    for (const row of (data ?? []) as HideActionRow[]) {
-      const held = latest.get(row.post_id);
-      // Newest first, as the restore's own "most recent removal" reads them (created_at, then id).
-      const isNewer = !held
-        || (row.created_at ?? '') > (held.created_at ?? '')
-        || ((row.created_at ?? '') === (held.created_at ?? '') && row.id > held.id);
-      if (isNewer) latest.set(row.post_id, row);
+    // Read to the end: an answer cut short at the Data API's cap could leave a later hide unread.
+    for (let from = 0; ; from += ROWS_PER_READ) {
+      const { data, error } = await supabase
+        .from('admin_post_moderation_actions')
+        .select('id, post_id, idempotency_key, created_at')
+        .in('post_id', read)
+        .in('action', ['hide', 'take_down'])
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, from + ROWS_PER_READ - 1);
+      if (error) throw error;
+      const rows = (data ?? []) as HideActionRow[];
+      for (const row of rows) {
+        const held = latest.get(row.post_id);
+        // Newest first, as the restore's own "most recent removal" reads them (created_at, then id).
+        const isNewer = !held
+          || (row.created_at ?? '') > (held.created_at ?? '')
+          || ((row.created_at ?? '') === (held.created_at ?? '') && row.id > held.id);
+        if (isNewer) latest.set(row.post_id, row);
+      }
+      if (rows.length < ROWS_PER_READ) break;
     }
     for (const [postId, row] of latest) {
       const generationId = creationOfRemovalHideKey(row.idempotency_key);
@@ -104,13 +119,19 @@ export async function loadCreationRemovalHides(
   // A report upheld on the post is a ruling on the post, whenever it was made: a taken-down post
   // is never restored, so it stands for good.
   for (const read of idsInReads([...hides.keys()])) {
-    const { data, error } = await supabase
-      .from('post_reports')
-      .select('post_id')
-      .in('post_id', read)
-      .eq('resolution_action', 'take_down');
-    if (error) throw error;
-    for (const report of (data ?? []) as Array<{ post_id: string }>) hides.delete(report.post_id);
+    for (let from = 0; ; from += ROWS_PER_READ) {
+      const { data, error } = await supabase
+        .from('post_reports')
+        .select('post_id')
+        .in('post_id', read)
+        .eq('resolution_action', 'take_down')
+        .order('id', { ascending: true })
+        .range(from, from + ROWS_PER_READ - 1);
+      if (error) throw error;
+      const rows = (data ?? []) as Array<{ post_id: string }>;
+      for (const report of rows) hides.delete(report.post_id);
+      if (rows.length < ROWS_PER_READ) break;
+    }
   }
   return hides;
 }

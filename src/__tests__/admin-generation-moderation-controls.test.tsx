@@ -57,7 +57,7 @@ describe('GenerationModerationControls', () => {
 
   it('keeps the form and its key when the posts could not all be hidden, so the next press finishes that removal', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ...answer(false, { error: 'The creation is removed, but 1 post that hold it could not be hidden. Press the button again to finish.' }), status: 500 })
+      .mockResolvedValueOnce({ ...answer(false, { error: 'The creation is removed, but 1 post that holds it could not be hidden. Press the button again to finish.' }), status: 500 })
       .mockResolvedValueOnce(answer(true, { status: 'already_applied', action: 'remove', hiddenPostIds: ['c'] }));
     vi.stubGlobal('fetch', fetchMock);
 
