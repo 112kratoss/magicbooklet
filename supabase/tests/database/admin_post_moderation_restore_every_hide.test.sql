@@ -1,5 +1,5 @@
 -- A post's restore puts back what every hide since its last restore moved
--- (20261223062906_post_restore_republishes_every_hide.sql).
+-- (20261223195847_post_restore_republishes_every_hide.sql).
 --
 -- A hide drafts the post's published recipe and unlists its marketplace
 -- listing, and writes their ids on its audit row. A second hide, on a post that

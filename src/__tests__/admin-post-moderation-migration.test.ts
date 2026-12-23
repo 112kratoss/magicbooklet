@@ -45,7 +45,7 @@ describe('admin post moderation migration', () => {
     // Recorded ids rather than a blanket republish, so a bundle the creator had
     // drafted themselves is not resurrected by an unrelated restore. Which
     // rows' ids a restore reads is no longer this file's: it read the latest
-    // removal alone, and 20261223062906 replaced that with every hide since the
+    // removal alone, and 20261223195847 replaced that with every hide since the
     // post's last restore (admin-post-moderation-restore-every-hide-migration.test.ts).
     expect(migration).toContain('drafted_bundle_ids uuid[] NOT NULL');
     expect(migration).toContain('unlisted_asset_ids uuid[] NOT NULL');

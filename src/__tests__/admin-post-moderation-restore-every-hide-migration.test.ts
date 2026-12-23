@@ -9,7 +9,7 @@ const read = (name: string) => fs.readFileSync(
 );
 
 const original = read('20260819030000_admin_post_moderation_actions.sql');
-const migration = read('20261223062906_post_restore_republishes_every_hide.sql');
+const migration = read('20261223195847_post_restore_republishes_every_hide.sql');
 
 /** The function's statement in a migration, from its CREATE to the end of its body. */
 function functionLines(sql: string): string[] {
