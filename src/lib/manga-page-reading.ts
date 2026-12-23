@@ -243,6 +243,16 @@ export function mangaMomentCount(durationSeconds: number): number {
 /** Every writing system without spaces between its words, where a line is measured in characters. */
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu;
 
+/**
+ * What a camera sees, in words the prompt check reads as they are meant. "Full frontal" is a
+ * storyboard's for a view from the front, and nudity to the check: two of four readings of one clean
+ * fight were turned down as sexual pages for it (2026-12-23). Whatever is said to be in front of
+ * that camera is still checked.
+ */
+export function cameraWords(value: string): string {
+  return value.replace(/\bfull[\s-]*frontal(?:ly)?\b/gi, 'front-on');
+}
+
 /** How long a line takes to say, at an actor's pace, with a breath after it. */
 export function mangaSpeechSeconds(line: string): number {
   const characters = line.match(UNSPACED_SCRIPT)?.length ?? 0;

@@ -77,6 +77,11 @@ export type AnimeStudioScene = Readonly<{
    * person. Kept for the rest of the run, so no other wording of the scene sends them again.
    */
   withoutPictures?: boolean;
+  /**
+   * The first part of a write that takes two: what was read, kept while the rest is written from it
+   * (`AnimeStudioWriteInput.begun`). It has no brief yet, and nothing is made from it.
+   */
+  unfinished?: true;
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
   aspectRatio?: string;
 }>;
@@ -95,6 +100,8 @@ export type AnimeStudioWriteInput = Readonly<{
   ideaRefused: boolean;
   /** Set for a rewrite after a refused try, with the scene that was refused. */
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** What the write's first part answered as `unfinished`, for its second to go on from. */
+  begun?: AnimeStudioScene;
   /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
   runHasFrame?: boolean;
   /** Absolute time (ms since epoch) the whole write must answer by. */
@@ -186,7 +193,9 @@ export const NO_SEXUAL_CONTENT_RULE = 'Keep every scene free of sexual content: 
 export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite']>, wordsAlone: string | null): string[] {
   return [
     'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
-    '- Keep the same characters, place and action.',
+    ...(rewrite.refusal === 'content_filter'
+      ? ['- Keep the same story and place, and the same characters exactly as they look: never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.']
+      : ['- Keep the same characters, place and action.']),
     '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
     '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',
     ...(rewrite.refusal === 'real_person'
@@ -197,7 +206,7 @@ export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite
       : []),
     ...(rewrite.filmWithoutFrame && wordsAlone ? [wordsAlone] : []),
     ...(rewrite.level === 2
-      ? ['- This is the second rewrite: also change each character\'s single most recognisable costume detail (its colour or its shape), while keeping them readable as who they are in the scene.']
+      ? ['- This is the second rewrite: stage the same action another way, from other angles and with other words for every blow.']
       : []),
     '',
     'The refused version, as JSON:',
@@ -669,7 +678,12 @@ export async function writeStudioScene(
     ? stripBannedNames(casting.framePrompt || input.rewrite?.previous.framePrompt || '', replacements)
     : '';
   const title = stripBannedNames(casting.title, replacements);
-  const cast = named.map((member) => ({ ...member, look: stripBannedNames(member.look, replacements) }));
+  // Whatever a rewrite says of them, a flagged film is made again of the same people exactly (owner,
+  // 2026-12-23): only somebody real, or a scene that was sexual, is ever told differently.
+  const keptLooks = new Map(input.rewrite?.refusal === 'content_filter' && leftOut !== true
+    ? input.rewrite.previous.cast.map(({ screenName, look }) => [screenName, look])
+    : []);
+  const cast = named.map((member) => ({ ...member, look: stripBannedNames(keptLooks.get(member.screenName) || member.look, replacements) }));
 
   // What the first write saw in the pictures holds for the run, whatever a rewrite sees in them.
   // Pictures a frame was drawn from, and refused as a real person's, are not sent again.

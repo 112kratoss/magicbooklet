@@ -46,7 +46,7 @@ export type AnimeStudioRunState = Readonly<{
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
-  /** 1 removes names, titles, logos and move names; 2 also softens costume details. */
+  /** 1 removes names, titles, logos and move names; 2 also stages the same action another way. Neither changes a character. */
   level: 1 | 2;
   /** Which step was refused. */
   refusedStep: AnimeStudioStep;

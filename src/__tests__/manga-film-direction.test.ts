@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildMangaDirectionPrompt,
+  composeMangaBrief,
+  MANGA_BRIEF_MAX_LENGTH,
+  MANGA_DIRECTION_SCHEMA,
+  MANGA_REVIEW_PROMPT,
+  MANGA_REVIEW_SCHEMA,
+  mangaDirectionRequest,
+  mangaReviewRequest,
+  mangaShotCount,
+  readMangaFilmPlan,
+  repairMangaPlan,
+  slownessOf,
+  spellScreenNames,
+  type DirectedFilm,
+} from '@/lib/manga-film-direction';
+import type { MangaLine, MangaMoment } from '@/lib/manga-page-reading';
+
+const said = (speaker: string, spoken: string, kind: MangaLine['kind'] = 'speech'): MangaLine => ({ kind, speaker, words: spoken, spoken });
+const moment = (text: string, lines: MangaLine[] = []): MangaMoment => ({
+  page: 1, box: null, moment: text, camera: 'a wide shot', lines, sounds: [], weight: 5, leaveOut: false, seconds: 5,
+});
+const FILM: DirectedFilm = {
+  cast: [
+    { screenName: 'THE RED HAIRED COOK', look: 'Broad and barrel-chested. Cropped red hair, green eyes. A white apron over a black shirt.', marks: 'cropped red hair; the white apron', voice: 'a deep growl' },
+    { screenName: 'THE WAITER', look: 'Thin and quick. Slicked silver hair. A burgundy waistcoat.', marks: 'silver hair; the burgundy waistcoat', voice: 'light and amused' },
+  ],
+  moments: [moment('THE RED HAIRED COOK charges.'), moment('THE WAITER trips him.', [said('THE WAITER', 'Mind the step.')]), moment('He crashes through the pass.')],
+  language: 'English', place: 'A steel kitchen.', light: 'Hard white light.', colours: 'Steel and flame.',
+  durationSeconds: 15, aspectRatio: '16:9', givenFrame: null,
+};
+const shot = (atMoment: number, act: string, change: Record<string, unknown> = {}) => ({ act, atMoment, camera: 'Tracking low.', says: [], seconds: 1.5, ...change });
+const SHOTS = [
+  shot(1, 'The red-haired cook hurls a pan and charges.'), shot(1, 'THE WAITER ducks it, the pan dents the wall.'), shot(1, 'The cook swings left, right; both glance off a tray.'),
+  shot(2, 'THE WAITER slides over the counter and hooks the ankle.'), shot(2, 'He grins.', { says: [1], camera: 'Close on the face.' }),
+  shot(3, 'THE RED HAIRED COOK flies.'), shot(3, 'He tears the pass off its bolts.'), shot(3, 'Plates burst around him.'),
+];
+const answer = (change: Record<string, unknown> = {}) => ({
+  actionFilm: true, approach: '', audio: 'Clanging steel.', cameraLife: 'Chases them.', firstFrame: 'A pan fills the air.', geography: 'The cook drives right.',
+  movement: [{ screenName: 'the red-haired cook', moves: 'Straight lines, all weight.' }], physics: 'Steel dents.', worldRules: '', shots: SHOTS, ...change,
+});
+const plan = (change: Record<string, unknown> = {}, film = FILM) => readMangaFilmPlan(answer(change), film)!;
+const total = (shots: ReadonlyArray<{ seconds: number }>) => shots.reduce((all, { seconds }) => all + seconds, 0);
+
+describe('asking for the direction', () => {
+  it('asks for a fight cut every one and a half to two seconds, at full speed', () => {
+    expect(mangaShotCount(15)).toEqual({ least: 8, most: 11 });
+    expect(mangaShotCount(5).least).toBeGreaterThanOrEqual(3);
+    const prompt = buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false });
+    expect(prompt).toContain('8 to 11 shots for these 15 seconds');
+    expect(prompt).toContain('Never write slow motion');
+    for (const field of MANGA_DIRECTION_SCHEMA.required as string[]) expect(prompt).toMatch(new RegExp(field));
+  });
+
+  it('gives each line its number, its moment and the time it needs, and never its words twice', () => {
+    expect(mangaDirectionRequest('The story.', FILM.moments)).toMatch(/1\. In moment 2, THE WAITER: at least \d\.\d seconds\.$/);
+    expect(mangaDirectionRequest('The story.', [FILM.moments[0]])).toContain('There are no lines.');
+  });
+});
+
+describe('reading the direction', () => {
+  it('spells a screen name as the cast does, however the director wrote it', () => {
+    expect(spellScreenNames('The red-haired cook meets the Red Haired  Cook.', FILM.cast)).toBe('THE RED HAIRED COOK meets THE RED HAIRED COOK.');
+    // A longer name is not taken for the shorter one inside it, nor a word for part of a name.
+    expect(spellScreenNames('the waiters', FILM.cast)).toBe('the waiters');
+    expect(plan().shots[0].act).toMatch(/^THE RED HAIRED COOK hurls/);
+    expect(plan().movement.get('THE RED HAIRED COOK')).toBe('Straight lines, all weight.');
+  });
+
+  it('fills the clip exactly, and lets no shot of a fight drag', () => {
+    const { shots } = plan({ shots: SHOTS.map((entry, index) => ({ ...entry, seconds: index === 3 ? 9 : 1 + index / 10 })) });
+    expect(total(shots)).toBeCloseTo(15, 5);
+    // One long take, and everything else over in a little more than two seconds.
+    const longest = shots.filter(({ says }) => !says.length).map(({ seconds }) => seconds).sort((a, b) => b - a);
+    expect(longest[0]).toBeLessThanOrEqual(3.5 + 1e-6);
+    expect(longest[1]).toBeLessThanOrEqual(2.25 + 1e-6);
+    expect(total(plan({ shots: SHOTS.map((entry) => ({ ...entry, seconds: 60 })) }).shots)).toBeCloseTo(15, 5);
+    expect(total(plan({ shots: [SHOTS[0]] }).shots)).toBeCloseTo(15, 5);
+  });
+
+  it('says every line once, in its own moment, in a shot long enough for it', () => {
+    for (const says of [[1], [], [1, 1, 7]]) {
+      const { shots } = plan({ shots: SHOTS.map((entry) => ({ ...entry, says })) });
+      expect(shots.flatMap((entry) => entry.says)).toEqual([0]);
+      const speaking = shots.find((entry) => entry.says.length)!;
+      expect(shots.indexOf(speaking)).toBeGreaterThanOrEqual(3);
+      expect(shots.indexOf(speaking)).toBeLessThanOrEqual(4);
+      expect(speaking.seconds).toBeGreaterThan(1.3);
+    }
+  });
+
+  it('shows the face of whoever speaks, never a foot in front of it', () => {
+    // The last three seconds of the paid clip of 2026-12-23 were the sole of a sandal.
+    const speaking = (change: Record<string, unknown>) => plan({ shots: SHOTS.map((entry, index) => (index === 4 ? { ...entry, ...change } : entry)) }).shots[4];
+    expect(speaking({ camera: 'Tilted, past the foreshortened sandal and leg.', act: 'He folds forward; the sole swings past the lens, and his eyes widen.' })).toMatchObject({
+      camera: 'Close on THE WAITER\'s face and upper body, seen clearly, pushing in', act: 'He folds forward; and his eyes widen.',
+    });
+    expect(speaking({ act: 'His boot fills the frame.' }).act).toBe('THE WAITER\'s face changes');
+    expect(speaking({ act: 'He plants his foot and grins.' })).toMatchObject({ act: 'He plants his foot and grins.', camera: 'Close on the face.' });
+    // In a shot nobody speaks in, a boot at the lens is what it should be.
+    expect(plan({ shots: [shot(1, 'A boot whips past the lens.'), ...SHOTS] }).shots[0].act).toBe('A boot whips past the lens.');
+  });
+
+  it('calls a view from the front what the prompt check does not take for nudity', () => {
+    const { shots, firstFrame } = plan({ shots: [shot(1, 'He charges.', { camera: 'Full-frontal, low.' }), ...SHOTS], firstFrame: 'A full frontal wide.' });
+    expect([shots[0].camera, firstFrame]).toEqual(['front-on, low.', 'A front-on wide.']);
+  });
+
+  it('never runs the story backwards, and is nothing without a shot', () => {
+    const { shots } = plan({ shots: [shot(3, 'He crashes.'), shot(1, 'He charges.'), shot(0, 'He runs.')] });
+    expect(shots).toHaveLength(3);
+    expect(readMangaFilmPlan(answer({ shots: [] }), FILM)).toBeNull();
+    expect(readMangaFilmPlan(answer({ shots: 'none' }), FILM)).toBeNull();
+  });
+});
+
+describe('what makes a direction slow', () => {
+  const problems = (change: Record<string, unknown> = {}) => slownessOf(answer(change), plan(change), FILM).join(' ');
+
+  it('is nothing in a fight that moves', () => {
+    expect(problems()).toBe('');
+  });
+
+  it('is too few shots, slowed or still ones, and a moment nobody films', () => {
+    expect(problems({ shots: SHOTS.slice(0, 5) })).toMatch(/No shot films moment 3\. Only 5 shots/);
+    for (const act of ['He falls in slow motion.', 'She slowly turns.', 'They face off.', 'He holds his stance.']) {
+      expect(problems({ shots: [shot(1, act), ...SHOTS] })).toContain('Shot 1 slows down');
+    }
+    expect(problems({ shots: [shot(1, 'He charges.', { camera: 'Hold on the wide.' }), ...SHOTS] })).toContain('Shot 1 slows down');
+    // A grip is not a hold of the camera.
+    expect(problems({ shots: [shot(1, 'He holds the wrist and throws him.'), ...SHOTS] })).toBe('');
+  });
+
+  it('is not looked for in a scene that is no fight', () => {
+    expect(slownessOf(answer({ actionFilm: false }), plan({ actionFilm: false, shots: SHOTS.slice(0, 6) }), FILM)).toEqual([]);
+  });
+});
+
+describe('the review', () => {
+  it('is shown the shots as they will be filmed, by number, and explains every field it asks for', () => {
+    expect(mangaReviewRequest('The story.', FILM, plan())).toMatch(/^The story:\nThe story\.\n\nThe shots:\nShot 1\. 0-[\d.]+s: Tracking low\. THE RED HAIRED COOK hurls/);
+    const fault = (MANGA_REVIEW_SCHEMA as { properties: { faults: { items: { required: string[] } } } }).properties.faults.items.required;
+    for (const field of fault) expect(MANGA_REVIEW_PROMPT).toMatch(new RegExp(`${field}:`));
+    // The models fill an answer in the order of its fields' names: what shows a fault comes before what is said of it.
+    expect([...fault].sort()).toEqual(fault);
+  });
+
+  it('puts right the act of the shot it names, keeps its place, its time and its line, and leaves the rest alone', () => {
+    const before = plan();
+    const { plan: after, faults } = repairMangaPlan(before, { faults: [
+      { shot: 5, evidence: '', fault: 'the wrong one speaks', repairedAct: 'the red haired cook gapes; his boot swings past the lens.' },
+      { shot: 99, evidence: '', fault: 'no such shot', repairedAct: 'He runs.' },
+      { shot: 2, evidence: '', fault: 'nothing to put in its place', repairedAct: '' },
+    ] }, FILM);
+    expect(faults).toEqual(['Shot 5: the wrong one speaks']);
+    expect(after.shots[4]).toEqual({ ...before.shots[4], act: 'THE RED HAIRED COOK gapes' });
+    expect(after.shots.filter((_, index) => index !== 4)).toEqual(before.shots.filter((_, index) => index !== 4));
+  });
+});
+
+describe('the brief', () => {
+  it('holds every character word for word, the lines as lettered, and the shots by the clock', () => {
+    const brief = composeMangaBrief(FILM, plan());
+    for (const { screenName, look, marks } of FILM.cast) {
+      expect(brief).toContain(`${screenName}: ${look}`);
+      expect(brief).toContain(`${screenName} looks the same in every shot and never changes clothes: ${marks}.`);
+    }
+    expect(brief.match(/"[^"]*"/g)).toEqual(['"Mind the step."']);
+    expect(brief).toMatch(/SHOTS:\n0-[\d.]+s: Tracking low\. THE RED HAIRED COOK hurls a pan and charges\./);
+    expect(brief).toMatch(/-15s: .*Plates burst/);
+    expect(brief).toContain('No slow motion');
+    expect(brief).toContain('FIRST FRAME:\nA pan fills the air.');
+  });
+
+  it('acts a quiet scene instead of fighting it, and says so when nobody speaks', () => {
+    const film = { ...FILM, moments: [FILM.moments[0]], givenFrame: 'The given picture' };
+    const brief = composeMangaBrief(film, plan({ actionFilm: false }, film));
+    expect(brief).not.toMatch(/Sakuga-level action|PACE:/);
+    expect(brief).toContain('Nobody speaks.');
+    expect(brief).toContain('FIRST FRAME:\nThe given picture.');
+  });
+
+  it('gives up what is said twice before it shortens a single shot', () => {
+    const acts = SHOTS.map((entry, index) => ({ ...entry, act: `${entry.act} ${Array.from({ length: 40 }, (_, at) => `move${index}${at}`).join(' ')}.` }));
+    const film = { ...FILM, gist: 'g '.repeat(600), tvLook: 'l '.repeat(600), tvMotion: 'm '.repeat(300) };
+    const brief = composeMangaBrief(film, readMangaFilmPlan(answer({ shots: acts }), film)!);
+    expect(brief.length).toBeLessThanOrEqual(MANGA_BRIEF_MAX_LENGTH);
+    for (const { act } of acts) expect(brief).toContain(act.split(' ').slice(-20).join(' '));
+  });
+
+  it('never outgrows what the film model takes, and shortens the characters last', () => {
+    const long = (words: number) => Array.from({ length: words }, (_, index) => `word${index % 90}${index % 9 === 8 ? ',' : ''}`).join(' ');
+    const film = (people: number): DirectedFilm => ({
+      ...FILM,
+      cast: Array.from({ length: people }, (_, index) => ({ screenName: `THE GUEST NUMBER ${index + 1}`, look: `Guest ${index + 1}. ${long(95)}.`, marks: long(30), voice: long(12) })),
+      moments: Array.from({ length: 12 }, () => moment(long(30), [said('THE GUEST NUMBER 1', long(9))])),
+      place: long(50), light: long(30), colours: long(30), gist: long(80), outcome: long(30), tvLook: long(50), tvMotion: long(50), durationSeconds: 45,
+    });
+    const shots = Array.from({ length: 24 }, (_, index) => shot(Math.floor(index / 2) + 1, long(48), { camera: long(18) }));
+    const written = (people: number) => composeMangaBrief(film(people), readMangaFilmPlan(answer({ shots, audio: long(35), physics: long(40), cameraLife: long(35), geography: long(35), worldRules: long(40) }), film(people))!);
+    for (const people of [2, 4, 8]) expect(written(people).length).toBeLessThanOrEqual(MANGA_BRIEF_MAX_LENGTH);
+    for (const { screenName, look } of film(2).cast) expect(written(2)).toContain(`${screenName}: ${look}`);
+    for (const { screenName } of film(8).cast) expect(written(8)).toContain(`${screenName}: Guest`);
+    // What is told shorter ends where one of its parts did: "his left fist at his" is a broken act.
+    const told = written(8).match(/^[\d.]+-[\d.]+s: .*$/gm)!;
+    expect(told).toHaveLength(24);
+    for (const line of told) expect(line.replace(/ THE GUEST.*$/, '')).toMatch(/word\d*8\.$/);
+  });
+});

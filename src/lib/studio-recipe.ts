@@ -60,13 +60,15 @@ export type StudioRecipe = Readonly<{
    * so it must fit well inside the shortest, the cron's (`STUDIO_CRON_PASS_MS`).
    */
   writeBudgetMs?: number;
+  /** The same for the second part of a write that takes two (`AnimeStudioScene.unfinished`). */
+  finishBudgetMs?: number;
   words: Readonly<{
     /** Said to a start with too little to write from. */
     nothingGiven: string;
     /** Its own names for the stages of a first try, where the studio's do not fit. */
     stages?: Readonly<Partial<Record<'writing' | 'drawing' | 'filming', string>>>;
-    /** The change note's part on a film made without its first frame, as it follows "We ". */
-    frameDropped?: string;
+    /** The change note's part on a film made without its first frame, as it follows "We "; null to say nothing of it. */
+    frameDropped?: string | null;
     /** Its own words for how a run ended without a clip, where the studio's do not fit. */
     failures?: Readonly<Partial<Record<AnimeStudioFailureReason, string>>>;
     /** What is said when its writer turned down what it was given, by the reason it gave. */
