@@ -820,7 +820,7 @@ describe('updateOwnerPostForRoute', () => {
       review_status: 'visible',
       is_nsfw: false,
     };
-    const postMedia = [
+    const postMedia: Array<Record<string, unknown>> = [
       { id: 'media-row-1', post_id: POST, generation_id: 'gen-1', media_key: 'media-1', sort_order: 0 },
       { id: 'media-row-2', post_id: POST, generation_id: 'gen-2', media_key: 'media-2', sort_order: 1 },
     ];
@@ -833,6 +833,7 @@ describe('updateOwnerPostForRoute', () => {
       body: Record<string, unknown>,
       creations: Array<Record<string, unknown>> = creationRows,
       stored: Record<string, unknown> = {},
+      projectSaveError?: Error,
     ) {
       const { client } = createSupabaseMock({
         post: { ...groupPost, ...stored },
@@ -844,6 +845,10 @@ describe('updateOwnerPostForRoute', () => {
       const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
         postId: POST, visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'published' as const,
       }));
+      const savePostProjectAtomically = vi.fn(async () => {
+        if (projectSaveError) throw projectSaveError;
+        return { postId: POST, visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'published' as const, mediaIds: [] };
+      });
       const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
       const result = await updateOwnerPostForRoute({
         adminSupabase: client,
@@ -853,6 +858,7 @@ describe('updateOwnerPostForRoute', () => {
         dependencies: {
           listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
           getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          savePostProjectAtomically,
           updatePostWithResourceBundleAtomically,
           replacePostSourceTools: vi.fn(async () => undefined),
           replacePostMediaItems: vi.fn(async () => undefined),
@@ -860,7 +866,7 @@ describe('updateOwnerPostForRoute', () => {
           checkPostContent,
         },
       });
-      return { result, checkPostContent, updatePostWithResourceBundleAtomically };
+      return { result, checkPostContent, savePostProjectAtomically, updatePostWithResourceBundleAtomically };
     }
 
     it.each([
@@ -908,6 +914,64 @@ describe('updateOwnerPostForRoute', () => {
       expect(unnamed.result, JSON.stringify(unnamed.result)).toMatchObject({ ok: true });
       const sameLink = await save({ title: 'Two takes, renamed', visibility: 'unlisted' }, removed, { visibility: 'unlisted' });
       expect(sameLink.result, JSON.stringify(sameLink.result)).toMatchObject({ ok: true });
+    });
+
+    describe('that is a project', () => {
+      const project = { is_project: true };
+
+      // An installed app reads a project as its cover alone, and echoes that with every edit of
+      // its words. Taken as sent, a new title would have dropped every shot and prompt.
+      it('changes its words and nothing it holds, whatever an older editor echoes back', async () => {
+        const { result, updatePostWithResourceBundleAtomically } = await save({
+          title: 'Part 1, renamed',
+          mediaItems: [{ existingId: 'media-row-1', mediaKey: 'media-1' }],
+          resourceBundle: { accessMode: 'none' },
+        }, creationRows, project);
+        expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+        const [saved] = updatePostWithResourceBundleAtomically.mock.calls[0] as unknown as [Record<string, unknown>];
+        expect(saved).toMatchObject({ patch: expect.objectContaining({ title: 'Part 1, renamed' }), hasBundlePayload: false });
+        expect(saved).not.toHaveProperty('mediaItems');
+      });
+
+      // Its editor goes back to the project's page, which must not be the one from before the save.
+      it('has its own page drawn again at once, as no other post’s edit does', async () => {
+        const refreshed = cacheMocks.invalidateShowcaseFeedAndRefreshPostPages;
+        refreshed.mockClear();
+        await save({ title: 'Part 1, renamed' }, creationRows, { ...project, visibility: 'public' });
+        expect(refreshed).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ authorReturnsToPage: true }));
+        refreshed.mockClear();
+        await save({ title: 'Two takes, renamed' }, creationRows, { visibility: 'public' });
+        expect(refreshed).toHaveBeenCalledWith(expect.anything(), expect.not.objectContaining({ authorReturnsToPage: true }));
+      });
+
+      it('is read with its shots’ titles when it is put on show, and refused for one', async () => {
+        postMedia[0]!.shot_title = 'The arrival';
+        const { checkPostContent } = await save({ visibility: 'public' }, creationRows, project);
+        expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ texts: expect.arrayContaining(['The arrival']) }));
+        postMedia[0]!.shot_title = 'go kill yourself';
+        const { result } = await save({ visibility: 'public' }, creationRows, project);
+        expect(result).toMatchObject({ ok: false, status: 400, body: { field: 'shotTitles' } });
+        postMedia[0]!.shot_title = null;
+      });
+
+      // A shot added by another request while this one was checking the project would have gone on
+      // show unread.
+      it('goes on show with the shots that were read, or not at all', async () => {
+        const opened = await save({ visibility: 'public' }, creationRows, project);
+        expect(opened.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+        expect(opened.savePostProjectAtomically).toHaveBeenCalledWith(expect.objectContaining({
+          baseMediaIds: ['media-row-1', 'media-row-2'],
+          items: [expect.objectContaining({ id: 'media-row-1' }), expect.objectContaining({ id: 'media-row-2' })],
+          patch: expect.objectContaining({ visibility: 'public' }),
+        }));
+        const moved = new DefinitiveSupabaseMutationRejection({ message: 'PROJECT_CHANGED', code: 'P0001' }, 400);
+        const { result } = await save({ visibility: 'public' }, creationRows, project, moved);
+        expect(result).toMatchObject({ ok: false, status: 409, body: { code: 'PROJECT_CHANGED' } });
+        // One already on show had each shot read when it was added.
+        const shown = await save({ title: 'Part 1, renamed' }, creationRows, { ...project, visibility: 'public' });
+        expect(shown.savePostProjectAtomically).not.toHaveBeenCalled();
+        expect(shown.updatePostWithResourceBundleAtomically).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('is read with each creation’s prompt when it is put on show', async () => {

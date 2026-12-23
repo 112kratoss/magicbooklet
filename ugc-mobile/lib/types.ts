@@ -1505,6 +1505,8 @@ export interface CreatorProfileStats {
   unlocks: number;
   totalUnlockSales: number;
   toolsUsed: Array<{ slug: string; label: string; count: number }>;
+  /** How many of the posts the page shows are projects; left out for a creator with none. */
+  projects?: number;
 }
 
 export interface CreatorProfileResponse {

@@ -1,6 +1,8 @@
 import { MULTI_CREATION_RECIPE_STAYS_FREE } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_CODES, PROJECT_REFUSALS } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
   loadPostCreationPrompts,
+  loadProjectItems,
   postHasCreationItems,
   refuseOwnPostOverPostsOfSeveral,
   refuseShowingPostOfSeveral,
@@ -43,6 +45,8 @@ import {
   prepareCreationRecipeBundle,
   readAddedRecipeItems,
   readLeftOutGenerationReferenceIds,
+  readProjectSaveRefusal,
+  savePostProjectAtomically,
   updatePostWithResourceBundleAtomically,
   type CopiedGenerationReferences,
 } from '@/lib/post-resource-bundles-server';
@@ -193,6 +197,7 @@ type MutablePostRow = {
   is_nsfw?: boolean;
   /** Read so an edit can tell whether it changed the card's remix button (`editChangesFeedText`). */
   remixes_allowed?: boolean | null;
+  is_project?: boolean | null;
 };
 
 type BundleStatusRow = {
@@ -298,6 +303,7 @@ export type PostUpdateDependencies = {
   copyPlannedGenerationReferences?: typeof copyPlannedGenerationReferences;
   /** The post's creation as its recipe reads it: its prompt, and whether it was removed or archived. */
   loadCreationRecipeSource?: typeof loadCreationRecipeSource;
+  savePostProjectAtomically?: typeof savePostProjectAtomically;
   updatePostWithResourceBundleAtomically?: typeof updatePostWithResourceBundleAtomically;
   replacePostSourceTools?: typeof replacePostSourceTools;
   replacePostMediaItems?: typeof replacePostMediaItems;
@@ -379,6 +385,7 @@ function resolveDependencies(dependencies: PostUpdateDependencies | undefined): 
     planGenerationReferenceCopies: dependencies?.planGenerationReferenceCopies ?? planGenerationReferenceCopies,
     copyPlannedGenerationReferences: dependencies?.copyPlannedGenerationReferences ?? copyPlannedGenerationReferences,
     loadCreationRecipeSource: dependencies?.loadCreationRecipeSource ?? loadCreationRecipeSource,
+    savePostProjectAtomically: dependencies?.savePostProjectAtomically ?? savePostProjectAtomically,
     updatePostWithResourceBundleAtomically:
       dependencies?.updatePostWithResourceBundleAtomically ?? updatePostWithResourceBundleAtomically,
     replacePostSourceTools: dependencies?.replacePostSourceTools ?? replacePostSourceTools,
@@ -529,6 +536,13 @@ function parseBundleInput(
 
 // `mediaItems` reaches here only as a restatement of the stored media.
 const GENERATION_DERIVED_FIELDS = ['category', 'sourceTool', 'sourceToolSlug', 'sourceTools', 'mediaItems'] as const;
+
+function withoutProjectContents(body: PostUpdateRequestBody): PostUpdateRequestBody {
+  const words: Record<string, unknown> = { ...body };
+  delete words.mediaItems;
+  delete words.resourceBundle;
+  return words as PostUpdateRequestBody;
+}
 
 function stripGenerationDerivedFields(body: PostUpdateRequestBody): PostUpdateRequestBody {
   const stripped: Record<string, unknown> = { ...body };
@@ -694,7 +708,7 @@ async function loadOwnedPost(
   const { data, error } = await adminSupabase
     .from('posts')
     .select(
-      'id, user_id, generation_id, deleted_generation_id, visibility, title, description, prompt, body, category, post_format, source_tool, source_tool_slug, source_kind, archived_at, tombstoned_at, showcase_asset_path, output_url, review_status, is_nsfw, remix_recipe_mode, remixes_allowed',
+      'id, user_id, generation_id, deleted_generation_id, visibility, title, description, prompt, body, category, post_format, source_tool, source_tool_slug, source_kind, archived_at, tombstoned_at, showcase_asset_path, output_url, review_status, is_nsfw, remix_recipe_mode, remixes_allowed, is_project',
     )
     .eq('id', postId)
     .eq('user_id', ownerUserId)
@@ -1354,7 +1368,7 @@ export async function updateOwnerPostForRoute({
   adminSupabase,
   ownerUserId,
   postId,
-  body: requestBody,
+  body: submittedBody,
   dependencies,
   runAfterResponse,
 }: {
@@ -1391,6 +1405,7 @@ export async function updateOwnerPostForRoute({
   let pageMediaRemoved = false;
   // The save changed words a cached feed card drew of the post while it was listed.
   let pageFeedTextChanged = false;
+  let pageIsProject = false;
 
   try {
     const post = await loadOwnedPost(adminSupabase, postId, ownerUserId);
@@ -1423,6 +1438,11 @@ export async function updateOwnerPostForRoute({
     // sees it and its recipe.
     const holdsCreationItems = !creationId && await postHasCreationItems(adminSupabase, postId);
     const isGenerationBacked = Boolean(creationId) || holdsCreationItems;
+    // A project's shots and recipe are its own save's (`post-project-service.ts`). An installed app
+    // reads one as a post of its cover alone and sends that back with every edit of its words, so
+    // both are left out here rather than refused, and what the project holds stays.
+    const isProject = post.is_project === true;
+    const requestBody = isProject ? withoutProjectContents(submittedBody) : submittedBody;
     // A post made from a creation keeps that creation's media; the only way to
     // change it is to publish a different creation. Both editors read a post
     // whose creation was deleted as an uploaded one and send its stored media
@@ -1852,12 +1872,23 @@ export async function updateOwnerPostForRoute({
         return { ok: false, status: 400, body: remixTermsRefusal };
       }
     }
+    let projectItems: Awaited<ReturnType<typeof loadProjectItems>> = [];
+    if (isProject && checkedAsShown) {
+      try {
+        projectItems = await loadProjectItems(adminSupabase, postId);
+      } catch (error) {
+        logBackendError('failed_to_read_project_items', { error, postId });
+        return { ok: false, status: 500, body: { error: 'Could not check this post. Try again.' } };
+      }
+    }
+    const shotTitles = projectItems.flatMap((item) => item.shotTitle ?? []);
     const safetyViolation = checkedAsShown
       ? getPublicUgcSafetyViolation({
           title: nextTitle,
           description: nextDescription,
           body: nextBody,
           prompt: post.prompt,
+          shotTitles,
           ...getPublicUgcRecipeTextFields(bundleForSafetyCheck),
         })
       : null;
@@ -1916,7 +1947,7 @@ export async function updateOwnerPostForRoute({
       }
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
-        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts],
+        texts: [nextTitle, nextDescription, nextBody, post.prompt, ...creationPrompts, ...shotTitles],
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });
@@ -2250,15 +2281,26 @@ export async function updateOwnerPostForRoute({
           }
         }
       }
-      updatedPost = await resolvedDependencies.updatePostWithResourceBundleAtomically({
-        supabase: adminSupabase,
-        postId,
-        ownerUserId,
-        patch: updatePayload,
-        hasBundlePayload: hasResourceBundlePayload,
-        bundle: resourceBundle,
-        ...(preparedMedia ? { mediaItems: preparedMedia.mediaItems } : {}),
-      });
+      // A project opened up is saved with the shots that were read above: one that holds others by
+      // now was not checked as it stands, and is refused (PROJECT_CHANGED).
+      updatedPost = isProject && startsShowing
+        ? await resolvedDependencies.savePostProjectAtomically({
+            supabase: adminSupabase,
+            postId,
+            ownerUserId,
+            items: projectItems,
+            baseMediaIds: projectItems.map((item) => item.id),
+            patch: updatePayload,
+          })
+        : await resolvedDependencies.updatePostWithResourceBundleAtomically({
+            supabase: adminSupabase,
+            postId,
+            ownerUserId,
+            patch: updatePayload,
+            hasBundlePayload: hasResourceBundlePayload,
+            bundle: resourceBundle,
+            ...(preparedMedia ? { mediaItems: preparedMedia.mediaItems } : {}),
+          });
       didMutate = true;
       // A move to private or out of the lists (public to unlisted), or behind
       // the mature cover, takes what was shown out of view; anything else is a
@@ -2271,6 +2313,7 @@ export async function updateOwnerPostForRoute({
         isNsfw: nextIsNsfw,
       });
       pageGenerationId = post.generation_id ?? null;
+      pageIsProject = isProject;
       pageMediaRemoved = (preparedMedia?.removedStoragePaths.length ?? 0) > 0;
       // A listed post's title, caption, prompt, recipe or remix button edited:
       // its cached cards drew the old words, so the feeds expire at once rather
@@ -2495,6 +2538,9 @@ export async function updateOwnerPostForRoute({
     if (isDatabaseRecipeTitleRefusal(error)) {
       return { ok: false, status: 400, body: getRecipeTitleRefusalBody() };
     }
+    if (readProjectSaveRefusal(error) === 'changed') {
+      return { ok: false, status: 409, body: { error: PROJECT_REFUSALS.PROJECT_CHANGED, code: PROJECT_CODES.changed } };
+    }
     logBackendError('failed_to_update_owner_post', { error: error });
     if (isMissingPostResourceBundlesSchemaError(error)) {
       return {
@@ -2518,6 +2564,8 @@ export async function updateOwnerPostForRoute({
           // copy of its own page would show them broken.
           ...(pageMediaRemoved ? { mediaRemoved: true } : {}),
           ...(pageFeedTextChanged ? { feedTextChanged: true } : {}),
+          // Its editor goes back to the project's page once this is saved.
+          ...(pageIsProject ? { authorReturnsToPage: true } : {}),
         });
       }
     }

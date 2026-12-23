@@ -12,6 +12,13 @@ describe('manual NSFW content', () => {
     expect(JSON.stringify(covered)).not.toContain(secret);
     expect(covered).toMatchObject({ id: 'post', isNsfw: true, nsfwRevealed: false, mediaItems: [], mediaUrl: null, canRemix: false, generationSetup: [] });
   });
+  it('withholds a project’s shots: their pictures, their titles and what made them', () => {
+    const secret = 'https://private.invalid/original';
+    const covered = coverNsfwContent({ id: 'post', mediaItems: [{ url: secret, project: { shotCount: 2, hasFinalCut: true } }],
+      projectShots: [{ url: secret, shotTitle: secret, creation: { generationId: secret } }] });
+    expect(JSON.stringify(covered)).not.toContain(secret);
+    expect(covered.projectShots).toBeUndefined();
+  });
   it('distinguishes an omitted old-client label from an explicit unmark', () => {
     expect(parseNsfwFlag(undefined)).toBeUndefined();
     expect(parseNsfwFlag(false)).toBe(false);

@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 
 import { RequireAuth } from '@/components/RouteAuthBoundary';
 import {
-  CREATION_POST_DRAFT_COUNT_ERROR,
   loadCreationPostDraft,
   readDraftGenerationIds,
   type CreationPostDraft,
 } from '@/lib/multi-creation-post-draft';
+import { MULTI_CREATION_LIMITS, PROJECT_LIMITS } from '@/lib/multi-creation-post-service';
 import { getSafeInternalReturnPath } from '@/lib/share';
 import { createServiceClient } from '@/lib/server-helpers';
 import { createNoIndexMetadata } from '@/lib/seo';
@@ -15,18 +15,23 @@ import { getServerAuthState, getServerPublicIdentity } from '@/lib/supabase-serv
 import { composerHeading } from './composer-heading';
 import NewPostClient from './NewPostClient';
 import PostTogetherComposer from './PostTogetherComposer';
-
-/** The tab says what the page's heading says; it named nothing and read "Magic Booklet". */
-export const metadata: Metadata = createNoIndexMetadata(
-  composerHeading({ editing: false }),
-  'Share a creation, media made elsewhere or a text post with the Magic Booklet community.'
-);
+import ProjectComposer from './ProjectComposer';
+import { draftShot } from './project-shot-drafts';
 
 type NewPostPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const RETURN_PARAM_KEYS = ['generationId', 'generationIds', 'publishIntent', 'resourceMode', 'focus', 'from', 'returnTo', 'shareAfterPublish'] as const;
+/** The tab says what the page's heading says; it named nothing and read "Magic Booklet". */
+export async function generateMetadata({ searchParams }: NewPostPageProps): Promise<Metadata> {
+  const project = getFirstValue((await searchParams)?.project) === '1';
+  return createNoIndexMetadata(
+    composerHeading({ editing: false, project }),
+    'Share a creation, media made elsewhere or a text post with the Magic Booklet community.'
+  );
+}
+
+const RETURN_PARAM_KEYS = ['project', 'generationId', 'generationIds', 'publishIntent', 'resourceMode', 'focus', 'from', 'returnTo', 'shareAfterPublish'] as const;
 
 function getFirstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -56,20 +61,31 @@ export default async function NewPostPage({ searchParams }: NewPostPageProps) {
   const auth = await getServerAuthState();
 
   // Several creations chosen in Studio (`?generationIds=a,b,c`): the composer of a post that
-  // holds them together (owner, 2026-12-22). Its creations are read here, for the signed-in
-  // creator, through the publish's own checks, so it opens only on what the publish will take.
-  const generationIds = readDraftGenerationIds(getFirstValue(resolvedSearchParams.generationIds));
-  if (generationIds) {
+  // holds them together (owner, 2026-12-22), or with `project=1` a project's editor (owner,
+  // 2026-12-23), which opens empty too. The creations are read here, for the signed-in creator,
+  // through the publish's own checks, so it opens only on what the publish will take.
+  const isProject = getFirstValue(resolvedSearchParams.project) === '1';
+  const limits = isProject ? PROJECT_LIMITS : MULTI_CREATION_LIMITS;
+  const generationIds = readDraftGenerationIds(getFirstValue(resolvedSearchParams.generationIds), limits);
+  if (generationIds || isProject) {
     const studioPath = getSafeInternalReturnPath(getFirstValue(resolvedSearchParams.returnTo), '/creations');
     const userId = auth.session?.user.id ?? null;
     const draft: CreationPostDraft | null = generationIds === 'invalid'
-      ? { ok: false, error: CREATION_POST_DRAFT_COUNT_ERROR, status: 400 }
-      : userId
-        ? await loadCreationPostDraft({ adminSupabase: createServiceClient(), ownerUserId: userId, generationIds })
-        : null;
+      ? { ok: false, error: limits.refusal.body.error, status: 400 }
+      : !generationIds
+        ? { ok: true, items: [], suggestedTitle: '', isNsfw: false }
+        : userId
+          ? await loadCreationPostDraft({ adminSupabase: createServiceClient(), ownerUserId: userId, generationIds, limits })
+          : null;
     return (
       <RequireAuth returnTo={returnTo}>
-        {draft?.ok ? (
+        {draft?.ok && isProject ? (
+          <ProjectComposer
+            initialShots={draft.items.map(draftShot)}
+            returnTo={studioPath}
+            initialPublicIdentity={getServerPublicIdentity(auth)}
+          />
+        ) : draft?.ok ? (
           <PostTogetherComposer
             initialItems={draft.items}
             initialTitle={draft.suggestedTitle}

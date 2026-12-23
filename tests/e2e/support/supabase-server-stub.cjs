@@ -53,6 +53,8 @@
 // than its first page, /creators/e2e-long-page-creator: thirty pictures made elsewhere by a creator of
 // their own (fixtures/creator-page-long.json, the rows built below), which
 // back-keeps-loaded-lists.spec.ts loads more of, leaves and comes Back to.
+// And a project's page: fourteen pictures under a final cut, by a creator of their own
+// (fixtures/project-post.json, its shots and their creations built below), which project.spec.ts draws.
 // A page added here brings each of its reads, matched by method, path and the filters that name
 // its own rows: a whole table answered with no rows would change what every other page draws.
 //
@@ -353,6 +355,83 @@ function json(body, headers = {}) {
     headers: { 'content-type': 'application/json; charset=utf-8', ...headers },
   });
 }
+
+// A project: a post whose media rows are its final cut and the shots it was made of, each naming
+// its creation, by a creator of its own. Its post page reads it whole, the creations' models and
+// settings too (loadPostMediaItemsMap, src/lib/post-media.ts), and its recipe, one prompt a shot.
+// The fixture holds what is the project's own; the rows are built here.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const project = require('../fixtures/project-post.json');
+const projectShots = Array.from({ length: project.shotCount }, (_, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  return { number, generationId: `e2ef9201-0000-4000-8000-0000000001${number}`, title: project.shotTitles[index + 1] ?? null };
+});
+const projectMediaRow = (overrides) => ({
+  post_id: project.post.id,
+  external_url: null,
+  media_kind: 'image',
+  content_type: 'image/png',
+  original_name: null,
+  width: 1280,
+  height: 720,
+  duration_seconds: null,
+  posts: { user_id: project.creator.id },
+  preview_storage_path: null,
+  preview_thumbhash: null,
+  preview_status: 'pending',
+  preview_attempt_count: 0,
+  preview_error: null,
+  preview_generated_at: null,
+  rendition_storage_path: null,
+  rendition_status: 'skipped',
+  rendition_attempt_count: 0,
+  rendition_error: null,
+  rendition_generated_at: null,
+  rendition_bytes: null,
+  teaser_storage_path: null,
+  teaser_bytes: null,
+  teaser_generated_at: null,
+  teaser_error: null,
+  source_unavailable_at: null,
+  display_storage_path: null,
+  generation_id: null,
+  shot_title: null,
+  ...overrides,
+});
+const projectMedia = [
+  projectMediaRow({ id: 'e2e-project-cut', media_key: 'final-cut', project_role: 'final_cut', sort_order: 0, storage_path: `${project.creator.id}/cut.png` }),
+  ...projectShots.map(({ number, generationId, title }, index) => projectMediaRow({
+    id: `e2e-project-shot-${number}`,
+    media_key: `creation-${number}`,
+    project_role: 'shot',
+    sort_order: index + 1,
+    generation_id: generationId,
+    shot_title: title,
+    storage_path: `${project.creator.id}/shot-${number}.png`,
+  })),
+];
+const projectGenerations = projectShots.map(({ generationId }) => ({
+  id: generationId,
+  model: 'nano-banana-2',
+  cost: 8,
+  creation_mode: null,
+  archived_at: null,
+  moderation_removed_at: null,
+  template_run_id: null,
+  template_run_step_id: null,
+  preset_version_id: null,
+}));
+const projectBundle = {
+  ...project.bundle,
+  resource_items: projectShots.map(({ number, title }, index) => ({
+    id: `prompt-${number}`,
+    type: 'prompt',
+    role: 'primary',
+    title: [`Shot ${index + 1}`, title, 'Nano Banana 2.0'].filter(Boolean).join(' · '),
+    textContent: `The exact prompt of shot ${index + 1}.`,
+    scope: { kind: 'media', mediaKeys: [`creation-${number}`] },
+  })),
+};
 
 const READS = [
   // /oauth/consent for a request of the app's own authorization server: the page binds the pending
@@ -698,6 +777,74 @@ const READS = [
     path: '/rest/v1/generations',
     filters: { id: `eq.${freeRemixPost.post.generation_id}` },
     answer: ({ wantsObject }) => json(wantsObject ? freeRemixPost.generation : [freeRemixPost.generation], { 'content-range': '0-0/1' }),
+  },
+  {
+    // fetchPublicPostRow: the project, by id.
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `eq.${project.post.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? project.post : [project.post], { 'content-range': '0-0/1' }),
+  },
+  {
+    // loadPostMediaItemsMap: its final cut and every shot, and then which of them name a creation
+    // (attachPostMediaCreations asks the same rows for the ones that do).
+    methods: ['GET'],
+    path: '/rest/v1/post_media',
+    filters: { post_id: `in.(${project.post.id})` },
+    answer: () => json(projectMedia, { 'content-range': `0-${projectMedia.length - 1}/${projectMedia.length}` }),
+  },
+  {
+    // ... whose models and settings each shot is labelled with.
+    methods: ['GET'],
+    path: '/rest/v1/generations',
+    filters: { id: `in.(${projectShots.map(({ generationId }) => generationId).join(',')})` },
+    answer: () => json(projectGenerations, { 'content-range': `0-${projectGenerations.length - 1}/${projectGenerations.length}` }),
+  },
+  {
+    // loadPublicPostCreator.
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `eq.${project.creator.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? project.creator : [project.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // getPostResourceBundleDetailByPostId: its free recipe, a prompt for every shot.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `eq.${project.post.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? projectBundle : [projectBundle], { 'content-range': '0-0/1' }),
+  },
+  {
+    // The recipe's versions: none stored.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundle_revisions',
+    filters: { bundle_id: `in.(${project.bundle.id})` },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // What a recipe's unlock adds from the saved inputs of its post's one creation: a project has none.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `in.(${project.post.id})`, allow_remix: 'eq.true' },
+    answer: () => json([{
+      post_id: project.post.id,
+      owner_user_id: project.creator.id,
+      post: { ...project.post, generation: null },
+    }], { 'content-range': '0-0/1' }),
+  },
+  {
+    // hydrateBundleRows: the recipe's seller (loadProfileMap)...
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `in.(${project.creator.id})` },
+    answer: () => json([project.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // ...and the post it belongs to (loadLinkedPostMap).
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `in.(${project.post.id})` },
+    answer: () => json([project.post], { 'content-range': '0-0/1' }),
   },
   {
     // fetchPublicPostRow: the creation post with a paid recipe, by id.

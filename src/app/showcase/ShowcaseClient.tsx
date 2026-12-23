@@ -8,6 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import CreatorIdentity from '@/components/CreatorIdentity';
 import RemixCreditLine from '@/app/showcase/RemixCreditLine';
 import { SearchEntryLink } from '@/components/search/SearchEntryLink';
+import { projectOfMedia } from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import { itemsWithoutBlockedRemixCredits } from '../../../ugc-mobile/lib/remix-credit/remix-credit';
 import NewPostsPill, { newPostsScrollBehavior } from '@/components/NewPostsPill';
 import PublicShareButton from '@/components/PublicShareButton';
@@ -98,6 +99,7 @@ import {
 import { scheduleIdleWork } from '@/lib/schedule-idle-work';
 import { useMediaQuery } from '@/lib/use-media-query';
 import ReelHostMark from '@/components/ReelHostMark';
+import ProjectChip from '@/app/showcase/ProjectChip';
 
 const CATEGORIES: Array<{
     id: ShowcaseCategory;
@@ -369,6 +371,7 @@ const ShowcaseGridCard = memo(function ShowcaseGridCard({
     const resourceKinds = getItemResourceKinds(item);
     const mediaItems = useMemo(() => getShowcaseItemMediaItems(item), [item]);
     const isMixedMedia = new Set(mediaItems.map((mediaItem) => mediaItem.mediaKind)).size > 1;
+    const isProject = projectOfMedia(mediaItems) !== null;
     const isOwnPost = Boolean(viewerId && item.creator.id === viewerId);
     const coverPlays = coverPlaysInFeed(mediaItems[0]);
     const measureVideoFrame = useCallback(
@@ -401,14 +404,18 @@ const ShowcaseGridCard = memo(function ShowcaseGridCard({
                             <BookText className="h-10 w-10" />
                         </div>
                     )}
+                    <ProjectChip mediaItems={mediaItems} className="absolute left-3 top-3 z-[5]" />
                 </div>
 
                 {/* Hover State Controls Overlay (Pinterest Style) */}
                 <div className="showcase-card-actions pointer-events-none absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-t from-black/70 via-transparent to-transparent p-3 transition-opacity duration-200">
                     <div className="flex justify-between items-start pointer-events-auto">
-                        <div className="px-2.5 py-1 bg-black/60 backdrop-blur-md rounded-full text-[11px] font-medium border border-white/10 flex items-center gap-1.5 text-white">
-                            <span>{isMixedMedia ? 'Mixed' : item.category}</span>
-                        </div>
+                        {/* A project's own chip stands here, whether or not these are shown. */}
+                        {isProject ? <span /> : (
+                            <div className="px-2.5 py-1 bg-black/60 backdrop-blur-md rounded-full text-[11px] font-medium border border-white/10 flex items-center gap-1.5 text-white">
+                                <span>{isMixedMedia ? 'Mixed' : item.category}</span>
+                            </div>
+                        )}
                         {/* The feed card's five rows. Not on the viewer's own
                             post: nothing there to hide, report or block. */}
                         <ShowcaseFeedbackMenu

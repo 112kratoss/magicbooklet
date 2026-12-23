@@ -7,6 +7,12 @@ import {
   MULTI_CREATION_FORM_FIELD,
   multiCreationCreateFields,
 } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  PROJECT_CODES,
+  projectCreateFields,
+  projectOfMedia,
+  type StagedFinalCut,
+} from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 import { getAppVersionRouteResponse } from '@/lib/app-version-route-adapter-service';
 import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
@@ -1920,6 +1926,22 @@ describe('credit history contract', () => {
     // A read's media items say which creation each holds; one whose creation is gone says none.
     expect(several.mediaItems.map((item) => ('creation' in item ? item.creation?.generationId : null)))
       .toEqual(['gen-1', 'gen-2', null]);
+
+    const project = mobileApiContract.endpoints.createPost.project;
+    expect(projectCreateFields({
+      shots: (JSON.parse(project.request.generationIds) as string[]).map((generationId, index) => ({
+        generationId, title: (JSON.parse(project.request.shotTitles) as Array<string | null>)[index]!,
+      })),
+      finalCut: JSON.parse(project.request.finalCut) as StagedFinalCut,
+      title: project.request.title,
+      story: '',
+      visibility: 'public',
+      isNsfw: false,
+    })).toEqual(project.request);
+    expect(project.codes).toEqual(Object.values(PROJECT_CODES));
+    // One item, its cover, which says what stands behind it.
+    expect(project.mediaItems).toHaveLength(1);
+    expect(projectOfMedia(project.mediaItems)).toEqual({ shotCount: project.projectShots.length, hasFinalCut: true });
 
     const inView = mobileApiContract.endpoints.remixShowcasePost.creationInView;
     const answer = new URL(inView.response.redirectTo, 'https://magicbooklet.test');

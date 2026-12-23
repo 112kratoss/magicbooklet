@@ -203,6 +203,14 @@ describe('queue-age collection', () => {
     }
   });
 
+  // A project queues up to 50 of them, last, and several passes go by before the final one: at the
+  // sweep's pace that alone would read as a queue that has stopped, and hold a release.
+  it('leaves out a project’s shots behind its cover, and counts every other clip', async () => {
+    const calls: Record<string, string[]> = {};
+    await collectBackendQueueAgeHealth(stubClient({}, calls), NOW);
+    expect(calls.post_media).toContain('or:project_role.is.null,project_role.neq.shot,sort_order.eq.0');
+  });
+
   it('raises a breach naming the queue, its age and the cadence it was derived from', async () => {
     const { health, issues } = await collectBackendQueueAgeHealth(
       stubClient({ workflow_run_step_jobs: minutesAgo(35) }),

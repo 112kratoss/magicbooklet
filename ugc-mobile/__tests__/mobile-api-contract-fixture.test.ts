@@ -13,6 +13,7 @@ import { isCreationLibraryMember } from '../lib/creation-library';
 import type { ShowcaseMediaItem } from '../lib/types';
 import { creationItemLabel } from '../lib/multi-creation-post-policy/multi-creation-post-policy';
 import { creationInView, holdsCreations } from '../lib/post-creations';
+import { projectOfMedia } from '../lib/post-project-policy/post-project-policy';
 import { buildPostTogetherFormData } from '../lib/post-together-composer';
 import { shareCreationByLink } from '../lib/creation-share-link';
 import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
@@ -1922,6 +1923,12 @@ describe('the shared answers the pricing and invite screens read', () => {
     expect(holdsCreations(media)).toBe(true);
     expect(creationInView(media, 1)).toEqual(several.mediaItems[1].creation);
     expect(creationInView(media, 2)).toBeNull();
+
+    // A project reads as a post of one item, so an app that knows nothing of projects draws an
+    // ordinary post, with no rail of creations.
+    const project = mobileApiContract.endpoints.createPost.project;
+    expect(holdsCreations(project.mediaItems as unknown as ShowcaseMediaItem[])).toBe(false);
+    expect(projectOfMedia(project.mediaItems)).toEqual({ shotCount: 2, hasFinalCut: true });
 
     // The composer's read of the chosen creations.
     const draft = mobileApiContract.endpoints.getPostCreationDraft.response;

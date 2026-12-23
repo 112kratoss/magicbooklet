@@ -1328,6 +1328,7 @@ describe('publishPreparedPost with creations as its media', () => {
     checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
   ) {
     const insertPostMediaItems = vi.fn(async () => undefined);
+    const savePostProjectAtomically = vi.fn(async () => undefined);
     const createPostWithResourceBundleAtomically = vi.fn(async () => ({
       postId: 'post-of-several',
       visibility: 'public' as const,
@@ -1343,12 +1344,13 @@ describe('publishPreparedPost with creations as its media', () => {
         getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
         createPostWithResourceBundleAtomically,
         insertPostMediaItems,
+        savePostProjectAtomically,
         insertPostSourceTools: vi.fn(async () => undefined),
         createPostMediaPreview: vi.fn(async () => null),
         checkPostContent,
       } as unknown as Partial<PostPublishDependencies>,
     });
-    return { result, insertPostMediaItems, createPostWithResourceBundleAtomically, checkPostContent };
+    return { result, savePostProjectAtomically, insertPostMediaItems, createPostWithResourceBundleAtomically, checkPostContent };
   }
 
   it('copies each creation to the post\u2019s own path and records which creation each row shows', async () => {
@@ -1374,6 +1376,51 @@ describe('publishPreparedPost with creations as its media', () => {
     expect(createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
       post: expect.objectContaining({ is_nsfw: true }),
     }));
+  });
+
+  describe('as a project', () => {
+    const shots = Array.from({ length: 9 }, (_, index) => ({ ...creationItem(GENERATION_A, index), originalName: `shot-${index}.png` }));
+    const project = shots.map((_, index) => ({ projectRole: 'shot' as const, shotTitle: index === 1 ? 'The arrival' : null }));
+
+    it('writes its rows through the project\u2019s own save, in order, with each shot\u2019s title', async () => {
+      // The first file is the slowest: order comes from the project, not from which copy lands first.
+      const storage = storageOf(() => ({ error: null }));
+      storage.bucket.info.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { data: { cacheControl: 'no-cache', contentType: 'image/png' }, error: null };
+      });
+      const { result, insertPostMediaItems, savePostProjectAtomically } = await publish(
+        submissionOf({ visibility: 'private', submittedMediaItems: shots, project }), storage,
+      );
+      expect(result).toMatchObject({ ok: true });
+      expect(insertPostMediaItems).not.toHaveBeenCalled();
+      const [{ items }] = savePostProjectAtomically.mock.calls[0] as unknown as [{ items: Array<Record<string, unknown>> }];
+      expect(items.map((item) => [item.mediaKey, item.projectRole, item.shotTitle])).toEqual(
+        shots.map((shot, index) => [shot.mediaKey, 'shot', index === 1 ? 'The arrival' : null]),
+      );
+    });
+
+    it('takes every copy back when one fails, those still under way included', async () => {
+      const storage = storageOf((path) => (path.includes('/2/') ? { error: { statusCode: '500', message: 'storage is down' } } : { error: null }));
+      const { result, savePostProjectAtomically } = await publish(
+        submissionOf({ visibility: 'private', submittedMediaItems: shots, project }), storage,
+      );
+      expect(result).toMatchObject({ ok: false, status: 500 });
+      expect(savePostProjectAtomically).not.toHaveBeenCalled();
+      const [taken] = storage.bucket.remove.mock.calls[0] as unknown as [string[]];
+      expect([...taken].sort()).toEqual([...storage.uploads].sort());
+      // The rest were never started.
+      expect(storage.uploads.length).toBeLessThan(shots.length);
+    });
+
+    it('is refused for a shot title no public post could have', async () => {
+      const titles = project.map((mark) => ({ ...mark, shotTitle: 'go kill yourself' }));
+      const { result, createPostWithResourceBundleAtomically } = await publish(
+        submissionOf({ submittedMediaItems: shots, project: titles }), storageOf(() => ({ error: null })),
+      );
+      expect(result).toMatchObject({ ok: false, status: 400, body: { field: 'shotTitles' } });
+      expect(createPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses the post when a creation\u2019s prompt is rated sexual about a minor', async () => {

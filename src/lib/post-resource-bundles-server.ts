@@ -123,6 +123,7 @@ import {
 } from '@/lib/recipe-file-paths';
 import { loadPostMediaItemsMap, type PostMediaPersistInput } from '@/lib/post-media';
 import { loadPurchasedProofMedia } from '@/lib/purchased-proof-media';
+import type { ProjectRole } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
   MARKETPLACE_DEFAULT_PAGE_SIZE,
   shouldCacheMarketplaceResourceListBasePage,
@@ -2997,6 +2998,53 @@ export async function updatePostWithResourceBundleAtomically(params: {
 
   const row = Array.isArray(result.data) ? result.data[0] : result.data;
   return normalizeMutationResult(row);
+}
+
+/** One item of a project as `save_post_project` takes it: a row the project has, or a new one. */
+export type ProjectItemInput =
+  | { id: string; projectRole: ProjectRole; shotTitle: string | null }
+  | (PostMediaPersistInput & { projectRole: ProjectRole; shotTitle: string | null });
+
+/** Why `save_post_project` wrote nothing, where the project is not what the save was made for. */
+export function readProjectSaveRefusal(error: unknown): 'changed' | 'not_found' | null {
+  const message = (error as { message?: unknown } | null)?.message;
+  if (message === 'PROJECT_CHANGED') return 'changed';
+  return message === 'PROJECT_NOT_FOUND' ? 'not_found' : null;
+}
+
+/**
+ * Writes a project's items in the order given, with its cover, and its recipe where one is sent,
+ * in one transaction. A row left out of `items` is taken off the project.
+ */
+export async function savePostProjectAtomically(params: {
+  supabase: SupabaseClient;
+  postId: string;
+  ownerUserId: string;
+  items: ProjectItemInput[];
+  /** The media ids the editor read: a project that holds others by now is not written over. */
+  baseMediaIds?: string[];
+  /** What is new was not read as a post on show is: a project opened up by now is not written. */
+  onlyWhilePrivate?: boolean;
+  patch?: Record<string, unknown>;
+  /** Left out, the recipe stays as it is. */
+  bundle?: PostResourceBundleInput;
+}): Promise<PostResourceBundleMutationResult & { mediaIds: string[] }> {
+  const result = await params.supabase.rpc('save_post_project', {
+    p_post_id: params.postId,
+    p_owner_user_id: params.ownerUserId,
+    p_items: params.items,
+    p_base_ids: params.baseMediaIds ?? null,
+    p_post_patch: params.patch ?? {},
+    p_has_bundle: params.bundle !== undefined,
+    p_bundle: params.bundle ? buildBundleMutationPayload(params.bundle, params.ownerUserId) : null,
+    p_only_while_private: params.onlyWhilePrivate === true,
+  });
+  if (result.error) {
+    throwSupabaseMutationFailure(result);
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : result.data;
+  const mediaIds = (row as { media_ids?: unknown } | null)?.media_ids;
+  return { ...normalizeMutationResult(row), mediaIds: Array.isArray(mediaIds) ? mediaIds as string[] : [] };
 }
 
 export async function publishGenerationPostWithResourceBundleAtomically(params: {

@@ -77,6 +77,8 @@ export default function UnlockDetail({ detail }: { detail: ViewerUnlockDetailMod
             postId={detail.postId ?? detail.unlockId}
             fileUrlEndpoint={`/api/me/unlocks/${detail.unlockId}/file-url`}
             mediaItems={detail.mediaItems}
+            // A project's items are named by their shots ("Shot 3 · The arrival").
+            itemsNameOutputs={detail.mediaItems.some((item) => item.projectRole)}
             coverMedia={detail.isNsfw}
             title={detail.title}
             summary={detail.summary}

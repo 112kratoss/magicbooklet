@@ -13,6 +13,8 @@ export type PublicUgcTextField =
   | 'description'
   | 'body'
   | 'prompt'
+  /** The titles of a project's shots. */
+  | 'shotTitles'
   | 'resourcePrompt'
   | 'resourceNotes'
   | 'resourceCards'
@@ -110,6 +112,7 @@ export function getPublicUgcSafetyViolation(
   for (const field of [
     'body',
     'prompt',
+    'shotTitles',
     'resourcePrompt',
     'resourceNotes',
     'resourceCards',

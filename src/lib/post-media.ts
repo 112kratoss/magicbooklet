@@ -10,11 +10,15 @@ import { resolvePostVideoFeedStreamUrl } from '@/lib/post-video-limits';
 import { defaultPostMediaKey, normalizePostMediaKey } from '@/lib/post-media-key';
 import { getPostMediaKind, resolvePostMediaUrl, type PostMediaRow as LegacyPostMediaRow } from '@/lib/posts-server';
 import type { ShowcaseMediaKind, ShowcasePostFormat, ShowcaseItemCategory } from '@/lib/showcase';
+import { logBackendWarning } from '@/lib/backend-logger';
 import { attachPostMediaCreations } from '@/lib/post-media-creations';
 import type { PostMediaCreation } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_MAX_SHOTS, type ProjectRole, type ProjectSummary } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 
 export const MAX_POST_MEDIA_ITEMS = 5;
+/** A project's rows: its shots and the final cut before them (`post-project-policy`). */
+export const MAX_PROJECT_MEDIA_ITEMS = PROJECT_MAX_SHOTS + 1;
 
 export interface PostMediaSummary {
   id: string;
@@ -56,6 +60,14 @@ export interface PostMediaSummary {
    * Absent on every other item.
    */
   creation?: PostMediaCreation;
+  /**
+   * On the cover of a project, what a list says of it. Every read but the post page's and the
+   * editor's answers a project's cover alone (`loadPostMediaItemsMap`).
+   */
+  project?: ProjectSummary;
+  /** On a project read whole: what this item is to it, and the title its creator gave a shot. */
+  projectRole?: ProjectRole;
+  shotTitle?: string;
 }
 
 export interface PostMediaPersistInput {
@@ -131,6 +143,8 @@ interface PostMediaDbRow {
   height: number | null;
   duration_seconds: number | null;
   sort_order: number;
+  project_role?: ProjectRole | null;
+  shot_title?: string | null;
   posts?: { user_id: string | null } | Array<{ user_id: string | null }> | null;
 }
 
@@ -206,6 +220,12 @@ function isMissingPostMediaPublicCopyColumnError(error: unknown): boolean {
 
   const { code, message = '' } = error as SupabaseSchemaError;
   return (code === '42703' || code === 'PGRST204') && /public_copy_paths/.test(message);
+}
+
+function isMissingPostMediaProjectColumnError(error: unknown): boolean {
+  const normalized = error as SupabaseSchemaError | null;
+  const message = normalized?.message ?? '';
+  return normalized?.code === '42703' && (message.includes('project_role') || message.includes('shot_title'));
 }
 
 export function isMissingPostMediaSchemaError(error: unknown): boolean {
@@ -359,6 +379,8 @@ async function resolvePostMediaDbRows(
           durationSeconds: row.duration_seconds,
           sortOrder: row.sort_order,
           ...(sourceUnavailableAt ? { sourceUnavailableAt } : {}),
+          ...(row.project_role ? { projectRole: row.project_role } : {}),
+          ...(row.shot_title ? { shotTitle: row.shot_title } : {}),
         } satisfies PostMediaSummary;
       })
   );
@@ -366,9 +388,15 @@ async function resolvePostMediaDbRows(
   return resolved.filter((item): item is PostMediaSummary => item !== null);
 }
 
+/**
+ * The media of posts, by post. A project answers its cover alone, saying how many shots stand
+ * behind it (`project`): a list shows one picture of it, and 50 shots a card would be addressed,
+ * signed and sent for nothing. `wholeProjects` reads them all, for the post page and the editor.
+ */
 export async function loadPostMediaItemsMap(
   supabase: SupabaseClient,
-  postIds: string[]
+  postIds: string[],
+  { wholeProjects = false }: { wholeProjects?: boolean } = {},
 ): Promise<Map<string, PostMediaSummary[]>> {
   const uniquePostIds = Array.from(new Set(postIds.filter(Boolean)));
   if (uniquePostIds.length === 0) {
@@ -384,16 +412,28 @@ export async function loadPostMediaItemsMap(
   const SOURCE_COLUMNS = 'source_unavailable_at';
   const DISPLAY_COLUMNS = 'display_storage_path';
   const PUBLIC_COPY_COLUMNS = 'public_copy_paths';
+  const PROJECT_COLUMNS = 'project_role, shot_title';
 
-  const selectPostMedia = (columns: string) => supabase
-    .from('post_media')
-    .select(columns)
-    .in('post_id', uniquePostIds)
-    .order('sort_order', { ascending: true });
+  const selectPostMedia = (columns: string) => {
+    const read = supabase
+      .from('post_media')
+      .select(columns)
+      .in('post_id', uniquePostIds);
+    // Only a project has a row past the fifth place, and a list draws none of those.
+    return (wholeProjects ? read : read.lt('sort_order', MAX_POST_MEDIA_ITEMS))
+      .order('sort_order', { ascending: true });
+  };
 
-  const fullResult = await selectPostMedia(`${BASE_COLUMNS}, media_key, ${PREVIEW_COLUMNS}, ${RENDITION_COLUMNS}, ${TEASER_COLUMNS}, ${SOURCE_COLUMNS}, ${DISPLAY_COLUMNS}, ${PUBLIC_COPY_COLUMNS}`);
+  const fullResult = await selectPostMedia(`${BASE_COLUMNS}, media_key, ${PREVIEW_COLUMNS}, ${RENDITION_COLUMNS}, ${TEASER_COLUMNS}, ${SOURCE_COLUMNS}, ${DISPLAY_COLUMNS}, ${PUBLIC_COPY_COLUMNS}, ${PROJECT_COLUMNS}`);
   let data = fullResult.data as PostMediaDbRow[] | null;
   let error = fullResult.error;
+
+  // Before the projects migration no post is one.
+  if (isMissingPostMediaProjectColumnError(error)) {
+    const withoutProjects = await selectPostMedia(`${BASE_COLUMNS}, media_key, ${PREVIEW_COLUMNS}, ${RENDITION_COLUMNS}, ${TEASER_COLUMNS}, ${SOURCE_COLUMNS}, ${DISPLAY_COLUMNS}, ${PUBLIC_COPY_COLUMNS}`);
+    data = withoutProjects.data as PostMediaDbRow[] | null;
+    error = withoutProjects.error;
+  }
 
   // Before the public copies migration every read takes the authorized route.
   if (isMissingPostMediaPublicCopyColumnError(error)) {
@@ -453,18 +493,65 @@ export async function loadPostMediaItemsMap(
     rowsByPostId.set(row.post_id, list);
   }
 
+  const projectIds = [...rowsByPostId].filter(([, rows]) => rows.some((row) => row.project_role)).map(([postId]) => postId);
+  const shotCounts = wholeProjects ? null : await countProjectShots(supabase, projectIds);
   const result = new Map<string, PostMediaSummary[]>();
   await Promise.all(
     Array.from(rowsByPostId.entries()).map(async ([postId, rows]) => {
-      result.set(postId, await resolvePostMediaDbRows(supabase, rows));
+      const isProject = projectIds.includes(postId);
+      const shown = isProject && !wholeProjects ? rows.filter((row) => row.sort_order === 0) : rows;
+      const items = await resolvePostMediaDbRows(supabase, shown);
+      if (isProject && items[0]) {
+        const shotCount = shotCounts?.get(postId) ?? rows.filter((row) => row.project_role === 'shot').length;
+        items[0].project = { shotCount, hasFinalCut: rows.some((row) => row.project_role === 'final_cut') };
+      }
+      result.set(postId, items);
     })
   );
 
   // A multi-creation post's items name their creations (`post-media-creations.ts`).
-  await attachPostMediaCreations(supabase, result);
+  await attachPostMediaCreations(supabase, result, { wholeProjects });
 
   return result;
 }
+
+/**
+ * A project read whole, as its page and its editor answer it: `mediaItems` is its cover alone, as
+ * every list has it, and the shots stand beside it. Any other post's media comes back as it is.
+ */
+export function splitProjectMedia(items: PostMediaSummary[]): {
+  mediaItems: PostMediaSummary[];
+  projectShots?: PostMediaSummary[];
+} {
+  if (!items[0]?.project) return { mediaItems: items };
+  return { mediaItems: items.slice(0, 1), projectShots: items.filter((item) => item.projectRole === 'shot') };
+}
+
+/**
+ * How many shots each project holds. One small read, only on a page that shows a project, of rows
+ * the read above left unread. Without an answer a project counts the shots that read saw.
+ */
+async function countProjectShots(supabase: SupabaseClient, projectIds: string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (let from = 0; from < projectIds.length; from += PROJECTS_PER_COUNT) {
+    const { data, error } = await supabase
+      .from('post_media')
+      .select('post_id')
+      .in('post_id', projectIds.slice(from, from + PROJECTS_PER_COUNT))
+      .eq('project_role', 'shot');
+    if (error) {
+      logBackendWarning('failed_to_count_project_shots', { error });
+      return counts;
+    }
+    for (const row of (data ?? []) as Array<{ post_id: string }>) {
+      counts.set(row.post_id, (counts.get(row.post_id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/** The Data API answers 1,000 rows at most, and a project holds 50 shots. */
+const PROJECTS_PER_COUNT = 20;
 
 export async function buildLegacyPostMediaItems(params: {
   supabase: SupabaseClient;

@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleCheck, Heart, Loader2, LockKeyhole, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react';
+import { CircleCheck, Heart, Layers, Loader2, LockKeyhole, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
 import { memo, useCallback, useState } from 'react';
 
@@ -23,6 +23,12 @@ import { getPostFeedRecipeChip, type PostFeedCard } from '@/lib/post-feed-presen
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 
 import { remixWithModelLabel } from '../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+    PROJECT_SHOTS_SECTION,
+    PROJECT_WORDS,
+    projectOfMedia,
+    shotCountLabel,
+} from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import { postViewCountLabels } from '../../../ugc-mobile/lib/view-count/view-count';
 
 export interface FeedDetailContext {
@@ -213,6 +219,8 @@ function FeedPostCardView({
         .reduce((longest, label) => (label.length > longest.length ? label : longest), remixLabel);
     const showMedia = card.kind !== 'text' && mediaItems.length > 0;
     const cover = mediaItems[0];
+    // A project leads to its shots where another post offers Remix: each shot has its own there.
+    const project = projectOfMedia(item.mediaItems);
     // Only a cover the carousel can stream takes the playing turn, as on
     // Explore's tiles: a picture, a poster-only clip or a missing source never
     // holds it while a playable card waits.
@@ -426,7 +434,20 @@ function FeedPostCardView({
             ) : null}
 
             <div className="mt-2 flex flex-wrap items-center gap-1 px-2 pb-2 sm:px-3">
-                {card.remixAccess === 'paid-unlock' ? (
+                {project ? (
+                    <Link
+                        href={buildShowcaseDetailPath(item.id, { ...detailContext, section: PROJECT_SHOTS_SECTION, deliveryId })}
+                        prefetch={false}
+                        aria-label={`${PROJECT_WORDS.seeShots}: ${card.title}, ${shotCountLabel(project.shotCount)}`}
+                        onClick={(event) => {
+                            if (!event.altKey) onRecordOpen(item.id);
+                        }}
+                        className="ui-focus-ring inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
+                    >
+                        <Layers className="h-4 w-4" aria-hidden="true" />
+                        {shotCountLabel(project.shotCount)}
+                    </Link>
+                ) : card.remixAccess === 'paid-unlock' ? (
                     // The creator sells the remix with the recipe: the pill
                     // opens the recipe where it is sold, with the lock and the
                     // price where "Remix" would be, and the row names that

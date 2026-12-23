@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createPostCreationDraftRouteHandlers } from '@/lib/post-creation-draft-route-adapter-service';
 import { MULTI_CREATION_REFUSALS } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_REFUSALS } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 vi.mock('server-only', () => ({}));
 
@@ -104,6 +105,24 @@ describe('GET /api/posts/creation-draft', () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: MULTI_CREATION_REFUSALS.CREATION_ITEMS_COUNT });
     expect(route.loadCreationPostDraft).not.toHaveBeenCalled();
+  });
+
+  // Owner, 2026-12-23: the project editor adds one creation, or as many as a project holds.
+  it('reads the shots being added to a project, by a project’s own count', async () => {
+    const ids = Array.from({ length: 51 }, (_, index) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`);
+    const route = handlers();
+    expect((await route.GET(request(`?project=1&generationIds=${A}`))).status).toBe(200);
+    expect((await route.GET(request(`?project=1&generationIds=${ids.slice(0, 50).join(',')}`))).status).toBe(200);
+    expect(route.loadCreationPostDraft).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      generationIds: [A], limits: expect.objectContaining({ min: 1, max: 50 }),
+    }));
+
+    for (const query of ['?project=1', `?project=1&generationIds=${A},${A}`, `?project=1&generationIds=${ids.join(',')}`]) {
+      const response = await route.GET(request(query));
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: PROJECT_REFUSALS.PROJECT_SHOTS_COUNT });
+    }
+    expect(route.loadCreationPostDraft).toHaveBeenCalledTimes(2);
   });
 
   it('is a registered account’s: a guest and a signed-out reader are told 401', async () => {

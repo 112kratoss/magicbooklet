@@ -6,6 +6,7 @@ import { siteConfig } from '@/lib/seo';
 
 // The pages' own modules are not under test, only what their files name the tab.
 vi.mock('@/app/post/new/NewPostClient', () => ({ default: () => null }));
+vi.mock('@/app/post/new/ProjectComposer', () => ({ default: () => null }));
 vi.mock('@/app/profile/DeferredCreatorProfileCard', () => ({ default: () => null }));
 vi.mock('@/app/profile/blocked/BlockedCreatorsList', () => ({ default: () => null }));
 vi.mock('@/components/AuthProvider', () => ({
@@ -50,11 +51,14 @@ describe('the tab titles', () => {
     expect(metadata.robots).toMatchObject({ index: false, googleBot: { index: false } });
   });
 
-  it('names the composer by its heading', async () => {
-    const { metadata } = await import('@/app/post/new/page');
+  it('names the composer by its heading, and a project’s editor by its own', async () => {
+    const { generateMetadata } = await import('@/app/post/new/page');
+    const metadata = await generateMetadata({ searchParams: Promise.resolve({}) });
 
     expect(tabTitle(metadata.title)).toBe('Create post | Magic Booklet');
     expect(metadata.robots).toMatchObject({ index: false, googleBot: { index: false } });
+    expect(tabTitle((await generateMetadata({ searchParams: Promise.resolve({ project: '1' }) })).title))
+      .toBe('New project | Magic Booklet');
   });
 
   it('names the profile editor by its heading, not its layout\'s "Profile"', async () => {
@@ -83,6 +87,7 @@ describe('the tab titles', () => {
     expect(tabTitle((await metadataFor({ recipe: 'add' })).title)).toBe('Add a recipe to this post | Magic Booklet');
     expect(tabTitle((await metadataFor({ from: 'creations', focus: 'price' })).title))
       .toBe('Manage the recipe behind this post | Magic Booklet');
+    expect(tabTitle((await metadataFor({ project: '1' })).title)).toBe('Edit project | Magic Booklet');
     expect((await metadataFor({})).robots).toMatchObject({ index: false, googleBot: { index: false } });
   });
 

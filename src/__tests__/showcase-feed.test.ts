@@ -615,6 +615,9 @@ function createServiceClientMock() {
             }
             return query;
           },
+          lt() {
+            return query;
+          },
           async order() {
             return {
               data: postMediaState

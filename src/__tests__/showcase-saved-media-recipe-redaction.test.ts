@@ -86,6 +86,10 @@ function createFakeSupabase(): SupabaseClient {
           predicates.push((row) => values.includes(row[column]));
           return query;
         },
+        lt(column: string, value: number) {
+          predicates.push((row) => Number(row[column]) < value);
+          return query;
+        },
         is(column: string, value: unknown) {
           predicates.push((row) => (row[column] ?? null) === value);
           return query;

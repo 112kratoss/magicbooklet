@@ -8,6 +8,7 @@ import {
   CREATION_TAKEN_DOWN_ELSEWHERE,
   CREATION_TAKEN_DOWN_ELSEWHERE_CODE,
 } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import type { ProjectRole } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 /**
  * The two questions asked of `post_media.generation_id`, the column that makes a post a
@@ -355,6 +356,24 @@ export async function refuseShowingPostOfSeveral(adminSupabase: SupabaseClient, 
     logBackendError('failed_to_read_post_creations_before_showing', { error, postId });
     return { ok: false, status: 500, body: { error: 'Could not check this post’s creations. Try again.' } };
   }
+}
+
+/**
+ * What a project holds, in order, for an edit that shows it: the titles its creator gave the shots
+ * are read with the post's own words, and the rows are what the save must still find.
+ */
+export async function loadProjectItems(
+  adminSupabase: SupabaseClient,
+  postId: string,
+): Promise<Array<{ id: string; projectRole: ProjectRole; shotTitle: string | null }>> {
+  const { data, error } = await adminSupabase
+    .from('post_media')
+    .select('id, project_role, shot_title')
+    .eq('post_id', postId)
+    .order('sort_order', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as Array<{ id: string; project_role: ProjectRole; shot_title: string | null }>)
+    .map((row) => ({ id: row.id, projectRole: row.project_role, shotTitle: row.shot_title }));
 }
 
 /**

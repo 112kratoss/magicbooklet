@@ -22,6 +22,7 @@ export function coverNsfwContent<T extends object>(content: T): T & NsfwContentS
     mediaKind: null,
     mediaUrl: null,
     mediaItems: [],
+    projectShots: undefined,
     generationId: null,
     // The creation's settings (`buildPublicGenerationSetup`) describe what the cover hides.
     generationSetup: [],

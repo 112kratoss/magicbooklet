@@ -95,6 +95,7 @@ describe('posts route adapter service', () => {
       ownerUserId: 'user-1',
       readFormData: expect.any(Function),
       idempotencyKey: null,
+      runAfterResponse: expect.any(Function),
     });
   });
 
@@ -272,6 +273,7 @@ describe('posts route adapter service', () => {
       ownerUserId: 'user-1',
       readFormData: expect.any(Function),
       idempotencyKey: null,
+      runAfterResponse: expect.any(Function),
     });
   });
 

@@ -68,9 +68,9 @@ export async function wakeMediaPreviewRepair(options: {
 }
 
 /**
- * Wakes the sweep behind the answer for a creation's video media row that a
- * publish or an edit has just written (`created`) or moved to a new file
- * (`repointed`), whose feed copy therefore starts pending. A picture needs no
+ * Wakes the sweep behind the answer for a video media row that leads its post,
+ * which a publish or an edit has just written (`created`) or moved to a new file
+ * (`repointed`), whose feed copy is therefore pending. A picture needs no
  * wake: the feed draws the creation's preview while its own is made. Never in
  * front of the answer: a caller with no after-response queue leaves the row to
  * the scheduled pass. Every wake leaves a log line, `media_preview_repair_wake`

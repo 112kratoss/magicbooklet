@@ -9,7 +9,7 @@ import {
   validatePostResourceBundleInput,
   type PostResourceBundleInput,
 } from '@/lib/post-resource-bundles';
-import { getMediaKindFromContentType, MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
+import { getMediaKindFromContentType, MAX_POST_MEDIA_ITEMS, MAX_PROJECT_MEDIA_ITEMS } from '@/lib/post-media';
 import { defaultPostMediaKey, normalizePostMediaKey } from '@/lib/post-media-key';
 import { POST_VIDEO_DURATION_LIMIT_MESSAGE, POST_VIDEO_MAX_DURATION_SECONDS } from '@/lib/post-video-limits';
 import {
@@ -30,6 +30,12 @@ import {
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
 import { MAGICBOOKLET_SOURCE_KIND } from '@/lib/showcase';
 import type { SubmittedCreationMediaItem } from '@/lib/multi-creation-post-service';
+import {
+  normalizeShotTitle,
+  PROJECT_REFUSALS,
+  SHOT_TITLE_MAX_LENGTH,
+  type ProjectRole,
+} from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 const UPLOADS_BUCKET = 'uploads';
 
@@ -59,6 +65,9 @@ export type SubmittedPostMediaItem =
   // One of the creator's own creations, on a multi-creation post: copied from its stored output.
   | SubmittedCreationMediaItem;
 
+/** A file its creator staged in the uploads bucket before the save that uses it. */
+export type SubmittedUploadedMediaItem = Extract<SubmittedPostMediaItem, { source: 'uploaded' }>;
+
 /**
  * What a multi-creation post is made of, as `resolveCreationItemsForPost` answered it: its media,
  * its Made with and its recipe are the creations', never the form's.
@@ -71,10 +80,17 @@ export interface CreationPostSubmission {
   moderationTexts?: string[];
   /** A creation's own post is marked mature, so this post is too, whatever the form says. */
   isNsfw?: boolean;
+  /** Set for a project: its shots' titles, one for each item, and the edit made of them. */
+  project?: { shotTitles: Array<string | null>; finalCut: SubmittedUploadedMediaItem | null };
 }
+
+/** What each media item of a project is to it, in the order of `submittedMediaItems`. */
+export type ProjectItemMark = { projectRole: ProjectRole; shotTitle: string | null };
 
 export interface PostCreationSubmission {
   submittedMediaItems: SubmittedPostMediaItem[];
+  /** Set for a project, whose rows `save_post_project` writes. */
+  project?: ProjectItemMark[];
   hasSubmittedMedia: boolean;
   body: string | null;
   postFormat: ShowcasePostFormat;
@@ -232,22 +248,34 @@ function parseMediaItemsPayload(params: {
     if (!mediaKey) {
       return { items: null, error: 'Post media keys may only use letters, numbers, hyphens, and underscores.' };
     }
-    const { location, error } = parseUploadedMediaLocation({
-      storagePath: typeof descriptor.storagePath === 'string' ? descriptor.storagePath : null,
-      userId: params.userId,
-      originalName: typeof descriptor.originalName === 'string' ? descriptor.originalName : null,
-      contentType: typeof descriptor.contentType === 'string' ? descriptor.contentType : null,
-    });
-
-    if (error) {
+    const { item, error } = readStagedMediaItem({ descriptor, mediaKey, userId: params.userId });
+    if (!item) {
       return { items: null, error };
     }
 
-    if (!location) {
-      return { items: null, error: 'Each post media item needs an uploaded media file.' };
-    }
+    items.push(item);
+  }
 
-    items.push({
+  return { items, error: null };
+}
+
+/** One staged upload as a client names it, or why it cannot be taken. */
+function readStagedMediaItem({ descriptor, mediaKey, userId }: {
+  descriptor: Record<string, unknown>;
+  mediaKey: string;
+  userId: string;
+}): { item: SubmittedUploadedMediaItem; error: null } | { item: null; error: string } {
+  const { location, error } = parseUploadedMediaLocation({
+    storagePath: typeof descriptor.storagePath === 'string' ? descriptor.storagePath : null,
+    userId,
+    originalName: typeof descriptor.originalName === 'string' ? descriptor.originalName : null,
+    contentType: typeof descriptor.contentType === 'string' ? descriptor.contentType : null,
+  });
+  if (!location) {
+    return { item: null, error: error ?? 'Each post media item needs an uploaded media file.' };
+  }
+  return {
+    item: {
       source: 'uploaded',
       mediaKey,
       filePath: location.filePath,
@@ -255,10 +283,32 @@ function parseMediaItemsPayload(params: {
       originalName: location.originalName,
       contentType: location.contentType,
       durationSeconds: parseReportedDurationSeconds(descriptor.durationSeconds),
-    });
-  }
+    },
+    error: null,
+  };
+}
 
-  return { items, error: null };
+/**
+ * A project's final cut as a client names it: one picture or clip it staged. Held to what every
+ * uploaded item of a post is (`validateSubmittedMediaItems`).
+ */
+export function readProjectFinalCut(
+  value: unknown,
+  { mediaKey, userId }: { mediaKey: string; userId: string },
+): { item: SubmittedUploadedMediaItem; error: null } | { item: null; error: string } {
+  if (!value || typeof value !== 'object') return { item: null, error: PROJECT_REFUSALS.PROJECT_FINAL_CUT };
+  const read = readStagedMediaItem({ descriptor: value as Record<string, unknown>, mediaKey, userId });
+  if (!read.item) return read;
+  const error = validateSubmittedMediaItems([read.item]);
+  return error ? { item: null, error } : read;
+}
+
+/** The titles of a project's shots, one for each, or null where a list does not fit them. */
+export function readShotTitles(value: unknown, shotCount: number): Array<string | null> | null {
+  if (value === undefined || value === null) return Array.from({ length: shotCount }, () => null);
+  if (!Array.isArray(value) || value.length !== shotCount) return null;
+  const titles = value.map(normalizeShotTitle);
+  return titles.some((title) => title !== null && title.length > SHOT_TITLE_MAX_LENGTH) ? null : titles;
 }
 
 /** A malformed or negative report reads as absent, never as an error. */
@@ -267,9 +317,9 @@ function parseReportedDurationSeconds(value: unknown): number | null {
   return value;
 }
 
-function validateSubmittedMediaItems(items: SubmittedPostMediaItem[]): string | null {
-  if (items.length > MAX_POST_MEDIA_ITEMS) {
-    return `Add up to ${MAX_POST_MEDIA_ITEMS} media items per post.`;
+function validateSubmittedMediaItems(items: SubmittedPostMediaItem[], limit = MAX_POST_MEDIA_ITEMS): string | null {
+  if (items.length > limit) {
+    return `Add up to ${limit} media items per post.`;
   }
 
   const mediaKeys = new Set<string>();
@@ -473,7 +523,9 @@ export async function preparePostCreationSubmission({
   const postFormat: ShowcasePostFormat = creationPost
     ? (body && requestedPostFormat === 'mixed' ? 'mixed' : 'media')
     : requestedPostFormat;
-  const submittedMediaItems: SubmittedPostMediaItem[] = creationPost?.items ?? parsedMediaItems ?? (
+  const project = creationPost?.project ?? null;
+  const finalCut = project?.finalCut ? [project.finalCut] : [];
+  const submittedMediaItems: SubmittedPostMediaItem[] = (creationPost ? [...finalCut, ...creationPost.items] : null) ?? parsedMediaItems ?? (
     legacyUploadedMedia
       ? [{
           source: 'uploaded' as const,
@@ -492,7 +544,10 @@ export async function preparePostCreationSubmission({
         }))
   );
 
-  const submittedMediaValidationError = validateSubmittedMediaItems(submittedMediaItems);
+  const submittedMediaValidationError = validateSubmittedMediaItems(
+    submittedMediaItems,
+    project ? MAX_PROJECT_MEDIA_ITEMS : MAX_POST_MEDIA_ITEMS,
+  );
   if (submittedMediaValidationError) {
     return badRequest(submittedMediaValidationError);
   }
@@ -597,8 +652,20 @@ export async function preparePostCreationSubmission({
         // Mature where its creator says so or where one of its creations already is on its own
         // post: that mark was set for what the creation shows, which this post shows too.
         isNsfw: (isNsfw ?? false) || creationPost.isNsfw === true,
-        moderationTexts: creationPost.moderationTexts ?? [],
+        // A shot's title is drawn on the page, so it is read with the post's own words.
+        moderationTexts: [
+          ...(creationPost.moderationTexts ?? []),
+          ...(project?.shotTitles ?? []).filter((shotTitle): shotTitle is string => Boolean(shotTitle)),
+        ],
         submittedMediaItems,
+        ...(project
+          ? {
+              project: [
+                ...finalCut.map((): ProjectItemMark => ({ projectRole: 'final_cut', shotTitle: null })),
+                ...project.shotTitles.map((shotTitle): ProjectItemMark => ({ projectRole: 'shot', shotTitle })),
+              ],
+            }
+          : {}),
         hasSubmittedMedia,
         body,
         postFormat,

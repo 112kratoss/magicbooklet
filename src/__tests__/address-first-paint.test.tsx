@@ -46,6 +46,7 @@ describe('the mark the address gives a page before it draws', () => {
     ['/?chip=notes', HOME_CHIP_MARK, 'notes'],
     ['/?chip=recent', HOME_CHIP_MARK, 'recent'],
     ['/?chip=unlocks&ref=x', HOME_CHIP_MARK, 'unlocks'],
+    ['/creators/someone#creator-projects', CREATOR_TAB_MARK, 'projects'],
     ['/creators/someone#creator-unlocks', CREATOR_TAB_MARK, 'unlocks'],
     ['/creators/someone?post=p#creator-tools', CREATOR_TAB_MARK, 'tools'],
     ['/templates?input=image', TEMPLATE_INPUT_MARK, 'image'],
@@ -125,8 +126,10 @@ describe('the stylesheet drawing the marked choice', () => {
     'html[data-home-chip] [data-feed-chip]',
     'html[data-home-chip="notes"] [data-feed-lane-list]:not([data-feed-lane="notes"])',
     // A creator's page: the tab, and only what it shows.
+    'html[data-creator-tab="projects"] #creator-tab-projects > span',
     'html[data-creator-tab="unlocks"] #creator-tab-unlocks > span',
     'html[data-creator-tab] #creator-tab-creations > span',
+    'html[data-creator-tab="projects"] #creator-panel-creations [data-creator-card]:not([data-creator-project])',
     'html[data-creator-tab="unlocks"] #creator-panel-creations [data-creator-card]:not([data-creator-recipe])',
     'html[data-creator-tab="tools"] #creator-panel-creations',
     // Templates: the filter, and only the templates it keeps.
@@ -143,6 +146,7 @@ describe('the stylesheet drawing the marked choice', () => {
     expect(files('src/app/feed/FeedClient.tsx')).toContain('data-feed-lane-list data-feed-lane={chipId}');
     expect(files('src/components/HomeFeedSkeleton.tsx')).toContain('data-feed-chip={chip.id}');
     expect(files('src/app/creators/[username]/CreatorContentTabs.tsx')).toContain("data-creator-recipe={item.asset ? '' : undefined}");
+    expect(files('src/app/creators/[username]/CreatorContentTabs.tsx')).toContain("data-creator-project={projectOfMedia(item.mediaItems) ? '' : undefined}");
     expect(files('src/app/creators/[username]/CreatorContentTabs.tsx')).toContain('data-creator-grid');
     expect(files('src/components/templates/TemplateCatalogClient.tsx')).toContain('data-template-input-chip={value}');
   });

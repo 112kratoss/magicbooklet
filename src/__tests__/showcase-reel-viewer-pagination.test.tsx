@@ -2338,6 +2338,24 @@ describe('ShowcaseReelViewer pagination', () => {
     });
   });
 
+  // Owner, 2026-12-23: the reel plays a project's cover, and leads to its shots where another post
+  // offers Remix.
+  it('leads from a project to its shots, and names it one', () => {
+    const cover = { id: 'media-1', url: 'https://example.com/cut.mp4', previewUrl: null, mediaKind: 'video', sortOrder: 0, project: { shotCount: 29, hasFinalCut: true } } as unknown as ShowcaseMediaItem;
+    const { container } = render(<ShowcaseReelViewer {...reelProps({
+      items: [createShowcaseItem({ mediaKind: 'video', category: 'video', mediaItems: [cover], canRemix: true })],
+    })} />);
+
+    const shots = screen.getByRole('link', { name: 'See the shots: Campaign Frame, 29 shots' });
+    expect(shots).toHaveAttribute('href', '/showcase/post-1#shots');
+    // On a phone the button has room for the word alone.
+    expect(within(shots).getByText('Shots')).toHaveClass('sm:hidden');
+    expect(within(shots).getByText('29 shots')).toHaveClass('max-sm:hidden');
+    expect(screen.queryByRole('button', { name: /^remix/i })).not.toBeInTheDocument();
+    const details = container.querySelector('[data-reel-scroll-region="details"]') as HTMLElement;
+    expect(within(details).getByText('Project')).toBeInTheDocument();
+  });
+
   describe('Remix behind a recipe unlock', () => {
     const lockedRemix = (
       asset: NonNullable<ShowcaseFeedItem['asset']>,

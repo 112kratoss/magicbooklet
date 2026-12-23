@@ -11,6 +11,7 @@ import { sanitizePublicPostContent } from '@/lib/post-public-content';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
 import type { RemixCredit } from '../../ugc-mobile/lib/remix-credit/remix-credit';
 import type { PostMediaCreation } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import type { ProjectRole, ProjectSummary } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 export const SHOWCASE_PAGE_SIZE = 12;
 // A full page in the bootstrap keeps the grid from sitting near-empty while
@@ -143,6 +144,11 @@ export interface ShowcaseMediaItem {
      * what its Remix opens. Absent on every other item.
      */
     creation?: PostMediaCreation;
+    /** On the cover of a project (owner, 2026-12-23), what stands behind it: "Project · 28 shots". */
+    project?: ProjectSummary;
+    /** On a project's own page and in its editor: what this item is to it, and a shot's title. */
+    projectRole?: ProjectRole;
+    shotTitle?: string;
 }
 
 export interface ShowcaseFeedItem {

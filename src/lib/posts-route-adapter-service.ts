@@ -3,7 +3,7 @@ import { isGuestUser } from '@/lib/account-identity';
 import 'server-only';
 import { logBackendRouteError } from '@/lib/backend-logger';
 
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { createBackendRateLimitResponse } from '@/lib/backend-rate-limit';
@@ -17,6 +17,8 @@ type PostsRouteDependencies = {
   createUserClient?: typeof createUserClient;
   listOwnerPostsForRoute?: typeof listOwnerPostsForRoute;
   logError?: typeof logBackendRouteError;
+  /** What a create leaves to do behind its answer. */
+  runAfterResponse?: (task: () => Promise<unknown>) => void;
   /** Deprecated test seam. Repair is now exclusively queue/cron owned. */
   repairMediaForPost?: (...args: never[]) => Promise<unknown>;
   /** Deprecated test seam. Publish never starts media work in after(). */
@@ -30,6 +32,7 @@ function resolveDependencies(dependencies: PostsRouteDependencies | undefined) {
     createUserClient: dependencies?.createUserClient ?? createUserClient,
     listOwnerPostsForRoute: dependencies?.listOwnerPostsForRoute ?? listOwnerPostsForRoute,
     logError: dependencies?.logError ?? logBackendRouteError,
+    runAfterResponse: dependencies?.runAfterResponse ?? ((task: () => Promise<unknown>) => after(task)),
   };
 }
 
@@ -67,6 +70,7 @@ async function handlePostsPOST(
       readFormData: () => request.formData(),
       // The composer's key for this post: its id, and what a retry of it is answered by.
       idempotencyKey: readPostCreateIdempotencyKey(request.headers.get('Idempotency-Key')),
+      runAfterResponse: dependencies.runAfterResponse,
     });
 
     if (!result.ok) {

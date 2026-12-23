@@ -140,6 +140,11 @@ const CLASSIFIED: Record<string, Classified> = {
     why: 'removal or change, by classifyPostPageChange on where the publish leaves the creation\'s post: anywhere but public, visible and uncovered is a removal; otherwise a change (the feeds at once when the post was already listed, whose words the publish rewrites)',
   },
 
+  'src/lib/post-project-service.ts': {
+    uses: { invalidateShowcaseFeedCache: 3, invalidateShowcaseFeedAndRefreshPostPages: 3 },
+    why: 'removal: a shot added to a project on show that puts it behind the mature cover; change: any other save of what a project on show holds, its own page at once when a shot or the final cut was taken off (each the dependency or its default, called)',
+  },
+
   // Changes to one post: the feeds and the post's pages in the background.
   'src/lib/post-publish-service.ts': {
     uses: { invalidateShowcaseFeedAndRefreshPostPages: 1 },

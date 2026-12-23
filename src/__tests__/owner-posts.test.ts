@@ -179,6 +179,9 @@ function createQuery(table: string) {
       inFilter = { column, values };
       return query;
     },
+    lt() {
+      return query;
+    },
     order() {
       return query;
     },

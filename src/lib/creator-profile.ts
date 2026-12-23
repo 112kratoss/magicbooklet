@@ -71,6 +71,8 @@ export interface CreatorProfileStats {
   unlocks: number;
   totalUnlockSales: number;
   toolsUsed: Array<{ slug: string; label: string; count: number }>;
+  /** How many of the posts the grid shows are projects; left out where there are none. */
+  projects?: number;
 }
 
 /** The first page (offset 0): the header, the creator's totals and the first posts. */
@@ -514,6 +516,29 @@ async function loadCreatorStats(
   };
 }
 
+/**
+ * How many of the creator's posts, as the grid shows them, are projects (owner, 2026-12-23): what
+ * their page's Projects tab says, and whether it is there. A count that cannot be read is a tab
+ * the page goes without.
+ */
+async function countCreatorProjects(adminSupabase: CreatorServiceClient, profileId: string): Promise<number> {
+  try {
+    const { count, error } = await adminSupabase
+      .from('posts')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', profileId)
+      .eq('visibility', 'public')
+      .eq('review_status', 'visible')
+      .eq('is_project', true)
+      .is('archived_at', null);
+    if (error) throw error;
+    return count ?? 0;
+  } catch (error) {
+    logBackendError('failed_to_count_creator_projects', { error });
+    return 0;
+  }
+}
+
 function creatorPageInfo({
   hasMore,
   limit,
@@ -629,7 +654,7 @@ const loadCreatorProfilePage = cache(async (
 
   const adminSupabase = createServiceClient();
 
-  const [pageRows, aggregateStats] = await Promise.all([
+  const [pageRows, aggregateStats, projects] = await Promise.all([
     fetchCreatorPostRows({
       adminSupabase,
       mode: 'page',
@@ -638,6 +663,7 @@ const loadCreatorProfilePage = cache(async (
       take: limit + 1,
     }),
     includeStats ? loadCreatorStats(adminSupabase, profile.id) : null,
+    includeStats ? countCreatorProjects(adminSupabase, profile.id) : 0,
   ]);
 
   if (pageRows === null) {
@@ -743,7 +769,7 @@ const loadCreatorProfilePage = cache(async (
 
   return {
     profile: profileSummary(profile, username),
-    ...(stats ? { stats } : {}),
+    ...(stats ? { stats: projects > 0 ? { ...stats, projects } : stats } : {}),
     items,
     pageInfo: creatorPageInfo({ hasMore, limit, offset }),
   };

@@ -69,6 +69,13 @@ vi.mock('@/app/post/new/NewPostClient', () => ({
   default: () => <div>Post composer</div>,
 }));
 
+vi.mock('@/app/post/new/ProjectComposer', () => ({
+  default: (props: Record<string, unknown>) => {
+    state.clientProps.project = props;
+    return <div>Project editor</div>;
+  },
+}));
+
 vi.mock('@/lib/supabase-server', () => ({
   getServerAuthState: async () => ({ session: null, credits: null }),
   getServerPublicIdentity: () => null,
@@ -216,6 +223,22 @@ describe('creator auth return paths', () => {
       'data-return-to',
       '/post/new?generationId=generation-1&publishIntent=paid-generation&resourceMode=paid&focus=price&from=creations'
     );
+  });
+
+  // Owner, 2026-12-23: a project starts from the composer, with no creations chosen yet.
+  it('opens the project editor empty, and comes back to it through sign-in', async () => {
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', from: 'creations', returnTo: '/creations?view=posts' }) }));
+    expect(screen.getByTestId('auth-boundary')).toHaveTextContent('Project editor');
+    expect(screen.getByTestId('auth-boundary')).toHaveAttribute(
+      'data-return-to',
+      '/post/new?project=1&from=creations&returnTo=%2Fcreations%3Fview%3Dposts'
+    );
+    expect(state.clientProps.project).toMatchObject({ initialShots: [], returnTo: '/creations?view=posts' });
+    cleanup();
+
+    // More than a project holds is said, in a project's words.
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', generationIds: 'not-an-id' }) }));
+    expect(screen.getByRole('alert')).toHaveTextContent('A project holds 1 to 50 different creations.');
   });
 
   // A template run's Publish & share: the run to go back to, and the share once published.

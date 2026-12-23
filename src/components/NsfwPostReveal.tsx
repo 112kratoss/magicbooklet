@@ -2,6 +2,7 @@
 
 import { readJsonResponse } from '@/lib/read-json-response';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { EyeOff } from 'lucide-react';
 import ShowcaseMediaCarousel from '@/app/showcase/ShowcaseMediaCarousel';
@@ -9,6 +10,9 @@ import PostGenerationSetupLine from '@/app/showcase/[id]/PostGenerationSetupLine
 import PostResourceBundlePanel from '@/app/showcase/[id]/PostResourceBundlePanel';
 import { buildRecipePanelProps, getRecipeRemixOffer } from '@/app/showcase/[id]/recipe-panel-props';
 import type { PublicPostDetail } from '@/lib/public-posts';
+
+// A revealed project's shots: the post page's own part, loaded when there is one to draw.
+const ProjectShots = dynamic(() => import('@/app/showcase/[id]/ProjectShots'), { ssr: false });
 
 const NsfwRevealContext = createContext<boolean | null>(null);
 
@@ -49,8 +53,38 @@ function RevealedRecipe({ detail }: { detail: PublicPostDetail }) {
           mediaItems: detail.mediaItems ?? [],
           remixIncluded,
         })}
+        itemsNameOutputs={Boolean(detail.projectShots?.length)}
       />
     </div>
+  );
+}
+
+/** Its shots under a revealed project's cover, as its page draws them on any other. */
+function RevealedShots({
+  detail,
+  onRecipeTaken,
+}: {
+  detail: PublicPostDetail;
+  onRecipeTaken: (bundle: NonNullable<PublicPostDetail['resourceBundle']>) => void;
+}) {
+  const shots = detail.projectShots;
+  if (!shots?.length) return null;
+  const { recipeRemix } = getRecipeRemixOffer({
+    generationId: detail.generationId,
+    canRemix: detail.canRemix,
+    remixCapability: detail.remixCapability,
+    remixTarget: detail.remixTarget,
+    bundle: detail.resourceBundle,
+  });
+  return (
+    <ProjectShots
+      postId={detail.id}
+      shots={shots}
+      recipeItems={detail.resourceBundle?.resources?.items ?? null}
+      canRemix={detail.canRemix}
+      recipeRemix={recipeRemix}
+      onRecipeTaken={onRecipeTaken}
+    />
   );
 }
 
@@ -138,7 +172,17 @@ export default function NsfwPostReveal({
     </section>
     <NsfwRevealContext.Provider value={detail !== null}>
       {children}
-      {detail ? <RevealedRecipe detail={detail} /> : null}
+      {detail ? (
+        <RevealedShots
+          detail={detail}
+          onRecipeTaken={(bundle) => setDetail((current) => (
+            // Whoever has the recipe has the Remix it held back.
+            current ? { ...current, resourceBundle: bundle, canRemix: true } : current
+          ))}
+        />
+      ) : null}
+      {/* Starts again once a shot has taken the recipe. */}
+      {detail ? <RevealedRecipe key={String(detail.resourceBundle?.viewerCanAccess)} detail={detail} /> : null}
       {detail ? afterReveal : null}
     </NsfwRevealContext.Provider>
   </>;

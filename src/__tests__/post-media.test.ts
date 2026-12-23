@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { loadPostMediaItemsMap } from '@/lib/post-media';
+import { loadPostMediaItemsMap, splitProjectMedia } from '@/lib/post-media';
 import { resolvePostMediaUrl } from '@/lib/posts-server';
 
 describe('post media summaries', () => {
@@ -115,6 +115,7 @@ describe('post media summaries', () => {
     const query = {
       select(columns: string) { selectedColumns = columns; return query; },
       in() { return query; },
+      lt() { return query; },
       order() { return Promise.resolve({ data: rows, error: null }); },
     };
     const createSignedUrl = vi.fn();
@@ -154,6 +155,9 @@ describe('post media summaries', () => {
         return query;
       },
       in() {
+        return query;
+      },
+      lt() {
         return query;
       },
       order() {
@@ -202,6 +206,7 @@ describe('post media summaries', () => {
     const query = {
       select(columns: string) { selectedColumns = columns; return query; },
       in() { return query; },
+      lt() { return query; },
       order() { return Promise.resolve({ data: rows, error: null }); },
     };
     const supabase = {
@@ -246,6 +251,7 @@ describe('post media summaries', () => {
       const query = {
         select(columns: string) { selections.push(columns); return query; },
         in() { return query; },
+      lt() { return query; },
         order() {
           return Promise.resolve(failFirst && selections.length === 1
             ? { data: null, error: { code: '42703', message: 'column post_media.public_copy_paths does not exist' } }
@@ -326,6 +332,7 @@ describe('post media summaries', () => {
     const query = {
       select(columns: string) { selections.push(columns); return query; },
       in() { return query; },
+      lt() { return query; },
       order() {
         return Promise.resolve(selections.length === 1
           ? { data: null, error: { code: '42703', message: 'column post_media.display_storage_path does not exist' } }
@@ -376,6 +383,7 @@ describe('post media summaries', () => {
     const query = {
       select() { return query; },
       in() { return query; },
+      lt() { return query; },
       order() { return Promise.resolve({ data: rows, error: null }); },
     };
     const supabase = {
@@ -419,6 +427,7 @@ describe('post media summaries', () => {
     const query = {
       select() { return query; },
       in() { return query; },
+      lt() { return query; },
       order() { return Promise.resolve({ data: rows, error: null }); },
     };
     const supabase = {
@@ -432,5 +441,67 @@ describe('post media summaries', () => {
 
     const result = await loadPostMediaItemsMap(supabase as never, ['post-1']);
     expect(result.get('post-1')?.[0]?.mediaKey).toBe('media-2');
+  });
+
+  describe('a project', () => {
+    const POST_ID = '99999999-9999-4999-8999-999999999999';
+    const row = (sortOrder: number, role: 'final_cut' | 'shot' | null, overrides: Record<string, unknown> = {}) => ({
+      id: `row-${sortOrder}`, post_id: POST_ID, media_key: `media-${sortOrder}`, storage_path: `private-posts/${POST_ID}/${sortOrder}/a.png`,
+      media_kind: 'image', content_type: 'image/png', original_name: 'a.png', width: 10, height: 10, duration_seconds: null,
+      sort_order: sortOrder, project_role: role, shot_title: null, posts: { user_id: 'owner-1' }, ...overrides,
+    });
+    /** Rows as Postgres would answer them: every filter the read asks for is applied. */
+    function clientOf(rows: Array<Record<string, unknown>>) {
+      const reads: string[] = [];
+      const from = () => {
+        let matched = rows;
+        const query = {
+          select(columns: string) { reads.push(columns); return query; },
+          in(column: string, values: unknown[]) { matched = matched.filter((entry) => values.includes(entry[column])); return query; },
+          eq(column: string, value: unknown) { matched = matched.filter((entry) => entry[column] === value); return query; },
+          lt(column: string, value: number) { matched = matched.filter((entry) => Number(entry[column]) < value); return query; },
+          not() { matched = []; return query; },
+          order() { return Promise.resolve({ data: matched, error: null }); },
+          then<T>(resolve: (answer: { data: unknown[]; error: null }) => T) { return Promise.resolve({ data: matched, error: null }).then(resolve); },
+        };
+        return query;
+      };
+      return { client: { from, storage: { from: () => ({}) } } as never, reads };
+    }
+    const whole = [row(0, 'final_cut'), ...Array.from({ length: 12 }, (_, index) => row(index + 1, 'shot', index === 2 ? { shot_title: 'The arrival' } : {}))];
+
+    it('is its cover alone in a list, which says how many shots stand behind it', async () => {
+      const { client } = clientOf(whole);
+      const items = (await loadPostMediaItemsMap(client, [POST_ID])).get(POST_ID)!;
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ id: 'row-0', project: { shotCount: 12, hasFinalCut: true }, projectRole: 'final_cut' });
+    });
+
+    it('is every shot, titled, for its page and its editor, with the cover apart', async () => {
+      const { client } = clientOf(whole);
+      const items = (await loadPostMediaItemsMap(client, [POST_ID], { wholeProjects: true })).get(POST_ID)!;
+      const { mediaItems, projectShots } = splitProjectMedia(items);
+      expect(mediaItems.map((item) => item.id)).toEqual(['row-0']);
+      expect(projectShots!.map((item) => item.id)).toEqual(whole.slice(1).map((entry) => entry.id));
+      expect(projectShots![2]).toMatchObject({ shotTitle: 'The arrival', sortOrder: 3 });
+      expect(mediaItems[0]!.project).toEqual({ shotCount: 12, hasFinalCut: true });
+    });
+
+    it('without a final cut opens on its first shot, which is a shot still', async () => {
+      const { client } = clientOf([row(0, 'shot'), row(1, 'shot')]);
+      const items = (await loadPostMediaItemsMap(client, [POST_ID], { wholeProjects: true })).get(POST_ID)!;
+      const { mediaItems, projectShots } = splitProjectMedia(items);
+      expect(mediaItems.map((item) => item.id)).toEqual(['row-0']);
+      expect(projectShots!.map((item) => item.id)).toEqual(['row-0', 'row-1']);
+    });
+
+    it('is asked nothing more for a page that shows none', async () => {
+      const { client, reads } = clientOf([row(0, null), row(1, null)]);
+      const items = (await loadPostMediaItemsMap(client, [POST_ID])).get(POST_ID)!;
+      expect(items).toHaveLength(2);
+      expect(items[0]).not.toHaveProperty('project');
+      expect(splitProjectMedia(items)).toEqual({ mediaItems: items });
+      expect(reads.filter((columns) => columns === 'post_id')).toEqual([]);
+    });
   });
 });

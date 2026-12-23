@@ -9,10 +9,16 @@ import {
   POST_MUTATION_RATE_LIMIT,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import type { RunAfterResponse } from '@/lib/deferrable-notification';
+import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
 import {
   preparePostCreationSubmission,
+  readProjectFinalCut,
+  readShotTitles,
+  type CreationPostSubmission,
   type PostCreationSubmissionResult,
 } from '@/lib/post-creation-submission-service';
+import { getMediaKindFromContentType } from '@/lib/post-media';
 import {
   publishPreparedPost,
   type PostPublishResult,
@@ -24,12 +30,19 @@ import type { SourceToolOption } from '@/lib/source-tools';
 import type { ShowcaseVisibility } from '@/lib/showcase';
 import type { PostResourceBundleStatus } from '@/lib/post-resource-bundles';
 import {
-  MULTI_CREATION_COUNT_REFUSAL,
+  MULTI_CREATION_LIMITS,
+  PROJECT_LIMITS,
   readSubmittedGenerationIds,
   resolveCreationItemsForPost,
   type MultiCreationRefusal,
 } from '@/lib/multi-creation-post-service';
 import { MULTI_CREATION_FORM_FIELD } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  PROJECT_CODES,
+  PROJECT_FORM_FIELDS,
+  PROJECT_REFUSALS,
+  type ProjectCode,
+} from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 /**
  * A post an `Idempotency-Key` already names, as far as a repeated create needs it (audit
@@ -53,6 +66,7 @@ type CreateOwnerPostDependencies = {
   publishPreparedPost?: typeof publishPreparedPost;
   readExistingPostForCreate?: (adminSupabase: SupabaseClient, postId: string) => Promise<ExistingPostRead>;
   resolveCreationItemsForPost?: typeof resolveCreationItemsForPost;
+  wakeMediaPreviewRepair?: () => Promise<unknown>;
 };
 
 const IDEMPOTENCY_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -318,6 +332,7 @@ function resolveDependencies(dependencies: CreateOwnerPostDependencies | undefin
     publishPreparedPost: dependencies?.publishPreparedPost ?? publishPreparedPost,
     readExistingPostForCreate: dependencies?.readExistingPostForCreate ?? readExistingPostForCreate,
     resolveCreationItemsForPost: dependencies?.resolveCreationItemsForPost ?? resolveCreationItemsForPost,
+    wakeMediaPreviewRepair: dependencies?.wakeMediaPreviewRepair ?? wakeMediaPreviewRepair,
   };
 }
 
@@ -343,6 +358,7 @@ export async function createOwnerPostForRoute({
   createPostId = randomUUID,
   idempotencyKey = null,
   now = Date.now,
+  runAfterResponse,
   dependencies,
 }: {
   adminSupabase: SupabaseClient;
@@ -352,6 +368,8 @@ export async function createOwnerPostForRoute({
   /** The composer's key (`readPostCreateIdempotencyKey`): one create, and what a repeat is answered by. */
   idempotencyKey?: string | null;
   now?: () => number;
+  /** Where the route sends work that need not hold its answer (Next's `after`). */
+  runAfterResponse?: RunAfterResponse;
   dependencies?: CreateOwnerPostDependencies;
 }): Promise<CreateOwnerPostRouteResult> {
   const resolvedDependencies = resolveDependencies(dependencies);
@@ -364,7 +382,7 @@ export async function createOwnerPostForRoute({
   if (!idempotencyKey) {
     const limited = await enforceCreateRateLimit(adminSupabase, ownerUserId);
     if (limited) return limited;
-    return prepareAndPublish(adminSupabase, ownerUserId, createPostId(), readFormOnce, resolvedDependencies);
+    return prepareAndPublish(adminSupabase, ownerUserId, createPostId(), readFormOnce, resolvedDependencies, runAfterResponse);
   }
 
   const claim = { userId: ownerUserId, key: idempotencyKey, postId: postIdForCreateKey(ownerUserId, idempotencyKey) };
@@ -406,7 +424,7 @@ export async function createOwnerPostForRoute({
   // whatever happened, it gives the key back: a post it made is answered from the post itself, and
   // an attempt that made nothing can be tried again under the same key.
   try {
-    return await prepareAndPublish(adminSupabase, ownerUserId, claim.postId, readFormOnce, resolvedDependencies);
+    return await prepareAndPublish(adminSupabase, ownerUserId, claim.postId, readFormOnce, resolvedDependencies, runAfterResponse);
   } finally {
     await releasePostCreateClaim(adminSupabase, claim);
   }
@@ -436,12 +454,51 @@ async function enforceCreateRateLimit(
   }
 }
 
+type ProjectFormFields = NonNullable<CreationPostSubmission['project']>;
+
+/** The media key of the final cut a project is made with. One put in its place later has its own. */
+const PROJECT_FINAL_CUT_MEDIA_KEY = 'final-cut';
+
+/** What only a project's form names: its shots' titles and the final cut it has staged. */
+function readProjectFormFields(
+  formData: FormData,
+  { userId, shotCount }: { userId: string; shotCount: number },
+): { ok: true; project: ProjectFormFields } | { ok: false; status: 400; body: { error: string; code: ProjectCode; field: string } } {
+  const refuse = (code: ProjectCode, field: string, error: string = PROJECT_REFUSALS[code]) => (
+    { ok: false as const, status: 400 as const, body: { error, code, field } }
+  );
+  const readJson = (field: string): unknown => {
+    const raw = formData.get(field);
+    return typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : null;
+  };
+
+  let shotTitles: Array<string | null> | null;
+  try {
+    shotTitles = readShotTitles(readJson(PROJECT_FORM_FIELDS.shotTitles), shotCount);
+  } catch {
+    shotTitles = null;
+  }
+  if (!shotTitles) return refuse(PROJECT_CODES.shotTitle, PROJECT_FORM_FIELDS.shotTitles);
+
+  let finalCutValue: unknown;
+  try {
+    finalCutValue = readJson(PROJECT_FORM_FIELDS.finalCut);
+  } catch {
+    return refuse(PROJECT_CODES.finalCut, PROJECT_FORM_FIELDS.finalCut);
+  }
+  if (finalCutValue === null) return { ok: true, project: { shotTitles, finalCut: null } };
+  const finalCut = readProjectFinalCut(finalCutValue, { mediaKey: PROJECT_FINAL_CUT_MEDIA_KEY, userId });
+  if (!finalCut.item) return refuse(PROJECT_CODES.finalCut, PROJECT_FORM_FIELDS.finalCut, finalCut.error);
+  return { ok: true, project: { shotTitles, finalCut: finalCut.item } };
+}
+
 async function prepareAndPublish(
   adminSupabase: SupabaseClient,
   ownerUserId: string,
   postId: string,
   readFormData: () => Promise<FormData>,
   resolvedDependencies: ReturnType<typeof resolveDependencies>,
+  runAfterResponse: RunAfterResponse | undefined,
 ): Promise<CreateOwnerPostRouteResult> {
   let formData: FormData;
   try {
@@ -451,14 +508,26 @@ async function prepareAndPublish(
   }
   // A multi-creation post (`generationIds`): its creations are read and checked here, before
   // anything is copied, and stand in for the form's media, Made with and recipe.
-  const generationIds = readSubmittedGenerationIds(formData.get(MULTI_CREATION_FORM_FIELD));
-  if (generationIds === 'invalid') return MULTI_CREATION_COUNT_REFUSAL;
+  // A project is the same post with room for more of them, titled shots and a final cut.
+  const isProject = formData.get(PROJECT_FORM_FIELDS.project) === 'true';
+  const limits = isProject ? PROJECT_LIMITS : MULTI_CREATION_LIMITS;
+  const generationIds = readSubmittedGenerationIds(formData.get(MULTI_CREATION_FORM_FIELD), limits);
+  if (generationIds === 'invalid' || (isProject && !generationIds)) return limits.refusal;
+  let project: ProjectFormFields | null = null;
+  if (isProject && generationIds) {
+    const read = readProjectFormFields(formData, { userId: ownerUserId, shotCount: generationIds.length });
+    if (!read.ok) return read;
+    project = read.project;
+  }
   let creationPost: Extract<Awaited<ReturnType<typeof resolveCreationItemsForPost>>, { ok: true }> | null = null;
   if (generationIds) {
     const resolution = await resolvedDependencies.resolveCreationItemsForPost({
       adminSupabase,
       ownerUserId,
       generationIds,
+      ...(project
+        ? { limits, projectShots: project.shotTitles.map((title, index) => ({ index, title })) }
+        : {}),
     });
     if (!resolution.ok) return resolution;
     creationPost = resolution;
@@ -478,6 +547,7 @@ async function prepareAndPublish(
             // creation's own mature post puts on this one (max review of PR 1156, finding 1).
             moderationTexts: creationPost.moderationTexts,
             isNsfw: creationPost.isNsfw,
+            ...(project ? { project } : {}),
           },
         }
       : {}),
@@ -486,10 +556,22 @@ async function prepareAndPublish(
     return preparedSubmission;
   }
 
-  return resolvedDependencies.publishPreparedPost({
+  const published = await resolvedDependencies.publishPreparedPost({
     adminSupabase,
     ownerUserId,
     postId,
     submission: preparedSubmission.submission,
   });
+  // A clip that leads a post waits on the repair sweep for what a feed plays, and an uploaded one
+  // for its picture too: started now, as a creation's publish does, not at the sweep's next pass.
+  if (published.ok) {
+    wakeMediaRepairForNewVideoCover({
+      coverOutcome: 'created',
+      mediaKind: getMediaKindFromContentType(preparedSubmission.submission.mediaMimeType),
+      postId,
+      runAfterResponse,
+      wake: resolvedDependencies.wakeMediaPreviewRepair,
+    });
+  }
+  return published;
 }

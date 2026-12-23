@@ -3489,7 +3489,7 @@
       "auth": "optional",
       "cacheControl": "public, s-maxage=60, stale-while-revalidate=300",
       "signedInCacheControl": "private, no-store",
-      "description": "A creator's page: the header, its totals with the views of the posts it shows (totalViews, post view counts), and its posts, each with its lifetime views (viewCount). The totals come with the first page (offset 0) only. A reader's token marks their saves and follow and turns the answer private.",
+      "description": "A creator's page: the header, its totals with the views of the posts it shows (totalViews, post view counts), and its posts, each with its lifetime views (viewCount). The totals come with the first page (offset 0) only; projects among them, how many of the posts it shows are projects (owner 2026-12-23), is left out for a creator with none, and a client then offers no Projects filter. A reader's token marks their saves and follow and turns the answer private.",
       "response": {
         "profile": {
           "id": "creator-1",
@@ -3511,6 +3511,7 @@
           "totalViews": 1290,
           "unlocks": 0,
           "totalUnlockSales": 0,
+          "projects": 1,
           "toolsUsed": [
             {
               "slug": "magicbooklet",
@@ -3910,6 +3911,60 @@
           "CREATION_ITEM_RECIPE_LOCKED",
           "CREATION_ITEM_REMIX_OF_OTHERS",
           "CREATION_ITEM_NEEDS_PAID_RECIPE"
+        ]
+      },
+      "project": {
+        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId). The recipe is free and holds every shot's exact prompt, named by its shot. Every read but the post's own page and its owner's editor answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it. An edit of the post (PATCH /api/posts/:postId) changes its words and who sees it; mediaItems and resourceBundle sent with it are left out without a refusal, so an installed client that echoes the cover it read changes neither the shots nor the recipe.",
+        "request": {
+          "project": "true",
+          "generationIds": "[\"gen-1\",\"gen-2\"]",
+          "shotTitles": "[\"The arrival\",null]",
+          "finalCut": "{\"storagePath\":\"uploads/user-1/cut.mp4\",\"originalName\":\"cut.mp4\",\"contentType\":\"video/mp4\",\"durationSeconds\":177}",
+          "title": "Part 1",
+          "visibility": "public",
+          "isNsfw": "false",
+          "postFormat": "media"
+        },
+        "mediaItems": [
+          {
+            "id": "media-row-1",
+            "mediaKind": "video",
+            "project": {
+              "shotCount": 2,
+              "hasFinalCut": true
+            },
+            "projectRole": "final_cut"
+          }
+        ],
+        "projectShots": [
+          {
+            "id": "media-row-2",
+            "mediaKind": "video",
+            "projectRole": "shot",
+            "shotTitle": "The arrival",
+            "creation": {
+              "generationId": "gen-1",
+              "model": "kling-4.0",
+              "modelLabel": "Kling 4.0",
+              "costCredits": 143
+            }
+          },
+          {
+            "id": "media-row-3",
+            "mediaKind": "image",
+            "projectRole": "shot",
+            "creation": {
+              "generationId": "gen-2",
+              "model": "nano-banana-2",
+              "modelLabel": "Nano Banana 2.0"
+            }
+          }
+        ],
+        "codes": [
+          "PROJECT_SHOTS_COUNT",
+          "PROJECT_SHOT_TITLE",
+          "PROJECT_FINAL_CUT",
+          "PROJECT_CHANGED"
         ]
       },
       "sharedByLink": {

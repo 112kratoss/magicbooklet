@@ -61,6 +61,8 @@ interface ShowcaseDetailActionsProps {
   /** The creator's account, which marks `unread` tools for the page's rule. */
   ownerToolsMark?: string | null;
   hasResourceBundle: boolean;
+  /** A project: its editor is named for it, and its recipe is its shots' prompts, with nothing to manage. */
+  isProject?: boolean;
   /** The owner's bundle, so lifecycle policy can see what a change affects. */
   bundle?: PostLifecycleTarget['bundle'];
 }
@@ -74,6 +76,7 @@ export default function ShowcaseDetailActions({
   ownerTools,
   ownerToolsMark = null,
   hasResourceBundle,
+  isProject = false,
   bundle = null,
 }: ShowcaseDetailActionsProps) {
   // The page is server-rendered for the visibility it was opened at; this
@@ -141,6 +144,7 @@ export default function ShowcaseDetailActions({
                 generationId={generationId}
                 title={title}
                 hasResourceBundle={hasResourceBundle}
+                isProject={isProject}
                 bundle={bundle && ownerBundleStatus ? { ...bundle, status: ownerBundleStatus } : bundle}
                 ownerVisibility={ownerVisibility}
                 onPatch={handleLifecyclePatch}

@@ -40,6 +40,7 @@ import {
 import {
   buildLegacyPostMediaItems,
   loadPostMediaItemsMap,
+  splitProjectMedia,
   type PostMediaSummary,
 } from '@/lib/post-media';
 import {
@@ -205,6 +206,8 @@ export interface OwnerPostListItem {
 }
 
 export interface OwnerPostDetail extends OwnerPostListItem {
+  /** A project's shots, in play order; its `mediaItems` is the cover alone. Absent on any other post. */
+  projectShots?: PostMediaSummary[];
   resourceBundleInput: PostResourceBundleInput;
   /** Always false since sold recipes became editable; kept for app builds that still read it. */
   hasPaidOrders: boolean;
@@ -980,7 +983,11 @@ export async function getOwnerPostDetail(
     return null;
   }
 
-  const mediaItemsPromise = loadPostMediaItemsMap(adminSupabase, [row.id]);
+  const mediaPromise = loadPostMediaItemsMap(adminSupabase, [row.id], { wholeProjects: true })
+    .then((items) => splitProjectMedia(items.get(row.id) ?? []));
+  const mediaItemsPromise = mediaPromise.then(({ mediaItems }) => (
+    new Map(mediaItems.length > 0 ? [[row.id, mediaItems]] : [])
+  ));
   const bundleMapPromise = loadBundleMap(adminSupabase, [row.id]);
   const sellerProfilePromise = bundleMapPromise.then((bundles) => (
     bundles.size > 0 ? loadOwnerSellerProfile(adminSupabase, userId) : null
@@ -1024,8 +1031,11 @@ export async function getOwnerPostDetail(
     ownUnlockCounts,
   );
 
+  const { projectShots } = await mediaPromise;
+
   return {
     ...listItem,
+    ...(projectShots ? { projectShots } : {}),
     // The recipe as stored: the read merges the creation's references into a
     // recipe that includes its Remix (every published creation recipe since
     // 2026-10-27), and every save drops them again, so they are not offered to

@@ -12,7 +12,7 @@ import { defaultPostMediaKey } from '@/lib/post-media-key';
 import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import type { PostResourceBundleInput, PostResourceItem } from '@/lib/post-resource-bundles';
 import { isPresetResultGeneration } from '@/lib/preset-result';
-import type { SourceToolSelection } from '@/lib/source-tools';
+import { MAX_SOURCE_TOOL_SELECTIONS, type SourceToolSelection } from '@/lib/source-tools';
 import { getUserOwnedStoredMediaLocation } from '@/lib/storage-ownership';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import { CREATION_PROMPT_ITEM_ID } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
@@ -24,6 +24,16 @@ import {
   MULTI_CREATION_WORDS,
   type MultiCreationCode,
 } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import {
+  PROJECT_CODES,
+  PROJECT_MAX_SHOTS,
+  PROJECT_MIN_SHOTS,
+  PROJECT_REFUSALS,
+  PROJECT_WORDS,
+  projectPromptTitle,
+  type ProjectCode,
+  type ProjectShotOfRecipe,
+} from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 /**
  * A multi-creation post (owner, 2026-12-15 and 2026-12-22): 2 to 5 of a creator's own creations in
@@ -96,7 +106,13 @@ export type SubmittedCreationMediaItem = {
 export type MultiCreationRefusal = {
   ok: false;
   status: 400 | 404 | 500;
-  body: { error: string; code?: MultiCreationCode; field?: string };
+  body: {
+    error: string;
+    code?: MultiCreationCode | ProjectCode;
+    field?: string;
+    /** The creation refused, of the ids the caller sent: a project of 50 has to say which. */
+    generationId?: string;
+  };
 };
 
 export type MultiCreationResolution =
@@ -109,12 +125,16 @@ export type MultiCreationResolution =
       resourceBundle: PostResourceBundleInput;
       /** The names of the models, in order, for a suggested title. */
       modelLabels: string[];
+      /** Each creation's model by id, and its exact prompt where it has one, in order. */
+      models: string[];
+      prompts: Array<string | null>;
       /**
        * Each creation's prompt, for the content check a post going public gets: a single
        * creation's publish reads its prompt with the post's own words (`post-content-moderation`).
        */
       moderationTexts: string[];
-      /** A creation's own post is marked mature: the post of several is, whatever was asked. */
+      /** Which of them are marked mature on a post of their own, in order; one makes this post mature, whatever was asked. */
+      mature: boolean[];
       isNsfw: boolean;
     }
   | MultiCreationRefusal;
@@ -123,9 +143,16 @@ type Dependencies = {
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
 };
 
-function refuse(code: MultiCreationCode, status: 400 | 404 = 400): MultiCreationRefusal {
-  return { ok: false, status, body: { error: MULTI_CREATION_REFUSALS[code], code, field: 'generationIds' } };
+function refuse(code: MultiCreationCode, status: 400 | 404 = 400, generationId?: string): MultiCreationRefusal {
+  return {
+    ok: false,
+    status,
+    body: { error: MULTI_CREATION_REFUSALS[code], code, field: 'generationIds', ...(generationId ? { generationId } : {}) },
+  };
 }
+
+/** How many creations a post may name: a post of several, or a project (`post-project-policy`). */
+export type CreationItemLimits = { min: number; max: number; refusal: MultiCreationRefusal };
 
 const READ_FAILED: MultiCreationRefusal = {
   ok: false,
@@ -138,7 +165,10 @@ const READ_FAILED: MultiCreationRefusal = {
  * every other kind of post; a list of ids, lower-cased and in the order sent, or `invalid` for
  * anything that is not a list of 2 to 5 different ids.
  */
-export function readSubmittedGenerationIds(raw: FormDataEntryValue | null): string[] | 'invalid' | null {
+export function readSubmittedGenerationIds(
+  raw: FormDataEntryValue | null,
+  limits: Pick<CreationItemLimits, 'min' | 'max'> = MULTI_CREATION_LIMITS,
+): string[] | 'invalid' | null {
   if (raw === null) return null;
   if (typeof raw !== 'string') return 'invalid';
   if (!raw.trim()) return null;
@@ -149,7 +179,7 @@ export function readSubmittedGenerationIds(raw: FormDataEntryValue | null): stri
     return 'invalid';
   }
   if (!Array.isArray(parsed)) return 'invalid';
-  if (parsed.length < MULTI_CREATION_MIN_ITEMS || parsed.length > MULTI_CREATION_MAX_ITEMS) return 'invalid';
+  if (parsed.length < limits.min || parsed.length > limits.max) return 'invalid';
   const ids: string[] = [];
   for (const value of parsed) {
     if (typeof value !== 'string' || !UUID_PATTERN.test(value.trim())) return 'invalid';
@@ -163,6 +193,20 @@ export function readSubmittedGenerationIds(raw: FormDataEntryValue | null): stri
 /** The refusal of a create whose `generationIds` is not a list of 2 to 5 different ids. */
 export const MULTI_CREATION_COUNT_REFUSAL: MultiCreationRefusal = refuse(MULTI_CREATION_CODES.count);
 
+export const MULTI_CREATION_LIMITS: CreationItemLimits = {
+  min: MULTI_CREATION_MIN_ITEMS,
+  max: MULTI_CREATION_MAX_ITEMS,
+  refusal: MULTI_CREATION_COUNT_REFUSAL,
+};
+
+export const PROJECT_COUNT_REFUSAL: MultiCreationRefusal = {
+  ok: false,
+  status: 400,
+  body: { error: PROJECT_REFUSALS.PROJECT_SHOTS_COUNT, code: PROJECT_CODES.count, field: 'generationIds' },
+};
+
+export const PROJECT_LIMITS: CreationItemLimits = { min: PROJECT_MIN_SHOTS, max: PROJECT_MAX_SHOTS, refusal: PROJECT_COUNT_REFUSAL };
+
 function contentTypeOf(fileName: string, kind: 'image' | 'video'): string {
   const extension = path.extname(fileName).toLowerCase();
   if (extension === '.png') return 'image/png';
@@ -175,6 +219,10 @@ function contentTypeOf(fileName: string, kind: 'image' | 'video'): string {
   return kind === 'image' ? 'image/jpeg' : 'video/mp4';
 }
 
+function firstOf(ids: ReadonlySet<string>): string | undefined {
+  return ids.values().next().value;
+}
+
 function positiveInteger(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
 }
@@ -183,18 +231,19 @@ function positiveInteger(value: unknown): number | null {
  * The recipe of a multi-creation post: free, with each creation's exact prompt as an item of its
  * own, titled by its model and tied to its media item, so the post page opens the prompt of the
  * creation in view. Creations with the same prompt share one item, tied to each of them. A
- * creation with no stored prompt adds none.
+ * creation with no stored prompt adds none. A project's items are titled by their shots.
  */
 export function buildMultiCreationRecipe(
-  creations: ReadonlyArray<{ mediaKey: string; modelLabel: string; prompt: string | null }>,
+  creations: ReadonlyArray<{ mediaKey: string; modelLabel: string; prompt: string | null; shot?: ProjectShotOfRecipe }>,
 ): PostResourceBundleInput {
-  const byPrompt = new Map<string, { mediaKeys: string[]; modelLabels: string[] }>();
+  const byPrompt = new Map<string, { mediaKeys: string[]; modelLabels: string[]; shots: ProjectShotOfRecipe[] }>();
   for (const creation of creations) {
     const prompt = creation.prompt?.trim() ?? '';
     if (!prompt) continue;
-    const entry = byPrompt.get(prompt) ?? { mediaKeys: [], modelLabels: [] };
+    const entry = byPrompt.get(prompt) ?? { mediaKeys: [], modelLabels: [], shots: [] };
     entry.mediaKeys.push(creation.mediaKey);
     if (!entry.modelLabels.includes(creation.modelLabel)) entry.modelLabels.push(creation.modelLabel);
+    if (creation.shot) entry.shots.push(creation.shot);
     byPrompt.set(prompt, entry);
   }
 
@@ -204,7 +253,9 @@ export function buildMultiCreationRecipe(
     type: 'prompt',
     role: 'primary',
     sectionId: null,
-    title: `Exact prompt · ${entry.modelLabels.join(', ')}`.slice(0, 120),
+    title: (entry.shots.length > 0
+      ? projectPromptTitle(entry.shots, entry.modelLabels)
+      : `Exact prompt · ${entry.modelLabels.join(', ')}`).slice(0, 120),
     description: null,
     textContent: prompt,
     externalUrl: null,
@@ -220,7 +271,7 @@ export function buildMultiCreationRecipe(
   return {
     accessMode: 'free',
     summary: null,
-    previewText: MULTI_CREATION_WORDS.recipeLine,
+    previewText: creations.some((creation) => creation.shot) ? PROJECT_WORDS.recipeLine : MULTI_CREATION_WORDS.recipeLine,
     priceUsdCents: null,
     resources: { items, allowRemix: true },
   };
@@ -247,11 +298,17 @@ export async function resolveCreationItemsForPost({
   adminSupabase,
   ownerUserId,
   generationIds,
+  limits = MULTI_CREATION_LIMITS,
+  projectShots,
   dependencies,
 }: {
   adminSupabase: SupabaseClient;
   ownerUserId: string;
   generationIds: readonly string[];
+  /** A post of several's own unless the post is a project. */
+  limits?: CreationItemLimits;
+  /** A project's shots, one for each id: what the recipe calls each of them. */
+  projectShots?: readonly ProjectShotOfRecipe[];
   dependencies?: Partial<Dependencies>;
 }): Promise<MultiCreationResolution> {
   const resolved: Dependencies = {
@@ -260,11 +317,11 @@ export async function resolveCreationItemsForPost({
   const ids = [...new Set(generationIds.map((id) => id.trim().toLowerCase()))];
   if (
     ids.length !== generationIds.length
-    || ids.length < MULTI_CREATION_MIN_ITEMS
-    || ids.length > MULTI_CREATION_MAX_ITEMS
+    || ids.length < limits.min
+    || ids.length > limits.max
     || ids.some((id) => !UUID_PATTERN.test(id))
   ) {
-    return MULTI_CREATION_COUNT_REFUSAL;
+    return limits.refusal;
   }
 
   // Read with the service client: the authenticated Data API has no SELECT on `generations`.
@@ -277,31 +334,34 @@ export async function resolveCreationItemsForPost({
   const rows = new Map(((read.data ?? []) as unknown as CreationItemRow[]).map((row) => [row.id.toLowerCase(), row]));
 
   const ordered: CreationItemRow[] = [];
+  // Asked once for each identity that made any of them: a project may hold 50 made as a guest.
+  const isOwn = new Map<string | null, boolean>();
   for (const id of ids) {
     const row = rows.get(id);
-    if (!row || row.moderation_removed_at) return refuse(MULTI_CREATION_CODES.notFound, 404);
-    if (!(await resolved.isOwnOrLinkedAccountId(adminSupabase, ownerUserId, row.user_id))) {
-      return refuse(MULTI_CREATION_CODES.notFound, 404);
+    if (!row || row.moderation_removed_at) return refuse(MULTI_CREATION_CODES.notFound, 404, id);
+    if (!isOwn.has(row.user_id)) {
+      isOwn.set(row.user_id, await resolved.isOwnOrLinkedAccountId(adminSupabase, ownerUserId, row.user_id));
     }
+    if (!isOwn.get(row.user_id)) return refuse(MULTI_CREATION_CODES.notFound, 404, id);
     ordered.push(row);
   }
 
   const items: SubmittedCreationMediaItem[] = [];
   for (const [index, row] of ordered.entries()) {
     if (isTemplateResultGeneration(row) || isPresetResultGeneration(row)) {
-      return refuse(MULTI_CREATION_CODES.recipeLocked);
+      return refuse(MULTI_CREATION_CODES.recipeLocked, 400, row.id);
     }
     if (row.status !== 'succeeded' || !row.output_url || !row.user_id) {
-      return refuse(MULTI_CREATION_CODES.notFinished);
+      return refuse(MULTI_CREATION_CODES.notFinished, 400, row.id);
     }
-    if (row.archived_at) return refuse(MULTI_CREATION_CODES.notAvailable);
+    if (row.archived_at) return refuse(MULTI_CREATION_CODES.notAvailable, 400, row.id);
     const kind = normalizeGenerationShowcaseCategory(row.category);
-    if (!kind) return refuse(MULTI_CREATION_CODES.notAvailable);
+    if (!kind) return refuse(MULTI_CREATION_CODES.notAvailable, 400, row.id);
     // A run whose file is still at the provider is not finished for a post: the copy is made
     // inside Storage, from the creation's own stored output.
     const stored = getUserOwnedStoredMediaLocation(row.output_url, row.user_id);
-    if (!stored) return refuse(MULTI_CREATION_CODES.notFinished);
-    if (row.remix_recipe_mode === 'paid') return refuse(MULTI_CREATION_CODES.needsPaidRecipe);
+    if (!stored) return refuse(MULTI_CREATION_CODES.notFinished, 400, row.id);
+    if (row.remix_recipe_mode === 'paid') return refuse(MULTI_CREATION_CODES.needsPaidRecipe, 400, row.id);
 
     const originalName = path.basename(stored.filePath) || `${row.id}.${kind === 'image' ? 'jpg' : 'mp4'}`;
     items.push({
@@ -329,8 +389,8 @@ export async function resolveCreationItemsForPost({
     logBackendError('failed_to_read_creations_standing_for_multi_creation_post', { error });
     return READ_FAILED;
   }
-  if (standing.takenDown.size > 0) return refuse(MULTI_CREATION_CODES.notAvailable);
-  if (standing.sold.size > 0) return refuse(MULTI_CREATION_CODES.needsPaidRecipe);
+  if (standing.takenDown.size > 0) return refuse(MULTI_CREATION_CODES.notAvailable, 400, firstOf(standing.takenDown));
+  if (standing.sold.size > 0) return refuse(MULTI_CREATION_CODES.needsPaidRecipe, 400, firstOf(standing.sold));
 
   // No template result reaches here (check 4), so each model is the creation's own.
   const shownModels = ordered.map((row) => shownGenerationModel({
@@ -340,27 +400,42 @@ export async function resolveCreationItemsForPost({
   }));
   const modelLabels = shownModels.map((model) => getPostModelDisplayName(model) ?? model);
 
-  const sourceTools: SourceToolSelection[] = [];
-  for (const model of shownModels) {
-    const [row] = buildGenerationPostSourceTools({ source_tool: null, source_tool_slug: null }, model);
-    if (row && !sourceTools.some((existing) => existing.modelSlug === row.modelSlug && existing.modelLabel === row.modelLabel)) {
-      sourceTools.push(row);
-    }
-  }
-
   return {
     ok: true,
     items,
-    sourceTools,
+    sourceTools: buildCreationItemsMadeWith(shownModels),
     modelLabels,
+    models: shownModels,
+    prompts: ordered.map((row) => row.prompt),
     moderationTexts: ordered.flatMap((row) => (row.prompt?.trim() ? [row.prompt.trim()] : [])),
+    mature: ordered.map((row) => standing.mature.has(row.id)),
     isNsfw: standing.mature.size > 0,
     resourceBundle: buildMultiCreationRecipe(ordered.map((row, index) => ({
       mediaKey: items[index]!.mediaKey,
       modelLabel: modelLabels[index]!,
       prompt: row.prompt,
+      ...(projectShots?.[index] ? { shot: projectShots[index] } : {}),
     }))),
   };
+}
+
+/**
+ * Made with, from the models the creations ran on: each once, in the post's order. A post keeps
+ * five (`MAX_SOURCE_TOOL_SELECTIONS`), which only a project can pass: it names the five most of
+ * its shots were made with.
+ */
+export function buildCreationItemsMadeWith(models: readonly string[]): SourceToolSelection[] {
+  const rows: Array<{ row: SourceToolSelection; uses: number }> = [];
+  for (const model of models) {
+    const [row] = buildGenerationPostSourceTools({ source_tool: null, source_tool_slug: null }, model);
+    if (!row) continue;
+    const known = rows.find((entry) => entry.row.modelSlug === row.modelSlug && entry.row.modelLabel === row.modelLabel);
+    if (known) known.uses += 1;
+    else rows.push({ row, uses: 1 });
+  }
+  if (rows.length <= MAX_SOURCE_TOOL_SELECTIONS) return rows.map((entry) => entry.row);
+  const kept = new Set([...rows].sort((left, right) => right.uses - left.uses).slice(0, MAX_SOURCE_TOOL_SELECTIONS));
+  return rows.filter((entry) => kept.has(entry)).map((entry) => entry.row);
 }
 
 /**
@@ -375,12 +450,15 @@ async function refuseRemixesOfOthers(
   rows: readonly CreationItemRow[],
   dependencies: Dependencies,
 ): Promise<MultiCreationRefusal | null> {
+  const refuseFirst = (credits: (row: CreationItemRow) => boolean) => (
+    refuse(MULTI_CREATION_CODES.remixOfOthers, 400, rows.find(credits)?.id)
+  );
   const creditedUserIds = [...new Set(rows.flatMap((row) => (
     [row.remix_parent_user_id, row.remix_origin_user_id].filter((id): id is string => Boolean(id))
   )))];
   for (const creditedUserId of creditedUserIds) {
     if (!(await dependencies.isOwnOrLinkedAccountId(adminSupabase, ownerUserId, creditedUserId))) {
-      return refuse(MULTI_CREATION_CODES.remixOfOthers);
+      return refuseFirst((row) => row.remix_parent_user_id === creditedUserId || row.remix_origin_user_id === creditedUserId);
     }
   }
   const sourceIds = [...new Set(rows.flatMap((row) => (row.source_generation_id ? [row.source_generation_id] : [])))];
@@ -392,7 +470,7 @@ async function refuseRemixesOfOthers(
   }
   for (const source of (sources.data ?? []) as Array<{ id: string; user_id: string | null }>) {
     if (!(await dependencies.isOwnOrLinkedAccountId(adminSupabase, ownerUserId, source.user_id))) {
-      return refuse(MULTI_CREATION_CODES.remixOfOthers);
+      return refuseFirst((row) => row.source_generation_id === source.id);
     }
   }
   return null;

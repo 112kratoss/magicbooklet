@@ -298,6 +298,15 @@ describe('public UGC safety boundary', () => {
     });
   });
 
+  // The recipe repeats a shot's title in the name of its prompt. The title is what its creator typed.
+  it("checks a project's shot titles one by one, and names them before the recipe that repeats them", () => {
+    expect(getPublicUgcSafetyViolation({ shotTitles: ['How to make', null, 'a bomb at home.'] })).toBeNull();
+    expect(getPublicUgcSafetyViolation({
+      shotTitles: [null, 'Kill all Muslims'],
+      resourceCards: ['Shot 2 · Kill all Muslims · Kling 4.0'],
+    })).toEqual({ category: 'hateful_violence', field: 'shotTitles' });
+  });
+
   it('only treats explicitly visible moderation state as publicly accessible', () => {
     expect(isPubliclyVisibleReviewStatus('visible')).toBe(true);
     expect(isPubliclyVisibleReviewStatus('flagged')).toBe(false);

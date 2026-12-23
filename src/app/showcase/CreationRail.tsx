@@ -194,9 +194,10 @@ export function CreationRail({
  * What the creation in view was made with, on one line: its model's tile and name, then the
  * settings its creator chose and what the run cost ("16:9 · 1080P · 143 credits"). Figures are
  * tabular, and the caller keys the line by the creation, so a change of item fades the new words
- * in without moving anything beside it.
+ * in without moving anything beside it. `stacked` puts the settings on a line of their own, for a
+ * column too narrow for both: wrapped, the second line would begin with the dot between them.
  */
-export function CreationItemLine({ creation }: { creation: PostMediaCreation }) {
+export function CreationItemLine({ creation, stacked = false }: { creation: PostMediaCreation; stacked?: boolean }) {
   const label = creationItemLabel(creation);
   return (
     <p
@@ -207,7 +208,9 @@ export function CreationItemLine({ creation }: { creation: PostMediaCreation }) 
       <ModelTile label={label.name} />
       <span aria-hidden="true" className="font-semibold text-[var(--ui-text-primary)]">{label.name}</span>
       {label.detail ? (
-        <span aria-hidden="true" className="tabular-nums text-[var(--ui-text-muted)]">{`· ${label.detail}`}</span>
+        <span aria-hidden="true" className={`tabular-nums text-[var(--ui-text-muted)] ${stacked ? 'w-full' : ''}`}>
+          {stacked ? label.detail : `· ${label.detail}`}
+        </span>
       ) : null}
     </p>
   );

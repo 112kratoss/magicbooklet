@@ -311,7 +311,8 @@ export async function getViewerUnlockDetail({
   const resourcesForKinds = currentResources ?? purchasedRevision.resources;
   const [currentMediaItems, purchasedMediaItems, postReachable] = await Promise.all([
     projection.post_id
-      ? loadPostMediaItemsMap(adminSupabase, [projection.post_id])
+      // A project's shots too: its recipe names each of them.
+      ? loadPostMediaItemsMap(adminSupabase, [projection.post_id], { wholeProjects: true })
         .then((itemsByPost) => itemsByPost.get(projection.post_id ?? '') ?? [])
         .catch((mediaError) => {
           logBackendError('viewer_unlock_proof_media_load_failed', { error: mediaError });

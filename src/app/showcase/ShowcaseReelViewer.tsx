@@ -17,6 +17,7 @@ import {
   CalendarDays,
   ExternalLink,
   Heart,
+  Layers,
   LockKeyhole,
   Loader2,
   MessageCircle,
@@ -82,6 +83,12 @@ import { returnFocus, showsKeyboardFocus } from '@/app/showcase/reel-focus-retur
 import { reportPostView } from '@/app/showcase/post-view-reporter';
 import PostViewCount from '@/components/PostViewCount';
 
+import {
+  PROJECT_SHOTS_SECTION,
+  PROJECT_WORDS,
+  projectOfMedia,
+  shotCountLabel,
+} from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import { isViewCountShown, postViewCountLabels } from '../../../ugc-mobile/lib/view-count/view-count';
 
 declare global {
@@ -1000,7 +1007,9 @@ export default function ShowcaseReelViewer({
   const isSaved = savedItemIds.has(item.id);
   const summary = getItemSummary(item);
   const dateLabel = formatDate(item.createdAt);
-  const mediaTypeLabel = getMediaTypeLabel(item);
+  // A project leads to its shots, each with a Remix of its own, where another post offers one.
+  const project = projectOfMedia(item.mediaItems);
+  const mediaTypeLabel = project ? PROJECT_WORDS.project : getMediaTypeLabel(item);
   const isUnlockCheckoutOpen = Boolean(item.asset && activeUnlockCheckoutItemId === item.id);
   const hasReelUnlockAccess = unlockSuccessItemId === item.id;
   const isOwnPost = Boolean(user && item.creator.id === user.id);
@@ -2134,6 +2143,20 @@ export default function ShowcaseReelViewer({
                 <span>{remixWorkingItemId === item.id ? 'Starting…' : 'Remix'}</span>
               </button>
             ) : null}
+
+            {project ? (
+              <Link
+                href={buildDetailPath(item.id, PROJECT_SHOTS_SECTION)}
+                prefetch={false}
+                aria-label={`${PROJECT_WORDS.seeShots}: ${item.title}, ${shotCountLabel(project.shotCount)}`}
+                className="ui-focus-ring inline-flex h-14 w-14 max-w-14 shrink-0 flex-none flex-col items-center justify-center gap-1 rounded-2xl border border-[rgba(255,122,89,0.3)] bg-[var(--ui-primary)] text-xs font-extrabold text-[var(--ui-primary-on)] transition hover:bg-[var(--ui-primary-strong)] sm:w-16 sm:max-w-16 lg:h-[70px] lg:w-[70px] lg:max-w-[70px]"
+              >
+                <Layers size={20} className="h-5 w-5 shrink-0" aria-hidden="true" />
+                {/* A phone's button has room for the word alone. */}
+                <span className="sm:hidden">{PROJECT_WORDS.shots}</span>
+                <span className="max-sm:hidden">{shotCountLabel(project.shotCount)}</span>
+              </Link>
+            ) : null}
           </div>
         </aside>
 
@@ -2311,6 +2334,7 @@ export default function ShowcaseReelViewer({
                           returnPath: buildDetailPath(item.id),
                         })}
                         announceUnlock={justUnlockedItemId === item.id}
+                        itemsNameOutputs={project !== null}
                       />
                     ) : (
                       <>
