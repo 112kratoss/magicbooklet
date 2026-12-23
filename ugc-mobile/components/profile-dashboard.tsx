@@ -56,6 +56,7 @@ import { isClaimedProfileUsername } from '@/lib/edit-profile-form';
 import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
 import { haptic } from '@/lib/haptics';
 import { MULTI_CREATION_MIN_ITEMS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { usePostTogetherBackKey } from '@/lib/post-together-back-key';
 import { postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { formatOutputCount, immersiveViewerHref, profileMediaFeedHref, textPostViewerHref } from '@/lib/immersive-preview-view-model';
@@ -645,6 +646,16 @@ export function ProfileDashboard({
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  // "Post together" (owner, 2026-12-22): offered to an account looking at its finished creations,
+  // once two of them can go in a post. A guest has no posts, and Failed and Archived hold none.
+  const postTogetherOffered = Boolean(user)
+    && activeTab === 'Creations'
+    && creationsScope === 'active'
+    && activeCreationCards.filter((card) => !card.postTogetherRefusal).length >= MULTI_CREATION_MIN_ITEMS;
+  // Android's back key ends the choosing while its bar is on this screen and this screen is in
+  // front; under the composer the key is the composer's. A hook, so above the signed-out return.
+  usePostTogetherBackKey(postTogether, postTogetherOffered && isFocused);
+
   if (!user && !(guestCreations && activeTab === 'Creations')) {
     return (
       <ProfileMediaList
@@ -675,12 +686,6 @@ export function ProfileDashboard({
   // Said once the guest has something to keep, so it never names an empty grid;
   // failed runs wait under their own chip.
   const guestHasCreations = allCreationCards.length > 0 || renderingCreations.length > 0;
-  // "Post together" (owner, 2026-12-22): offered to an account looking at its finished creations,
-  // once two of them can go in a post. A guest has no posts, and Failed and Archived hold none.
-  const postTogetherOffered = Boolean(user)
-    && activeTab === 'Creations'
-    && creationsScope === 'active'
-    && activeCreationCards.filter((card) => !card.postTogetherRefusal).length >= MULTI_CREATION_MIN_ITEMS;
   const scopeControl = activeTab === 'Creations' ? (
     // The filter, and at the row's end the way to post several creations together.
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
