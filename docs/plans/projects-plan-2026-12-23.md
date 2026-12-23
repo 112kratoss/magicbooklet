@@ -22,7 +22,9 @@ Nothing about where creations live changes: each shot is a `post_media` row that
 - `post_media.project_role` (`final_cut` or `shot`, null on every other post's rows) and `post_media.shot_title`;
 - the five-item cap as "five, or a project's rows". A project's own cap (50 shots and a final cut) is held by the one function that writes its rows;
 - the same room in `post_resource_purchase_media`, which copies a post's media rows at every unlock, free ones too: without it a project's recipe could not be unlocked;
-- `save_post_project`, which writes a project's items, its cover and its recipe in one transaction. Kept rows keep their id, so their previews, feed copies and public copies stay.
+- `save_post_project`, which writes a project's items, its cover, its words, who sees it and its recipe in one transaction. Kept rows keep their id, so their previews, feed copies and public copies stay. It refuses a save made from an older read of the project, and a creation that was removed or deleted while its file was copied;
+- `posts.first_shown_at`: a project is dated the day it is first public or shared by link, once, or one made in private over a month would arrive in Home as old as its first shot;
+- `post_resource_purchase_media.generation_id` and `creation_removed_at`: what a recipe's holder keeps names its creations, and an operator's removal takes the item, its prompt and its file from them too.
 
 A project's repair work waits its turn: `claim_media_rendition_repairs` takes the shots behind a cover after every other clip, the queue-age alert leaves them out, and a new clip in front wakes the sweep behind the answer.
 
@@ -35,12 +37,15 @@ A project's repair work waits its turn: `claim_media_rendition_repairs` takes th
 ## Reads
 
 - Every list reads a project's cover alone, with `mediaItems[0].project` (`shotCount`, `hasFinalCut`) on it. An installed app that knows nothing of projects draws an ordinary post of one item.
-- The post page and the owner's editor read the shots too (`projectShots`).
+- The post page and the owner's editor read the shots too (`projectShots`). A shot whose creation was deleted stays, and says so.
+- While a project is private, someone who took its recipe keeps the version they took: it grows there unseen.
 
 ## Writes
 
 - `POST /api/posts` with `project`, `generationIds` (1 to 50), `shotTitles` and `finalCut`.
-- `PUT /api/posts/[postId]/project`: the shots in order (kept, new, renamed, removed) and the final cut. A shot added to a project on show passes every check a publish asks. Words and visibility stay on `PUT /api/posts/[postId]`.
+- `PUT /api/posts/[postId]/project`: the project whole, in one request and one transaction: what it was read as (`base`), its shots in order (kept, new, renamed, removed), its final cut, its words, its mature mark and who sees it. Two requests were half a save when the second was lost, and showed an unmarked cut until it came. A shot added to a project on show passes every check a publish asks.
+- `PUT /api/posts/[postId]` still changes its words, its mark and who sees it, for a client that knows nothing of projects.
+- `GET /api/posts/creation-draft?project=1`: what an editor draws of creations chosen for a project. One it cannot hold is left out and named, never a refusal of the rest.
 
 ## Not in this change
 

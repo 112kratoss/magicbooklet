@@ -271,6 +271,7 @@ describe('createOwnerPostForRoute', () => {
       success: true,
       postId: 'post-123',
       visibility: 'public',
+      isNsfw: false,
       showcasePath: '/showcase/post-123',
       ownerPath: '/post/post-123/edit',
       resourceBundlePath: '/showcase/post-123#recipe',
@@ -407,7 +408,7 @@ describe('createOwnerPostForRoute', () => {
     const inProgress = { ok: false, status: idempotency.errors.inProgress.status, body: idempotency.errors.inProgress.response };
     const conflict = { ok: false, status: idempotency.errors.conflict.status, body: idempotency.errors.conflict.response };
 
-    type PostRow = { id: string; user_id: string; visibility: string; post_format: string; created_at: string; tombstoned_at: string | null };
+    type PostRow = { id: string; user_id: string; visibility: string; is_nsfw?: boolean; post_format: string; created_at: string; tombstoned_at: string | null };
     type ClaimRow = { user_id: string; idempotency_key: string; post_id: string; claimed_at: string };
 
     /** Just enough of supabase-js for the create path: posts, post_media, bundles, claims and the limiter. */

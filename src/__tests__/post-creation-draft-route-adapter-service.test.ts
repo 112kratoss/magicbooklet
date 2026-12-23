@@ -5,6 +5,8 @@ import { createPostCreationDraftRouteHandlers } from '@/lib/post-creation-draft-
 import { MULTI_CREATION_REFUSALS } from '../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { PROJECT_REFUSALS } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
+
 vi.mock('server-only', () => ({}));
 
 const getVerifiedAuthUserResult = vi.hoisted(() => vi.fn());
@@ -105,6 +107,15 @@ describe('GET /api/posts/creation-draft', () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: MULTI_CREATION_REFUSALS.CREATION_ITEMS_COUNT });
     expect(route.loadCreationPostDraft).not.toHaveBeenCalled();
+  });
+
+  // Max review of PR 1165, finding 26: one creation a project cannot hold turned every other away.
+  it('names what a project cannot hold beside what it can', async () => {
+    const { leftOut } = mobileApiContract.endpoints.getPostCreationDraft.project;
+    const project = handlers(vi.fn(async () => ({ ...DRAFT, leftOut })) as never);
+    await expect((await project.GET(request(`?project=1&generationIds=${A},${B}`))).json()).resolves.toMatchObject({ success: true, items: DRAFT.items, leftOut });
+    const whole = handlers(vi.fn(async () => ({ ...DRAFT, leftOut: [] })) as never);
+    await expect((await whole.GET(request(`?project=1&generationIds=${A},${B}`))).json()).resolves.not.toHaveProperty('leftOut');
   });
 
   // Owner, 2026-12-23: the project editor adds one creation, or as many as a project holds.

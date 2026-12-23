@@ -1407,8 +1407,10 @@ describe('publishPreparedPost with creations as its media', () => {
     it('writes its rows through the project\u2019s own save, in order, with each shot\u2019s title', async () => {
       // The first file is the slowest: order comes from the project, not from which copy lands first.
       const storage = storageOf(() => ({ error: null }));
+      let startedMeanwhile = 0;
       storage.bucket.info.mockImplementationOnce(async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
+        startedMeanwhile = storage.bucket.info.mock.calls.length;
         return { data: { cacheControl: 'no-cache', contentType: 'image/png' }, error: null };
       });
       const { result, insertPostMediaItems, savePostProjectAtomically } = await publish(
@@ -1416,6 +1418,8 @@ describe('publishPreparedPost with creations as its media', () => {
       );
       expect(result).toMatchObject({ ok: true });
       expect(insertPostMediaItems).not.toHaveBeenCalled();
+      // Fifty in turn would outlast the request.
+      expect(startedMeanwhile).toBeGreaterThan(1);
       const [{ items }] = savePostProjectAtomically.mock.calls[0] as unknown as [{ items: Array<Record<string, unknown>> }];
       expect(items.map((item) => [item.mediaKey, item.projectRole, item.shotTitle])).toEqual(
         shots.map((shot, index) => [shot.mediaKey, 'shot', index === 1 ? 'The arrival' : null]),

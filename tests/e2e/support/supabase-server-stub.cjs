@@ -54,7 +54,8 @@
 // their own (fixtures/creator-page-long.json, the rows built below), which
 // back-keeps-loaded-lists.spec.ts loads more of, leaves and comes Back to.
 // And a project's page: fourteen pictures under a final cut, by a creator of their own
-// (fixtures/project-post.json, its shots and their creations built below), which project.spec.ts draws.
+// (fixtures/project-post.json, its shots and their creations built below), which project.spec.ts draws,
+// and the editor of a private one of the E2E user's own, four pictures under a final cut.
 // A page added here brings each of its reads, matched by method, path and the filters that name
 // its own rows: a whole table answered with no rows would change what every other page draws.
 //
@@ -367,7 +368,6 @@ const projectShots = Array.from({ length: project.shotCount }, (_, index) => {
   return { number, generationId: `e2ef9201-0000-4000-8000-0000000001${number}`, title: project.shotTitles[index + 1] ?? null };
 });
 const projectMediaRow = (overrides) => ({
-  post_id: project.post.id,
   external_url: null,
   media_kind: 'image',
   content_type: 'image/png',
@@ -375,7 +375,6 @@ const projectMediaRow = (overrides) => ({
   width: 1280,
   height: 720,
   duration_seconds: null,
-  posts: { user_id: project.creator.id },
   preview_storage_path: null,
   preview_thumbhash: null,
   preview_status: 'pending',
@@ -398,18 +397,37 @@ const projectMediaRow = (overrides) => ({
   shot_title: null,
   ...overrides,
 });
-const projectMedia = [
-  projectMediaRow({ id: 'e2e-project-cut', media_key: 'final-cut', project_role: 'final_cut', sort_order: 0, storage_path: `${project.creator.id}/cut.png` }),
-  ...projectShots.map(({ number, generationId, title }, index) => projectMediaRow({
-    id: `e2e-project-shot-${number}`,
-    media_key: `creation-${number}`,
-    project_role: 'shot',
-    sort_order: index + 1,
-    generation_id: generationId,
-    shot_title: title,
-    storage_path: `${project.creator.id}/shot-${number}.png`,
-  })),
-];
+/** A project's rows: its final cut (`<name>-cut`), then its shots (`<name>-shot-01` and on). */
+const projectRows = (name, post, shots) => {
+  const owned = { post_id: post.id, posts: { user_id: post.user_id } };
+  return [
+    projectMediaRow({ ...owned, id: `${name}-cut`, media_key: 'final-cut', project_role: 'final_cut', sort_order: 0, storage_path: `${post.user_id}/cut.png` }),
+    ...shots.map(({ number, generationId, title }, index) => projectMediaRow({
+      ...owned,
+      id: `${name}-shot-${number}`,
+      media_key: `creation-${number}`,
+      project_role: 'shot',
+      sort_order: index + 1,
+      generation_id: generationId,
+      shot_title: title,
+      storage_path: `${post.user_id}/shot-${number}.png`,
+    })),
+  ];
+};
+// What a read's other filters leave of such rows, as the Data API answers: one that asks for too few
+// of them, or too many, draws what it would really draw.
+const rowsAsked = (rows, params) => {
+  const kept = rows.filter((row) => [...params].every(([column, value]) => (
+    value.startsWith('lt.') ? row[column] < Number(value.slice(3))
+      : value.startsWith('eq.') ? String(row[column]) === value.slice(3)
+        : value !== 'not.is.null' || row[column] !== null
+  )));
+  return json(kept, { 'content-range': kept.length > 0 ? `0-${kept.length - 1}/${kept.length}` : '*/0' });
+};
+const projectMedia = projectRows('e2e-project', project.post, projectShots);
+const ownProjectPost = { ...project.post, ...project.own.post };
+const ownProjectShots = projectShots.slice(0, project.own.shotCount);
+const ownProject = { post: ownProjectPost, media: projectRows('e2e-own', ownProjectPost, ownProjectShots) };
 const projectGenerations = projectShots.map(({ generationId }) => ({
   id: generationId,
   model: 'nano-banana-2',
@@ -791,7 +809,7 @@ const READS = [
     methods: ['GET'],
     path: '/rest/v1/post_media',
     filters: { post_id: `in.(${project.post.id})` },
-    answer: () => json(projectMedia, { 'content-range': `0-${projectMedia.length - 1}/${projectMedia.length}` }),
+    answer: ({ params }) => rowsAsked(projectMedia, params),
   },
   {
     // ... whose models and settings each shot is labelled with.
@@ -799,6 +817,13 @@ const READS = [
     path: '/rest/v1/generations',
     filters: { id: `in.(${projectShots.map(({ generationId }) => generationId).join(',')})` },
     answer: () => json(projectGenerations, { 'content-range': `0-${projectGenerations.length - 1}/${projectGenerations.length}` }),
+  },
+  {
+    // ... and those of the E2E user's own project, whose other reads are any own post's, below.
+    methods: ['GET'],
+    path: '/rest/v1/generations',
+    filters: { id: `in.(${ownProjectShots.map(({ generationId }) => generationId).join(',')})` },
+    answer: () => json(projectGenerations.slice(0, ownProjectShots.length)),
   },
   {
     // loadPublicPostCreator.
@@ -993,48 +1018,51 @@ const READS = [
     filters: { id: `in.(${uploadRecipeSwitchOnPost.post.id})` },
     answer: () => json([uploadRecipeSwitchOnPost.post], { 'content-range': '0-0/1' }),
   },
-  {
-    // fetchOwnerPostRow: the post by id and owner. maybeSingle() asks for a list.
-    methods: ['GET'],
-    path: '/rest/v1/posts',
-    filters: { id: `eq.${ownPost.post.id}`, user_id: `eq.${ownPost.post.user_id}` },
-    answer: ({ wantsObject }) => json(wantsObject ? ownPost.post : [ownPost.post], { 'content-range': '0-0/1' }),
-  },
-  {
-    // loadPostMediaItemsMap: its one picture.
-    methods: ['GET'],
-    path: '/rest/v1/post_media',
-    filters: { post_id: `in.(${ownPost.post.id})` },
-    answer: () => json(ownPost.media, { 'content-range': `0-${ownPost.media.length - 1}/${ownPost.media.length}` }),
-  },
-  {
-    // loadSourceToolsMap: no Made with rows.
-    methods: ['GET'],
-    path: '/rest/v1/post_source_tools',
-    filters: { post_id: `in.(${ownPost.post.id})` },
-    answer: () => json([], { 'content-range': '*/0' }),
-  },
-  {
-    // loadBundleMap: no recipe, in the compact summaries...
-    methods: ['POST'],
-    path: '/rest/v1/rpc/get_owner_post_bundle_summaries',
-    body: { p_post_ids: [ownPost.post.id] },
-    answer: () => json([]),
-  },
-  {
-    // ...nor in the listing fields read beside them (loadBundleListingFields)...
-    methods: ['GET'],
-    path: '/rest/v1/post_resource_bundles',
-    filters: { post_id: `in.(${ownPost.post.id})` },
-    answer: () => json([], { 'content-range': '*/0' }),
-  },
-  {
-    // ...nor in the editor's recipe (getPostResourceBundleDetailByPostId).
-    methods: ['GET'],
-    path: '/rest/v1/post_resource_bundles',
-    filters: { post_id: `eq.${ownPost.post.id}` },
-    answer: () => json([], { 'content-range': '*/0' }),
-  },
+  // The editors of the E2E user's own posts: the picture post's, and the project's.
+  ...[ownPost, ownProject].flatMap(({ post, media }) => [
+    {
+      // fetchOwnerPostRow: the post by id and owner. maybeSingle() asks for a list.
+      methods: ['GET'],
+      path: '/rest/v1/posts',
+      filters: { id: `eq.${post.id}`, user_id: `eq.${post.user_id}` },
+      answer: ({ wantsObject }) => json(wantsObject ? post : [post], { 'content-range': '0-0/1' }),
+    },
+    {
+      // loadPostMediaItemsMap: its one picture, or every shot.
+      methods: ['GET'],
+      path: '/rest/v1/post_media',
+      filters: { post_id: `in.(${post.id})` },
+      answer: ({ params }) => rowsAsked(media, params),
+    },
+    {
+      // loadSourceToolsMap: no Made with rows.
+      methods: ['GET'],
+      path: '/rest/v1/post_source_tools',
+      filters: { post_id: `in.(${post.id})` },
+      answer: () => json([], { 'content-range': '*/0' }),
+    },
+    {
+      // loadBundleMap: no recipe, in the compact summaries...
+      methods: ['POST'],
+      path: '/rest/v1/rpc/get_owner_post_bundle_summaries',
+      body: { p_post_ids: [post.id] },
+      answer: () => json([]),
+    },
+    {
+      // ...nor in the listing fields read beside them (loadBundleListingFields)...
+      methods: ['GET'],
+      path: '/rest/v1/post_resource_bundles',
+      filters: { post_id: `in.(${post.id})` },
+      answer: () => json([], { 'content-range': '*/0' }),
+    },
+    {
+      // ...nor in the editor's recipe (getPostResourceBundleDetailByPostId).
+      methods: ['GET'],
+      path: '/rest/v1/post_resource_bundles',
+      filters: { post_id: `eq.${post.id}` },
+      answer: () => json([], { 'content-range': '*/0' }),
+    },
+  ]),
   {
     // loadWelcomeCreditAmount: the welcome grant, which the creators tell a signed-out
     // visitor (creator-signed-out.spec.ts) and Home's shelf marks "Free to try" by.
@@ -1550,7 +1578,7 @@ async function answer(method, url, input, init) {
       if (!body || !Object.entries(read.body).every(([key, value]) => JSON.stringify(body[key]) === JSON.stringify(value))) continue;
     }
     const accept = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('accept') ?? '';
-    return read.answer({ method, wantsObject: accept.includes('application/vnd.pgrst.object+json') });
+    return read.answer({ method, params: url.searchParams, wantsObject: accept.includes('application/vnd.pgrst.object+json') });
   }
   return null;
 }

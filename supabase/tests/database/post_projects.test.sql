@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(80);
+select plan(83);
 
 insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data, created_at)
 select
@@ -90,12 +90,13 @@ select is(
     and pg_get_constraintdef(oid) like '%sort_order%'),
   2, 'the first, unnamed checks are gone');
 
--- A new project.
+-- A new project, on a post that still names an address from before its files were its own.
+update public.posts set output_url = 'https://example.invalid/old.jpg' where id = 'ad300000-0000-4000-8000-000000000001';
 select lives_ok($$select pg_temp.save(jsonb_build_array(pg_temp.final_cut(), pg_temp.shot(1, ' The beach '), pg_temp.shot(2), pg_temp.shot(3)))$$, 'a project is written whole');
 select is(pg_temp.stands(), 'final-cut-1 shot-1:The beach shot-2 shot-3', 'in order, its titles trimmed');
 select is((select is_project from public.posts where id = 'ad300000-0000-4000-8000-000000000001'), true, 'the post is a project');
-select is((select category || ' ' || showcase_asset_path from public.posts where id = 'ad300000-0000-4000-8000-000000000001'),
-  'image private-posts/ad300000-0000-4000-8000-000000000001/final-cut-1/film.jpg', 'its cover is the final cut');
+select is((select category || ' ' || showcase_asset_path || ' ' || coalesce(output_url, 'and no other address') from public.posts where id = 'ad300000-0000-4000-8000-000000000001'),
+  'image private-posts/ad300000-0000-4000-8000-000000000001/final-cut-1/film.jpg and no other address', 'its cover is the final cut');
 select is((select string_agg(rendition_status, ' ' order by sort_order) from public.post_media where post_id = 'ad300000-0000-4000-8000-000000000001'),
   'skipped pending pending pending', 'a clip waits for its feed copy and a picture for none');
 select is((select is_project from public.posts where id = 'ad300000-0000-4000-8000-000000000002'), false, 'no other post is');
@@ -110,7 +111,8 @@ where post_id = 'ad300000-0000-4000-8000-000000000001' and media_key = 'shot-1';
 
 -- An edit: the final cut goes, two shots swap, one is renamed, one leaves and one arrives.
 select lives_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3'), pg_temp.kept('shot-1', 'The spar'), pg_temp.shot(4)
-    || '{"previewStoragePath":"private-posts/ad300000-0000-4000-8000-000000000001/shot-4/4.preview.webp","previewStatus":"ready","displayStoragePath":"private-posts/ad300000-0000-4000-8000-000000000001/shot-4/4.display.webp"}'),
+    || '{"previewStoragePath":"private-posts/ad300000-0000-4000-8000-000000000001/shot-4/4.preview.webp","previewStatus":"failed","displayStoragePath":"private-posts/ad300000-0000-4000-8000-000000000001/shot-4/4.display.webp",
+      "previewThumbhash":"hash","previewAttemptCount":2,"previewError":"too dark","previewGeneratedAt":"2026-12-23T10:00:00Z","durationSeconds":7.5}'),
   (select base from read_before_edit), patch => '{"title":"Renamed","body":"The story.","post_format":"mixed"}')$$, 'a project is edited whole');
 select is((select title || ' | ' || body || ' | ' || post_format from public.posts where id = 'ad300000-0000-4000-8000-000000000001'),
   'Renamed | The story. | mixed', 'its words with it');
@@ -119,9 +121,10 @@ select is(
     where post_id = 'ad300000-0000-4000-8000-000000000001' and media_key = 'shot-1'),
   'ready ready 1.rendition.mp4', 'a kept shot keeps its preview and its feed copy');
 select is(
-  (select concat_ws(' ', width, height, original_name, content_type, preview_status, split_part(preview_storage_path, '/', 4), split_part(display_storage_path, '/', 4))
+  (select concat_ws(' ', width, height, round(duration_seconds, 1), original_name, content_type, split_part(preview_storage_path, '/', 4), split_part(display_storage_path, '/', 4),
+      preview_status, preview_attempt_count, preview_error, preview_thumbhash, preview_generated_at at time zone 'utc')
     from public.post_media where post_id = 'ad300000-0000-4000-8000-000000000001' and media_key = 'shot-4'),
-  '1280 720 4.mp4 video/mp4 ready 4.preview.webp 4.display.webp', 'and a new one comes with its own');
+  '1280 720 7.5 4.mp4 video/mp4 4.preview.webp 4.display.webp failed 2 too dark hash 2026-12-23 10:00:00', 'and a new one comes with its own');
 select is(pg_temp.stands(), 'shot-3 shot-1:The spar shot-4', 'the shots stand as sent');
 select is((select string_agg(sort_order::text, ' ' order by sort_order) from public.post_media where post_id = 'ad300000-0000-4000-8000-000000000001'), '0 1 2', 'with no gap and nothing parked');
 select is(
@@ -150,6 +153,13 @@ select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3') 
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3'),
     (select jsonb_build_object('id', id, 'projectRole', 'shot') from public.post_media where post_id = 'ad300000-0000-4000-8000-000000000002')))$$,
   'P0001', 'PROJECT_CHANGED', 'another post''s item is not its own');
+insert into public.posts (id, user_id, visibility, category, source_kind, post_format, title, showcase_asset_path, is_project)
+values ('ad300000-0000-4000-8000-000000000006', 'ad100001-0000-4000-8000-000000000001', 'private', 'image', 'magicbooklet', 'media', 'Another project',
+  'private-posts/ad300000-0000-4000-8000-000000000006/0/a.jpg', true);
+insert into public.post_media (id, post_id, media_key, storage_path, media_kind, sort_order, project_role)
+values ('ad400000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000006', 'shot-1', 'private-posts/ad300000-0000-4000-8000-000000000006/0/a.jpg', 'image', 0, 'shot');
+select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.kept('shot-3'), '{"id":"ad400000-0000-4000-8000-000000000001","projectRole":"shot"}'::jsonb))$$,
+  'P0001', 'PROJECT_CHANGED', 'nor is a shot of the creator''s other project');
 select is(pg_temp.stands(), 'shot-3 shot-1:The spar shot-4', 'and a refused save changes nothing');
 select is((select title from public.posts where id = 'ad300000-0000-4000-8000-000000000001'), 'Renamed', 'its words neither');
 
@@ -188,7 +198,11 @@ select is(pg_temp.dated(), 'before never shown', 'and keeps the day it was begun
 select lives_ok($$select pg_temp.save(pg_temp.unchanged(), patch => '{"visibility":"unlisted"}')$$, 'it is shared by link');
 select is(pg_temp.dated(), 'now shown', 'and is as new as that');
 update public.posts set created_at = now() - interval '3 days' where id = 'ad300000-0000-4000-8000-000000000001';
-select lives_ok($$select pg_temp.save(pg_temp.unchanged(), patch => '{"visibility":"private"}')$$, 'it is closed');
+update public.posts set is_nsfw = true where id = 'ad300000-0000-4000-8000-000000000001';
+select is(
+  (select concat_ws(' ', visibility_before, is_nsfw_before, visibility) from public.save_post_project(
+    'ad300000-0000-4000-8000-000000000001', 'ad100001-0000-4000-8000-000000000001', pg_temp.unchanged(), pg_temp.read(), '{"visibility":"private","is_nsfw":false}')),
+  'unlisted t private', 'it is closed, and the save says who saw it until then, and that it was covered');
 select lives_ok($$select pg_temp.save(pg_temp.unchanged(), patch => '{"visibility":"public"}')$$, 'and opened to everyone');
 select is(pg_temp.dated(), 'before shown', 'which does not make it new again');
 
@@ -225,8 +239,10 @@ select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.shot(5)), null,
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.shot(5)), null, 1, 2)$$, 'P0001', 'PROJECT_NOT_FOUND', 'nobody else''s project is written');
 insert into public.posts (id, user_id, visibility, category, source_kind, post_format, title, showcase_asset_path, generation_id)
 values ('ad300000-0000-4000-8000-000000000005', 'ad100001-0000-4000-8000-000000000001', 'private', 'video', 'magicbooklet', 'media', 'A creation''s own',
-  'private-posts/ad300000-0000-4000-8000-000000000005/0/a.mp4', 'ad200000-0000-4000-8000-000000000008');
+  'private-posts/ad300000-0000-4000-8000-000000000005/0/a.mp4', 'ad200000-0000-4000-8000-000000000051');
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.shot(5)), null, 5)$$, 'P0001', 'PROJECT_NOT_FOUND', 'a creation''s own post neither');
+delete from public.generations where id = 'ad200000-0000-4000-8000-000000000051';
+select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.shot(5)), null, 5)$$, 'P0001', 'PROJECT_NOT_FOUND', 'nor once that creation is deleted');
 update public.posts set tombstoned_at = now() where id = 'ad300000-0000-4000-8000-000000000003';
 select throws_ok($$select pg_temp.save(jsonb_build_array(pg_temp.shot(5)), null, 3)$$, 'P0001', 'PROJECT_NOT_FOUND', 'nor a deleted one');
 
@@ -279,7 +295,9 @@ select lives_ok($$select pg_temp.save((select jsonb_build_array(pg_temp.final_cu
 insert into public.posts (id, user_id, visibility, category, source_kind, post_format, showcase_asset_path)
 values ('ad300000-0000-4000-8000-000000000004', 'ad100001-0000-4000-8000-000000000001', 'public', 'video', 'manual', 'media', 'private-posts/ad300000-0000-4000-8000-000000000004/later.mp4');
 insert into public.post_media (post_id, media_key, storage_path, media_kind, content_type, sort_order, rendition_status, created_at)
-values ('ad300000-0000-4000-8000-000000000004', 'later', 'private-posts/ad300000-0000-4000-8000-000000000004/later.mp4', 'video', 'video/mp4', 0, 'pending', now() + interval '1 minute');
+values
+  ('ad300000-0000-4000-8000-000000000004', 'later', 'private-posts/ad300000-0000-4000-8000-000000000004/later.mp4', 'video', 'video/mp4', 0, 'pending', now() + interval '1 minute'),
+  ('ad300000-0000-4000-8000-000000000004', 'later-2', 'private-posts/ad300000-0000-4000-8000-000000000004/later-2.mp4', 'video', 'video/mp4', 1, 'pending', now() + interval '2 minutes');
 create temp table claimed as
 select media.media_key, claim.position
 from public.claim_media_rendition_repairs(50, 268435456, 'projects-queue', 300, 3)
@@ -287,9 +305,9 @@ from public.claim_media_rendition_repairs(50, 268435456, 'projects-queue', 300, 
 join public.post_media as media on media.id = claim.id
 where media.post_id in ('ad300000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000004');
 select is((select string_agg(media_key, ' ' order by position) filter (where media_key not like 'queued-%') from claimed),
-  'final-cut-3 later', 'the cover and a later clip are handed over in the order they came');
+  'final-cut-3 later later-2', 'the cover and a later post''s clips are handed over in the order they came');
 select ok((select min(position) filter (where media_key like 'queued-%') > max(position) filter (where media_key not like 'queued-%') from claimed)
-  and (select count(*) = 3 from claimed where media_key like 'queued-%'), 'and the project''s shots after both');
+  and (select count(*) = 3 from claimed where media_key like 'queued-%'), 'and the project''s shots after them all');
 -- A shot that comes to lead the project moves up.
 update public.post_media set rendition_status = 'pending', rendition_attempt_count = 0, rendition_locked_at = null, rendition_locked_by = null
 where post_id in ('ad300000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000004');
@@ -300,7 +318,19 @@ select is((
     with ordinality as claim(id, storage_path, content_type, rendition_attempt_count, source_bytes, teaser_storage_path, duration_seconds, position)
   join public.post_media as media on media.id = claim.id
   where media.post_id in ('ad300000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000004')
-), array['queued-2', 'later', 'queued-1'], 'the shot that leads now goes with the covers');
+), array['queued-2', 'later', 'later-2', 'queued-1'], 'the shot that leads now goes with the covers');
+
+-- A pass takes what its budget holds in that order too: 100 bytes are two of these clips.
+update public.post_media set rendition_status = case when post_id in ('ad300000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000004') then 'pending' else 'skipped' end,
+  rendition_storage_path = null, rendition_attempt_count = 0, rendition_locked_at = null, rendition_locked_by = null;
+insert into storage.objects (bucket_id, name, metadata)
+select 'post_media', storage_path, '{"size": 40}'::jsonb from public.post_media
+where post_id in ('ad300000-0000-4000-8000-000000000001', 'ad300000-0000-4000-8000-000000000004');
+select is((
+  select array_agg(media.media_key order by media.media_key)
+  from public.claim_media_rendition_repairs(50, 100, 'projects-queue-3', 300, 3) as claim
+  join public.post_media as media on media.id = claim.id
+), array['later', 'queued-2'], 'and its bytes are counted in that order');
 
 select ok(not has_function_privilege('anon', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)', 'execute')
   and not has_function_privilege('authenticated', 'public.save_post_project(uuid, uuid, jsonb, jsonb, jsonb, boolean, jsonb, text)', 'execute'),

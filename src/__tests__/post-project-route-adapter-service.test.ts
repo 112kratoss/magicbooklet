@@ -84,6 +84,7 @@ describe('PUT /api/posts/[postId]/project', () => {
     const rateLimitError = new BackendRateLimitError({ scope: 'post_mutation', retryAfterSeconds: 30, message: 'Slow down.' } as never);
     const response = await handlers({ ok: false, rateLimitError }).PUT(request('{}'), context);
     expect(response.status).toBe(429);
+    expect(response.headers.get('Retry-After')).toBe('30');
   });
 
   it('answers 500 in plain words when the save throws', async () => {

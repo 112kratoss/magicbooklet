@@ -453,6 +453,7 @@ describe('post media summaries', () => {
     /** Rows as Postgres would answer them: every filter the read asks for is applied. */
     function clientOf(rows: Array<Record<string, unknown>>) {
       const reads: string[] = [];
+      const answered: number[] = [];
       const from = () => {
         let matched = rows;
         const query = {
@@ -461,19 +462,21 @@ describe('post media summaries', () => {
           eq(column: string, value: unknown) { matched = matched.filter((entry) => entry[column] === value); return query; },
           lt(column: string, value: number) { matched = matched.filter((entry) => Number(entry[column]) < value); return query; },
           not() { matched = []; return query; },
-          order() { return Promise.resolve({ data: matched, error: null }); },
+          order() { answered.push(matched.length); return Promise.resolve({ data: matched, error: null }); },
           then<T>(resolve: (answer: { data: unknown[]; error: null }) => T) { return Promise.resolve({ data: matched, error: null }).then(resolve); },
         };
         return query;
       };
-      return { client: { from, storage: { from: () => ({}) } } as never, reads };
+      return { client: { from, storage: { from: () => ({}) } } as never, reads, answered };
     }
     const whole = [row(0, 'final_cut'), ...Array.from({ length: 12 }, (_, index) => row(index + 1, 'shot', index === 2 ? { shot_title: 'The arrival' } : {}))];
 
     it('is its cover alone in a list, which says how many shots stand behind it', async () => {
-      const { client } = clientOf(whole);
+      const { client, answered } = clientOf(whole);
       const items = (await loadPostMediaItemsMap(client, [POST_ID])).get(POST_ID)!;
       expect(items).toHaveLength(1);
+      // A page of large projects would pass the 1,000 rows one read answers.
+      expect(answered).toEqual([5]);
       expect(items[0]).toMatchObject({ id: 'row-0', project: { shotCount: 12, hasFinalCut: true }, projectRole: 'final_cut' });
     });
 

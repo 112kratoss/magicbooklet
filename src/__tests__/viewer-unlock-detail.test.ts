@@ -484,6 +484,8 @@ describe('viewer unlock entitlement and state', () => {
     it('reads as it stands once it is shown again, as every other post does in private too', async () => {
       const asItStands = { title: 'Latest recipe', hasNewerRevision: true, currentResources: expect.anything(), mediaItems: [{ id: 'new-shot' }] };
       expect(await inPrivate({ isProject: true }, { post_visibility: 'unlisted' })).toMatchObject(asItStands);
+      // With every shot: its recipe names each of them.
+      expect(loadMediaItems).toHaveBeenLastCalledWith(expect.anything(), ['post-1'], { wholeProjects: true });
       expect(await inPrivate({ isProject: false })).toMatchObject(asItStands);
     });
   });

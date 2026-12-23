@@ -314,11 +314,24 @@ describe('a project’s creations', () => {
     expect(missing).toMatchObject({ ok: false, status: 404, body: { generationId: C } });
   });
 
+  it('are asked about once for each identity that made them', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`);
+    const isOwnOrLinkedAccountId = vi.fn(async () => true);
+    const stored = createStoredRows({
+      generations: ids.map((id, index) => creation(id, index % 2 ? { user_id: GUEST_OF_OWNER } : {})),
+      posts: [post('no-post')], post_resource_bundles: [], post_media: [{ id: 'no-media', post_id: 'no-post', generation_id: null }],
+    });
+    const result = await resolveCreationItemsForPost({
+      adminSupabase: stored.client as unknown as SupabaseClient, ownerUserId: OWNER, generationIds: ids, limits: PROJECT_LIMITS, dependencies: { isOwnOrLinkedAccountId },
+    });
+    expect(result).toMatchObject({ ok: true, items: { length: 12 } });
+    expect(isOwnOrLinkedAccountId.mock.calls.map((call) => (call as unknown[])[2]).sort()).toEqual([OWNER, GUEST_OF_OWNER]);
+  });
+
   it('are made with the five models most of them ran on, in the project’s order', () => {
     const models = ['kling-4.0', 'nano-banana-2', 'kling-o3', 'kling-3.0', 'kling-2.6', 'kling-4.0-flash', 'kling-4.0-flash', 'nano-banana-2'];
     const madeWith = buildCreationItemsMadeWith(models).map((row) => row.modelSlug);
-    expect(madeWith).toHaveLength(5);
-    expect(madeWith).toEqual(expect.arrayContaining(['kling-4-0', 'nano-banana-2', 'kling-4-0-flash'].map((slug) => expect.stringMatching(new RegExp(slug.replaceAll('-', '[-.]'))))));
+    expect(madeWith).toEqual(['kling-4.0', 'nano-banana-2', 'kling-o3', 'kling-3.0', 'kling-4.0-flash']);
     expect(buildCreationItemsMadeWith(['kling-4.0', 'kling-4.0'])).toHaveLength(1);
   });
 

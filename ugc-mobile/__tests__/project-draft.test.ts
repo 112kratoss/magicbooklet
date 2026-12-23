@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { MULTI_CREATION_REFUSALS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import {
+  creationRefusalLine,
   isSameShots,
+  leftOutLines,
   projectEditBody,
   projectShotEdits,
   projectSubmitLabel,
+  type LeftOutCreation,
   type ProjectDraftShot,
 } from '@/lib/post-project-policy/project-draft';
 
@@ -49,6 +53,27 @@ it('a save sends the whole project, as the contract has it', () => {
     visibility: 'public',
     isNsfw: false,
   })).toEqual(request);
+});
+
+// The server's words speak of "one of these creations", which names none of twelve.
+describe('a creation a project cannot hold', () => {
+  it('is named with its reason', () => {
+    const leftOut = mobileApiContract.endpoints.getPostCreationDraft.project.leftOut as LeftOutCreation[];
+    expect(leftOutLines(leftOut)).toEqual([
+      '“The bell before the ring”: a remix of someone else’s post is published on its own, so that its original is credited.',
+    ]);
+    expect(leftOutLines([{ generationId: 'gone', name: null, code: 'CREATION_ITEM_NOT_FOUND', error: '' }]))
+      .toEqual(['One creation: it could not be found, and may have been deleted.']);
+  });
+
+  it('has a reason of its own for every refusal of one, and the server’s words for one this app does not know', () => {
+    for (const [code, error] of Object.entries(MULTI_CREATION_REFUSALS)) {
+      if (code === 'CREATION_ITEMS_COUNT') continue;
+      expect(creationRefusalLine('Shot 3', { code, error })).toMatch(/^Shot 3: [ai]/);
+      expect(creationRefusalLine('Shot 3', { code, error })).not.toContain(error);
+    }
+    expect(creationRefusalLine('Shot 3', { code: 'NEW', error: 'It is too long.' })).toBe('Shot 3: It is too long.');
+  });
 });
 
 describe('the editor’s button', () => {

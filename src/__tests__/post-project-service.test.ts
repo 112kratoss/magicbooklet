@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
+import { BackendRateLimitError, enforceBackendRateLimit, POST_MUTATION_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import { checkPostContent } from '@/lib/post-content-moderation';
 import { updatePostProjectForRoute, updateProjectWordsForRoute, type ProjectEditDependencies } from '@/lib/post-project-service';
 import type { ProjectItemInput } from '@/lib/post-resource-bundles-server';
@@ -192,7 +193,7 @@ describe('a project saved whole', () => {
     const request = Object.entries(rows).reduce((text, [name, id]) => text.replaceAll(name, id), JSON.stringify(edit.request));
     const { save, saves } = setUp({ project: { visibility: 'public' } });
     const answer = await save(JSON.parse(request) as Row);
-    if (!answer.ok) throw new Error(JSON.stringify(answer.body));
+    if (!answer.ok) throw new Error(JSON.stringify(answer));
     expect(Object.keys(answer.body)).toEqual(Object.keys(edit.response));
     expect(answer.body).toMatchObject({ visibility: 'public', isNsfw: false, mediaIds: [CUT, ROW_A, expect.any(String), ROW_B] });
     expect(saves[0]!.patch).toMatchObject({ title: 'Part 1', body: 'How it was made.' });
@@ -439,11 +440,15 @@ describe('a project others can open', () => {
 
   it('comes down only when what stands is rated so without the save', async () => {
     const { save, resolved } = setUp({ ...shown, dependencies: { checkPostContent: rated({ minors: true, sexual: true }) } });
-    expect(await save(withNew)).toMatchObject({ ok: false, status: 400 });
+    expect(await save({ ...withNew, title: 'Part 1, renamed' })).toMatchObject({ ok: false, status: 400 });
     expect(textsRead(resolved.checkPostContent)[1]).toMatchObject({
       words: ['Part 1', null, null], texts: [`prompt of ${GEN_A}`, 'The arrival', `prompt of ${GEN_B}`, null], minorsOnly: true,
     });
     expect(resolved.hidePostRatedAboutMinors).toHaveBeenCalledWith(expect.anything(), PROJECT, { userId: OWNER });
+    // An archived one is on show to nobody.
+    const archived = setUp({ project: { visibility: 'public', archived_at: '2026-12-20T00:00:00Z' }, dependencies: { checkPostContent: rated({ minors: true }) } });
+    expect(await archived.save({ title: 'Part 1, renamed' })).toMatchObject({ ok: false, status: 400 });
+    expect(archived.resolved.hidePostRatedAboutMinors).not.toHaveBeenCalled();
   });
 
   it('is read for its words when they change, and not at all for a new order', async () => {
@@ -461,6 +466,10 @@ describe('a project others can open', () => {
     expect(await save({ shots: [KEPT[0], { mediaId: ROW_B, title: 'go kill yourself' }] })).toMatchObject({ ok: false, status: 400, body: { field: 'shotTitles' } });
     expect(await save({ title: 'go kill yourself' })).toMatchObject({ ok: false, status: 400, body: { field: 'title' } });
     expect(saves).toEqual([]);
+    // Nor a prompt, which anyone can take with the recipe.
+    const prompted = setUp({ ...shown, generations: [creation(GEN_A, { prompt: 'go kill yourself' }), creation(GEN_B)] });
+    expect(await prompted.save({ title: 'Part 1, renamed' })).toMatchObject({ ok: false, status: 400 });
+    expect(prompted.saves).toEqual([]);
   });
 
   it('is held to the listing rules while it is public, with the recipe it will have', async () => {
@@ -472,6 +481,15 @@ describe('a project others can open', () => {
       post: expect.objectContaining({ title: 'Part 1', visibility: 'public', hasMedia: true }),
       bundle: expect.objectContaining({ accessMode: 'free' }),
     }));
+    expect(saves).toEqual([]);
+    // One shared by link is listed nowhere.
+    const linked = setUp({ ...shown, dependencies: { getMarketplaceQualityErrorForPostBundle: quality } });
+    expect(await linked.save(withNew)).toMatchObject({ ok: true });
+  });
+
+  it('is not made public from a link with a creation an operator removed', async () => {
+    const { save, saves } = setUp({ ...shown, generations: [creation(GEN_A), creation(GEN_B, { moderation_removed_at: '2026-12-20T00:00:00Z' })] });
+    expect(await save({ visibility: 'public' })).toMatchObject({ ok: false, status: 400, body: { code: 'CREATION_TAKEN_DOWN_ELSEWHERE' } });
     expect(saves).toEqual([]);
   });
 
@@ -507,8 +525,11 @@ describe('the mature mark', () => {
     const { save, saves, resolved } = setUp({ project: mature });
     expect(await save({ shots: [KEPT[0]], isNsfw: false })).toMatchObject({ ok: true, body: { isNsfw: false } });
     expect(textsRead(resolved.checkPostContent)).toEqual([expect.objectContaining({ texts: [`prompt of ${GEN_A}`, 'The arrival'], minorsOnly: false })]);
-    // With the words that were read, whichever the save names.
     expect(saves[0]!.patch).toMatchObject({ is_nsfw: false, title: 'Part 1', body: null });
+    // With the words that were read, though an edit of the post names none.
+    const uncovered = setUp({ project: mature });
+    expect(await uncovered.edit({ isNsfw: false })).toMatchObject({ ok: true, body: { isNsfw: false } });
+    expect(uncovered.saves[0]!.patch).toEqual({ is_nsfw: false, title: 'Part 1', description: null, body: null, post_format: 'media' });
   });
 
   it('stays while the project holds a creation marked mature on its own post', async () => {
@@ -627,6 +648,26 @@ describe('the pages that draw it', () => {
     await save({ visibility: 'public' });
     expect(pages(resolved).refreshed[0]).toMatchObject({ arrived: true });
   });
+
+  // Opened in another tab while this save copied its files: read as private, it left no page to clear.
+  it('go at once when it was opened since it was read, and this save closes it', async () => {
+    const { save, resolved } = setUp();
+    resolved.savePostProjectAtomically.mockImplementationOnce(async ({ items }) => ({
+      postId: PROJECT, visibility: 'private', bundleId: 'bundle-1', bundleStatus: 'published', mediaIds: items.map(() => CUT),
+      before: { visibility: 'public' as never, isNsfw: false },
+    }));
+    expect(await save()).toMatchObject({ ok: true });
+    expect(pages(resolved)).toEqual({ expired: 1, refreshed: [] });
+  });
+
+  it('and everything else a save leaves to do never make it a failure', async () => {
+    const failing = () => vi.fn(async () => { throw new Error('unreachable'); });
+    const { save, saves } = setUp({ project: { visibility: 'public' }, dependencies: {
+      replacePostSourceTools: failing(), removeQueuedPostMediaPublicCopies: failing(), syncPostMediaPublicCopies: failing(), invalidateShowcaseFeedAndRefreshPostPages: failing(),
+    } });
+    expect(await save({ shots: [KEPT[0]] })).toMatchObject({ ok: true, body: { success: true } });
+    expect(saves).toHaveLength(1);
+  });
 });
 
 // The final cut has no picture and no feed copy until the repair sweep makes them, and a shot that
@@ -727,6 +768,7 @@ describe('a save that is not for this project as it stands', () => {
     expect(await save({ shots, base: [BASE[0], BASE[2], BASE[1]] })).toMatchObject(changed);
     expect(await save({ shots, base: [BASE[0], { mediaId: ROW_A, title: 'The door' }, BASE[2]] })).toMatchObject(changed);
     expect(await save({ shots, base: undefined })).toMatchObject(changed);
+    expect(await save({ shots, base: [BASE[0], { title: 'names no row' }, null] })).toMatchObject(changed);
     expect(await save({ shots: [{ mediaId: uuid('7'), title: null }] })).toMatchObject(changed);
     // The final cut is no shot.
     expect(await save({ shots: [{ mediaId: CUT, title: null }] })).toMatchObject(changed);
@@ -751,6 +793,26 @@ describe('a save that is not for this project as it stands', () => {
     expect(copied).toHaveLength(2);
     expect(removed).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it('takes back what it copied when another of its files cannot be', async () => {
+    const { save, saves, copied, removed } = setUp();
+    uploads.finalize.mockImplementation(async () => { throw new Error('storage is away'); });
+    expect(await save({ shots: [...KEPT, ADDED], finalCut: STAGED })).toMatchObject({ ok: false, status: 500 });
+    expect(copied).toHaveLength(1);
+    expect(removed).toEqual(copied);
+    expect(saves).toEqual([]);
+  });
+
+  it('is counted with the creator’s other saves', async () => {
+    const limited = new BackendRateLimitError({ scope: 'post_mutation', retryAfterSeconds: 30, message: 'Slow down.' } as never);
+    vi.mocked(enforceBackendRateLimit).mockRejectedValueOnce(limited);
+    const { save, saves } = setUp();
+    expect(await save()).toEqual({ ok: false, rateLimitError: limited });
+    expect(enforceBackendRateLimit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ...POST_MUTATION_RATE_LIMIT, key: OWNER }));
+    vi.mocked(enforceBackendRateLimit).mockRejectedValueOnce(new Error('fetch failed'));
+    expect(await save()).toMatchObject({ ok: false, status: 500 });
+    expect(saves).toEqual([]);
   });
 
   it('finds no project in someone else’s, an ordinary post, or a post that is not there', async () => {
@@ -800,7 +862,10 @@ describe('an edit of the post', () => {
     ['a paid one', { resourceBundle: { ...echo.resourceBundle, accessMode: 'paid', priceUsdCents: 500 } }, 'A post of several creations shares a free recipe for now.', 'resourceBundle'],
     ['another free one', { resourceBundle: { ...echo.resourceBundle, resources: { ...echo.resourceBundle.resources, items: [] } } }, expect.stringContaining('its own editor'), 'resourceBundle'],
     ['a picture beside its cover', { mediaItems: [...echo.mediaItems, { storagePath: 'x' }] }, expect.stringContaining('its own editor'), 'mediaItems'],
+    ['another preview text', { resourceBundle: { ...echo.resourceBundle, previewText: 'Ask me for it.' } }, expect.stringContaining('its own editor'), 'resourceBundle'],
+    ['a recipe without its Remix', { resourceBundle: { ...echo.resourceBundle, resources: { ...echo.resourceBundle.resources, allowRemix: false } } }, expect.stringContaining('its own editor'), 'resourceBundle'],
     ['another cover', { mediaItems: [{ existingId: ROW_A, mediaKey: 'media-1' }] }, expect.stringContaining('its own editor'), 'mediaItems'],
+    ['its cover under another key', { mediaItems: [{ existingId: CUT, mediaKey: 'media-1' }] }, expect.stringContaining('its own editor'), 'mediaItems'],
     ['no media', { mediaItems: null }, expect.stringContaining('its own editor'), 'mediaItems'],
   ])('is refused for %s', async (_name, sent, error, field) => {
     const { edit, saves } = setUp();
@@ -840,7 +905,7 @@ describe('a request that is no project', () => {
   it('is refused for its shots', async () => {
     const { save, saves } = setUp();
     const refused = { ok: false, status: 400, body: { code: 'PROJECT_SHOTS_COUNT' } };
-    const many = Array.from({ length: 51 }, () => ({ mediaId: ROW_A, title: null }));
+    const many = Array.from({ length: 51 }, (_, index) => ({ generationId: `${uuid('f').slice(0, -2)}${index + 10}`, title: null }));
     for (const shots of [undefined, [], many, [KEPT[0], KEPT[0]], [null], [{ title: 'no id' }], [{ mediaId: 'nope' }]]) {
       expect(await save({ shots })).toMatchObject(refused);
     }

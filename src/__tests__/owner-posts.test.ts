@@ -762,6 +762,13 @@ describe('owner posts', () => {
       projectReads.cover = { ...projectReads.cover, creation: { generationId: 'gen-1' } };
       expect(await kinds()).toEqual(['prompt', 'remix']);
       expect(projectReads.anchors).toHaveBeenCalledWith([]);
+
+      // The list reads each cover alone, and the editor of one reads all of it.
+      const { getOwnerPostDetail } = await import('@/lib/owner-posts');
+      const { loadPostMediaItemsMap } = await import('@/lib/post-media');
+      expect(vi.mocked(loadPostMediaItemsMap).mock.lastCall!.slice(1)).toEqual([['project-listing']]);
+      await getOwnerPostDetail('project-listing', 'user-1');
+      expect(vi.mocked(loadPostMediaItemsMap).mock.lastCall!.slice(1)).toEqual([['project-listing'], { wholeProjects: true }]);
     });
 
     // Recipe reading review B3: a recipe whose creator shares the creation's

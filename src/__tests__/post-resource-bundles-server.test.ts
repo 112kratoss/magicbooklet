@@ -54,6 +54,7 @@ let generationInputRows: Array<{
   metadata: Record<string, unknown> | null;
 }>;
 let viewerHasPurchased: boolean;
+let purchasedBy: string;
 let bundlePresenceError: unknown;
 let postRow: Record<string, unknown> | null;
 // Fails every list read of posts (the recipe's own post lookup among them).
@@ -156,7 +157,7 @@ vi.mock('@/lib/server-helpers', () => ({
       if (name === 'get_purchased_post_resource_bundle_revision') {
         // The projection is buyer-scoped; returning nothing for anyone else is
         // what the SQL does too.
-        const isBuyer = args.p_buyer_user_id === 'buyer-1';
+        const isBuyer = args.p_buyer_user_id === purchasedBy;
         return { data: isBuyer && purchasedRevisionRow ? [purchasedRevisionRow] : [], error: null };
       }
       // Nobody in these fixtures has revealed an NSFW post.
@@ -709,6 +710,7 @@ describe('post resource bundle server access', () => {
       sort_order: 0,
       metadata: {},
     }];
+    purchasedBy = 'buyer-1';
     viewerHasPurchased = false;
     bundlePresenceError = null;
     postListReadError = null;
@@ -3041,9 +3043,9 @@ describe('post resource bundle server access', () => {
       purchasedRevisionRow = editedRevision;
       bundleRow = { ...(bundleRow as BundleRow), prompt_text: 'the prompt of a shot added in private', title: 'A new name' };
       const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
-      const read = async (post: Record<string, unknown>) => {
+      const read = async (post: Record<string, unknown>, viewerUserId = 'buyer-1') => {
         postRow = { ...(postRow as Record<string, unknown>), ...post };
-        const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'buyer-1' });
+        const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId });
         return {
           prompt: detail?.resources?.promptText, title: detail?.title, pinned: Boolean(detail?.purchasedRevision),
           items: detail?.lockedPreview.itemPreviews.map((item) => item.id),
@@ -3053,6 +3055,10 @@ describe('post resource bundle server access', () => {
         prompt: 'THE PROMPT THEY PAID FOR', title: 'Launch hook recipe', pinned: false, items: ['item-1'],
       });
       const asItStands = { prompt: 'the prompt of a shot added in private', title: 'A new name', pinned: true };
+      // Its creator may hold an unlock too: one their guest identity took before they signed up.
+      purchasedBy = 'owner-1';
+      expect(await read({}, 'owner-1')).toMatchObject(asItStands);
+      purchasedBy = 'buyer-1';
       expect(await read({ visibility: 'public', is_project: true })).toMatchObject(asItStands);
       expect(await read({ visibility: 'private', is_project: false })).toMatchObject(asItStands);
     });

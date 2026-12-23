@@ -3918,7 +3918,7 @@
         ]
       },
       "project": {
-        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId); a final cut that cannot be used is refused with field finalCut, so the client asks for the file again. The recipe is free and holds every shot's exact prompt, named by its shot. A project is dated the day it is first public or shared by link, once: createdAt moves then and never again. Every list, and an unlock's row, answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it; an unlock's detail answers every item in mediaItems, for the recipe names them.",
+        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId); a final cut that cannot be used is refused with field finalCut, so the client asks for the file again. The recipe is free and holds every shot's exact prompt, named by its shot. A project is dated the day it is first public or shared by link, once: createdAt moves then and never again. Every list, and an unlock's row, answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it (creationDeleted in its place where that creation has been deleted, and neither where it is archived); an unlock's detail answers every item in mediaItems, for the recipe names them.",
         "request": {
           "project": "true",
           "generationIds": "[\"gen-1\",\"gen-2\"]",
@@ -4091,7 +4091,21 @@
       "path": "/api/posts/creation-draft",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again.",
+      "rule": "What a composer draws of a post of several creations before it is published (multi-creation posts, owner 2026-12-22): the creations named in generationIds (2 to 5 different ids, comma separated, the account's own), in the order asked, each with a picture where it has one, its kind and the creation as a post's media item names it, the title suggested from their models, and isNsfw, true where one of them is marked mature on its own post (the post made of them is then mature whatever its create sends). Read through the publish's own checks, so a creation the publish would refuse is refused here in the publish's words, status and code (a 404 for a creation that is gone or someone else's, a 400 for the rest); a read that failed answers 500, which a composer offers to try again. With project=1 it reads for a project's editor (owner 2026-12-23): 1 to 50 ids, and a creation a project cannot hold is left out instead of refusing the rest, named in leftOut (generationId; name, null for one that is gone or someone else's; and the publish's own code and words, in error); leftOut is there only where something was left out.",
+      "project": {
+        "query": {
+          "project": "1",
+          "generationIds": "gen-1,gen-3"
+        },
+        "leftOut": [
+          {
+            "generationId": "gen-3",
+            "name": "The bell before the ring",
+            "code": "CREATION_ITEM_REMIX_OF_OTHERS",
+            "error": "A remix of someone else’s post cannot go in a post with other creations. Publish it on its own, so its original is credited."
+          }
+        ]
+      },
       "query": {
         "generationIds": "gen-1,gen-2"
       },

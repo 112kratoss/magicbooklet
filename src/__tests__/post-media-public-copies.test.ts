@@ -434,14 +434,16 @@ describe('removeQueuedPostMediaPublicCopies', () => {
   });
 
   it('takes the rest of a page down where one of its copies fails, and then says so', async () => {
-    const { client, state } = fakeDatabase({ queue: [due(ORIGINAL_COPY, 2), due(PREVIEW_COPY)] });
+    // More than go at once, or the rest would be on their way before the first one fails.
+    const rest = Array.from({ length: 20 }, (_, index) => `public-posts/${POST}/shot-${String(index).padStart(2, '0')}/a.mp4`);
+    const { client, state } = fakeDatabase({ queue: [due(ORIGINAL_COPY, 2), ...rest.map((path) => due(path))] });
     const rpc = client.rpc as unknown as ReturnType<typeof vi.fn>;
     const answer = rpc.getMockImplementation() as (name: string, args: Record<string, unknown>) => Promise<unknown>;
     rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => (
       args.p_copy_path === ORIGINAL_COPY ? { data: null, error: new Error('the database is down') } : answer(name, args)
     ));
     await expect(removeQueuedPostMediaPublicCopies(client, { postId: POST, now })).rejects.toThrow('the database is down');
-    expect(state.removed).toEqual([`showcase_media/${PREVIEW_COPY}`]);
+    expect([...state.removed].sort()).toEqual(rest.map((path) => `showcase_media/${path}`));
     expect([...state.queue.keys()]).toEqual([ORIGINAL_COPY]);
   });
 

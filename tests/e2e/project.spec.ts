@@ -10,8 +10,9 @@ import project from './fixtures/project-post.json';
 // save bar), a finger that drags instead of scrolling, the open shot in the address with Back closing
 // it, and nothing wider than a phone.
 //
-// The editor reads everything from the browser, answered here. The page is read by the server, which
-// support/supabase-server-stub.cjs answers from fixtures/project-post.json.
+// A new project's editor reads everything from the browser, answered here. The page, and the project
+// an editor opens on, are read by the server, which support/supabase-server-stub.cjs answers from
+// fixtures/project-post.json.
 
 const COLD_PAGE = { timeout: 45_000 };
 test.describe.configure({ timeout: 150_000 });
@@ -149,6 +150,50 @@ test.describe('making a project', () => {
     expect(field('project')).toBe('true');
     expect(JSON.parse(field('generationIds')!)).toEqual([ids[0], ...ids.slice(2), ids[1]]);
     expect(field('visibility')).toBe('private');
+  });
+
+  // What the server read is what the save is made from, and one request carries the whole edit.
+  test('an edit is sent whole, and made from the project as it was opened', async ({ page }) => {
+    const { own } = project;
+    const row = (number: number) => page.locator('[data-shot-row]').nth(number - 1);
+    const edits: unknown[] = [];
+    await page.route(`**/api/posts/${own.post.id}/project`, (route) => {
+      edits.push([route.request().method(), route.request().postDataJSON()]);
+      return json(route, { success: true, postId: own.post.id, showcasePath: null, visibility: 'private', isNsfw: false });
+    });
+    await page.route(`**/api/posts/${own.post.id}`, (route) => { edits.push('the words alone'); return route.abort(); });
+    await page.goto(`/post/${own.post.id}/edit`);
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue(own.post.title, COLD_PAGE);
+    await expect(page.locator('[data-shot-row]')).toHaveCount(own.shotCount);
+    await expect(row(2).locator('[data-shot-title]')).toHaveValue('The crowd waits');
+
+    // The last shot leads, the third is named and the first leaves; so does the cut, for good.
+    const third = row(3).locator('[data-shot-title]');
+    await expect(async () => {
+      if (await third.inputValue() !== 'The crowd waits') await page.getByTestId('project-reverse').click({ timeout: 2_000 });
+      await expect(third).toHaveValue('The crowd waits', { timeout: 2_000 });
+    }).toPass(COLD_PAGE);
+    await row(1).locator('[data-shot-title]').fill('The bell');
+    await row(4).getByRole('button', { name: /^Remove/ }).click();
+    await page.getByTestId('project-final-cut').getByRole('button', { name: 'Remove final cut' }).click();
+    await title.fill('Round one, cut');
+    await page.getByTestId('project-save').click();
+    await expect(page).toHaveURL(/\/creations\?view=posts/, COLD_PAGE);
+
+    const id = (number: number) => `e2e-own-shot-0${number}`;
+    expect(edits).toEqual([['PUT', {
+      base: [
+        { mediaId: 'e2e-own-cut', title: null }, { mediaId: id(1), title: null }, { mediaId: id(2), title: 'The crowd waits' },
+        { mediaId: id(3), title: null }, { mediaId: id(4), title: null },
+      ],
+      shots: [{ mediaId: id(4), title: 'The bell' }, { mediaId: id(3), title: null }, { mediaId: id(2), title: 'The crowd waits' }],
+      finalCut: null,
+      title: 'Round one, cut',
+      body: own.post.body,
+      visibility: 'private',
+      isNsfw: false,
+    }]]);
   });
 
   test.describe('on a phone', () => {
