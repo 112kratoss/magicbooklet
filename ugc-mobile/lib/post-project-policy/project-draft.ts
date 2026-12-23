@@ -12,6 +12,7 @@ import {
   PROJECT_WORDS,
   type ProjectBaseItem,
   type ProjectEditBody,
+  type ProjectRole,
   type ProjectShotEdit,
 } from './post-project-policy';
 
@@ -37,6 +38,78 @@ export interface ProjectDraftShot {
   isMature?: boolean;
   /** Its creation was deleted (`mediaItems[n].creationDeleted`). */
   isDeleted?: boolean;
+}
+
+/** A creation as the server's draft reads it (`GET /api/posts/creation-draft?project=1`), as far as a shot needs. */
+interface DraftCreation {
+  generationId: string;
+  mediaKind: 'image' | 'video';
+  previewUrl: string | null;
+  width?: number | null;
+  height?: number | null;
+  isNsfw?: boolean;
+  creation: PostMediaCreation;
+}
+
+/** A creation as a shot not saved yet. */
+export function draftShot(item: DraftCreation): ProjectDraftShot {
+  return {
+    key: item.generationId,
+    mediaId: null,
+    generationId: item.generationId,
+    title: '',
+    mediaKind: item.mediaKind,
+    previewUrl: item.previewUrl,
+    width: item.width ?? null,
+    height: item.height ?? null,
+    creation: item.creation,
+    isMature: item.isNsfw === true,
+  };
+}
+
+/** A media item of the owner's read of a project, as far as its editor needs. */
+interface SavedMedia {
+  id: string;
+  mediaKind: 'image' | 'video';
+  url: string;
+  previewUrl?: string | null;
+  displayUrl?: string | null;
+  width?: number | null;
+  height?: number | null;
+  projectRole?: ProjectRole;
+  shotTitle?: string;
+  creation?: PostMediaCreation;
+  creationDeleted?: true;
+}
+
+/** A shot the project has (`projectShots`). */
+export function savedShot(item: SavedMedia): ProjectDraftShot {
+  return {
+    key: item.id,
+    mediaId: item.id,
+    generationId: item.creation?.generationId ?? null,
+    title: item.shotTitle ?? '',
+    mediaKind: item.mediaKind,
+    previewUrl: item.previewUrl ?? (item.mediaKind === 'image' ? item.displayUrl ?? item.url : null),
+    width: item.width ?? null,
+    height: item.height ?? null,
+    creation: item.creation ?? null,
+    ...(item.creationDeleted ? { isDeleted: true } : {}),
+  };
+}
+
+/** The final cut of a project, read from the cover its lists show, or null where a shot is the cover. */
+export function savedFinalCut<T extends { projectRole?: ProjectRole }>(mediaItems: readonly T[] | null | undefined): T | null {
+  const cover = mediaItems?.[0];
+  return cover?.projectRole === 'final_cut' ? cover : null;
+}
+
+/** The project a save is made on (`ProjectEditBody.base`), as its editor read it. */
+export function projectBase(finalCut: { id: string } | null, shots: readonly { id: string; shotTitle?: string }[]): ProjectBaseItem[] {
+  return [
+    ...(finalCut ? [{ mediaId: finalCut.id, title: null }] : []),
+    ...shots.map((shot) => ({ mediaId: shot.id, title: shot.shotTitle ?? null })),
+  ];
 }
 
 /**
@@ -108,6 +181,37 @@ export function isSameShots(left: readonly ProjectDraftShot[], right: readonly P
     shot.key === right[index]!.key && normalizeShotTitle(shot.title) === normalizeShotTitle(right[index]!.title)
   ));
 }
+
+/** What a save still waits for, or null once it can go. */
+export function projectMissing(draft: {
+  shotCount: number;
+  isNamed: boolean;
+  /** How far the final cut's upload is, null once none is under way. */
+  uploaded: number | null;
+  /** Its file is neither the project's own nor staged. */
+  cutFailed: boolean;
+}): string | null {
+  if (draft.shotCount === 0) return 'Add at least one shot';
+  if (!draft.isNamed) return 'Give it a title';
+  if (draft.uploaded !== null) return `Uploading the final cut · ${draft.uploaded}%`;
+  return draft.cutFailed ? 'The final cut did not upload' : null;
+}
+
+/** Asked before an editor with unsaved changes is left. */
+export const LEAVE_PROJECT = {
+  title: 'Leave this project?',
+  message: 'Your changes haven’t been saved and will be lost.',
+  confirmLabel: 'Leave without saving',
+  cancelLabel: 'Keep editing',
+} as const;
+
+/** Asked while a save is on its way: it goes on without the editor. */
+export const LEAVE_WHILE_SAVING = {
+  title: 'Leave while it saves?',
+  message: 'This project is still being saved, and leaving won’t stop that.',
+  confirmLabel: 'Leave',
+  cancelLabel: 'Stay',
+} as const;
 
 const REACH: Record<ProjectVisibility, number> = { private: 0, unlisted: 1, public: 2 };
 

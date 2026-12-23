@@ -40,7 +40,7 @@ import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { getShowcasePlaybackUrl } from '@/lib/showcase-media';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
-import { PostTogetherBar, PostTogetherSwitch, PostTogetherTileMark, postTogetherTileLabel } from '@/components/post-together';
+import { POST_TOGETHER_BAR_ROOM, PostTogetherBar, PostTogetherSwitch, PostTogetherTileMark, postTogetherTileLabel } from '@/components/post-together';
 import { PushOfferCard } from '@/components/push-offer-card';
 import { Reveal } from '@/components/reveal';
 import { ProfileGridSkeleton } from '@/components/skeleton';
@@ -57,7 +57,7 @@ import { isClaimedProfileUsername } from '@/lib/edit-profile-form';
 import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
 import { haptic } from '@/lib/haptics';
 import { MULTI_CREATION_MIN_ITEMS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
+import { newProjectHref, postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { formatOutputCount, immersiveViewerHref, profileMediaFeedHref, textPostViewerHref } from '@/lib/immersive-preview-view-model';
 import { MotionView, usePressMotion } from '@/lib/motion';
@@ -676,14 +676,15 @@ export function ProfileDashboard({
   // Said once the guest has something to keep, so it never names an empty grid;
   // failed runs wait under their own chip.
   const guestHasCreations = allCreationCards.length > 0 || renderingCreations.length > 0;
-  // "Post together" (owner, 2026-12-22): offered to an account looking at its finished creations,
-  // once two of them can go in a post. A guest has no posts, and Failed and Archived hold none.
+  // Select, for a post of several or a project (owner, 2026-12-22 and 2026-12-23): offered to an
+  // account looking at its finished creations, once two of them can go in a post. A guest has no
+  // posts, and Failed and Archived hold none.
   const postTogetherOffered = Boolean(user)
     && activeTab === 'Creations'
     && creationsScope === 'active'
     && activeCreationCards.filter((card) => !card.postTogetherRefusal).length >= MULTI_CREATION_MIN_ITEMS;
   const scopeControl = activeTab === 'Creations' ? (
-    // The filter, and at the row's end the way to post several creations together.
+    // The filter, and at the row's end the way to choose several creations.
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <ProfileMediaScopeControl
@@ -1096,7 +1097,8 @@ function ProfileMediaList({
         contentContainerStyle={{
           paddingTop: topInset + 12,
           paddingHorizontal: gridLayout.listPadding,
-          paddingBottom: contentBottomPadding + 20,
+          // Clear of the bar that floats over the grid while creations are being chosen.
+          paddingBottom: contentBottomPadding + 20 + (postTogether ? POST_TOGETHER_BAR_ROOM : 0),
         }}
       />
       </BookPullArea>
@@ -1115,6 +1117,7 @@ function ProfileMediaList({
             // the post, so Back from it returns to them (`post-together-selection`).
             router.push(postTogetherHref(postTogether.ids) as never);
           }}
+          onProject={() => router.push(newProjectHref(postTogether.ids) as never)}
         />
       ) : null}
     </View>

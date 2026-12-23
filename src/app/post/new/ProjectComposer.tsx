@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownUp, ArrowLeft, Layers, Loader2, Plus, X } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
-import { pushToast, type ConfirmationRequest } from '@/components/feedback-state';
+import { pushToast } from '@/components/feedback-state';
 import { forgetCreationsWorkspaceCache, isStudioPath } from '@/lib/creations-workspace-cache';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
@@ -29,9 +29,13 @@ import {
 } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 import {
   creationRefusalLine,
+  draftShot,
   isSameShots,
+  LEAVE_PROJECT,
+  LEAVE_WHILE_SAVING,
   leftOutLines,
   projectEditBody,
+  projectMissing,
   projectSubmitLabel,
   type LeftOutCreation,
   type ProjectDraftShot,
@@ -53,7 +57,6 @@ import {
 } from './composer-parts';
 import ProjectFinalCut from './ProjectFinalCut';
 import ProjectShotList from './ProjectShotList';
-import { draftShot } from './project-shot-drafts';
 import { finalCutOfSave, useFinalCut, type SavedFinalCut } from './useFinalCut';
 
 /**
@@ -91,22 +94,6 @@ const sameWords = (left: Words, right: Words) => (
   && left.visibility === right.visibility
   && left.isNsfw === right.isNsfw
 );
-
-const LEAVE_PROJECT: ConfirmationRequest = {
-  title: 'Leave this project?',
-  message: 'Your changes haven’t been saved and will be lost.',
-  confirmLabel: 'Leave without saving',
-  cancelLabel: 'Keep editing',
-  tone: 'danger',
-};
-
-/** Asked while a save is on its way: it goes on without the page. */
-const LEAVE_WHILE_SAVING: ConfirmationRequest = {
-  title: 'Leave while it saves?',
-  message: 'This project is still being saved, and leaving won’t stop that.',
-  confirmLabel: 'Leave',
-  cancelLabel: 'Stay',
-};
 
 const UNREACHED = 'Could not reach the server. Check your connection and try again.';
 const POSTS_IN_STUDIO = '/creations?view=posts';
@@ -175,7 +162,7 @@ export default function ProjectComposer({
   const isDirty = finalCut.changed || !isSameShots(shots, opened.shots) || !sameWords(words, opened.words);
   const { leave } = useLeaveGuard({
     isDirty: isDirty && !done,
-    question: saving ? LEAVE_WHILE_SAVING : LEAVE_PROJECT,
+    question: saving ? LEAVE_WHILE_SAVING : { ...LEAVE_PROJECT, tone: 'danger' },
     historyKey: 'projectComposerLeaveGuard',
   });
 
@@ -242,16 +229,12 @@ export default function ProjectComposer({
 
   // ─── The save ──────────────────────────────────────────────────────────────
   const cutOfSave = finalCutOfSave(finalCut.cut);
-  const uploaded = finalCut.isReading ? 0 : finalCut.cut?.status === 'uploading' ? finalCut.cut.percent : null;
-  const missing = shots.length === 0
-    ? 'Add at least one shot'
-    : titleIsTooShort(words.title)
-      ? 'Give it a title'
-      : uploaded !== null
-        ? `Uploading the final cut · ${uploaded}%`
-        : cutOfSave === undefined
-          ? 'The final cut did not upload'
-          : null;
+  const missing = projectMissing({
+    shotCount: shots.length,
+    isNamed: !titleIsTooShort(words.title),
+    uploaded: finalCut.isReading ? 0 : finalCut.cut?.status === 'uploading' ? finalCut.cut.percent : null,
+    cutFailed: cutOfSave === undefined,
+  });
   // One of the creations is marked mature on its own post: the project is while it holds it, whatever is sent.
   const matureShots = shots.some((shot) => shot.isMature);
   const isMature = words.isNsfw || matureShots;

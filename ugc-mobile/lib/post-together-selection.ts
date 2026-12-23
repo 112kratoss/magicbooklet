@@ -1,11 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { MULTI_CREATION_MAX_ITEMS } from './multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_MAX_SHOTS } from './post-project-policy/post-project-policy';
 
 /**
- * The library's "Post together" (owner, 2026-12-22): while it is on, a creation's tile chooses
- * instead of opening, numbered in the order chosen, which is the order the post shows them in.
- * Two to five go in a post (`multi-creation-post-policy`); the server checks each again at publish.
+ * The library's choosing of several creations (owner, 2026-12-22 and 2026-12-23): while it is on,
+ * a creation's tile chooses instead of opening, numbered in the order chosen, which is the order
+ * they are shown in. Two to five can go in one post (`multi-creation-post-policy`), up to fifty in
+ * a project (`post-project-policy`); the server checks each again at publish.
  *
  * The picks are kept outside the library's screen, so they are still there when the composer is
  * left by Back (changing one pick is not choosing them all again). They end on Cancel, when the
@@ -15,7 +16,7 @@ import { MULTI_CREATION_MAX_ITEMS } from './multi-creation-post-policy/multi-cre
 /** The ids after a press on one: taken out if chosen, added at the end while there is room. */
 export function togglePostTogetherId(ids: readonly string[], id: string): string[] {
   if (ids.includes(id)) return ids.filter((chosen) => chosen !== id);
-  return ids.length < MULTI_CREATION_MAX_ITEMS ? [...ids, id] : [...ids];
+  return ids.length < PROJECT_MAX_SHOTS ? [...ids, id] : [...ids];
 }
 
 /** 1 for the first chosen, 2 for the second…; null for a creation not chosen. */
@@ -27,6 +28,16 @@ export function postTogetherPosition(ids: readonly string[], id: string): number
 /** The composer on the chosen creations, in the order chosen. */
 export function postTogetherHref(ids: readonly string[]): string {
   return `/post/together?generationIds=${ids.map(encodeURIComponent).join(',')}`;
+}
+
+/** A new project of the chosen creations, in the order chosen; an empty one on none. */
+export function newProjectHref(ids: readonly string[] = []): string {
+  return ids.length > 0 ? `/post/project?generationIds=${ids.map(encodeURIComponent).join(',')}` : '/post/project';
+}
+
+/** The editor of a project that exists. */
+export function editProjectHref(postId: string): string {
+  return `/post/project?postId=${encodeURIComponent(postId)}`;
 }
 
 export interface PostTogetherSelection {
@@ -85,7 +96,7 @@ export function usePostTogetherSelection(): PostTogetherSelection {
       start: startPostTogether,
       cancel: clearPostTogetherSelection,
       toggle: togglePostTogether,
-      canAdd: state.ids.length < MULTI_CREATION_MAX_ITEMS,
+      canAdd: state.ids.length < PROJECT_MAX_SHOTS,
     }),
     [state],
   );

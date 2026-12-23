@@ -3,29 +3,29 @@ import { Pressable, Text, View } from 'react-native';
 
 import { hexWithAlpha } from '@/lib/eased-fade';
 import {
-  MULTI_CREATION_MAX_ITEMS,
   MULTI_CREATION_WORDS,
   multiCreationSelectionState,
 } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_WORDS, projectSelectionState } from '@/lib/post-project-policy/post-project-policy';
 import type { PostTogetherSelection } from '@/lib/post-together-selection';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
 /**
- * The library's "Post together" (owner, 2026-12-22), in three parts: the switch beside the
- * creations' filter, the mark on each tile while selecting, and the bar along the bottom that
- * says how many are chosen and opens the composer on them.
+ * The library's choosing of several creations (owner, 2026-12-22 and 2026-12-23), in three parts:
+ * the switch beside the creations' filter, the mark on each tile while selecting, and the bar along
+ * the bottom that says how many are chosen and opens a post of them or a project.
  */
 
-/** The switch: "Post together", or Cancel while selecting. */
+/** The switch: Select, or Cancel while selecting. */
 export function PostTogetherSwitch({ selection }: { selection: PostTogetherSelection }) {
   const theme = useAppTheme();
-  const label = selection.active ? MULTI_CREATION_WORDS.cancel : MULTI_CREATION_WORDS.postTogether;
+  const label = selection.active ? MULTI_CREATION_WORDS.cancel : PROJECT_WORDS.select;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={selection.active ? 'Cancel choosing creations' : MULTI_CREATION_WORDS.postTogether}
-      accessibilityHint={selection.active ? undefined : MULTI_CREATION_WORDS.selectHint}
+      accessibilityLabel={selection.active ? 'Cancel choosing creations' : 'Select creations'}
+      accessibilityHint={selection.active ? undefined : 'For one post, or a project'}
       accessibilityState={{ selected: selection.active }}
       testID="post-together-switch"
       onPress={selection.active ? selection.cancel : selection.start}
@@ -51,17 +51,20 @@ export function PostTogetherSwitch({ selection }: { selection: PostTogetherSelec
 }
 
 /**
- * The mark in a tile's corner while selecting: an empty ring, or the creation's number in the
- * post on coral. A creation that cannot go in such a post, and any other once five are chosen, is
- * veiled. Drawn over the picture, so its colours are the media's own; the tile is what is pressed.
+ * The mark in a tile's corner while selecting: an empty ring, or the creation's number on coral. A
+ * creation that cannot be chosen, and any other once a project is full, is veiled, over its reason
+ * where that is said. Drawn over the picture, so its colours are the media's own; the tile is what
+ * is pressed.
  */
-export function PostTogetherTileMark({ position, blocked }: { position: number | null; blocked: boolean }) {
+export function PostTogetherTileMark({ position, blocked, refusal = null }: { position: number | null; blocked: boolean; refusal?: string | null }) {
   const theme = useAppTheme();
   const chosen = position !== null;
   return (
     <View pointerEvents="none" testID="post-together-tile-mark" style={{ position: 'absolute', inset: 0 }}>
       {blocked ? (
-        <View style={{ position: 'absolute', inset: 0, backgroundColor: hexWithAlpha(mediaColors.mediaGround, 0.6) }} />
+        <View style={{ position: 'absolute', inset: 0, justifyContent: 'flex-end', padding: 6, backgroundColor: hexWithAlpha(mediaColors.mediaGround, 0.6) }}>
+          {refusal ? <Text numberOfLines={3} style={{ color: mediaColors.onMedia, ...appTheme.type.caption, fontWeight: '600' }}>{refusal}</Text> : null}
+        </View>
       ) : null}
       <View
         style={{
@@ -112,30 +115,38 @@ export function postTogetherTileLabel({
   refusal: string | null;
   full: boolean;
 }): string {
-  if (position !== null) return `${title}, number ${position} in the post. Double tap to take it out.`;
+  if (position !== null) return `${title}, number ${position}. Double tap to take it out.`;
   if (refusal) return `${title}. ${refusal}.`;
-  if (full) return `${title}. A post holds up to ${MULTI_CREATION_MAX_ITEMS} creations.`;
+  if (full) return `${title}. ${PROJECT_WORDS.selectFull}.`;
   return `Choose ${title}`;
 }
 
+/** The room the bar takes over the grid while something is chosen, for the rows behind it. */
+export const POST_TOGETHER_BAR_ROOM = 124;
+
 /**
- * The bar along the bottom while selecting: how many are chosen, Cancel, and Post together,
- * which opens the composer once two are. It floats over the grid, above the tab bar.
+ * The bar along the bottom while selecting: how many are chosen, Cancel, and the two ways on, each
+ * to its composer with them in this order. Post together is there for as many as one post holds, a
+ * project for any number; past five only the project is left. It floats over the grid, above the
+ * tab bar.
  */
 export function PostTogetherBar({
   count,
   bottom,
   onCancel,
   onPost,
+  onProject,
 }: {
   count: number;
   /** The room the tab bar takes at the bottom of the screen. */
   bottom: number;
   onCancel: () => void;
   onPost: () => void;
+  onProject: () => void;
 }) {
   const theme = useAppTheme();
-  const state = multiCreationSelectionState(count);
+  const { canPost } = multiCreationSelectionState(count);
+  const { canMake, hint } = projectSelectionState(count);
   return (
     <View
       pointerEvents="box-none"
@@ -143,73 +154,78 @@ export function PostTogetherBar({
     >
       <View
         accessibilityRole="toolbar"
-        accessibilityLabel={MULTI_CREATION_WORDS.postTogether}
+        accessibilityLabel={PROJECT_WORDS.selected}
         testID="post-together-bar"
         style={{
           width: '100%',
           maxWidth: 520,
-          flexDirection: 'row',
-          alignItems: 'center',
           gap: 4,
-          paddingLeft: 18,
-          paddingRight: 6,
-          paddingVertical: 6,
-          borderRadius: appTheme.radii.pill,
+          padding: 6,
+          borderRadius: appTheme.radii.xl + 6,
+          borderCurve: 'continuous',
           borderWidth: 1,
           borderColor: theme.colors.border,
           backgroundColor: theme.colors.panelSoft,
           ...theme.shadow.panel,
         }}
       >
-        <Text
-          accessibilityLiveRegion="polite"
-          numberOfLines={1}
-          style={{ flex: 1, minWidth: 0, color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '700', fontVariant: ['tabular-nums'] }}
-        >
-          {state.hint}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Cancel choosing creations"
-          onPress={onCancel}
-          style={({ pressed }) => ({
-            minHeight: appTheme.touch.compact,
-            justifyContent: 'center',
-            paddingHorizontal: 12,
-            opacity: pressed ? appTheme.opacity.pressed : 1,
-          })}
-        >
-          <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm, fontWeight: '700' }}>
-            {MULTI_CREATION_WORDS.cancel}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={MULTI_CREATION_WORDS.postTogether}
-          accessibilityState={{ disabled: !state.canPost }}
-          disabled={!state.canPost}
-          testID="post-together-continue"
-          onPress={onPost}
-          style={({ pressed }) => ({
-            minHeight: appTheme.touch.compact,
-            justifyContent: 'center',
-            paddingHorizontal: 18,
-            borderRadius: appTheme.radii.pill,
-            backgroundColor: state.canPost ? theme.colors.primaryFill : theme.colors.panel,
-            opacity: pressed ? appTheme.opacity.pressed : 1,
-          })}
-        >
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 12 }}>
           <Text
-            style={{
-              color: state.canPost ? theme.colors.onPrimary : theme.colors.faint,
-              ...appTheme.type.bodySm,
-              fontWeight: '800',
-            }}
+            accessibilityLiveRegion="polite"
+            numberOfLines={1}
+            style={{ flex: 1, minWidth: 0, color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '700', fontVariant: ['tabular-nums'] }}
           >
-            {MULTI_CREATION_WORDS.postTogether}
+            {hint}
           </Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel choosing creations"
+            onPress={onCancel}
+            style={({ pressed }) => ({
+              minHeight: appTheme.touch.compact,
+              justifyContent: 'center',
+              paddingHorizontal: 12,
+              opacity: pressed ? appTheme.opacity.pressed : 1,
+            })}
+          >
+            <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm, fontWeight: '700' }}>
+              {MULTI_CREATION_WORDS.cancel}
+            </Text>
+          </Pressable>
+        </View>
+        {canMake ? (
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {canPost ? <WayOn label={MULTI_CREATION_WORDS.postTogether} primary testID="post-together-continue" onPress={onPost} /> : null}
+            <WayOn label={PROJECT_WORDS.makeProject} primary={!canPost} testID="make-project" onPress={onProject} />
+          </View>
+        ) : null}
       </View>
     </View>
+  );
+}
+
+function WayOn({ label, primary, testID, onPress }: { label: string; primary: boolean; testID: string; onPress: () => void }) {
+  const theme = useAppTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      testID={testID}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flex: 1,
+        minHeight: appTheme.touch.compact,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 12,
+        borderRadius: appTheme.radii.pill,
+        backgroundColor: primary ? theme.colors.primaryFill : theme.colors.panel,
+        opacity: pressed ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      <Text numberOfLines={1} style={{ color: primary ? theme.colors.onPrimary : theme.colors.text, ...appTheme.type.bodySm, fontWeight: '800' }}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }

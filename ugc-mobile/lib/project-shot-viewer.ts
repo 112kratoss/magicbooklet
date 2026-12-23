@@ -28,6 +28,9 @@ export function shotSharePath(postId: string, index: number): string {
 
 let uncovered: ImmersivePreviewItem | null = null;
 
+/** How long a mature post stays uncovered, as on its own page (`NsfwPostNotice`). */
+export const UNCOVERED_PROJECT_MS = 10 * 60 * 1000;
+
 /**
  * A mature project's by-id read answers its cover alone, so what uncovered it goes to the shot by
  * hand, in memory: it is never kept in a cache, and leaving the app covers it again.
@@ -36,11 +39,14 @@ export function handOverUncoveredProject(item: ImmersivePreviewItem) {
   uncovered = item;
 }
 
-/** The project handed over for this post, once: a second visit goes through its page again. */
-export function takeUncoveredProject(postId: string): ImmersivePreviewItem | null {
-  const item = uncovered?.showcasePostId === postId ? uncovered : null;
+/** The project handed over for this post. */
+export function readUncoveredProject(postId: string): ImmersivePreviewItem | null {
+  return uncovered?.showcasePostId === postId ? uncovered : null;
+}
+
+/** The shots are closed: a second visit goes through the project's page again. */
+export function forgetUncoveredProject() {
   uncovered = null;
-  return item;
 }
 
 const TILE_GAP = 10;

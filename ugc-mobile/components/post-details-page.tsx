@@ -12,6 +12,7 @@ import { PostViewCountLine } from '@/components/post-view-count';
 import { ResourceAction } from '@/components/resource-action';
 import { ResourceKindRow } from '@/components/resource-kind-row';
 import { CreatorAvatar, IconButton, iconButtonMenuTrigger, Pill, PrimaryButton, SecondaryButton } from '@/components/ui';
+import { ProjectShots } from '@/components/project-shots';
 import { SaveHeart } from '@/components/save-heart';
 import { ViewerActionsMenu } from '@/components/viewer-actions-menu';
 import { NO_SIDE_INSETS, type SideInsets } from '@/lib/app-shell-layout';
@@ -22,6 +23,7 @@ import { SourceToolLogo } from '@/components/source-tool-logo';
 import { describeGenerationSetup, formatGenerationSetupLine } from '@/lib/generation-setup/generation-setup';
 import { creationItemLabel, MULTI_CREATION_WORDS, remixWithModelLabel, type PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { postCreations } from '@/lib/post-creations';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import {
@@ -59,6 +61,9 @@ const CREATOR_ROW_HEIGHT = 36;
  * Prompt section directly beneath it.
  */
 const DETAILS_TITLE_MAX_LINES = 6;
+
+/** The page's margin at each side, inside the window's own insets. */
+const PAGE_MARGIN = 22;
 
 /** Menu rows that open this page: left out of its own. */
 const DETAILS_PAGE_ACTIONS = ['view-details', 'view-shots'];
@@ -155,8 +160,10 @@ export function PostDetailsPage({
   const { query: resourceQuery, bundle, unlock } = usePostRecipe(item, active);
   // The creation's settings, under Made with: everyone's to see (owner, 2026-11-03).
   const generationSetup = usePostGenerationSetup(item, active);
+  // A project's shots stand on the page itself, each with its own Remix (owner, 2026-12-23).
+  const project = projectOfMedia(item.mediaItems);
   // The creations of a post that holds several; none for every other post.
-  const creations = postCreations(item.mediaItems);
+  const creations = project ? [] : postCreations(item.mediaItems);
 
   const bundleUnlock = useBundleUnlock({
     authReturnTo,
@@ -242,7 +249,7 @@ export function PostDetailsPage({
   // in a pill, where a bare "Remix" kind said it least clearly; only on a post
   // that has a Remix at all, since a legacy recipe on an upload can still
   // carry the stored flag.
-  const postRemixes = item.availableActions.includes('recreate') || item.availableActions.includes('unlock-remix');
+  const postRemixes = project !== null || item.availableActions.includes('recreate') || item.availableActions.includes('unlock-remix');
   const includesRemix = postRemixes && Boolean(bundle?.allowRemix ?? unlock?.allowRemix);
   const lockedKinds = includesRemix ? resourceKinds.filter((kind) => kind !== 'remix') : resourceKinds;
   const primaryAction = getDetailsPrimaryAction(item, { canAccess });
@@ -297,6 +304,7 @@ export function PostDetailsPage({
         {prepared && !prepared.isEmpty ? (
           <PostResourceBundleContent
             fileLoadingPath={fileLoadingPath}
+            itemsNameOutputs={project !== null}
             mediaItems={shownRevision?.mediaItems ?? item.mediaItems}
             onCopy={copyText}
             onError={setResourceError}
@@ -340,6 +348,7 @@ export function PostDetailsPage({
         ) : (
           <>
             <PostResourceBundleContent
+              itemsNameOutputs={project !== null}
               lockedPreview={bundle?.lockedPreview}
               mediaItems={item.mediaItems}
               resources={null}
@@ -391,8 +400,8 @@ export function PostDetailsPage({
         contentContainerStyle={{
           paddingTop: 8,
           paddingBottom: bottomInset + 36,
-          paddingLeft: 22 + sideInsets.left,
-          paddingRight: 22 + sideInsets.right,
+          paddingLeft: PAGE_MARGIN + sideInsets.left,
+          paddingRight: PAGE_MARGIN + sideInsets.right,
           gap: appTheme.spacing.panel,
         }}
         showsVerticalScrollIndicator={false}
@@ -619,6 +628,10 @@ export function PostDetailsPage({
             ) : null}
           </View>
         </View>
+        ) : null}
+
+        {actionsDrawn && project ? (
+          <ProjectShots active={active} item={item} width={width - PAGE_MARGIN * 2 - sideInsets.left - sideInsets.right} />
         ) : null}
 
         {actionsDrawn && initialSection === 'story' && captionText ? (

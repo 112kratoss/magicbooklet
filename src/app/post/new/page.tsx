@@ -16,7 +16,8 @@ import { composerHeading } from './composer-heading';
 import NewPostClient from './NewPostClient';
 import PostTogetherComposer from './PostTogetherComposer';
 import ProjectComposer from './ProjectComposer';
-import { draftShot } from './project-shot-drafts';
+
+import { draftShot } from '../../../../ugc-mobile/lib/post-project-policy/project-draft';
 
 type NewPostPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
