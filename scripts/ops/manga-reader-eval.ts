@@ -30,11 +30,13 @@ import { callAdvancedPromptEnhancer } from '../../src/lib/prompt-enhancer';
 import { type MangaBox, type MangaDirection, type MangaPanel, readMangaBoxes } from '../../src/lib/manga-page-reading';
 import {
   buildMangaReadingPrompt,
+  MANGA_DIRECTION_BUDGET_MS,
   MANGA_READER,
   MANGA_READING_SCHEMA,
   MANGA_WRITE_BUDGET_MS,
   mangaReadingBudgetMs,
   parseMangaReading,
+  readMangaScene,
   writeMangaScene,
 } from '../../src/lib/manga-to-anime-writer';
 import { StudioPicturesRefusedError } from '../../src/lib/studio-recipe';
@@ -269,16 +271,19 @@ async function main() {
   const url = argument('--write');
   if (url) {
     const startedAt = Date.now();
-    const scene = await writeMangaScene({
+    const input = {
       pageUrls: url.split(',').map((page) => (/^https?:/.test(page) ? page : pictureUrl({ file: '', path: page }))),
       note: argument('--note') ?? '',
       durationSeconds: Number(argument('--seconds') ?? 10),
       quality: '480p',
       opening: argument('--opening') === 'page' ? 'page' : 'panel',
       rewrite: null,
-      answerBy: Date.now() + WRITE_TIME_MS,
-    });
-    console.log(`written in ${((Date.now() - startedAt) / 1000).toFixed(1)}s\n`);
+    } as const;
+    // In two parts, each in time of its own, as a run writes it.
+    const begun = await readMangaScene({ ...input, answerBy: Date.now() + WRITE_TIME_MS });
+    const readIn = Date.now() - startedAt;
+    const scene = await writeMangaScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 });
+    console.log(`read in ${(readIn / 1000).toFixed(1)}s, directed and checked in ${((Date.now() - startedAt - readIn) / 1000).toFixed(1)}s\n`);
     console.log(JSON.stringify({ title: scene.title, aspectRatio: scene.aspectRatio, opening: scene.opening, reading: scene.reading, moments: scene.moments }, null, 2));
     console.log(`\n===== THE STORY =====\n${scene.scene}\n\n===== THE FIRST FRAME =====\n${scene.framePrompt || '(none)'}\n\n===== THE BRIEF =====\n${scene.brief}`);
     return;

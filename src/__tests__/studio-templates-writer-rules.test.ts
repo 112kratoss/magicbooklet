@@ -44,7 +44,9 @@ describe.each(STUDIO_RECIPES.map((recipe) => [recipe.id, recipe] as const))('the
 
   it('is told how to rename a cast, to replace real people, and to write nothing sexual', async () => {
     const ask = await castingAsk(recipe);
-    for (const rule of [...CAST_RULES, SOURCE_WORKS_RULE, NO_SEXUAL_CONTENT_RULE]) expect(ask).toContain(rule);
+    // A template may ask for more of a look than the studio's one sentence, never for less.
+    expect(ask).toMatch(/^- look: /m);
+    for (const rule of [...CAST_RULES.filter((rule) => !rule.startsWith('- look: ')), SOURCE_WORKS_RULE, NO_SEXUAL_CONTENT_RULE]) expect(ask).toContain(rule);
   });
 
   it('is told when the words asked for something sexual, or turns them down unasked', async () => {

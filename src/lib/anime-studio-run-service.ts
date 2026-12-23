@@ -520,11 +520,9 @@ function changesAfterWrite(row: AnimeStudioRunRow, scene: AnimeStudioScene): Ani
   const rewrite = row.pending_rewrite;
   const frameDropped = Boolean(previous.frameDropped) || scene.filmWithoutFrame === true;
   return {
-    renamed: scene.cast.filter((member) => member.sourceNames.length > 0).map((member) => member.screenName),
     // A photo left out of what is made has its person drawn as somebody else, whatever the cast says.
     realPeopleReplaced: Boolean(previous.realPeopleReplaced) || scene.withoutPictures === true
       || scene.cast.some((member) => member.realPerson),
-    softened: Boolean(previous.softened) || (rewrite?.level === 2),
     madeNonSexual: Boolean(previous.madeNonSexual) || row.idea_refused || rewrite?.refusal === 'prompt_gate',
     frameDropped,
     endFrameDropped: frameDropped && Boolean(row.given_end_frame),
@@ -547,9 +545,11 @@ async function settleWriterCharge(context: PassContext, row: AnimeStudioRunRow, 
 async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Outcome> {
   const now = context.deps.now();
   const recipe = recipeOf(row);
-  const budgetMs = writeBudgetOf(recipe);
+  // A write may take two parts: the first is stored `unfinished`, and is no scene of the run's yet.
+  const begun = row.scene?.unfinished ? row.scene : undefined;
+  const budgetMs = begun ? recipe.finishBudgetMs ?? writeBudgetOf(recipe) : writeBudgetOf(recipe);
   if (context.passEndsAt - now < budgetMs) return { patch: {}, continue: false, waitMs: 0 };
-  const firstWrite = !row.scene;
+  const firstWrite = !row.scene || begun !== undefined;
 
   let current = row;
   if (firstWrite && !current.writer_charge) {
@@ -613,6 +613,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       ...(pictureUrls.length ? { pictureUrls: pictureUrls.every((url) => url !== null) ? pictureUrls : [] } : {}),
       ideaRefused: current.idea_refused,
       rewrite,
+      ...(begun ? { begun } : {}),
       // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
       ...(rewrite ? { runHasFrame: Boolean(current.given_frame) || current.draws_frame === true } : {}),
       answerBy: now + budgetMs - 5_000,
@@ -635,6 +636,9 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     }
     return { patch: { write_try: tries }, continue: false, waitMs: WRITER_RETRY_MS };
   }
+
+  // The part done is kept, so a try at the rest that fails does not do it again.
+  if (scene.unfinished) return { patch: { scene, write_try: 0 }, continue: true };
 
   if (firstWrite) await settleWriterCharge(context, current, 'succeeded', scene.brief);
   // A photo of somebody real goes to each model once, and what began with them is not made with
@@ -1077,13 +1081,13 @@ export async function toAnimeStudioRunDto(
     return { generationId: id, url: ready ? await sign(client, generation!.output_url!, row.user_id) : null };
   };
   const changes: AnimeStudioChanges = {
-    renamed: row.changes?.renamed ?? [],
     realPeopleReplaced: row.changes?.realPeopleReplaced ?? false,
-    softened: row.changes?.softened ?? false,
     frameDropped: row.changes?.frameDropped ?? false,
     endFrameDropped: row.changes?.endFrameDropped ?? false,
     madeNonSexual: row.changes?.madeNonSexual ?? row.idea_refused,
   };
+  // A frame the studio drew for itself is nothing the person would miss: only one they gave is spoken of.
+  const frameDropped = recipe.words.frameDropped === undefined && !row.given_frame ? null : recipe.words.frameDropped;
   return {
     id: row.id,
     template: row.template,
@@ -1100,7 +1104,7 @@ export async function toAnimeStudioRunDto(
     rewritesUsed: row.rewrites_used,
     title: row.scene?.title ?? null,
     cast: (row.scene?.cast ?? []).map((member) => ({ screenName: member.screenName })),
-    changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, row.rewrites_used, recipe.words.frameDropped) : null,
+    changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, frameDropped) : null,
     failureMessage: row.status === 'failed' ? studioFailureWords(recipe, row.failure_reason ?? 'provider') : null,
     quotedCredits: row.quoted_credits,
     frame: await media(row.draws_frame ? row.frame_generation_id : null),

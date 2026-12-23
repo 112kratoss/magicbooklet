@@ -245,7 +245,8 @@ describe('writeStudioScene', () => {
     const again = await write({}, call, { runHasFrame: true, ...rewriteOf(stored) });
     expect(again.cast[0].screenName).toBe(filmedAs);
     expect(again.scene).toBe(`${filmedAs} waits on the step. THE LORD nods.`);
-    expect(call.mock.calls[1][1]).toContain(`Cast: ${filmedAs}: A white porcelain head.`);
+    // The same person whatever they are called, so with the look they were first given.
+    expect(call.mock.calls[1][1]).toContain(`Cast: ${filmedAs}: A porcelain head.`);
     expect([again.title, again.scene, again.brief, call.mock.calls[1][1]].join('\n')).not.toMatch(/teacup/i);
     // And the rewrite after that one, which is handed what this one stored.
     const third = writers({ ...CASTING, sourceWorks: [], cast: [{ sourceNames: [], screenName: 'THE TEACUP LORD', look: 'A porcelain head.', realPerson: false }], scene: 'THE TEACUP LORD waits. Teacup nods.' });

@@ -4,7 +4,6 @@ import { animeStudioChangeNote } from '../../ugc-mobile/lib/anime-studio-policy/
 import {
   addMangaPages,
   inPageNameOrder,
-  MANGA_FRAME_DROPPED,
   MANGA_MAX_PAGES,
   MANGA_PAGE_REFUSALS,
   MANGA_PAGES_HINT,
@@ -53,10 +52,10 @@ describe('the pages a person adds', () => {
 });
 
 describe('the template\'s words', () => {
-  it('says the film was made from the story when the coloured panel was dropped', () => {
-    const none = { renamed: ['THE RAIN SWORDSWOMAN'], realPeopleReplaced: false, softened: false, madeNonSexual: false };
-    expect(animeStudioChangeNote({ ...none, softened: true, frameDropped: true }, 2, MANGA_FRAME_DROPPED))
-      .toBe('We filmed the cast as THE RAIN SWORDSWOMAN after the model refused the names; softened a few details the model would not film; filmed it from your pages\' story alone, since the model would not use the coloured panel.');
+  it('says nothing of a coloured panel that was dropped, which was never the person\'s', () => {
+    const changes = { realPeopleReplaced: false, madeNonSexual: false, frameDropped: true };
+    expect(animeStudioChangeNote(changes, null)).toBeNull();
+    expect(animeStudioChangeNote({ ...changes, realPeopleReplaced: true }, null)).not.toMatch(/panel|frame/);
   });
 
   it('turns pages down under reasons the runs table takes, before anything is charged', () => {

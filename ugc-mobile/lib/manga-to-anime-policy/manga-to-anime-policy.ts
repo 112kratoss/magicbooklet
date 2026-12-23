@@ -27,8 +27,6 @@ export const MANGA_STAGES = {
   writing: 'Reading your pages',
   drawing: 'Colouring the first panel',
 } as const;
-/** The change note's part on a film made without its coloured panel, as it follows "We ". */
-export const MANGA_FRAME_DROPPED = 'filmed it from your pages\' story alone, since the model would not use the coloured panel';
 /** How a run ends without a clip, where the studio's words speak of an idea. */
 export const MANGA_FAILURES = {
   refused: 'The model refused every version of these pages we wrote. Try different pages. You were charged only for what was made.',

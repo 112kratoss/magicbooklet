@@ -5,13 +5,14 @@ vi.mock('server-only', () => ({}));
 import {
   ANIME_STUDIO_CASTING_SCHEMA,
   animeStudioEnhancerContext,
+  type AnimeStudioScene,
+  AnimeStudioWriterError,
   bannedNameReplacements,
   buildCastingSystemPrompt,
   findBannedNames,
   parseCastingAnswer,
   stripBannedNames,
   writeAnimeStudioScene,
-  type AnimeStudioScene,
 } from '@/lib/anime-studio-writer';
 
 // Same-shape stand-ins: the matchup the owner used as the template's example.
@@ -95,7 +96,20 @@ describe('buildCastingSystemPrompt', () => {
       .toContain('without any');
   });
 
-  it('asks a second rewrite to change costume details, and a real-person refusal for original faces', () => {
+  it('never asks a refused scene for other people, on either rewrite', () => {
+    // Owner, 2026-12-23: "the people pay for it for the exact person not anyone else".
+    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
+    for (const level of [1, 2] as const) {
+      const prompt = buildCastingSystemPrompt({
+        durationSeconds: 10, givenFrameUrl: null, ideaRefused: false,
+        rewrite: { level, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous },
+      });
+      expect(prompt).toContain('never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour');
+      expect(prompt).not.toMatch(/costume detail|original face, hair and outfit\.$/m);
+    }
+  });
+
+  it('asks a second rewrite for another staging, and a real-person refusal for original faces', () => {
     const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
     const prompt = buildCastingSystemPrompt({
       durationSeconds: 10,
@@ -240,6 +254,48 @@ describe('writeAnimeStudioScene', () => {
     expect(second.brief).not.toMatch(/Luffy|Saitama/);
     expect(third.brief).not.toMatch(/Luffy|Saitama/);
     expect(third.brief).toContain('THE RUBBER PIRATE');
+  });
+
+  it('films a refused scene again with the same looks, whatever the rewrite wrote for them', async () => {
+    const answers = (casting: unknown) => vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
+      .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(casting) })
+      .mockResolvedValueOnce({ enhancedPrompt: 'The heroes clash.' }) as never;
+    const base = { idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p' as const, givenFrameUrl: null, ideaRefused: false, answerBy: Date.now() + 90_000 };
+    const previous = await writeAnimeStudioScene({ ...base, rewrite: null }, { call: answers(CASTING) });
+    const restyled = { ...CASTING, cast: CASTING.cast.map((member) => ({ ...member, look: 'Somebody else in a rust shirt.' })) };
+    const again = (refusal: 'content_filter' | 'real_person') => writeAnimeStudioScene(
+      { ...base, rewrite: { level: 2, refusedStep: 'video', refusal, redrawFrame: false, previous } }, { call: answers(restyled) },
+    );
+    expect((await again('content_filter')).cast.map(({ look }) => look)).toEqual(previous.cast.map(({ look }) => look));
+    // Renamed by the rewrite, they are the same people: known by the names they were written from.
+    const renamed = (cast: unknown[]) => writeAnimeStudioScene(
+      { ...base, rewrite: { level: 1, refusedStep: 'frame', refusal: 'content_filter', redrawFrame: true, previous } }, { call: answers({ ...restyled, cast }) },
+    );
+    const looks = previous.cast.map(({ look }) => look);
+    expect((await renamed(restyled.cast.map((member, index) => ({ ...member, screenName: `THE HERO NUMBER ${index + 1}` })).reverse())).cast.map(({ look }) => look)).toEqual([...looks].reverse());
+    // A frame drawn again is drawn of them as well, whatever its own words say.
+    const redrawn = await renamed(restyled.cast);
+    for (const look of looks) expect(redrawn.framePrompt).toContain(look);
+    // Nobody is guessed at: one who cannot be told is asked for again, never filmed in somebody else's clothes.
+    const nameless = restyled.cast.map((member, index) => ({ ...member, sourceNames: [], screenName: `THE HERO NUMBER ${index + 1}` }));
+    await expect(renamed(nameless)).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    await expect(renamed([restyled.cast[0], { ...restyled.cast[1], sourceNames: [], screenName: 'THE OLD INNKEEPER' }])).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    await expect(renamed([restyled.cast[0]])).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    // Somebody the rewrite adds has the look it gave them.
+    const joined = await renamed([{ ...restyled.cast[0], sourceNames: [], screenName: 'THE OLD INNKEEPER', look: 'A grey beard.' }, ...restyled.cast]);
+    expect(joined.cast.map(({ look }) => look)).toEqual(['A grey beard.', ...looks]);
+    // A name two of them share tells neither from the other.
+    const family = { ...previous, cast: previous.cast.map((member, index) => ({ ...member, sourceNames: ['Kurosawa', index ? 'Ren' : 'Aki'] })) };
+    const siblings = await writeAnimeStudioScene(
+      { ...base, rewrite: { level: 1, refusedStep: 'frame', refusal: 'content_filter', redrawFrame: true, previous: family } },
+      { call: answers({ ...restyled, cast: [{ ...restyled.cast[1], sourceNames: ['Kurosawa', 'Ren'], screenName: 'THE YOUNGER ONE' }, { ...restyled.cast[0], sourceNames: ['Kurosawa', 'Aki'], screenName: 'THE ELDER ONE' }] }) },
+    );
+    expect(siblings.cast.map(({ look }) => look)).toEqual([looks[1], looks[0]]);
+    // Somebody the first write took for a character, and the rewrite sees is real, is not shown as themselves.
+    const real = await renamed(restyled.cast.map((member, index) => ({ ...member, realPerson: index === 0 })));
+    expect(real.cast.map(({ look }) => look)).toEqual(['Somebody else in a rust shirt.', looks[1]]);
+    // Somebody real is the one case for another face.
+    expect((await again('real_person')).cast[0].look).toBe('Somebody else in a rust shirt.');
   });
 
   it('never draws a frame when the person gave one', async () => {

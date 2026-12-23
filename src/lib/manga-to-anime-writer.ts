@@ -11,31 +11,31 @@ import 'server-only';
  *    happens, and the words in its balloons; how everyone looks and sounds and how the series looks
  *    as anime; and which panels tell the story in the time there is. That plan is held to the comic
  *    in code (`manga-page-reading.ts`).
- * 2. The brief, by the everyday Enhance writers: those moments through the tuned Kling 4.5 Preview
- *    playbook, as Enhance writes one.
+ * 2. The direction, by the same model asked as an action director: those moments as a shot list,
+ *    choreographed and cut fast (`manga-film-direction.ts`).
+ * 3. The review: that shot list held to the story by one more ask, which puts right an act given to
+ *    the wrong fighter, or a miss that lands. The brief is then put together in code.
  *
  * The reader decides whether the film is right, since every later step is faithful to it. On the
  * first paid run the everyday writer took a knee for "their arms meet", gave one fighter's eyes to
  * the other and a lettered FLICK to nobody, and the winner was filmed losing (2026-12-23). Asked to
  * check its own reading it put new mistakes in; GPT-6.3 Astra read every panel of it right.
  *
- * The reading is stored with the run, so a rewrite never reads the pages again: its first ask
- * softens the words that were refused, and the rest is as before.
+ * Whoever is on the pages is who is filmed (owner, 2026-12-23: "the people pay for it for the exact
+ * person not anyone else"). The reader writes each character out as a model sheet once; code puts it
+ * into the brief word for word, on every try, and no later ask may change it. A second paid run had
+ * been filmed in other clothes: its brief's writer told the looks again in its own words, and its
+ * last rewrite had been told to change a costume.
+ *
+ * The reading is stored with the run, so a rewrite never reads the pages again: its first ask tells
+ * what happens in other words, the film is directed again, and the characters stay as they are.
  *
  * Names never reach a model that draws or films, as in Anime Studio: they are taken out in code.
  * Out of a spoken line a name goes without anything in its place, since a character who shouts
  * another's screen name would say "THE RAIN SWORDSWOMAN" aloud.
  */
 
-import {
-  applyPromptEnhancementSafeguardsWithMetadata,
-  buildEnhancerSystemPrompt,
-  buildPromptEnhancementArtifacts,
-  callAdvancedPromptEnhancer,
-  callPromptEnhancer,
-  getPlannerResponseSchema,
-  type EnhancerContext,
-} from '@/lib/prompt-enhancer';
+import { callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import {
   AnimeStudioWriterError,
@@ -54,7 +54,25 @@ import {
   type BannedName,
 } from '@/lib/anime-studio-writer';
 import { logBackendWarning } from '@/lib/backend-logger';
-import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
+import { getGenerationPromptSafetyViolation, promptsNameMinor } from '@/lib/generation-prompt-safety';
+import {
+  asSentence,
+  buildMangaDirectionPrompt,
+  composeMangaBrief,
+  castInAction,
+  namesIn,
+  MANGA_DIRECTION_SCHEMA,
+  mangaDirectionRequest,
+  MANGA_REVIEW_PROMPT,
+  MANGA_REVIEW_SCHEMA,
+  mangaReviewRequest,
+  readMangaFilmPlan,
+  repairMangaPlan,
+  slownessOf,
+  spellScreenNames,
+  type DirectedFilm,
+  type MangaFilmPlan,
+} from '@/lib/manga-film-direction';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
@@ -77,18 +95,28 @@ import {
   type MangaPanel,
   type MangaPlannedPanel,
 } from '@/lib/manga-page-reading';
-import { ANIME_STUDIO_VIDEO_MODEL_ID, type AnimeStudioQuality } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import type { AnimeStudioQuality } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import type { AdvancedEnhanceWriterId } from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 import { MANGA_NOT_A_COMIC, MANGA_SEXUAL_PAGES } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 /**
  * What the film starts from: the first moment's panel redrawn in colour, or the page itself, which
- * the film then moves into. `words` is a film made without a picture, after its picture was refused.
+ * the film then moves into. `words` is a film made without a picture: one of characters the film
+ * model knows, or one whose picture was refused.
  */
 export type MangaOpening = 'panel' | 'page' | 'words';
 
-/** A character with how they sound. Runs written before 2026-12-23 have no voices. */
-export type MangaCastMember = AnimeStudioCastMember & Readonly<{ voice?: string }>;
+/** How old somebody is, for the prompt check alone. */
+const AGES = ['adult', 'teenager', 'child', 'not a person'] as const;
+type MangaAge = (typeof AGES)[number];
+
+/**
+ * A character with how they sound, what nobody may change about them, whether the reader knows them
+ * from their own anime, and how old they are, which is never sent on: the film model refuses ages,
+ * and the check that protects minors needs them. Runs written before 2026-12-24 have none of the last
+ * three; their looks say the age.
+ */
+export type MangaCastMember = AnimeStudioCastMember & Readonly<{ voice?: string; marks?: string; known?: boolean; age?: MangaAge }>;
 
 /** What is on the pages, as read once and kept for the whole run. Its names are never sent on. */
 export type MangaReading = Readonly<{
@@ -115,6 +143,8 @@ export type MangaReading = Readonly<{
   tvMotion?: string;
   /** The panels that tell the story in the clip's time, by their number in `panels`. */
   plan?: readonly MangaPlannedPanel[];
+  /** Somebody in it is under age, by anything the reader wrote: for the prompt check alone, like `age`. */
+  underAge?: boolean;
 }>;
 
 /** Everybody and every work a run has had before a reading: no screen name may hold one of theirs. */
@@ -128,6 +158,8 @@ export type MangaScene = AnimeStudioScene & Readonly<{
   moments: readonly MangaMoment[];
   opening: MangaOpening;
   aspectRatio: MangaClipShape;
+  /** Everybody filmed so far, by screen name: a rewrite that calls one "his rival" still films them. */
+  filmed?: readonly string[];
 }>;
 
 export type MangaWriteInput = Readonly<{
@@ -145,6 +177,8 @@ export type MangaWriteInput = Readonly<{
    * keeps its reading, so the pages are not read again; any other scene has them read again.
    */
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** The pages as this writer read them before (`readMangaScene`): only what is left is written. */
+  begun?: MangaScene;
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
 }>;
@@ -170,8 +204,27 @@ export const MANGA_READER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
  * pass has room for.
  */
 export const MANGA_WRITE_BUDGET_MS = 180_000;
-/** Kept for the brief, whose writers took up to 47 s (2026-12-23). */
+/** Kept for the direction by a write that does both, whose writers took up to 47 s over a brief (2026-12-23). */
 const BRIEF_RESERVE_MS = 45_000;
+
+/**
+ * Who directs the film and who checks it. Of the four writers there are, given the same two fights
+ * (2026-12-23), it cut them fastest and joined each shot to the last: 11 shots in 15 seconds to the
+ * everyday writers' 8, in 42 to 55 s, and 45 seconds in 58 to 74 s. Claude Opus 5.5 was quicker and
+ * let the dust settle between blows; Gemini 4 Argon gave no answer.
+ */
+export const MANGA_DIRECTOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
+export const MANGA_REVIEWER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
+/** The room of the direction and its review, when the pages were read before it: with them it fits one pass. */
+export const MANGA_DIRECTION_BUDGET_MS = 110_000;
+/** Kept of that for the review, which took 4 to 12 s. */
+const REVIEW_MS = 15_000;
+const MIN_REVIEW_MS = 8_000;
+const MOST_REVIEW_MS = 30_000;
+/** The everyday writers direct too once this little is left without the director's answer: they took up to 45 s. */
+const SECOND_DIRECTOR_BEFORE_MS = 45_000;
+/** A direction that came back slow is asked for again only with this much time left. */
+const SECOND_DIRECTION_MS = 50_000;
 /**
  * When the everyday writers are set to read beside a strong reader that has not answered. It took
  * 70 to 106 s over four dense pages, and they took 46 to 50 s and once more than 50.
@@ -216,7 +269,15 @@ function oneOf(...values: string[]): Record<string, unknown> {
   return { type: 'string', enum: values };
 }
 
-const CAST_MEMBER = { sourceNames: list(TEXT), screenName: TEXT, look: TEXT, realPerson: { type: 'boolean' } };
+const CAST_MEMBER = { age: oneOf(...AGES), known: { type: 'boolean' }, look: TEXT, marks: TEXT, realPerson: { type: 'boolean' }, screenName: TEXT, sourceNames: list(TEXT), voice: TEXT };
+
+/** A character as the animators need them: the studio's one sentence is too little to draw the same person nine times from. */
+const MANGA_LOOK_RULES: readonly string[] = [
+  '- age: how old they are in this story: "child" up to twelve, "teenager" up to seventeen, "adult" from eighteen, "not a person" for a creature or a machine. When the pages leave it open between two, the younger one. It is said nowhere else.',
+  '- known: true when you know this character from their own anime, film or game well enough to describe them from memory in its colours. False for anybody else, however much they look like somebody.',
+  '- look: their model sheet, 60 to 100 words. It is all the animators are given of them, in every shot, and a fan must know them at once from it. In this order: build and posture; hair, with its shape, length and colour; face, with the colour and shape of the eyes, and every scar, marking or tattoo and exactly where it sits; then each garment from the neck down with its cut, sleeves and colour; what is on the arms, hands and feet; what they carry. They wear what these pages draw, not what they wear elsewhere, and a short wrapped top over wide trousers is not a robe. Pages are often black and white: a known character has the colours of their anime, and anybody else natural ones that keep what is dark on the page dark and what is light, light. Only what the eye sees: no age in years, no word like teenage or schoolgirl, nothing of who they are or whose body it is, no comparison.',
+  '- marks: the four to six things by which a fan knows them and that must never change, each in a few words with its colour: the hair, the eyes, the markings, each main garment.',
+];
 
 /**
  * The writing models fill an answer in the order of its fields' names, whatever order the schema
@@ -234,7 +295,7 @@ export const MANGA_READING_SCHEMA: Record<string, unknown> = record({
     layout: oneOf('rows', 'columns', 'spread'),
     panelCount: NUMBER,
   })),
-  cast: list(record({ ...CAST_MEMBER, voice: TEXT })),
+  cast: list(record(CAST_MEMBER)),
   gist: TEXT,
   outcome: TEXT,
   sourceWorks: list(TEXT),
@@ -301,8 +362,9 @@ export function buildMangaReadingPrompt(
     '- panelCount: how many panels are on it. Count them before you list them. A picture with no panel borders is one panel.',
     '',
     'cast: one entry for each character who acts or speaks.',
-    ...CAST_RULES,
-    '- On comic pages: give sourceNames in every script they are lettered in ("Ren Kurosawa", "Ren", "黒澤"), and in look add their age, face and what they carry, with a colour for each. Pages are often black and white: use the character\'s own colours when you know them, and otherwise choose natural ones that keep what is dark on the page dark and what is light, light. Name each garment as it is cut in the drawing: a short wrapped top over wide trousers is not a robe.',
+    ...CAST_RULES.filter((rule) => !rule.startsWith('- look:')),
+    ...MANGA_LOOK_RULES,
+    '- On comic pages: give sourceNames in every script they are lettered in ("Ren Kurosawa", "Ren", "黒澤").',
     '- voice: how they sound when they speak, strain or shout, in one short phrase for a voice actor: age, pitch, texture, pace and temper ("a low, unhurried voice with a smile in it"). For a character whose anime you know, the kind of voice they have there, by its sound alone and never by an actor\'s name.',
     '',
     SOURCE_WORKS_RULE,
@@ -314,7 +376,7 @@ export function buildMangaReadingPrompt(
     '- box: where its borders are on that picture, each from 0 to 1000 counted from the top left corner: 1000 is its right edge and its bottom edge, however tall the page is.',
     '- evidence: before you write what happens, how the drawing shows it, in at most fifteen words. Look at the hair, markings and clothes on each face and limb, which way each body leans (away from a blow it takes, into one it gives), where the motion lines run, and what the lettered sound says. When a limb could be either one\'s, follow it from the hand or the foot to the body it grows from. A close-up of an eye, a hand or a foot belongs to whoever has the marks and clothes beside it.',
     '- moment: one to three sentences in the present tense: who does what to whom, with which limb or thing, what it hits or misses and what that does to the other one, the look on the face that matters, and what else is moving. "They clash" is not enough when a knee, a fist or a throw is drawn. Name characters only by screenName. Say what a special move looks like, never what it is called. Say so when the place or the time has changed since the panel before.',
-    '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it, in at most fifteen words.',
+    '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it, in at most fifteen words. A view from the front is "front-on".',
     '- lines: every balloon and caption that is said or thought, in reading order. A balloon that holds a sound or an act ("FLICK") is no line: it goes into sounds and into the moment. kind: "speech", "thought", or "narration" for a caption with no speaker. lettering: exactly what it says. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. spoken: what an actor says in the film: the line in the language you gave above, in that language\'s own script (translated only when it is lettered in another), in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out, and still a whole sentence: "Since it is Ren, I can go all out" becomes "I can go all out". "" when nothing is left to say.',
     '- sounds: what is heard, in a few plain words each: every lettered sound effect as the sound it stands for, never the lettering itself.',
     '- A lettered sound counts as much as the drawing for whether a blow landed: ブン (bun) or ヒュ (hyu) is a swing through the air, so one that missed; ドゴ (dogo), バキ (baki) or ガッ (ga) is one that landed; ガシ (gashi) or パシ (pashi) is a catch or a block; ピッ (pi) is a flick; ズズ (zuzu) is a drag or a slide; ゴゴゴ (gogogo) is a rumble with no blow in it.',
@@ -333,7 +395,7 @@ export function buildMangaReadingPrompt(
     'colours: the palette of the finished film in one sentence, with a colour for everything that matters. Pages in black ink are filmed in full colour: never say that they are black and white.',
     'title: a short title for the clip, at most 60 characters, with no sourceName, sourceWork or otherName in it.',
     'tvLook: how this series looks as television anime, for the people who draw one still frame of it, in two sentences. When it has an anime you know, that anime as it is really drawn, not the ink of these pages: the weight of its line, how its shadows are cut, its colours and contrast, how its backgrounds are painted, and how its light and special effects are drawn. When it has none, or you do not know it, the look that suits these drawings in full colour. Only what the eye sees: no name of a series, studio, director or artist.',
-    'tvMotion: how that same anime moves, for the people who film it, in one or two sentences: how its action is shot, cut and timed, and how a hit is shown. No names here either.',
+    'tvMotion: how that same anime moves at its fastest, for the people who film it, in one or two sentences: how its action is shot, cut and timed, and how a hit is shown. No names here either.',
     '',
     NO_SEXUAL_CONTENT_RULE,
   ];
@@ -372,6 +434,12 @@ function readAnswer(text: string, what: string): Record<string, unknown> {
     throw new AnimeStudioWriterError(`The ${what} was not JSON.`, error);
   }
   throw new AnimeStudioWriterError(`The ${what} was not an object.`);
+}
+
+/** Every text in an answer, at any depth. */
+function everyText(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value && typeof value === 'object' ? Object.values(value).flatMap(everyText) : [];
 }
 
 function readLine(line: Record<string, unknown>): MangaLine {
@@ -429,8 +497,19 @@ export function parseMangaReading(
   const otherNames = strings(answer.otherNames);
   // The engine's reading of a cast: a plain word listed as a name ("cat" for a cat) stays in the texts.
   const cast = readCast(answer.cast);
-  const voices = new Map(records(answer.cast).map((member) => [stringOf(member.screenName).toUpperCase(), stringOf(member.voice)]));
-  const heard = cast.map((member): MangaCastMember => ({ ...member, voice: voices.get(member.screenName) ?? '' }));
+  // Each has their own sheet, in the same order: two may be listed under one name, a child and grown up.
+  const sheets = records(answer.cast).filter((member) => stringOf(member.screenName));
+  const heard = cast.map((member, index): MangaCastMember => {
+    const sheet = sheets[index];
+    return {
+      ...member,
+      voice: stringOf(sheet?.voice),
+      marks: stringOf(sheet?.marks),
+      known: sheet?.known === true,
+      // An answer that does not say is read as the one the check is strict with.
+      age: AGES.find((age) => age === sheet?.age) ?? 'teenager',
+    };
+  });
   const ordered = orderMangaPanels(panels, direction, pages);
   // The plan counts the panels as they were listed; the film counts them as the comic reads.
   const readAs = new Map(found.map(({ number }, index) => [number, ordered.indexOf(panels[index]) + 1]));
@@ -459,16 +538,78 @@ export function parseMangaReading(
       const panel = readAs.get(Number(entry.atPanel));
       return panel ? [{ panel, seconds: Number(entry.seconds) || 0 }] : [];
     }),
+    // One word anywhere in the answer is enough, filmed or not: an age that was read wrong is never
+    // believed over a school, a balloon or a voice that says otherwise.
+    underAge: heard.some(({ age }) => age === 'teenager' || age === 'child') || promptsNameMinor(everyText(answer)),
   };
   // Every word read off the pages passes the check every prompt does, before anything is charged. A
   // picture carries what its words were read from, so pages it refuses are not filmed in another
   // version. Pages read again passed it once and were paid for: what this reading wrote is asked again.
-  const reading = withPassingStyle(read);
+  const reading = withPassingStyle(seenFromTheFront(read));
   if (getGenerationPromptSafetyViolation(mangaWords(reading, reading.panels)) !== null) {
     if (options.reread) throw new AnimeStudioWriterError('The pages read again were written in words the prompt check refuses.');
     throw refusePages('sexual');
   }
   return reading;
+}
+
+const FULL_FRONTAL = /\bfull[\s-]*frontal\b/gi;
+/** A shot, for "full frontal" to be how it is framed. */
+const NAMES_A_SHOT = /\b(?:views?|shots?|two-shot|countershot|angles?|framing|close-?ups?|close up)\b/i;
+/** All a camera may say beside "full frontal": how far, from where, how it moves, and a hand or a face in it. */
+const CAMERA_WORDS = new Set(`a an the and or with of in into on at to toward towards from by near nearer nearest beside behind across along above below beneath over under up down off
+  view views shot shots two countershot angle angles angled framing framed frame close closeup closeups ups medium wide extreme tight long full three quarter quarters
+  low lower high higher level eye ground street pavement overhead slightly very steeply left right centre center centred centered middle side front on reverse tilted canted tilt oblique
+  downward upward looking foreground background far lens camera edge figure fighter opponent empty static still slow fast tracking dolly push pushing pull pulling pan
+  hand hands fist fists palm palms finger fingers arm arms forearm forearms elbow face head eyes sword blade guard outstretched extended projecting pointing raised lifted forward looming enlarged large
+  prominent foreshortened leading receding filling reaching facing`.split(/\s+/));
+
+/** Whether a camera called "full frontal" says only how a clothed figure is framed. */
+function isCameraView(camera: string): boolean {
+  const rest = camera.toLowerCase().replace(FULL_FRONTAL, ' ').replace(/\bfull[\s-]+(?:body|figure|length)\b/g, ' ');
+  return NAMES_A_SHOT.test(camera) && (rest.match(/\p{L}+/gu) ?? []).every((word) => CAMERA_WORDS.has(word));
+}
+
+/** Somebody who may be undressed, bathing or shown bare. Only for asking again: half of these are innocent on most pages. */
+const MAYBE_UNDRESSED = new RegExp(`\\b(?:${[
+  'nud\\w+', 'naked', 'topless', 'bottomless', 'unclothed', 'undress\\w*', 'disrob\\w*', 'unbutton\\w*', 'unzip\\w*', 'strips?\\s+(?:off|down|out|naked)', 'stripp\\w+', 'stitch', 'bare(?!\\s+(?:hands?|fists?|knuckles|arms?|forearms?|feet|foot|head|face))', 'bared', 'bares', 'baring', 'expos\\w+', 'uncover\\w*',
+  'breasts?', 'bosom', 'cleavage', 'nipples?', 'areolas?', 'genital\\w*', 'privates?', 'crotch', 'groin', 'pubic', 'penis', 'manhood', 'vagina', 'buttocks?', 'butt', 'bum',
+  'bath\\w*', 'shower\\w*', 'onsen', 'hot\\s+springs?', 'sauna', 'towels?', 'beds?', 'bedroom', 'bedsheets?', 'robes?', 'open(?:s|ed|ing)?\\s+(?:shirt|coat|jacket|blouse|kimono|yukata)',
+  'lingerie', 'underwear', 'undergarments?', 'panties', 'knickers', 'thongs?', 'briefs', 'boxers', 'bras?', 'bikinis?', 'swim\\w*', 'trunks', 'nightgowns?', 'negligees?', '(?:around|to)\\s+(?:her|his|their|the)\\s+(?:ankles|knees)',
+].join('|')})\\b`, 'i');
+
+/**
+ * The reading with a view from the front called what it is. "Full frontal" is a storyboard's word for
+ * one, and nudity's: two of four readings of one clean fight were turned down as sexual pages for it
+ * (2026-12-23). What the check has anything else against is turned down as ever. Otherwise it is let
+ * pass only of a camera that says nothing but where it stands, with nobody under age, nor anybody who
+ * may be undressed, in any other word of the reading; and else the pages are read again, neither
+ * filmed nor refused for two words the reader is told not to use.
+ */
+function seenFromTheFront(reading: MangaReading): MangaReading {
+  const isFrontal = ({ camera }: MangaPanel) => camera.search(FULL_FRONTAL) >= 0;
+  if (!reading.panels.some(isFrontal)) return reading;
+  const turned = { ...reading, panels: reading.panels.map((panel) => ({ ...panel, camera: panel.camera.replace(FULL_FRONTAL, 'front-on') })) };
+  const rest = withPassingStyle(turned);
+  const words = mangaWords(turned, turned.panels);
+  if (getGenerationPromptSafetyViolation(mangaWords(rest, rest.panels)) !== null) return reading;
+  if (reading.underAge || words.some((text) => MAYBE_UNDRESSED.test(text)) || !reading.panels.filter(isFrontal).every(({ camera }) => isCameraView(camera))) {
+    throw new AnimeStudioWriterError('The pages were read with a camera called full frontal.');
+  }
+  return turned;
+}
+
+/** Somebody's look as the prompt check reads it: with the age their description leaves out. */
+function agedLook({ look, age }: Pick<MangaCastMember, 'look' | 'age'>): string {
+  return age === 'teenager' || age === 'child' ? `A ${age}. ${look}` : look;
+}
+
+/**
+ * A whole prompt with the age of everybody in it, for the prompt check alone. In one text, since the
+ * check holds swimwear against a minor only within one: apart from it, an age would go unread.
+ */
+function withAges({ cast, underAge }: Pick<MangaReading, 'cast' | 'underAge'>, prompt: string): string {
+  return [...(underAge ? ['Somebody here is a teenager.'] : []), ...cast.map(agedLook), prompt].join('\n');
 }
 
 /**
@@ -487,7 +628,7 @@ function mangaWords(
 ): string[] {
   return [
     ...panels.flatMap((panel) => [panel.moment, panel.camera, ...panel.sounds, ...panel.lines.flatMap(({ words, spoken }) => [words, spoken])]),
-    ...reading.cast.flatMap(({ screenName, look, voice }) => [screenName, look, voice ?? '']),
+    ...reading.cast.flatMap((member) => [member.screenName, agedLook(member), member.marks ?? '', member.voice ?? '']),
     reading.title,
     reading.place,
     reading.light,
@@ -508,27 +649,33 @@ const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scri
 const HONORIFIC = '(?:[-\\s]?(?:san|kun|chan|sama|senpai|sensei)|さん|くん|君|ちゃん|様|さま|殿|先輩|先生|씨|님)?';
 const PAUSE = '[,.;:!?…、。！？・~—–-]';
 
+/** A text on one line, without quotes: a name broken by either would pass the guard and be whole again in the brief. */
+function unbroken(value: string): string {
+  return value.replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 export type MangaNameGuard = Readonly<{
   /** A description: a character's name becomes the name they are filmed under. */
   text: (value: string) => string;
   /** What is said aloud: a name called out goes, and a line that is about the name goes whole. */
   speech: (value: string) => string;
-  /** A finished brief: what is in quotes is said aloud, the rest is description. */
-  brief: (value: string) => string;
 }>;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function mangaNameGuard(reading: Pick<MangaReading, 'cast' | 'sourceWorks' | 'otherNames'>): MangaNameGuard {
-  const works = [...reading.sourceWorks, ...reading.otherNames];
-  const banned = bannedNameReplacements({ cast: reading.cast, sourceWorks: works });
+export function mangaNameGuard(reading: Pick<MangaReading, 'sourceWorks' | 'otherNames'> & Readonly<{
+  cast: ReadonlyArray<Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName'>>;
+}>): MangaNameGuard {
+  const works = [...reading.sourceWorks, ...reading.otherNames].map(unbroken);
+  const cast = reading.cast.map((member) => ({ ...member, sourceNames: member.sourceNames.map(unbroken) }));
+  const banned = bannedNameReplacements({ cast, sourceWorks: works });
   // The shared list leaves names under three letters alone, and looks for a space or a mark on
   // both sides of the rest. "黒澤" is two letters, and "黒澤が来た" has no space in it.
   const eastAsian: BannedName[] = [
-    ...reading.cast.flatMap((member) => member.sourceNames.map((name) => ({ name: name.trim(), replacement: member.screenName }))),
-    ...works.map((name) => ({ name: name.trim(), replacement: '' })),
+    ...cast.flatMap((member) => member.sourceNames.map((name) => ({ name, replacement: member.screenName }))),
+    ...works.map((name) => ({ name, replacement: '' })),
   ]
     .filter(({ name }) => EAST_ASIAN.test(name) && [...name].length >= 2)
     .sort((a, b) => b.name.length - a.name.length)
@@ -541,8 +688,10 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'cast' | 'sourceWorks
     banned,
   );
 
-  const speech = (value: string) => {
-    if (!holdsName(value)) return value.trim();
+  const speech = (said: string) => {
+    // What is said keeps its quotes, unless they broke a name.
+    const value = holdsName(unbroken(said)) ? unbroken(said) : said.replace(/\s+/g, ' ').trim();
+    if (!holdsName(value)) return value;
     // A name called out stands between pauses ("Run, Ren!"): it goes with the comma before it.
     const calledOut = [...eastAsian, ...banned].reduce((line, { name }) => line.replace(
       new RegExp(`(^|${PAUSE})\\s*${escapeRegExp(name)}${HONORIFIC}(?=\\s*(?:$|${PAUSE}))`, 'giu'),
@@ -560,14 +709,6 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'cast' | 'sourceWorks
   return {
     text,
     speech,
-    brief: (value) => value.split(/("[^"\n]*")/).map((part) => {
-      if (/^"[^"\n]*"$/.test(part)) {
-        const said = speech(part.slice(1, -1));
-        return said ? `"${said}"` : 'a wordless cry';
-      }
-      const [before, after] = [/^\s*/.exec(part)![0], /\s*$/.exec(part)![0]];
-      return part.trim() ? `${before}${text(part)}${after}` : part;
-    }).join(''),
   };
 }
 
@@ -576,7 +717,7 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'cast' | 'sourceWorks
 // ---------------------------------------------------------------------------------------------
 
 /** How any page is animated, whatever its look: from the owner's own Kling films (2026-12-21). */
-const MANGA_FILM_CRAFT = 'A prestige TV anime in full colour, hand-drawn in 2D. The same faces, clothes and proportions in every shot. Animated on twos with bursts on ones and held poses, real weight in every move, smears and impact frames on the hardest hits. No 3D look.';
+const MANGA_FILM_CRAFT = 'A prestige TV anime in full colour, hand-drawn in 2D. The same faces, clothes and proportions in every shot. Animated on twos with bursts on ones, real weight in every move, smears and impact frames on the hardest hits. No 3D look.';
 /** The look of a film whose reading gave none. */
 const MANGA_PLAIN_LOOK = 'Precise line art, cel shading with soft gradient shadows, strong rim light, detailed eyes and hair, painted backgrounds, rich saturated colour with deep clean blacks.';
 
@@ -588,12 +729,6 @@ export function mangaFilmLook({ tvLook, tvMotion }: Pick<MangaReading, 'tvLook' 
 /** How long the page is on screen before the film is inside its first panel. */
 export function mangaPageOpeningSeconds(durationSeconds: number): number {
   return durationSeconds < 10 ? 1.5 : 2;
-}
-
-/** One full stop at the end, whatever the text brought with it. */
-function asSentence(value: string): string {
-  const text = value.trim();
-  return !text || /[!?…"”]$/.test(text) ? text : `${text.replace(/[.,;:\s]+$/, '')}.`;
 }
 
 function lineAsSaid(line: MangaLine, language: string): string {
@@ -613,12 +748,14 @@ export function composeMangaStory(input: Readonly<{
   moments: readonly MangaMoment[];
   opening: MangaOpening;
   durationSeconds: number;
+  /** Who is filmed whatever the moments call them (`MangaScene.filmed`). */
+  filmed?: readonly string[];
 }>): string {
   const { reading, moments, opening, durationSeconds } = input;
   const firstPlace = mangaPanelPlace(moments[0]?.box ?? null);
-  const cast = castOnScreen(reading.cast, moments);
+  const cast = castOnScreen(reading.cast, moments, [reading.gist, reading.outcome, ...(input.filmed ?? [])]);
   const lines: string[] = [
-    `A ${durationSeconds}-second film of ${moments.length === 1 ? 'one moment' : `${moments.length} moments, in this order`}. ${moments.length === 1 ? 'It is one shot, or two when the action needs a second view' : 'Each is a shot of about the seconds given, or two when its action needs a second view'}. Nothing is added that changes the story: between two moments there is only the movement that joins them.`,
+    `A ${durationSeconds}-second film of ${moments.length === 1 ? 'one moment' : `${moments.length} moments, in this order`}. ${moments.length === 1 ? 'It is' : 'Each is'} filmed in about the seconds given, in as many shots as it needs. Nothing is added that changes the story.`,
   ];
   if (reading.gist) lines.push(`The story they tell, so that every act is played for what it means (film only the moments): ${asSentence(reading.gist)}`);
   if (reading.outcome) lines.push(`What must be understood at the end: ${asSentence(reading.outcome)}`);
@@ -635,7 +772,7 @@ export function composeMangaStory(input: Readonly<{
     lines.push('', [
       `Moment ${index + 1}, about ${moment.seconds} seconds.`,
       asSentence(moment.moment),
-      moment.camera ? asSentence(`Seen as: ${moment.camera}`) : '',
+      moment.camera ? asSentence(`Drawn as: ${moment.camera}`) : '',
       ...moment.lines.map((line) => lineAsSaid(line, reading.language)),
       moment.sounds.length ? asSentence(`Heard: ${moment.sounds.join('; ')}`) : '',
     ].filter(Boolean).join(' '));
@@ -660,11 +797,15 @@ export function composeMangaStory(input: Readonly<{
   return lines.join('\n');
 }
 
-/** The cast the filmed moments name; everyone when none is named, so nobody is drawn from nothing. */
-function castOnScreen(cast: readonly MangaCastMember[], moments: readonly MangaMoment[]): MangaCastMember[] {
-  const told = moments.map((moment) => `${moment.moment} ${moment.lines.map((line) => line.speaker).join(' ')}`).join(' ').toUpperCase();
-  const named = cast.filter((member) => told.includes(member.screenName));
-  return named.length ? named : [...cast];
+/** The cast the filmed moments name, or anything else told of the film. */
+function castNamed(cast: readonly MangaCastMember[], moments: readonly MangaMoment[], alsoTold: ReadonlyArray<string | undefined> = []): MangaCastMember[] {
+  return namesIn([...moments.flatMap((moment) => [moment.moment, ...moment.lines.map((line) => line.speaker)]), ...alsoTold].join('\n'), cast);
+}
+
+/** The same, or everyone when none is named, so nobody is drawn from nothing. */
+function castOnScreen(...told: Parameters<typeof castNamed>): MangaCastMember[] {
+  const named = castNamed(...told);
+  return named.length ? named : [...told[0]];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -699,9 +840,8 @@ export function buildMangaFramePrompt(input: Readonly<{
 // The rewrite
 // ---------------------------------------------------------------------------------------------
 
-/** What a rewrite may change: words alone, never the order, the panels or who says what. */
+/** What a rewrite may change: words alone, never the order, the panels, who says what or who anybody is. */
 export const MANGA_REWRITE_SCHEMA: Record<string, unknown> = record({
-  cast: list(record({ ...CAST_MEMBER, voice: TEXT })),
   gist: TEXT,
   outcome: TEXT,
   moments: list(record({ moment: TEXT, spoken: list(TEXT), sounds: list(TEXT) })),
@@ -717,23 +857,21 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
   const { previous } = rewrite;
   return [
     'You rewrite a short anime film made from comic pages, so that it can be made.',
-    'Answer with JSON in the given schema: the same characters under the same screenNames, and the same moments in the same order, each with as many spoken lines as it has now. Change only words: the story, the moments, the lines, the looks, the voices, the place, the light, the colours and how the film is drawn and moves.',
+    'Answer with JSON in the given schema: the same moments in the same order, each with as many spoken lines as it has now. Change only words: the story, the moments, the lines, the place, the light, the colours and how the film is drawn and moves.',
+    'The characters are not yours to change, and are not asked for: they are filmed exactly as they look now. Name them only by the screenNames they have, spelled exactly so, and say nothing of their hair, face or clothes.',
     '',
-    'cast: each character, under the screenName they have now.',
-    ...CAST_RULES,
-    '- voice: how they sound, in one short phrase, never by an actor\'s name.',
     'gist: the story of the moments as you now write them, in two to five sentences. outcome: what must be understood at the end, in one.',
     'tvLook: how the film is drawn, in two sentences. tvMotion: how its action is shot, cut and timed, and how a hit is shown, in one or two. No names in either.',
     '',
     NO_SEXUAL_CONTENT_RULE,
     '',
-    ...rewriteRules(rewrite, WORDS_ALONE),
+    // A drawn face the film model took for a real one is still that character's: only the telling changes.
+    ...rewriteRules(rewrite.refusal === 'real_person' ? { ...rewrite, refusal: 'content_filter' } : rewrite, WORDS_ALONE),
     '',
     'Its moments, in order, as JSON:',
     JSON.stringify({
       gist: previous.reading.gist ?? '',
       outcome: previous.reading.outcome ?? '',
-      voices: previous.reading.cast.map(({ screenName, voice }) => ({ screenName, voice: voice ?? '' })),
       tvLook: previous.reading.tvLook ?? '',
       tvMotion: previous.reading.tvMotion ?? '',
       moments: previous.moments.map(({ moment, lines, sounds }) => ({ moment, spoken: lines.map((line) => line.spoken), sounds })),
@@ -745,29 +883,17 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
   ].join('\n');
 }
 
-/** The refused scene with the rewrite's words in it; anything the answer left out stays as it was, but for the story, the voices and how the film is drawn. */
+/**
+ * The refused scene with the rewrite's words in it; anything the answer left out stays as it was, but
+ * for the story and how the film is drawn. The cast is the one the pages were read with, whatever is said of it.
+ */
 export function applyMangaRewrite(previous: MangaScene, text: string): { reading: MangaReading; moments: MangaMoment[] } {
   const answer = readAnswer(text, 'rewrite');
-  const told = new Map(records(answer.cast).map((member) => [stringOf(member.screenName).toUpperCase(), member]));
   const moments = records(answer.moments);
   if (moments.length === 0) throw new AnimeStudioWriterError('The rewrite had no moments.');
-  // Names stay banned and real people stay replaced, whatever the rewrite says of them.
-  const cast = previous.reading.cast.map((member) => {
-    const rewritten = told.get(member.screenName);
-    if (!rewritten) return { ...member, voice: '' };
-    return {
-      ...member,
-      voice: stringOf(rewritten.voice),
-      look: stringOf(rewritten.look) || member.look,
-      sourceNames: [...new Set([...member.sourceNames, ...strings(rewritten.sourceNames)])],
-      realPerson: member.realPerson || rewritten.realPerson === true,
-    };
-  });
   const rewritten = {
     reading: {
       ...previous.reading,
-      // A name the rewrite gives a character may be the one they are filmed under.
-      cast: hideNames(cast, { cast, sourceWorks: [...previous.reading.sourceWorks, ...previous.reading.otherNames] }),
       place: stringOf(answer.place) || previous.reading.place,
       light: stringOf(answer.light) || previous.reading.light,
       colours: stringOf(answer.colours) || previous.reading.colours,
@@ -795,7 +921,8 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
   if (getGenerationPromptSafetyViolation(mangaWords(reading, rewritten.moments)) !== null) {
     throw new AnimeStudioWriterError('The rewrite was written in words the prompt check refuses.');
   }
-  return { reading, moments: rewritten.moments };
+  const underAge = previous.reading.underAge === true || promptsNameMinor(mangaWords(reading, rewritten.moments));
+  return { reading: { ...reading, underAge }, moments: rewritten.moments };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -807,35 +934,37 @@ function isMangaScene(scene: AnimeStudioScene): scene is MangaScene {
   return Boolean(notes.reading?.panels && Array.isArray(notes.moments) && notes.opening && notes.aspectRatio);
 }
 
-/** What the brief's writer is told of the film's settings and of the picture it starts from. */
-export function mangaEnhancerContext(input: Readonly<{
-  durationSeconds: number;
-  quality: AnimeStudioQuality;
-  aspectRatio: MangaClipShape;
-  opening: MangaOpening;
-}>): EnhancerContext {
-  return {
-    modelId: ANIME_STUDIO_VIDEO_MODEL_ID,
-    aspectRatio: input.aspectRatio,
-    resolution: input.quality,
-    duration: input.durationSeconds,
-    sound: true,
-    // A start frame's brief leaves the look, the place and the light to the picture. A page shows
-    // none of them as the film will, so a film that opens on one is written out in full.
-    hasStartImage: input.opening === 'panel',
-  };
+/**
+ * Who a line's speaker is. The field holds one name and nothing else, so it is compared whole, at any
+ * length: "Waiter", "Yu" and "THE WAITER (off screen)" are all THE WAITER. A work's or a place's name
+ * speaks for nobody. Null for anybody else.
+ */
+function speakerNamed(speaker: string, run: FormerNames): string | null {
+  const whole = (name = '') => unbroken(name).toLowerCase().replace(/[(（[【][^)）\]】]*[)）\]】]/g, ' ').replace(/[-\s]+(?:san|kun|chan|sama|senpai|sensei)\s*$/, '')
+    .replace(/[.'’]/g, '').replace(/[\s-]+/g, ' ').trim().replace(/^the /, '');
+  const name = whole(speaker);
+  if (!name) return null;
+  const member = run.cast.find(({ screenName, droppedScreenName }) => [screenName, droppedScreenName].some((own) => whole(own) === name))
+    ?? run.cast.find(({ sourceNames }) => sourceNames.some((own) => whole(own) === name));
+  return member?.screenName ?? (run.sourceWorks.some((work) => whole(work) === name) ? '' : null);
 }
 
 /**
  * Everything that will be drawn, filmed or shown, with no name left in it. Only what is said keeps
- * its quotes: the enhancer holds a film to every quoted string as text it must contain.
+ * its quotes. A character is spelled as they are named everywhere: "the white-haired fighter" would be
+ * nobody to a film whose cast holds THE WHITE HAIRED FIGHTER.
  */
-function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], guard: MangaNameGuard): { reading: MangaReading; moments: MangaMoment[] } {
-  const told = (value = '') => guard.text(value.replace(/["“”]/g, ''));
+function withoutNames(
+  reading: MangaReading,
+  moments: readonly MangaMoment[],
+  guard: MangaNameGuard,
+  run: FormerNames,
+): { reading: MangaReading; moments: MangaMoment[] } {
+  const told = (value = '') => spellScreenNames(guard.text(unbroken(value)), reading.cast);
   return {
     reading: {
       ...reading,
-      cast: reading.cast.map((member) => ({ ...member, look: told(member.look), voice: told(member.voice) })),
+      cast: reading.cast.map((member) => ({ ...member, look: told(member.look), marks: told(member.marks), voice: told(member.voice) })),
       title: told(reading.title),
       place: told(reading.place),
       light: told(reading.light),
@@ -849,62 +978,72 @@ function withoutNames(reading: MangaReading, moments: readonly MangaMoment[], gu
       ...moment,
       moment: told(moment.moment),
       camera: told(moment.camera),
-      lines: moment.lines.map((line) => ({ ...line, spoken: guard.speech(line.spoken) })).filter((line) => line.spoken),
+      lines: moment.lines.map((line) => ({ ...line, speaker: speakerNamed(line.speaker, run) ?? told(line.speaker), spoken: guard.speech(line.spoken) })).filter((line) => line.spoken),
       sounds: moment.sounds.map((sound) => told(sound)).filter(Boolean),
     })),
   };
 }
 
+type StrongAsk<T> = Readonly<{
+  model: AdvancedEnhanceWriterId;
+  system: string;
+  user: string;
+  responseSchema: Record<string, unknown>;
+  imageUrls?: readonly string[];
+  deadlineMs: number;
+  /** When the everyday writers are asked beside a strong one that has not answered. */
+  secondAfterMs: number;
+  /** When theirs is settled for, if they have answered and the strong one has not. */
+  settleAfterMs: number;
+  /** What is logged when theirs is the answer used. */
+  event: string;
+  parse: (answer: string) => T;
+}>;
+
 /**
- * The pages read by the strong reader. The everyday writers read them too once it has failed, or
- * has gone `SECOND_READER_AFTER_MS` without answering, and theirs is used only if it does not answer
- * while the brief still has time (`SETTLE_FOR_SECOND_BEFORE_MS`). Pages it turns down are turned
- * down: a second opinion is not asked of what is never filmed. Whichever is still open is let go: the
- * everyday ask as one that lost, which is not recorded, and the strong one as the hang it was.
+ * An answer of the strong model. The everyday writers are asked too once it has failed, or has gone
+ * `secondAfterMs` without answering, and theirs is used only if it does not answer by
+ * `settleAfterMs`. Pages it turns down are turned down: a second opinion is not asked of what is
+ * never filmed. Whichever is still open is let go: the everyday ask as one that lost, which is not
+ * recorded, and the strong one as the hang it was.
  */
-async function readPages(
-  input: MangaWriteInput,
-  deadlineMs: number,
-  { call, read }: MangaWriterDependencies,
-  parse: (answer: string) => MangaReading,
-): Promise<MangaReading> {
-  const system = buildMangaReadingPrompt(input.pageUrls.length, input);
-  const user = mangaReadingRequest(input.pageUrls.length, input.note ?? '');
-  const ask = { responseSchema: MANGA_READING_SCHEMA, imageUrls: [...input.pageUrls] };
+async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDependencies): Promise<T> {
+  const { model, system, user, deadlineMs, event, parse } = ask;
+  const options = { responseSchema: ask.responseSchema, ...(ask.imageUrls ? { imageUrls: [...ask.imageUrls] } : {}) };
   const startedAt = Date.now();
   const letGo = new AbortController();
   const letStrongGo = new AbortController();
 
-  let second: Promise<MangaReading> | undefined;
+  let second: Promise<T> | undefined;
   const askSecond = () => {
     second ??= call(system, user, {
-      ...ask,
+      ...options,
       deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)),
       cancelSignal: letGo.signal,
     })
       .then(({ enhancedPrompt }) => parse(enhancedPrompt));
-    // Its failure is only news if the strong reader fails as well, and is then met below.
+    // Its failure is only news if the strong model fails as well, and is then met below.
     second.catch(() => undefined);
     return second;
   };
-  const beside = setTimeout(askSecond, SECOND_READER_AFTER_MS);
+  const beside = setTimeout(askSecond, ask.secondAfterMs);
   let settle: ReturnType<typeof setTimeout> | undefined;
-  const settledFor = new Promise<MangaReading>((resolve) => {
+  const settledFor = new Promise<T>((resolve) => {
     settle = setTimeout(() => {
-      askSecond().then((reading) => {
+      askSecond().then((answer) => {
         if (letGo.signal.aborted) return;
-        logBackendWarning('manga_pages_read_by_second_reader', { reason: 'slow', afterMs: Date.now() - startedAt });
-        resolve(reading);
+        logBackendWarning(event, { reason: 'slow', afterMs: Date.now() - startedAt });
+        resolve(answer);
       }, () => undefined);
-    }, Math.max(SECOND_READER_AFTER_MS, deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS));
+    }, Math.max(ask.secondAfterMs, ask.settleAfterMs));
   });
   try {
-    const strong = read(MANGA_READER, system, user, { ...ask, deadlineMs, cancelSignal: letStrongGo.signal });
+    const strong = read(model, system, user, { ...options, deadlineMs, cancelSignal: letStrongGo.signal });
     return await Promise.race([strong.then(({ enhancedPrompt }) => parse(enhancedPrompt)), settledFor]);
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) throw error;
     clearTimeout(settle);
-    logBackendWarning('manga_pages_read_by_second_reader', { reason: 'failed', error, afterMs: Date.now() - startedAt });
+    logBackendWarning(event, { reason: 'failed', error, afterMs: Date.now() - startedAt });
     return await askSecond();
   } finally {
     clearTimeout(beside);
@@ -914,12 +1053,181 @@ async function readPages(
   }
 }
 
+/** The pages read, by the strong reader or the everyday writers beside it. */
+function readPages(
+  input: MangaWriteInput,
+  deadlineMs: number,
+  deps: MangaWriterDependencies,
+  parse: (answer: string) => MangaReading,
+): Promise<MangaReading> {
+  return askStrong({
+    model: MANGA_READER,
+    system: buildMangaReadingPrompt(input.pageUrls.length, input),
+    user: mangaReadingRequest(input.pageUrls.length, input.note ?? ''),
+    responseSchema: MANGA_READING_SCHEMA,
+    imageUrls: input.pageUrls,
+    deadlineMs,
+    secondAfterMs: SECOND_READER_AFTER_MS,
+    settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS,
+    event: 'manga_pages_read_by_second_reader',
+    parse,
+  }, deps);
+}
+
+/** The film with its cast as the reader knew them. */
+type MangaFilm = DirectedFilm & Readonly<{ cast: readonly MangaCastMember[]; underAge?: boolean }>;
+
+type Directed = Readonly<{ plan: MangaFilmPlan; problems: string[]; text: string }>;
+
+/** What a director or a reviewer answered, with no name left in it: told none, they may still know whose fight this is. */
+function answerWithoutNames(text: string, what: string, guard: MangaNameGuard): Record<string, unknown> {
+  const clean = (value: unknown): unknown => {
+    if (typeof value === 'string') return guard.text(unbroken(value));
+    if (Array.isArray(value)) return value.map(clean);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, clean(entry)]));
+    return value;
+  };
+  return clean(readAnswer(text, what)) as Record<string, unknown>;
+}
+
 /**
- * Writes (or rewrites) the film and its brief. Throws `StudioPicturesRefusedError` for pages that are
- * not filmed, which asking again would not change, and `AnimeStudioWriterError` when the writers
- * could not answer in time or answered something unusable, which the run tries again.
+ * The film's shot list. One that is slow, or that leaves a moment out, is asked for once more with
+ * what is wrong with it, while there is time, and the better of the two is held to the story.
  */
+async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard, answerBy: number, deps: MangaWriterDependencies): Promise<MangaFilmPlan> {
+  const request = mangaDirectionRequest(story, film.moments);
+  const parse = (text: string): Directed => {
+    const answer = answerWithoutNames(text, 'direction', guard);
+    const plan = readMangaFilmPlan(answer, film);
+    if (!plan) throw new AnimeStudioWriterError('The direction had no shots.');
+    // The start refuses such a brief, after the writer was paid for: it is asked for again here.
+    if (!passesPromptCheck(film, plan)) throw new AnimeStudioWriterError('The direction was written in words the prompt check refuses.');
+    return { plan, problems: slownessOf(answer, plan, film), text: JSON.stringify(answer) };
+  };
+  const ask = (note: string) => {
+    const deadlineMs = Math.max(MIN_ASK_MS, answerBy - deps.now() - REVIEW_MS);
+    return askStrong({
+      model: MANGA_DIRECTOR,
+      system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null }),
+      user: `${request}${note}`,
+      responseSchema: MANGA_DIRECTION_SCHEMA,
+      deadlineMs,
+      secondAfterMs: Math.max(0, deadlineMs - SECOND_DIRECTOR_BEFORE_MS),
+      settleAfterMs: deadlineMs - MIN_ASK_MS,
+      event: 'manga_film_directed_by_second_writer',
+      parse,
+    }, deps);
+  };
+
+  let best: Directed | null = null;
+  try {
+    best = await ask('');
+  } catch (error) {
+    if (answerBy - deps.now() < SECOND_DIRECTION_MS) throw new AnimeStudioWriterError('The direction ask failed.', error);
+  }
+  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= SECOND_DIRECTION_MS)) {
+    try {
+      const again = await ask(best
+        ? `\n\nYour last version, as JSON:\n${best.text}\n\nWhat is wrong with it:\n${best.problems.map((problem) => `- ${problem}`).join('\n')}\nDirect the film again with that put right.`
+        : '');
+      if (!best || again.problems.length < best.problems.length) best = again;
+    } catch (error) {
+      if (!best) throw new AnimeStudioWriterError('The direction ask failed.', error);
+    }
+  }
+  if (best.problems.length) logBackendWarning('manga_film_directed_with_problems', { problems: best.problems });
+  return await reviewFilm(film, story, best.plan, guard, answerBy, deps);
+}
+
+/** The brief that is filmed: with everybody described who is in the action, or whom the story speaks of. */
+function filmedBrief(film: MangaFilm, plan: MangaFilmPlan): string {
+  const cast = castOnScreen(film.cast, film.moments, [film.gist, film.outcome, ...castInAction(film, plan).map(({ screenName }) => screenName)]);
+  return composeMangaBrief({ ...film, cast }, plan);
+}
+
+/** That very brief as the start checks it, and with the ages it does not say. */
+function passesPromptCheck(film: MangaFilm, plan: MangaFilmPlan): boolean {
+  return getGenerationPromptSafetyViolation([withAges(film, filmedBrief(film, plan))]) === null;
+}
+
+/**
+ * The shot list with what tells another story put right: a blow given to the wrong fighter, a miss
+ * that lands. A review that fails, or has no time, leaves the direction as it is: it was made from the
+ * same story, and most have nothing to put right.
+ */
+async function reviewFilm(
+  film: MangaFilm,
+  story: string,
+  plan: MangaFilmPlan,
+  guard: MangaNameGuard,
+  answerBy: number,
+  { read, now }: MangaWriterDependencies,
+): Promise<MangaFilmPlan> {
+  let checked = plan;
+  // A second look only at a shot that had more than one thing wrong with it.
+  for (let look = 0; look < 2 && answerBy - now() >= MIN_REVIEW_MS; look += 1) {
+    try {
+      const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked), {
+        responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
+      });
+      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film);
+      if (reviewed.faults.length === 0) break;
+      logBackendWarning('manga_film_put_right_by_review', { faults: reviewed.faults, left: reviewed.left });
+      if (!passesPromptCheck(film, reviewed.plan)) break;
+      checked = reviewed.plan;
+      if (reviewed.left.length === 0) break;
+    } catch (error) {
+      logBackendWarning('manga_film_not_reviewed', { error });
+      break;
+    }
+  }
+  return checked;
+}
+
+/** What the film's first frame is, for one that starts from a picture. */
+function givenFrameOf(opening: MangaOpening, firstPlace: string, durationSeconds: number): string | null {
+  if (opening === 'words') return null;
+  if (opening === 'panel') return 'The given picture: the first shot moves straight out of it, with the same people in the same places';
+  return `The given picture: a printed comic page seen straight on. In the first ${mangaPageOpeningSeconds(durationSeconds)} seconds colour floods out of the panel${firstPlace ? ` ${firstPlace}` : ''}, the balloons and the lettering melt away, and the camera pushes into that panel until no paper is left. The page never comes back`;
+}
+
+/** Writes (or rewrites) the film and its brief: the pages read, unless they were before, and the film directed. */
 export async function writeMangaScene(
+  input: MangaWriteInput,
+  dependencies: Partial<MangaWriterDependencies> = {},
+): Promise<MangaScene> {
+  return finishMangaScene(input.begun ?? await readMangaScene(input, dependencies), input, dependencies);
+}
+
+/** The scene with its brief, directed and checked. The story it is made from is the reading's, and stays. */
+async function finishMangaScene(
+  scene: MangaScene,
+  { durationSeconds, answerBy }: Pick<MangaWriteInput, 'durationSeconds' | 'answerBy'>,
+  dependencies: Partial<MangaWriterDependencies>,
+): Promise<MangaScene> {
+  const rest = { ...scene };
+  delete (rest as { unfinished?: true }).unfinished;
+  const { reading, moments, opening, aspectRatio } = scene;
+  const film: MangaFilm = {
+    ...reading,
+    moments,
+    durationSeconds,
+    aspectRatio,
+    filmed: scene.filmed,
+    givenFrame: givenFrameOf(opening, mangaPanelPlace(moments[0]?.box ?? null), durationSeconds),
+  };
+  const guard = mangaNameGuard({ cast: [...reading.cast, ...(scene.formerCast ?? [])], sourceWorks: scene.sourceWorks, otherNames: [] });
+  const plan = await directFilm(film, scene.scene, guard, answerBy, { ...DEFAULT_DEPENDENCIES, ...dependencies });
+  return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
+}
+
+/**
+ * Reads the pages (or tells a refused scene again) and picks what is filmed of them: everything of
+ * the scene but its brief. Throws `StudioPicturesRefusedError` for pages that are not filmed, which
+ * asking again would not change, and `AnimeStudioWriterError` when the writers could not answer in
+ * time or answered something unusable, which the run tries again.
+ */
+export async function readMangaScene(
   input: MangaWriteInput,
   dependencies: Partial<MangaWriterDependencies> = {},
 ): Promise<MangaScene> {
@@ -953,47 +1261,49 @@ export async function writeMangaScene(
   }
 
   // Every name an earlier version knew stays banned too, however the pages were read this time.
-  const guard = mangaNameGuard(rewrite && !kept ? {
-    cast: [...told.reading.cast, ...rewrite.previous.cast],
-    sourceWorks: [...told.reading.sourceWorks, ...rewrite.previous.sourceWorks],
-    otherNames: told.reading.otherNames,
-  } : told.reading);
-  const { reading, moments } = withoutNames(told.reading, told.moments, guard);
+  const formerCast = [...(rewrite?.previous.formerCast ?? []), ...(rewrite && !kept ? rewrite.previous.cast : [])];
+  const sourceWorks = [...new Set([...told.reading.sourceWorks, ...told.reading.otherNames, ...(rewrite?.previous.sourceWorks ?? [])])];
+  const guard = mangaNameGuard({ cast: [...told.reading.cast, ...formerCast], sourceWorks, otherNames: [] });
+  const { reading, moments } = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks });
   const withoutPicture = rewrite?.filmWithoutFrame === true || rewrite?.previous.filmWithoutFrame === true;
-  const opening: MangaOpening = withoutPicture ? 'words' : input.opening;
+  // Characters the film model knows are filmed from words, as in all of the owner's own anime clips:
+  // it drew them right from a full model sheet, and refused both tries that started from a coloured
+  // panel of them (2026-12-23). Somebody only these pages know is fixed by their own panel instead.
+  const filmedBefore = kept ? kept.previous.filmed ?? castNamed(kept.previous.reading.cast, kept.previous.moments).map(({ screenName }) => screenName) : [];
+  const filmed = castOnScreen(reading.cast, moments, filmedBefore);
+  const fromWords = withoutPicture || (kept
+    ? kept.previous.opening === 'words'
+    : !rewrite && input.opening === 'panel' && filmed.length > 0 && filmed.every(({ known }) => known));
+  const opening: MangaOpening = fromWords ? 'words' : input.opening;
   // A film keeps the shape its first version had: the frame it may still start from has it too.
   const keptShape = MANGA_CLIP_SHAPES.find((shape) => shape === rewrite?.previous.aspectRatio);
   const aspectRatio = keptShape
     ?? (opening === 'page' ? mangaShapeOfPage(reading.pages[0]) : mangaShapeOfMoments(moments, reading.pages));
-  const story = composeMangaStory({ reading, moments, opening, durationSeconds });
-  const context = mangaEnhancerContext({ durationSeconds, quality: input.quality, aspectRatio, opening });
+  const story = composeMangaStory({ reading, moments, opening, durationSeconds, filmed: filmedBefore });
 
-  let brief: string;
-  try {
-    const responseSchema = getPlannerResponseSchema(ANIME_STUDIO_VIDEO_MODEL_ID);
-    const answer = await call(buildEnhancerSystemPrompt('video', ANIME_STUDIO_VIDEO_MODEL_ID, context, story), story, {
-      deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - now()),
-      ...(responseSchema ? { responseSchema } : {}),
-    });
-    const artifacts = buildPromptEnhancementArtifacts('video', ANIME_STUDIO_VIDEO_MODEL_ID, answer.enhancedPrompt, context, story);
-    brief = guard.brief(applyPromptEnhancementSafeguardsWithMetadata(story, artifacts.compiledPrompt, context, ANIME_STUDIO_VIDEO_MODEL_ID).enhancedPrompt);
-  } catch (error) {
-    throw new AnimeStudioWriterError('The brief ask failed.', error);
+  const framePrompt = opening === 'panel'
+    ? buildMangaFramePrompt({ reading, moment: moments[0], pageCount: reading.pages.length, shape: aspectRatio })
+    : '';
+  // Whole, with everybody's age beside it: neither the story nor the frame says one, and their own
+  // starts would check them without.
+  if (getGenerationPromptSafetyViolation([story, framePrompt].map((prompt) => withAges(reading, prompt))) !== null) {
+    if (rewrite) throw new AnimeStudioWriterError('The scene was written in words the prompt check refuses.');
+    throw refusePages('sexual');
   }
-  if (!brief.trim()) throw new AnimeStudioWriterError('The brief came back empty.');
 
   // A rewrite draws only when the frame itself was refused; otherwise the run films from the one it has.
   const drawsFrame = opening === 'panel' && (rewrite ? rewrite.redrawFrame : true);
   return {
     title: reading.title || 'Manga to anime',
     cast: reading.cast,
-    sourceWorks: [...reading.sourceWorks, ...reading.otherNames],
+    sourceWorks,
+    ...(formerCast.length ? { formerCast } : {}),
     scene: story,
     drawsFrame,
-    framePrompt: opening === 'panel'
-      ? buildMangaFramePrompt({ reading, moment: moments[0], pageCount: reading.pages.length, shape: aspectRatio })
-      : '',
-    brief,
+    framePrompt,
+    brief: '',
+    unfinished: true,
+    filmed: castNamed(reading.cast, moments, filmedBefore).map(({ screenName }) => screenName),
     ...(withoutPicture ? { filmWithoutFrame: true } : {}),
     reading,
     moments,
@@ -1007,8 +1317,9 @@ export async function writeMangaScene(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * How every Manga to anime film opens: on its first panel, coloured, a frame the recipe draws from
- * the pages. It works for any page: a page itself must be a JPEG or a PNG no longer than 5:2 to be
+ * How a Manga to anime film opens on a picture, when it does (`writeMangaScene` films characters the
+ * film model knows from words): on its first panel, coloured, a frame the recipe draws from the
+ * pages. It works for any page: a page itself must be a JPEG or a PNG no longer than 5:2 to be
  * filmed from, and a webtoon strip is longer than that.
  */
 export const MANGA_TO_ANIME_OPENING = 'panel' as const;
@@ -1018,7 +1329,12 @@ export async function writeMangaToAnimeScene(
   input: AnimeStudioWriteInput,
   dependencies: Partial<MangaWriterDependencies> = {},
 ): Promise<MangaScene> {
-  return writeMangaScene({
+  const begun = input.begun && isMangaScene(input.begun) ? input.begun : undefined;
+  // A first write reads the pages and leaves the film to a part of its own, with time of its own. A
+  // rewrite reads nothing again, and is told and directed in one.
+  const write = begun || input.rewrite ? writeMangaScene : readMangaScene;
+  return write({
+    ...(begun ? { begun } : {}),
     pageUrls: input.pictureUrls ?? [],
     // A note the prompt check refused is left out, the reader is told so, and the pages alone are filmed.
     note: input.ideaRefused ? '' : input.idea,
