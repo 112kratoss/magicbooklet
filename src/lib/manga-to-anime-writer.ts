@@ -61,6 +61,7 @@ import {
   composeMangaBrief,
   castInAction,
   hitsOf,
+  missedMoments,
   namesIn,
   MANGA_DIRECTION_SCHEMA,
   mangaDirectionRequest,
@@ -70,10 +71,12 @@ import {
   mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
+  withRepairs,
   slownessOf,
   spellScreenNames,
   type DirectedFilm,
   type MangaFilmPlan,
+  type MangaRepair,
 } from '@/lib/manga-film-direction';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
@@ -217,16 +220,24 @@ const BRIEF_RESERVE_MS = 45_000;
  */
 export const MANGA_DIRECTOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
 export const MANGA_REVIEWER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
-/** The room of the direction and its review, when the pages were read before it: with them it fits one pass. */
-export const MANGA_DIRECTION_BUDGET_MS = 110_000;
-/** Kept of that for the review, whatever the direction took. */
-const REVIEW_MS = 15_000;
+/**
+ * The room of the direction and its review, when the pages were read before it: with the two minutes
+ * those take it fits the pass of the person who waits, and it fits the cron's by itself.
+ */
+export const MANGA_DIRECTION_BUDGET_MS = 140_000;
+/** Kept of that for the review, which takes up to this long over a full shot list. */
+const REVIEW_MS = 45_000;
+/** Kept for it where there is less time than that: the direction comes first, in as long as it is given here. */
+const LEAST_REVIEW_MS = 15_000;
+const DIRECTOR_MS = 90_000;
+/** A second look at a repair that lost an exchange is taken with this much time left. */
+const LOOK_AGAIN_MS = 25_000;
 const MIN_REVIEW_MS = 8_000;
 /** A film of twenty hits and more took it 21 to 45 s to check (2026-12-24); the clock of the write still ends it. */
 const MOST_REVIEW_MS = 50_000;
 /** The everyday writers direct too once this little is left without the director's answer: they took up to 45 s. */
 const SECOND_DIRECTOR_BEFORE_MS = 45_000;
-/** A direction that came back slow is asked for again only with this much time left. */
+/** A direction with a hole in its story is asked for again only with this much time left; one that is slow alone, when the review keeps its own time beside it. */
 const SECOND_DIRECTION_MS = 50_000;
 /**
  * When the everyday writers are set to read beside a strong reader that has not answered. It took
@@ -1080,12 +1091,15 @@ function readPages(
 /** The film with its cast as the reader knew them. */
 type MangaFilm = DirectedFilm & Readonly<{ cast: readonly MangaCastMember[]; underAge?: boolean }>;
 
-type Directed = Readonly<{ plan: MangaFilmPlan; problems: string[]; text: string }>;
+type Directed = Readonly<{ plan: MangaFilmPlan; missed: number; problems: string[]; text: string }>;
 
-/** Which of two directions is filmed: the one with less wrong with it, and of two alike the one with more hits. */
+/** Which of two directions is filmed: the one that tells more of the story, then the one with less wrong with it, then the one with more hits. */
 function isBetter(one: Directed, other: Directed): boolean {
-  return one.problems.length < other.problems.length
-    || (one.problems.length === other.problems.length && (hitsOf(one.plan) ?? 0) > (hitsOf(other.plan) ?? 0));
+  if (one.missed !== other.missed) return one.missed < other.missed;
+  // Told as a quiet scene, a fight has no pace to find fault with.
+  if (one.plan.action !== other.plan.action) return one.plan.action;
+  if (one.problems.length !== other.problems.length) return one.problems.length < other.problems.length;
+  return (hitsOf(one.plan) ?? 0) > (hitsOf(other.plan) ?? 0);
 }
 
 /** What a director or a reviewer answered, with no name left in it: told none, they may still know whose fight this is. */
@@ -1111,10 +1125,12 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
     if (!plan) throw new AnimeStudioWriterError('The direction had no shots.');
     // The start refuses such a brief, after the writer was paid for: it is asked for again here.
     if (!passesPromptCheck(film, plan)) throw new AnimeStudioWriterError('The direction was written in words the prompt check refuses.');
-    return { plan, problems: slownessOf(answer, plan, film), text: JSON.stringify(answer) };
+    return { plan, missed: missedMoments(answer, film).length, problems: slownessOf(answer, plan, film), text: JSON.stringify(answer) };
   };
-  const ask = (note: string) => {
-    const deadlineMs = Math.max(MIN_ASK_MS, answerBy - deps.now() - REVIEW_MS);
+  const ask = (note: string, reviewMs?: number) => {
+    const left = answerBy - deps.now();
+    const kept = reviewMs ?? Math.min(REVIEW_MS, Math.max(LEAST_REVIEW_MS, left - DIRECTOR_MS));
+    const deadlineMs = Math.max(MIN_ASK_MS, left - kept);
     return askStrong({
       model: MANGA_DIRECTOR,
       system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null, spokenSeconds: mangaSpokenSeconds(film.moments) }),
@@ -1134,11 +1150,13 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
   } catch (error) {
     if (answerBy - deps.now() < SECOND_DIRECTION_MS) throw new AnimeStudioWriterError('The direction ask failed.', error);
   }
-  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= SECOND_DIRECTION_MS)) {
+  // A film that is slow alone is worth another ask, but not at the price of its review.
+  const slowAlone = best !== null && best.missed === 0;
+  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0))) {
     try {
       const again = await ask(best
         ? `\n\nYour last version, as JSON:\n${best.text}\n\nWhat is wrong with it:\n${best.problems.map((problem) => `- ${problem}`).join('\n')}\nDirect the film again with that put right.`
-        : '');
+        : '', slowAlone ? REVIEW_MS : undefined);
       if (!best || isBetter(again, best)) best = again;
     } catch (error) {
       if (!best) throw new AnimeStudioWriterError('The direction ask failed.', error);
@@ -1174,23 +1192,37 @@ async function reviewFilm(
 ): Promise<MangaFilmPlan> {
   let checked = plan;
   let left: string[] = [];
+  /** Repairs that took an exchange apart: used, all the same, for each shot the second look does not come back to. */
+  let owed: MangaRepair[] = [];
   // A second look only at a shot that had more than one thing wrong with it, or whose repair lost its hits.
   for (let look = 0; look < 2 && answerBy - now() >= MIN_REVIEW_MS; look += 1) {
     try {
       const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked, left), {
         responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
       });
-      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film, { last: look === 1 || answerBy - now() < REVIEW_MS });
-      if (reviewed.faults.length + reviewed.left.length === 0) break;
+      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film, { last: look === 1 || answerBy - now() < LOOK_AGAIN_MS });
+      if (reviewed.faults.length + reviewed.left.length === 0) {
+        owed = owed.filter(({ at }) => !reviewed.named.includes(at));
+        break;
+      }
       logBackendWarning('manga_film_put_right_by_review', { faults: reviewed.faults, left: reviewed.left });
-      if (!passesPromptCheck(film, reviewed.plan)) break;
+      if (!passesPromptCheck(film, reviewed.plan)) {
+        owed = [...owed, ...reviewed.refused];
+        break;
+      }
       checked = reviewed.plan;
+      owed = [...owed.filter(({ at }) => !reviewed.named.includes(at)), ...reviewed.refused];
       left = reviewed.left;
       if (left.length === 0) break;
     } catch (error) {
       logBackendWarning('manga_film_not_reviewed', { error });
       break;
     }
+  }
+  if (owed.length) {
+    const settled = withRepairs(checked, owed, film);
+    logBackendWarning('manga_film_put_right_without_second_look', { shots: owed.map(({ at }) => at + 1) });
+    if (passesPromptCheck(film, settled)) return settled;
   }
   return checked;
 }

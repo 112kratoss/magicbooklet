@@ -824,6 +824,58 @@ describe('the direction', () => {
     expect(reviewed[1]).toMatch(/Still to put right, with every hit of the shot kept:\n- Shot 1: the wrong one dives/);
   });
 
+  it('films the repair it had when the reviewer does not come back to it', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const fight = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw', 'kick', 'slash', 'slam'] })) });
+    const wrong = { shot: 1, evidence: '', fault: 'the wrong one dives', hits: ['dive'], kind: 'wrong one', repairedAct: 'THE STORM DRAGON dives.' };
+    // It fails, finds nothing, or speaks of another shot: the story is put right all the same.
+    for (const second of [new Error('timed out'), [], [{ ...wrong, shot: 2, hits: ['a', 'b', 'c', 'd'], repairedAct: 'THE STORM DRAGON wheels.' }]]) {
+      let looks = 0;
+      const read = async (_model: string, system: string) => {
+        if (system.startsWith('You read comic pages')) return { enhancedPrompt: answer() };
+        if (system !== MANGA_REVIEW_PROMPT) return { enhancedPrompt: fight };
+        looks += 1;
+        if (looks === 1) return { enhancedPrompt: JSON.stringify({ faults: [wrong] }) };
+        if (second instanceof Error) throw second;
+        return { enhancedPrompt: JSON.stringify({ faults: second }) };
+      };
+      const { brief } = await writeMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: (async () => { throw new Error('not asked'); }) as never, read: read as never });
+      expect(looks).toBe(2);
+      expect(brief).toContain('THE STORM DRAGON dives.');
+    }
+  });
+
+  it('never films a plan that leaves a moment out for one that only has fewer hits', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const hitting = (each: number, shots: Array<{ act: string }>) => JSON.stringify({ ...direction, shots: shots.map((shot) => ({ ...shot, aHits: Array.from({ length: each }, () => 'claw against rail') })) });
+    const whole = hitting(1, direction.shots);
+    const without = hitting(6, direction.shots.map((shot: { atMoment: number; act: string }) => (shot.atMoment === 3 ? { ...shot, atMoment: 2, act: 'She waits on the rail for nobody.' } : shot)));
+    expect((await directed([whole, without]).film()).brief).not.toContain('waits on the rail for nobody');
+    expect((await directed([without, whole]).film()).brief).not.toContain('waits on the rail for nobody');
+  });
+
+  it('does not take a fight told as a quiet scene for a faster one', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const few = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw'] })) });
+    const quiet = JSON.stringify({ ...direction, actionFilm: false, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: [] })) });
+    expect((await directed([few, quiet]).film()).brief).toContain('PACE:');
+  });
+
+  it('asks again for the pace alone only while the review keeps its time', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const few = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw'] })) });
+    const early = directed([few, few]);
+    await early.film(100_000);
+    expect(early.asked).toHaveLength(2);
+    const late = directed([few, few]);
+    await late.film(80_000);
+    expect(late.asked).toHaveLength(1);
+    // A story with a hole in it is asked for again as long as there is time to write it.
+    const holed = directed([slow, DIRECTION]);
+    await holed.film(80_000);
+    expect(holed.asked).toHaveLength(2);
+  });
+
   it('gives the reviewer as long as a full shot list takes to check, and never longer than the write has', async () => {
     const given: number[] = [];
     const read = async (_model: string, system: string, _user: string, options: { deadlineMs: number }) => {

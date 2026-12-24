@@ -59,6 +59,8 @@ export type MangaShot = Readonly<{
 export type MangaFilmPlan = Readonly<{
   /** A fight, a chase or a disaster, which is cut fast; anything else is acted. */
   action: boolean;
+  /** Somebody strikes somebody. A chase and a disaster are action too, and are counted in moves instead of hits. */
+  fight: boolean;
   audio: string;
   cameraLife: string;
   firstFrame: string;
@@ -93,7 +95,9 @@ const LONGEST_EMPTY_SHOT = 1.2;
  * plans came out at 1.1; asked for 1.9, eight came out at 1.3 to 1.9. A long film is asked for fewer,
  * so that its director answers in time.
  */
-function hitsASecond(durationSeconds: number): number {
+function hitsASecond(durationSeconds: number, fight = true): number {
+  // A chase was not measured: it is asked for a move a second, so that it is not taken for a slow fight.
+  if (!fight) return 1;
   return durationSeconds > 15 ? 1.2 : 1.9;
 }
 
@@ -118,9 +122,13 @@ function record(properties: Record<string, unknown>): Record<string, unknown> {
   return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 }
 
+/** The kind of action film in which nobody strikes anybody. */
+const NOBODY_STRIKES = 'chase or disaster';
+
 /** The models fill an answer in the order of its fields' names, so what decides the shots sorts before them. */
 export const MANGA_DIRECTION_SCHEMA: Record<string, unknown> = record({
   actionFilm: { type: 'boolean' },
+  actionKind: { type: 'string', enum: ['fight', NOBODY_STRIKES] },
   approach: TEXT,
   audio: TEXT,
   cameraLife: TEXT,
@@ -141,14 +149,14 @@ export function mangaShotCount(durationSeconds: number): { least: number; most: 
   return { least: Math.max(3, Math.round(durationSeconds / slowest)), most: Math.max(4, Math.round(durationSeconds / fastest)) };
 }
 
-/** How many shots of an action film of this length are long takes: two in fifteen seconds. */
-export function mangaLongTakes(durationSeconds: number): number {
-  return Math.max(1, Math.round(durationSeconds / 7.5));
+/** How many shots of an action film are long takes, by the seconds in which nobody speaks: two in fifteen, and none where one does not fit. */
+export function mangaLongTakes(silentSeconds: number): number {
+  return silentSeconds < SHORTEST_LONG_TAKE ? 0 : Math.max(1, Math.round(silentSeconds / 7.5));
 }
 
-/** The fewest hits an action film of this length has, of which so many seconds are somebody speaking. */
-export function mangaLeastHits(durationSeconds: number, spokenSeconds: number): number {
-  return Math.max(0, Math.round((durationSeconds - spokenSeconds) * hitsASecond(durationSeconds)));
+/** The fewest hits a fight of this length has, or moves where nobody strikes, of which so many seconds are somebody speaking. */
+export function mangaLeastHits(durationSeconds: number, spokenSeconds: number, fight = true): number {
+  return Math.max(0, Math.round((durationSeconds - spokenSeconds) * hitsASecond(durationSeconds, fight)));
 }
 
 /** Every line the film says, in order, each with the moment it belongs to (from 0). */
@@ -174,11 +182,12 @@ function paceRules(durationSeconds: number, spokenSeconds: number): string[] {
   const hits = mangaLeastHits(durationSeconds, spokenSeconds);
   return [
     'PACE OF AN ACTION FILM, WHICH DECIDES EVERYTHING ELSE',
-    `- A fight is measured in hits. A hit is a strike that lands, is blocked, is caught or is dodged by a hair, or a body thrown, slammed or driven across the ground. A strike and the guard that stops it are one hit. Debris, dust, a flash, a stagger or a limb flung by the blow are none. Only where nobody strikes, in a chase or a disaster, a leap, a near miss or a crash is a hit. An exchange runs at two to three hits a second. This film has at least ${hits} hits, and never goes a second and a half without one, except under a spoken line.`,
+    `- A fight is measured in hits. A hit is a strike that lands, is blocked, is caught or is dodged by a hair, or a body thrown, slammed or driven across the ground. A strike and the guard that stops it are one hit. Debris, dust, a flash, a stagger or a limb flung by the blow are none. An exchange runs at two to three hits a second. A fight of this length has at least ${hits} hits, and never goes a second and a half without one, except under a spoken line.`,
+    `- A chase or a disaster, where nobody strikes, is measured in moves: a leap, a vault, a slide, a swerve, a near miss, a crash, a fall. It has at least ${mangaLeastHits(durationSeconds, spokenSeconds, false)} moves, and what is said of hits here and below is said of its moves.`,
     '- The moments do not get equal time, whatever seconds stand beside them. A small one (a flick, a smile, a look) is worth half a second at most and shares its shot with bodies in motion, unless a line is said in it. The time it gives up goes to the exchanges on either side of it.',
     '- Never describe what a wrist, fingers, eyes, a breath or a weight shift do. The animators draw every step they are told, in full, and a film of small steps looks like slow motion. Name whole moves, by what they hit.',
     '- The densest exchanges are seen whole: both bodies head to foot, one continuous take, the camera racing round them. A close-up of a fist or a foot is a flash of 0.4 seconds inside a shot, never a shot of its own.',
-    `- Never the same kind of hit twice running, and at least ${Math.min(7, Math.max(2, Math.ceil(hits / 2)))} kinds in the film: straight, hook, elbow, knee, roundhouse, spinning heel kick, low sweep jumped over, shoulder charge, grab and throw, slam, vault or wall run into a strike, a double clash that hurls both apart. Four punches into a guard are one hit to a viewer. What a moment shows happens once: a hit you invent is never the same one.`,
+    `- Never the same kind of hit twice running, and at least ${Math.min(7, Math.max(2, Math.ceil(hits / 2)))} kinds in the film: straight, hook, elbow, knee, roundhouse, spinning heel kick, low sweep jumped over, shoulder charge, grab and throw, slam, vault or wall run into a strike, a double clash that hurls both apart; in a chase, those of its moves. Four punches into a guard are one hit to a viewer. What a moment shows happens once: a hit you invent is never the same one.`,
     `- The action covers ground: every exchange ends somewhere else than it began, and uses what is there: the rail, the kerb, the wall, the rubble, the height of a leap. At least ${Math.max(1, Math.round(hits / 7))} of the hits leave the ground.`,
   ];
 }
@@ -186,7 +195,7 @@ function paceRules(durationSeconds: number, spokenSeconds: number): string[] {
 export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: number; opensOnPicture: boolean; spokenSeconds?: number }>): string {
   const { durationSeconds, opensOnPicture, spokenSeconds = 0 } = input;
   const { least, most } = mangaShotCount(durationSeconds);
-  const takes = mangaLongTakes(durationSeconds);
+  const takes = mangaLongTakes(durationSeconds - spokenSeconds);
   const long = durationSeconds > 15;
   return [
     'You are the action director of a prestige anime studio: storyboard artist, fight choreographer and camera operator in one. You are given a short story in moments. A video model films exactly what you write, so what you leave out does not move.',
@@ -198,12 +207,13 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '- Name characters only by the screen names you are given, spelled exactly so. Never describe their face, hair or clothes: that is already written, and must not be told twice.',
     '',
     'actionFilm: true for a fight, a chase, a battle or a disaster; false for a talk, a joke, a quiet or a romantic scene.',
+    `actionKind: "fight" when anybody strikes anybody, "${NOBODY_STRIKES}" when nobody does.`,
     'approach: two sentences: the one idea that makes this film exciting, and where it peaks.',
     '',
     ...paceRules(durationSeconds, spokenSeconds),
     '',
     'SHOTS OF AN ACTION FILM',
-    `- ${least} to ${most} shots for these ${durationSeconds} seconds. ${takes === 1 ? 'One is a continuous take' : `Up to ${takes} are continuous takes`} of 2.5 to 3.5 seconds holding five to seven hits${takes === 1 ? '' : ' each'}. The rest run 0.6 to 1.6 seconds, unless a line needs longer.`,
+    `- ${least} to ${most} shots for these ${durationSeconds} seconds. ${takes === 0 ? '' : `${takes === 1 ? 'One is a continuous take' : `Up to ${takes} are continuous takes`} of 2.5 to 3.5 seconds holding five to seven hits${takes === 1 ? '' : ' each'}. `}The rest run 0.6 to 1.6 seconds, unless a line needs longer.`,
     '- Full speed. Never write slow motion, slowly, floats, lingers, holds, pauses, poses or faces off. The one still beat allowed is a dead stop of up to 0.4 seconds just before the biggest hit.',
     `- act: at most 45 words${long ? ' in a continuous take and 25 in any other shot' : ''}, present tense: the hits in a run, as a fight choreographer calls them, each in three to eight words: who strikes, by name, with which limb, and what of the other's meets it. "They trade blows" and "a hook meets a guard" are no hits: nobody can tell whose they are. A good act reads like this one, from another film: "One continuous take: THE COOK's tray against THE WAITER's shoe, his spinning heel kick against THE WAITER's crossed forearms, THE WAITER's low sweep jumped over, THE COOK's downward pan stopped by a raised shin, a double clash that throws both apart through the plates."`,
     '- Every move starts from where the last one left the bodies, on the other foot, off the wall, out of the skid. A strike has its whip of a wind-up, a smear, the contact and what it does: heads snap, feet leave the ground, asphalt cracks, dust jumps. Whoever is hit is thrown and tumbles.',
@@ -278,19 +288,24 @@ export function spellScreenNames(text: string, cast: ReadonlyArray<Pick<Directed
     }, text);
 }
 
-/** Shares the clip's seconds out by what was asked, no shot shorter or longer than it may be. */
-function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number; most: number }>>, total: number): number[] {
+/**
+ * Shares the clip's seconds out by what was asked, no shot shorter or longer than it may be. Seconds
+ * that nobody may take go to the shots that can stretch, before anything is made longer than it should.
+ */
+function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number; most: number; stretch?: number }>>, total: number): number[] {
   const seconds = shots.map(({ least }) => least);
   const sum = () => seconds.reduce((all, shot) => all + shot, 0);
-  // What one shot may not take goes to the others, until all of it is given.
-  for (let left = total - sum(); left > 0.01; left = total - sum()) {
-    const open = shots.flatMap(({ most }, index) => (seconds[index] < most - 0.001 ? [index] : []));
-    if (open.length === 0) break;
-    const wants = open.map((index) => Math.max(0.1, shots[index].asked - shots[index].least));
-    const wanted = wants.reduce((all, want) => all + want, 0);
-    open.forEach((index, at) => {
-      seconds[index] = Math.min(shots[index].most, seconds[index] + (wants[at] / wanted) * left);
-    });
+  for (const limits of [shots.map(({ most }) => most), shots.map(({ most, stretch }) => Math.max(most, stretch ?? 0))]) {
+    // What one shot may not take goes to the others, until all of it is given.
+    for (let left = total - sum(); left > 0.01; left = total - sum()) {
+      const open = limits.flatMap((most, index) => (seconds[index] < most - 0.001 ? [index] : []));
+      if (open.length === 0) break;
+      const wants = open.map((index) => Math.max(0.1, shots[index].asked - shots[index].least));
+      const wanted = wants.reduce((all, want) => all + want, 0);
+      open.forEach((index, at) => {
+        seconds[index] = Math.min(limits[index], seconds[index] + (wants[at] / wanted) * left);
+      });
+    }
   }
   // Too much for the clip even at its shortest, or too few shots to fill it: everything gives alike.
   const given = sum();
@@ -318,12 +333,43 @@ function seenSpeaking(act: string, camera: string, says: readonly MangaLine[]): 
   };
 }
 
+/** How long each shot runs: by what was asked, by what is said in it, and in an action film by its hits. */
+function shotSeconds(
+  shots: ReadonlyArray<Pick<MangaShot, 'seconds' | 'says' | 'hits'>>,
+  { moments, durationSeconds }: Pick<DirectedFilm, 'moments' | 'durationSeconds'>,
+  { action, fight }: Pick<MangaFilmPlan, 'action' | 'fight'>,
+): number[] {
+  const lines = filmLines(moments);
+  const spoken = shots.map(({ says }) => speechRoom(says.map((at) => lines[at])));
+  // The long takes are the fullest shots, whatever was asked: a long shot with little in it drags. With
+  // no hits listed only one may be long, the one its director asked most for.
+  const listed = shots.some(({ hits }) => hits !== undefined);
+  const longTakes = shots.map((shot, index) => ({ ...shot, index })).filter(({ index }) => shots[index].says.length === 0)
+    .sort((a, b) => (b.hits ?? 0) - (a.hits ?? 0) || b.seconds - a.seconds)
+    .slice(0, listed ? mangaLongTakes(durationSeconds - spoken.reduce((all, room) => all + room, 0)) : 1)
+    .map(({ index }) => index);
+  // A long film is cut a little slower (`mangaShotCount`).
+  const fast = Math.max(LONGEST_FAST_SHOT, (1.2 * durationSeconds) / shots.length);
+  /** What is left for the long takes when every other shot has the least it needs, shared between them. */
+  const roomForTakes = (durationSeconds - spoken.reduce((all, room) => all + (room || 0.5), 0)) / longTakes.length;
+  return timeShots(shots.map((shot, index) => {
+    // A shot with a line is as long as the line and a breath: what is left over belongs to the action.
+    if (spoken[index] > 0) return { asked: shot.seconds, least: spoken[index], most: spoken[index] + 0.5 };
+    if (!action) return { asked: shot.seconds, least: 0.5, most: Infinity };
+    const isLong = longTakes.includes(index);
+    const longest = isLong ? LONGEST_SILENT_SHOT : Math.min(fast, LONGEST_SILENT_SHOT);
+    if (shot.hits === undefined) return { asked: shot.seconds, least: 0.5, most: longest };
+    const most = Math.min(longest, Math.max(LONGEST_EMPTY_SHOT, shot.hits / hitsASecond(durationSeconds, fight)));
+    return { asked: shot.seconds, least: isLong ? Math.max(0.5, Math.min(SHORTEST_LONG_TAKE, most, 0.5 + roomForTakes)) : 0.5, most, stretch: longest };
+  }), durationSeconds);
+}
+
 /**
  * Reads the director's answer into a plan that can be filmed: its shots in the story's order, timed to
  * the clip, every line said once in a shot of its own moment. Null when there is nothing to film.
  */
 export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan | null {
-  const { cast, moments, durationSeconds } = film;
+  const { cast, moments } = film;
   const told = (value: unknown) => spellScreenNames(textOf(value), cast);
   const lines = filmLines(moments);
   let reached = 0;
@@ -352,30 +398,11 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     said[place].push(index);
   });
   const action = answer.actionFilm !== false;
-  // The long takes are the fullest shots, whatever was asked: a long shot with little in it drags. With
-  // no hits listed only one may be long, the one its director asked most for.
-  const listed = shots.some(({ hits }) => hits !== undefined);
-  const longTakes = shots.map((shot, index) => ({ ...shot, index })).filter(({ index }) => said[index].length === 0)
-    .sort((a, b) => (b.hits ?? 0) - (a.hits ?? 0) || b.seconds - a.seconds)
-    .slice(0, listed ? mangaLongTakes(durationSeconds) : 1)
-    .map(({ index }) => index);
-  // A long film is cut a little slower (`mangaShotCount`).
-  const fast = Math.max(LONGEST_FAST_SHOT, (1.2 * durationSeconds) / shots.length);
-  const spoken = said.map((says) => speechRoom(says.map((at) => lines[at])));
-  /** What is left for the long takes when every other shot has the least it needs, shared between them. */
-  const roomForTakes = (durationSeconds - spoken.reduce((all, room) => all + (room || 0.5), 0)) / longTakes.length;
-  const seconds = timeShots(shots.map((shot, index) => {
-    // A shot with a line is as long as the line and a breath: what is left over belongs to the action.
-    if (spoken[index] > 0) return { asked: shot.seconds, least: spoken[index], most: spoken[index] + 0.5 };
-    if (!action) return { asked: shot.seconds, least: 0.5, most: Infinity };
-    const isLong = longTakes.includes(index);
-    const longest = isLong ? LONGEST_SILENT_SHOT : Math.min(fast, LONGEST_SILENT_SHOT);
-    if (shot.hits === undefined) return { asked: shot.seconds, least: 0.5, most: longest };
-    const most = Math.min(longest, Math.max(LONGEST_EMPTY_SHOT, shot.hits / hitsASecond(durationSeconds)));
-    return { asked: shot.seconds, least: isLong ? Math.max(0.5, Math.min(SHORTEST_LONG_TAKE, most, 0.5 + roomForTakes)) : 0.5, most };
-  }), durationSeconds);
+  const fight = answer.actionKind !== NOBODY_STRIKES;
+  const seconds = shotSeconds(shots.map((shot, index) => ({ ...shot, says: said[index] })), film, { action, fight });
   return {
     action,
+    fight,
     audio: told(answer.audio),
     cameraLife: told(answer.cameraLife),
     firstFrame: told(answer.firstFrame),
@@ -399,20 +426,25 @@ export function hitsOf(plan: MangaFilmPlan): number | null {
   return listed.length ? listed.reduce((all, hits) => all + hits, 0) : null;
 }
 
+/** The moments, from 1, that no shot of an answer films: the story is not told without them. */
+export function missedMoments(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'moments'>): number[] {
+  const reached = new Set(records(answer.shots).map((shot) => Math.round(Number(shot.atMoment))));
+  return film.moments.map((_, index) => index + 1).filter((moment) => !reached.has(moment));
+}
+
 /**
  * What makes a plan slow, in the words its director is asked again with; empty for a plan to film.
  * Moments that no shot reached are named too: the story is not told without them.
  */
 export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: MangaFilmPlan, film: Pick<DirectedFilm, 'moments' | 'durationSeconds'>): string[] {
-  const reached = new Set(records(answer.shots).map((shot) => Math.round(Number(shot.atMoment))));
-  const missed = film.moments.map((_, index) => index + 1).filter((moment) => !reached.has(moment));
+  const missed = missedMoments(answer, film);
   const problems = missed.length ? [`No shot films moment ${missed.join(', ')}.`] : [];
   if (!plan.action) return problems;
   const { least } = mangaShotCount(film.durationSeconds);
   const hits = hitsOf(plan);
-  const leastHits = mangaLeastHits(film.durationSeconds, mangaSpokenSeconds(film.moments));
+  const leastHits = mangaLeastHits(film.durationSeconds, mangaSpokenSeconds(film.moments), plan.fight);
   if (hits !== null && hits < leastHits * ENOUGH_HITS) {
-    problems.push(`Only ${hits} hits: this film needs at least ${leastHits}. Give the small acts less time and fill the long takes.`);
+    problems.push(`Only ${hits} ${plan.fight ? 'hits' : 'moves'}: this film needs at least ${leastHits}. Give the small acts less time and fill the long takes.`);
   }
   if (plan.shots.length < least) problems.push(`Only ${plan.shots.length} shots: cut it into at least ${least}.`);
   const slow = plan.shots.flatMap(({ act, camera }, index) => (SLOW.test(`${act} ${camera}`) || STILL_CAMERA.test(camera) ? [index + 1] : []));
@@ -460,7 +492,7 @@ export const MANGA_REVIEW_PROMPT = [
   '- the wrong one with the upper hand at the end.',
   'Movement that joins two acts, and blows that are blocked, dodged or glance off, are the director\'s to add, however many, and are never a fault. Neither is a camera, a timing, a small detail of a pose, or a matter of taste.',
   'evidence: the words of the story and the words of the shot that contradict each other. fault: what is wrong, in at most fifteen words.',
-  `kind: which of the four it is, in that order: "wrong one", "lands or misses wrongly", "not shown", "wrong winner". "${ADDED}" when the shot only has more in it than the story: that is wanted, and nothing is changed for it.`,
+  `kind: which of the four it is, in that order: "wrong one", "lands or misses wrongly", "not shown", "wrong winner". "${ADDED}" when the shot only has more in it than the story: that is wanted, and nothing is changed for it. A blow the director added that lands is "lands or misses wrongly", and one that puts the wrong one on top is "wrong winner".`,
   'hits: every hit in the act as you write it again, one entry each, in at most five words. Keep all the shot has.',
   'shot: the number of the shot to put right; for an act no shot shows, the shot it belongs in. One entry for each shot: when several things are wrong with it, its one repairedAct puts them all right.',
   'repairedAct: the whole of what happens in that shot, written again with the fault put right and everything else kept, every blow of it too, at most 45 words, in the present tense and at full speed. Characters only by the names in the story, spelled exactly so, with nothing of how they look. No camera, no times, no spoken words, nothing in quotation marks.',
@@ -472,28 +504,55 @@ export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'mome
   return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}${still}`;
 }
 
-/** The plan with the acts the reviewer put right, what was wrong with them, and what a second look is `left` for. */
+/** An act written again by the reviewer, for the shot at this place (from 0). */
+export type MangaRepair = Readonly<{ at: number; act: string; hits?: number }>;
+
+/** The plan with these acts in it. A shot that lost hits is timed again: one kick does not last as long as an exchange. */
+export function withRepairs(plan: MangaFilmPlan, repairs: readonly MangaRepair[], film: Pick<DirectedFilm, 'moments' | 'durationSeconds'>): MangaFilmPlan {
+  const lines = filmLines(film.moments);
+  const repaired = new Map(repairs.map((repair) => [repair.at, repair]));
+  const shots = plan.shots.map((shot, index) => {
+    const repair = repaired.get(index);
+    if (!repair) return shot;
+    const hits = shot.hits === undefined || repair.hits === undefined ? {} : { hits: repair.hits };
+    return { ...shot, ...hits, ...seenSpeaking(repair.act, shot.camera, shot.says.map((at) => lines[at])) };
+  });
+  const lost = shots.map(({ hits }, index) => (hits ?? 0) < (plan.shots[index].hits ?? 0));
+  if (!lost.includes(true)) return { ...plan, shots };
+  const seconds = shotSeconds(shots.map((shot, index) => (lost[index] ? { ...shot, seconds: Math.min(shot.seconds, LONGEST_EMPTY_SHOT) } : shot)), film, plan);
+  return { ...plan, shots: shots.map((shot, index) => ({ ...shot, seconds: seconds[index] })) };
+}
+
+/**
+ * The plan with the acts the reviewer put right, what was wrong with them, and what a second look is
+ * `left` for: `refused` are the repairs that would take an exchange apart, to be used when that look
+ * does not come back to their shots, which are the ones it has `named`.
+ */
 export function repairMangaPlan(
   plan: MangaFilmPlan,
   answer: Readonly<Record<string, unknown>>,
-  film: Pick<DirectedFilm, 'cast' | 'moments'>,
+  film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>,
   { last = false }: Readonly<{ last?: boolean }> = {},
-): { plan: MangaFilmPlan; faults: string[]; left: string[] } {
-  const lines = filmLines(film.moments);
-  const repaired = new Map<number, Readonly<{ act: string; hits?: number }>>();
+): { plan: MangaFilmPlan; faults: string[]; left: string[]; refused: MangaRepair[]; named: number[] } {
+  const repaired = new Map<number, MangaRepair>();
+  const refused: MangaRepair[] = [];
+  const named: number[] = [];
   const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
     const act = spellScreenNames(textOf(entry.repairedAct), film.cast);
     if (!act || !plan.shots[at]) return [];
     const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
+    named.push(at);
     if (entry.kind === ADDED) return [];
     const hits = Array.isArray(entry.hits) ? entry.hits.filter((hit) => textOf(hit)).length : undefined;
+    const repair: MangaRepair = { at, act, ...(hits === undefined ? {} : { hits }) };
     // The pace is the hits: putting a story right does not take an exchange out of it. Asked twice, the
     // story comes first.
     const had = plan.shots[at].hits ?? 0;
     if (!last && hits !== undefined && had >= EXCHANGE_HITS && hits < had - 1) {
       left.push(said);
+      refused.push(repair);
       return [];
     }
     // Two whole acts for one shot cannot both be its act.
@@ -501,19 +560,15 @@ export function repairMangaPlan(
       left.push(said);
       return [];
     }
-    repaired.set(at, { act, ...(hits === undefined || plan.shots[at].hits === undefined ? {} : { hits }) });
+    repaired.set(at, repair);
     return [said];
   });
   return {
     faults,
     left,
-    plan: {
-      ...plan,
-      shots: plan.shots.map((shot, index) => {
-        const put = repaired.get(index);
-        return put ? { ...shot, ...put, ...seenSpeaking(put.act, shot.camera, shot.says.map((at) => lines[at])) } : shot;
-      }),
-    },
+    refused: refused.filter(({ at }) => !repaired.has(at)),
+    named,
+    plan: withRepairs(plan, [...repaired.values()], film),
   };
 }
 
@@ -591,20 +646,25 @@ export function composeMangaBrief(film: DirectedFilm, plan: MangaFilmPlan): stri
 }
 
 const COUNT = '(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
-/** What a director says of a take before its hits: that it is one, and how many blows fall in what time. */
-const TAKE_ALREADY_TOLD = new RegExp(`\\b(?:in )?(?:one|a single|a) (?:single |unbroken )?continuous (?:take|shot)\\b\\s*[:,.;]?\\s*|\\b${COUNT} (?:\\w+ )?(?:hits|blows|strikes)(?: and \\w+)? in (?:\\d+(?:\\.\\d+)?|${COUNT}|one) seconds?\\b\\s*[:,.;]?\\s*`, 'gi');
+const COUNTED = `${COUNT} (?:\\w+ )?(?:hits|blows|strikes|moves)(?: and \\w+)?`;
+/**
+ * What a director says of a take before its hits: that it is one, and how many blows fall in what time.
+ * Only at the head of an act: further in, "blocks two blows in one second" is the act.
+ */
+const TAKE_ALREADY_TOLD = new RegExp(`^(?:in )?(?:one|a single|a) (?:single |unbroken )?continuous (?:take|shot)(?:,? (?:of|with) ${COUNTED})?\\s*[:,.;]\\s*`, 'i');
+const COUNT_ALREADY_TOLD = new RegExp(`^${COUNTED} in (?:\\d+(?:\\.\\d+)?|${COUNT}|one) seconds?\\b\\s*[:,.;]?\\s*`, 'i');
 
 /**
  * What happens in a shot. A long take of an action film says how many hits fall in how long, which is
  * how the fastest ones were asked for. The numbers are the code's: a director's are from before the
  * shots were timed, and said six in 3.3 seconds of a shot that runs 2.2.
  */
-function actOf({ act, hits = 0, seconds, says }: MangaShot, action: boolean): string {
+function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: Pick<MangaFilmPlan, 'action' | 'fight'>): string {
   if (!action) return act;
-  const told = act.replace(TAKE_ALREADY_TOLD, '').trim() || act;
+  const told = act.replace(TAKE_ALREADY_TOLD, '').replace(COUNT_ALREADY_TOLD, '').trim() || act;
   const isTake = says.length === 0 && hits >= EXCHANGE_HITS && seconds > LONGEST_FAST_SHOT;
   if (!isTake) return told;
-  return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} hits in ${clock(seconds)} seconds` : ''}: ${told}`;
+  return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} ${fight ? 'hits' : 'moves'} in ${clock(seconds)} seconds` : ''}: ${told}`;
 }
 
 /** The shots as the film model reads them: by the clock, each with its lines word for word. */
@@ -615,7 +675,7 @@ function shotLines(film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'lan
     const { camera, seconds, says } = shot;
     const start = from;
     from = index === plan.shots.length - 1 ? film.durationSeconds : from + seconds;
-    return `${clock(start)}-${clock(from)}s: ${[join(camera, actOf(shot, plan.action)), ...says.map((at) => spokenLine(lines[at], film.language))].join(' ')}`;
+    return `${clock(start)}-${clock(from)}s: ${[join(camera, actOf(shot, plan)), ...says.map((at) => spokenLine(lines[at], film.language))].join(' ')}`;
   });
 }
 
