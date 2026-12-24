@@ -89,7 +89,13 @@ are changed, and each says so in its first line:
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
   relative path (`../engine/types`, `../engine/assets`) where upstream used a
-  build alias (`@engine/*`). Nothing else in the file differs.
+  build alias (`@engine/*`). In `animatePerson`, the bends upstream drew back to
+  front are turned round, each by the angle it had: a sitter's hips and knees
+  (the legs went out through the back of the chair), the elbows of a walk, a jog
+  and a run, the raised arm of `gesture`, and the lean of a run and a crouch. A
+  saved layout that uses those gaits is drawn differently from before. The notes
+  on `AnimInput.overrides` give each joint the sign it is drawn with. Nothing
+  else in the file differs.
 
 ## The viewport
 
