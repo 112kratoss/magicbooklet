@@ -280,7 +280,21 @@ function storedNumberLength(value: number): number {
   return sign + (digits <= whole ? whole : digits + 1);
 }
 
-function storedBytes(value: unknown): number {
+/**
+ * How deep a document may nest. A layout's deepest value, a point on the way to a mark, is about
+ * ten levels down; the count below follows whatever it is given, before the validator has seen
+ * it, so without a limit its depth, and the server's stack, were the sender's to choose.
+ */
+export const LAYOUT_DOC_MAX_DEPTH = 32;
+
+/** The document nests deeper than any layout does: it is not one. */
+export class LayoutDocTooDeepError extends Error {
+  constructor() {
+    super(`a layout document nests at most ${LAYOUT_DOC_MAX_DEPTH} levels deep`);
+  }
+}
+
+function storedBytes(value: unknown, depth = 0): number {
   if (value === null || value === undefined) return 4;
   switch (typeof value) {
     case 'number':
@@ -294,18 +308,19 @@ function storedBytes(value: unknown): number {
     default:
       return 4; // What JSON cannot say (a function, a symbol) it writes `null` in a list.
   }
+  if (depth >= LAYOUT_DOC_MAX_DEPTH) throw new LayoutDocTooDeepError();
   let bytes = 2;
   let members = 0;
   if (Array.isArray(value)) {
     for (const item of value) {
-      bytes += storedBytes(item);
+      bytes += storedBytes(item, depth + 1);
       members++;
     }
   } else {
     for (const [key, member] of Object.entries(value as Record<string, unknown>)) {
       // JSON leaves a member out when its value is one it cannot say.
       if (member === undefined || typeof member === 'function' || typeof member === 'symbol') continue;
-      bytes += layoutUtf8Bytes(JSON.stringify(key)) + 2 + storedBytes(member);
+      bytes += layoutUtf8Bytes(JSON.stringify(key)) + 2 + storedBytes(member, depth + 1);
       members++;
     }
   }
@@ -318,7 +333,8 @@ function storedBytes(value: unknown): number {
  * compact JSON, a space after every `:` and `,`, and a number is written with no exponent, so a
  * document of very small numbers is far larger stored than sent. The server's cap, the tables'
  * checks and the history's byte budgets all count this one measure; the migration's pgTAP file
- * holds this function to Postgres on a document of the hard cases.
+ * holds this function to Postgres on a document of the hard cases. Throws `LayoutDocTooDeepError`
+ * for a value nested deeper than a layout can be.
  */
 export function layoutDocBytes(doc: unknown): number {
   return storedBytes(doc);

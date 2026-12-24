@@ -43,7 +43,7 @@ import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantU
 import { askLayoutAssistantWriter, type LayoutAssistantAskFunction } from '@/lib/layout-assistant-writer';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutOpError } from '@/lib/layout-ops';
-import { readLayoutProject } from '@/lib/layout-project-service';
+import { readLayoutProject, readLayoutProjectVersion } from '@/lib/layout-project-service';
 import type { LayoutProject } from '@/lib/layout-projects';
 
 /**
@@ -99,6 +99,7 @@ export type LayoutAssistantServiceResult = ({ ok: true; status: 200; body: Layou
 
 export interface LayoutAssistantServiceDependencies {
   readLayoutProject?: typeof readLayoutProject;
+  readLayoutProjectVersion?: typeof readLayoutProjectVersion;
   editLayoutWithOps?: typeof editLayoutWithOps;
   ask?: LayoutAssistantAskFunction;
   /** Null where the ledger cannot settle by use, or the price is not set: the message is refused unasked. */
@@ -207,6 +208,7 @@ export async function answerLayoutAssistantMessage({
   dependencies?: LayoutAssistantServiceDependencies;
 }): Promise<LayoutAssistantServiceResult> {
   const read = dependencies.readLayoutProject ?? readLayoutProject;
+  const readVersion = dependencies.readLayoutProjectVersion ?? readLayoutProjectVersion;
   const edit = dependencies.editLayoutWithOps ?? editLayoutWithOps;
   const ask = dependencies.ask ?? askLayoutAssistantWriter;
   const usage = dependencies.usage === undefined ? LAYOUT_ASSISTANT_USAGE : dependencies.usage;
@@ -229,6 +231,24 @@ export async function answerLayoutAssistantMessage({
   const found = await read({ supabase, userId, projectId });
   if (!found.ok) return found;
   const { layout } = found.body;
+
+  /**
+   * The layout as it stands, where it stands one version on from the one this message was made
+   * for and the assistant took it there: this message's own change, whatever its save was
+   * answered. One message at a time is answered for an account, so no other message's is meant,
+   * and an agent's or the creator's change is written under their own name.
+   */
+  const landedChange = async (): Promise<LayoutProject | null> => {
+    try {
+      const now = await readVersion({ supabase, userId, projectId });
+      if (!now.ok || now.body.layout.docVersion !== layout.docVersion + 1 || now.body.layout.changedBy !== 'assistant') return null;
+      const whole = await read({ supabase, userId, projectId });
+      return whole.ok && whole.body.layout.docVersion === layout.docVersion + 1 ? whole.body.layout : null;
+    } catch (error) {
+      logBackendError('layout_assistant_landed_check_failed', { error });
+      return null;
+    }
+  };
 
   const release = async (hold: LayoutAssistantHold, reason: string): Promise<void> => {
     try {
@@ -433,6 +453,14 @@ export async function answerLayoutAssistantMessage({
       // giving the hold back for it would give the change away. Sent once more, it is known as
       // its own repeat and answered as saved; one that had not landed is saved now.
       if (!edited.ok && edited.kind === 'service' && edited.failure.status >= 500) edited = await edit(change);
+      // Failed twice, and the first may have landed all the same. Given back then, the hold was
+      // the least of it: the page was told the message changed nothing and to send it again, and
+      // the second sending applied the change a second time. So the layout is looked at: where
+      // the assistant has taken it one version on, the change is there, and is told and charged.
+      if (!edited.ok && edited.kind === 'service' && edited.failure.status >= 500) {
+        const landed = await landedChange();
+        if (landed) return { writer, round: { kind: 'applied', reply: answer.reply, layout: landed, applied: [] } };
+      }
       if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
       if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };
       if (edited.kind === 'conflict') {

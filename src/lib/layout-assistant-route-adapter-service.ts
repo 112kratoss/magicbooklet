@@ -14,6 +14,7 @@ import {
   enforceBackendRateLimit,
   refundBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
 import { answerLayoutAssistantMessage } from '@/lib/layout-assistant-service';
 import { authenticateRequest, createServiceClient } from '@/lib/server-helpers';
@@ -92,7 +93,9 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
   return {
     async POST(request: Request, context: Context): Promise<Response> {
       const respond = (response: Response) => applyPrivateNoStoreApiResponseHeaders(response, request);
-      const auth = await resolved.authenticateRequest(request);
+      // Registered accounts alone, said here as well as at the proxy: the proxy finds a route's rule
+      // by the path as it was sent, and a path with a letter percent-encoded finds none.
+      const auth = await resolved.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
       if (auth instanceof Response) return respond(auth);
       const serviceClient = resolved.createServiceClient();
       try {

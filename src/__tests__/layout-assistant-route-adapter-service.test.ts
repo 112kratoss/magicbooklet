@@ -16,6 +16,7 @@ import {
   createLayoutAssistantRouteHandlers,
   type LayoutAssistantRouteAdapterDependencies,
 } from '@/lib/layout-assistant-route-adapter-service';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_ASSISTANT_PRICING, isLayoutAssistantPricing } from '@/lib/layout-assistant';
 import { layoutAssistantIsOffered } from '@/lib/layout-studio-assistant';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
@@ -163,6 +164,12 @@ describe('POST /api/layouts/[id]/assistant', () => {
     isPrivate(response);
     expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
     expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('asks admission for a registered account itself: a guest that got past the proxy spends nothing here', async () => {
+    const { dependencies, route } = setup();
+    await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(vi.mocked(dependencies.authenticateRequest).mock.calls[0]![1]).toEqual({ requireIdentity: requireRegisteredUser });
   });
 
   it('counts every message against the account, and stops a loop before the service', async () => {

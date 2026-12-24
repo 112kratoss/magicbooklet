@@ -9,6 +9,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { recordLayoutExport } from '@/lib/layout-export-service';
 import { createLayoutProject } from '@/lib/layout-project-service';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_STORAGE_LIMITS } from '@/lib/layout-projects';
 import {
   createLayoutCollectionRouteHandlers,
@@ -108,6 +109,18 @@ describe('who is asking', () => {
     for (const service of ['createLayoutProject', 'saveLayoutProject', 'deleteLayoutProject', 'restoreLayoutProjectRevision', 'recordLayoutExport', 'listLayoutProjects'] as const) {
       expect(dependencies[service]).not.toHaveBeenCalled();
     }
+  });
+
+  it('asks admission for a registered account itself, and not only through the proxy', async () => {
+    // The proxy finds a route's rule by the path as it was sent, so `/api/l%61youts` finds none
+    // and a guest's session reached the handler, which then took any session at all.
+    const { dependencies, collection, project } = setup();
+    await collection.GET(request(''));
+    await project.DELETE(request(`/${PROJECT}`, 'DELETE'), ofProject);
+    for (const call of vi.mocked(dependencies.authenticateRequest).mock.calls) {
+      expect(call[1]).toEqual({ requireIdentity: requireRegisteredUser });
+    }
+    expect(dependencies.authenticateRequest).toHaveBeenCalledTimes(2);
   });
 
   it('lists every route as one for registered accounts, and each route file is a thin shell over this adapter', () => {

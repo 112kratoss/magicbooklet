@@ -27,6 +27,7 @@ import {
   saveLayoutProject,
   type LayoutServiceResult,
 } from '@/lib/layout-project-service';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_STORAGE_LIMITS, layoutUtf8Bytes } from '@/lib/layout-projects';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 
@@ -101,7 +102,9 @@ async function handle(
   const resolved = resolveDependencies(dependencies);
   const respond = (response: Response) => applyPrivateNoStoreApiResponseHeaders(response, request);
 
-  const auth = await resolved.authenticateRequest(request);
+  // Registered accounts alone, said here as well as at the proxy: the proxy finds a route's rule
+  // by the path as it was sent, and a path with a letter percent-encoded finds none.
+  const auth = await resolved.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof Response) return respond(auth);
   const serviceClient = resolved.createServiceClient();
 

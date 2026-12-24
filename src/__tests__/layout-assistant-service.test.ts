@@ -52,7 +52,12 @@ function storage(version = 4, doc: LayoutDoc = buildSampleLayout()) {
     state.edits.push({ actor, docVersion, ops: [...ops] });
     return { ok: true, layout: project(), applied: applied.progress, replayed: false };
   });
-  return { state, readLayoutProject, editLayoutWithOps };
+  const readLayoutProjectVersion = vi.fn(async () => ({
+    ok: true as const,
+    status: 200 as const,
+    body: { layout: { id: PROJECT, docVersion: state.version, changedBy: (state.edits.at(-1)?.actor ?? 'user') as 'user' | 'assistant' | 'agent', changedAt: '2026-12-22T09:00:00+00:00' } },
+  }));
+  return { state, readLayoutProject, readLayoutProjectVersion, editLayoutWithOps };
 }
 
 /**
@@ -157,6 +162,7 @@ function world(script: Script, { balance = 500, version = 4, doc }: { balance?: 
   const models = writers(script);
   const dependencies: LayoutAssistantServiceDependencies = {
     readLayoutProject: layouts.readLayoutProject as unknown as LayoutAssistantServiceDependencies['readLayoutProject'],
+    readLayoutProjectVersion: layouts.readLayoutProjectVersion as unknown as LayoutAssistantServiceDependencies['readLayoutProjectVersion'],
     editLayoutWithOps: layouts.editLayoutWithOps as unknown as LayoutAssistantServiceDependencies['editLayoutWithOps'],
     ask: models.ask,
     usage: credits.usage,
@@ -731,6 +737,46 @@ describe('a save whose answer was lost', () => {
     expect(layouts.state.edits).toHaveLength(1);
     expect(credits.state.kept).toEqual([3]);
     expect(credits.state.released).toEqual([]);
+  });
+
+  // Review of the whole feature, 2026-12-24: the repeat can fail too. The hold was given back, the
+  // page was told the message changed nothing, and sending it again applied the change twice.
+  it('is told and charged as applied when the repeat fails as well and the layout shows the change', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      // The first lands and its answer is lost; the second is not answered either.
+      if (++tries === 1) await real(input);
+      return failure;
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(result.body.layout).toMatchObject({ docVersion: 5 });
+    expect(layouts.state.edits).toHaveLength(1);
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+  });
+
+  it('gives the hold back when both tries failed and the layout stands where it stood, or somebody else moved it', async () => {
+    const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
+    const untouched = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    untouched.dependencies.editLayoutWithOps = vi.fn(async () => failure) as never;
+    expect(await message({ dependencies: untouched.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(untouched.credits.state.released).toHaveLength(1);
+
+    // One version on, but an agent's doing: not this message's change.
+    const agents = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    agents.dependencies.editLayoutWithOps = vi.fn(async () => {
+      agents.layouts.state.version = 5;
+      agents.layouts.state.edits.push({ actor: 'agent', docVersion: 4, ops: [] });
+      return failure;
+    }) as never;
+    expect(await message({ dependencies: agents.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(agents.credits.state.released).toHaveLength(1);
+    expect(agents.credits.state.kept).toEqual([]);
   });
 
   it('is not sent again for a refusal the layout service means: that ends the message', async () => {
