@@ -34,14 +34,14 @@ function OpenedMedia({ opened, label }: { opened: Opened; label: string }) {
       ) : null}
       <div className="flex flex-col gap-3">
         {opened.media.map((item, index) => (
-          <div key={item.url} className="flex justify-center rounded-xl bg-black/40">
+          <div key={item.url} className={clsx('flex justify-center rounded-xl bg-black/40', item.kind === 'audio' && 'p-4')}>
             {item.kind === 'image' ? (
               // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed address
-              <img src={item.url} alt={`${label}, item ${index + 1}`} className="max-h-[62vh] max-w-full rounded-xl object-contain" />
+              <img src={item.url} alt={`${label}, item ${index + 1}`} className="max-h-[60svh] max-w-full rounded-xl object-contain" />
             ) : item.kind === 'video' ? (
-              <video src={item.url} poster={item.poster ?? undefined} controls playsInline preload="metadata" className="max-h-[62vh] max-w-full rounded-xl" />
+              <video src={item.url} poster={item.poster ?? undefined} controls playsInline preload="metadata" className="max-h-[60svh] max-w-full rounded-xl" />
             ) : (
-              <audio src={item.url} controls className="m-4 w-full" />
+              <audio src={item.url} controls className="w-full" />
             )}
           </div>
         ))}

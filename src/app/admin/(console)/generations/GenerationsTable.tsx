@@ -54,7 +54,7 @@ export function GenerationsTable({
               {generation.refunded ? <Text as="span" variant="caption" className="block">Refunded</Text> : null}
             </Td>
             <Td>
-              <div className="min-w-[180px] max-w-[360px] break-words">
+              <div className="min-w-48 max-w-[360px] break-words">
                 {generation.errorMessage && generation.status === 'failed' ? (
                   <span className="line-clamp-4" title={generation.errorMessage}>{generation.errorMessage}</span>
                 ) : generation.prompt ? (

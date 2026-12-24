@@ -99,7 +99,7 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
       aria-label="Search the console"
       onClose={onClosed}
       onClick={(event) => { if (event.target === event.currentTarget) close(); }}
-      className="mx-auto mb-auto mt-[12vh] w-[min(620px,calc(100vw-32px))] rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-bg-app)] p-0 text-[var(--ui-text-primary)] backdrop:bg-black/60"
+      className="mx-auto mt-20 w-[min(calc(100%-2rem),32rem)] rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-bg-app)] p-0 text-[var(--ui-text-primary)] backdrop:bg-black/70"
     >
       <div className="flex items-center gap-2.5 border-b border-[var(--ui-border-subtle)] px-4">
         {waiting
@@ -132,7 +132,7 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
         />
       </div>
 
-      <div className="max-h-[56vh] overflow-y-auto p-2">
+      <div className="max-h-[60svh] overflow-y-auto p-2">
         <div role="status" className={clsx(flat.length > 0 && 'sr-only')}>
           {!asks ? (
             <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Type at least two letters.</p>
@@ -209,7 +209,7 @@ export function AdminSearch() {
       >
         <Search className="h-4 w-4 shrink-0" aria-hidden />
         <span className="flex-1 text-left">Search</span>
-        <kbd className="hidden font-sans text-xs lg:inline" aria-hidden>⌘K</kbd>
+        <span className="hidden text-xs lg:inline" aria-hidden>⌘K</span>
       </button>
       {isOpen ? <SearchDialog onClosed={() => setIsOpen(false)} /> : null}
     </>

@@ -108,7 +108,7 @@ describe('the console’s list of generations', () => {
 
   it('asks for nothing but a page, newest first, when no filter is set', async () => {
     const asked: string[] = [];
-    await listAdminGenerations(client([], asked), { limit: 40, offset: 80 });
+    await listAdminGenerations(client([row()], asked), { limit: 40, offset: 80 });
 
     expect(filtersOf(asked)).toEqual([]);
     expect(asked.slice(1)).toEqual([

@@ -139,7 +139,7 @@ async function GenerationsTab({ client, detail, params }: { client: Client; deta
     <section aria-label="Generations">
       <FilterBar
         action={basePath}
-        search={{ name: 'q', value: search, placeholder: 'Error, model, public prompt, or an ID', label: 'Search their generations' }}
+        search={{ value: search, placeholder: 'Model, error, public prompt, ID', label: 'Search their generations' }}
         selects={selects(models)}
         keep={{ tab: 'generations' }}
         carry={present.reason ? { reason: present.reason } : undefined}
@@ -173,7 +173,7 @@ async function PostsTab({ client, detail, params }: { client: Client; detail: Ad
     <section aria-label="Posts">
       <FilterBar
         action={basePath}
-        search={{ name: 'q', value: search, placeholder: 'Title, words in the post, or an ID', label: 'Search their posts' }}
+        search={{ value: search, placeholder: 'Title, words in the post, or an ID', label: 'Search their posts' }}
         selects={selects}
         keep={{ tab: 'posts' }}
       />
@@ -447,22 +447,22 @@ export default async function AdminUserDetailPage({
         />
       </section>
 
-      <nav aria-label="Sections of this person" className="mb-6 mt-6 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--ui-border-subtle)]">
+      <nav aria-label="Sections of this person" className="mb-6 mt-6 flex flex-wrap gap-1">
         {TABS.map((entry) => (
           <Link
             key={entry.value}
             href={entry.value === 'overview' ? `/admin/users/${userId}` : `/admin/users/${userId}?tab=${entry.value}`}
             aria-current={entry.value === tab ? 'page' : undefined}
             className={clsx(
-              'ui-focus-ring whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-semibold',
+              'ui-focus-ring whitespace-nowrap rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors',
               entry.value === tab
-                ? 'border-[var(--ui-primary)] text-[var(--ui-text-primary)]'
-                : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text-secondary)]',
+                ? 'bg-[var(--ui-surface-3)] text-[var(--ui-text-primary)]'
+                : 'text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-2)] hover:text-[var(--ui-text-secondary)]',
             )}
           >
             {entry.label}
             {tabCounts[entry.value] !== undefined ? (
-              <span className="ml-1.5 text-xs text-[var(--ui-text-faint)]">{tabCounts[entry.value]?.toLocaleString()}</span>
+              <span className="ml-2 text-xs text-[var(--ui-text-faint)]">{tabCounts[entry.value]?.toLocaleString()}</span>
             ) : null}
           </Link>
         ))}

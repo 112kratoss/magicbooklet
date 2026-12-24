@@ -54,7 +54,7 @@ function FailureGroups({
           return (
             <tr key={`${group.model}-${group.reason}`} className="hover:bg-[var(--ui-surface-2)]">
               <Td className="min-w-[220px]">
-                <Link href={`/admin/generations?${query}`} className="line-clamp-3 max-w-[520px] break-words text-[var(--ui-text-primary)] underline">
+                <Link href={`/admin/generations?${query}`} className="line-clamp-3 max-w-xl break-words text-[var(--ui-text-primary)] underline">
                   {reasonText(group.reason)}
                 </Link>
               </Td>
@@ -109,7 +109,7 @@ export default async function AdminGenerationsPage({
       />
       <FilterBar
         action="/admin/generations"
-        search={{ name: 'q', value: search, placeholder: 'Error, model, public prompt, or an ID', label: 'Search generations' }}
+        search={{ value: search, placeholder: 'Model, error, public prompt, ID', label: 'Search generations' }}
         selects={selects(models)}
         carry={present.reason ? { reason: present.reason } : undefined}
       />

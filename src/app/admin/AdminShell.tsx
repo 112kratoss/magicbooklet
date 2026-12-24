@@ -74,7 +74,7 @@ export function AdminShell({
 
   return (
     <div className="min-h-screen bg-[var(--ui-bg-page)] lg:flex">
-      <aside className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-bg-app)] lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:self-start lg:overflow-y-auto lg:border-b-0 lg:border-r">
+      <aside className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-bg-app)] top-0 self-start overflow-y-auto lg:sticky lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-3 px-5 py-5">
           <div>
             <Text as="span" variant="caption" className="uppercase tracking-[0.14em]">

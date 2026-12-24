@@ -33,7 +33,7 @@ export default async function AdminPostsPage({
       <PageHeader title="Posts" description="Everything people have posted. Press a picture to open it." />
       <FilterBar
         action="/admin/posts"
-        search={{ name: 'q', value: search, placeholder: 'Title, words in the post, or an ID', label: 'Search posts' }}
+        search={{ value: search, placeholder: 'Title, words in the post, or an ID', label: 'Search posts' }}
         selects={selects}
       />
       {list.posts.length === 0

@@ -19,9 +19,9 @@ import { createServiceClient } from '@/lib/server-helpers';
 
 /**
  * HTTP shell for what the console asks for after a page has drawn: a search
- * from any page, and opening one covered creation or post. Both are POST: an
- * email address typed into a search has no business in an access log's address,
- * and opening something private writes a record.
+ * from any page, and opening one covered creation or post. Both are POST: the
+ * search asks again as the operator types, and an access log would keep every
+ * step of an email address; opening something private writes a record.
  */
 
 async function readJsonObject(request: Request): Promise<Record<string, unknown>> {

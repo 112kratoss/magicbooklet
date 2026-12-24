@@ -16,7 +16,8 @@ export type FilterSelect = {
 
 type FilterBarProps = {
   action: string;
-  search?: { name: string; value: string; placeholder: string; label: string };
+  /** What is typed travels as `q`, the one typed field an address may hold (form-submit-method.test.ts). */
+  search?: { value: string; placeholder: string; label: string };
   selects: FilterSelect[];
   /** Parameters the bar does not offer but the address always keeps (a tab). */
   keep?: Record<string, string>;
@@ -29,7 +30,10 @@ const FIELD_CLASS = 'ui-focus-ring rounded-xl border bg-[var(--ui-surface-inset)
 function addressFrom(action: string, form: HTMLFormElement): string {
   const params = new URLSearchParams();
   for (const [name, value] of new FormData(form)) {
-    if (typeof value === 'string' && value.trim()) params.set(name, value.trim());
+    if (typeof value !== 'string' || !value.trim()) continue;
+    // Only what was typed is trimmed. A failure reason is matched as it was
+    // stored, spaces included.
+    params.set(name, name === 'q' ? value.trim() : value);
   }
   const query = params.toString();
   return query ? `${action}?${query}` : action;
@@ -58,7 +62,7 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
 
   const applied = JSON.stringify([
     ...selects.map((select) => [select.name, select.value]),
-    ...(search ? [[search.name, search.value]] : []),
+    ...(search ? [['q', search.value]] : []),
   ]);
   useEffect(() => {
     const form = formRef.current;
@@ -104,14 +108,14 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
       ))}
 
       {search ? (
-        <div className="relative col-span-2 min-w-[240px] sm:flex-1 sm:basis-72">
+        <div className="relative col-span-2 sm:min-w-[280px] sm:flex-1">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ui-text-faint)]"
             aria-hidden
           />
           <input
             type="search"
-            name={search.name}
+            name="q"
             defaultValue={search.value}
             onInput={() => { typing.current = true; }}
             placeholder={search.placeholder}
@@ -129,7 +133,7 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
             name={select.name}
             defaultValue={select.value}
             onChange={(event) => { if (event.currentTarget.form) apply(event.currentTarget.form); }}
-            className={`${FIELD_CLASS} h-10 w-full px-2.5 sm:w-auto sm:max-w-[220px] ${select.value ? 'border-[var(--ui-primary)]' : 'border-[var(--ui-border-default)]'}`}
+            className={`${FIELD_CLASS} h-10 w-full max-w-[220px] px-2.5 sm:w-auto ${select.value ? 'border-[var(--ui-primary)]' : 'border-[var(--ui-border-default)]'}`}
           >
             {select.options.map((option) => (
               <option key={option.value} value={option.value}>{option.label}</option>
@@ -138,7 +142,7 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
         </label>
       ))}
 
-      <button type="submit" className="ui-button ui-button-secondary ui-focus-ring min-h-10! py-2!">
+      <button type="submit" className="ui-button ui-button-secondary ui-focus-ring min-h-10! py-1!">
         {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
         {search ? 'Search' : 'Apply'}
       </button>
@@ -146,7 +150,7 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
         <Link
           href={clearQuery ? `${action}?${clearQuery}` : action}
           onClick={() => { typing.current = false; }}
-          className="ui-button ui-button-ghost ui-focus-ring min-h-10! py-2!"
+          className="ui-button ui-button-ghost ui-focus-ring min-h-10! py-1!"
         >
           Clear filters
         </Link>

@@ -102,7 +102,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
 
       <FilterBar
         action="/admin/users"
-        search={{ name: 'q', value: term, placeholder: 'Name, username, email or user ID', label: 'Search users' }}
+        search={{ value: term, placeholder: 'Name, username, email or user ID', label: 'Search users' }}
         selects={[
           {
             name: 'kind',
@@ -197,7 +197,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
         <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits spent', 'Last active', 'Joined']}>
           {users.map((user) => (
             <tr key={user.id} className="hover:bg-[var(--ui-surface-2)]">
-              <Td className="min-w-[180px]">
+              <Td className="min-w-48">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <Link href={`/admin/users/${user.id}`} className="font-semibold text-[var(--ui-text-primary)] underline">
                     {user.displayName || (user.isGuest ? 'Guest' : 'No name set')}
@@ -206,8 +206,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
                 </div>
                 <Text as="span" variant="caption" className="block">
                   {user.username ? `@${user.username}` : 'No username'}
-                  {/* The address is why this row was found, so it is shown then and not otherwise. */}
-                  {term.includes('@') && user.email ? ` · ${user.email}` : ''}
+                  {/* Shown to a search for an address, which a handle typed with its @ is not. */}
+                  {term.indexOf('@') > 0 && user.email ? ` · ${user.email}` : ''}
                 </Text>
               </Td>
               <Td>

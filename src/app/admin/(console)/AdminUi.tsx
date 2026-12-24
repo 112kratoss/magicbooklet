@@ -14,7 +14,7 @@ export type AdminStatusTone = 'ok' | 'warning' | 'danger' | 'neutral';
  * buttons; a finger still gets 44 px. Important, because `.ui-button` sits
  * outside the utilities layer and would win otherwise.
  */
-export const ROW_BUTTON = 'ui-button ui-focus-ring min-h-8! gap-1.5! whitespace-nowrap px-3! py-1! text-xs! pointer-coarse:min-h-11!';
+export const ROW_BUTTON = 'ui-button ui-focus-ring min-h-8! whitespace-nowrap px-3! py-1! text-[12px]! pointer-coarse:min-h-11!';
 
 const TONE_CLASSES: Record<AdminStatusTone, string> = {
   ok: 'text-[#5ee9a4] bg-[rgba(94,233,164,0.12)]',
@@ -130,7 +130,7 @@ export function StatCard({
   href?: string;
 }) {
   const card = (
-    <Surface variant="card" padding="md" className={href ? 'h-full transition-colors group-hover:border-[var(--ui-border-default)] group-hover:bg-[var(--ui-surface-2)]' : undefined}>
+    <Surface variant="card" padding="md" interactive={Boolean(href)} className={href ? 'h-full' : undefined}>
       <div className="flex items-center justify-between gap-3">
         <Text as="span" variant="caption" className="uppercase tracking-[0.1em]">{label}</Text>
         {Icon ? <Icon className="h-4 w-4 text-[var(--ui-text-faint)]" aria-hidden /> : null}
@@ -144,7 +144,7 @@ export function StatCard({
       {hint ? <Text variant="caption" className="mt-1">{hint}</Text> : null}
     </Surface>
   );
-  return href ? <Link href={href} className="ui-focus-ring group block rounded-2xl">{card}</Link> : card;
+  return href ? <Link href={href} className="ui-focus-ring block rounded-2xl">{card}</Link> : card;
 }
 
 /** A person by name, linking to their page. The name comes from `loadAdminPeople`; without one the id stands in. */
@@ -195,7 +195,7 @@ export function DataTable({
               <th
                 key={column || `untitled-${index}`}
                 scope="col"
-                className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.06em] text-[var(--ui-text-faint)] first:pl-4 last:pr-4"
+                className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.05em] text-[var(--ui-text-faint)]"
               >
                 {column}
               </th>
@@ -228,7 +228,7 @@ export function Td({
   return (
     <td
       className={clsx(
-        'border-b border-[var(--ui-border-subtle)] px-3 py-3 align-middle text-sm text-[var(--ui-text-secondary)] first:pl-4 last:pr-4',
+        'border-b border-[var(--ui-border-subtle)] px-3 py-3 align-middle text-sm text-[var(--ui-text-secondary)]',
         mono && 'font-mono text-[12px] text-[var(--ui-text-muted)]',
         className,
       )}

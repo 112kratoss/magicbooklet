@@ -129,7 +129,7 @@ export default async function AdminModerationPage() {
                       size="lg"
                     />
                   ) : null}
-                  <div className="min-w-[240px] flex-1">
+                  <div className="min-w-[230px] flex-1">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">

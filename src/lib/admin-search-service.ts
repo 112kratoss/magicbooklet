@@ -46,7 +46,7 @@ export async function searchAdminConsole(client: SupabaseClient, rawTerm: string
     people: users.users.map((user) => ({
       id: user.id,
       title: user.displayName || (user.isGuest ? 'Guest' : 'No name set'),
-      detail: [user.username ? `@${user.username}` : null, user.isGuest ? 'Guest' : null, term.includes('@') ? user.email : null]
+      detail: [user.username ? `@${user.username}` : null, user.isGuest ? 'Guest' : null, term.indexOf('@') > 0 ? user.email : null]
         .filter(Boolean).join(' · '),
       href: `/admin/users/${user.id}`,
     })),

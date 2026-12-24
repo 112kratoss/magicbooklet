@@ -21,7 +21,7 @@ function bar({ q = '', status = '', type = '' }: Values = {}, extra: Partial<Par
   return (
     <FilterBar
       action="/admin/generations"
-      search={{ name: 'q', value: q, placeholder: 'Search', label: 'Search generations' }}
+      search={{ value: q, placeholder: 'Search', label: 'Search generations' }}
       selects={[
         { name: 'status', label: 'Status', value: status, options: [{ value: '', label: 'Any' }, { value: 'failed', label: 'Failed' }, { value: 'running', label: 'Running' }] },
         { name: 'type', label: 'Type', value: type, options: [{ value: '', label: 'Any' }, { value: 'video', label: 'Video' }] },
@@ -68,6 +68,15 @@ describe('the console’s filter bar', () => {
     expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute('href', '/admin/users/u1?tab=generations');
     fireEvent.change(type(), { target: { value: 'video' } });
     expect(push).toHaveBeenCalledExactlyOnceWith('/admin/users/u1?reason=Task+%5Bid%5D+failed&tab=generations&type=video');
+  });
+
+  // A reason is cut at 200 characters, which can fall on a space, and is matched as it was stored:
+  // trimmed, it was one letter short of a cut one and listed nothing.
+  it('sends a failure reason on as it is, spaces included', () => {
+    render(bar({}, { carry: { reason: 'The provider said no. ' } }));
+    fireEvent.change(type(), { target: { value: 'video' } });
+
+    expect(push).toHaveBeenCalledExactlyOnceWith('/admin/generations?reason=The+provider+said+no.+&type=video');
   });
 
   it('offers Clear only when there is something to clear', () => {

@@ -50,7 +50,7 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   row). `failureReasonPattern` turns a reason back into the runs it counted:
   change the two together, or the link lists another number than it says.
 - **Search** (⌘K, or the button at the top) finds people, posts and generations
-  from any page through `GET /api/admin/search`; it is counted by
+  from any page through `POST /api/admin/search`; it is counted by
   `admin-console-read` in `backend-rate-limit.ts`, with the opener.
 - Times are printed in India time by `AdminUi.tsx` (`formatTimestamp`,
   `DateCell`), never by the server's or the browser's own zone.

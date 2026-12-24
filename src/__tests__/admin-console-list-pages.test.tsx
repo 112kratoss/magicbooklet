@@ -499,5 +499,6 @@ describe('admin users page', () => {
 
     expect(await htmlOf(AdminUsersPage, { q: 'ann@example' })).toContain('ann@example.com');
     expect(await htmlOf(AdminUsersPage, { q: 'ann' })).not.toContain('ann@example.com');
+    expect(await htmlOf(AdminUsersPage, { q: '@ann' })).not.toContain('ann@example.com');
   });
 });

@@ -55,6 +55,8 @@ describe('the console’s search', () => {
 
     expect((await searchAdminConsole(client, 'mira@ex')).people[0].detail).toBe('@mira · mira@example.com');
     expect((await searchAdminConsole(client, 'mira')).people[0].detail).toBe('@mira');
+    // A handle, typed the way it is read.
+    expect((await searchAdminConsole(client, '@mira')).people[0].detail).toBe('@mira');
   });
 
   it('finds a generation by its id', async () => {

@@ -235,7 +235,7 @@ describe('collectAdminModerationHistory', () => {
   });
 
   it('echoes both offsets back so each pager renders its own window', async () => {
-    const client = createClient({ post_reports: [], moderation_reports: [] });
+    const client = createClient({ post_reports: [RESOLVED_POST_REPORT], moderation_reports: [RESOLVED_SUBJECT_REPORT] });
 
     const history = await collectAdminModerationHistory(client, { postOffset: 25, subjectOffset: 50 });
 
