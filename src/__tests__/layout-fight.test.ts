@@ -504,7 +504,7 @@ describe('fighters of other sizes', () => {
     expect(hits).toHaveLength(FIGHT_MOVE_IDS.length);
     expect(Math.max(...hits.map(missedBy))).toBeLessThan(0.02 * scale);
     const { problems } = buildLayoutShotReport(doc, 'sh1');
-    expect(problems.filter((problem) => problem.kind !== 'never_in_frame' && problem.kind !== 'cropped')).toEqual([]);
+    expect(problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
   });
 
   it('fight at any size the engine itself is given, as they do at their own', () => {
