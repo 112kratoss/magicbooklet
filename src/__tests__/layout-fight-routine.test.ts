@@ -57,10 +57,12 @@ describe('a ready-made fight for people who do not stand ready for it', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual([]);
   });
 
-  it('is taken by a crowd of large and slow people', () => {
-    for (const count of [5, 8]) {
-      const people = Array.from({ length: count }, (_, i) => person(`e${i}`, Math.cos(i) * 4, Math.sin(i) * 4, { assetId: 'person.elderly', scale: 3 }));
-      for (const seed of [1, 2, 3]) staged([lasting(12), ...people, { ...both(seed), entityIds: people.map((one) => one.entityId) }]);
+  it('is taken by a crowd of large and slow people, told beat by beat too', () => {
+    for (const [count, scale] of [[3, 4], [5, 3], [8, 3]] as const) {
+      const people = Array.from({ length: count }, (_, i) => person(`e${i}`, i, 0, { assetId: 'person.elderly', scale }));
+      const beats = people.slice(1).map((one, i) => ({ atS: 2 + i * 1.5, by: one.entityId, on: 'e0', move: 'cross' }));
+      staged([lasting(12), ...people, { op: 'perform_fight', shotId: 'sh1', beats }]);
+      staged([lasting(12), ...people, { ...both(1), entityIds: people.map((one) => one.entityId) }]);
     }
   });
 });
