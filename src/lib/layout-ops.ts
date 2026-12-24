@@ -64,7 +64,7 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { directFight, fightLevels, fightPace, getsUp, liesAt, type FightMark } from './layout-fight';
+import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, liesAt, LYING_TRAVEL_M, type FightMark } from './layout-fight';
 import { FALL_SECONDS, RISE_SECONDS } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
@@ -417,6 +417,65 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
 }
 
 /**
+ * The marks somebody gave a person, without what was worked out from them for one who was knocked
+ * down (`fallen`): every edit starts from these, and `setTrack` works the rest out again.
+ */
+function givenMarks(marks: readonly LayoutActorMark[]): LayoutActorMark[] {
+  return marks.flatMap((mark): LayoutActorMark[] => {
+    if (mark.fallen === undefined) return [mark];
+    if (mark.fallen === 'rises') return [];
+    const given: LayoutActorMark = { ...mark, gait: 'lie' };
+    delete given.fallen;
+    delete given.joints;
+    delete given.keepFacing;
+    return [given];
+  });
+}
+
+const marksOf = (take: BlockingTake, entity: Entity): LayoutActorMark[] => givenMarks(take.tracks.find((track) => track.entityId === entity.id)?.marks ?? []);
+
+/** The mark an operation names. One that gets somebody up is nobody's to change: what it follows from is. */
+function namedMark(take: BlockingTake, entity: Entity, markId: string): LayoutActorMark {
+  const stored = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+  const at = stored.findIndex((mark) => mark.id === markId);
+  if (at < 0) throw new ApplyError(`"${entity.id}" has no mark "${markId}"`, 'markId');
+  if (stored[at]!.fallen === 'rises') {
+    const next = stored.slice(at).find((mark) => mark.fallen !== 'rises')!;
+    throw new ApplyError(`"${markId}" is "${entity.id}" getting up off the ground in time for the mark at ${next.time} s, and is worked out from it: change or remove "${next.id}" instead`, 'markId');
+  }
+  return givenMarks([stored[at]!])[0]!;
+}
+
+/**
+ * With what follows from somebody lying on the ground: the marks that get them up before one that
+ * has them on their feet, or, where they are told to lie there, the pose they fell into. All of it
+ * says so (`fallen`), and is worked out again whenever the marks are written.
+ */
+function afterFalls(entity: Entity, marks: LayoutActorMark[]): LayoutActorMark[] {
+  if (!marks.some(liesAt)) return marks;
+  const { scale } = entity.transform;
+  const who = { id: entity.id, assetId: entity.assetId, scale };
+  const done: LayoutActorMark[] = [];
+  for (const mark of [...marks].sort((a, b) => a.time - b.time)) {
+    const lying = done.at(-1);
+    // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
+    const posed = mark.joints && lying && mark.time - lying.time <= RISE_SECONDS;
+    if (lying && liesAt(lying) && !liesAt(mark) && !posed) {
+      const { x, z } = lying.position;
+      if ((mark.gait === 'lie' || mark.gait === 'fall') && !mark.joints && Math.hypot(mark.position.x - x, mark.position.z - z) <= LYING_TRAVEL_M * scale) {
+        done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
+        continue;
+      }
+      const up = getsUp(who, lying, mark);
+      const stands = up.at(-1);
+      if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
+    }
+    done.push(mark);
+  }
+  return done;
+}
+
+/**
  * Write an entity's marks: sorted, started at 0 s, the new ones named. An empty list leaves the
  * track in place with no marks, so the numbers it has given out are not given out again; the
  * engine plays an entity with an empty track as it plays one with none, standing where it was put.
@@ -425,24 +484,12 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
  * blocking run longer than it did must end inside every shot of the scene, not only the one the
  * operation named: otherwise a shorter shot is left filming a walk it cannot finish.
  */
-/** With the marks that get somebody up, where they lie on the ground and are then told to be somewhere on their feet. */
-function onTheirFeet(entity: Entity, marks: ActorMark[]): ActorMark[] {
-  if (!marks.some(liesAt)) return marks;
-  const who = { id: entity.id, assetId: entity.assetId, scale: entity.transform.scale };
-  const inTime = [...marks].sort((a, b) => a.time - b.time);
-  return inTime.flatMap((mark, index) => {
-    const next = inTime[index + 1];
-    // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
-    const risen = next?.joints && next.time - mark.time <= RISE_SECONDS;
-    if (!next || !liesAt(mark) || liesAt(next) || risen) return [mark];
-    return [mark, ...getsUp(who, mark, next).map(unnamed)];
-  });
-}
-
-function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
+function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: LayoutActorMark[]): void {
   const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
   if (marks.length === 0 && !track) return;
-  const started = onTheirFeet(entity, withStartMark(entity, marks));
+  // A mark worked out again for the same moment keeps the id it had.
+  const had = new Map((track?.marks ?? []).flatMap((mark) => (mark.fallen === 'rises' ? [[mark.time, mark.id] as const] : [])));
+  const started = afterFalls(entity, withStartMark(entity, marks)).map((mark) => (mark.fallen === 'rises' ? { ...mark, id: had.get(mark.time) ?? '' } : mark));
   const end = started.reduce((latest, mark) => Math.max(latest, mark.time), 0);
   if (end > takeEnd(take) + SAME_TIME) {
     const short = scene.shots.find((shot) => shot.duration + 1e-9 < end);
@@ -535,6 +582,12 @@ const routineOf = (op: { style?: string; ending?: string; hitsPerSecond?: number
   ...given({ style: op.style, ending: op.ending, pace: op.hitsPerSecond }),
 });
 
+/** What a fight's progress line says of those it brings down to the others' level. */
+function comesDown(people: Iterable<Entity>, marks: ReadonlyMap<string, readonly FightMark[]>): string {
+  const words = broughtDownInWords(broughtDown([...people].map((one) => ({ id: one.id, y: one.transform.position.y })), marks));
+  return words && `; ${words}`;
+}
+
 /** Writes a ready-made fight, and says so where it is clearly slower than it was asked to be. */
 function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): string {
   const plan = planFightRoutine(routine);
@@ -544,7 +597,8 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
     throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
   }
   for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
-  return plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
+  const slower = plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
+  return slower + comesDown(people, plan.marks);
 }
 
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
@@ -1049,6 +1103,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           }));
         }
       }
+      // How soon somebody has to get up goes with their size.
+      if (op.scale !== undefined) {
+        for (const take of scene.blocking) {
+          if (take.tracks.some((track) => track.entityId === entity.id && track.marks.some((mark) => mark.fallen))) setTrack(scene, take, entity, marksOf(take, entity));
+        }
+      }
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
       // Not one with marks of its own. It does not ride while it has them: it is at its marks,
       // its stored place with them, and a move of it is a move of its walk. Its seat is where it
@@ -1129,7 +1189,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
       checkMarkTimes([op.mark.time], shot, 'mark.time');
-      const existing = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+      const existing = marksOf(take, entity);
       // A mark at a time that already has one takes its place, and its id.
       const replaced = existing.find((mark) => Math.abs(mark.time - op.mark.time) <= SAME_TIME);
       const mark = toActorMark(op.mark, entity, 'mark');
@@ -1142,13 +1202,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'update_mark': {
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
-      const current = marks.find((mark) => mark.id === op.markId);
-      if (!current) throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
-      const next: ActorMark = { ...current, position: { ...current.position } };
+      const marks = marksOf(take, entity);
+      const current = namedMark(take, entity, op.markId);
+      const next: LayoutActorMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
-        if (marks.some((other) => other !== current && Math.abs(other.time - op.time!) <= SAME_TIME)) {
+        if (marks.some((other) => other.id !== current.id && Math.abs(other.time - op.time!) <= SAME_TIME)) {
           throw new ApplyError(`"${entity.id}" already has a mark at ${op.time} s`, 'time');
         }
         next.time = op.time;
@@ -1159,6 +1218,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       // A gait or a heading of its own is what the mark does from now on, footwork or not.
       if (op.gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
       if (op.gait !== undefined) next.gait = op.gait;
+      // Nor does it lie where a fight left it.
+      if (op.gait !== undefined && liesAt(next)) delete next.joints;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
@@ -1170,17 +1231,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         scene,
         take,
         entity,
-        marks.map((mark) => (mark === current ? next : mark)),
+        marks.map((mark) => (mark.id === current.id ? next : mark)),
       );
       return;
     }
     case 'remove_mark': {
       const { scene, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
-      const removed = marks.find((mark) => mark.id === op.markId);
-      if (!removed) throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
-      const rest = marks.filter((mark) => mark !== removed);
+      const removed = namedMark(take, entity, op.markId);
+      const rest = marksOf(take, entity).filter((mark) => mark.id !== removed.id);
       if (removed.time > SAME_TIME || rest.length === 0) {
         setTrack(scene, take, entity, rest);
         return;
@@ -1218,7 +1277,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'shift_marks': {
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+      const marks = marksOf(take, entity);
       if (marks.length === 0) throw new ApplyError(`"${entity.id}" has no marks to shift`, 'entityId');
       const from = op.fromS ?? 0;
       const shifted = marks.map((mark) => (mark.time >= from - 1e-9 ? { ...mark, time: mark.time + op.byS } : mark));
@@ -1390,7 +1449,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       );
       if (!plan.ok) throw new ApplyError(plan.faults[0]!.message, plan.faults[0]!.path, plan.faults.slice(1));
       for (const [entityId, marks] of plan.marks) setTrack(scene, take, people.get(entityId)!, marks.map(fromFight));
-      return;
+      return describeLayoutOp(op) + comesDown(people.values(), plan.marks);
     }
     case 'create_shot': {
       const scene = findScene(doc, op.sceneId);
@@ -1474,7 +1533,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const next: CameraMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
-        if (marks.some((other) => other !== current && Math.abs(other.time - op.time!) <= SAME_TIME)) {
+        if (marks.some((other) => other.id !== current.id && Math.abs(other.time - op.time!) <= SAME_TIME)) {
           throw new ApplyError(`shot "${shot.id}" already has a camera key at ${op.time} s`, 'time');
         }
         next.time = op.time;
@@ -1496,7 +1555,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
       setCameraMarks(
         shot,
-        marks.map((mark) => (mark === current ? next : mark)),
+        marks.map((mark) => (mark.id === current.id ? next : mark)),
       );
       return;
     }

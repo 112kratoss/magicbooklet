@@ -24,9 +24,9 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
-import { LYING_TRAVEL_M, blowMissesBy, liesAt, type FightHit, type PosedFighter } from './layout-fight';
+import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, fightMove } from './layout-fight-moves';
-import { mannequinRig } from './layout-mannequin';
+import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -224,6 +224,8 @@ export interface LayoutShotReport {
   hits: LayoutShotHit[];
   /** How many of them there are for each second of the shot, to a tenth. */
   hitsPerSecond: number;
+  /** Who was placed higher than their fight is fought, and comes down to it. */
+  broughtDown: BroughtDown[];
   problems: LayoutProblem[];
 }
 
@@ -838,6 +840,7 @@ export function buildLayoutShotReport(
   const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
   for (const hit of hits) {
     if (hit.outcome === 'dodged' || hit.outcome === 'ducked') continue;
+    if (![hit.by, hit.on].every((id) => hasMannequinRig(byId.get(id)!.assetId))) continue;
     const there = evaluator.evaluate(hit.t).entities;
     const posed = (id: string): PosedFighter => {
       const entity = byId.get(id)!;
@@ -976,6 +979,10 @@ export function buildLayoutShotReport(
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),
+    broughtDown: broughtDown(
+      scene.entities.filter((e) => fighting.has(e.id)).map((e) => ({ id: e.id, y: e.transform.position.y })),
+      new Map(tracks.map((track) => [track.entityId, track.marks])),
+    ),
     problems,
   };
 }
@@ -1159,7 +1166,7 @@ export function hitsInWords(hits: LayoutShotReport['hits']): string {
 function hitsLine(r: LayoutShotReport, most: number): string {
   const left = r.hits.length - most;
   const listed = r.hits.length > LAYOUT_HITS_PER_REPORT ? `the hits list has the first ${LAYOUT_HITS_PER_REPORT}` : 'in the hits list';
-  return `FIGHT ${r.hits.length} moves, ${r.hitsPerSecond} a second (who>whom, second, move, where, what came of it): ${hitsInWords(r.hits.slice(0, most))}${left > 0 ? `; and ${left} more (${listed})` : ''}`;
+  return `FIGHT ${r.hits.length} moves, ${r.hitsPerSecond} a second (who>whom, second, move, where, what came of it): ${hitsInWords(r.hits.slice(0, most))}${left > 0 ? `; and ${left} more (${listed})` : ''}${r.broughtDown.length > 0 ? `. ${broughtDownInWords(r.broughtDown)}` : ''}`;
 }
 
 /** What a report found, in the two words its text and its readers use for it. */

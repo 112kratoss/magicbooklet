@@ -932,9 +932,14 @@ order by created_at desc;
 - **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
   beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
   ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
-  standing (`getsUp` in `layout-fight.ts`, put in by `setTrack`); where there is no time for that the
-  report says `slides_lying`. A fight is on one level: whoever stands more than a step above the
-  lowest of them comes down to it first.
+  standing (`getsUp` in `layout-fight.ts`), and one told to `lie` there lies as they fell; where there
+  is no time to get up the report says `slides_lying`. Those marks carry `fallen` and are never the
+  truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
+  `setTrack` works the rest out again, so moving or removing the later mark leaves none behind. An
+  agent sees them as `getting_up`, and changing one is refused with the mark it follows from.
+- **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
+  it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
+  there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.
 - **Two pairs in one `perform_fight` are two fights.** Whoever is joined by a beat is one group, and
   each group keeps to the place it began in. Distances and speeds go with the fighters' scale, so
   people of any one size can fight; two whose heights differ more than three times are refused once

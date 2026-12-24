@@ -46,6 +46,12 @@ import type { FightHit } from './layout-fight';
 export interface LayoutActorMark extends ActorMark {
   /** The blow this mark is the moment of, in a fight (layout-fight.ts). Read by the shot report; the engine reads past it. */
   hit?: FightHit;
+  /**
+   * Worked out by us, for somebody who lies where they were knocked down, and again at every edit
+   * of their marks (`setTrack` in layout-ops.ts): a mark that gets them up in time for the next one
+   * (`rises`), or one that tells them to lie there, in the pose they fell into (`lies`).
+   */
+  fallen?: 'rises' | 'lies';
 }
 export interface LayoutEntityTrack extends EntityTrack {
   marks: LayoutActorMark[];
