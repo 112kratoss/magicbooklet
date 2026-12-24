@@ -1245,6 +1245,16 @@ export class SceneManager {
   }
 
   /**
+   * The gizmo has the selection by the pointer, its button down. For the owner
+   * of the document: a drag is reported as a distance when it ends, so a step
+   * taken back or brought on under it would have that distance written onto
+   * another document.
+   */
+  get gizmoHeld(): boolean {
+    return this.transform.dragging
+  }
+
+  /**
    * Takes hold of the selection for a transform driven from outside the view
    * (layout-view-modal.ts): the selected subjects, or the camera. Null where
    * there is nothing to hold, or the view is not one to edit in.

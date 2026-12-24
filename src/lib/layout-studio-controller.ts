@@ -40,6 +40,8 @@ import {
 
 /** What the controller asks of the 3D view. The view is absent in a unit test and before it mounts. */
 export interface LayoutStudioViewPort {
+  /** The gizmo has the selection by the pointer, its button down: Undo and Redo wait for it. */
+  readonly gizmoHeld: boolean;
   /** Puts every subject back where the document says, after a drag whose move was refused. */
   revertToDocument(): void;
   viewCenterOnGround(): { x: number; z: number; heading: number };
@@ -441,6 +443,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       liveEdit = null;
     },
     undo() {
+      // Not under the hand: the gizmo's drag is told as a distance when it ends, and written
+      // onto a layout another step had changed meanwhile it put the subject where nobody had.
+      // As under a held transform, the key waits for the hand to let go.
+      if (view?.gizmoHeld) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -464,6 +470,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
     },
     redo() {
+      if (view?.gizmoHeld) return;
       liveEdit = null;
       joining = null;
       if (held()) return;

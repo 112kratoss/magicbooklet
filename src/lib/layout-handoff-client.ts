@@ -155,6 +155,17 @@ export async function readLayoutHandOff(
   }
 }
 
+/**
+ * Whether an address's query still names a hand-off. The page is told of a hand-off by what it
+ * was opened with, and it is opened with the same again when Back or Forward returns to it, long
+ * after the clip was taken and the address lost the hand-off. So what the page was opened with
+ * says that there was a hand-off, and the address it is on says whether there is one to take.
+ */
+export function addressNamesLayoutHandOff(search: string): boolean {
+  const query = new URLSearchParams(search);
+  return Boolean(query.get('layout') || query.get('layoutOf'));
+}
+
 /** The address with the hand-off taken out, once it has been read: a reload does not read it again. */
 export function addressWithoutLayoutHandOff(address: string): string {
   const url = new URL(address, 'http://local');

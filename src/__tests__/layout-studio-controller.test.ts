@@ -12,6 +12,7 @@ const studio = () => {
   const store = sampleStudioStore();
   const controller = createLayoutStudioController(store);
   const view: LayoutStudioViewPort = {
+    gizmoHeld: false,
     revertToDocument: vi.fn(),
     viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }),
     viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 }),
@@ -584,6 +585,31 @@ describe("the controller's part in a held transform and its keys", () => {
     controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0.2, dy: 0, dz: 0, dRotationY: 0 }] });
     expect(entity('kenji').attachedLocal!.x - left.x).toBeCloseTo(alongSeat(0.2, 0).x, 6);
     expect(entity('kenji').attachedLocal!.z - left.z).toBeCloseTo(alongSeat(0.2, 0).z, 6);
+  });
+
+  it('takes no step back or on while the gizmo is held: what the hand holds is not changed under it', () => {
+    const { store, controller, view, entity } = studio();
+    controller.moveEntity('kenji', { x: 1 });
+    controller.moveEntity('kenji', { x: 2 });
+    controller.undo();
+    expect(entity('kenji').transform.position.x).toBe(1);
+    const held = store.getState();
+
+    // The button is down on the gizmo. Undone then, the drag's distance was written onto the
+    // layout as it was before the step, and the step was lost to Redo.
+    Object.assign(view, { gizmoHeld: true });
+    controller.undo();
+    controller.redo();
+    expect(store.getState()).toBe(held);
+    expect(store.getState()).toMatchObject({ canUndo: true, canRedo: true });
+
+    // Let go, both work again.
+    Object.assign(view, { gizmoHeld: false });
+    controller.redo();
+    expect(entity('kenji').transform.position.x).toBe(2);
+    controller.undo();
+    controller.undo();
+    expect(entity('kenji').transform.position.x).toBe(5.6);
   });
 
   it('takes the last step back as if it had not been made: nothing is left to redo', () => {

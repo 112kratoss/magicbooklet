@@ -854,6 +854,59 @@ test.describe('Layout Studio', () => {
     expect(await cameraKeys()).toEqual(keysAfter);
   });
 
+  test('Undo waits for a gizmo drag to end: the drag is kept where the hand left it, and is the step Undo then takes back', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    /** Takes hold of the gizmo on KENJI, and carries it off. The button stays down. */
+    const drag = async () => {
+      const { page: at } = await kenji();
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    };
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const start = await kenji();
+    expect(start.gizmo).toBe(true);
+    const placed = await stored();
+
+    // A first drag, kept: the step an Undo pressed too early would take back.
+    await drag();
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    const first = await stored();
+
+    // A second drag, and Ctrl/Cmd+Z with the button still down. Nothing is undone under the hand.
+    const drawnFirst = (await kenji()).x;
+    await drag();
+    const carried = (await kenji()).x;
+    expect(carried).not.toBeCloseTo(drawnFirst, 1);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(first, 6);
+    expect((await kenji()).x).toBeCloseTo(carried, 2);
+    // The hand goes on, and lets go: he is where it left him, moved from where the first drag left
+    // him by as far as the hand carried him.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x + 30, at.y + 5, { steps: 3 });
+    const left = (await kenji()).x;
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(first, 1);
+    expect((await kenji()).x).toBeCloseTo(left, 1);
+    expect((await stored()) - first).toBeCloseTo(left - drawnFirst, 1);
+
+    // Each drag is a step: Undo takes the second back, then the first.
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(first, 6);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(placed, 6);
+    expect((await kenji()).x).toBeCloseTo(start.x, 2);
+  });
+
   test('draws nothing while nothing changes', async ({ page }) => {
     await openStudio(page);
     const frames = () => askStudio(page, (studio) => studio.counts().frames);

@@ -438,4 +438,73 @@ test.describe("Layout Studio's list of layouts", () => {
     await expect(page).toHaveURL(/\/create-layout$/);
     await expect(rows(page)).toHaveCount(3, { timeout: 15_000 });
   });
+
+  // Inferred by the review of the whole feature (2026-12-24) and never seen. A new layout whose
+  // first save fails has the leave question's entry on top of history while its address still says
+  // `?new=`. When the save lands, the address that names the layout is written on that top entry
+  // alone: the page's own entry under it keeps the old address. Back with unsaved work steps onto
+  // that entry before the question is asked, and an address the studio does not show is another
+  // layout to the page.
+  test('a new layout whose first save failed and then landed is asked about at Back, and keeps its work on a no', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    // The server is down for the first create, and later for every save, when the test says so.
+    const down = { creates: 1, saves: false };
+    await page.route(/\/api\/layouts(\/[^/?]+)?$/, async (route) => {
+      const method = route.request().method();
+      const fails = (method === 'POST' && down.creates > 0 && (down.creates -= 1) >= 0) || (method === 'PATCH' && down.saves);
+      if (!fails) return route.fallback();
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    const outline = page.locator('[data-layout-studio-outline]');
+    const save = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      await page.getByLabel('Name', { exact: true }).fill(to);
+      await page.getByLabel('Name', { exact: true }).press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+
+    await page.goto('/create-layout', { timeout: 0 });
+    await page.getByRole('group', { name: 'New layout' }).getByRole('link', { name: 'Start from the sample' }).click();
+    await expect(page).toHaveURL(/\/create-layout\?new=sample$/);
+    await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+
+    // The first change is not stored: the create fails, and leaving is now asked about.
+    await rename('KENJI', 'CHEF');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    // Sent again, it lands, and the address names the layout.
+    await save.getByRole('button', { name: 'Save again' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+
+    // A later change that cannot be stored, and Back.
+    down.saves = true;
+    await rename('AMARA', 'GUEST');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(question).toHaveCount(0);
+    // The same studio, on its own address, with what was not stored still in it.
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+    await expect(studioReady(page)).toBeVisible();
+    await expect(outline.getByRole('button', { name: 'GUEST' })).toBeVisible();
+    await expect(outline.getByRole('button', { name: 'CHEF' })).toBeVisible();
+    expect(await askStudio(page, (studio) => studio.state().layoutId)).toBe('e2e-layout-1');
+    // No second layout was made on the way.
+    expect(server.stored.size).toBe(1);
+
+    // Stored again, one Back leaves for the list, and asks nothing.
+    down.saves = false;
+    await save.getByRole('button', { name: 'Save again' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/create-layout$/);
+    await expect(rows(page)).toHaveCount(1, { timeout: 15_000 });
+    await expect(question).toHaveCount(0);
+    expect(server.stored.size).toBe(1);
+  });
 });

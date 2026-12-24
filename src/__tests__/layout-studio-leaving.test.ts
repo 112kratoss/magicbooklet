@@ -6,7 +6,9 @@ import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending'
 import {
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
+  keepLayoutMadeUnderKey,
   readLayoutCreateKey,
+  readLayoutMadeOnEntry,
   readLayoutCreateMark,
   storedLayoutEntryState,
   withLayoutCreateMark,
@@ -157,6 +159,50 @@ describe('a new layout that the page is opened on again before its first save wa
     expect(() => keepLayoutCreateKey(denied, 'key-3')).not.toThrow();
     expect(() => forgetLayoutCreateKey(denied)).not.toThrow();
     expect(readLayoutCreateKey(denied)).toBe('key-3');
+  });
+
+  // Left open by the review of the whole feature (2026-12-24), then seen in a browser. A leave
+  // question's entry was on top when the new layout was first stored, so the address that names
+  // the layout was written there, and the entry under it still says "new". Back steps onto it.
+  it('says which layout an entry\'s key made, so the entry left under a leave question is known for that layout\'s', () => {
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+    // The entry the new layout was opened on keeps its key, by its mark and under its own name.
+    const under: LayoutEntryPlace = { state: withLayoutCreateMark({ __NA: true }, 'key-1'), entryKey: 'entry-1', storage };
+    keepLayoutCreateKey(under, 'key-1');
+    expect(readLayoutMadeOnEntry(under)).toBeNull();
+    // Stored from the entry on top of it, as layout-7.
+    const onTop: LayoutEntryPlace = { state: withLayoutCreateMark({ layoutStudioLeaveGuard: 'g1' }, 'key-1'), entryKey: 'entry-2', storage };
+    keepLayoutMadeUnderKey(onTop, 'key-1', 'layout-7');
+    forgetLayoutCreateKey(onTop);
+    expect(readLayoutMadeOnEntry(under)).toBe('layout-7');
+    // Also once its state was rewritten without the mark: the entry's own name still has the key.
+    expect(readLayoutMadeOnEntry({ ...under, state: { __NA: true } })).toBe('layout-7');
+    // An entry with no key, or with the key of a layout this tab has not stored, names none.
+    expect(readLayoutMadeOnEntry({ state: { __NA: true }, entryKey: 'entry-3', storage })).toBeNull();
+    expect(readLayoutMadeOnEntry({ state: withLayoutCreateMark(null, 'key-2'), entryKey: 'entry-4', storage })).toBeNull();
+    // No storage, or storage that throws, names none and breaks nothing.
+    const bare: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-1'), entryKey: null, storage: null };
+    expect(() => keepLayoutMadeUnderKey(bare, 'key-1', 'layout-7')).not.toThrow();
+    expect(readLayoutMadeOnEntry(bare)).toBeNull();
+    const broken = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    const denied: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-1'), entryKey: 'entry-1', storage: broken };
+    expect(() => keepLayoutMadeUnderKey(denied, 'key-1', 'layout-7')).not.toThrow();
+    expect(readLayoutMadeOnEntry(denied)).toBeNull();
   });
 
   it('opens the layout the first create made, which holds the work, in place of starting another', async () => {

@@ -162,10 +162,19 @@ export interface LayoutStudioInstance {
 const sameOpen = (a: LayoutStudioOpen, b: LayoutStudioOpen): boolean =>
   a.kind === 'layout' ? b.kind === 'layout' && a.id === b.id : b.kind === 'new' && a.from === b.from;
 
-/** The instance for what the address asks for now: the one mounted if it is that one's, else a new one. */
-export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen): LayoutStudioInstance {
+/**
+ * The instance for what the address asks for now: the one mounted if it is that one's, else a new one.
+ *
+ * `entryShows` is the layout the history entry the page is on is known to have made, where it is
+ * an entry a new layout was opened on (`readLayoutMadeOnEntry`). Such an entry goes on saying
+ * "new" when the layout was first stored from the leave question's entry on top of it, and Back
+ * with unsaved work steps onto it before the question is asked: it is the mounted studio's own
+ * entry, and taken for another layout's it had the studio made again, without the work.
+ */
+export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen, entryShows: LayoutStudioOpen | null = null): LayoutStudioInstance {
   if (mounted && sameOpen(mounted.shows, open)) return mounted.was ? { ...mounted, was: null } : mounted;
   if (mounted?.was && sameOpen(mounted.was, open)) return mounted;
+  if (mounted && entryShows && sameOpen(mounted.shows, entryShows)) return mounted;
   const serial = mounted ? Number(mounted.key) + 1 : 0;
   return { key: String(serial), shows: open, was: null };
 }

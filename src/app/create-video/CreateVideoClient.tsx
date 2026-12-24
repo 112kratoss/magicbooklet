@@ -122,6 +122,7 @@ import {
     withoutLayoutClip,
 } from '@/lib/creator-layout-reference';
 import {
+    addressNamesLayoutHandOff,
     addressWithoutLayoutHandOff,
     LAYOUT_HAND_OFF_WORDS,
     layoutHandOffOpening,
@@ -3779,7 +3780,9 @@ function VideoCreator({
         window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
     });
     useEffect(() => {
-        if (layoutHandOffRefusal) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
+        // Only while the address still names it: Back to this page draws it again with what it
+        // was opened with, after the address lost the hand-off (`addressNamesLayoutHandOff`).
+        if (layoutHandOffRefusal && addressNamesLayoutHandOff(window.location.search)) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
     }, [layoutHandOffRefusal]);
     const layoutHandOffStartedRef = useRef(false);
     const [layoutHandOffClipId, setLayoutHandOffClipId] = useState<string | null>(null);
@@ -3808,6 +3811,9 @@ function VideoCreator({
         if (!layoutHandOffExportId || !layoutHandOffLayoutId || layoutHandOffStartedRef.current) return;
         if (!draftReady || !savedFilesAreBack) return;
         layoutHandOffStartedRef.current = true;
+        // Taken once: the address lost the hand-off when the clip was read, and Back to this page
+        // draws it again with what it was first opened with. The clip is the saved draft's by then.
+        if (!addressNamesLayoutHandOff(window.location.search)) return;
         void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);
     }, [layoutHandOffExportId, layoutHandOffLayoutId, draftReady, savedFilesAreBack]);
     // The mark goes on once the page has drawn the clip on a model that takes one: the model's

@@ -194,6 +194,20 @@ describe('which studio an address belongs to', () => {
     expect(layoutStudioInstanceFor(caughtUp, layout('a')).key).not.toBe(fresh.key);
   });
 
+  it('stays the same studio on the entry its new layout was opened on, left behind under a leave question', () => {
+    // First stored while a leave question's entry was on top: the entry under it still says "new",
+    // and its key is known to have made layout x. Back steps onto it before the question is asked.
+    const stored = layoutStudioInstanceFor(layoutStudioInstanceStored(first(blank), 'x'), layout('x'));
+    expect(stored.was).toBeNull();
+    expect(layoutStudioInstanceFor(stored, blank, layout('x'))).toBe(stored);
+    // An entry that says "new" with no such key, or the key of another layout, is another studio.
+    expect(layoutStudioInstanceFor(stored, blank).key).not.toBe(stored.key);
+    expect(layoutStudioInstanceFor(stored, blank, null).key).not.toBe(stored.key);
+    expect(layoutStudioInstanceFor(stored, blank, layout('y')).key).not.toBe(stored.key);
+    // What the entry made says nothing where no studio is mounted.
+    expect(layoutStudioInstanceFor(null, blank, layout('x'))).toMatchObject({ shows: blank, was: null });
+  });
+
   it('stays the same studio when the layout it shows is kept as a copy under another id', () => {
     // A conflict on layout a, "Keep mine as a copy": the copy is stored as b, and the address follows.
     const onA = first(layout('a'));

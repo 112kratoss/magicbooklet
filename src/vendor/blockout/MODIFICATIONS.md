@@ -185,6 +185,11 @@ Also changed:
   subject with marks is drawn where the shot has it at the playhead, which is
   not where its transform says, so only the distance is true of both, and the
   document's owner moves the transform and the marks by it.
+- **It says while the gizmo is held.** `gizmoHeld` is true from the press on
+  the gizmo to its release. A drag is reported when it ends, and as a distance,
+  so the document's owner must not take a step back or bring one on under it:
+  Undo pressed mid-drag had that distance written onto the document from
+  before the step (`tests/e2e/layout-studio.spec.ts` holds it).
 - **The clock runs while the live view stands down.** `suspendLive` stopped
   the whole loop, the clock with it. Deliver shows the clip's own clean frames
   in place of the live view and plays the shot from the same clock, so the

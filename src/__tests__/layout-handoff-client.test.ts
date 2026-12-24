@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  addressNamesLayoutHandOff,
   addressWithoutLayoutHandOff,
   LAYOUT_HAND_OFF_WORDS,
   layoutHandOffOpening,
@@ -113,6 +114,21 @@ describe("the video creator's read of a layout hand-off", () => {
     );
     expect(addressWithoutLayoutHandOff('/create-video?layout=e1&layoutOf=l1')).toBe('/create-video');
     expect(addressWithoutLayoutHandOff('/create-video?prompt=a%20b#top')).toBe('/create-video?prompt=a+b#top');
+  });
+});
+
+// Seen in a browser (2026-12-24): the creator, left and come back to by Back, is drawn again
+// with what it was first opened with, the hand-off included, while the address it is on lost the
+// hand-off when the clip was taken. Only the address says whether there is still one to take.
+describe('whether the address the page is on still names a hand-off', () => {
+  it('does while it names the export or its layout, and not once the hand-off was taken out of it', () => {
+    const opened = '?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9';
+    expect(addressNamesLayoutHandOff(opened)).toBe(true);
+    expect(addressNamesLayoutHandOff('?layout=export-1&model=seedance-2-5')).toBe(true);
+    expect(addressNamesLayoutHandOff('?layoutOf=layout-1')).toBe(true);
+    expect(addressNamesLayoutHandOff(addressWithoutLayoutHandOff(`/create-video${opened}`).replace('/create-video', ''))).toBe(false);
+    expect(addressNamesLayoutHandOff('')).toBe(false);
+    expect(addressNamesLayoutHandOff('?model=seedance-2-5&layout=')).toBe(false);
   });
 });
 

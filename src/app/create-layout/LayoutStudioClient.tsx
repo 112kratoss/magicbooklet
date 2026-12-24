@@ -16,12 +16,13 @@ import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/
 import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
+  currentLayoutEntryPlace,
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
+  keepLayoutMadeUnderKey,
   readLayoutCreateKey,
   storedLayoutEntryState,
   withLayoutCreateMark,
-  type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioPageCommand, isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { layoutCommandRepeats, layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
@@ -96,17 +97,7 @@ export interface LayoutStudio {
 }
 
 /** The history entry the page is on, as the create key's keeping needs it. */
-function entryPlace(): LayoutEntryPlace {
-  const navigation = (window as { navigation?: { currentEntry?: { key?: unknown } | null } }).navigation;
-  const entryKey = navigation?.currentEntry?.key;
-  let storage: Storage | null = null;
-  try {
-    storage = window.sessionStorage;
-  } catch {
-    // A tab that may not use storage.
-  }
-  return { state: window.history.state, entryKey: typeof entryKey === 'string' && entryKey !== '' ? entryKey : null, storage };
-}
+const entryPlace = currentLayoutEntryPlace;
 
 const BLANK_SCENE_ID = 'scene-1';
 const BLANK_SHOT_ID = 'shot-1';
@@ -163,6 +154,8 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
   // Back and Forward) carries that layout's create key: the layout may exist, holding the work.
   const resumeKey = open.kind === 'new' ? readLayoutCreateKey(entryPlace()) : null;
   const resume = open.kind === 'new' && resumeKey ? { key: resumeKey, start: newLayoutState(open.from) } : null;
+  // The key the layout of this entry is made under, until that layout is stored.
+  let entryCreateKey: string | null = resumeKey;
   const store = createLayoutStudioStore(
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
@@ -189,12 +182,18 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // on as it is would change the address bar alone, and the router would write the old address
     // back at its next commit).
     onStored: (id) => {
-      forgetLayoutCreateKey(entryPlace());
+      const place = entryPlace();
+      // The first time this entry's key has a layout: kept by the key, for the entry a leave
+      // question may have left under this one, still saying "new".
+      if (entryCreateKey) keepLayoutMadeUnderKey(place, entryCreateKey, id);
+      entryCreateKey = null;
+      forgetLayoutCreateKey(place);
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
     },
     // Kept on the entry the new layout was opened on: read above when that entry is opened again.
     onCreateKey: (key) => {
+      entryCreateKey = key;
       keepLayoutCreateKey(entryPlace(), key);
       window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href);
     },

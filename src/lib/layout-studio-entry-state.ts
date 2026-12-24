@@ -1,6 +1,7 @@
 // What the studio writes on its history entry: the key of a new layout's create, kept with the
 // entry the new layout was opened on, and the entry's state once the layout is stored. Pure: the
-// page hands in `history.state` and writes back what these answer.
+// page hands in `history.state` and writes back what these answer (`currentLayoutEntryPlace`, at
+// the end, is the one function here that reads the browser).
 //
 // The key lives with the history entry, not with the address. Every new blank layout has the same
 // address, so the address cannot tell this entry's layout from the next one's; an entry's state
@@ -86,4 +87,45 @@ export function forgetLayoutCreateKey(place: LayoutEntryPlace): void {
   } catch {
     // Nothing was kept there.
   }
+}
+
+const madeUnder = (createKey: string): string => `layoutStudioMade:${createKey}`;
+
+/**
+ * The layout a create key made, kept by the key in the tab's storage. The address that names a
+ * new layout once it is stored is written on the entry the page is on, and that is not always the
+ * entry the layout was opened on: with a leave question up, the question's own entry is on top,
+ * and the one under it goes on saying "new". This is what says whose that entry is.
+ */
+export function keepLayoutMadeUnderKey(place: Pick<LayoutEntryPlace, 'storage'>, createKey: string, layoutId: string): void {
+  if (!place.storage) return;
+  try {
+    place.storage.setItem(madeUnder(createKey), layoutId);
+  } catch {
+    // Not kept: the entry is then taken for a new layout's, as it was before this was kept at all.
+  }
+}
+
+/** The id of the layout this entry's create key made, where this tab stored it. */
+export function readLayoutMadeOnEntry(place: LayoutEntryPlace): string | null {
+  const createKey = readLayoutCreateKey(place);
+  if (!createKey || !place.storage) return null;
+  try {
+    return place.storage.getItem(madeUnder(createKey)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The history entry the page is on, as the keeping above needs it. The one reader of the browser here. */
+export function currentLayoutEntryPlace(): LayoutEntryPlace {
+  const navigation = (window as { navigation?: { currentEntry?: { key?: unknown } | null } }).navigation;
+  const entryKey = navigation?.currentEntry?.key;
+  let storage: Storage | null = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    // A tab that may not use storage.
+  }
+  return { state: window.history.state, entryKey: typeof entryKey === 'string' && entryKey !== '' ? entryKey : null, storage };
 }

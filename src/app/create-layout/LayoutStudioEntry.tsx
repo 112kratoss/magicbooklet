@@ -6,7 +6,8 @@ import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
-import { layoutStudioInstanceFor, layoutStudioInstanceStored, readLayoutStudioOpen, type LayoutStudioInstance } from '@/lib/layout-list';
+import { layoutStudioInstanceFor, layoutStudioInstanceStored, readLayoutStudioOpen, type LayoutStudioInstance, type LayoutStudioOpen } from '@/lib/layout-list';
+import { currentLayoutEntryPlace, readLayoutMadeOnEntry } from '@/lib/layout-studio-entry-state';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 import LayoutList from './LayoutList';
@@ -51,6 +52,19 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
 }
 
 /**
+ * The layout the history entry the page is on is known to have made, for an address that asks for
+ * a new one. Read only while a studio is mounted, which no server render has: the entry a new
+ * layout was opened on can be left under a leave question's, still saying "new" once the layout
+ * is stored (`layoutStudioInstanceFor`). Back onto it has already made it the browser's entry by
+ * the time the page is drawn for it; a link is drawn first, with no studio's key on the entry.
+ */
+function madeOnThisEntry(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen | null): LayoutStudioOpen | null {
+  if (!mounted || open?.kind !== 'new' || typeof window === 'undefined') return null;
+  const id = readLayoutMadeOnEntry(currentLayoutEntryPlace());
+  return id ? { kind: 'layout', id } : null;
+}
+
+/**
  * The page's two faces. An address that names a layout (`?id=`) or asks for a new one (`?new=`)
  * is the studio; any other is the list of the creator's layouts, which needs none of the studio's
  * code. The address is read from the router, not from `window.location`: on a navigation inside
@@ -67,7 +81,7 @@ export default function LayoutStudioEntry({ agentConnected = false }: { agentCon
   const open = readLayoutStudioOpen(useSearchParams());
   const [mounted, tell] = useReducer(nextInstance, null);
   // The instance for this address, kept in state so the next address is judged against it.
-  const instance = open ? layoutStudioInstanceFor(mounted, open) : mounted;
+  const instance = open ? layoutStudioInstanceFor(mounted, open, madeOnThisEntry(mounted, open)) : mounted;
   if (instance !== mounted) tell({ instance });
   // Read once by the studio, as it is made: `tell` is the same function for the page's life.
   const stored = (id: string) => tell({ stored: id });

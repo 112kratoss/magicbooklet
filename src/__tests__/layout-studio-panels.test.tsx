@@ -568,6 +568,7 @@ describe("the layout studio's Shoot panel", () => {
   it('shows no lens as chosen for a shot with no camera key, and keys the camera with the one then chosen', () => {
     const { studio, controller, show } = editing({ mode: 'shoot' });
     controller.attachView({
+      gizmoHeld: false,
       revertToDocument: () => {},
       viewCenterOnGround: () => ({ x: 0, z: 0, heading: 0 }),
       viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: 0, tilt: 0, focalLength: 35 }),

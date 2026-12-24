@@ -201,6 +201,41 @@ describe('useLeaveGuard', () => {
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
+  // Seen in Layout Studio (2026-12-24): a new layout first stored while the guard is up has its
+  // address written on the entry on top, the guard's, and the page's entry under it keeps the old
+  // one. Asked while Back stood on that entry, the question was put away by the Forward onto the
+  // guard's: a question goes when history leaves the address it was asked at.
+  it('asks on its own entry, so a page whose address was rewritten under its guard is still asked', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    act(() => window.history.replaceState(window.history.state, '', '/drafts/42'));
+
+    await pressBack();
+    expect(window.location.pathname).toBe('/drafts/new');
+    await guardEntryAgain();
+    expect(window.location.pathname).toBe('/drafts/42');
+    const question = await screen.findByRole('alertdialog', { name: 'Leave this draft?' });
+    // And it stays up: nothing puts it away once the Forward has landed.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(question).toBeInTheDocument();
+    fireEvent.click(within(question).getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Draft')).toHaveValue('A first line');
+
+    // A second Back asks again, and a Leave goes: off the guard's entry, then off the page's.
+    await pressBack();
+    await guardEntryAgain();
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
+  });
+
   it('asks before a link leaves, then steps off its entry before the router follows the link', async () => {
     const onLeave = vi.fn();
     const back = vi.spyOn(window.history, 'back');

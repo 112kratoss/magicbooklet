@@ -248,3 +248,44 @@ test('a visitor opening a hand-off is sent to sign in, and back to it', async ({
   expect(returnUrl).toContain('layout=export-1');
   expect(returnUrl).toContain('layoutOf=layout-1');
 });
+
+// Inferred by the review of the whole feature (2026-12-24) and never seen: the hand-off is taken
+// out of the address once it is read, by a write the router is not told of. Whether the page a
+// Back returns to still carries it, and reads the export again, is what this asks.
+test('a hand-off that was taken is not taken again by Back to the creator', async ({ page, context }) => {
+  const clipFetches: string[] = [];
+  await signIn(context, clipFetches);
+  const { exportReads } = await answerApi(page, 'there');
+  await page.goto(HAND_OFF, COLD_PAGE);
+  await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/);
+  expect(exportReads).toHaveLength(1);
+
+  // The draft is written half a second after the last change.
+  await page.waitForTimeout(1_500);
+
+  // Away to another page of the app by a link, and Back.
+  await page.request.get('/templates', { timeout: 0 });
+  await page.locator('a[href="/templates"]').first().click();
+  await expect(page).toHaveURL(/\/templates$/, COLD_PAGE);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/, COLD_PAGE);
+  await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5', COLD_PAGE);
+  await expect(promptBox(page)).toBeVisible();
+  // Long enough for a hand-off to have been read and its clip fetched, had the page taken one.
+  await page.waitForTimeout(3_000);
+  expect(exportReads).toHaveLength(1);
+  expect(clipFetches).toHaveLength(1);
+  // The clip the page holds is the one it saved, once.
+  expect(await clipOrder(page)).toEqual(['Layout clip*']);
+  await expect(page.getByText('Getting your layout clip…', { exact: true })).toHaveCount(0);
+
+  // And Forward, then Back once more: the same.
+  await page.goForward();
+  await expect(page).toHaveURL(/\/templates$/, COLD_PAGE);
+  await page.goBack();
+  await expect(promptBox(page)).toBeVisible(COLD_PAGE);
+  await page.waitForTimeout(3_000);
+  expect(exportReads).toHaveLength(1);
+  expect(await clipOrder(page)).toEqual(['Layout clip*']);
+});
