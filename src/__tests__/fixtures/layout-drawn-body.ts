@@ -19,6 +19,8 @@ export interface DrawnBody {
   hips: Spot;
   chest: Spot;
   head: Spot;
+  /** A point in front of the face, which a turn of the head moves. */
+  nose: Spot;
   shoulder: Pair;
   elbow: Pair;
   hand: Pair;
@@ -40,8 +42,8 @@ export function drawnPerson(assetId: string): (input: Partial<AnimInput>) => Dra
   const [torso, hipL, hipR] = groups(pelvis) as [THREE.Object3D, THREE.Object3D, THREE.Object3D];
   const [head, shoulderL, shoulderR] = groups(torso) as [THREE.Object3D, THREE.Object3D, THREE.Object3D];
   const bend = (limb: THREE.Object3D) => groups(limb)[0]!;
-  const spot = (node: THREE.Object3D, up: number): Spot => {
-    const at = node.localToWorld(new THREE.Vector3(0, up, 0));
+  const spot = (node: THREE.Object3D, up: number, front = 0): Spot => {
+    const at = node.localToWorld(new THREE.Vector3(0, up, -front));
     // The body faces -z, and its right is +x.
     return { ahead: 0 - at.z, right: at.x, up: at.y };
   };
@@ -58,6 +60,7 @@ export function drawnPerson(assetId: string): (input: Partial<AnimInput>) => Dra
       hips: spot(pelvis, 0),
       chest: spot(torso, torsoLen * 0.7),
       head: spot(head, 0.15),
+      nose: spot(head, 0.15, 0.12),
       shoulder: { L: spot(shoulderL, 0), R: spot(shoulderR, 0) },
       elbow: { L: spot(bend(shoulderL), 0), R: spot(bend(shoulderR), 0) },
       hand: { L: spot(bend(shoulderL), forearm), R: spot(bend(shoulderR), forearm) },

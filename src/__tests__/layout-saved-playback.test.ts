@@ -14,9 +14,12 @@ import savedMotions from './fixtures/layout-motions-before-turned.json';
 
 // A fight staged by the engine's own routine and stored before fights were made of beats
 // (2026-12-24). A saved layout keeps its marks, so it must open and play as it did: the digest is of
-// where everyone stood, how they were posed and where every part of them was drawn, taken from the
-// code as it was before `keepFacing`, `bodyPitch` and `bodyLift` were added.
-const PLAYED_BEFORE = '99accf2a3b7c612db0e4e7991fd0ce3c23dcf6f25c03b830592265ecdbf4e4e7';
+// where everyone stood, how they were posed and where every part of them was drawn. It was taken from
+// the code as it was before `keepFacing`, `bodyPitch` and `bodyLift` were added, and taken again once
+// on purpose, when the elbows of a walk were turned the right way round (whoever is between two of
+// these marks is drawn as a walk): with those elbows alone put back, this code still gave the digest
+// before, 99accf2a3b7c612db0e4e7991fd0ce3c23dcf6f25c03b830592265ecdbf4e4e7.
+const PLAYED_BEFORE = '1f9423c5fbc604b85a1398c5658b93b00bd0c735adccd6ca99cc13f81ef7c8cb';
 
 function played(doc: LayoutDoc): string {
   const scene = doc.scenes[0]!;
@@ -53,7 +56,7 @@ describe('a fight saved before fights were made of beats', () => {
     expect(doc.scenes[0]!.blocking[0]!.tracks.map((track) => track.marks.length)).toEqual([28,32]);
   });
 
-  it('plays, pose for pose, as it did', () => {
+  it('plays, pose for pose, as it did, but for the elbows of a walk', () => {
     expect(played(doc)).toBe(PLAYED_BEFORE);
   });
 });
@@ -61,8 +64,11 @@ describe('a fight saved before fights were made of beats', () => {
 // Five ready-made motions, a dance and a foot chase, stored by the code as it was before the
 // library's bends were turned the right way as they are applied and the chase was rewritten
 // (2026-12-24). The marks hold the poses they were given then, back to front as they are, and a
-// layout somebody has already filmed from must not change under them.
-const MOTIONS_PLAYED_BEFORE = 'efce6536bca27767e2308f78fe2cc8a509e0f89786fb768baa4d5608a95b26a1';
+// layout somebody has already filmed from must not change under them. Taken again on purpose with the
+// fight's, for the elbows of a walk, a jog and a run and the lean of a run, which its chase and its
+// dance have: with those three lines alone put back, this code still gave the digest before,
+// efce6536bca27767e2308f78fe2cc8a509e0f89786fb768baa4d5608a95b26a1.
+const MOTIONS_PLAYED_BEFORE = 'bd4844c0ae0a03e34a726af45eaba2afcc609e0976b4ba30524be8fa7d5d6cf5';
 
 describe('motions saved before the library was turned the right way', () => {
   const doc = savedMotions as unknown as LayoutDoc;
@@ -72,7 +78,7 @@ describe('motions saved before the library was turned the right way', () => {
     expect(doc.scenes[0]!.blocking[0]!.tracks).toHaveLength(10);
   });
 
-  it('plays, pose for pose, as it did', () => {
+  it('plays, pose for pose, as it did, but for the elbows and the lean of whoever travels', () => {
     expect(played(doc)).toBe(MOTIONS_PLAYED_BEFORE);
   });
 });

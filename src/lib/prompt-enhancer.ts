@@ -4148,6 +4148,17 @@ const SHOT_SCRIPT_DIALECTS: Record<string, ShotScriptDialect> = {
     spokenLine: seedanceSpokenLine,
     quietWhenUnscripted: 'Natural ambient sound only, no BGM.',
   },
+  // Kie's page for MAGI-2 and Runware's guides to it (read 2026-12-24): numbered shots, their
+  // seconds adding up to the clip, spoken lines in straight quotes, the sound under a label of its
+  // own ("Sound:" on Kie's page), "no voices" where nobody is to speak, and "one continuous shot,
+  // no cuts" for a take meant as one.
+  'magi-2': {
+    shotLabel: (index, seconds) => (seconds ? `Shot ${index} (${seconds[0]}-${seconds[1]}s):` : `Shot ${index}:`),
+    speech: ['"', '"'],
+    singleTake: 'One continuous shot, no cuts.',
+    whenNobodySpeaks: 'no voices',
+    soundLabel: 'Sound:',
+  },
 };
 
 const PLAIN_SHOT_SCRIPT: ShotScriptDialect = {

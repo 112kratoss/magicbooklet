@@ -6238,6 +6238,181 @@ describe('generation services', () => {
     });
   });
 
+  describe('Seedance 2.6 Flash and MAGI-2, added 2026-12-24', () => {
+    // Bodies pinned to docs/model-api-references/{seedance-2-6-flash,magi-2}.md.
+    const PROMPT = 'A slow push-in on a lantern-lit market at dusk.';
+    const start = 'https://cdn.example.com/start.jpg';
+    const end = 'https://cdn.example.com/end.jpg';
+    const clips = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/clip-${index + 1}.mp4`);
+    const tracks = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/track-${index + 1}.mp3`);
+
+    async function startRun(params: Partial<Parameters<typeof import('@/lib/generation-services').startVideoGeneration>[0]>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const bodies: Array<{ model?: string; input: Record<string, unknown> }> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-kie-2026-12-24' } }) } as Response;
+      });
+      const { supabase, generations } = createSupabaseMock();
+      const run = startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        duration: 5,
+        aspectRatio: '9:16',
+        resolution: '1080p',
+        ...params,
+      } as Parameters<typeof startVideoGeneration>[0]);
+      return { run, bodies, generations };
+    }
+
+    async function sent(params: Parameters<typeof startRun>[0]) {
+      const { run, bodies, generations } = await startRun(params);
+      await run;
+      return { body: bodies[0]!, generations };
+    }
+
+    /** Refused before anything is held or sent. */
+    async function expectRefused(params: Parameters<typeof startRun>[0], message: string) {
+      vi.mocked(fetch).mockClear();
+      const { run, generations } = await startRun(params);
+      await expect(run).rejects.toThrow(message);
+      expect(generations).toHaveLength(0);
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    }
+
+    it('sends Seedance 2.6 Flash the 2.6 body under its own id, and charges the regular rate', async () => {
+      const { body, generations } = await sent({ model: 'seedance-2-6-flash' });
+
+      expect(body).toEqual({
+        model: 'bytedance/seedance-2-6-flash',
+        callBackUrl: expect.any(String),
+        input: {
+          prompt: PROMPT,
+          resolution: '1080p',
+          aspect_ratio: '9:16',
+          duration: 5,
+          generate_audio: expect.any(Boolean),
+          web_search: false,
+          return_last_frame: false,
+        },
+      });
+      expect(generations[0].cost).toBe(283);
+    });
+
+    it('sends a Seedance 2.6 Flash frame pair at the ratio picked, which Kie holds to adaptive only on 2.5 Flash', async () => {
+      const { body } = await sent({ model: 'seedance-2-6-flash', referenceMode: 'frames', startImageUrl: start, endImageUrl: end });
+
+      expect(body.input).toMatchObject({ aspect_ratio: '9:16', first_frame_url: start, last_frame_url: end });
+    });
+
+    it('lets Seedance 2.6 Flash send five clips and five tracks, and refuses a sixth of either', async () => {
+      const { body } = await sent({
+        model: 'seedance-2-6-flash',
+        referenceMode: 'elements',
+        referenceVideoUrls: clips(5),
+        referenceAudioUrls: tracks(5),
+      });
+      expect(body.input).toMatchObject({ reference_video_urls: clips(5), reference_audio_urls: tracks(5) });
+
+      await expectRefused(
+        { model: 'seedance-2-6-flash', referenceMode: 'elements', referenceVideoUrls: clips(6) },
+        'Seedance 2.6 Flash supports up to 5 reference videos per run.',
+      );
+      await expectRefused(
+        { model: 'seedance-2-6-flash', referenceMode: 'elements', referenceAudioUrls: tracks(6) },
+        'Seedance 2.6 Flash supports up to 5 reference audio files per run.',
+      );
+    });
+
+    it('sends MAGI-2 text to text-to-video with the ratio, the length and the sound switch', async () => {
+      const { body, generations } = await sent({ model: 'magi-2', duration: 12, aspectRatio: '21:9', sound: true });
+
+      expect(body).toEqual({
+        model: 'magi-2/text-to-video',
+        callBackUrl: expect.any(String),
+        input: { prompt: PROMPT, duration: 12, resolution: '1080p', generate_audio: true, aspect_ratio: '21:9' },
+      });
+      // 12 s at 17.6 credits a second, rounded up.
+      expect(generations[0].cost).toBe(212);
+
+      const silent = await sent({ model: 'magi-2', duration: 12, sound: false });
+      expect(silent.body.input.generate_audio).toBe(false);
+      expect(silent.generations[0].cost).toBe(212);
+    });
+
+    it('sends a MAGI-2 start frame, and an end frame beside it, to image-to-video with no ratio', async () => {
+      const one = await sent({ model: 'magi-2', sound: false, startImageUrl: start });
+      expect(one.body).toEqual({
+        model: 'magi-2/image-to-video',
+        callBackUrl: expect.any(String),
+        input: { prompt: PROMPT, duration: 5, resolution: '1080p', generate_audio: false, first_frame_url: start },
+      });
+
+      const pair = await sent({ model: 'magi-2', sound: false, startImageUrl: start, endImageUrl: end });
+      expect(pair.body.input).toEqual({
+        prompt: PROMPT, duration: 5, resolution: '1080p', generate_audio: false, first_frame_url: start, last_frame_url: end,
+      });
+
+      await expectRefused({ model: 'magi-2', endImageUrl: end }, 'Add a start frame to use an end frame with this model.');
+    });
+
+    it('sends MAGI-2 pictures, clips and tracks to reference-to-video, at no charge for the clips', async () => {
+      const { body, generations } = await sent({
+        model: 'magi-2',
+        sound: true,
+        referenceMode: 'elements',
+        elements: [{ id: 'element-1', displayName: 'The chef', handle: '@chef', storagePath: null, sourceGenerationId: null }],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg'],
+        prompt: '@chef plates the dish.',
+        referenceVideoUrls: clips(5),
+        referenceAudioUrls: tracks(5),
+      });
+
+      expect(body).toEqual({
+        model: 'magi-2/reference-to-video',
+        callBackUrl: expect.any(String),
+        input: {
+          // The app's usual legend says which picture each @name is.
+          prompt: expect.stringContaining('@chef = attached reference image 1'),
+          duration: 5,
+          resolution: '1080p',
+          generate_audio: true,
+          aspect_ratio: '9:16',
+          reference_image_urls: ['https://cdn.example.com/chef.jpg'],
+          reference_video_urls: clips(5),
+          reference_audio_urls: tracks(5),
+        },
+      });
+      expect(generations[0].cost).toBe(88);
+    });
+
+    it('routes a MAGI-2 run whose only reference is a track to reference-to-video', async () => {
+      const { body } = await sent({ model: 'magi-2', referenceMode: 'elements', referenceAudioUrls: tracks(1) });
+
+      expect(body).toMatchObject({ model: 'magi-2/reference-to-video', input: { aspect_ratio: '9:16', reference_audio_urls: tracks(1) } });
+    });
+
+    it('refuses MAGI-2 a sixth clip or track, and clips beside a frame, before anything is held', async () => {
+      await expectRefused({ model: 'magi-2', referenceVideoUrls: clips(6) }, 'MAGI-2 supports up to 5 reference videos per run.');
+      await expectRefused({ model: 'magi-2', referenceAudioUrls: tracks(6) }, 'MAGI-2 supports up to 5 reference audio files per run.');
+      await expectRefused(
+        { model: 'magi-2', startImageUrl: start, referenceVideoUrls: clips(1) },
+        'MAGI-2 takes reference clips or frames, not both in one run.',
+      );
+    });
+
+    it('holds a MAGI-2 prompt to Kie\'s 15,000 characters', async () => {
+      const { body } = await sent({ model: 'magi-2', prompt: 'a'.repeat(15_000) });
+      expect(String(body.input.prompt)).toHaveLength(15_000);
+      vi.mocked(fetch).mockClear();
+      const { run } = await startRun({ model: 'magi-2', prompt: 'a'.repeat(15_001) });
+      await expect(run).rejects.toMatchObject({ status: 400 });
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a Seedance 2.5 preview (Kie draft mode, docs/model-api-references/seedance-2-5-draft-2026-12-16.md)', () => {
     async function startSeedance25(resolution: string) {
       const { startVideoGeneration } = await import('@/lib/generation-services');
@@ -7079,6 +7254,18 @@ describe('generation services', () => {
         model: 'seedance-2-5-flash',
         settings: { duration: 5, resolution: '480p' },
         request: { model: 'bytedance/seedance-2-5-flash', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'Seedance 2.6 Flash',
+        model: 'seedance-2-6-flash',
+        settings: { duration: 5, resolution: '720p' },
+        request: { model: 'bytedance/seedance-2-6-flash', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'MAGI-2',
+        model: 'magi-2',
+        settings: { duration: 5, resolution: '1080p' },
+        request: { model: 'magi-2/reference-to-video', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
       },
       {
         label: 'Wan 2.7',
@@ -9698,11 +9885,11 @@ describe('generation services', () => {
     });
 
     // return_last_frame is `deprecated: true` for Seedance 2 and Fast, absent from Mini's
-    // spec, and still listed for 2.5, 2.6 and 2.5 Flash.
-    it('sends return_last_frame to Seedance 2.5, 2.6 and 2.5 Flash only', async () => {
+    // spec, and still listed for 2.5, 2.6, 2.5 Flash and 2.6 Flash.
+    it('sends return_last_frame to Seedance 2.5, 2.6, 2.5 Flash and 2.6 Flash only', async () => {
       const { startVideoGeneration } = await import('@/lib/generation-services');
       const { supabase } = createSupabaseMock();
-      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-6', 'seedance-2-5-flash'] as const) {
+      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-6', 'seedance-2-5-flash', 'seedance-2-6-flash'] as const) {
         await startVideoGeneration({
           supabase, creditSupabase: supabase, userId: 'user-1', prompt: 'A slow push-in on the stage.', model, duration: 5, aspectRatio: '16:9', resolution: '720p',
         });
@@ -9715,6 +9902,7 @@ describe('generation services', () => {
         ['bytedance/seedance-2-5', false],
         ['bytedance/seedance-2-6', false],
         ['bytedance/seedance-2-5-flash', false],
+        ['bytedance/seedance-2-6-flash', false],
       ]);
       expect(sent.slice(0, 3).every((body) => !Object.hasOwn(body.input ?? {}, 'return_last_frame'))).toBe(true);
     });

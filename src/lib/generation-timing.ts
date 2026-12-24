@@ -148,6 +148,10 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // (fal reports one to four minutes a render) until real runs give each its own.
   'pixverse-v7': 180_000,
   'muse-video-2.0': 180_000,
+  // 2026-12-24: 2.5 Flash's figure for Seedance 2.6 Flash, and Muse Video 2.0's for MAGI-2 (1080p
+  // with sound, up to 30 s), until real runs give each its own.
+  'seedance-2-6-flash': 120_000,
+  'magi-2': 180_000,
 };
 
 const MOTION_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
