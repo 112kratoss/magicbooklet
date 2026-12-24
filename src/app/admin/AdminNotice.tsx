@@ -28,7 +28,7 @@ export function AdminNoticeHost({ children }: { children: ReactNode }) {
     <SayContext.Provider value={setNotice}>
       {children}
       {notice ? (
-        <div className="fixed inset-x-4 bottom-4 z-50 flex items-start gap-2 rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-3)] py-3 pl-4 pr-2 shadow-[0_18px_60px_rgba(0,0,0,0.55)] sm:left-auto sm:w-[400px]">
+        <div className="fixed inset-x-4 bottom-4 z-50 flex items-start gap-2 rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] py-3 pl-4 pr-2 shadow-[0_18px_60px_rgba(0,0,0,0.55)] sm:left-auto sm:w-[400px]">
           <p
             role="status"
             className={clsx('max-h-[40vh] flex-1 overflow-y-auto pt-1.5 text-sm font-semibold', unfinished ? 'text-[#ffc46b]' : 'text-[#5ee9a4]')}
