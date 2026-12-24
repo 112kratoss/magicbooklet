@@ -14,6 +14,7 @@
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
+import { layoutPlaceOf } from './layout-rider-seat';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
 
 /**
@@ -101,7 +102,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
       .filter((entity) => entity.id !== kitId)
       .map((entity) => {
         const marks = tracks.get(entity.id) ?? [];
-        const { position, rotationY, scale } = entity.transform;
+        const { position, rotationY, scale } = layoutPlaceOf(scene, entity);
         return {
           entity_id: entity.id,
           asset_id: entity.assetId,

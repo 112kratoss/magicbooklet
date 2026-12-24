@@ -562,6 +562,17 @@ describe("the controller's part in a held transform and its keys", () => {
     }
   });
 
+  it('drags a rider from where it is drawn when its vehicle has been somewhere without it', () => {
+    const { controller, entity } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const seat = entity('kenji').attachedLocal!;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'car', dx: 5, dy: 0, dz: 0, dRotationY: 0 }] });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 1, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal!.x).toBeCloseTo(seat.x, 3);
+    expect(entity('kenji').attachedLocal!.z).toBeCloseTo(seat.z, 3);
+    expect(entity('kenji').attachedLocal!.y).toBeCloseTo(seat.y + 1, 3);
+  });
+
   it('takes the last step back as if it had not been made: nothing is left to redo', () => {
     const { store, controller, entity } = studio();
     const before = store.getState().doc;

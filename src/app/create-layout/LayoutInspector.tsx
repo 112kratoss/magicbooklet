@@ -2,6 +2,7 @@
 
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { layoutPlaceOf } from '@/lib/layout-rider-seat';
 import { degrees } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
@@ -38,6 +39,7 @@ export default function LayoutInspector() {
     const ids = selectionSubjectIds(state.selection);
     return ids.length === 1 ? (sceneOf(state)?.entities.find((candidate) => candidate.id === ids[0]) ?? null) : null;
   });
+  const scene = useLayoutStudio(sceneOf);
   const gizmo = useLayoutStudio((state) => state.gizmo);
   const words = LAYOUT_STUDIO_WORDS.inspector;
   const held = useHeldField();
@@ -50,7 +52,9 @@ export default function LayoutInspector() {
   } else {
     const id = entity.id;
     const labelText = entity.label?.text ?? '';
-    const facing = Math.round(degrees(entity.transform.rotationY));
+    // Something carried by a vehicle is where the vehicle took it, not where it was written.
+    const place = scene ? layoutPlaceOf(scene, entity) : entity.transform;
+    const facing = Math.round(degrees(place.rotationY));
     body = (
       <>
         <StudioField label={words.name}>
@@ -107,21 +111,21 @@ export default function LayoutInspector() {
         <>
           <StudioNumberField
             label={words.x}
-            value={entity.transform.position.x}
+            value={place.position.x}
             step={0.1}
             onCommit={(x) => controller.moveEntity(id, { x })}
             dataName="x"
           />
           <StudioNumberField
             label={words.z}
-            value={entity.transform.position.z}
+            value={place.position.z}
             step={0.1}
             onCommit={(z) => controller.moveEntity(id, { z })}
             dataName="z"
           />
           <StudioNumberField
             label={words.y}
-            value={entity.transform.position.y}
+            value={place.position.y}
             min={0}
             step={0.1}
             onCommit={(y) => controller.moveEntity(id, { y: Math.max(0, y) })}

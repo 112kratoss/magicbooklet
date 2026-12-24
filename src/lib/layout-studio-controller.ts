@@ -13,6 +13,7 @@ import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps } from './layout-ops';
+import { layoutPlaceOf } from './layout-rider-seat';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
@@ -537,7 +538,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
             if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
-            const from = moved.transform;
+            // Where it is drawn: something carried by a vehicle is written where it was put on it.
+            const from = layoutPlaceOf(scene()!, moved);
             ops.push({
               op: 'move_entity',
               entityId: moved.id,
@@ -681,7 +683,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       for (const source of sources) {
         const entityId = nextEntityId(doc, source.assetId, ids);
         ids.push(entityId);
-        const from = source.transform;
+        const from = layoutPlaceOf(scene()!, source);
         ops.push({
           op: 'add_entity',
           sceneId,

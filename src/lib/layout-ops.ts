@@ -68,6 +68,7 @@ import { planFootChase, type ChasePerformer } from './layout-chase';
 import { directFight, fightPace, type FightMark } from './layout-fight';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
+import { layoutPlaceOf, seatOn } from './layout-rider-seat';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -851,23 +852,35 @@ function given<T extends Record<string, unknown>>(options: T): { [K in keyof T]?
 
 /* ---------------------------------------- one operation ---------------------------------------- */
 
-/** How an entity sits on what it rides: where it is from there, and how it is turned. */
-function seatOn(parent: Entity, rider: Entity): NonNullable<Entity['attachedLocal']> {
-  const child = rider.transform.position;
-  const base = parent.transform.position;
-  const heading = parent.transform.rotationY;
-  const dx = child.x - base.x;
-  const dz = child.z - base.z;
-  return {
-    x: dx * Math.cos(heading) - dz * Math.sin(heading),
-    y: child.y - base.y,
-    z: dx * Math.sin(heading) + dz * Math.cos(heading),
-    rotY: rider.transform.rotationY - heading,
-  };
+/** The entities an operation names, whatever field they are in. */
+function entitiesNamed(op: LayoutOp): string[] {
+  return [
+    ...('entityId' in op ? [op.entityId] : []),
+    ...('entityIds' in op ? op.entityIds : []),
+    ...('parentId' in op && op.parentId !== null ? [op.parentId] : []),
+    ...('beats' in op ? op.beats.flatMap((beat) => [beat.by, beat.on]) : []),
+  ];
+}
+
+/**
+ * Before an operation: what it names, and what rode a thing it removes, is written where it is drawn. A rider's
+ * written place stays behind when its vehicle moves (`layoutPlaceOf`), and an operation that moves
+ * it, takes it off or gives it marks begins from the written one.
+ */
+function writeRidersWhereTheyAre(doc: LayoutDoc, op: LayoutOp): void {
+  const named = new Set(entitiesNamed(op));
+  if (named.size === 0) return;
+  for (const scene of doc.scenes) {
+    const riders = scene.entities.filter((entity) => entity.attachedTo !== undefined && (named.has(entity.id) || (op.op === 'remove_entity' && entity.attachedTo === op.entityId)));
+    // All are read before any is written: one may ride another.
+    const places = riders.map((rider) => layoutPlaceOf(scene, rider));
+    riders.forEach((rider, index) => (rider.transform = places[index]!));
+  }
 }
 
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
+  writeRidersWhereTheyAre(doc, op);
   switch (op.op) {
     case 'create_scene': {
       if (doc.scenes.length + 1 > LIMITS.scenes) throw new ApplyError(`at most ${LIMITS.scenes} scenes`);
@@ -960,7 +973,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
       if (entity.attachedTo !== undefined) {
         const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
-        if (parent) entity.attachedLocal = seatOn(parent, entity);
+        if (parent) entity.attachedLocal = seatOn(layoutPlaceOf(scene, parent), entity.transform);
       }
       return;
     }
@@ -1023,7 +1036,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         cursor = next === undefined ? undefined : scene.entities.find((candidate) => candidate.id === next);
       }
       entity.attachedTo = parent.id;
-      entity.attachedLocal = seatOn(parent, entity);
+      entity.attachedLocal = seatOn(layoutPlaceOf(scene, parent), entity.transform);
       return;
     }
     case 'add_mark': {

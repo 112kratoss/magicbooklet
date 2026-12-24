@@ -31,6 +31,7 @@ const MODULES = [
   'layout-ops.ts',
   'layout-projects.ts',
   'layout-report-lines.ts',
+  'layout-rider-seat.ts',
   'layout-shot-report.ts',
 ];
 
