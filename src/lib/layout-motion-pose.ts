@@ -3,9 +3,11 @@
  *
  * The library (src/vendor/blockout/engine/motions.ts) was written to its own notes: a negative
  * shoulder or hip swings the limb forward, a positive elbow bends the forearm up in front, a
- * positive torso leans forward. The drawing code turns those four, and the nod, the other way
- * (layout-mannequin.ts has its signs), so a punch, a clap or a bow of the library was drawn behind
- * the person. Its sideways joints, its twists and its knees are drawn as written.
+ * positive torso leans forward, and a positive sideways shoulder or hip takes the limb out to its own
+ * side. The drawing code turns all of those, and the nod, the other way (layout-mannequin.ts has its
+ * signs), so a punch, a clap or a bow of the library was drawn behind the person, and a wave or a
+ * side kick across the body. Its twists, its sideways bends of the back and head, and its knees are
+ * drawn as written.
  *
  * The hips need a second look. Where one leg works (a kick, a stride, a leg drawn back) they follow
  * the notes. Where both are bent at once (a squat, a seat, a landing) the library wrote them
@@ -18,7 +20,7 @@
 import { bodyPoints, mannequinRig, type Joints } from './layout-mannequin';
 
 /** What the library and the drawing code turn opposite ways, but for the hips. */
-const TURNED: ReadonlySet<string> = new Set(['shoulderLX', 'shoulderRX', 'elbowL', 'elbowR', 'torsoX', 'headX']);
+const TURNED: ReadonlySet<string> = new Set(['shoulderLX', 'shoulderRX', 'elbowL', 'elbowR', 'torsoX', 'headX', 'shoulderLZ', 'shoulderRZ', 'hipLZ', 'hipRZ']);
 
 /** Both legs bent at once and yet stretched out behind: pushing with the whole body. */
 const LEGS_BEHIND: ReadonlySet<string> = new Set(['push-heavy-object']);

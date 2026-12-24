@@ -45,6 +45,29 @@ describe('a motion of the library, put on the timeline', () => {
     expect(Math.min(...points(presetId).map(({ at }) => at.head.z - at.pelvis.z))).toBeLessThan(-0.25);
   });
 
+  // Out: away from the middle, on the limb's own side. Until 2026-12-24 these crossed the body.
+  const rest = bodyPoints(rig, {});
+  const out = (presetId: string, part: 'hand' | 'foot', side: 'L' | 'R'): number[] => points(presetId).map(({ at }) => at[part][side].x * Math.sign(rest[part][side].x));
+  it.each([
+    ['jumping-jacks', 'foot', 0.3],
+    ['jumping-jacks', 'hand', 0.4],
+    ['goal-celebration', 'hand', 0.4],
+    ['cartwheel', 'foot', 0.4],
+  ] as const)('%s: each %s goes out to its own side', (presetId, part, farther) => {
+    for (const side of ['L', 'R'] as const) expect(Math.max(...out(presetId, part, side)), side).toBeGreaterThan(farther);
+  });
+  it.each([
+    ['side-kick', 'foot', 0.5],
+    ['low-sweep', 'foot', 0.5],
+    ['arm-wave', 'hand', 0.4],
+    ['wave', 'hand', 0.3],
+  ] as const)('%s: a %s goes out to its own side', (presetId, part, farther) => {
+    expect(Math.max(...out(presetId, part, 'L'), ...out(presetId, part, 'R'))).toBeGreaterThan(farther);
+  });
+  it.each(MOTION_PRESETS.map((preset) => preset.id))('%s: no foot crosses the body', (presetId) => {
+    expect(Math.min(...out(presetId, 'foot', 'L'), ...out(presetId, 'foot', 'R'))).toBeGreaterThan(-0.05);
+  });
+
   it('sits with the thighs forward, the feet on the floor and the seat at a chair’s height', () => {
     const seated = points('sit-down').at(-1)!;
     expect(seated.at.knee.L.z).toBeLessThan(seated.at.pelvis.z - 0.3);
@@ -84,9 +107,9 @@ describe('a motion of the library, put on the timeline', () => {
 });
 
 describe('a pose of the library in the drawing code’s signs', () => {
-  it('turns arms, back and nod, and leaves twists, sideways joints and knees', () => {
-    expect(drawnJoints({ shoulderLX: -1, shoulderRX: -0.9, elbowL: 1.1, elbowR: 1.2, torsoX: 0.3, headX: 0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5 })).toEqual({
-      shoulderLX: 1, shoulderRX: 0.9, elbowL: -1.1, elbowR: -1.2, torsoX: -0.3, headX: -0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5,
+  it('turns arms, back, nod and the limbs out to the side, and leaves twists, sideways bends of the back and head, and knees', () => {
+    expect(drawnJoints({ shoulderLX: -1, shoulderRX: -0.9, elbowL: 1.1, elbowR: 1.2, torsoX: 0.3, headX: 0.1, torsoY: 0.4, shoulderRZ: 0.2, hipLZ: 0.6, torsoZ: 0.1, headZ: 0.2, kneeL: 0.5 })).toEqual({
+      shoulderLX: 1, shoulderRX: 0.9, elbowL: -1.1, elbowR: -1.2, torsoX: -0.3, headX: -0.1, torsoY: 0.4, shoulderRZ: -0.2, hipLZ: -0.6, torsoZ: 0.1, headZ: 0.2, kneeL: 0.5,
     });
   });
 
