@@ -12,8 +12,51 @@ Moved unchanged from `AGENTS.md` on 2026-10-18 so it loads only where it applies
 A browser-only operator console living in the same Next.js app under the
 `src/app/admin/(console)/` route group; `/admin/login` sits outside the group so
 it renders without the console chrome. Areas: overview (reuses the
-`/api/ops/*` collectors), moderation queue, support, updates and the roadmap, users & credits, revenue,
-payouts, referrals, content, operator activity, system.
+`/api/ops/*` collectors), moderation queue, support, updates and the roadmap, users & credits,
+generations, posts, revenue, payouts, referrals, operator activity, system. (`/admin/content` was
+split into Generations and Posts on 2026-12-25 and redirects to Posts.)
+
+- **Lists and filters** (owner, 2026-12-25: "including more filters to the
+  users, to see generations, posts and so on"): Users, Generations, Posts and
+  Operator activity keep their filters in the address, so a filtered list can
+  be bookmarked, linked and gone Back to; the number cards and the failure
+  reasons are links into them. `FilterBar.tsx` is the one form, a plain GET
+  that works before the page has hydrated, and `admin-filter-params.ts` reads
+  the address back: a value the page does not offer is no filter, never an
+  error. Users is `admin_list_users` (one read for the list, its filters, its
+  counts and its order), and refuses a filter it does not know;
+  `admin_search_users` stays for the build that was live before it. Generations and Posts are PostgREST reads
+  (`admin-generations-service.ts`, `admin-posts-service.ts`) through
+  `runPagedQuery`, whose page past the end lands on the first. Free text goes
+  into a PostgREST filter only through `admin-postgrest-text.ts`.
+- **One person is several ids.** What a guest made keeps the guest's `user_id`
+  after it signs in, so a person's page (tabs: Overview, Generations, Posts,
+  Credits & purchases, Actions) counts and lists over `memberIds`, never the
+  account's id alone. Every form that changes the account is under Actions.
+- **What is not on show stays covered** (owner, 2026-12-25). A creation that is
+  not public, or a post that is private, hidden, archived, taken down or
+  sensitive, is listed by what happened to it. The page gets its stored blur
+  and no address, and a creation's title and prompt are neither sent nor
+  matched by a search (a post's title is; its body is not). Opening one goes
+  through `POST /api/admin/media/open`, which writes who looked at whose to
+  `admin_media_views` first and hands nothing over when that write fails. The
+  table is append-only, to the server as well. Operator activity lists the
+  looks under "Private media opened", and only there. `admin-media-service.ts`
+  holds the rule (`isGenerationOnShow`, `isPostOnShow`); a new page that shows
+  someone's work takes its pictures from it, and a new column of theirs asks
+  it first.
+- **Failures** are grouped by model and reason (`admin_generation_failure_groups`,
+  which writes `[n]` for a number and `[id]` for an id so that one fault is one
+  row). `failureReasonPattern` turns a reason back into the runs it counted:
+  change the two together, or the link lists another number than it says.
+- **Search** (⌘K, or the button at the top) finds people, posts and generations
+  from any page through `GET /api/admin/search`; it is counted by
+  `admin-console-read` in `backend-rate-limit.ts`, with the opener.
+- Times are printed in India time by `AdminUi.tsx` (`formatTimestamp`,
+  `DateCell`), never by the server's or the browser's own zone.
+- What an action did is said through `useAdminNotice()` in the console's corner
+  notice, not in the row: a decided report leaves the queue, and a line in it
+  that says "ACTION STILL REQUIRED" left with it.
 
 - **Support** (`/admin/support`, owner 2026-11-21: "first do a simple version";
   2026-11-22: "make the functionalities close to whatsapp as much as
@@ -108,7 +151,7 @@ payouts, referrals, content, operator activity, system.
   paid is a credit adjustment. The runbook's "The abuse guard and the
   operator's controls" has the rules.
 - Creator partners (owner, 2026-12-16: "I approve in admin"): "Creator
-  partner" on a registered account's page in `/admin/users/[userId]` makes it
+  partner" under Actions on a registered account's page (`/admin/users/[userId]`) makes it
   earn 20% of its friends' top-ups instead of the program's 5%, or ends that,
   through `POST /api/admin/users/referral-partner` and
   `set_referral_partner_rate` (mandatory reason, reviewer from the session, a

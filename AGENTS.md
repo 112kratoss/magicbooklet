@@ -106,7 +106,7 @@ Production model definitions, controls, and pricing live in Supabase, released t
 
 ### Admin console (`/admin`)
 
-A browser-only operator console under `src/app/admin/(console)/`, gated twice (an edge check in `src/proxy.ts`, the route check in `admin-auth.ts`) behind a single master operator credential minted with `npm run admin:credentials`. The credential format, the credit-adjustment policy and the revenue double-count rule are `.claude/rules/admin-console.md`, loaded with the admin files.
+A browser-only operator console under `src/app/admin/(console)/`, gated twice (an edge check in `src/proxy.ts`, the route check in `admin-auth.ts`) behind a single master operator credential minted with `npm run admin:credentials`. A creation or post that is not on show to everyone is listed covered, without its picture or prompt, and opening it is recorded first in `admin_media_views` (owner, 2026-12-25). That rule, the list filters, the credential format, the credit-adjustment policy and the revenue double-count rule are `.claude/rules/admin-console.md`, loaded with the admin files.
 
 ### Agent access (MCP)
 
