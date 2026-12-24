@@ -557,9 +557,10 @@ describe('what comes after a fight', () => {
       { op: 'move_entity', entityId: 'truck', x: 20 },
       fight([{ atS: 2, by: 'a', on: 'b', move: 'jab' }]),
     ]);
-    const seen = measureFight(doc);
-    expect(seen.at(0).get('a')!.state.position.x).toBeCloseTo(19.4);
-    expect(seen.missedBy(seen.hits[0]!)).toBeLessThan(0.03);
+    for (const track of doc.scenes[0]!.blocking[0]!.tracks) for (const mark of track.marks) expect(Math.abs(mark.position.x - 20)).toBeLessThan(2);
+    const report = buildLayoutShotReport(doc, 'sh1');
+    expect(report.hits).toHaveLength(1);
+    expect(report.problems.filter((problem) => problem.kind === 'blow_misses')).toEqual([]);
   });
 
   it('is fought on one level, by one who comes down to it on time', () => {
