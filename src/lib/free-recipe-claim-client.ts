@@ -11,8 +11,13 @@ import { forgetViewerUnlockedRecipes } from '@/lib/viewer-unlocked-recipes';
 export async function claimFreeRecipe(
   postId: string,
   accessToken: string,
-  /** `signal` ends a claim that never answers; it then reads as a failed network. A claim is safe to send again. */
-  options: { signal?: AbortSignal } = {},
+  /**
+   * `signal` ends a claim that never answers; it then reads as a failed network. A claim is safe
+   * to send again. `callerSettlesUnconfirmed`: the caller reads the recipe to see whether a claim
+   * with no answer of the server's own had landed, and counts it then (`markFreeRecipeClaimed`,
+   * `markFreeRecipeClaimFailed`), so one take is not counted as failed and as succeeded.
+   */
+  options: { signal?: AbortSignal; callerSettlesUnconfirmed?: boolean } = {},
 ) {
   trackProductEvent('recipe_unlock_started', { method: 'free', post_id: postId });
   const response = await fetch(`/api/posts/${postId}/resource-bundle/unlock-free`, {
@@ -22,7 +27,9 @@ export async function claimFreeRecipe(
   }).catch(() => null);
   if (!response?.ok) {
     const data = await response?.json().catch(() => null) as { error?: unknown } | null | undefined;
-    trackProductEvent('recipe_unlock_failed', { method: 'free', post_id: postId });
+    // No answer, or the platform's own 5xx after the function may have run: the claim may have landed.
+    const unconfirmed = !response || response.status >= 500;
+    if (!(unconfirmed && options.callerSettlesUnconfirmed)) markFreeRecipeClaimFailed(postId);
     // With the answer's status (none for a failed network), which tells a recipe that cannot be
     // taken from a claim a later try can make (`remixReadMaySucceedLater`).
     throw Object.assign(
@@ -31,6 +38,11 @@ export async function claimFreeRecipe(
     );
   }
   markFreeRecipeClaimed(postId);
+}
+
+/** A free recipe was not taken: counted. */
+export function markFreeRecipeClaimFailed(postId: string) {
+  trackProductEvent('recipe_unlock_failed', { method: 'free', post_id: postId });
 }
 
 /**

@@ -362,6 +362,76 @@ test('a reader whose recipe holds a link the button will not name gets a Remix t
   await expect(inRecipe).toBeInViewport();
 });
 
+// Fifth review of #1180: where the recipe has not drawn the link, a line under the row says which
+// of the recipe's controls shows it. The browser's own jump to the recipe put that line behind the
+// page's top bar, so only a screen reader had it. The row is brought to the middle of the window,
+// its line on screen under the bar, with the recipe and the control it names below.
+for (const [width, height] of [[1280, 800], [390, 780]] as const) {
+  test(`a link only in the version the reader took: the line saying so is on screen after the press, at ${width} wide`, async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width, height });
+    // The recipe as it stands holds a prompt and no link; the version the reader took holds the link.
+    const taken = storedResources();
+    taken.items[0].externalUrl = 'https://192.168.1.10/project';
+    const current = storedResources();
+    current.items = [{
+      ...current.items[0], id: 'prompt-1', type: 'prompt', title: 'Prompt', externalUrl: null as unknown as string,
+      textContent: 'A night street in the rain' as unknown as null,
+    }];
+    const visitor = await visitorRecipe(page);
+    const recipe = {
+      ...visitor,
+      viewerCanAccess: true,
+      viewerHasPurchased: true,
+      resources: current,
+      purchasedRevision: {
+        revisionNumber: 1,
+        purchasedAt: '2026-12-24T10:00:00.000Z',
+        title: 'The recipe',
+        summary: '',
+        previewText: '',
+        accessMode: 'free',
+        priceUsdCents: 0,
+        mediaItems: [],
+        resources: taken,
+      },
+    };
+    await signIn(context, baseURL!, READER);
+    await answerApi(page, { recipe: () => recipe });
+
+    await page.goto(PATH);
+    await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+    const remix = postColumn(page).getByRole('link', { name: 'Go to remix link' });
+    await expect(remix).toBeVisible(COLD_PAGE);
+    // The recipe has not drawn the link: it shows the latest version, which has none.
+    await expect(page.locator('#recipe [data-recipe-remix-link]')).toHaveCount(0);
+
+    await remix.click();
+    const line = postColumn(page).getByRole('status').filter({ hasText: 'The remix link is in the recipe' });
+    // The one control that shows it, by its own name; never the picture filter this page does not have.
+    await expect(line).toHaveText('The remix link is in the recipe: choose “The version you unlocked” to see it.');
+    // Every letter of the line is in the window, under the sticky top bar and not behind it.
+    await expect(line).toBeInViewport({ ratio: 1 });
+    const placed = await line.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const bar = document.querySelector('.app-shell-header')?.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + 4, box.top + box.height / 2);
+      return { top: box.top, barBottom: bar ? bar.bottom : 0, hit: Boolean(top && (top === element || element.contains(top))) };
+    });
+    expect(placed.top, 'the line starts under the top bar').toBeGreaterThanOrEqual(placed.barBottom);
+    expect(placed.hit, 'nothing is drawn over the line').toBe(true);
+
+    // The control it names is the recipe's own, and choosing it draws the link.
+    await page.locator('#recipe').getByRole('button', { name: 'The version you unlocked' }).click();
+    await expect(page.locator('#recipe [data-recipe-remix-link]')).toHaveAttribute('href', 'https://192.168.1.10/project');
+    // The line has stopped being true, and goes. (Emptied earlier, when the button lost the focus,
+    // it moved the control under the press and the press was lost.)
+    await expect(postColumn(page).getByText('The remix link is in the recipe', { exact: false })).toHaveCount(0);
+    // The next press finds the link and lands on it.
+    await remix.click();
+    await expect(page.locator('#recipe [data-recipe-remix-link]')).toBeFocused();
+  });
+}
+
 // Third review of #1180: a site with no name of its own is called by its host, and to keep a long
 // one inside a phone's row the pill cut its words short from the right, the end that says whose site
 // it is: "Remix on higgsfield.ai.remix-logi…" opened another domain. Fourth review: left to wrap, it
@@ -371,7 +441,8 @@ test('a reader whose recipe holds a link the button will not name gets a Remix t
 for (const [what, host] of [
   ['a name with hyphens', 'my-ai-studio.example.co'],
   ['wide letters', 'mwmwmwmwmwmw.com'],
-  ['digits', '1234567890123456789.co'],
+  // The widest the rule says in the Mac's and iPhone's letters: nineteen of the widest digit.
+  ['the widest digits', '8888888888888888888.co'],
 ] as const) {
   test(`a site's name is drawn whole, on one line, on a phone: ${what}`, async ({ page, context, baseURL }) => {
     // As wide a name as the rule says.
@@ -431,6 +502,9 @@ for (const [what, host] of [
   ['a platform\'s host and a hyphen at its start', 'kling.ai-app.example.com'],
   ['a platform\'s host and a dot at its start', 'higgsfield.ai.go.example'],
   ['too wide for one line', 'wwwmmmwwwmmmwwwmmmww.com'],
+  // Fifth review of #1180: a listed host at the start, letter for letter, with more glued on.
+  ['a platform\'s host with letters glued on', 'kling.aiapp.com'],
+  ['"www" glued to a platform\'s host', 'wwwhiggsfield.ai'],
 ] as const) {
   test(`a host that could read as another site's is not said, and the Remix leads to its link: ${what}`, async ({ page, context, baseURL }) => {
     await page.setViewportSize({ width: 320, height: 780 });

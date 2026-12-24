@@ -9,7 +9,7 @@ import { useNsfwPostRevealed } from '@/components/NsfwPostReveal';
 import PostViewCount from '@/components/PostViewCount';
 import PublicShareButton from '@/components/PublicShareButton';
 import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
-import { claimFreeRecipe, markFreeRecipeClaimed } from '@/lib/free-recipe-claim-client';
+import { claimFreeRecipe, markFreeRecipeClaimed, markFreeRecipeClaimFailed } from '@/lib/free-recipe-claim-client';
 import { formatCompactCount } from '@/lib/post-feed-presentation';
 import { postRecipeReadPath } from '@/lib/post-recipe-read';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
@@ -42,6 +42,14 @@ function takeDeadline(): AbortSignal | undefined {
  * hairlines the way the feed card frames its action row. This is the one
  * interactive strip in the document column; the rail keeps only navigation.
  */
+/** The recipe's own link at an address, where the recipe has drawn it. */
+function recipeLinkDrawn(address: string | undefined): HTMLElement | undefined {
+  if (!address) return undefined;
+  return Array.from(
+    document.getElementById(RECIPE_SECTION_ID)?.querySelectorAll<HTMLElement>('[data-recipe-remix-link]') ?? [],
+  ).find((candidate) => candidate.getAttribute('href') === address);
+}
+
 export default function ShowcaseDetailEngagementRow({
   postId,
   generationId,
@@ -162,6 +170,7 @@ export default function ShowcaseDetailEngagementRow({
   // "Go to remix link" found the recipe without that link drawn (its own filter is on another
   // picture, or the link is in the version the reader took): said under the row, with where it is.
   const [linkNotShown, setLinkNotShown] = useState(false);
+  const rowRef = useRef<HTMLDivElement | null>(null);
   // That press's button is gone with the take: the link in its place is owed the focus it had, once,
   // and only for a moment (the time it is owed until; 0 for none). Owed for good, a take that drew
   // no link on the picture in view gave the focus to another picture's link much later.
@@ -277,42 +286,55 @@ export default function ShowcaseDetailEngagementRow({
       }
     };
 
-    // Whether the claim's own answer came. One that never did (a dropped connection, the 15 s
-    // deadline) may still have landed on the server: the read says, and the row never calls a
-    // recipe "failed" that may be theirs (fourth review of #1180).
-    let claimAnswered = true;
+    // Whatever happens from here, the button stops working at the end: an error thrown by anything
+    // below (a listener, an analytics tag) left it spinning and refusing every press until a reload
+    // (fifth review of #1180).
     try {
-      await claimFreeRecipe(postId, session.access_token, { signal: takeDeadline() });
-    } catch (error) {
-      console.error('Failed to take the recipe of a post made elsewhere:', error);
-      if ((error as { status?: number }).status !== undefined) {
-        // The server refused, and said why.
+      // Whether the server answered the claim itself. An answer that never came (a dropped
+      // connection, the 15 s deadline) and the platform's own 502 or 504 after the function may
+      // have run both leave a claim that may have landed: the read says, and the row never calls a
+      // recipe "failed" that may be theirs (fourth and fifth reviews of #1180). Only a 4xx is the
+      // server's refusal, as `isUnconfirmedOutcome` reads an answer.
+      let claimAnswered = true;
+      try {
+        await claimFreeRecipe(postId, session.access_token, { signal: takeDeadline(), callerSettlesUnconfirmed: true });
+      } catch (error) {
+        console.error('Failed to take the recipe of a post made elsewhere:', error);
+        const { status } = error as { status?: number };
+        if (status !== undefined && status < 500) {
+          // The server refused, and said why.
+          setRemixError({
+            message: error instanceof Error && error.message ? error.message : 'Failed to get the free recipe.',
+            ofRecipeTake: true,
+          });
+          return;
+        }
+        claimAnswered = false;
+      }
+
+      // The recipe is theirs from here on where the claim answered, whatever becomes of the read: a
+      // read that fails says so in its own words, never the browser's "Failed to fetch", and the
+      // next press takes nothing twice (the claim answers a recipe already had) and reads again.
+      const taken = await readTaken(session.access_token);
+      if (taken) {
+        if (!claimAnswered) markFreeRecipeClaimed(postId);
+        focusOwedUntilRef.current = Date.now() + TAKE_FOCUS_OWED_MS;
+        onRecipeTaken?.(taken);
+        setTakenNotice(true);
+      } else {
+        if (!claimAnswered) markFreeRecipeClaimFailed(postId);
         setRemixError({
-          message: error instanceof Error && error.message ? error.message : 'Failed to get the free recipe.',
+          message: claimAnswered ? PLATFORM_REMIX_WORDS.recipeTakenUnread : PLATFORM_REMIX_WORDS.recipeTakeUnconfirmed,
           ofRecipeTake: true,
         });
-        setIsRemixing(false);
-        return;
       }
-      claimAnswered = false;
+    } catch (error) {
+      // Something past the requests threw. Whether the recipe is theirs is then not known here.
+      console.error('Failed while taking the recipe of a post made elsewhere:', error);
+      setRemixError({ message: PLATFORM_REMIX_WORDS.recipeTakeUnconfirmed, ofRecipeTake: true });
+    } finally {
+      setIsRemixing(false);
     }
-
-    // The recipe is theirs from here on where the claim answered, whatever becomes of the read: a
-    // read that fails says so in its own words, never the browser's "Failed to fetch", and the next
-    // press takes nothing twice (the claim answers a recipe already had) and reads again.
-    const taken = await readTaken(session.access_token);
-    if (taken) {
-      if (!claimAnswered) markFreeRecipeClaimed(postId);
-      focusOwedUntilRef.current = Date.now() + TAKE_FOCUS_OWED_MS;
-      onRecipeTaken?.(taken);
-      setTakenNotice(true);
-    } else {
-      setRemixError({
-        message: claimAnswered ? PLATFORM_REMIX_WORDS.recipeTakenUnread : PLATFORM_REMIX_WORDS.recipeTakeUnconfirmed,
-        ofRecipeTake: true,
-      });
-    }
-    setIsRemixing(false);
   };
 
   // The link the post's Remix opens, for a viewer who has its recipe. (No mature post has one: the
@@ -351,19 +373,36 @@ export default function ShowcaseDetailEngagementRow({
   // no other: found by its address among the recipe's remix links, where the first of them was
   // taken, which on a post with a link per picture could be another picture's (third review of
   // #1180). Where the recipe has not drawn it (its own filter is on another picture, or the link
-  // is in the version the reader bought, which the recipe shows on request), the plain jump to the
-  // recipe stays.
+  // is in the version the reader bought, which the recipe shows on request), a line under the row
+  // says which of the recipe's controls shows it, and the row is brought to the middle of the
+  // window with the recipe under it. The browser's own jump to the recipe put that line behind
+  // the page's top bar, where only a screen reader had it (fifth review of #1180).
+  // The line goes the moment the recipe draws the link, which is when it stops being true. Not
+  // when the button loses the focus: emptied then, it gave up its height under the reader's press
+  // on the recipe's control, the control moved between the press and its release, and the press
+  // was lost (seen in a browser, fifth review of #1180).
+  const inRecipeAddress = platformLinkInRecipe?.url;
+  useEffect(() => {
+    if (!linkNotShown || typeof MutationObserver === 'undefined') return;
+    const recipe = document.getElementById(RECIPE_SECTION_ID);
+    if (!recipe) return;
+    const watcher = new MutationObserver(() => {
+      if (recipeLinkDrawn(inRecipeAddress)) setLinkNotShown(false);
+    });
+    watcher.observe(recipe, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+    return () => watcher.disconnect();
+  }, [linkNotShown, inRecipeAddress]);
+
   const goToRecipeLink = (event: MouseEvent<HTMLAnchorElement>) => {
     setTakenNotice(false);
     showRecipeJump();
-    const address = platformLinkInRecipe?.url;
-    const link = Array.from(
-      document.getElementById(RECIPE_SECTION_ID)?.querySelectorAll<HTMLElement>('[data-recipe-remix-link]') ?? [],
-    ).find((candidate) => candidate.getAttribute('href') === address);
-    // The reader lands on a recipe that does not show the link: said, with the two ways to it.
+    const link = recipeLinkDrawn(platformLinkInRecipe?.url);
     setLinkNotShown(!link);
-    if (!link) return;
     event.preventDefault();
+    if (!link) {
+      rowRef.current?.scrollIntoView?.({ block: 'center' });
+      return;
+    }
     link.scrollIntoView({ block: 'center' });
     link.focus({ preventScroll: true });
   };
@@ -444,13 +483,14 @@ export default function ShowcaseDetailEngagementRow({
     : shownError
       ? ''
       : linkNotShown && platformLinkInRecipe
-        ? PLATFORM_REMIX_WORDS.linkNotShown(RECIPE_ALL_ITEMS_LABEL, RECIPE_TAKEN_VERSION_LABEL)
+        // The one control that shows it: the version the reader took, or every picture's items.
+        ? PLATFORM_REMIX_WORDS.linkNotShown(platformLinkInRecipe.version === 'taken' ? RECIPE_TAKEN_VERSION_LABEL : RECIPE_ALL_ITEMS_LABEL)
         : takenNotice
           ? PLATFORM_REMIX_WORDS.recipeTaken
           : '';
 
   return (
-    <div className="mt-6 border-y border-white/8 py-1 text-xs font-semibold text-zinc-400">
+    <div ref={rowRef} className="mt-6 border-y border-white/8 py-1 text-xs font-semibold text-zinc-400">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
         {/* A paid recipe's pill leads to the recipe (and rings it, so the click shows), which under an NSFW gate is on the page only after the reveal. */}
         {lockedRemix?.access === 'paid' ? (

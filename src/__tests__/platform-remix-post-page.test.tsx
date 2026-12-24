@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ShowcaseDetailEngagementRow from '@/app/showcase/[id]/ShowcaseDetailEngagementRow';
 import { getPlatformRemixLabels, getPlatformRemixOffer } from '@/app/showcase/[id]/recipe-panel-props';
 import type { PostResourceBundleLockedPreview } from '@/lib/post-resource-bundles';
+import { trackProductEvent } from '@/lib/product-analytics';
 import { requestShowcaseRemix } from '@/lib/showcase-remix-client';
 
 // Owner, 2026-12-24: a post of media made elsewhere (Higgsfield, Midjourney) has no creation of ours,
@@ -16,6 +17,7 @@ const useAuthMock = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => routerMock }));
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => useAuthMock() }));
 vi.mock('@/components/PublicShareButton', () => ({ default: () => <button type="button">Share</button> }));
+vi.mock('@/lib/product-analytics', () => ({ trackProductEvent: vi.fn() }));
 vi.mock('@/lib/showcase-remix-client', () => ({
   requestShowcaseRemix: vi.fn(async () => ({ redirectTo: '/create-image?remix=1' })),
 }));
@@ -122,7 +124,7 @@ describe('getPlatformRemixOffer', () => {
         priceUsdCents: 900,
         resources: { ...heldResources, items: [{ ...remixLinkItem, externalUrl: 'https://192.168.1.10/x' }] },
       },
-    })).toEqual({ remix: { kind: 'in-recipe', url: 'https://192.168.1.10/x' }, recipeRemix: null, label: 'Go to remix link' });
+    })).toEqual({ remix: { kind: 'in-recipe', url: 'https://192.168.1.10/x', version: 'current' }, recipeRemix: null, label: 'Go to remix link' });
   });
 
   const perPictureItems = [
@@ -171,7 +173,7 @@ describe('getPlatformRemixOffer', () => {
     // Never opened on picture 2. Everyone was told the item is the whole post's (its card is not
     // told to a viewer without the recipe), so the Remix was offered there: it leads to the link in
     // the recipe, where it went once the recipe was theirs (third review of #1180).
-    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toEqual({ kind: 'in-recipe', url: LINK });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toEqual({ kind: 'in-recipe', url: LINK, version: 'current' });
     // Where everyone was told the item is picture 1's, picture 2 was offered nothing and has nothing.
     const toldForOne = {
       ...bundle,
@@ -247,7 +249,11 @@ describe('getPlatformRemixLabels', () => {
     // with Magnific held room for "Freepik" and the box grew 7 px at the read (fourth review of #1180).
     const magnific = getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: [], madeWith: 'Magnific' });
     expect(magnific).toContain('Remix on Magnific');
-    expect(magnific).not.toContain('Remix on Freepik');
+    // And for every site of the tool, since the link can be at any of them (fifth review: a post
+    // typed "Luma" held no room for "Luma Dream Machine", 90 px wider).
+    expect(magnific).toContain('Remix on Freepik');
+    const luma = getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: [], madeWith: 'Luma' });
+    expect(luma).toEqual(expect.arrayContaining(['Remix on Luma', 'Remix on Luma Dream Machine']));
   });
 
   it('lists what it says on each picture once the recipe is the viewer\'s', () => {
@@ -565,7 +571,7 @@ describe('the post page\'s Remix on the platform that made the post', () => {
 
     rerender(
       <>
-        <ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={{ kind: 'in-recipe', url: 'https://192.168.1.10/x' }} />
+        <ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={{ kind: 'in-recipe', url: 'https://192.168.1.10/x', version: 'current' }} />
         {recipe}
       </>,
     );
@@ -589,31 +595,62 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     expect(inRecipe).toHaveFocus();
   });
 
-  it('keeps the plain jump to the recipe where the recipe has not drawn this picture\'s link', () => {
-    render(
+  // Fourth review of #1180: the press rang a recipe with no remix link in it. Fifth: the line that
+  // then said where the link is was put behind the page's top bar by the browser's jump to the
+  // recipe, named two controls whether or not they were on the page, and outstayed its use.
+  it('says which control of the recipe shows the link where the recipe has not drawn it, and keeps the row in view', async () => {
+    const drawn = (version: 'current' | 'taken') => (
       <>
-        <ShowcaseDetailEngagementRow {...rowProps({ platformRemix: { kind: 'in-recipe', url: 'https://192.168.1.10/x' } })} />
+        <ShowcaseDetailEngagementRow {...rowProps({ platformRemix: { kind: 'in-recipe', url: 'https://192.168.1.10/x', version } })} />
         <section id="recipe">
           <a href="https://higgsfield.ai/share/picture-one" data-recipe-remix-link="">Open remix for picture one</a>
+          <button type="button">A control of the recipe</button>
         </section>
-      </>,
+      </>
     );
-
-    // Not prevented: the browser's own jump to #recipe goes ahead, and no other picture's link is given the focus.
+    const { rerender } = render(drawn('current'));
+    const remix = screen.getByRole('link', { name: 'Go to remix link' });
+    const row = remix.closest('div.border-y') as HTMLElement;
+    row.scrollIntoView = vi.fn();
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
-    expect(fireEvent.click(screen.getByRole('link', { name: 'Go to remix link' }))).toBe(true);
+
+    // The browser's own jump is not taken: the row, with its line, is brought to the middle of the
+    // window, and no other picture's link is given the focus.
+    expect(fireEvent.click(remix)).toBe(false);
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
     expect(screen.getByRole('link', { name: 'Open remix for picture one' })).not.toHaveFocus();
-    // The reader lands on a recipe that does not show the link, so the row says where it is, by
-    // the recipe's own two controls (fourth review of #1180: it rang a recipe with no link in it).
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'The remix link is in the recipe: choose “All items”, or “The version you unlocked” if the recipe has changed.',
+    // The recipe's own filter is on another picture: every picture's items show the link.
+    expect(screen.getByRole('status')).toHaveTextContent(/^The remix link is in the recipe: choose “All items” to see it\.$/);
+
+    // It stays while the reader moves on to that control: emptied when the button lost the focus,
+    // it gave up its height under the press on the control, and the press was lost.
+    fireEvent.blur(remix);
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement();
+    // The recipe draws the link: the line has stopped being true, and goes.
+    const drawnNow = document.createElement('a');
+    drawnNow.setAttribute('data-recipe-remix-link', '');
+    drawnNow.setAttribute('href', 'https://192.168.1.10/x');
+    document.getElementById('recipe')!.append(drawnNow);
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
+    drawnNow.remove();
+
+    // The link is in the version the reader took: that version's control is the one named.
+    rerender(drawn('taken'));
+    fireEvent.click(screen.getByRole('link', { name: 'Go to remix link' }));
+    expect(screen.getByRole('status')).toHaveTextContent(/^The remix link is in the recipe: choose “The version you unlocked” to see it\.$/);
+
+    // The picture in view changes: the line was about the other picture's link.
+    rerender(
+      <ShowcaseDetailEngagementRow {...rowProps({ platformRemix: { kind: 'in-recipe', url: 'https://192.168.1.11/y', version: 'current' } })} />,
     );
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   // Fourth review of #1180: after the claim's deadline the row said "Failed to get the free recipe."
   // though the claim may have landed. A claim whose answer never came is settled by the read.
   it('finds out by the read when the claim never answers, and never calls a recipe that may be theirs failed', async () => {
     const aborted = () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    const counted = () => vi.mocked(trackProductEvent).mock.calls.map(([event]) => event);
     // It had landed: the read brings the recipe as theirs.
     stubFetch([], aborted);
     const onRecipeTaken = vi.fn();
@@ -621,8 +658,24 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
     await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Counted once, as taken: the claim's lost answer is not counted as a failure beside it (fifth
+    // review of #1180), and what the app kept of the recipe as not theirs is forgotten with it.
+    expect(counted()).toEqual(['recipe_unlock_started', 'recipe_unlock_succeeded']);
     first.unmount();
     onRecipeTaken.mockClear();
+    vi.mocked(trackProductEvent).mockClear();
+
+    // The platform's own 502 or 504, after the function may have run, is no refusal either (fifth
+    // review: any status was read as one, and the row said "Failed to get the free recipe.").
+    stubFetch([], () => ({ ok: false, status: 504, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response));
+    const second = render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(counted()).toEqual(['recipe_unlock_started', 'recipe_unlock_succeeded']);
+    second.unmount();
+    onRecipeTaken.mockClear();
+    vi.mocked(trackProductEvent).mockClear();
 
     // It had not, or the read cannot say: the outcome is not known, and the next press settles it.
     stubFetch([() => ({ ok: true, status: 200, json: async () => ({ bundle: lockedBundle }) } as Response)], aborted);
@@ -631,6 +684,23 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/^Could not confirm the recipe was taken\. Try again\.$/);
     expect(onRecipeTaken).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: FREE_NAME })).not.toHaveAttribute('aria-disabled');
+    expect(counted()).toEqual(['recipe_unlock_started', 'recipe_unlock_failed']);
+  });
+
+  // Fifth review of #1180: what follows the requests ran outside any guard, so an error thrown
+  // there left the button spinning and refusing every press until a reload.
+  it('stops working and says so when something past the requests throws', async () => {
+    const onRecipeTaken = vi.fn(() => { throw new Error('a listener broke'); });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the recipe was taken. Try again.');
+    const take = screen.getByRole('button', { name: FREE_NAME });
+    expect(take).not.toHaveAttribute('aria-disabled');
+    expect(take).not.toHaveAttribute('aria-busy');
+    quiet.mockRestore();
   });
 
   it('sends a signed-out viewer to sign in before taking the recipe', () => {
@@ -775,7 +845,7 @@ describe('the post page\'s Remix on the platform that made the post', () => {
 
     rerender(
       <ShowcaseDetailEngagementRow
-        {...rowProps({ platformRemix: { kind: 'in-recipe', url: 'https://192.168.1.10/x' }, platformRemixLabels: [...platformRemixLabels, 'Go to remix link'] })}
+        {...rowProps({ platformRemix: { kind: 'in-recipe', url: 'https://192.168.1.10/x', version: 'current' }, platformRemixLabels: [...platformRemixLabels, 'Go to remix link'] })}
       />,
     );
     expect(drawn(screen.getByRole('link', { name: 'Go to remix link' })).seen).toEqual(['Go to remix link']);

@@ -5,7 +5,7 @@ import type { ShowcaseMediaItem } from '@/lib/showcase';
 import { formatRecipeCreditPrice } from '@/lib/showcase-asset-labels';
 
 import {
-  likelyRemixSiteOf,
+  likelyRemixSitesOf,
   PLATFORM_REMIX_WORDS,
   platformRemixLabel,
   platformRemixOf,
@@ -163,7 +163,7 @@ export function getPlatformRemixOffer(post: PlatformRemixPost & {
  * Everything the row's Remix can say on a post made elsewhere: what everyone is offered (the
  * recipe's price), what it says while a read is out ("Remix"), what it says for this viewer on each
  * of the post's pictures, and, before a link is read, the name the button is likely to say (the
- * site of the tool the post names, `likelyRemixSiteOf`). The row draws its Remix as wide as the
+ * sites of the tool the post names, `likelyRemixSitesOf`). The row draws its Remix as wide as the
  * widest, so Save, Comment and Share do not move when a reader's own read of the recipe brings the
  * link, nor when the picture in view changes (review of #1180: they moved about 109 px, and a
  * press on Save as the read landed fell on the link out).
@@ -194,14 +194,18 @@ export function getPlatformRemixLabels(post: PlatformRemixPost & {
   const offered = PLATFORM_REMIX_WORDS.withRecipe(
     bundle.accessMode === 'free' ? 'Free' : formatRecipeCreditPrice(bundle.priceUsdCents),
   );
-  // By the name the post stores first ("Magnific" is that site's own name), then by the tool it is
-  // a name of ("Runway ML" is Runway): asked by the tool first, "Magnific" held room for "Freepik".
-  const likelySite = likelyRemixSiteOf(post.madeWith) ?? likelyRemixSiteOf(knownSourceToolSlug({ label: post.madeWith }));
+  // Every site of the tool the post names, by the name it stores ("Magnific") or by the tool that
+  // is a name of ("Runway ML" is Runway): the link can be at any of them, and room held for one
+  // name alone moved the row when the link was at another (fourth and fifth reviews of #1180).
+  const likelySites = [
+    ...likelyRemixSitesOf(post.madeWith),
+    ...likelyRemixSitesOf(knownSourceToolSlug({ label: post.madeWith })),
+  ];
   return [...new Set([
     PLATFORM_REMIX_WORDS.held,
     offered,
     ...said,
-    ...(likelySite ? [PLATFORM_REMIX_WORDS.on({ site: likelySite })] : []),
+    ...likelySites.map((site) => PLATFORM_REMIX_WORDS.on({ site })),
   ])];
 }
 
