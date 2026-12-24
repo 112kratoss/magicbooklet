@@ -95,7 +95,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,960.
+from 2,505 lines to about 1,890.
 
 How it is driven:
 
@@ -114,6 +114,11 @@ How it is driven:
   the document refuses a move.
 - **It shows no words.** Upstream's toasts are gone: the view reports, and the
   studio's own module holds every sentence a creator reads.
+- **Posing is a module beside it.** What `applyTime` did to put each stand-in
+  where the evaluator says, let attached ones ride their parent and aim the
+  shot's camera is `src/lib/layout-scene-pose.ts`: upstream's lines, moved
+  unchanged, which `applyTime` calls and anything else that draws a layout can
+  call too. What a drag holds still is decided in `applyTime`, as before.
 
 Removed, because the studio does not have the feature or does it elsewhere:
 
