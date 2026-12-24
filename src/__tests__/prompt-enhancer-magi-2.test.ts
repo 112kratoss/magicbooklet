@@ -11,7 +11,7 @@ import { getEnhancerPlaybookById } from '@/lib/prompt-enhancer-playbooks';
 /**
  * MAGI-2 as a shot script (2026-12-24, docs/model-api-references/magi-2.md): Kie's page for it and
  * Runware's guides write numbered shots whose seconds add up to the clip, spoken lines in quotes,
- * the sound under a label of its own, and what to leave out last.
+ * the sound under a label of its own; Runware's end on what to leave out.
  */
 
 function enhanced(plan: Record<string, unknown>, context: EnhancerContext, userPrompt: string): string {
@@ -117,5 +117,11 @@ describe('what the MAGI-2 planner is told', () => {
     const system = buildEnhancerSystemPrompt('video', 'magi-2', { duration: 15, sound: true }, 'a chase through a market');
     expect(system).toContain('give the move an end point');
     expect(system).toContain('a camera operator could follow');
+  });
+
+  it('describes a recurring character once, then picks them out the same way in every shot', () => {
+    const system = buildEnhancerSystemPrompt('video', 'magi-2', { duration: 15, sound: true }, 'a baker opens her shop');
+    expect(system).toContain('describe a recurring character there once');
+    expect(system).toContain('In every shot call them by their @name, or by the same two or three details');
   });
 });

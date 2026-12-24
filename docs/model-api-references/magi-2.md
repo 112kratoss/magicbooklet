@@ -4,7 +4,8 @@ Captured on 2026-12-24 from `https://docs.kie.ai/market/magi-2/text-to-video.md`
 `.../image-to-video.md` and `.../reference-to-video.md` (OpenAPI bodies) and the market page
 `https://kie.ai/magi-2` (`pricingDesc`, form and README). Raw copies:
 `UGC copy/archive/kie-models-2026-12-24/evidence/` (`full_magi-2_*.md`,
-`pricingDesc-2026-12-24.txt`, `probe-2026-12-24.txt`). The page joined Kie's sitemap after the
+`pricingDesc-2026-12-24.txt`, `probe-2026-12-24.txt`; the market page's text, which holds the size
+limits, is `market-page-magi-2.txt`). The page joined Kie's sitemap after the
 2026-12-21 scan. Line numbers are cited as `t2v`, `i2v` and `r2v`.
 
 Maker: **Sand AI**, new to the app. Kie's market page files the model under "Sand AI" and says it is
@@ -74,12 +75,22 @@ or "% off" wording. A run's total rounds up: 5 s is 88 credits, 8 s is 141, 30 s
   (Image 1, Video 1, Audio 1). A layout clip is therefore named "Video 1", as Seedance's is.
 - Enhance has its own playbook (`shot-script`). Sources, read 2026-12-24, our summary: Kie's README
   (numbered shots with framing, action and sound; spoken lines in quotes; a `Sound:` line; name a
-  reference by what it shows), Sand AI's README (its training captions are long and structured, so
-  a short prompt underuses the model) and Runware's six MAGI-2 guides
+  reference by what it shows; repeat key appearance details in every shot) and Runware's six guides
   (`runware.ai/docs/models/sandai-magi-2/guides/`: prompting, dialogue-and-sound,
   long-takes-and-multi-shot, reference-images, video-and-audio-references, first-and-last-frame):
   one clause per decision, one or two actions and one camera move a shot, each move with an end
   point, shot times that add up to the clip, a recurring character described once before the first
   shot, one speaker at a time, and what to leave out said last. Runware adds that Sand AI names very
-  fast motion as the model's weak spot.
+  fast motion as the model's weak spot. The two differ on a recurring character: Runware describes
+  them once and refers back, Kie repeats the details, so the playbook does both, a full description
+  up front and the same two or three details in each shot. Only Runware ends on exclusions.
+- Sand AI's own prompt templates are not followed. The README of its open preview says the training
+  captions are long and structured, so a short prompt underuses the model, and names one template
+  for text and one for a first frame (`sandai-pe-t2v.md`, `sandai-pe-i2v.md`). Both have a language
+  model write a JSON caption of a 10-second clip; the text one asks for 350 to 700 words for one or
+  two segments, 600 to 1,100 for three or four and 900 to 1,500 for five or six, in affirmative
+  wording only. That is several times our length at 10 seconds (90 to 220 words), and it rules out
+  closing exclusions. Kie's own examples for the hosted model are prose: 107 words for two shots in
+  5 seconds, 66 with references, 39 from a frame. Which serves the hosted model better is open:
+  compare the two in the first paid runs.
 - Not run yet: a paid clip on any of the three endpoints.
