@@ -882,6 +882,38 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(startVideo).not.toHaveBeenCalled();
   });
 
+  it('sends every picture it charges for when only some have a handle', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = museRun(6);
+    const result = await tool('create_media').handle({
+      ...run,
+      prompt: '@june waits by the kerb.',
+      inputs: run.inputs.map((input, index) => (index === 2 ? { ...input, handle: '@june' } : input)),
+    }, context);
+    expect(result.isError).toBeUndefined();
+    const [[sent]] = startVideo.mock.calls as unknown as [[{ elementImageUrls: string[]; elements: Array<{ handle: string }>; quotedCostCredits: number }]];
+    expect(sent.elementImageUrls).toEqual(run.inputs.map((input) => input.url));
+    expect(sent.elements[2]!.handle).toBe('@june');
+    expect(new Set(sent.elements.map((element) => element.handle)).size).toBe(6);
+    expect(sent.quotedCostCredits).toBe(60);
+  });
+
+  it('refuses, before anything starts, a picture with no url and a handle no prompt can name', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = museRun(3);
+    const byId = await tool('create_media').handle({ ...run, inputs: [run.inputs[0]!, { slot: 'imageReferences', kind: 'image' as const, asset_id: 'asset-1' }] }, context);
+    expect(toolFailureCode(byId)).toBe('INVALID_REQUEST');
+    expect(Object.keys((structured(byId).error as { field_errors: object }).field_errors)).toEqual(['inputs.1.url']);
+    for (const handle of ['mia', '@Mia', '@red-coat']) {
+      const misnamed = await tool('create_media').handle({ ...run, inputs: run.inputs.map((input, index) => (index === 1 ? { ...input, handle } : input)) }, context);
+      expect(toolFailureCode(misnamed), handle).toBe('INVALID_REQUEST');
+      expect(text(misnamed), handle).toContain('inputs.1.handle: A handle is @ and lowercase letters');
+    }
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
   it('gives slot keys, not mode keys, as its examples of a slot', () => {
     const slotKeys = new Set(codeCatalog.models.flatMap((model) => (model.inputModes ?? []).flatMap((mode) => mode.slots.map((slot) => slot.key))));
     const inputs = tool('create_media').inputSchema.shape.inputs as unknown as { unwrap(): { element: { shape: Record<string, z.ZodType> } } };

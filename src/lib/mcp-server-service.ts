@@ -72,6 +72,7 @@ import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-serv
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
+import { isValidElementHandle } from '@/lib/image-elements';
 import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
 import {
   readModelCatalogCurrent,
@@ -886,12 +887,27 @@ const CREATE_MEDIA_INPUT = z.object({
   kind: INPUT_KIND,
   url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
-  asset_id: z.string().min(1).max(200).optional().describe('A Magic Booklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
+  asset_id: z.string().min(1).max(200).optional().describe('The id of a prepared voice or character, which has no URL. A picture, clip or track is sent by its url: with an asset_id alone it is refused.'),
   duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
-  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects.'),
+  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects: @ and lowercase letters, digits or underscores, such as @red_coat.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
 });
+
+/**
+ * The inputs a start would price and leave out, or send without the name the prompt calls them by,
+ * told to the agent before anything is held.
+ */
+function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
+    ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
+      ? [[`inputs.${index}.url`, `A ${input.kind} is sent by its url, which this one has not.`] as [string, string]]
+      : []),
+    ...(input.handle !== undefined && !isValidElementHandle(input.handle)
+      ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+  ]));
+}
 
 const createMediaTool = defineTool({
   name: 'create_media',
@@ -933,6 +949,14 @@ const createMediaTool = defineTool({
         MCP_ERROR_CODES.INVALID_REQUEST,
         'idempotency_key is required: mint a UUID for this run, and send the same one only to repeat exactly this call.',
         { field_errors: { idempotency_key: 'Required.' } },
+      );
+    }
+    const unsendable = unsendableInputs(args.inputs ?? []);
+    if (Object.keys(unsendable).length > 0) {
+      return toolFailure(
+        MCP_ERROR_CODES.INVALID_REQUEST,
+        `Some inputs cannot be sent as they are.${fieldErrorWords(unsendable)} This call started nothing. Send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        { field_errors: unsendable },
       );
     }
     const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run', ` If this repeats a call that never answered, its run may have started. ${FIND_LOST_RUN_WORDS}`);

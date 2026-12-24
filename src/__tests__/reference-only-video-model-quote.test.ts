@@ -302,6 +302,25 @@ describe('starting a run of reference pictures with no referenceMode', () => {
     }));
   });
 
+  it.each([
+    ['one valid name among six', ['@june', null, null, null, null, null]],
+    ['one name in a form no prompt can mention', ['mia', null, null, null, null, null]],
+    ['a mention that names no picture stays unknown', [null, '@june', null]],
+  ])('sends every picture it priced: %s', async (_label, handles) => {
+    for (const modelId of ['muse-video-2.0', 'seedance-2-5']) {
+      const body = referenceRunBody(modelId, handles.length, { duration: 10 });
+      const run = start({
+        ...body,
+        prompt: '@june waits. @reference_1 passes.',
+        inputs: body.inputs.map((input, index) => ({ ...input, handle: handles[index] })),
+      });
+      await run.outcome;
+      const [[sent]] = run.startVideo.mock.calls as unknown as [[{ imageUrls: string[]; elementImageUrls: string[]; elements: Array<{ handle: string }> }]];
+      expect([...sent.imageUrls, ...sent.elementImageUrls], modelId).toEqual(body.inputs.map((input) => input.url));
+      expect(sent.elements.map((element) => element.handle), modelId).not.toContain('@reference_1');
+    }
+  });
+
   it('starts the same run exactly as before when the mode is stated', async () => {
     const followed = start(referenceRunBody('muse-video-2.0', 2, { duration: 10 }));
     const spelled = start(referenceRunBody('muse-video-2.0', 2, { duration: 10, referenceMode: 'elements' }));

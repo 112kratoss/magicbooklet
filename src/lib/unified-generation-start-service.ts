@@ -43,10 +43,12 @@ import {
   type VideoMultiPromptInput,
 } from '@/lib/generation-services';
 import {
+  assignElementHandles,
   compileImagePromptWithElements,
+  extractMentionedHandles,
   findUnknownPromptHandles,
-  isValidElementHandle,
   type ImageElementDescriptor,
+  isValidElementHandle,
 } from '@/lib/image-elements';
 import {
   getGenerationStartIdempotencyKey,
@@ -671,6 +673,28 @@ function preparedSeedanceAssets(
   };
 }
 
+/**
+ * A run's reference pictures, every one under an @handle or none of them. The video start takes
+ * them as one list or as named elements, never both, so a picture without a handle beside one that
+ * has it was priced and not sent (Muse Video 2.0, six pictures and one name: one was). It is named
+ * as the creators name theirs, and never by a handle the words mention, which would bind that
+ * mention to a picture it did not mean. A handle no prompt can mention counts as none.
+ */
+function nameEveryPictureOrNone(
+  pictures: CatalogGenerationInputAsset[],
+  words: readonly string[],
+): CatalogGenerationInputAsset[] {
+  const read = pictures.map((picture) => (
+    picture.handle && !isValidElementHandle(picture.handle) ? { ...picture, handle: null } : picture
+  ));
+  if (!read.some((picture) => picture.handle) || read.every((picture) => picture.handle)) return read;
+  const named = assignElementHandles(
+    read.map((picture, index) => ({ handle: picture.handle, displayName: picture.label ?? `Reference ${index + 1}` })),
+    extractMentionedHandles(words),
+  );
+  return read.map((picture, index) => (picture.handle ? picture : { ...picture, handle: named[index]!.handle }));
+}
+
 export async function dispatchCatalogGenerationAdapter({
   request,
   quote,
@@ -769,8 +793,10 @@ export async function dispatchCatalogGenerationAdapter({
     ));
     const subjectImageInputs = referenceInputs
       .filter((asset) => asset.slot === 'subjectImages' && asset.kind === 'image' && asset.url && asset.handle);
-    const referenceImageInputs = referenceInputs
-      .filter((asset) => asset.kind === 'image' && asset.url && asset.slot !== 'subjectImages');
+    const referenceImageInputs = nameEveryPictureOrNone(
+      referenceInputs.filter((asset) => asset.kind === 'image' && asset.url && asset.slot !== 'subjectImages'),
+      [request.prompt, ...request.shots.map((shot) => shot.prompt)],
+    );
     const referenceImageUrls = referenceImageInputs.map((asset) => asset.url!);
     const referenceVideoInputs = referenceInputs.filter((asset) => asset.kind === 'video' && asset.url);
     const referenceAudioInputs = referenceInputs.filter((asset) => asset.kind === 'audio' && asset.url);
@@ -782,8 +808,7 @@ export async function dispatchCatalogGenerationAdapter({
     const characterIds = referenceInputs
       .filter((asset) => asset.kind === 'character' && asset.assetId)
       .map((asset) => asset.assetId!);
-    const namedImageInputs = referenceInputs
-      .filter((asset) => asset.kind === 'image' && asset.url && asset.handle && asset.slot !== 'subjectImages');
+    const namedImageInputs = referenceImageInputs.filter((asset) => asset.handle);
     // Group subject images into named subjects by their shared handle, keeping
     // first-seen order for both subjects and their images.
     const klingSubjects: Array<{
