@@ -745,6 +745,13 @@ describe('a fight one of them has to come down to', () => {
     expect(renderLayoutShot(buildLayoutShotReport(result.doc, 'sh1')).text).toContain(words);
   });
 
+  it('puts down only the one who has no time, and lets the other come down', () => {
+    const doc = staged([person('a', 0, 0, { y: 8 }), person('b', 1.2), person('c', 2.4, 0, { y: 3 }), fight([{ atS: 0.8, by: 'a', on: 'b', move: 'jab' }, { atS: 6, by: 'c', on: 'b', move: 'jab' }])]);
+    const seen = measureFight(doc);
+    expect([seen.at(0).get('a')!.state.position.y, seen.at(0).get('c')!.state.position.y, seen.at(6).get('c')!.state.position.y]).toEqual([0, 3, 0]);
+    expect(buildLayoutShotReport(doc, 'sh1').broughtDown).toEqual([{ id: 'a', fromY: 8, toY: 0, fromStart: true }, { id: 'c', fromY: 3, toY: 0, fromStart: false }]);
+  });
+
   it('says whom one on the ground brings off their roof', () => {
     const ops = [lasting(20), person('a', 0, 0, { y: 10 }), person('b', 1.2, 0, { y: 10 }), person('c', 5), fight([{ atS: 3, by: 'a', on: 'b', move: 'jab' }, { atS: 14, by: 'c', on: 'a', move: 'jab' }])];
     const result = applyLayoutOps(createLayoutDoc(), ops);

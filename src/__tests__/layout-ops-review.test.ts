@@ -188,6 +188,17 @@ describe('what a batch may cost (finding 1)', () => {
       })),
       mixedSceneAtTheCaps,
     ],
+    [
+      'fights told beat by beat, between people who all stand at another height',
+      () => [
+        ...Array.from({ length: 32 }, (_, i) => ({ op: 'move_entity', entityId: `e${i}`, x: (i % 8) * 1.1 + Math.floor(i / 8) * 40, y: i % 8 === 0 ? 0 : 2 + (i % 8), z: (i % 2) * 1.1 })),
+        ...Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, f) => ({
+          op: 'perform_fight',
+          shotId: 'sh1',
+          beats: Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_beat, i) => ({ atS: Math.round((0.5 + (i >> 2) * 0.9) * 100) / 100, by: `e${f * 8 + (i % 4) * 2}`, on: `e${f * 8 + ((i % 4) * 2 + 1 + 2 * (i >> 3)) % 8}`, move: 'jab' })),
+        })),
+      ],
+    ],
   ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops, scene = sceneAtTheCaps) => {
     const doc = scene();
     const { result, ms } = timed(() => run(ops(), doc));
