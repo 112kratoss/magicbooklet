@@ -4,17 +4,79 @@
 // exports a function beside a component makes Fast Refresh reload the whole page on every edit.
 import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutStudioCommand } from './layout-studio-keymap';
-import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioStore } from './layout-studio-store';
+import type { LayoutStudioModal } from './layout-studio-modal';
+import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame, stepFrames } from './layout-studio-timeline-math';
+import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
+import { isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
 
 export type LayoutStudioTransportCommand = Extract<
   LayoutStudioCommand,
-  { kind: 'togglePlay' | 'stepFrames' | 'stepSeconds' | 'toStart' | 'toEnd' | 'toggleCameraView' }
+  { kind: 'togglePlay' | 'stepFrames' | 'stepSeconds' | 'toStart' | 'toEnd' | 'toggleCameraView' | 'jumpKey' }
 >;
-export type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioTransportCommand | { kind: 'openHelp' }>;
+/** What the page itself answers: a dialog, or a field it gives the focus. */
+export type LayoutStudioPageCommand = Extract<LayoutStudioCommand, { kind: 'openHelp' | 'rename' | 'openAdd' | 'saveNow' }>;
+export type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioTransportCommand | LayoutStudioPageCommand>;
 
 export function isLayoutStudioTransportCommand(command: LayoutStudioCommand): command is LayoutStudioTransportCommand {
-  return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView'].includes(command.kind);
+  return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView', 'jumpKey'].includes(command.kind);
+}
+
+export function isLayoutStudioPageCommand(command: LayoutStudioCommand): command is LayoutStudioPageCommand {
+  return ['openHelp', 'rename', 'openAdd', 'saveNow'].includes(command.kind);
+}
+
+/**
+ * The times the playhead jumps between: the marks of what is selected, or the camera's keys with
+ * the camera selected, or every mark and key of the shot with nothing selected. In order, each once.
+ */
+export function layoutKeyTimes(state: Pick<LayoutStudioState, 'doc' | 'sceneId' | 'shotId' | 'selection'>): number[] {
+  const shot = shotOf(state);
+  if (!shot) return [];
+  const tracks = takeOf(state)?.tracks ?? [];
+  const cameraKeys = shot.camera.marks.map((key) => key.time);
+  const subjects = selectionSubjectIds(state.selection);
+  const times = selectionIsCamera(state.selection)
+    ? cameraKeys
+    : subjects.length > 0
+      ? tracks.filter((track) => subjects.includes(track.entityId)).flatMap((track) => track.marks.map((mark) => mark.time))
+      : [...tracks.flatMap((track) => track.marks.map((mark) => mark.time)), ...cameraKeys];
+  return [...new Set(times)].sort((a, b) => a - b);
+}
+
+/** Every subject of the open scene, its set left out. */
+function subjectIds(state: LayoutStudioState): string[] {
+  return (sceneOf(state)?.entities ?? []).filter((entity) => !isKitAsset(entity.assetId)).map((entity) => entity.id);
+}
+
+/**
+ * What H, Shift+H and Alt+H make of what is out of sight, and of the selection: what was hidden is
+ * no longer selected, as nothing can be done to what cannot be seen. Null where the key has nothing
+ * to act on. The set is the place and stays in sight when the rest is hidden.
+ */
+export function layoutHiddenAfter(
+  state: LayoutStudioState,
+  what: 'selected' | 'others' | 'none',
+): { hidden: string[]; selection: ViewSelection; newlyHidden: number } | null {
+  if (what === 'none') return state.hidden.length === 0 ? null : { hidden: [], selection: state.selection, newlyHidden: 0 };
+  const held = selectedEntityIds(state.selection).filter((id) => !isKitAsset(sceneOf(state)?.entities.find((entity) => entity.id === id)?.assetId));
+  if (held.length === 0) return null;
+  const going = (what === 'selected' ? held : subjectIds(state).filter((id) => !held.includes(id))).filter((id) => !state.hidden.includes(id));
+  if (going.length === 0) return null;
+  return { hidden: [...state.hidden, ...going], selection: what === 'selected' ? null : state.selection, newlyHidden: going.length };
+}
+
+const selectionOf = (ids: string[]): ViewSelection =>
+  ids.length === 0 ? null : ids.length === 1 ? { kind: 'entity', entityId: ids[0] } : { kind: 'entities', entityIds: ids };
+
+/** What A, Alt+A and Ctrl+I make of the selection. */
+export function layoutSelectionAfter(state: LayoutStudioState, what: 'all' | 'none' | 'invert'): ViewSelection {
+  if (what === 'none') return null;
+  // What is out of sight is not selected by a key that selects what is there to see.
+  const all = subjectIds(state).filter((id) => !state.hidden.includes(id));
+  if (what === 'all') return selectionOf(all);
+  const held = selectedEntityIds(state.selection);
+  return selectionOf(all.filter((id) => !held.includes(id)));
 }
 
 /** Runs a transport command against the store. The one place the clock is moved from the page. */
@@ -44,11 +106,22 @@ export function runLayoutStudioCommand(store: LayoutStudioStore, command: Layout
     case 'toggleCameraView':
       store.setState({ lookThrough: !state.lookThrough });
       return;
+    case 'jumpKey': {
+      // A frame's width of slack: the playhead sits on a frame, and a key a hair off it is this one.
+      const slack = 0.5 / fps;
+      const times = layoutKeyTimes(state);
+      const to = command.direction > 0 ? times.find((time) => time > state.time + slack) : [...times].reverse().find((time) => time < state.time - slack);
+      if (to !== undefined) store.setState({ playing: false, time: clampToShot(state, to) });
+      return;
+    }
   }
 }
 
 /** Runs a key's editing command: the same calls the panels' buttons make. */
-export function runLayoutStudioEdit({ store, controller }: { store: LayoutStudioStore; controller: LayoutStudioController }, command: LayoutStudioEditCommand): void {
+export function runLayoutStudioEdit(
+  { store, controller, modal }: { store: LayoutStudioStore; controller: LayoutStudioController; modal?: LayoutStudioModal },
+  command: LayoutStudioEditCommand,
+): void {
   const state = store.getState();
   // Deliver's view is the clip: nothing in it is picked up, dragged or removed. Undo, redo and
   // the way to another step stay, except while a clip is being drawn: the controller turns those
@@ -65,12 +138,64 @@ export function runLayoutStudioEdit({ store, controller }: { store: LayoutStudio
     case 'duplicate':
       controller.duplicateSelected();
       return;
+    case 'duplicateAndHold': {
+      // The copy stands where its original does, and is the pointer's at once. Put back, it is
+      // taken out again: left there it would stand inside its original, unseen, in every clip.
+      const original = state.selection;
+      const takeOut = (): void => {
+        // As if it had not been made: a redo would stand the copy inside its original again.
+        controller.takeBack();
+        store.setState({ selection: original });
+      };
+      if (!controller.duplicateSelected({ inPlace: true })) return;
+      if (modal?.begin('move', takeOut)) return;
+      // Nothing could take hold of it (the camera's view, the assistant answering): a step aside, then.
+      takeOut();
+      controller.duplicateSelected();
+      return;
+    }
+    case 'hold':
+      modal?.begin(command.transform);
+      return;
+    case 'select':
+      store.setState({ selection: layoutSelectionAfter(state, command.what) });
+      return;
+    case 'clear':
+      controller.clearTransform(command.what);
+      return;
+    case 'insertKey':
+      controller.insertKey();
+      return;
+    case 'view':
+      // Through the shot's camera there is no side to look from: the free view comes back first.
+      if (state.lookThrough) store.setState({ lookThrough: false });
+      controller.viewFrom(command.side);
+      return;
+    case 'frame':
+      if (state.lookThrough) store.setState({ lookThrough: false });
+      controller.frameSelection();
+      return;
+    case 'orbit':
+      if (!state.lookThrough) controller.turnView(command.azimuth, command.polar);
+      return;
+    case 'zoom':
+      if (!state.lookThrough) controller.zoomView(command.factor);
+      return;
+    case 'hide': {
+      const next = layoutHiddenAfter(state, command.what);
+      if (!next) return;
+      store.setState({ hidden: next.hidden, selection: next.selection });
+      controller.announce(next.newlyHidden > 0 ? LAYOUT_STUDIO_WORDS.outline.hid(next.newlyHidden) : LAYOUT_STUDIO_WORDS.outline.shownAll);
+      return;
+    }
     case 'remove':
       // A key pressed with nothing selected is a slip, not a request to be told off for.
       if (state.selection) controller.removeSelected();
       return;
     case 'gizmo':
       store.setState({ gizmo: command.gizmo });
+      // With something selected the key takes hold of it; with nothing it is the gizmo's mode alone.
+      modal?.begin(command.gizmo === 'translate' ? 'move' : 'turn');
       return;
     case 'toggleMarkTool':
       store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
@@ -81,5 +206,7 @@ export function runLayoutStudioEdit({ store, controller }: { store: LayoutStudio
     case 'letGo':
       store.setState(state.tool ? { tool: null } : { selection: null });
       return;
+    default:
+      command satisfies never;
   }
 }

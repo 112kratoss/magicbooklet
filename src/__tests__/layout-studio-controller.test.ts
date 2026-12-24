@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { createLayoutStudioController, nextEntityId, subjectName, type LayoutStudioViewPort } from '@/lib/layout-studio-controller';
 import { sceneOf, shotOf, takeOf } from '@/lib/layout-view-host';
@@ -15,6 +16,10 @@ const studio = () => {
     viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }),
     viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 }),
     snapSelectionToGround: vi.fn(),
+    viewFrom: vi.fn(),
+    frameSelection: vi.fn(),
+    orbitBy: vi.fn(),
+    zoomBy: vi.fn(),
   };
   controller.attachView(view);
   const entity = (id: string) => sceneOf(store.getState())!.entities.find((candidate) => candidate.id === id)!;
@@ -384,5 +389,299 @@ describe('ids and names the controller gives', () => {
     const scene = sceneOf(sampleStudioStore().getState());
     expect(subjectName(scene, 'amara')).toBe('AMARA');
     expect(subjectName(scene, 'car')).toBe('Sedan');
+  });
+});
+
+describe("the controller's part in a held transform and its keys", () => {
+  it('writes a held size as the subject\'s own, held to the layout\'s limits, and calls it a resize', () => {
+    const { store, controller, entity } = studio();
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 1.5 }] });
+    expect(entity('kenji').transform.scale).toBe(1.5);
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 100 }] });
+    expect(entity('kenji').transform.scale).toBe(4);
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 0.001 }] });
+    expect(entity('kenji').transform.scale).toBe(0.25);
+  });
+
+  it('writes a move, a turn and a size of one hold as one step', () => {
+    const { store, controller, entity } = studio();
+    const before = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 1, dy: 0, dz: -2, dRotationY: Math.PI / 2, scale: 2 }] });
+    expect(entity('kenji').transform).toMatchObject({ position: { x: 6.6, z: -3 }, scale: 2 });
+    // Whatever else went with it, a hold that sized is a resize.
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+  });
+
+  it('says a size of several is a resize of several, and a size of 1 is no change', () => {
+    const { store, controller, view } = studio();
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+        { entityId: 'amara', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+      ],
+    });
+    expect(store.getState().notice?.text).toBe('Resized 2 things');
+    const doc = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 1 }] });
+    expect(store.getState().doc).toBe(doc);
+    expect(view.revertToDocument).toHaveBeenCalled();
+  });
+
+  it('calls a sized group a resize, though its other members were moved about its anchor as well', () => {
+    const { store, controller } = studio();
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+        { entityId: 'amara', dx: -0.8, dy: 0, dz: 9, dRotationY: 0, scale: 2 },
+      ],
+    });
+    expect(store.getState().notice?.text).toBe('Resized 2 things');
+  });
+
+  it('puts the view back where a held size could not be written, so no clip is drawn of a size the layout does not hold', () => {
+    const { store, controller, view, entity } = studio();
+    store.setState({ assistantBusy: true });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 }] });
+    expect(entity('kenji').transform.scale).toBe(1);
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
+    expect(view.revertToDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a hidden subject that an undo took out of the layout, so the next of its kind is not born out of sight', () => {
+    const { store, controller } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    store.setState({ hidden: ['man-1', 'amara'], selection: null });
+    controller.undo();
+    // The copy is gone and its id with it; a subject that is still there stays out of sight.
+    expect(store.getState().hidden).toEqual(['amara']);
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'man-1' });
+    expect(store.getState().hidden).toEqual(['amara']);
+    // An edit that removes nothing leaves the list the very one it was.
+    const hidden = store.getState().hidden;
+    controller.setLabel('kenji', 'K');
+    expect(store.getState().hidden).toBe(hidden);
+  });
+
+  it("forgets it for a document somebody else made that no longer holds the subject", () => {
+    const { store, controller } = studio();
+    store.setState({ hidden: ['kenji', 'amara'] });
+    const without = structuredClone(store.getState().doc!);
+    without.scenes[0].entities = without.scenes[0].entities.filter((candidate) => candidate.id !== 'kenji');
+    controller.takeDocument(without, 'Updated', {});
+    expect(store.getState().hidden).toEqual(['amara']);
+  });
+
+  it("keys the camera where it is on I, not where the view is, and leaves a moment that has a key alone", () => {
+    const { store, controller } = studio();
+    store.setState({ selection: { kind: 'camera' }, time: 1 });
+    const keys = () => shotOf(store.getState())!.camera.marks;
+    const before = keys().length;
+    controller.insertKey();
+    expect(store.getState().notice?.text).toBe('Added a camera key');
+    expect(keys()).toHaveLength(before + 1);
+    const added = keys().find((key) => Math.abs(key.time - 1) < 1e-6)!;
+    // The fake view stands at (3, 1.6, 4): a key put "where this view is" would be there.
+    expect([added.position.x, added.position.z]).not.toEqual([3, 4]);
+    // The shot plays as it did: the key is of the camera's own place at that moment.
+    controller.undo();
+    const was = new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(1).camera.position;
+    controller.redo();
+    expect(added.position.x).toBeCloseTo(was.x, 4);
+    expect(added.position.y).toBeCloseTo(was.y, 4);
+    expect(added.position.z).toBeCloseTo(was.z, 4);
+
+    const doc = store.getState().doc;
+    controller.insertKey();
+    expect(store.getState().doc).toBe(doc);
+    expect(store.getState().notice).toMatchObject({ text: 'The camera has a key at this moment already.', tone: 'refused' });
+  });
+
+  it('leaves a mark that stands at the playhead as it is: its wait and the way there are not lost to a plain walk', () => {
+    const { store, controller, marks } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'car' }, time: 0 });
+    const before = marks('car');
+    expect(before[0].hold).toBeGreaterThan(0);
+    for (const add of [() => controller.insertKey(), () => controller.addMarkHere()]) {
+      add();
+      expect(marks('car')).toEqual(before);
+      expect(store.getState().notice).toMatchObject({ text: 'Sedan has a mark at this moment already.', tone: 'refused' });
+    }
+    // Between two marks it adds one.
+    store.setState({ time: 2 });
+    controller.insertKey();
+    expect(marks('car')).toHaveLength(before.length + 1);
+  });
+
+  it('moves a vehicle and its rider together once: the rider is not carried on a second time', () => {
+    const { store, controller, entity } = studio();
+    expect(controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }])).toBe(true);
+    const seat = entity('kenji').attachedLocal;
+    const carWas = entity('car').transform.position.x;
+    // The rider first, as a selection made in the scene's own order has them.
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 2, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'car', dx: 2, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+    });
+    expect(entity('car').transform.position.x).toBeCloseTo(carWas + 2, 6);
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+    // The vehicle's move is the whole of it: what rides it is carried, not moved.
+    expect(store.getState().notice?.text).toBe('Moved Sedan');
+  });
+
+  it('keeps a rider in its seat when its vehicle has been somewhere without it first', () => {
+    const { controller, entity } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const seat = entity('kenji').attachedLocal;
+    // The car alone, which leaves the rider's own stored place behind.
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'car', dx: 2, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+    // Then the two together, in either order.
+    for (const moves of [
+      [
+        { entityId: 'car', dx: 1, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'kenji', dx: 1, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+      [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 3, dRotationY: 0.5 },
+        { entityId: 'car', dx: 0, dy: 0, dz: 3, dRotationY: 0.5 },
+      ],
+    ]) {
+      controller.gesture({ kind: 'moved', moves });
+      expect(entity('kenji').attachedLocal).toEqual(seat);
+    }
+  });
+
+  it('takes the last step back as if it had not been made: nothing is left to redo', () => {
+    const { store, controller, entity } = studio();
+    const before = store.getState().doc;
+    controller.setLabel('kenji', 'K');
+    controller.moveEntity('kenji', { x: 1 });
+    controller.takeBack();
+    expect(entity('kenji')).toMatchObject({ label: { text: 'K' } });
+    expect(entity('kenji').transform.position.x).toBe(5.6);
+    expect(store.getState()).toMatchObject({ canUndo: true, canRedo: false });
+    // The step before it is still there to undo, and to redo.
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().canRedo).toBe(true);
+  });
+
+  it.each([
+    // Kenji stands still, and is turned to 60 degrees below: a mount whose heading has a sine, so
+    // a wrong sign in the turn between its frame and the scene's is seen.
+    ['on a mount', { rig: 'carMount', mountEntityId: 'kenji' } as const],
+    ['on a shaking rig', { rig: 'handheld', rigIntensity: 1 } as const],
+  ])("writes a camera %s in its keys' own figures: I leaves the shot as it was, and a move takes the camera as far as the hand did", (_name, options) => {
+    const { store, controller } = studio();
+    const filmed = (time: number) => new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(time).camera;
+    const shotId = shotOf(store.getState())!.id;
+    // The sample's camera is aimed at Amara whatever its keys say. Let go of her, so the aim is the keys'.
+    expect(
+      controller.commit('Camera', [
+        { op: 'move_entity', entityId: 'kenji', headingDeg: 60 },
+        { op: 'aim_lock', shotId, subjectId: null },
+        { op: 'set_camera_options', shotId, ...options },
+      ]),
+    ).toBe(true);
+    store.setState({ selection: { kind: 'camera' }, time: 2 });
+    const before = filmed(2);
+
+    controller.insertKey();
+    expect(store.getState().notice?.text).toBe('Added a camera key');
+    const keyed = filmed(2);
+    expect(keyed.position.x).toBeCloseTo(before.position.x, 3);
+    expect(keyed.position.y).toBeCloseTo(before.position.y, 3);
+    expect(keyed.position.z).toBeCloseTo(before.position.z, 3);
+    expect(keyed.pan).toBeCloseTo(before.pan, 3);
+    expect(keyed.tilt).toBeCloseTo(before.tilt, 3);
+
+    // The body, drawn where the shot films from, is moved a metre along x and half a metre along
+    // z, and turned 0.3 of a radian.
+    controller.gesture({
+      kind: 'cameraMoved',
+      time: 2,
+      x: keyed.position.x + 1,
+      y: keyed.position.y,
+      z: keyed.position.z + 0.5,
+      pan: keyed.pan + 0.3,
+      tilt: keyed.tilt,
+      roll: keyed.roll,
+    });
+    expect(store.getState().notice?.text).toBe('Moved the camera');
+    const moved = filmed(2);
+    expect(moved.position.x).toBeCloseTo(keyed.position.x + 1, 3);
+    expect(moved.position.y).toBeCloseTo(keyed.position.y, 3);
+    expect(moved.position.z).toBeCloseTo(keyed.position.z + 0.5, 3);
+    expect(Math.cos(moved.pan - keyed.pan - 0.3)).toBeCloseTo(1, 5);
+    expect(moved.tilt).toBeCloseTo(keyed.tilt, 3);
+
+    // A roll past what a key may hold is turned down, and the view puts the body back.
+    const doc = store.getState().doc;
+    controller.gesture({ kind: 'cameraMoved', time: 2, x: moved.position.x, y: moved.position.y, z: moved.position.z, pan: moved.pan, tilt: moved.tilt, roll: moved.roll + 2.1 });
+    expect(store.getState().doc).toBe(doc);
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+  });
+
+  it('duplicates every selected subject, each under an id of its own, and selects the copies', () => {
+    const { store, controller, entity } = studio();
+    store.setState({ selection: { kind: 'entities', entityIds: ['amara', 'kenji', 'city-street'] } });
+    const before = sceneOf(store.getState())!.entities.length;
+    expect(controller.duplicateSelected()).toBe(true);
+    const scene = sceneOf(store.getState())!;
+    // The set is not a subject: a selection that holds it copies the two that are.
+    expect(scene.entities).toHaveLength(before + 2);
+    expect(store.getState().selection).toEqual({ kind: 'entities', entityIds: ['woman-1', 'man-1'] });
+    expect(entity('woman-1').transform.position.x).toBeCloseTo(entity('amara').transform.position.x + 0.8, 6);
+    expect(store.getState().notice?.text).toBe('Duplicated 2 things');
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+    // One step of undo for the batch.
+    controller.undo();
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before);
+  });
+
+  it('gives two copies of the same kind two ids', () => {
+    const { store, controller } = studio();
+    controller.duplicateSelected();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    store.setState({ selection: { kind: 'entities', entityIds: ['kenji', 'man-1'] } });
+    controller.duplicateSelected();
+    const ids = sceneOf(store.getState())!.entities.map((entity) => entity.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(nextEntityId(store.getState().doc!, 'person.man', ['man-9'])).not.toBe('man-9');
+  });
+
+  it('puts a subject back to the middle, to facing 0 and to its own size', () => {
+    const { store, controller, entity } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.moveEntity('kenji', { scale: 2 });
+    controller.clearTransform('location');
+    expect(entity('kenji').transform.position).toEqual({ x: 0, y: 0, z: 0 });
+    controller.clearTransform('rotation');
+    expect(entity('kenji').transform.rotationY).toBe(0);
+    controller.clearTransform('size');
+    expect(entity('kenji').transform.scale).toBe(1);
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    store.setState({ selection: null });
+    controller.clearTransform('location');
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
+  });
+
+  it('sets a height from the panel', () => {
+    const { controller, entity } = studio();
+    controller.moveEntity('kenji', { y: 1.25 });
+    expect(entity('kenji').transform.position.y).toBe(1.25);
   });
 });

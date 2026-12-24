@@ -150,7 +150,7 @@
       "upstreamPath": "src/renderer/viewport/SceneManager.ts",
       "upstreamGitBlob": "feed350268286f610691badf3dbcaa141447fa23",
       "upstreamSha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76",
-      "sha256": "ad6e0a11cb0067af9f51c777886390ac52a25da0dd18d37f57c17a6d987b4981"
+      "sha256": "ba883da1679f0f2bc75d0598e80698d7f7218d8bc56585439abc4c2e280ceeed"
     },
     "viewport/builders.ts": {
       "upstreamPath": "src/renderer/viewport/builders.ts",

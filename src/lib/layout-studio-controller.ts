@@ -10,7 +10,7 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
-import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS } from './layout-doc-limits';
+import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps } from './layout-ops';
 import {
@@ -46,7 +46,17 @@ export interface LayoutStudioViewPort {
   viewPose(): { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number };
   /** Rests the selection on what is under it, reported back as a move. */
   snapSelectionToGround(): void;
+  /** Looks at the view's centre from along an axis. */
+  viewFrom(side: LayoutViewSide): void;
+  /** Fits the selection, or every subject, into the free view. */
+  frameSelection(): void;
+  /** Turns the free view about its centre, in radians. */
+  orbitBy(azimuth: number, polar: number): void;
+  /** Brings the free view nearer its centre (under 1) or takes it farther. */
+  zoomBy(factor: number): void;
 }
+
+export type LayoutViewSide = 'front' | 'back' | 'left' | 'right' | 'top';
 
 const RAD_TO_DEG = 180 / Math.PI;
 // Six decimals: a value read from the document in radians and sent back in degrees must not gain
@@ -73,6 +83,8 @@ export interface LayoutStudioController {
   endLive(): void;
   undo(): void;
   redo(): void;
+  /** Takes the last step back as if it had never been made: nothing of it is left to redo. */
+  takeBack(): void;
   /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
   enterMode(mode: LayoutStudioState['mode']): boolean;
   /** Says something in the studio's one live region that is not an edit: an export finished. */
@@ -90,12 +102,27 @@ export interface LayoutStudioController {
   place(assetId: string, at?: { x: number; y?: number; z: number }): void;
   setSet(kit: string): void;
   removeSelected(): void;
-  duplicateSelected(): void;
+  /** Copies every selected subject and selects the copies: a step aside, or `inPlace` for a copy that is about to be moved. */
+  duplicateSelected(options?: { inPlace?: boolean }): boolean;
+  /** Puts every selected subject back: to the middle of the floor, to facing 0, or to its own size. */
+  clearTransform(what: 'location' | 'rotation' | 'size'): void;
+  /** The free view, from along an axis or fitted to the selection. Not edits: nothing is saved or undone. */
+  viewFrom(side: LayoutViewSide): void;
+  frameSelection(): void;
+  /** Turns the free view a step, in degrees, or zooms it by a factor. */
+  turnView(azimuthDeg: number, polarDeg: number): void;
+  zoomView(factor: number): void;
   setLabel(entityId: string, label: string | null): void;
   setColour(entityId: string, colour: string): void;
-  moveEntity(entityId: string, to: { x?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
+  moveEntity(entityId: string, to: { x?: number; y?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
   snapToGround(): void;
   addMarkHere(): void;
+  /**
+   * I: a key of what is selected, as it is at the playhead. A subject gets a mark where the shot
+   * has it then, and the camera a key of its own place, aim and lens then (the panel's "Put the
+   * camera where this view is" is `setCameraHere`). A moment that has one already is left alone.
+   */
+  insertKey(): void;
   updateMark(entityId: string, markId: string, patch: LayoutMarkPatch, live?: boolean): void;
   removeMark(entityId: string, markId: string): void;
   applyMotion(presetId: string, presetName: string): void;
@@ -113,10 +140,11 @@ export function subjectName(scene: LayoutScene | null, entityId: string): string
 }
 
 /** A free id for a new entity of an asset: "woman-1", "sedan-2". Lowercase, as the id rule asks. */
-export function nextEntityId(doc: LayoutDoc, assetId: string): string {
+export function nextEntityId(doc: LayoutDoc, assetId: string, alsoTaken: Iterable<string> = []): string {
   const base = (assetId.split('.')[1] ?? 'thing').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'thing';
   const stem = /^[a-z]/.test(base) ? base : `x${base}`;
-  const taken = new Set<string>();
+  // Ids given out for the same batch, which the document does not hold yet.
+  const taken = new Set<string>(alsoTaken);
   for (const scene of doc.scenes) {
     taken.add(scene.id);
     for (const take of scene.blocking) taken.add(take.id);
@@ -202,6 +230,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return {
       doc,
       ...place,
+      ...stillHidden({ doc, ...place }),
       ...(opened.title === undefined ? {} : { title: opened.title }),
       time: Math.min(state.time, shotOf({ doc, ...place })?.duration ?? state.time),
       // An undo or a redo may have taken what was selected out of the layout.
@@ -211,6 +240,19 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       ...(waiting ? {} : { saveProblem: null }),
       ...historyFlags(),
     };
+  };
+
+  /**
+   * What is out of sight, held to the subjects a document still has: an id that an undo took out
+   * of the layout is given to the next subject of its kind, which would be born invisible. Nothing
+   * to write where every hidden subject is still there.
+   */
+  const stillHidden = (open: { doc: LayoutDoc; sceneId: string | null; shotId: string | null }): Partial<LayoutStudioState> => {
+    const hidden = store.getState().hidden;
+    if (hidden.length === 0) return {};
+    const there = new Set((sceneOf(open)?.entities ?? []).map((candidate) => candidate.id));
+    const left = hidden.filter((id) => there.has(id));
+    return left.length === hidden.length ? {} : { hidden: left };
   };
 
   const apply = (from: LayoutDoc, ops: LayoutOp[]): LayoutDoc | null => {
@@ -294,6 +336,22 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     for (const key of keys) if (key.time <= time + 1e-6) active = key;
     return active;
   };
+  /**
+   * The shot's camera at a moment, twice: as the shot films (`full`: on its vehicle, with its rig's
+   * shake and its aim lock) and as its keys alone have it (`own`: the figures a key holds, which for
+   * a camera on a vehicle are offsets from the vehicle). `heading` is the vehicle's, or 0.
+   */
+  const cameraAt = (time: number) => {
+    const open = shot();
+    const current = scene();
+    if (!open || !current) return null;
+    const full = new ShotEvaluator(current, open).evaluate(time);
+    const plain = { ...open, camera: { ...open.camera, rig: 'sticks' as const, rigIntensity: 0, mountEntityId: undefined, trackEntityId: undefined } };
+    const own = new ShotEvaluator(current, plain).evaluate(time).camera;
+    const mounted = open.camera.rig === 'carMount' && open.camera.mountEntityId !== undefined;
+    const heading = mounted ? (full.entities.find((candidate) => candidate.entityId === open.camera.mountEntityId)?.heading ?? 0) : 0;
+    return { own, full: full.camera, heading };
+  };
   const frameTime = (): number => {
     const state = store.getState();
     const open = shot();
@@ -342,6 +400,14 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
       say(EDITS.undid(step.entry.label), 'done');
     },
+    takeBack() {
+      liveEdit = null;
+      if (held()) return;
+      const step = undoLayoutEdit(history);
+      if (!step) return;
+      history = { past: step.history.past, future: step.history.future.slice(1) };
+      store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
+    },
     redo() {
       liveEdit = null;
       if (held()) return;
@@ -375,6 +441,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       }
       store.setState({
         doc,
+        ...stillHidden(open),
         selection: selectionIn({ ...open, selection: state.selection }),
         time: Math.min(state.time, shotOf(open)?.duration ?? 0),
         ...historyFlags(),
@@ -385,7 +452,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     replaceDocument(doc, patch) {
       history = EMPTY_LAYOUT_HISTORY;
       liveEdit = null;
-      store.setState({ doc, selection: null, tool: null, time: 0, playing: false, ...historyFlags(), ...patch });
+      store.setState({ doc, selection: null, tool: null, hidden: [], time: 0, playing: false, ...historyFlags(), ...patch });
     },
 
     gesture(gesture) {
@@ -398,10 +465,20 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           return;
         case 'moved': {
           const ops: LayoutOp[] = [];
-          const turnedOnly = gesture.moves.every((move) => move.dx === 0 && move.dy === 0 && move.dz === 0);
+          const still = (move: (typeof gesture.moves)[number]): boolean => move.dx === 0 && move.dy === 0 && move.dz === 0;
+          const sized = (move: (typeof gesture.moves)[number]): boolean => move.scale !== undefined && move.scale !== 1;
+          const turnedOnly = gesture.moves.every((move) => still(move) && !sized(move));
+          // A hold does one thing. Sized, a group's other members are moved toward its anchor or
+          // away from it as well, and that is still a resize.
+          const resized = gesture.moves.some(sized);
+          // What rides a vehicle that is moved with it is carried by the vehicle, seat and all. A
+          // move of its own would seat it again from where it was last placed, which is not where
+          // it sits once its vehicle has been anywhere: it would be carried on twice, or thrown off.
+          const inBatch = new Set(gesture.moves.map((move) => move.entityId));
           for (const move of gesture.moves) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
+            if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
             const from = moved.transform;
             ops.push({
               op: 'move_entity',
@@ -410,13 +487,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
               ...(move.dz !== 0 ? { z: round(from.position.z + move.dz) } : {}),
               ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
               ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
+              // Held to the layout's sizes: a hold that went past one ends at it.
+              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(from.scale * move.scale!))) } : {}),
             });
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
           const real = ops.filter((op) => Object.keys(op).length > 2);
           if (real.length === 0) return view?.revertToDocument();
           const first = (real[0] as { entityId: string }).entityId;
-          commit(real.length > 1 ? EDITS.movedSeveral(real.length) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first)), real);
+          const one = resized ? EDITS.resized(name(first)) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first));
+          const before = store.getState().doc;
+          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real);
+          // The view drew the subjects where the hand left them. Where that did not become the
+          // layout (the assistant is answering, a clip is being drawn, or it rounds to what the
+          // layout already holds) they go back: a size the view kept would be drawn into a clip.
+          if (!written || store.getState().doc === before) view?.revertToDocument();
           return;
         }
         case 'markDropped':
@@ -450,7 +535,24 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           return;
         case 'cameraMoved': {
           if (!open) return;
-          const pose = { x: round(gesture.x), y: Math.max(0.1, round(gesture.y)), z: round(gesture.z), panDeg: degrees(gesture.pan), tiltDeg: degrees(gesture.tilt), rollDeg: degrees(gesture.roll) };
+          // The hand moved the camera's body, which is drawn where the shot has the camera: on its
+          // vehicle, with its rig's shake. A key holds neither. So what is written is the keys' own
+          // figure at this moment, moved by as far as the hand moved the body.
+          const { own, full, heading } = cameraAt(state.time)!;
+          const by = { x: gesture.x - full.position.x, y: gesture.y - full.position.y, z: gesture.z - full.position.z };
+          const cos = Math.cos(heading);
+          const sin = Math.sin(heading);
+          const pose = {
+            x: round(own.position.x + by.x * cos - by.z * sin),
+            y: Math.max(0.1, round(own.position.y + by.y)),
+            z: round(own.position.z + by.x * sin + by.z * cos),
+            panDeg: degrees(own.pan + gesture.pan - full.pan),
+            // Held to straight up and down, which a rig's shake alone can take it past. A roll past
+            // its limit is not held to it: the layout turns that down and the body goes back, where
+            // a clamp would leave the camera on its side.
+            tiltDeg: Math.min(90, Math.max(-90, degrees(own.tilt + gesture.tilt - full.tilt))),
+            rollDeg: degrees(own.roll + gesture.roll - full.roll),
+          };
           const key = cameraKeyAt(state.time);
           commit(
             EDITS.cameraMoved,
@@ -495,26 +597,60 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const label = ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0]));
       if (commit(label, ids.map((entityId) => ({ op: 'remove_entity', entityId })))) store.setState({ selection: null });
     },
-    duplicateSelected() {
+    duplicateSelected(options) {
       const state = store.getState();
-      const source = selectionSubjectIds(state.selection).map(entity).find((candidate) => candidate && !LAYOUT_KIT_IDS.has(candidate.assetId));
-      if (!source || !state.doc || !state.sceneId) return say(EDITS.nothingSelected, 'refused');
-      const entityId = nextEntityId(state.doc, source.assetId);
-      const from = source.transform;
-      const copied = commit(EDITS.duplicated(name(source.id)), [
-        {
+      const { doc, sceneId } = state;
+      const sources = selectionSubjectIds(state.selection)
+        .map(entity)
+        .filter((candidate): candidate is NonNullable<typeof candidate> => !!candidate && !LAYOUT_KIT_IDS.has(candidate.assetId));
+      if (sources.length === 0 || !doc || !sceneId) {
+        say(EDITS.nothingSelected, 'refused');
+        return false;
+      }
+      // A step aside, so the copy is seen; none for a copy that is about to be moved by hand.
+      const aside = options?.inPlace ? 0 : 0.8;
+      const ids: string[] = [];
+      const ops: LayoutOp[] = [];
+      for (const source of sources) {
+        const entityId = nextEntityId(doc, source.assetId, ids);
+        ids.push(entityId);
+        const from = source.transform;
+        ops.push({
           op: 'add_entity',
-          sceneId: state.sceneId,
+          sceneId,
           entityId,
           assetId: source.assetId,
-          x: round(from.position.x + 0.8),
-          z: round(from.position.z + 0.8),
+          x: round(from.position.x + aside),
+          z: round(from.position.z + aside),
           ...(from.position.y > 0 ? { y: round(from.position.y) } : {}),
           headingDeg: degrees(from.rotationY),
           ...(from.scale !== 1 ? { scale: from.scale } : {}),
-        },
-      ]);
-      if (copied) store.setState({ selection: { kind: 'entity', entityId } });
+        });
+      }
+      const label = sources.length > 1 ? EDITS.duplicatedSeveral(sources.length) : EDITS.duplicated(name(sources[0].id));
+      if (!commit(label, ops)) return false;
+      store.setState({ selection: ids.length === 1 ? { kind: 'entity', entityId: ids[0] } : { kind: 'entities', entityIds: ids } });
+      return true;
+    },
+    clearTransform(what) {
+      const ids = selectedEntityIds(store.getState().selection).filter((id) => !isKit(id));
+      if (ids.length === 0) return say(EDITS.nothingSelected, 'refused');
+      const to = what === 'location' ? { x: 0, y: 0, z: 0 } : what === 'rotation' ? { headingDeg: 0 } : { scale: 1 };
+      const one = what === 'location' ? EDITS.moved(name(ids[0])) : what === 'rotation' ? EDITS.turned(name(ids[0])) : EDITS.resized(name(ids[0]));
+      const several = what === 'size' ? EDITS.resizedSeveral(ids.length) : EDITS.movedSeveral(ids.length);
+      commit(ids.length > 1 ? several : one, ids.map((entityId) => ({ op: 'move_entity', entityId, ...to })));
+    },
+    viewFrom(side) {
+      view?.viewFrom(side);
+    },
+    frameSelection() {
+      view?.frameSelection();
+    },
+    turnView(azimuthDeg, polarDeg) {
+      view?.orbitBy((azimuthDeg * Math.PI) / 180, (polarDeg * Math.PI) / 180);
+    },
+    zoomView(factor) {
+      view?.zoomBy(factor);
     },
     setLabel(entityId, label) {
       const text = label?.trim() ?? '';
@@ -544,10 +680,43 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const entityId = selectionSubjectIds(state.selection).find((id) => !isKit(id));
       if (!entityId) return say(EDITS.nothingSelected, 'refused');
       const time = frameTime();
+      // A mark added at a time that has one takes its place: the way there, the wait and the pose
+      // the creator gave it would be lost to a plain walk. It is left, and said.
+      const marks = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks ?? [];
+      if (marks.some((mark) => Math.abs(mark.time - time) < 0.5 / open.fps)) return say(EDITS.markAlreadyHere(name(entityId)), 'refused');
       const at = new ShotEvaluator(current, open).evaluate(time).entities.find((candidate) => candidate.entityId === entityId);
       const from = at?.position ?? entity(entityId)!.transform.position;
       commit(EDITS.markAdded(name(entityId)), [
         { op: 'add_mark', shotId: open.id, entityId, mark: { time, x: round(from.x), z: round(from.z), ...(from.y > 0 ? { y: round(from.y) } : {}), gait: 'walk' } },
+      ]);
+    },
+    insertKey() {
+      const state = store.getState();
+      const open = shot();
+      const current = scene();
+      if (!open || !current) return;
+      if (!selectionIsCamera(state.selection)) return controller.addMarkHere();
+      const time = frameTime();
+      if (open.camera.marks.some((key) => Math.abs(key.time - time) < 0.5 / open.fps)) return say(EDITS.cameraKeyAlreadyHere, 'refused');
+      // The camera's own figure at this moment, as its keys have it, not the free view's and not
+      // the shot's picture of it: on a vehicle a key is an offset from the vehicle, and a rig's
+      // shake is added to a key, so either written into one would be counted twice.
+      const camera = cameraAt(time)!.own;
+      commit(EDITS.cameraKeyAdded, [
+        {
+          op: 'add_camera_mark',
+          shotId: open.id,
+          mark: {
+            time,
+            x: round(camera.position.x),
+            y: Math.max(0.1, round(camera.position.y)),
+            z: round(camera.position.z),
+            panDeg: degrees(camera.pan),
+            tiltDeg: Math.min(90, Math.max(-90, degrees(camera.tilt))),
+            ...(camera.roll ? { rollDeg: Math.min(90, Math.max(-90, degrees(camera.roll))) } : {}),
+            focalLengthMm: round(camera.focalLength),
+          },
+        },
       ]);
     },
     updateMark(entityId, markId, patch, isLive) {

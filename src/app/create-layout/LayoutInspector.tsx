@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
+import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { degrees } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
@@ -115,6 +116,14 @@ export default function LayoutInspector() {
             onCommit={(z) => controller.moveEntity(id, { z })}
             dataName="z"
           />
+          <StudioNumberField
+            label={words.y}
+            value={entity.transform.position.y}
+            min={0}
+            step={0.1}
+            onCommit={(y) => controller.moveEntity(id, { y: Math.max(0, y) })}
+            dataName="y"
+          />
         </>
         <StudioField label={words.facing}>
           {(fieldId) => (
@@ -150,10 +159,19 @@ export default function LayoutInspector() {
           )}
         </StudioField>
         <StudioNumberField
+          label={words.facingDegrees}
+          value={facing}
+          min={-180}
+          max={180}
+          step={1}
+          onCommit={(headingDeg) => controller.moveEntity(id, { headingDeg: Math.min(180, Math.max(-180, headingDeg)) })}
+          dataName="facing-degrees"
+        />
+        <StudioNumberField
           label={words.size}
           value={entity.transform.scale}
-          min={0.1}
-          max={10}
+          min={LAYOUT_LIMITS.scaleMin}
+          max={LAYOUT_LIMITS.scaleMax}
           step={0.1}
           onCommit={(scale) => controller.moveEntity(id, { scale })}
           dataName="size"

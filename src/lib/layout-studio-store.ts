@@ -7,6 +7,7 @@
 // playing) changes every frame while a shot plays, which is why nothing drawn by React selects
 // `time`: the playhead and the timecode are written straight to the page by a subscriber.
 import type { LayoutDoc } from './layout-doc-limits';
+import type { LayoutModalHud } from './layout-studio-modal';
 import {
   sceneOf,
   selectedEntityIds,
@@ -145,6 +146,8 @@ export interface LayoutStudioState extends ViewportHostState {
   loadState: LayoutLoadState;
   /** What a drag of the gizmo does: move the selection, or turn it. */
   gizmo: 'translate' | 'rotate';
+  /** The transform the keyboard is holding (layout-studio-modal.ts), as the view's readout shows it, or null. */
+  modal: LayoutModalHud | null;
   /** The stored layout's id, or null while the layout lives only on this page. */
   layoutId: string | null;
   /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
@@ -190,6 +193,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     deliverModelId: null,
     loadState: 'ready',
     gizmo: 'translate',
+    modal: null,
     layoutId: null,
     docVersion: 0,
     saveState: 'local',
@@ -209,6 +213,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     pipSize: 'small',
     showMarks: true,
     showPaths: true,
+    hidden: [],
     playing: false,
     time: 0,
     loop: true,
@@ -319,7 +324,14 @@ export function createViewportHost(
         const state = store.getState();
         // A press meant for a tool, or on another shot than the creator's, picks nothing of theirs.
         if (agentClipIsDrawing(state) && (state.tool || forView(state).shotId !== state.shotId || forView(state).sceneId !== state.sceneId)) return;
-        store.setState({ selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive) });
+        const picked = gesture.target?.kind === 'entity' ? gesture.target.entityId : null;
+        store.setState({
+          selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive),
+          // Through the shot's camera every subject is drawn and can be pressed. One that was out
+          // of sight in the free view comes back into it: what is selected can be moved and
+          // removed, and nothing is that cannot be seen.
+          ...(picked !== null && state.hidden.includes(picked) ? { hidden: state.hidden.filter((id) => id !== picked) } : {}),
+        });
         return;
       }
       if (store.getState().readOnly) return;
