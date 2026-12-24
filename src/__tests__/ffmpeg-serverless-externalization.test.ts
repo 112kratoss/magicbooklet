@@ -74,6 +74,20 @@ describe('ffmpeg serverless configuration', () => {
   });
 });
 
+describe('what the MCP route ships', () => {
+  const source = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
+
+  it('ships what a layout picture needs: its code in the bundle, and libvips, which encodes it', () => {
+    // three.js is bundled with the code that asks for it. As an external package it would be a file
+    // to trace, and one that goes missing answers no picture, quietly, since a failed one is left out.
+    expect(nextConfig).not.toMatch(/serverExternalPackages:\s*\[[^\]]*["']three["']/);
+    expect(source('src/lib/layout-pictures.ts')).toContain("import sharp from 'sharp';");
+    // An import() with its path written out, which is what a bundler can follow.
+    expect(source('src/lib/mcp-server-service.ts')).toContain("import('@/lib/layout-pictures')");
+    expect(nextConfig).toMatch(/"\/api\/mcp": \[[^\]]*\.\.\.SHARP_TRACE[^\]]*\]/);
+  });
+});
+
 describe('media pipeline health constants', () => {
   it('mirrors the repair sweep attempt ceiling', () => {
     // backend-health.ts duplicates this rather than importing the module (which

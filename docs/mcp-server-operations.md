@@ -841,8 +841,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. |
-| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). |
+| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it touched. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
@@ -864,8 +864,17 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   written after its answer, so a call still being answered, or a row that failed to be written, is
   missed, and two agents then share a revision; no change is written over unseen, since each edit
   names its version.
-- **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
-  renderer: the agent reads the report, and the person opens `studio_url` to look.
+- **They spend no credits, publish nothing and delete no layout.**
+- **A picture is drawn here, when it is asked for** (`layout-pictures.ts`). The server has no GPU:
+  three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
+  and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
+  added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
+  the creator's words. The set's light and fog show in neither, and the answer says so. It also says
+  which labelled subjects are at least a quarter hidden and by what (`SEEN`), of the moments drawn.
+  One PNG an answer, 512 KB at most; no frame is begun after 1.5 seconds, and what is left out is
+  named. A picture that fails is left out, said to be, and logged as `mcp_layout_picture_failed`; the
+  call answers all the same, so an edit that was saved never reads as failed. It counts as the one
+  read or write it came with. `layout-studio-pictures.spec.ts` holds the drawing to the studio's.
 - **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
   `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
   one shot of the version the layout is at. The studio hears of it in the question where the layout is,
@@ -1019,7 +1028,7 @@ order by created_at desc;
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and
-  roads are a table (`layout-set-floors.ts`), since the server loads no three.js, and
+  roads are a table (`layout-set-floors.ts`), since the report loads no three.js, and
   `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
   stands in a set are not measured, so nothing says that a car is on the pavement.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
