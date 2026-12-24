@@ -64,8 +64,10 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
+import { planFootChase, type ChasePerformer } from './layout-chase';
 import { directFight, type FightMark } from './layout-fight';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
+import { libraryPose } from './layout-motion-pose';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -477,8 +479,21 @@ function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string):
   return mark;
 }
 
-/** A mark a generator of the engine made, as a mark of the document. */
-function fromGenerated(spec: {
+/**
+ * What the generators of the engine made for someone, as marks of the document. A pose is the
+ * motion library's, given to the mannequin in its own signs and with its feet on the ground
+ * (layout-motion-pose.ts). `motionId`: the motion it is of, where there is one.
+ */
+const fromGenerated = (entity: Entity, motionId?: string) => (spec: GeneratedMark): ActorMark => {
+  const mark = plainFromGenerated(spec);
+  if (mark.joints) {
+    const airM = (mark.position.y - entity.transform.position.y) / entity.transform.scale;
+    mark.joints = libraryPose(entity.assetId, mark.joints, motionId, airM);
+  }
+  return mark;
+};
+
+interface GeneratedMark {
   time: number;
   hold: number;
   easeIn: number;
@@ -487,7 +502,9 @@ function fromGenerated(spec: {
   gait: GaitId;
   arriveHeading?: number;
   joints?: Record<string, number>;
-}): ActorMark {
+}
+
+function plainFromGenerated(spec: GeneratedMark): ActorMark {
   const mark = unnamed({
     time: spec.time,
     hold: spec.hold,
@@ -508,6 +525,9 @@ const fighterOf = (entity: Entity) => ({
   position: { ...entity.transform.position },
   heading: entity.transform.rotationY,
 });
+
+/** A mark of a chase, as a mark of the document. */
+const fromChase = (mark: ChasePerformer['marks'][number]): LayoutActorMark => ({ ...mark, id: '' });
 
 /** A mark of a fight, as a mark of the document. */
 const fromFight = (mark: FightMark): LayoutActorMark => ({ ...mark, id: '' });
@@ -759,10 +779,10 @@ function materializeRoutine(
   doc: LayoutDoc,
   scene: Scene,
   take: BlockingTake,
-  specs: ChoreoEntitySpec[],
+  specs: Omit<ChoreoEntitySpec, 'marks'>[],
   idPrefix: string,
   labels: string[] | undefined,
-  shot: Shot,
+  marksOf: (entity: Entity, index: number) => ActorMark[],
 ): void {
   specs.forEach((spec, i) => {
     const entityId = `${idPrefix}-${i + 1}`;
@@ -779,7 +799,7 @@ function materializeRoutine(
       entity.label = { text: labelText.slice(0, LIMITS.labelLength), color: spec.label?.color ?? ROUTINE_LABEL_COLOR };
     }
     addEntityToScene(scene, entity);
-    setTrack(scene, take, entity, fitRoutine(entity, spec.marks.map(fromGenerated), shot));
+    setTrack(scene, take, entity, marksOf(entity, i));
   });
 }
 
@@ -1135,7 +1155,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         if (!specs || specs.length === 0) {
           throw new ApplyError(`motion preset "${op.presetId}" produced no marks`, 'presetId');
         }
-        setTrack(scene, take, entity, withinShot(specs.map(fromGenerated), shot));
+        setTrack(scene, take, entity, withinShot(specs.map(fromGenerated(entity, op.presetId)), shot));
       }
       return;
     }
@@ -1148,7 +1168,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         start: { x: at.x, y: at.y, z: at.z, heading: entity.transform.rotationY },
         duration: shot.duration,
       });
-      setTrack(scene, take, entity, withinShot(specs.map(fromGenerated), shot));
+      setTrack(scene, take, entity, withinShot(specs.map(fromGenerated(entity)), shot));
       return;
     }
     case 'stage_routine': {
@@ -1172,6 +1192,19 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         if (op.kind === 'fight') {
           return describeLayoutOp(op) + stageFight(doc, scene, take, shot, op, origin);
         }
+        if (op.kind === 'chase') {
+          const assetIds = Array.from({ length: op.performers }, (_, i) => (i === 0 || i % 2 === 1 ? 'person.man' : 'person.woman'));
+          const performers = planFootChase({ assetIds, origin, durationS: shot.duration, seed: routineSeed(op), ending: op.ending });
+          const chase = performers.map(({ marks, ...place }, i) => ({
+            ...place,
+            assetId: assetIds[i]!,
+            name: i === 0 ? 'Runner' : op.performers > 2 ? `Pursuer ${i}` : 'Pursuer',
+            ...(i === 0 ? { label: { text: 'RUNNER', color: '#e5484d' } } : {}),
+            marks: marks.map(fromChase),
+          }));
+          materializeRoutine(doc, scene, take, chase, op.idPrefix, op.labels, (_entity, i) => chase[i]!.marks);
+          return;
+        }
         specs = buildRoutine(
           {
             kind: op.kind,
@@ -1192,7 +1225,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         );
       }
       if (!specs || specs.length === 0) throw new ApplyError('the routine produced no performers', 'kind');
-      materializeRoutine(doc, scene, take, specs, op.idPrefix, op.labels, shot);
+      materializeRoutine(doc, scene, take, specs, op.idPrefix, op.labels, (entity, i) => fitRoutine(entity, specs[i]!.marks.map(fromGenerated(entity)), shot));
       return;
     }
     case 'choreograph_entities': {
@@ -1213,6 +1246,22 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.kind === 'fight') {
         return describeLayoutOp(op) + choreographFight(scene, take, shot, op, people);
       }
+      if (op.kind === 'chase') {
+        // From where the one who runs is standing, the way they face; the rest join it from where they are.
+        const { position, rotationY } = people[0]!.transform;
+        const chase = planFootChase({
+          assetIds: people.map((entity) => entity.assetId),
+          origin: { x: position.x, z: position.z, heading: rotationY },
+          durationS: shot.duration,
+          seed: routineSeed(op),
+          ending: op.ending,
+        });
+        people.forEach((entity, i) => {
+          entity.transform.rotationY = chase[i]!.rotationY;
+          setTrack(scene, take, entity, joinRoutine(entity, chase[i]!.marks.map(fromChase), shot, op.kind));
+        });
+        return;
+      }
       const centreX = people.reduce((sum, entity) => sum + entity.transform.position.x, 0) / people.length;
       const centreZ = people.reduce((sum, entity) => sum + entity.transform.position.z, 0) / people.length;
       const specs = buildRoutine(
@@ -1229,7 +1278,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         const spec = specs[i];
         if (!spec) return;
         entity.transform.rotationY = spec.rotationY;
-        const routine = fitRoutine(entity, spec.marks.map(fromGenerated), shot);
+        const routine = fitRoutine(entity, spec.marks.map(fromGenerated(entity)), shot);
         setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });
       return;

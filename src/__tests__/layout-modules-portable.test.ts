@@ -21,6 +21,8 @@ const MODULES = [
   'layout-doc-validator.ts',
   'layout-doc.ts',
   'layout-features.ts',
+  'layout-chase.ts',
+  'layout-motion-pose.ts',
   'layout-fight-moves.ts',
   'layout-fight-routine.ts',
   'layout-fight.ts',

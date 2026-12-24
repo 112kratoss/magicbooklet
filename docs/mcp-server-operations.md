@@ -929,6 +929,15 @@ order by created_at desc;
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A ready-made motion is turned the right way as it is applied, and a stored one is not.** The
+  vendored library writes shoulders, elbows, backs and most hips opposite to how the figure is
+  drawn, so until 2026-12-24 a punch or a bow was drawn behind the person, and a fall ended at hip
+  height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
+  `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
+  marks. A layout made before plays as it did; applying the motion again brings the new poses.
+- **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
+  and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
+  heading. A shot under 3.5 s is run only, with no catch and no giving up.
 - **A fight with beats that come too early is refused once, with all of them.** Each is an error of
   its own (`beats.7.atS`) with the time it can come, and the times go together: sent again with
   every one of them, the fight is taken, because the server tried it. A move has its own time to
