@@ -292,6 +292,8 @@ no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`
 draws it, a negative one swings it to the back, where the toes do not point.
+They say a positive sideways shoulder or hip takes the limb out to its side; drawn,
+it goes across the body.
 The library's own file is left as it is, and so is every stored layout: a motion is
 turned the right way, and put on the floor, as it is applied
 (`src/lib/layout-motion-pose.ts`). A new pose follows the drawing
