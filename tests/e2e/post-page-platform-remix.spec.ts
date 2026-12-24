@@ -11,6 +11,11 @@ import remixLinkPost from './fixtures/upload-post-recipe-remix-link.json';
 // The link is the recipe's: a viewer without the recipe is sent no address, and the press that takes
 // the recipe opens nothing. It names the site, and the next press goes there.
 //
+// Second review of #1180: the words before the recipe is had say a link is what it brings ("Remix
+// link · Free"); every state of the Remix is one width, so Save does not move when the link arrives;
+// the focus goes to the link once, for the press that took the recipe; and a name too long for a
+// phone is cut short with its pill.
+//
 // The dev server answers the post's reads (support/supabase-server-stub.cjs). A signed-in reader's own
 // read of the recipe is answered here with the dev server's own answer to a visitor, given the access
 // that reader has.
@@ -120,6 +125,9 @@ function storedResources() {
   };
 }
 
+/** The words of the Remix for a viewer without the free recipe, as a screen reader is given them. */
+const TAKE = `Remix link · Free. Gets the free recipe of ${POST.title}, which holds a link to remix it on another site`;
+
 /** The API calls a test saw, by method and path. */
 type ApiCalls = string[];
 
@@ -127,14 +135,17 @@ type ApiCalls = string[];
  * Every API call unanswered offline, but the reader's own read of the recipe (what `recipe` answers
  * at that moment) and, where `takes` is given, the claim of the free recipe.
  */
-async function answerApi(page: Page, options: { recipe?: () => Record<string, unknown>; takes?: () => void } = {}): Promise<ApiCalls> {
+async function answerApi(
+  page: Page,
+  options: { recipe?: () => Record<string, unknown> | Promise<Record<string, unknown>>; takes?: () => void } = {},
+): Promise<ApiCalls> {
   const calls: ApiCalls = [];
-  await page.route('**/api/**', (route) => {
+  await page.route('**/api/**', async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     calls.push(`${request.method()} ${pathname}`);
     if (options.recipe && request.method() === 'GET' && pathname === `/api/posts/${POST.id}/resource-bundle`) {
-      return route.fulfill({ json: { success: true, bundle: options.recipe() } });
+      return route.fulfill({ json: { success: true, bundle: await options.recipe() } });
     }
     if (options.takes && request.method() === 'POST' && pathname === `/api/posts/${POST.id}/resource-bundle/unlock-free`) {
       options.takes();
@@ -167,6 +178,20 @@ function platformRemix(page: Page) {
   return postColumn(page).getByRole('link', { name: `Remix on ${SITE_NAME}, at ${SITE}, outside Magic Booklet` });
 }
 
+/** Where Save stands in the row, to the pixel: the first thing beside the Remix. */
+async function saveLeft(page: Page) {
+  const box = await postColumn(page).getByRole('button', { name: `Save ${POST.title}` }).boundingBox();
+  return Math.round(box!.x);
+}
+
+/** The reader's own read of the recipe, as the page receives it. */
+function recipeRead(page: Page) {
+  return page.waitForResponse((response) => (
+    response.request().method() === 'GET'
+    && new URL(response.url()).pathname === `/api/posts/${POST.id}/resource-bundle`
+  ), COLD_PAGE);
+}
+
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -179,14 +204,22 @@ test('a visitor is offered the Remix of a post made elsewhere with its free reci
   const document = await page.request.get(PATH, { timeout: 0 });
   // The page is one cached render for everyone: the address reaches only who has the recipe.
   expect(await document.text()).not.toContain(SITE);
+  // Nor does the recipe's own route send it to a viewer without the recipe: what it tells them is
+  // that a remix link is there, and for which pictures.
+  const told = await visitorRecipe(page);
+  expect(told.resources).toBeNull();
+  expect(JSON.stringify(told)).not.toContain(SITE);
+  expect((told.lockedPreview as { itemPreviews: Array<{ type: string }> }).itemPreviews.map((item) => item.type)).toEqual(['remix_link']);
 
   await page.goto(PATH);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
   await expect.poll(() => hydrationCommitted(page), COLD_PAGE).toBe(true);
 
-  const take = postColumn(page).getByRole('button', { name: `Get the free recipe of ${POST.title}, with its remix link` });
+  // What it brings is said before anything is taken: a link, not a remix made here.
+  const take = postColumn(page).getByRole('button', { name: TAKE });
   await expect(take).toBeVisible();
-  await expect(take).toHaveText('Remix · Free');
+  await expect(take).toContainText('Remix link · Free');
+  await expect(take).toHaveAttribute('title', 'The recipe holds a link to remix this on another site');
   await expect(platformRemix(page)).toHaveCount(0);
   expect(await page.content()).not.toContain(SITE);
 });
@@ -195,15 +228,30 @@ test('a reader who has the recipe gets a Remix that names the site and opens it 
   await page.setViewportSize({ width: 1280, height: 800 });
   const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources: storedResources() };
   await signIn(context, baseURL!, READER);
-  const calls = await answerApi(page, { recipe: () => recipe });
+  // Their read of the recipe is held until the row has been measured without it.
+  let answerRead = () => {};
+  const readHeld = new Promise<void>((resolve) => { answerRead = resolve; });
+  const calls = await answerApi(page, { recipe: async () => { await readHeld; return recipe; } });
   // The platform itself, answered here: nothing of this run leaves the machine.
   await context.route(`https://${SITE}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>The platform</title>' }));
 
   await page.goto(PATH);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+  // While their read is out the Remix is held: the open one, inert, with room kept for the link.
+  await expect.poll(() => hydrationCommitted(page), COLD_PAGE).toBe(true);
+  const held = postColumn(page).getByRole('button', { name: 'Remix', exact: true });
+  await expect(held).toBeDisabled(COLD_PAGE);
+  const saveWhileHeld = await saveLeft(page);
+  const heldWidth = Math.round((await held.boundingBox())!.width);
+
+  answerRead();
   const remix = platformRemix(page);
   await expect(remix).toBeVisible(COLD_PAGE);
   await expect(remix).toHaveText(`Remix on ${SITE_NAME}`);
+  // The link takes the held button's place and its width: Save has not moved (it moved about 109 px,
+  // and a press on it as the read landed fell on the link out).
+  expect(await saveLeft(page)).toBe(saveWhileHeld);
+  expect(Math.round((await remix.boundingBox())!.width)).toBe(heldWidth);
   await expect(remix).toHaveAttribute('title', `Opens ${SITE} in a new tab`);
   await expect(remix).toHaveAttribute('href', LINK);
   await expect(remix).toHaveAttribute('rel', 'noopener noreferrer');
@@ -218,14 +266,16 @@ test('a reader who has the recipe gets a Remix that names the site and opens it 
   expect(page.url()).toContain(PATH);
   expect(calls.filter((call) => call.includes('/api/showcase/remix') || call.includes('unlock-free'))).toEqual([]);
 
-  // On a phone the row wraps under it: nothing runs off the side.
+  // On a phone the row wraps under it: nothing runs off the side. (Each control is measured: the
+  // page clips what overflows its side, so its own scroll width says nothing.)
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(remix).toBeVisible();
-  const box = await remix.boundingBox();
   const width = await page.evaluate(() => document.documentElement.clientWidth);
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  for (const control of [remix, postColumn(page).getByRole('button', { name: `Save ${POST.title}` })]) {
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+  }
 });
 
 test('a reader takes the free recipe from the Remix, which then names the site and opens nothing by itself', async ({ page, context, baseURL }) => {
@@ -242,12 +292,15 @@ test('a reader takes the free recipe from the Remix, which then names the site a
   let tabs = 0;
   context.on('page', () => { tabs += 1; });
 
-  await page.goto(PATH);
-  await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
   // Their own read of the recipe has landed and says they have not got it: only then is it offered.
-  const take = postColumn(page).getByRole('button', { name: `Get the free recipe of ${POST.title}, with its remix link` });
+  // (Waited for by the read itself: the offer is also drawn once a session check outlasts its deadline.)
+  const firstRead = recipeRead(page);
+  await page.goto(PATH);
+  await firstRead;
+  const take = postColumn(page).getByRole('button', { name: TAKE });
   await expect(take).toBeEnabled(COLD_PAGE);
   await expect(platformRemix(page)).toHaveCount(0);
+  const saveBefore = await saveLeft(page);
 
   await take.click();
 
@@ -255,9 +308,11 @@ test('a reader takes the free recipe from the Remix, which then names the site a
   await expect(remix).toBeVisible();
   await expect(remix).toBeFocused();
   await expect(remix).toHaveAttribute('href', LINK);
+  // The button became the link in its own place: nothing beside it moved.
+  expect(await saveLeft(page)).toBe(saveBefore);
   // The picture's frame keeps a status of its own, so this one is found by its words.
   await expect(postColumn(page).getByRole('status').filter({ hasText: 'The recipe is yours' }))
-    .toHaveText(`The recipe is yours. Remix on ${SITE_NAME} opens its link.`);
+    .toHaveText('The recipe is yours.');
   // The recipe under the post is theirs now too.
   await expect(page.locator('#recipe').getByText('Unlocked', { exact: true })).toBeVisible();
   // One claim, and no remix of ours: there is no creation to start one from.
@@ -281,17 +336,49 @@ test('a reader whose recipe holds a link the button will not name gets a Remix t
 
   await page.goto(PATH);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
-  const remix = postColumn(page).getByRole('link', { name: 'Remix link in the recipe' });
+  // An action, where "Remix link in the recipe" read as a note.
+  const remix = postColumn(page).getByRole('link', { name: 'Go to remix link' });
   await expect(remix).toBeVisible(COLD_PAGE);
   await expect(remix).toHaveAttribute('href', '#recipe');
   // No site is named for it, anywhere in the row.
   await expect(postColumn(page).getByRole('link', { name: /^Remix on / })).toHaveCount(0);
 
+  // The press lands on the link itself, the recipe's own item, ready to open: it went to the top of
+  // the recipe, however far down the link was.
   await remix.click();
-  await expect(page).toHaveURL(/#recipe$/);
-  await expect(page.locator('#recipe')).toBeInViewport();
-  // The link itself is there, as the recipe's own item.
-  await expect(page.locator('#recipe').getByRole('link', { name: 'Open remix' })).toHaveAttribute('href', 'https://192.168.1.10/project');
+  const inRecipe = page.locator('#recipe').getByRole('link', { name: 'Open remix' });
+  await expect(inRecipe).toHaveAttribute('href', 'https://192.168.1.10/project');
+  await expect(inRecipe).toBeFocused();
+  await expect(inRecipe).toBeInViewport();
+});
+
+// Second review of #1180: a site with no name of its own is called by its host, which can be 40
+// characters. On a narrow phone the pill was wider than the row and ran off the page's side.
+test('a name too long for a phone is cut short with its pill, inside the page', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const host = `${'a'.repeat(28)}.example.com`;
+  expect(host).toHaveLength(40);
+  const resources = storedResources();
+  resources.items[0].externalUrl = `https://${host}/project`;
+  const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
+  await signIn(context, baseURL!, READER);
+  await answerApi(page, { recipe: () => recipe });
+
+  await page.goto(PATH);
+  await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+  const remix = postColumn(page).getByRole('link', { name: `Remix on ${host}, outside Magic Booklet` });
+  await expect(remix).toBeVisible(COLD_PAGE);
+  // The whole address is a mouse's or a long press's to read.
+  await expect(remix).toHaveAttribute('title', `Opens ${host} in a new tab`);
+
+  const pill = (await remix.boundingBox())!;
+  const row = (await postColumn(page).boundingBox())!;
+  const width = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(pill.x).toBeGreaterThanOrEqual(row.x);
+  expect(pill.x + pill.width).toBeLessThanOrEqual(Math.min(width, row.x + row.width) + 0.5);
+  // Its arrow is still drawn inside it, after the words that were cut.
+  const arrow = (await remix.locator('svg').last().boundingBox())!;
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual(pill.x + pill.width);
 });
 
 // Review of #1180: the creator's Remix is held, inert, for their own read of the recipe, and nothing
@@ -302,7 +389,11 @@ test("the creator's held Remix goes when their own read of the recipe fails", as
   // Every API call is unanswered offline, their read of the recipe among them.
   const calls = await answerApi(page);
 
+  // Their read itself is waited for: Try again is drawn for a slow session check too, through which
+  // the Remix stays held.
+  const failedRead = recipeRead(page);
   await page.goto(PATH);
+  expect((await failedRead).status()).toBe(503);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
   // The recipe's panel says the read failed, which only the page's script does, after the read.
   await expect(page.locator('#recipe').getByRole('button', { name: 'Try again' })).toBeVisible(COLD_PAGE);
@@ -316,6 +407,20 @@ test("the post's creator gets the same Remix once their own read of the recipe b
   const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerIsOwner: true, resources: storedResources() };
   await signIn(context, baseURL!, CREATOR);
   const calls = await answerApi(page, { recipe: () => recipe });
+  // Every frame from the document's first is asked whether the offer of the recipe is on screen:
+  // looked for only once the link was drawn, it could have come and gone on the way.
+  await page.addInitScript(() => {
+    const seen = { offered: false, frames: 0 };
+    (window as unknown as { __remixOffer: typeof seen }).__remixOffer = seen;
+    const look = () => {
+      seen.frames += 1;
+      for (const control of document.querySelectorAll('button, a')) {
+        if (control.textContent?.includes('Remix link ·') && control.checkVisibility()) seen.offered = true;
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
 
   await page.goto(PATH);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
@@ -323,7 +428,10 @@ test("the post's creator gets the same Remix once their own read of the recipe b
   const remix = platformRemix(page);
   await expect(remix).toBeVisible(COLD_PAGE);
   await expect(remix).toHaveAttribute('href', LINK);
-  // Their own recipe was never offered to them on the way.
+  // Their own recipe was never offered to them on the way, in any frame.
+  const watched = await page.evaluate(() => (window as unknown as { __remixOffer: { offered: boolean; frames: number } }).__remixOffer);
+  expect(watched.frames).toBeGreaterThan(0);
+  expect(watched.offered).toBe(false);
   await expect(postColumn(page).getByRole('button', { name: /free recipe/i })).toHaveCount(0);
   expect(calls.filter((call) => call.endsWith('/unlock-free'))).toEqual([]);
 });

@@ -155,7 +155,7 @@ vi.mock('@/components/PostComments', () => ({
 }));
 
 vi.mock('@/app/showcase/[id]/ShowcaseDetailEngagementRow', () => ({
-  default: ({ postId, canRemix, recipeRemix, creatorRemixMark, creatorCanRemix, remixHeld, viewLabels, platformRemix }: {
+  default: ({ postId, canRemix, recipeRemix, creatorRemixMark, creatorCanRemix, remixHeld, viewLabels, platformRemix, platformRemixLabels }: {
     postId: string;
     canRemix: boolean;
     recipeRemix?: { access: string; priceLabel: string } | null;
@@ -164,6 +164,7 @@ vi.mock('@/app/showcase/[id]/ShowcaseDetailEngagementRow', () => ({
     remixHeld?: boolean;
     viewLabels?: { compact: string; spoken: string } | null;
     platformRemix?: { kind: string; host?: string; url?: string } | null;
+    platformRemixLabels?: readonly string[];
   }) => (
     <div
       data-testid="showcase-detail-engagement-row"
@@ -171,6 +172,7 @@ vi.mock('@/app/showcase/[id]/ShowcaseDetailEngagementRow', () => ({
       data-creator-remix={creatorRemixMark ? `${creatorRemixMark}:${creatorCanRemix ? 'open' : 'none'}` : ''}
       data-remix-held={String(Boolean(remixHeld))}
       data-platform-remix={platformRemix ? [platformRemix.kind, platformRemix.host, platformRemix.url].filter(Boolean).join('|') : ''}
+      data-platform-remix-labels={(platformRemixLabels ?? []).join('|')}
       data-views={viewLabels ? `${viewLabels.compact}|${viewLabels.spoken}` : ''}
     >
       {`${postId}:${canRemix}`}
@@ -1876,6 +1878,10 @@ describe('Showcase detail page', () => {
         expect(row()).toHaveAttribute('data-recipe-remix', 'free:Free');
         expect(row()).toHaveAttribute('data-platform-remix', 'free-recipe');
         expect(row()).toHaveAttribute('data-remix-held', 'false');
+
+        // The row holds one width for everything this Remix says: the offer, and the name it is
+        // likely to say, from the tool the post names.
+        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix link · Free|Remix on Higgsfield');
         visitor.unmount();
 
         // The server's HTML: everyone else's locked Remix, and the creator's own, open, beside it.
@@ -1883,12 +1889,29 @@ describe('Showcase detail page', () => {
         const html = renderToString(await openPost());
         expect(html).toContain('data-recipe-remix="free:Free"');
         expect(html).toContain('data-creator-remix="user-1:open"');
-        expect(html).not.toContain('higgsfield.ai');
+
+        // The row is handed an address only for whoever has the recipe, whatever a visitor's read
+        // of it carried (second review of #1180: the check here was of a page that held no address).
+        getPublicPostDetailMock.mockResolvedValue({
+          ...(await getPublicPostDetailMock(POST_ID)),
+          resourceBundle: { ...remixLinkRecipe, resources: heldRecipe.resources },
+        });
+        const carried = renderToString(await openPost());
+        expect(carried).toContain('data-platform-remix="free-recipe"');
+        getPublicPostDetailMock.mockResolvedValue({
+          ...(await getPublicPostDetailMock(POST_ID)),
+          resourceBundle: remixLinkRecipe,
+        });
 
         // The creator, before their own read of the recipe: theirs, never offered, held until the link comes.
         vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
         holdSessionCookieOf('user-1');
         const creator = render(await openPost());
+        // From the first frame a cookie names them, before the session check has answered: never
+        // "Remix link · Free" for a recipe that is their own.
+        expect(row()).toHaveTextContent(`${POST_ID}:true`);
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+        expect(row()).toHaveAttribute('data-remix-held', 'true');
         signInAs('user-1');
         creator.rerender(await openPost());
         expect(row()).toHaveTextContent(`${POST_ID}:true`);
@@ -2016,6 +2039,170 @@ describe('Showcase detail page', () => {
         await waitFor(() => expect(row()).toHaveTextContent(`${POST_ID}:false`));
         expect(row()).toHaveAttribute('data-remix-held', 'false');
         expect(row()).toHaveAttribute('data-recipe-remix', '');
+      });
+
+      // Second review of #1180: the hold was let go on a session check that had only outlasted its
+      // deadline, where nothing had failed. The creator's Remix went, then came back when the check
+      // answered, and the row moved each time. It waits on, as their Owner tools and a creation's
+      // Remix do, and is never the offer of their own recipe meanwhile.
+      it("keeps the creator's Remix held, and offers them nothing, through a session check that outlasts its deadline", async () => {
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({
+          ...detail,
+          generationId: null,
+          canRemix: false,
+          remixCapability: 'unsupported',
+          remixTarget: null,
+          sourceKind: 'external',
+          resourceBundle: remixLinkOnlyRecipe,
+        });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+        const expectHeld = () => {
+          expect(row()).toHaveTextContent(`${POST_ID}:true`);
+          expect(row()).toHaveAttribute('data-remix-held', 'true');
+          expect(row()).toHaveAttribute('data-recipe-remix', '');
+        };
+        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+
+        holdSessionCookieOf('user-1');
+        const page = await openPost();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          clientAuth.current = { ...clientAuth.current, sessionCheckStartedAt: performance.now() };
+          render(page);
+          expectHeld();
+          act(() => {
+            vi.advanceTimersByTime(SESSION_CHECK_DEADLINE_MS);
+          });
+          expectHeld();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      // Second review of #1180: nothing at the page held the picture in view to the link the row is
+      // handed. A recipe's remix link can be for chosen pictures, and the Remix is that picture's.
+      it("hands the row the remix link of the picture in view, and none on a picture no link is for", async () => {
+        const picture = (index: number) => ({
+          id: `media-${index}`,
+          mediaKey: `key-${index}`,
+          url: `https://cdn.example.com/showcase/made-${index}.jpg`,
+          previewUrl: null,
+          mediaKind: 'image',
+          contentType: 'image/jpeg',
+          originalName: null,
+          width: 1024,
+          height: 1024,
+          durationSeconds: null,
+          sortOrder: index,
+        });
+        const forPicture = (index: number) => ({ kind: 'media', mediaKeys: [`key-${index}`] });
+        const perPictureRecipe = {
+          ...remixLinkOnlyRecipe,
+          lockedPreview: {
+            ...remixLinkOnlyRecipe.lockedPreview,
+            itemCounts: { remix_link: 2 },
+            itemPreviews: [1, 2].map((index) => ({ type: 'remix_link', title: 'Remix link', role: 'other', remixUse: 'none', scope: forPicture(index) })),
+          },
+        };
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({
+          ...detail,
+          generationId: null,
+          canRemix: false,
+          remixCapability: 'unsupported',
+          remixTarget: null,
+          sourceKind: 'external',
+          mediaItems: [picture(1), picture(2), picture(3)],
+          resourceBundle: perPictureRecipe,
+        });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+        const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next media' }));
+
+        // A visitor is offered the Remix on the pictures a link is for, and on no other.
+        clientAuth.current = { session: null, user: null };
+        stubPageFetch();
+        const visitor = render(await openPost());
+        expect(row()).toHaveAttribute('data-platform-remix', 'free-recipe');
+        next();
+        expect(row()).toHaveAttribute('data-platform-remix', 'free-recipe');
+        next();
+        expect(row()).toHaveAttribute('data-platform-remix', '');
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+        visitor.unmount();
+
+        // A reader who has the recipe gets each picture's own link.
+        holdSessionCookieOf('user-2');
+        signInAs('user-2');
+        stubPageFetch({}, {
+          viewerBundle: {
+            ...perPictureRecipe,
+            viewerCanAccess: true,
+            resources: {
+              items: [1, 2].map((index) => ({
+                type: 'remix_link',
+                title: 'Remix link',
+                externalUrl: `https://picture-${index}.example.com/made`,
+                scope: forPicture(index),
+              })),
+            },
+          },
+        });
+        render(await openPost());
+        await waitFor(() => expect(row()).toHaveAttribute(
+          'data-platform-remix',
+          'open|picture-1.example.com|https://picture-1.example.com/made',
+        ));
+        // One width for both names, whichever picture is in view.
+        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix on picture-1.example.com|Remix on picture-2.example.com');
+        next();
+        expect(row()).toHaveAttribute('data-platform-remix', 'open|picture-2.example.com|https://picture-2.example.com/made');
+        next();
+        expect(row()).toHaveAttribute('data-platform-remix', '');
+        expect(row()).toHaveTextContent(`${POST_ID}:false`);
+      });
+
+      // Second review of #1180: nothing at the page held that a post with a Remix of its own, or
+      // with none to have, keeps a remix link as an item of its recipe and nothing more.
+      it.each([
+        ['a creation post', {}],
+        ['a post of several creations', {
+          generationId: null,
+          mediaItems: [1, 2].map((index) => ({
+            id: `media-${index}`,
+            mediaKey: `key-${index}`,
+            url: `https://cdn.example.com/showcase/${index}.jpg`,
+            mediaKind: 'image',
+            sortOrder: index,
+            creation: { generationId: `gen-${index}`, model: 'nano-banana-2', modelLabel: 'Nano Banana 2' },
+          })),
+        }],
+        ['a written post', { generationId: null, postFormat: 'text', category: 'text', mediaUrl: null, mediaKind: null, remixCapability: 'none' }],
+      ])('draws no Remix from the remix link of %s, whose recipe a reader has', async (_kind, read) => {
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({ ...detail, ...read, resourceBundle: remixLinkOnlyRecipe });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+
+        clientAuth.current = { session: null, user: null };
+        stubPageFetch();
+        const visitor = render(await openPost());
+        expect(row()).toHaveAttribute('data-platform-remix', '');
+        expect(row()).toHaveAttribute('data-platform-remix-labels', '');
+        visitor.unmount();
+
+        holdSessionCookieOf('user-2');
+        signInAs('user-2');
+        stubPageFetch({}, {
+          viewerBundle: {
+            ...remixLinkOnlyRecipe,
+            viewerCanAccess: true,
+            resources: { items: [{ type: 'remix_link', title: 'Remix link', externalUrl: 'https://higgsfield.ai/share/abc' }] },
+          },
+        });
+        render(await openPost());
+        await waitFor(() => expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ viewerCanAccess: true })));
+        expect(row()).toHaveAttribute('data-platform-remix', '');
+        expect(row()).toHaveAttribute('data-platform-remix-labels', '');
       });
 
       // The page is drawn ahead of time for every viewer, and no cookie can be read on the server.

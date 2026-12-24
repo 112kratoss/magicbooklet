@@ -1,5 +1,5 @@
 {
-  // A post's view count, as both clients draw it, is compiled by three
+  // The Remix of a post made elsewhere, as both clients draw it, is compiled by three
   // toolchains: Metro for the app, and Next.js plus Vitest for the web
   // workspace, which never installs ugc-mobile/node_modules. Vite resolves the
   // nearest tsconfig.json for every TypeScript file it transforms, and

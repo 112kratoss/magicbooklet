@@ -2,13 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ShowcaseDetailEngagementRow from '@/app/showcase/[id]/ShowcaseDetailEngagementRow';
-import { getPlatformRemixOffer } from '@/app/showcase/[id]/recipe-panel-props';
+import { getPlatformRemixLabels, getPlatformRemixOffer } from '@/app/showcase/[id]/recipe-panel-props';
 import type { PostResourceBundleLockedPreview } from '@/lib/post-resource-bundles';
 import { requestShowcaseRemix } from '@/lib/showcase-remix-client';
 
 // Owner, 2026-12-24: a post of media made elsewhere (Higgsfield, Midjourney) has no creation of ours,
 // so the post page drew no Remix at all. Where its recipe holds a remix link, that link is its Remix:
-// "Remix on higgsfield.ai" for whoever has the recipe, the recipe's own offer for everyone else.
+// "Remix on Higgsfield" for whoever has the recipe, "Remix link · Free" (or its price) for everyone else.
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 const useAuthMock = vi.fn();
@@ -21,6 +21,8 @@ vi.mock('@/lib/showcase-remix-client', () => ({
 }));
 
 const LINK = 'https://higgsfield.ai/share/abc';
+const OPEN = { kind: 'open' as const, url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' };
+const FREE_NAME = 'Remix link · Free. Gets the free recipe of Made on Higgsfield, which holds a link to remix it on another site';
 
 const lockedPreview: PostResourceBundleLockedPreview = {
   resourceKinds: ['remix'],
@@ -36,18 +38,21 @@ const lockedPreview: PostResourceBundleLockedPreview = {
 
 /** A free recipe of one remix link, as a visitor's read tells it: the link itself is not sent. */
 const lockedBundle = {
+  status: 'published' as const,
+  retiredAt: null,
   accessMode: 'free' as const,
   priceUsdCents: 0,
   viewerCanAccess: false,
   viewerIsOwner: false,
   resources: null,
+  purchasedRevision: null,
   lockedPreview,
 };
 
 const remixLinkItem = {
   type: 'remix_link' as const,
   role: 'other' as const,
-  sectionId: null,
+  sectionId: null as string | null,
   title: 'Remix link',
   description: null,
   textContent: null,
@@ -61,27 +66,28 @@ const remixLinkItem = {
   remixUse: 'none' as const,
 };
 
-/** The same recipe once the reader has it. */
-const heldBundle = {
-  ...lockedBundle,
-  viewerCanAccess: true,
-  resources: {
-    promptText: '',
-    notesMarkdown: '',
-    workflowShareUrl: null,
-    workflowSnapshot: null,
-    attachments: [],
-    allowRemix: false,
-    sections: [],
-    items: [remixLinkItem],
-  },
+const heldResources = {
+  promptText: '',
+  notesMarkdown: '',
+  workflowShareUrl: null,
+  workflowSnapshot: null,
+  attachments: [],
+  allowRemix: false,
+  sections: [],
+  items: [remixLinkItem],
 };
+
+/** The same recipe once the reader has it. */
+const heldBundle = { ...lockedBundle, viewerCanAccess: true, resources: heldResources };
+
+const onPicture = (key: string) => ({ kind: 'media' as const, mediaKeys: [key] });
 
 describe('getPlatformRemixOffer', () => {
   it('opens the recipe\'s remix link for a viewer who has the recipe, and for its creator', () => {
     expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: heldBundle })).toEqual({
-      remix: { kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' },
+      remix: OPEN,
       recipeRemix: null,
+      label: 'Remix on Higgsfield',
     });
     expect(getPlatformRemixOffer({
       madeElsewhere: true,
@@ -93,6 +99,7 @@ describe('getPlatformRemixOffer', () => {
     expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: lockedBundle })).toEqual({
       remix: { kind: 'free-recipe' },
       recipeRemix: { access: 'free', priceLabel: 'Free' },
+      label: 'Remix link · Free',
     });
     expect(getPlatformRemixOffer({
       madeElsewhere: true,
@@ -100,6 +107,7 @@ describe('getPlatformRemixOffer', () => {
     })).toEqual({
       remix: { kind: 'paid-recipe' },
       recipeRemix: { access: 'paid', priceLabel: '900 credits' },
+      label: 'Remix link · 900 credits',
     });
   });
 
@@ -112,41 +120,134 @@ describe('getPlatformRemixOffer', () => {
         ...heldBundle,
         accessMode: 'paid',
         priceUsdCents: 900,
-        resources: { ...heldBundle.resources, items: [{ ...remixLinkItem, externalUrl: 'https://192.168.1.10/x' }] },
+        resources: { ...heldResources, items: [{ ...remixLinkItem, externalUrl: 'https://192.168.1.10/x' }] },
       },
-    })).toEqual({ remix: { kind: 'in-recipe' }, recipeRemix: null });
+    })).toEqual({ remix: { kind: 'in-recipe' }, recipeRemix: null, label: 'Go to remix link' });
   });
+
+  const perPictureItems = [
+    { ...remixLinkItem, externalUrl: 'https://one.example.com/a', scope: onPicture('media-1') },
+    { ...remixLinkItem, externalUrl: 'https://two.example.com/b', scope: onPicture('media-2') },
+  ];
 
   // Review of #1180: the first link that read was opened whatever picture was in view.
   it('opens the remix link of the picture in view, never another picture\'s', () => {
+    const bundle = { ...heldBundle, resources: { ...heldResources, items: perPictureItems } };
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toMatchObject({ kind: 'open', host: 'two.example.com' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-1' }).remix).toMatchObject({ kind: 'open', host: 'one.example.com' });
+    // A picture no link is for has no Remix, before the recipe is had and after.
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-3' }).remix).toBeNull();
+  });
+
+  // Second review of #1180: without the recipe the Remix was offered, and sold, on every picture.
+  // Everyone is told which pictures a recipe's items are for, so the offer follows the picture.
+  it('offers the Remix with the recipe only on a picture a link is for', () => {
+    const bundle = {
+      ...lockedBundle,
+      accessMode: 'paid' as const,
+      priceUsdCents: 900,
+      lockedPreview: {
+        ...lockedPreview,
+        itemCounts: { remix_link: 2 },
+        itemPreviews: perPictureItems.map((item) => ({ type: item.type, title: 'Remix link', role: 'other' as const, remixUse: 'none' as const, scope: item.scope })),
+      },
+    };
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-1' }).recipeRemix).toEqual({ access: 'paid', priceLabel: '900 credits' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-3' })).toEqual({ remix: null, recipeRemix: null, label: null });
+  });
+
+  // Second review of #1180: the recipe's panel shows a card under its own pictures first. A link
+  // with no pictures of its own, in a card for picture 1, was opened on picture 2.
+  it('reads a link in a card for chosen pictures as those pictures\' link', () => {
     const bundle = {
       ...heldBundle,
       resources: {
-        ...heldBundle.resources,
-        items: [
-          { ...remixLinkItem, externalUrl: 'https://one.example.com/a', scope: { kind: 'media' as const, mediaKeys: ['media-1'] } },
-          { ...remixLinkItem, externalUrl: 'https://two.example.com/b', scope: { kind: 'media' as const, mediaKeys: ['media-2'] } },
-        ],
+        ...heldResources,
+        sections: [{ id: 'card-1', title: 'Picture one', kind: 'scene' as const, description: null, scope: onPicture('media-1'), sortOrder: 0 }],
+        items: [{ ...remixLinkItem, sectionId: 'card-1', scope: { kind: 'all' as const } }],
       },
     };
-    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toMatchObject({ kind: 'open', host: 'two.example.com' });
-    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-1' }).remix).toMatchObject({ kind: 'open', host: 'one.example.com' });
-    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-3' }).remix).toEqual({ kind: 'in-recipe' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-1' }).remix).toMatchObject({ kind: 'open', host: 'higgsfield.ai' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toBeNull();
+  });
+
+  // Second review of #1180: only the recipe as it now stands was read, so a buyer lost the Remix
+  // they bought when its creator later took the link out, though the panel still shows them the
+  // version they hold.
+  it('keeps a buyer\'s Remix from the version they bought, and gives the creator the recipe as it stands', () => {
+    const changed = {
+      ...heldBundle,
+      accessMode: 'paid' as const,
+      priceUsdCents: 900,
+      resources: { ...heldResources, items: [] },
+      purchasedRevision: { resources: heldResources },
+    };
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: changed }).remix).toMatchObject({ kind: 'open', host: 'higgsfield.ai' });
+    expect(getPlatformRemixOffer({
+      madeElsewhere: true,
+      bundle: { ...changed, viewerCanAccess: false, viewerIsOwner: true },
+    }).remix).toBeNull();
+  });
+
+  // Second review of #1180: the creator was shown the named link for a recipe nobody else is
+  // offered, one not out yet or one they have withdrawn. Whoever took it keeps theirs.
+  it('gives the creator a Remix only while their recipe is offered to everyone else', () => {
+    const own = { ...heldBundle, viewerCanAccess: false, viewerIsOwner: true };
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: own }).remix?.kind).toBe('open');
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: { ...own, status: 'draft' } }).remix).toBeNull();
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: { ...own, retiredAt: '2026-12-24T10:00:00.000Z' } }).remix).toBeNull();
+    expect(getPlatformRemixOffer({
+      madeElsewhere: true,
+      bundle: { ...heldBundle, retiredAt: '2026-12-24T10:00:00.000Z' },
+    }).remix?.kind).toBe('open');
   });
 
   it('is none on a post with a Remix of its own, with no recipe, or whose recipe holds no remix link', () => {
-    const none = { remix: null, recipeRemix: null };
+    const none = { remix: null, recipeRemix: null, label: null };
     expect(getPlatformRemixOffer({ madeElsewhere: false, bundle: heldBundle })).toEqual(none);
     expect(getPlatformRemixOffer({ madeElsewhere: false, bundle: lockedBundle })).toEqual(none);
     expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: null })).toEqual(none);
     expect(getPlatformRemixOffer({
       madeElsewhere: true,
-      bundle: { ...lockedBundle, lockedPreview: { ...lockedPreview, itemCounts: { prompt: 1 } } },
+      bundle: { ...lockedBundle, lockedPreview: { ...lockedPreview, itemCounts: { prompt: 1 }, itemPreviews: [] } },
     })).toEqual(none);
     expect(getPlatformRemixOffer({
       madeElsewhere: true,
-      bundle: { ...heldBundle, resources: { ...heldBundle.resources, items: [] } },
+      bundle: { ...heldBundle, resources: { ...heldResources, items: [] } },
     })).toEqual(none);
+  });
+});
+
+// Second review of #1180: the held "Remix" grew into "Remix on Higgsfield" when a reader's own read
+// of the recipe landed, and Save, Comment and Share moved about 109 px under the pointer. The row
+// is told everything its Remix can say, and holds one width for it.
+describe('getPlatformRemixLabels', () => {
+  it('lists what the Remix says before the link is read, with the name it is likely to say', () => {
+    expect(getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: ['media-1'], madeWith: 'Higgsfield' }))
+      .toEqual(['Remix link · Free', 'Remix on Higgsfield']);
+    // A tool with no site of its own gives nothing to hold room for.
+    expect(getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: [], madeWith: 'My own rig' }))
+      .toEqual(['Remix link · Free']);
+  });
+
+  it('lists what it says on each picture once the recipe is the viewer\'s', () => {
+    const bundle = {
+      ...heldBundle,
+      resources: {
+        ...heldResources,
+        items: [
+          { ...remixLinkItem, scope: onPicture('media-1') },
+          { ...remixLinkItem, externalUrl: 'https://192.168.1.10/x', scope: onPicture('media-2') },
+        ],
+      },
+    };
+    expect(getPlatformRemixLabels({ madeElsewhere: true, bundle, mediaKeys: ['media-1', 'media-2', 'media-3'], madeWith: 'Higgsfield' }))
+      .toEqual(['Remix on Higgsfield', 'Go to remix link']);
+  });
+
+  it('is empty on a post with no such Remix, whatever tool it names', () => {
+    expect(getPlatformRemixLabels({ madeElsewhere: false, bundle: heldBundle, mediaKeys: [], madeWith: 'Higgsfield' })).toEqual([]);
+    expect(getPlatformRemixLabels({ madeElsewhere: true, bundle: null, mediaKeys: ['media-1'], madeWith: 'Higgsfield' })).toEqual([]);
   });
 });
 
@@ -166,18 +267,29 @@ function rowProps(overrides: Partial<Parameters<typeof ShowcaseDetailEngagementR
   };
 }
 
+const freeOffer = { recipeRemix: { access: 'free' as const, priceLabel: 'Free' }, platformRemix: { kind: 'free-recipe' as const } };
+
+/** A stand-in for `fetch` whose recipe read answers what each test gives it, in turn. */
+function stubFetch(reads: Array<() => Promise<Response> | Response> = [], unlock?: () => Promise<Response> | Response) {
+  const queue = [...reads];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/api/showcase/saved-state')) return { ok: true, json: async () => [] } as Response;
+    if (url.endsWith('/unlock-free')) {
+      return unlock ? unlock() : { ok: true, status: 200, json: async () => ({ success: true }) } as Response;
+    }
+    if (url.includes('/resource-bundle?absent=none')) {
+      const next = queue.shift();
+      return next ? next() : { ok: true, status: 200, json: async () => ({ bundle: heldBundle }) } as Response;
+    }
+    return { ok: true, json: async () => ({}) } as Response;
+  }));
+}
+
 describe('the post page\'s Remix on the platform that made the post', () => {
   beforeEach(() => {
     useAuthMock.mockReturnValue({ user: { id: 'viewer-1' }, session: { access_token: 'token-1' } });
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/api/showcase/saved-state')) return { ok: true, json: async () => [] } as Response;
-      if (url.endsWith('/unlock-free')) return { ok: true, status: 200, json: async () => ({ success: true }) } as Response;
-      if (url.includes('/resource-bundle?absent=none')) {
-        return { ok: true, status: 200, json: async () => ({ bundle: heldBundle }) } as Response;
-      }
-      return { ok: true, json: async () => ({}) } as Response;
-    }));
+    stubFetch();
     vi.stubGlobal('open', vi.fn());
   });
 
@@ -188,11 +300,7 @@ describe('the post page\'s Remix on the platform that made the post', () => {
   });
 
   it('is a link that names the site and opens it in a new tab', () => {
-    render(
-      <ShowcaseDetailEngagementRow
-        {...rowProps({ platformRemix: { kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' } })}
-      />,
-    );
+    render(<ShowcaseDetailEngagementRow {...rowProps({ platformRemix: OPEN })} />);
 
     const remix = screen.getByRole('link', { name: 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet' });
     expect(remix).toHaveTextContent('Remix on Higgsfield');
@@ -228,15 +336,16 @@ describe('the post page\'s Remix on the platform that made the post', () => {
 
   it('takes a free recipe at the press, then names the site: it opens nothing by itself', async () => {
     const onRecipeTaken = vi.fn();
-    const props = rowProps({
-      recipeRemix: { access: 'free', priceLabel: 'Free' },
-      platformRemix: { kind: 'free-recipe' },
-      onRecipeTaken,
-    });
+    const props = rowProps({ ...freeOffer, onRecipeTaken });
     const { rerender } = render(<ShowcaseDetailEngagementRow {...props} />);
 
-    const take = screen.getByRole('button', { name: 'Get the free recipe of Made on Higgsfield, with its remix link' });
-    expect(take).toHaveTextContent('Remix · Free');
+    // Its words say a link is what it brings, before anything is taken (second review of #1180),
+    // and what is spoken begins with them.
+    const take = screen.getByRole('button', { name: FREE_NAME });
+    expect(take).toHaveTextContent('Remix link · Free');
+    expect(take).toHaveAttribute('title', 'The recipe holds a link to remix this on another site');
+    // The line that will say what the press did is there before it has anything to say.
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
     fireEvent.click(take);
 
     await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
@@ -244,9 +353,10 @@ describe('the post page\'s Remix on the platform that made the post', () => {
       method: 'POST',
       headers: { Authorization: 'Bearer token-1' },
     });
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/posts/post-1/resource-bundle?absent=none', {
-      headers: { Authorization: 'Bearer token-1' },
-    });
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      '/api/posts/post-1/resource-bundle?absent=none',
+      expect.objectContaining({ headers: { Authorization: 'Bearer token-1' } }),
+    );
     // No remix of ours is started for a post with no creation, and no tab is opened on a site the
     // reader has not been shown the name of.
     expect(requestShowcaseRemix).not.toHaveBeenCalled();
@@ -254,91 +364,204 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     expect(routerMock.push).not.toHaveBeenCalled();
 
     // The page now has the recipe as theirs: the button is the link, and holds the focus the press had.
+    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={OPEN} />);
+    const remix = screen.getByRole('link', { name: 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet' });
+    expect(remix).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent(/^The recipe is yours\.$/);
+
+    // Used, the link has said its piece: the line goes.
+    remix.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(remix);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  // Second review of #1180: the focus went to the link on every later change of its address, so on
+  // a post of several pictures each press of the carousel's Next was pulled to the link out, and a
+  // second Enter opened the platform. And at the take itself it went there from wherever the reader
+  // had since put it.
+  it('moves the focus to the link once, for the press that took the recipe, and never from where the reader put it', async () => {
+    const onRecipeTaken = vi.fn();
+    const props = rowProps({ ...freeOffer, onRecipeTaken });
+    const { rerender } = render(<ShowcaseDetailEngagementRow {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalled());
+    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={OPEN} />);
+    expect(screen.getByRole('link', { name: /remix on higgsfield/i })).toHaveFocus();
+
+    // The reader moves on, and the picture in view changes to one with another link.
+    const save = screen.getByRole('button', { name: 'Save Made on Higgsfield' });
+    save.focus();
     rerender(
       <ShowcaseDetailEngagementRow
         {...props}
         recipeRemix={null}
-        platformRemix={{ kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' }}
+        platformRemix={{ ...OPEN, url: 'https://higgsfield.ai/share/second' }}
       />,
     );
-    const remix = screen.getByRole('link', { name: 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet' });
-    expect(remix).toHaveFocus();
-    expect(screen.getByRole('status')).toHaveTextContent('The recipe is yours. Remix on Higgsfield opens its link.');
+    expect(save).toHaveFocus();
+    // The line says the same on every picture, so nothing is said again.
+    expect(screen.getByRole('status')).toHaveTextContent(/^The recipe is yours\.$/);
   });
 
-  it('leads to the recipe where its link is one the button does not open, and says so after a recipe is taken', async () => {
+  it('leaves the focus where the reader put it while the recipe was being taken', async () => {
     const onRecipeTaken = vi.fn();
-    const props = rowProps({
-      recipeRemix: { access: 'free', priceLabel: 'Free' },
-      platformRemix: { kind: 'free-recipe' },
-      onRecipeTaken,
-    });
+    const props = rowProps({ ...freeOffer, onRecipeTaken });
     const { rerender } = render(<ShowcaseDetailEngagementRow {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: /get the free recipe of made on higgsfield/i }));
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    const save = screen.getByRole('button', { name: 'Save Made on Higgsfield' });
+    save.focus();
     await waitFor(() => expect(onRecipeTaken).toHaveBeenCalled());
 
-    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={{ kind: 'in-recipe' }} />);
+    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={OPEN} />);
 
-    const remix = screen.getByRole('link', { name: 'Remix link in the recipe' });
+    expect(save).toHaveFocus();
+  });
+
+  it('goes to the remix link in the recipe where its address is one the button will not name', async () => {
+    const onRecipeTaken = vi.fn();
+    const props = rowProps({ ...freeOffer, onRecipeTaken });
+    const { rerender } = render(
+      <>
+        <ShowcaseDetailEngagementRow {...props} />
+        <section id="recipe">
+          <a href="https://docs.example.com/guide">Open link</a>
+          <a href="https://192.168.1.10/x" data-recipe-remix-link="">Open remix</a>
+        </section>
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalled());
+
+    rerender(
+      <>
+        <ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={{ kind: 'in-recipe' }} />
+        <section id="recipe">
+          <a href="https://docs.example.com/guide">Open link</a>
+          <a href="https://192.168.1.10/x" data-recipe-remix-link="">Open remix</a>
+        </section>
+      </>,
+    );
+
+    // An action, where "Remix link in the recipe" read as a note (second review of #1180).
+    const remix = screen.getByRole('link', { name: 'Go to remix link' });
     expect(remix).toHaveAttribute('href', '#recipe');
     // A link inside the page: no new tab, and no site is named.
     expect(remix).not.toHaveAttribute('target');
     expect(remix).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent(/^The recipe is yours\.$/);
     expect(screen.queryByRole('button', { name: /remix/i })).not.toBeInTheDocument();
+
+    // The press lands on the link itself, where it went to the top of the recipe.
+    const inRecipe = screen.getByRole('link', { name: 'Open remix' });
+    inRecipe.scrollIntoView = vi.fn();
+    const pressed = fireEvent.click(remix);
+    expect(pressed).toBe(false);
+    expect(inRecipe.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    expect(inRecipe).toHaveFocus();
+  });
+
+  it('keeps the plain jump to the recipe where the recipe has not drawn the link', () => {
+    render(<ShowcaseDetailEngagementRow {...rowProps({ platformRemix: { kind: 'in-recipe' } })} />);
+
+    // Not prevented: the browser's own jump to #recipe goes ahead.
+    expect(fireEvent.click(screen.getByRole('link', { name: 'Go to remix link' }))).toBe(true);
   });
 
   it('sends a signed-out viewer to sign in before taking the recipe', () => {
     useAuthMock.mockReturnValue({ user: null, session: null });
-    render(
-      <ShowcaseDetailEngagementRow
-        {...rowProps({ recipeRemix: { access: 'free', priceLabel: 'Free' }, platformRemix: { kind: 'free-recipe' } })}
-      />,
-    );
+    render(<ShowcaseDetailEngagementRow {...rowProps(freeOffer)} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /get the free recipe of made on higgsfield/i }));
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
 
     expect(routerMock.push).toHaveBeenCalledWith(expect.stringMatching(/^\/login\?returnUrl=/));
     expect(vi.mocked(fetch)).not.toHaveBeenCalledWith(expect.stringContaining('/unlock-free'), expect.anything());
   });
 
-  it('says why when the recipe cannot be taken or read, and offers the press again', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/api/showcase/saved-state')) return { ok: true, json: async () => [] } as Response;
-      if (url.endsWith('/unlock-free')) {
-        return { ok: false, status: 409, json: async () => ({ error: 'This recipe is no longer offered.' }) } as Response;
-      }
-      return { ok: true, json: async () => ({}) } as Response;
-    }));
+  it('says the server\'s reason when the recipe cannot be taken, and offers the press again', async () => {
+    stubFetch([], () => ({ ok: false, status: 409, json: async () => ({ error: 'This recipe is no longer offered.' }) } as Response));
     const onRecipeTaken = vi.fn();
-    render(
-      <ShowcaseDetailEngagementRow
-        {...rowProps({
-          recipeRemix: { access: 'free', priceLabel: 'Free' },
-          platformRemix: { kind: 'free-recipe' },
-          onRecipeTaken,
-        })}
-      />,
-    );
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /get the free recipe of made on higgsfield/i }));
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This recipe is no longer offered.');
     expect(onRecipeTaken).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: /get the free recipe of made on higgsfield/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: FREE_NAME })).toBeEnabled();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith(expect.stringContaining('absent=none'), expect.anything());
   });
 
-  it('leads to a paid recipe, as a creation\'s Remix does: credits are never spent by the press', () => {
+  // Second review of #1180: the read after a good claim had no catch, so a dropped connection showed
+  // the browser's own "Failed to fetch" though the recipe was theirs, and the line for a read that
+  // answered badly said to reload where a second press works.
+  it('says the recipe is theirs when the read after the claim fails, and reads again at the next press', async () => {
+    stubFetch([
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response),
+    ]);
+    const onRecipeTaken = vi.fn();
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The recipe is yours, but it could not be opened here\. Try again\.$/);
+    expect(onRecipeTaken).not.toHaveBeenCalled();
+    // Nothing says the recipe was read: the line for that stays empty.
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+    // A platform's HTML 502 reads the same way.
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^The recipe is yours, but it could not be opened here\. Try again\.$/);
+
+    // The third press takes nothing twice and reads the recipe.
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  // Second review of #1180: any recipe in the answer counted as taken. The server answers 200 with
+  // the recipe still locked when it could not look the claim up, and "The recipe is yours." then
+  // stood beside a button that still said Free.
+  it('does not call a recipe theirs that the read brings still locked', async () => {
+    stubFetch([() => ({ ok: true, status: 200, json: async () => ({ bundle: lockedBundle }) } as Response)]);
+    const onRecipeTaken = vi.fn();
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The recipe is yours, but it could not be opened here. Try again.');
+    expect(onRecipeTaken).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  // Second review of #1180: a failed press's line was cleared only by the next press, so it stood
+  // in red under the working link the recipe's own panel had since made of the button.
+  it('takes a failed press\'s line away with the button that failed', async () => {
+    stubFetch([() => Promise.reject(new TypeError('Failed to fetch'))]);
+    const props = rowProps(freeOffer);
+    const { rerender } = render(<ShowcaseDetailEngagementRow {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    // The reader takes the recipe with the panel's own button: the page draws the link.
+    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={OPEN} />);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /remix on higgsfield/i })).toBeInTheDocument();
+  });
+
+  it('leads to a paid recipe and says a link is what it holds: credits are never spent by the press', () => {
     render(
       <ShowcaseDetailEngagementRow
         {...rowProps({ recipeRemix: { access: 'paid', priceLabel: '900 credits' }, platformRemix: { kind: 'paid-recipe' } })}
       />,
     );
 
-    const locked = screen.getByRole('link', { name: 'Unlock the recipe to remix Made on Higgsfield, 900 credits' });
+    const locked = screen.getByRole('link', {
+      name: 'Remix link · 900 credits. Goes to the recipe of Made on Higgsfield, which holds a link to remix it on another site',
+    });
     expect(locked).toHaveAttribute('href', '#recipe');
-    expect(locked).toHaveTextContent('Remix · 900 credits');
+    expect(locked).toHaveTextContent('Remix link · 900 credits');
+    expect(locked).toHaveAttribute('title', 'The recipe holds a link to remix this on another site');
   });
 
   it('is held, inert, while the page does not yet know whether the recipe is the viewer\'s', () => {
@@ -352,6 +575,40 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     expect(held).toBeDisabled();
     fireEvent.click(held);
     expect(requestShowcaseRemix).not.toHaveBeenCalled();
+  });
+
+  // Second review of #1180: one width for everything the Remix says on the post, so nothing beside
+  // it moves when the held "Remix" becomes the link.
+  it('draws every state of the Remix as wide as the longest thing it can say', () => {
+    const platformRemixLabels = ['Remix link · Free', 'Remix on Higgsfield'];
+    const widthOf = (control: HTMLElement) => control.querySelector('.invisible')?.textContent ?? control.textContent;
+
+    const { rerender } = render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, platformRemixLabels })} />);
+    const offered = screen.getByRole('button', { name: FREE_NAME });
+    expect(widthOf(offered)).toBe('Remix on Higgsfield');
+    expect(offered).toHaveTextContent('Remix link · Free');
+
+    rerender(
+      <ShowcaseDetailEngagementRow
+        {...rowProps({ canRemix: true, remixHeld: true, platformRemix: { kind: 'free-recipe' }, platformRemixLabels })}
+      />,
+    );
+    // The words a screen reader is given are the held button's own, not the room kept beside them.
+    const held = screen.getByRole('button', { name: 'Remix' });
+    expect(widthOf(held)).toBe('Remix on Higgsfield');
+
+    rerender(<ShowcaseDetailEngagementRow {...rowProps({ platformRemix: OPEN, platformRemixLabels })} />);
+    const link = screen.getByRole('link', { name: /remix on higgsfield/i });
+    expect(widthOf(link)).toBe('Remix on Higgsfield');
+    // Each has room for the arrow the link ends with: 14 px, drawn or kept.
+    for (const control of [link]) expect(control.querySelectorAll('.h-3\\.5.w-3\\.5')).toHaveLength(1);
+  });
+
+  it('keeps room for the link\'s arrow on the states that have none', () => {
+    const platformRemixLabels = ['Remix link · Free', 'Remix on Higgsfield'];
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, platformRemixLabels })} />);
+
+    expect(screen.getByRole('button', { name: FREE_NAME }).querySelectorAll('span.h-3\\.5.w-3\\.5[aria-hidden="true"]')).toHaveLength(1);
   });
 
   it('starts no remix of ours from such a post, whatever the row is told', async () => {

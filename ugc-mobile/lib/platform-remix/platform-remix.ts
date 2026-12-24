@@ -9,7 +9,8 @@
  *
  * The link is the recipe's, so it is offered as the recipe is: whoever has the recipe opens it, a
  * free recipe is taken with the press, and a paid one is led to. Nothing here reads a link the
- * server did not send: a viewer without the recipe is sent no address at all.
+ * server did not send: a viewer without the recipe is sent no address at all, only which pictures
+ * a remix link is for.
  *
  * Shared with the web by relative import: no React Native, Expo or Node imports.
  */
@@ -26,55 +27,68 @@ export interface RemixLinkTarget {
   platform: string | null;
 }
 
+/** A domain's own host and its "www". Every other name under it is listed by hand or not at all. */
+const own = (domain: string): string[] => [domain, `www.${domain}`];
+
 /**
- * The platforms the button calls by name (owner, 2026-12-24: "dont forget to have the bets ui ux
+ * The sites the button calls by name (owner, 2026-12-24: "dont forget to have the bets ui ux
  * for our app"): "Remix on Higgsfield" where "Remix on higgsfield.ai" read like an address bar.
  *
  * The name is still decided by where the link goes, never by the tool a post says it was made
- * with. A host is a platform's only where it is listed here: the domain itself, its "www" and its
- * "app", and the hosts named one by one. No other name under a domain counts, so a platform that
- * hands out names to its users (and adobe.com and chatgpt.com, which hold much else) lends
- * its name to none of them, and a look-alike ("higgsfield.xyz", "higgsfield.ai.evil.example") reads
- * as the host it is.
+ * with. A host has a name only where it is written here, whole: no other name under a domain
+ * counts, so a platform that hands out names to its users lends its name to none of them, and a
+ * look-alike ("higgsfield.xyz", "higgsfield.ai.evil.example") reads as the host it is. An "app."
+ * is listed only where the platform answers there (looked up 2026-12-24, review of #1180: ten of
+ * the sixteen first granted did not exist, and one answered nothing we could read).
  *
- * `slug` and `name` are the Made with catalog's (`FALLBACK_SOURCE_TOOLS`), so the byline's "Made
- * with Kling AI" and the button's "Remix on Kling AI" say one name; `platform-remix.test.ts` holds
- * them to it.
+ * `slug` is the tool's in the Made with catalog and `name` one of the names kept for that tool
+ * there (its label, or an alias of its tile, `source-tool-brand`), so the byline's "Made with
+ * Kling AI" and the button's "Remix on Kling AI" say one name; `platform-remix.test.ts` holds
+ * them to it. A tool can have two sites with a name each: Freepik's is Magnific's now, and only
+ * Luma's older site is its Dream Machine.
+ *
+ * Left out on purpose: chatgpt.com, where anyone can publish a page of their own under the
+ * platform's host, so its links read by their host; and Sora, closed since April 2026.
  */
 export const PLATFORM_SITES: ReadonlyArray<{
   slug: string;
   name: string;
-  /** Domains whose own host, "www" and "app" are the platform's. */
-  domains?: readonly string[];
-  /** Hosts that are the platform's, named whole. */
-  hosts?: readonly string[];
+  /** Every host that is the site's, each named whole. */
+  hosts: readonly string[];
 }> = [
-  { slug: 'higgsfield', name: 'Higgsfield', domains: ['higgsfield.ai'] },
-  { slug: 'midjourney', name: 'Midjourney', domains: ['midjourney.com'] },
-  { slug: 'runway', name: 'Runway', domains: ['runwayml.com'] },
-  { slug: 'kling', name: 'Kling AI', domains: ['kling.ai', 'klingai.com'] },
-  { slug: 'luma-dream-machine', name: 'Luma Dream Machine', domains: ['lumalabs.ai'], hosts: ['dream-machine.lumalabs.ai'] },
-  { slug: 'krea', name: 'Krea', domains: ['krea.ai'] },
-  { slug: 'suno', name: 'Suno', domains: ['suno.com'] },
-  { slug: 'ideogram', name: 'Ideogram', domains: ['ideogram.ai'] },
-  { slug: 'leonardo-ai', name: 'Leonardo.Ai', domains: ['leonardo.ai'] },
-  { slug: 'freepik', name: 'Freepik', domains: ['freepik.com'] },
-  { slug: 'pika', name: 'Pika', domains: ['pika.art'] },
-  { slug: 'capcut', name: 'CapCut', domains: ['capcut.com'] },
+  { slug: 'higgsfield', name: 'Higgsfield', hosts: own('higgsfield.ai') },
+  { slug: 'midjourney', name: 'Midjourney', hosts: own('midjourney.com') },
+  {
+    slug: 'runway',
+    name: 'Runway',
+    hosts: [...own('runwayml.com'), 'app.runwayml.com', ...own('runway.com'), 'app.runway.com'],
+  },
+  { slug: 'kling', name: 'Kling AI', hosts: [...own('kling.ai'), ...own('klingai.com'), 'app.klingai.com'] },
+  { slug: 'luma-dream-machine', name: 'Luma Dream Machine', hosts: ['dream-machine.lumalabs.ai'] },
+  { slug: 'luma-dream-machine', name: 'Luma', hosts: [...own('lumalabs.ai'), 'app.lumalabs.ai'] },
+  { slug: 'krea', name: 'Krea', hosts: own('krea.ai') },
+  { slug: 'suno', name: 'Suno', hosts: own('suno.com') },
+  { slug: 'ideogram', name: 'Ideogram', hosts: own('ideogram.ai') },
+  { slug: 'leonardo-ai', name: 'Leonardo.Ai', hosts: [...own('leonardo.ai'), 'app.leonardo.ai'] },
+  { slug: 'freepik', name: 'Freepik', hosts: own('freepik.com') },
+  { slug: 'freepik', name: 'Magnific', hosts: own('magnific.com') },
+  { slug: 'pika', name: 'Pika', hosts: own('pika.art') },
+  { slug: 'capcut', name: 'CapCut', hosts: own('capcut.com') },
   { slug: 'dreamina', name: 'Dreamina', hosts: ['dreamina.capcut.com'] },
   { slug: 'adobe-firefly', name: 'Adobe Firefly', hosts: ['firefly.adobe.com'] },
-  { slug: 'sora', name: 'Sora', domains: ['sora.com'], hosts: ['sora.chatgpt.com'] },
-  { slug: 'openai-chatgpt', name: 'ChatGPT', hosts: ['chatgpt.com', 'www.chatgpt.com'] },
-  { slug: 'comfyui', name: 'ComfyUI', domains: ['comfy.org'], hosts: ['cloud.comfy.org'] },
-  { slug: 'elevenlabs', name: 'ElevenLabs', domains: ['elevenlabs.io'] },
+  { slug: 'comfyui', name: 'ComfyUI', hosts: [...own('comfy.org'), 'app.comfy.org', 'cloud.comfy.org'] },
+  { slug: 'elevenlabs', name: 'ElevenLabs', hosts: own('elevenlabs.io') },
 ];
 
 const PLATFORM_OF_HOST: ReadonlyMap<string, { slug: string; name: string }> = new Map(
-  PLATFORM_SITES.flatMap((platform) => [
-    ...(platform.domains ?? []).flatMap((domain) => [domain, `www.${domain}`, `app.${domain}`]),
-    ...(platform.hosts ?? []),
-  ].map((host) => [host, platform] as const)),
+  PLATFORM_SITES.flatMap((site) => site.hosts.map((host) => [host, site] as const)),
 );
+
+/**
+ * Our own site. A link to it is not a Remix somewhere else: the button would say "outside Magic
+ * Booklet" of a page inside it (review of #1180). It stays an item of the recipe.
+ */
+const OWN_HOSTS: ReadonlySet<string> = new Set(own('magicbooklet.com'));
 
 /** The longest site name a button says. A longer one is left to the recipe's own link. */
 const LONGEST_HOST = 40;
@@ -88,8 +102,10 @@ const LONGEST_HOST = 40;
  * "https://evil.example/x@higgsfield.ai/" as higgsfield.ai, where every browser opens
  * evil.example. A button that named the first and opened the second would send people to a
  * stranger under a platform's name. So the host has to follow the two slashes at once, with
- * nothing a parser could take for a name, an escape or a number: whatever this accepts, every
- * parser reads the same way.
+ * nothing a parser could take for a name, an escape or a number: an address this accepts, a
+ * browser opens at this host or does not open at all (a port past 65535, a malformed "xn--"
+ * label), and the server stores none a browser will not open. `platform-remix.test.ts` holds a
+ * few thousand made-up addresses to that.
  */
 const NAMED_WEB_ADDRESS = new RegExp(
   '^https?://'
@@ -111,23 +127,60 @@ export function readRemixLinkTarget(value: string | null | undefined): RemixLink
   const url = typeof value === 'string' ? value.trim() : '';
   if (!url) return null;
   const host = NAMED_WEB_ADDRESS.exec(url)?.[1]?.toLowerCase();
-  if (!host || host.length > LONGEST_HOST) return null;
+  if (!host || host.length > LONGEST_HOST || OWN_HOSTS.has(host)) return null;
   const platform = PLATFORM_OF_HOST.get(host) ?? null;
   return { url, host, site: platform?.name ?? host, platform: platform?.slug ?? null };
 }
+
+/**
+ * The name the button is likely to say on a post made with a tool, before any link is read: the
+ * site kept under that tool's slug or name ("higgsfield", "Kling AI", "Magnific"). For room alone,
+ * never for words: a page holds the button's width for it while a reader's own read of the recipe
+ * is out, so the row beside the button does not move when the link arrives. What the button says
+ * is always read from the link.
+ */
+export function likelyRemixSiteOf(tool: string | null | undefined): string | null {
+  const wanted = tool?.trim().toLowerCase();
+  if (!wanted) return null;
+  return PLATFORM_SITES.find((site) => site.slug === wanted || site.name.toLowerCase() === wanted)?.name ?? null;
+}
+
+/** The pictures something in a recipe is for (`PostResourceItemScope`). */
+export type RemixLinkScope = { kind: string; mediaKeys?: readonly string[] } | null | undefined;
 
 /** What this rule reads of a recipe's item. */
 export interface RemixLinkRecipeItem {
   type: string;
   externalUrl?: string | null;
-  /** The pictures the item is for (`PostResourceItemScope`); none, or the whole post, where it names none. */
-  scope?: { kind: string; mediaKeys?: readonly string[] } | null;
+  /** The pictures the item is for; none, or the whole post, where it names none. */
+  scope?: RemixLinkScope;
+  /**
+   * The pictures its card is for, where it sits in one. The recipe's panel shows a card under its
+   * own pictures first and an item only narrows that, so a link with no scope of its own in a card
+   * for one picture is that picture's (review of #1180). Both composers write the two together.
+   */
+  cardScope?: RemixLinkScope;
 }
 
-/** The pictures a recipe item is for, or null where it is for the whole post, as the recipe's panel reads a scope. */
-function picturesOf(item: RemixLinkRecipeItem): readonly string[] | null {
-  const keys = item.scope?.kind === 'media' ? item.scope.mediaKeys ?? [] : [];
+/** What everyone is told of a recipe's item, the viewer without the recipe included: never an address. */
+export type RemixLinkPreviewItem = Pick<RemixLinkRecipeItem, 'type' | 'scope' | 'cardScope'>;
+
+/** The pictures a scope names, or null where it is for the whole post: a scope that names none narrows nothing. */
+function keysOf(scope: RemixLinkScope): readonly string[] | null {
+  const keys = scope?.kind === 'media' ? scope.mediaKeys ?? [] : [];
   return keys.length > 0 ? keys : null;
+}
+
+/**
+ * The pictures a recipe item is shown under, as the recipe's panel reads its card's scope and then
+ * its own: null for the whole post, and none at all where the two name different pictures.
+ */
+function picturesOf(item: RemixLinkPreviewItem): readonly string[] | null {
+  const card = keysOf(item.cardScope);
+  const narrowed = keysOf(item.scope);
+  if (!card) return narrowed;
+  if (!narrowed) return card;
+  return narrowed.filter((key) => card.includes(key));
 }
 
 /** Whether a recipe item is a remix link that holds an address at all, one the button names or not. */
@@ -135,40 +188,62 @@ function isRemixLink(item: RemixLinkRecipeItem): boolean {
   return item.type === 'remix_link' && typeof item.externalUrl === 'string' && item.externalUrl.trim() !== '';
 }
 
+/** A recipe's remix link for one picture, as the button has it. */
+export type PictureRemixLink =
+  /** An address the button names and opens. */
+  | { kind: 'named'; target: RemixLinkTarget }
+  /** A link at an address the button will not name: it is in the recipe, and the button leads there. */
+  | { kind: 'unnamed' };
+
 /**
- * A recipe's remix link for the picture in view: the first one that is for that picture and reads,
- * else the first for the whole post. Never another picture's: the composer lets a link apply to
- * chosen pictures, and the recipe's panel shows it under those alone (review of #1180).
+ * A recipe's remix link for the picture in view: the picture's own, else the whole post's. Never
+ * another picture's: the composer lets a link apply to chosen pictures, and the recipe's panel
+ * shows it under those alone (review of #1180). Null where no link is for this picture.
+ *
+ * A picture's own link comes first even where the button will not name it: the whole post's link
+ * is not opened in its place, since it is not the one this picture's creator gave it (review of
+ * #1180). Among the links of one kind, the first the button names.
  *
  * With no picture named (`mediaKey` left out, by a page that shows one picture or knows none), the
- * whole post's link, else the first that reads.
+ * whole post's link, else any.
  */
-export function remixLinkOfRecipe(
+export function remixLinkOfPicture(
   items: readonly RemixLinkRecipeItem[] | null | undefined,
   mediaKey?: string | null,
-): RemixLinkTarget | null {
-  let wholePost: RemixLinkTarget | null = null;
-  let any: RemixLinkTarget | null = null;
-  for (const item of items ?? []) {
-    if (item.type !== 'remix_link') continue;
-    const target = readRemixLinkTarget(item.externalUrl);
-    if (!target) continue;
-    const pictures = picturesOf(item);
-    if (pictures && mediaKey && pictures.includes(mediaKey)) return target;
-    if (!pictures) wholePost ??= target;
-    any ??= target;
+): PictureRemixLink | null {
+  const links = (items ?? []).filter(isRemixLink);
+  const wholePost = links.filter((item) => picturesOf(item) === null);
+  const inOrder = mediaKey
+    ? [links.filter((item) => picturesOf(item)?.includes(mediaKey)), wholePost]
+    : [wholePost, links];
+  for (const candidates of inOrder) {
+    if (candidates.length === 0) continue;
+    for (const item of candidates) {
+      const target = readRemixLinkTarget(item.externalUrl);
+      if (target) return { kind: 'named', target };
+    }
+    return { kind: 'unnamed' };
   }
-  return wholePost ?? (mediaKey ? null : any);
+  return null;
+}
+
+/** Whether a recipe holds a remix link for the picture in view, from what everyone is told of its items. */
+function previewHoldsRemixLink(preview: readonly RemixLinkPreviewItem[], mediaKey?: string | null): boolean {
+  return preview.some((item) => {
+    if (item.type !== 'remix_link') return false;
+    const pictures = picturesOf(item);
+    return !mediaKey || pictures === null || pictures.includes(mediaKey);
+  });
 }
 
 /**
  * What the post's Remix does:
  *
- * - `open`: the viewer has the recipe and its link is here. The press opens it.
- * - `in-recipe`: the viewer has the recipe, and its remix link is not one the button opens: an
- *   address it will not name, or a link for another picture than the one in view. The press leads
- *   to the recipe, where the link is an item. Without it the Remix a viewer was offered with the
- *   recipe, and may have paid for, went once the recipe was theirs (review of #1180).
+ * - `open`: the viewer has the recipe and its link for the picture in view is here. The press opens it.
+ * - `in-recipe`: the viewer has the recipe, and the link for the picture in view is at an address
+ *   the button will not name. The press leads to that link in the recipe. Without it the Remix a
+ *   viewer was offered with the recipe, and may have paid for, went once the recipe was theirs
+ *   (review of #1180).
  * - `read`: the viewer has the recipe, and this read holds its summary alone (a card in a list).
  *   The press reads the recipe, then opens its link.
  * - `free-recipe`: the link comes with a recipe that costs nothing. The press takes the recipe, as
@@ -190,7 +265,21 @@ export interface PlatformRemixRecipe {
   viewerHasIt: boolean;
   /** Its items, where this read holds them (the viewer's own read of a recipe they have); else null. */
   items: readonly RemixLinkRecipeItem[] | null;
-  /** How many remix links its summary counts (`itemCounts.remix_link`), which everyone is told. */
+  /**
+   * The items of the version the viewer took, where the recipe has changed since. A Remix that
+   * came with the recipe stays theirs: a link its creator has since taken out is still in the
+   * version they hold, as the recipe's panel shows it (review of #1180).
+   */
+  takenItems?: readonly RemixLinkRecipeItem[] | null;
+  /**
+   * What everyone is told of its items (`lockedPreview.itemPreviews`): their kind and the pictures
+   * they are for. Where a read holds it, a viewer without the recipe is offered the Remix only on
+   * a picture a link is for, the pictures it will open on once the recipe is theirs. Offered on
+   * every picture, a viewer bought "Remix" on picture 3 for a link that was picture 1's (review
+   * of #1180).
+   */
+  preview?: readonly RemixLinkPreviewItem[] | null;
+  /** How many remix links its summary counts (`itemCounts.remix_link`), for a read with no more than that. */
   remixLinkCount: number;
 }
 
@@ -201,8 +290,11 @@ export interface PlatformRemixRecipe {
  * reads as `remixCapability: 'unsupported'`. Not a post with a Remix of its own, which keeps that
  * one. Not a post whose creator switched remixes off, nor one whose creation has since been
  * deleted: "no creation on the row" is not "made elsewhere", and the server's reading tells them
- * apart where the row alone does not (review of #1180). Not a written post. On all of those a
- * remix link stays an item of the recipe.
+ * apart where the row alone does not (review of #1180). Not a written post. Not a mature post: the
+ * server reads one with no creation as having no Remix. On all of those a remix link stays an item
+ * of the recipe.
+ *
+ * And only on a picture a remix link is for, the same pictures before and after the recipe is had.
  */
 export function platformRemixOf(post: {
   /** The post is media made elsewhere whose creator allows remixes (`remixCapability: 'unsupported'`). */
@@ -215,14 +307,26 @@ export function platformRemixOf(post: {
   if (!post.madeElsewhere || !recipe) return null;
 
   if (!recipe.viewerHasIt) {
-    if (recipe.remixLinkCount <= 0) return null;
+    const offered = recipe.preview
+      ? previewHoldsRemixLink(recipe.preview, post.mediaKey)
+      : recipe.remixLinkCount > 0;
+    if (!offered) return null;
     return { kind: recipe.accessMode === 'free' ? 'free-recipe' : 'paid-recipe' };
   }
 
   if (recipe.items === null) return recipe.remixLinkCount > 0 ? { kind: 'read' } : null;
-  const target = remixLinkOfRecipe(recipe.items, post.mediaKey);
-  if (target) return { kind: 'open', ...target };
-  return recipe.items.some(isRemixLink) ? { kind: 'in-recipe' } : null;
+  const link = remixLinkOfPicture(recipe.items, post.mediaKey) ?? remixLinkOfPicture(recipe.takenItems, post.mediaKey);
+  if (!link) return null;
+  return link.kind === 'named' ? { kind: 'open', ...link.target } : { kind: 'in-recipe' };
+}
+
+/** What the button says of a Remix, for a page that holds one width for everything it can say. */
+export function platformRemixLabel(remix: PlatformRemix | null, priceLabel?: string | null): string | null {
+  if (!remix) return null;
+  if (remix.kind === 'open') return PLATFORM_REMIX_WORDS.on(remix);
+  if (remix.kind === 'in-recipe') return PLATFORM_REMIX_WORDS.inRecipe;
+  if (remix.kind === 'read') return null;
+  return priceLabel ? PLATFORM_REMIX_WORDS.withRecipe(priceLabel) : null;
 }
 
 export const PLATFORM_REMIX_WORDS = {
@@ -237,13 +341,23 @@ export const PLATFORM_REMIX_WORDS = {
     : `Remix on ${target.site}, at ${target.host}, outside Magic Booklet`),
   /** What a mouse resting on the button is shown: the address it opens. */
   opens: (target: Pick<RemixLinkTarget, 'host'>) => `Opens ${target.host} in a new tab`,
-  /** The button where the recipe is the viewer's and its link is one the button does not open: it leads to the recipe. */
-  inRecipe: 'Remix link in the recipe',
   /**
-   * Said once a press has taken the free recipe. That press opens nothing: the site is named
-   * first, and the next press goes there.
+   * The button for a viewer without the recipe: "Remix link · Free", "Remix link · 900 credits".
+   * Not a creation's "Remix · Free", which starts a remix here with the one press: this one comes
+   * to a link out, and says so before anything is taken or paid for (review of #1180).
    */
-  recipeTaken: (target: Pick<RemixLinkTarget, 'site'> | null) => (target
-    ? `The recipe is yours. Remix on ${target.site} opens its link.`
-    : 'The recipe is yours.'),
+  withRecipe: (priceLabel: string) => `Remix link · ${priceLabel}`,
+  /** What a screen reader hears of that button: its own words first, then what the press does. */
+  withFreeRecipeSpoken: (title: string) => `Remix link · Free. Gets the free recipe of ${title}, which holds a link to remix it on another site`,
+  withPaidRecipeSpoken: (title: string, priceLabel: string) => `Remix link · ${priceLabel}. Goes to the recipe of ${title}, which holds a link to remix it on another site`,
+  /** What a mouse resting on that button is shown. */
+  withRecipeHint: 'The recipe holds a link to remix this on another site',
+  /** The button where the recipe is the viewer's and its link is at an address the button will not name: it leads to that link. */
+  inRecipe: 'Go to remix link',
+  /** Said once a press has taken the free recipe. That press opens nothing: the site is named first, and the next press goes there. */
+  recipeTaken: 'The recipe is yours.',
+  /** The recipe was taken and the page could not read it: the next press reads it again, and takes nothing twice. */
+  recipeTakenUnread: 'The recipe is yours, but it could not be opened here. Try again.',
+  /** The recipe could not be taken, and the server gave no reason of its own. */
+  recipeNotTaken: 'Could not get the recipe. Try again.',
 } as const;

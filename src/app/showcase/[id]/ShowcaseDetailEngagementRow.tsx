@@ -1,8 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Heart, Link2, Loader2, LockKeyhole, MessageCircle, Repeat2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { ArrowDown, ArrowUpRight, Heart, Link2, Loader2, LockKeyhole, MessageCircle, Repeat2 } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { useNsfwPostRevealed } from '@/components/NsfwPostReveal';
@@ -21,8 +21,11 @@ import { PLATFORM_REMIX_WORDS, type PlatformRemix } from '../../../../ugc-mobile
 import type { ViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 
 import PostRemixes from './PostRemixes';
-import { showRecipeJump } from './recipe-jump';
+import { RECIPE_SECTION_ID, showRecipeJump } from './recipe-jump';
 import { useOpenShowcaseDetailComments, useShowcaseDetailCommentCount } from './ShowcaseDetailCommentCount';
+
+/** How long the read of a recipe just taken is waited for, before the press says it could not be opened. */
+const RECIPE_READ_DEADLINE_MS = 15_000;
 
 /**
  * The verbs under the post — Remix, Save, Comment, Share — plus passive reach
@@ -52,6 +55,7 @@ export default function ShowcaseDetailEngagementRow({
   remixLabel = 'Remix',
   remixLabelChoices,
   platformRemix = null,
+  platformRemixLabels,
   onRecipeTaken,
 }: {
   postId: string;
@@ -89,10 +93,14 @@ export default function ShowcaseDetailEngagementRow({
    * The post's creator, in the server's HTML and the render that hydrates it only, where no cookie
    * can be read: wherever their Remix and everyone else's differ, both are drawn and the page's rule
    * (`ownerFirstPaintRules`) shows each their own. Their own creation is theirs to remix, never to
-   * claim or to unlock, and a post with no creation gives them no Remix at all.
+   * claim or to unlock. A post with no creation gives them no Remix of ours; one made elsewhere
+   * whose recipe holds a remix link gives them that link (`platformRemix`).
    */
   creatorRemixMark?: string;
-  /** The creator's own Remix is the open one (`creatorRemix` in useShowcasePostViewer); else they have none. */
+  /**
+   * The creator's own Remix is the open one (`creatorRemix` in useShowcasePostViewer), or the link
+   * out of a post made elsewhere, once their own read of the recipe brings it; else they have none.
+   */
   creatorCanRemix?: boolean;
   /**
    * The open Remix waits for the session check: the post's creator while it runs on their cookie
@@ -116,22 +124,34 @@ export default function ShowcaseDetailEngagementRow({
    * The post was made elsewhere and its recipe holds a remix link (owner, 2026-12-24;
    * `lib/platform-remix`): that link is its Remix, and the app's own is never started from it.
    * Whoever has the recipe gets a link that names the site and opens it in a new tab. For everyone
-   * else it is drawn as a creation's Remix that comes with a recipe is (`recipeRemix`): a paid one
-   * leads to the recipe, and a free one is taken by the press, which then names the site and opens
-   * nothing by itself. While the page cannot yet say whose the recipe is, the open Remix is drawn
-   * inert (`canRemix` with `remixHeld`), as for a creation.
+   * else it is drawn where a creation's Remix that comes with a recipe is (`recipeRemix`), in words
+   * of its own, "Remix link · Free": a paid one leads to the recipe, and a free one is taken by the
+   * press, which then names the site and opens nothing by itself. While the page cannot yet say
+   * whose the recipe is, the open Remix is drawn inert (`canRemix` with `remixHeld`), as for a
+   * creation.
    */
   platformRemix?: PlatformRemix | null;
+  /**
+   * Everything that Remix can say on this post (`getPlatformRemixLabels`): each state of it is
+   * drawn as wide as the longest, so Save, Comment and Share stay where they are when the link
+   * arrives and when the picture in view changes.
+   */
+  platformRemixLabels?: readonly string[];
   /** The press took the free recipe that holds the remix link, and read it: the page's to draw now. */
   onRecipeTaken?: (bundle: PostResourceBundleDetail) => void;
 }) {
   const router = useRouter();
   const { session, user } = useAuth();
   const [isRemixing, setIsRemixing] = useState(false);
-  const [remixError, setRemixError] = useState<string | null>(null);
-  // The press took the recipe: said once, and the link the button has become holds the focus.
-  const [recipeTaken, setRecipeTaken] = useState(false);
+  // What a press could not do. One from taking a post made elsewhere's recipe is that button's
+  // alone (`ofRecipeTake`): it goes with the button, where it stood under the working link the
+  // recipe's own panel had since made of it (review of #1180).
+  const [remixError, setRemixError] = useState<{ message: string; ofRecipeTake?: boolean } | null>(null);
+  // The press took the recipe: said until the link the button has become is used.
+  const [takenNotice, setTakenNotice] = useState(false);
   const platformLinkRef = useRef<HTMLAnchorElement | null>(null);
+  // That press's button is gone with the take: the link in its place is owed the focus it had, once.
+  const focusOwedRef = useRef(false);
   const liveCommentCount = useShowcaseDetailCommentCount(commentCount);
   const openComments = useOpenShowcaseDetailComments();
   const nsfwRevealed = useNsfwPostRevealed();
@@ -195,11 +215,11 @@ export default function ShowcaseDetailEngagementRow({
       router.push(redirectTo);
     } catch (error) {
       console.error('Failed to remix shared creation:', error);
-      setRemixError(
-        error instanceof Error && error.message
+      setRemixError({
+        message: error instanceof Error && error.message
           ? error.message
           : 'Could not start the remix. Please try again.',
-      );
+      });
       // The recipe is the viewer's now though the remix did not start: the
       // page is read again, so its Remix is the open one and its panel shows
       // the recipe, as after the panel's own unlock.
@@ -222,38 +242,77 @@ export default function ShowcaseDetailEngagementRow({
     setIsRemixing(true);
     try {
       await claimFreeRecipe(postId, session.access_token);
-      const response = await fetch(postRecipeReadPath(postId), {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
-      const read = await readJsonResponse(response) as { bundle?: PostResourceBundleDetail | null };
-      if (!response.ok || !read.bundle) throw new Error('The recipe is yours, but could not be opened. Reload the page.');
-      setRecipeTaken(true);
-      onRecipeTaken?.(read.bundle);
     } catch (error) {
       console.error('Failed to take the recipe of a post made elsewhere:', error);
-      setRemixError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Could not get the recipe. Please try again.',
-      );
+      setRemixError({
+        message: error instanceof Error && error.message ? error.message : PLATFORM_REMIX_WORDS.recipeNotTaken,
+        ofRecipeTake: true,
+      });
+      setIsRemixing(false);
+      return;
+    }
+
+    // The recipe is theirs from here on, whatever becomes of the read: a read that fails says so
+    // in its own words, never the browser's "Failed to fetch", and the next press takes nothing
+    // twice (the claim answers a recipe already had) and reads again (review of #1180).
+    try {
+      const response = await fetch(postRecipeReadPath(postId), {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        // A read that never answers ends, so the button does not spin for good.
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(RECIPE_READ_DEADLINE_MS)
+          : undefined,
+      });
+      const read = await readJsonResponse(response) as { bundle?: PostResourceBundleDetail | null };
+      // The server answers 200 with the recipe still locked when it could not look the claim up:
+      // that is not the recipe, and "The recipe is yours." stood beside "Free" (review of #1180).
+      const taken = response.ok && read.bundle && (read.bundle.viewerCanAccess || read.bundle.viewerIsOwner)
+        ? read.bundle
+        : null;
+      if (!taken) throw new Error('The read of a recipe just taken did not bring it.');
+      focusOwedRef.current = true;
+      onRecipeTaken?.(taken);
+      setTakenNotice(true);
+    } catch (error) {
+      console.error('Failed to read the recipe of a post made elsewhere after taking it:', error);
+      setRemixError({ message: PLATFORM_REMIX_WORDS.recipeTakenUnread, ofRecipeTake: true });
     } finally {
       setIsRemixing(false);
     }
   };
 
-  // The link the post's Remix opens, for a viewer who has its recipe. Under an NSFW cover the recipe
-  // comes with the reveal, as a locked Remix does.
-  const platformLink = platformRemix?.kind === 'open' && nsfwRevealed !== false ? platformRemix : null;
-  // The recipe is theirs and its remix link is not one this button opens (an address it will not
-  // name, or a link for another picture): the Remix leads to the recipe, where the link is an item.
-  // Offered with the recipe and then drawn only for a link it names, the Remix went once a viewer
-  // had paid for it (review of #1180).
-  const platformLinkInRecipe = platformRemix?.kind === 'in-recipe' && nsfwRevealed !== false;
+  // The link the post's Remix opens, for a viewer who has its recipe. (No mature post has one: the
+  // server reads a mature post with no creation as having no Remix, so nothing here waits for a reveal.)
+  const platformLink = platformRemix?.kind === 'open' ? platformRemix : null;
+  // The recipe is theirs and its remix link is at an address this button will not name: the Remix
+  // leads to that link in the recipe. Offered with the recipe and then drawn only for a link it
+  // names, the Remix went once a viewer had paid for it (review of #1180).
+  const platformLinkInRecipe = platformRemix?.kind === 'in-recipe';
   const platformLinkAddress = platformLink?.url ?? (platformLinkInRecipe ? '#recipe' : null);
-  // The button the press was on is gone: the link in its place takes the focus it had.
+  // The button the press was on is gone: the link in its place takes the focus it had. Once, for
+  // that press alone, and only while nothing else has the focus: run on every change of the
+  // address, it pulled the focus off the carousel's Next each time the picture changed, and out of
+  // a comment being typed while the two requests were out (review of #1180).
   useEffect(() => {
-    if (recipeTaken && platformLinkAddress) platformLinkRef.current?.focus();
-  }, [recipeTaken, platformLinkAddress]);
+    const link = platformLinkRef.current;
+    // Owed until the page has drawn the link the taken recipe brings.
+    if (!focusOwedRef.current || !link) return;
+    focusOwedRef.current = false;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body) link.focus({ preventScroll: true });
+  }, [platformLinkAddress]);
+
+  // To the remix link itself, in the recipe: the press lands on it, ready to open. Where the
+  // recipe has not drawn it, the plain jump to the recipe stays.
+  const goToRecipeLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    setTakenNotice(false);
+    showRecipeJump();
+    const link = document.getElementById(RECIPE_SECTION_ID)?.querySelector<HTMLElement>('[data-recipe-remix-link]');
+    if (!link) return;
+    event.preventDefault();
+    link.scrollIntoView({ block: 'center' });
+    link.focus({ preventScroll: true });
+  };
 
   // The label, in a box as wide as the longest it can become: that one is drawn unseen to hold
   // the width, and the label over it, so the button holds one width while the name changes.
@@ -269,10 +328,28 @@ export default function ShowcaseDetailEngagementRow({
     );
   };
 
+  // A post made elsewhere's Remix, in a box as wide as the longest thing it can say there: "Remix
+  // link · Free", the held "Remix" and "Remix on Higgsfield" are one width, with room for the
+  // arrow, so nothing beside it moves when one becomes the other. A name too long for the row is
+  // cut short with its pill, never pushed past the page's edge.
+  const holdsPlatformWidth = (platformRemixLabels?.length ?? 0) > 0;
+  const platformWords = (label: string) => {
+    const widest = (platformRemixLabels ?? [])
+      .reduce((longest, choice) => (choice.length > longest.length ? choice : longest), label);
+    if (widest === label) return <span className="min-w-0 truncate">{label}</span>;
+    return (
+      <span className="relative inline-block min-w-0">
+        <span aria-hidden="true" className="invisible block truncate">{widest}</span>
+        <span className="absolute inset-0 truncate text-center">{label}</span>
+      </span>
+    );
+  };
+  const platformArrowRoom = holdsPlatformWidth ? <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : null;
+
   const lockedRemix = !canRemix && recipeRemix && nsfwRevealed !== false ? recipeRemix : null;
   // In the server's HTML, what everyone else gets (a Remix locked behind the recipe, the open one, or
-  // none) and the creator's own (the open Remix of their creation, or none on a post with no
-  // creation) are both drawn wherever they differ, each marked for the page's rule, so that neither
+  // none) and the creator's own (the open Remix of their creation or of a post made elsewhere's
+  // link, or none) are both drawn wherever they differ, each marked for the page's rule, so that neither
   // appears nor goes after the page's script, moving Save, Comment and Share along the row (review of
   // #847).
   const othersRemix = lockedRemix ? 'locked' : canRemix ? 'open' : 'none';
@@ -285,6 +362,12 @@ export default function ShowcaseDetailEngagementRow({
   // (`ownerFirstPaintRules`, owner 2026-11-18).
   const readersHeldRemixMark = creatorsOpenRemixMark && othersRemix === 'locked' ? creatorsOpenRemixMark : undefined;
 
+  // A failed take's words stand only while the button that failed is still drawn.
+  const shownError = remixError && (!remixError.ofRecipeTake || platformRemix?.kind === 'free-recipe')
+    ? remixError.message
+    : null;
+  const shownNotice = takenNotice && !shownError;
+
   return (
     <div className="mt-6 border-y border-white/8 py-1 text-xs font-semibold text-zinc-400">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
@@ -294,15 +377,21 @@ export default function ShowcaseDetailEngagementRow({
             href="#recipe"
             onClick={() => showRecipeJump()}
             data-post-recipe-pitch={pitchMark}
-            aria-label={`Unlock the recipe to remix ${title}, ${lockedRemix.priceLabel}`}
-            className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-amber-300/20 bg-amber-400/[0.08] px-4 text-xs font-extrabold text-amber-100 transition hover:border-amber-300/35"
+            aria-label={platformRemix
+              ? PLATFORM_REMIX_WORDS.withPaidRecipeSpoken(title, lockedRemix.priceLabel)
+              : `Unlock the recipe to remix ${title}, ${lockedRemix.priceLabel}`}
+            title={platformRemix ? PLATFORM_REMIX_WORDS.withRecipeHint : undefined}
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-amber-300/20 bg-amber-400/[0.08] px-4 text-xs font-extrabold text-amber-100 transition hover:border-amber-300/35"
           >
-            <LockKeyhole className="h-4 w-4" aria-hidden="true" data-remix-lock />
-            {`Remix · ${lockedRemix.priceLabel}`}
+            <LockKeyhole className="h-4 w-4 shrink-0" aria-hidden="true" data-remix-lock />
+            {platformRemix
+              ? <>{platformWords(PLATFORM_REMIX_WORDS.withRecipe(lockedRemix.priceLabel))}{platformArrowRoom}</>
+              : `Remix · ${lockedRemix.priceLabel}`}
           </a>
         ) : null}
         {/* A free recipe's pill takes the recipe and opens the remix: one click, nothing to pay for.
-            On a post made elsewhere it takes the recipe, and the pill then names the site its link opens. */}
+            On a post made elsewhere it says what it brings, a link, takes the recipe, and then names
+            the site that link opens. */}
         {lockedRemix?.access === 'free' ? (
           <button
             type="button"
@@ -310,12 +399,17 @@ export default function ShowcaseDetailEngagementRow({
             disabled={isRemixing}
             data-post-recipe-pitch={pitchMark}
             aria-label={platformRemix
-              ? `Get the free recipe of ${title}, with its remix link`
+              ? PLATFORM_REMIX_WORDS.withFreeRecipeSpoken(title)
               : `Get the free recipe and remix ${title}`}
-            className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60"
+            title={platformRemix ? PLATFORM_REMIX_WORDS.withRecipeHint : undefined}
+            // Told while the recipe is being taken: a spinner alone says nothing to a screen reader.
+            aria-busy={isRemixing || undefined}
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60"
           >
-            {isRemixing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4" aria-hidden="true" />}
-            {remixWords(` · ${lockedRemix.priceLabel}`)}
+            {isRemixing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            {platformRemix
+              ? <>{platformWords(PLATFORM_REMIX_WORDS.withRecipe(lockedRemix.priceLabel))}{platformArrowRoom}</>
+              : remixWords(` · ${lockedRemix.priceLabel}`)}
           </button>
         ) : null}
         {platformLink && !remixHeld && !creatorsOpenRemixMark ? (
@@ -330,25 +424,29 @@ export default function ShowcaseDetailEngagementRow({
             aria-label={PLATFORM_REMIX_WORDS.spoken(platformLink)}
             // The button says the platform's name; a mouse resting on it is shown the address.
             title={PLATFORM_REMIX_WORDS.opens(platformLink)}
+            // Used: what the press that took the recipe was told has been heard.
+            onClick={() => setTakenNotice(false)}
             data-platform-remix={platformLink.host}
-            className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
           >
-            <Repeat2 className="h-4 w-4" aria-hidden="true" />
-            {PLATFORM_REMIX_WORDS.on(platformLink)}
-            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {platformWords(PLATFORM_REMIX_WORDS.on(platformLink))}
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </a>
         ) : platformLinkInRecipe && !remixHeld && !creatorsOpenRemixMark ? (
-          // The same Remix, where its link is in the recipe and not one this button opens: it leads
-          // there, and rings the recipe so the press shows, as a paid recipe's locked Remix does.
+          // The same Remix, where its link is at an address this button will not name: it goes to
+          // that link in the recipe, and rings the recipe so the press shows, as a paid recipe's
+          // locked Remix does.
           <a
             ref={platformLinkRef}
             href="#recipe"
-            onClick={() => showRecipeJump()}
+            onClick={goToRecipeLink}
             data-platform-remix="in-recipe"
-            className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
           >
-            <Repeat2 className="h-4 w-4" aria-hidden="true" />
-            {PLATFORM_REMIX_WORDS.inRecipe}
+            <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {platformWords(PLATFORM_REMIX_WORDS.inRecipe)}
+            <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </a>
         ) : canRemix || creatorsOpenRemixMark ? (
           // Everyone's open Remix, or in the server's HTML the creator's alone. Dimmed only while a
@@ -360,12 +458,13 @@ export default function ShowcaseDetailEngagementRow({
             data-post-recipe-pitch={canRemix ? pitchMark : undefined}
             data-post-remix-owner={creatorsOpenRemixMark}
             data-post-remix-checking={readersHeldRemixMark}
-            className={`ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20${
+            className={`ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20${
               isRemixing ? ' opacity-60' : ''
             }`}
           >
-            {isRemixing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4" aria-hidden="true" />}
-            {remixWords()}
+            {isRemixing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            {/* A post made elsewhere's Remix while it waits for the recipe's read: as wide as the link it becomes. */}
+            {holdsPlatformWidth ? <>{platformWords(remixLabel)}{platformArrowRoom}</> : remixWords()}
           </button>
         ) : null}
         {/* The count opens the remixes posted from this post (owner, 2026-11-05). */}
@@ -415,13 +514,16 @@ export default function ShowcaseDetailEngagementRow({
           </span>
         ) : null}
       </div>
-      {remixError ? (
+      {shownError ? (
         <p role="alert" className="mt-1 pb-2 text-xs font-medium text-rose-300">
-          {remixError}
+          {shownError}
         </p>
-      ) : recipeTaken ? (
-        <p role="status" className="mt-1 pb-2 text-xs font-medium text-zinc-300">
-          {PLATFORM_REMIX_WORDS.recipeTaken(platformLink)}
+      ) : null}
+      {/* What a press that took the recipe did. The line is on the page before it has anything to
+          say, so a screen reader hears the words arrive, and they are the same on every picture. */}
+      {platformRemix ? (
+        <p role="status" className={shownNotice ? 'mt-1 pb-2 text-xs font-medium text-zinc-300' : 'sr-only'}>
+          {shownNotice ? PLATFORM_REMIX_WORDS.recipeTaken : ''}
         </p>
       ) : null}
     </div>

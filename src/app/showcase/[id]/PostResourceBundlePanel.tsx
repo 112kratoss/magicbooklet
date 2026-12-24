@@ -1161,7 +1161,9 @@ export default function PostResourceBundlePanel({
                 href={item.externalUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.08]"
+                // Where the post's Remix leads when it does not open this link itself (`goToRecipeLink`).
+                data-recipe-remix-link={item.type === 'remix_link' ? '' : undefined}
+                className="ui-focus-ring inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.08]"
               >
                 <ExternalLink className="h-4 w-4" />
                 {recipeLinkLabel(item.type)}

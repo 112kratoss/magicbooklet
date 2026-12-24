@@ -39,7 +39,8 @@ import PostRelativeTime from './PostRelativeTime';
 import PostResourceBundlePanel from './PostResourceBundlePanel';
 import { ownerFirstPaintRules } from './owner-first-paint';
 import { showRecipeJump } from './recipe-jump';
-import { buildRecipePanelProps, getPlatformRemixOffer, getRecipeRemixOffer } from './recipe-panel-props';
+import { buildRecipePanelProps, getPlatformRemixLabels,
+  getPlatformRemixOffer, getRecipeRemixOffer } from './recipe-panel-props';
 import ReportPostButton from './ReportPostButton';
 import ShowcaseDetailActions from './ShowcaseDetailActions';
 import ShowcaseDetailBackLink from './ShowcaseDetailBackLink';
@@ -477,20 +478,33 @@ export default function ShowcaseDetailBody({
   // back: open for whoever has the recipe, locked with the recipe's price for everyone else.
   // Only the post the server reads as media made elsewhere whose creator allows remixes
   // (`unsupported`): a creation post whose creation was deleted has no creation on its row either,
-  // and reads `none`, as one whose creator switched remixes off does (review of #1180).
+  // and reads `none`, as one whose creator switched remixes off does (review of #1180). A mature
+  // post made elsewhere reads `none` as well, so it has no such Remix, covered or revealed.
+  const madeElsewhere = !hasCreation && !project && pageRemix.remixCapability === 'unsupported';
   const platformOffer = getPlatformRemixOffer({
-    madeElsewhere: !hasCreation && !project && pageRemix.remixCapability === 'unsupported',
+    madeElsewhere,
     bundle,
     // The picture in view: a remix link can be for chosen pictures, as the recipe's panel shows it.
     mediaKey: creationItems[mediaIndex]?.mediaKey ?? null,
   });
   const platformRemix = platformOffer.remix;
+  // Everything that Remix can say on this post, so the row holds one width for it.
+  const platformRemixLabels = getPlatformRemixLabels({
+    madeElsewhere,
+    bundle,
+    mediaKeys: creationItems.flatMap((item) => (item.mediaKey ? [item.mediaKey] : [])),
+    madeWith: detail.sourceTool,
+  });
   // The creator's own, while the page still holds the recipe everyone else reads: theirs, never
   // offered to them, and its link comes only with their own read of it. Held, inert, until then,
   // and let go when that read fails: the recipe's panel then says so and offers Try again, and a
-  // Remix that took no press, at full colour, stood beside it for good (review of #1180).
+  // Remix that took no press, at full colour, stood beside it for good (review of #1180). A session
+  // check that has outlasted its deadline has failed nothing: the Remix goes on waiting for its
+  // answer as their Owner tools and a creation's Remix do (`creatorCheckOverdue`), where it went
+  // and came back, moving the row each time (second review of #1180).
   const platformRemixHeldForCreator = viewerIsCreator
-    && creatorHold === 'opening'
+    && creatorHold !== null
+    && !viewer.bundleReadFailed
     && (platformRemix?.kind === 'free-recipe' || platformRemix?.kind === 'paid-recipe');
   // Remix as it comes with a recipe this viewer has not got: a creation's, or a post made elsewhere's.
   const recipeRemixOffer = remixOffer.recipeRemix ?? (viewerIsCreator ? null : platformOffer.recipeRemix);
@@ -526,6 +540,7 @@ export default function ShowcaseDetailBody({
       creatorCanRemix={!project && (viewer.creatorRemix.canRemix || platformRemix !== null)}
       remixHeld={ownership === 'owner-checking' || remixWaitsForRead || platformRemixHeldForCreator}
       platformRemix={platformRemix}
+      platformRemixLabels={platformRemixLabels}
       onRecipeTaken={(taken) => {
         viewer.applyBundleAccess(taken);
         setRecipesTaken((count) => count + 1);

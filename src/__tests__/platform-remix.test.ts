@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_SOURCE_TOOLS } from '@/lib/source-tools';
 
 import {
+  likelyRemixSiteOf,
   PLATFORM_REMIX_WORDS,
   PLATFORM_SITES,
+  platformRemixLabel,
   platformRemixOf,
   readRemixLinkTarget,
-  remixLinkOfRecipe,
+  remixLinkOfPicture,
 } from '../../ugc-mobile/lib/platform-remix/platform-remix';
+import { knownSourceToolSlug } from '../../ugc-mobile/lib/source-tool-brand/source-tool-brand';
 
 describe('readRemixLinkTarget', () => {
   it('reads the site a link opens, whole and in small letters', () => {
@@ -82,21 +85,32 @@ describe('readRemixLinkTarget', () => {
       ['https://higgsfield.ai/s/EXAMPLE0000', 'Higgsfield', 'higgsfield'],
       ['https://www.higgsfield.ai/share/abc', 'Higgsfield', 'higgsfield'],
       ['https://app.runwayml.com/video-tools/x', 'Runway', 'runway'],
+      ['https://app.runway.com/video-tools/x', 'Runway', 'runway'],
       ['https://kling.ai/share/x', 'Kling AI', 'kling'],
-      ['https://dream-machine.lumalabs.ai/share/x', 'Luma Dream Machine', 'luma-dream-machine'],
+      ['https://app.klingai.com/share/x', 'Kling AI', 'kling'],
       ['https://www.krea.ai/s/x', 'Krea', 'krea'],
       ['https://suno.com/song/x', 'Suno', 'suno'],
       ['https://ideogram.ai/g/x', 'Ideogram', 'ideogram'],
       ['https://www.capcut.com/t/x', 'CapCut', 'capcut'],
       ['https://dreamina.capcut.com/x', 'Dreamina', 'dreamina'],
       ['https://firefly.adobe.com/x', 'Adobe Firefly', 'adobe-firefly'],
-      ['https://sora.chatgpt.com/p/x', 'Sora', 'sora'],
-      ['https://chatgpt.com/share/x', 'ChatGPT', 'openai-chatgpt'],
       ['https://someone.example.com/project', 'someone.example.com', null],
     ];
     for (const [url, site, platform] of sites) {
       expect(readRemixLinkTarget(url), url).toMatchObject({ site, platform });
     }
+  });
+
+  // Review of #1180, looked up 2026-12-24. Freepik became Magnific and its old address sends people
+  // there; only Luma's older site is its Dream Machine, and the product at its other addresses asks
+  // not to be called that. Each site says its own name, under the one tool's tile.
+  it('calls a tool\'s two sites by the name each goes by', () => {
+    expect(readRemixLinkTarget('https://www.magnific.com/x')).toMatchObject({ site: 'Magnific', platform: 'freepik' });
+    expect(readRemixLinkTarget('https://freepik.com/x')).toMatchObject({ site: 'Freepik', platform: 'freepik' });
+    expect(readRemixLinkTarget('https://dream-machine.lumalabs.ai/share/x'))
+      .toMatchObject({ site: 'Luma Dream Machine', platform: 'luma-dream-machine' });
+    expect(readRemixLinkTarget('https://app.lumalabs.ai/x')).toMatchObject({ site: 'Luma', platform: 'luma-dream-machine' });
+    expect(readRemixLinkTarget('https://lumalabs.ai/x')).toMatchObject({ site: 'Luma', platform: 'luma-dream-machine' });
   });
 
   it('names a platform only for a host that is its own: never a look-alike, a deeper name or another ending', () => {
@@ -107,7 +121,11 @@ describe('readRemixLinkTarget', () => {
       'https://higgsfield.xyz/x',
       'https://user.higgsfield.ai/x',
       'https://portfolio.adobe.com/x',
-      'https://evil.chatgpt.com/x',
+      // An "app." is a platform's only where it is written down: these never existed (review of
+      // #1180), and a name nobody answers at is the one a stranger takes over.
+      'https://app.higgsfield.ai/x',
+      'https://app.midjourney.com/x',
+      'https://app.pika.art/x',
     ]) {
       const target = readRemixLinkTarget(url);
       expect(target?.platform, url).toBeNull();
@@ -115,18 +133,89 @@ describe('readRemixLinkTarget', () => {
     }
   });
 
-  it('calls each platform what its Made with tile calls it, and gives no host to two of them', () => {
-    const catalog = new Map(FALLBACK_SOURCE_TOOLS.map((tool) => [tool.slug, tool.label]));
-    for (const platform of PLATFORM_SITES) {
-      expect(catalog.get(platform.slug), platform.slug).toBe(platform.name);
+  // Review of #1180: anyone can publish a page of their own at chatgpt.com/s/…, so "Remix on
+  // ChatGPT" lent the platform's name to a stranger's page. Its links read by their host. Sora
+  // closed in April 2026: a name for it could only be said of dead links.
+  it('gives no name to a host where strangers publish under the platform\'s own, nor to a closed one', () => {
+    for (const url of ['https://chatgpt.com/share/x', 'https://www.chatgpt.com/s/cb_x', 'https://evil.chatgpt.com/x',
+      'https://sora.chatgpt.com/p/x', 'https://sora.com/p/x']) {
+      const target = readRemixLinkTarget(url);
+      expect(target?.platform, url).toBeNull();
+      expect(target?.site, url).toBe(target?.host);
     }
-    const hosts = PLATFORM_SITES.flatMap((platform) => [
-      ...(platform.domains ?? []).flatMap((domain) => [domain, `www.${domain}`, `app.${domain}`]),
-      ...(platform.hosts ?? []),
-    ]);
+  });
+
+  // Review of #1180: a remix link to our own site drew "Remix on magicbooklet.com" in a new tab and
+  // was spoken "…, outside Magic Booklet". It is no Remix somewhere else: it stays the recipe's item.
+  it('reads no link to Magic Booklet itself', () => {
+    expect(readRemixLinkTarget('https://magicbooklet.com/showcase/abc')).toBeNull();
+    expect(readRemixLinkTarget('https://www.magicbooklet.com/showcase/abc')).toBeNull();
+    // Another site that only begins like ours is the host it is.
+    expect(readRemixLinkTarget('https://magicbooklet.com.evil.example/x')?.host).toBe('magicbooklet.com.evil.example');
+  });
+
+  it('calls each site by a name its tool goes by in the Made with catalog, and gives no host to two of them', () => {
+    const catalog = new Set(FALLBACK_SOURCE_TOOLS.map((tool) => tool.slug));
+    for (const site of PLATFORM_SITES) {
+      expect(catalog.has(site.slug), site.slug).toBe(true);
+      // The catalog's label for the tool, or a name its tile is known by ("Magnific", "Luma").
+      expect(knownSourceToolSlug({ label: site.name }), site.name).toBe(site.slug);
+    }
+    // A tool's first site is the one whose name is the catalog's own.
+    const labels = new Map(FALLBACK_SOURCE_TOOLS.map((tool) => [tool.slug, tool.label]));
+    for (const slug of new Set(PLATFORM_SITES.map((site) => site.slug))) {
+      expect(likelyRemixSiteOf(slug), slug).toBe(labels.get(slug));
+    }
+    // By the name a post stores too, whatever its letters' case; never a guess for a tool with no site.
+    expect(likelyRemixSiteOf('Kling AI')).toBe('Kling AI');
+    expect(likelyRemixSiteOf(' magnific ')).toBe('Magnific');
+    expect(likelyRemixSiteOf('not-a-tool')).toBeNull();
+    expect(likelyRemixSiteOf(null)).toBeNull();
+
+    const hosts = PLATFORM_SITES.flatMap((site) => site.hosts);
     expect(new Set(hosts).size).toBe(hosts.length);
     // Every one is an address the button reads, under the longest name it says.
     for (const host of hosts) expect(readRemixLinkTarget(`https://${host}/x`)?.host, host).toBe(host);
+  });
+
+  // The pattern's own promise (review of #1180: nothing held it): an address it accepts, a browser
+  // opens at the host the button names, or refuses to open at all. Never at another host.
+  it('names the host a browser\'s own reading names, for every address it accepts', () => {
+    let seed = 20261224;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed;
+    };
+    const pick = <T,>(choices: readonly T[]) => choices[next() % choices.length];
+    const pieces = ['higgsfield.ai', 'evil.example', 'a.b-c.example', 'xn--bcher-kva.example', 'xn--a.example', 'www.co.uk',
+      'user', 'pass', '@', ':', '/', '//', '\\', '?', '#', '%2e', '%40', '.', '..', '-', '8443', '99999', '0', 'x', ' ', '[::1]',
+      '127.0.0.1', 'HIGGSFIELD.AI', 'share/abc', '@creator'];
+    let accepted = 0;
+    let opened = 0;
+    for (let round = 0; round < 4000; round += 1) {
+      const length = 1 + (next() % 5);
+      let rest = '';
+      for (let index = 0; index < length; index += 1) rest += pick(pieces);
+      const value = `${pick(['https://', 'http://', 'HTTPS://'])}${rest}`;
+      const target = readRemixLinkTarget(value);
+      if (!target) continue;
+      accepted += 1;
+      let browserHost: string | null = null;
+      try {
+        browserHost = new URL(value).hostname;
+      } catch {
+        // Refused outright: a port past 65535 or a malformed "xn--" label. Nothing opens.
+      }
+      if (browserHost === null) continue;
+      opened += 1;
+      expect(browserHost, value).toBe(target.host);
+    }
+    // The sweep reaches addresses the pattern takes and a browser opens, not only refusals.
+    expect(accepted).toBeGreaterThan(200);
+    expect(opened).toBeGreaterThan(100);
+    // One it takes that a browser refuses, by name.
+    expect(readRemixLinkTarget('https://higgsfield.ai:99999/x')?.host).toBe('higgsfield.ai');
+    expect(() => new URL('https://higgsfield.ai:99999/x')).toThrow();
   });
 
   // Review of #1180: with the "www." taken off, "https://www.github.io/x" read "github.io" and
@@ -148,15 +237,20 @@ describe('readRemixLinkTarget', () => {
   });
 });
 
-describe('remixLinkOfRecipe', () => {
+describe('remixLinkOfPicture', () => {
+  const named = (host: string) => ({ kind: 'named', target: expect.objectContaining({ host }) });
+
   it('is the recipe\'s first remix link that reads', () => {
-    expect(remixLinkOfRecipe([
+    expect(remixLinkOfPicture([
       { type: 'prompt', externalUrl: null },
       { type: 'external_link', externalUrl: 'https://docs.example.com/guide' },
       { type: 'remix_link', externalUrl: 'not a link' },
       { type: 'remix_link', externalUrl: 'https://higgsfield.ai/share/abc' },
       { type: 'remix_link', externalUrl: 'https://midjourney.com/jobs/1' },
-    ])).toMatchObject({ url: 'https://higgsfield.ai/share/abc', host: 'higgsfield.ai' });
+    ])).toEqual({
+      kind: 'named',
+      target: expect.objectContaining({ url: 'https://higgsfield.ai/share/abc', host: 'higgsfield.ai' }),
+    });
   });
 
   // Review of #1180: the composer lets a remix link apply to chosen pictures, and the recipe's
@@ -167,35 +261,88 @@ describe('remixLinkOfRecipe', () => {
       { type: 'remix_link', externalUrl: 'https://whole.example.com/w', scope: { kind: 'all' } },
       { type: 'remix_link', externalUrl: 'https://three.example.com/c', scope: { kind: 'media', mediaKeys: ['media-3'] } },
     ];
-    expect(remixLinkOfRecipe(items, 'media-1')?.host).toBe('one.example.com');
-    expect(remixLinkOfRecipe(items, 'media-3')?.host).toBe('three.example.com');
+    expect(remixLinkOfPicture(items, 'media-1')).toEqual(named('one.example.com'));
+    expect(remixLinkOfPicture(items, 'media-3')).toEqual(named('three.example.com'));
     // A picture with no link of its own gets the whole post's.
-    expect(remixLinkOfRecipe(items, 'media-2')?.host).toBe('whole.example.com');
+    expect(remixLinkOfPicture(items, 'media-2')).toEqual(named('whole.example.com'));
     // With no picture named, the whole post's.
-    expect(remixLinkOfRecipe(items)?.host).toBe('whole.example.com');
-    expect(remixLinkOfRecipe(items, null)?.host).toBe('whole.example.com');
+    expect(remixLinkOfPicture(items)).toEqual(named('whole.example.com'));
+    expect(remixLinkOfPicture(items, null)).toEqual(named('whole.example.com'));
   });
 
   it('never opens another picture\'s link, and reads a scope that names no picture as the whole post\'s', () => {
     const scoped = [
       { type: 'remix_link', externalUrl: 'https://one.example.com/a', scope: { kind: 'media', mediaKeys: ['media-1'] } },
     ];
-    expect(remixLinkOfRecipe(scoped, 'media-2')).toBeNull();
+    expect(remixLinkOfPicture(scoped, 'media-2')).toBeNull();
     // Where the page names no picture, a post's only link is the one there is.
-    expect(remixLinkOfRecipe(scoped)?.host).toBe('one.example.com');
-    expect(remixLinkOfRecipe([
+    expect(remixLinkOfPicture(scoped)).toEqual(named('one.example.com'));
+    expect(remixLinkOfPicture([
       { type: 'remix_link', externalUrl: 'https://whole.example.com/w', scope: { kind: 'media', mediaKeys: [] } },
-    ], 'media-2')?.host).toBe('whole.example.com');
-    expect(remixLinkOfRecipe([
+    ], 'media-2')).toEqual(named('whole.example.com'));
+    expect(remixLinkOfPicture([
       { type: 'remix_link', externalUrl: 'https://whole.example.com/w', scope: null },
-    ], 'media-2')?.host).toBe('whole.example.com');
+    ], 'media-2')).toEqual(named('whole.example.com'));
+  });
+
+  // Review of #1180: a link the button could not name was passed over before its picture was looked
+  // at, so on a picture with a link of its own at such an address the button opened the whole
+  // post's, which is not the one that picture was given, and said nothing of the picture's.
+  it('keeps a picture\'s own link first, where the button will not name it too', () => {
+    const items = [
+      { type: 'remix_link', externalUrl: 'https://192.168.1.10/a', scope: { kind: 'media', mediaKeys: ['media-1'] } },
+      { type: 'remix_link', externalUrl: 'https://whole.example.com/w', scope: { kind: 'all' } },
+    ];
+    expect(remixLinkOfPicture(items, 'media-1')).toEqual({ kind: 'unnamed' });
+    expect(remixLinkOfPicture(items, 'media-2')).toEqual(named('whole.example.com'));
+    // Of a picture's two links, the one the button names.
+    expect(remixLinkOfPicture([
+      ...items,
+      { type: 'remix_link', externalUrl: 'https://one.example.com/a', scope: { kind: 'media', mediaKeys: ['media-1'] } },
+    ], 'media-1')).toEqual(named('one.example.com'));
+    // A whole post's only link at such an address is in the recipe, on every picture.
+    expect(remixLinkOfPicture([{ type: 'remix_link', externalUrl: 'https://192.168.1.10/a' }], 'media-2')).toEqual({ kind: 'unnamed' });
+    expect(remixLinkOfPicture([{ type: 'remix_link', externalUrl: 'https://192.168.1.10/a' }])).toEqual({ kind: 'unnamed' });
+  });
+
+  // Review of #1180: the recipe's panel shows a card under its own pictures first, and an item only
+  // narrows that. Read by the item's scope alone, a link with none of its own in a card for picture
+  // 1 was opened on picture 2, where the panel does not show it.
+  it('reads a link\'s pictures as the panel does: its card\'s first, then its own', () => {
+    const inCardForOne = [{
+      type: 'remix_link',
+      externalUrl: 'https://one.example.com/a',
+      scope: { kind: 'all' },
+      cardScope: { kind: 'media', mediaKeys: ['media-1'] },
+    }];
+    expect(remixLinkOfPicture(inCardForOne, 'media-1')).toEqual(named('one.example.com'));
+    expect(remixLinkOfPicture(inCardForOne, 'media-2')).toBeNull();
+    // An item narrows its card: for picture 2 alone, in a card for pictures 1 and 2.
+    const narrowed = [{
+      type: 'remix_link',
+      externalUrl: 'https://two.example.com/b',
+      scope: { kind: 'media', mediaKeys: ['media-2'] },
+      cardScope: { kind: 'media', mediaKeys: ['media-1', 'media-2'] },
+    }];
+    expect(remixLinkOfPicture(narrowed, 'media-2')).toEqual(named('two.example.com'));
+    expect(remixLinkOfPicture(narrowed, 'media-1')).toBeNull();
+    // A card and an item that name different pictures: shown under neither.
+    const neither = [{
+      type: 'remix_link',
+      externalUrl: 'https://none.example.com/n',
+      scope: { kind: 'media', mediaKeys: ['media-2'] },
+      cardScope: { kind: 'media', mediaKeys: ['media-1'] },
+    }];
+    expect(remixLinkOfPicture(neither, 'media-1')).toBeNull();
+    expect(remixLinkOfPicture(neither, 'media-2')).toBeNull();
   });
 
   it('is none where the recipe holds no remix link', () => {
-    expect(remixLinkOfRecipe(null)).toBeNull();
-    expect(remixLinkOfRecipe([])).toBeNull();
-    expect(remixLinkOfRecipe([{ type: 'external_link', externalUrl: 'https://higgsfield.ai/share/abc' }])).toBeNull();
-    expect(remixLinkOfRecipe([{ type: 'remix_link' }])).toBeNull();
+    expect(remixLinkOfPicture(null)).toBeNull();
+    expect(remixLinkOfPicture([])).toBeNull();
+    expect(remixLinkOfPicture([{ type: 'external_link', externalUrl: 'https://higgsfield.ai/share/abc' }])).toBeNull();
+    expect(remixLinkOfPicture([{ type: 'remix_link' }])).toBeNull();
+    expect(remixLinkOfPicture([{ type: 'remix_link', externalUrl: '  ' }])).toBeNull();
   });
 });
 
@@ -218,16 +365,39 @@ describe('platformRemixOf', () => {
     })?.kind).toBe('open');
   });
 
-  it('opens the link of the picture in view', () => {
-    const items = [
-      { type: 'remix_link', externalUrl: 'https://one.example.com/a', scope: { kind: 'media', mediaKeys: ['media-1'] } },
-      { type: 'remix_link', externalUrl: 'https://two.example.com/b', scope: { kind: 'media', mediaKeys: ['media-2'] } },
-    ];
-    const held = { ...recipe, viewerHasIt: true, items };
+  const perPicture = [
+    { type: 'remix_link', externalUrl: 'https://one.example.com/a', scope: { kind: 'media', mediaKeys: ['media-1'] } },
+    { type: 'remix_link', externalUrl: 'https://two.example.com/b', scope: { kind: 'media', mediaKeys: ['media-2'] } },
+  ];
+
+  it('opens the link of the picture in view, and is none on a picture no link is for', () => {
+    const held = { ...recipe, viewerHasIt: true, items: perPicture };
     expect(platformRemixOf({ madeElsewhere: true, recipe: held, mediaKey: 'media-2' })).toMatchObject({ kind: 'open', host: 'two.example.com' });
     expect(platformRemixOf({ madeElsewhere: true, recipe: held, mediaKey: 'media-1' })).toMatchObject({ kind: 'open', host: 'one.example.com' });
-    // A picture none of the links is for: the links are in the recipe, under their own pictures.
-    expect(platformRemixOf({ madeElsewhere: true, recipe: held, mediaKey: 'media-3' })).toEqual({ kind: 'in-recipe' });
+    expect(platformRemixOf({ madeElsewhere: true, recipe: held, mediaKey: 'media-3' })).toBeNull();
+  });
+
+  // Review of #1180: a viewer without the recipe was offered the Remix on every picture, wherever
+  // the recipe counted a remix link. On picture 3 they bought "Remix" for a link that was picture
+  // 1's. Everyone is told which pictures an item is for, so the offer follows the picture: the same
+  // pictures have a Remix before the recipe is had and after.
+  it('is offered with the recipe only on a picture a link is for', () => {
+    const preview = perPicture.map(({ type, scope }) => ({ type, scope }));
+    for (const accessMode of ['free', 'paid'] as const) {
+      const offered = { ...recipe, accessMode, preview, remixLinkCount: 2 };
+      const kind = accessMode === 'free' ? 'free-recipe' : 'paid-recipe';
+      expect(platformRemixOf({ madeElsewhere: true, recipe: offered, mediaKey: 'media-1' })).toEqual({ kind });
+      expect(platformRemixOf({ madeElsewhere: true, recipe: offered, mediaKey: 'media-2' })).toEqual({ kind });
+      expect(platformRemixOf({ madeElsewhere: true, recipe: offered, mediaKey: 'media-3' })).toBeNull();
+      // A page that names no picture offers what the recipe holds.
+      expect(platformRemixOf({ madeElsewhere: true, recipe: offered })).toEqual({ kind });
+    }
+    // A link for the whole post is every picture's.
+    const whole = { ...recipe, preview: [{ type: 'remix_link', scope: { kind: 'all' } }] };
+    expect(platformRemixOf({ madeElsewhere: true, recipe: whole, mediaKey: 'media-3' })).toEqual({ kind: 'free-recipe' });
+    // Other kinds of item offer nothing, whatever the count says.
+    const none = { ...recipe, preview: [{ type: 'external_link', scope: { kind: 'all' } }] };
+    expect(platformRemixOf({ madeElsewhere: true, recipe: none, mediaKey: 'media-1' })).toBeNull();
   });
 
   // Review of #1180: the Remix was offered with the recipe wherever the recipe counted a remix link,
@@ -235,12 +405,27 @@ describe('platformRemixOf', () => {
   // credits" and the Remix went: the link, at an address with a bare number or a name too long,
   // was only an item of the recipe. It leads there now.
   it('leads to the recipe where the viewer has it and its link is one the button will not name', () => {
-    for (const externalUrl of ['https://192.168.1.10/x', 'https://user@higgsfield.ai/x', `https://${'a'.repeat(60)}.example.com/x`, 'https://hіggsfield.ai/x']) {
+    for (const externalUrl of ['https://192.168.1.10/x', 'https://user@higgsfield.ai/x', `https://${'a'.repeat(60)}.example.com/x`,
+      'https://hіggsfield.ai/x', 'https://magicbooklet.com/showcase/abc']) {
       expect(platformRemixOf({
         madeElsewhere: true,
         recipe: { ...recipe, accessMode: 'paid', viewerHasIt: true, items: [{ type: 'remix_link', externalUrl }] },
       }), externalUrl).toEqual({ kind: 'in-recipe' });
     }
+  });
+
+  // Review of #1180: only the recipe as it now stands was read. A buyer whose creator later took
+  // the link out lost the Remix they bought, though the version they hold, which the recipe's panel
+  // still shows them, has it.
+  it('keeps the Remix of the version the viewer took, where the recipe has since lost its link', () => {
+    const bought = { ...recipe, accessMode: 'paid' as const, viewerHasIt: true, items: [{ type: 'prompt' }], takenItems: [link] };
+    expect(platformRemixOf({ madeElsewhere: true, recipe: bought })).toMatchObject({ kind: 'open', host: 'higgsfield.ai' });
+    // The recipe as it stands comes first.
+    expect(platformRemixOf({
+      madeElsewhere: true,
+      recipe: { ...bought, items: [{ type: 'remix_link', externalUrl: 'https://kling.ai/share/new' }] },
+    })).toMatchObject({ kind: 'open', host: 'kling.ai' });
+    expect(platformRemixOf({ madeElsewhere: true, recipe: { ...bought, takenItems: null } })).toBeNull();
   });
 
   it('reads the link at the press where a list knows only that the recipe is theirs', () => {
@@ -253,7 +438,7 @@ describe('platformRemixOf', () => {
   });
 
   it('is never read from items a viewer without the recipe was somehow sent', () => {
-    expect(platformRemixOf({ madeElsewhere: true, recipe: { ...recipe, items: [link] } })).toEqual({ kind: 'free-recipe' });
+    expect(platformRemixOf({ madeElsewhere: true, recipe: { ...recipe, items: [link], takenItems: [link] } })).toEqual({ kind: 'free-recipe' });
   });
 
   it('is none on any other post, and where the recipe holds no remix link', () => {
@@ -286,9 +471,32 @@ describe('PLATFORM_REMIX_WORDS', () => {
     expect(PLATFORM_REMIX_WORDS.opens(higgsfield)).toBe('Opens higgsfield.ai in a new tab');
   });
 
-  it('says what a press that took the free recipe did, and what the button is now', () => {
-    expect(PLATFORM_REMIX_WORDS.recipeTaken(higgsfield)).toBe('The recipe is yours. Remix on Higgsfield opens its link.');
-    expect(PLATFORM_REMIX_WORDS.recipeTaken(null)).toBe('The recipe is yours.');
-    expect(PLATFORM_REMIX_WORDS.inRecipe).toBe('Remix link in the recipe');
+  // Review of #1180: "Remix · Free" and "Remix · 900 credits" are a creation's words, where the one
+  // press starts a remix here. On a post made elsewhere the press comes to a link out, and nothing
+  // said so before the recipe was taken or paid for.
+  it('says a link is what comes with the recipe, before it is taken or paid for', () => {
+    expect(PLATFORM_REMIX_WORDS.withRecipe('Free')).toBe('Remix link · Free');
+    expect(PLATFORM_REMIX_WORDS.withRecipe('900 credits')).toBe('Remix link · 900 credits');
+    // What is spoken begins with the words on the button, so a voice command that says them finds it.
+    expect(PLATFORM_REMIX_WORDS.withFreeRecipeSpoken('Night street'))
+      .toBe('Remix link · Free. Gets the free recipe of Night street, which holds a link to remix it on another site');
+    expect(PLATFORM_REMIX_WORDS.withPaidRecipeSpoken('Night street', '900 credits'))
+      .toBe('Remix link · 900 credits. Goes to the recipe of Night street, which holds a link to remix it on another site');
+  });
+
+  it('says what a press that took the free recipe did, in words that do not change with the picture', () => {
+    expect(PLATFORM_REMIX_WORDS.recipeTaken).toBe('The recipe is yours.');
+    expect(PLATFORM_REMIX_WORDS.recipeTakenUnread).toBe('The recipe is yours, but it could not be opened here. Try again.');
+    // An action, where "Remix link in the recipe" read as a note.
+    expect(PLATFORM_REMIX_WORDS.inRecipe).toBe('Go to remix link');
+  });
+
+  it('gives every state of the button its words, for a page that holds one width for them all', () => {
+    expect(platformRemixLabel({ kind: 'open', url: 'https://higgsfield.ai/x', platform: 'higgsfield', ...higgsfield })).toBe('Remix on Higgsfield');
+    expect(platformRemixLabel({ kind: 'in-recipe' })).toBe('Go to remix link');
+    expect(platformRemixLabel({ kind: 'free-recipe' }, 'Free')).toBe('Remix link · Free');
+    expect(platformRemixLabel({ kind: 'paid-recipe' }, '900 credits')).toBe('Remix link · 900 credits');
+    expect(platformRemixLabel({ kind: 'read' })).toBeNull();
+    expect(platformRemixLabel(null)).toBeNull();
   });
 });

@@ -1,12 +1,16 @@
 import { getPostFeedRemixAccess } from '@/lib/post-feed-presentation';
-import type { PostRemixCapability, PostRemixTarget } from '@/lib/post-resource-bundles';
+import type { PostRemixCapability, PostRemixTarget, PostResourceBundleResources } from '@/lib/post-resource-bundles';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import { formatRecipeCreditPrice } from '@/lib/showcase-asset-labels';
 
 import {
+  likelyRemixSiteOf,
+  PLATFORM_REMIX_WORDS,
+  platformRemixLabel,
   platformRemixOf,
   type PlatformRemix,
+  type RemixLinkRecipeItem,
 } from '../../../../ugc-mobile/lib/platform-remix/platform-remix';
 
 import type { BundleRefreshPayload, PostResourceBundlePanelProps } from './PostResourceBundlePanel';
@@ -37,8 +41,9 @@ export interface RecipeRemixOffer {
  * Whether a post's Remix comes with its recipe, and how the post page offers
  * it to this viewer: open, or locked behind the recipe with its price ("Remix
  * · 900 credits", "Remix · Free"), as the feed's card offers it
- * (`getPostFeedRemixAccess`). A post with no creation has no Remix, so its
- * recipe neither names nor offers one (owner, 2026-11-17).
+ * (`getPostFeedRemixAccess`). A post with no creation has no Remix of ours, so
+ * its recipe neither names nor offers one (owner, 2026-11-17); a post made
+ * elsewhere's Remix is its recipe's link out (`getPlatformRemixOffer`).
  */
 export function getRecipeRemixOffer(post: {
   /** The post's creation, the only thing a Remix starts from. */
@@ -71,55 +76,110 @@ export interface PlatformRemixOffer {
   remix: PlatformRemix | null;
   /** It comes with a recipe this viewer has not got: the row draws it locked, with the price. */
   recipeRemix: RecipeRemixOffer['recipeRemix'];
+  /** What the row's button says of it, for the width the page holds; null where it says nothing. */
+  label: string | null;
+}
+
+/** What the rule reads of a recipe's contents: its items, and the cards they sit in. */
+type RecipeLinkSource = Pick<PostResourceBundleResources, 'items' | 'sections'>;
+
+/** A recipe's items as the rule reads them, each with the pictures its card is for. */
+function remixLinkItemsOf(resources: RecipeLinkSource | null | undefined): RemixLinkRecipeItem[] {
+  const cardScopes = new Map((resources?.sections ?? []).map((section) => [section.id, section.scope]));
+  return (resources?.items ?? []).map((item) => ({
+    type: item.type,
+    externalUrl: item.externalUrl,
+    scope: item.scope,
+    cardScope: item.sectionId ? cardScopes.get(item.sectionId) : undefined,
+  }));
+}
+
+/** What `getPlatformRemixOffer` reads of a post. */
+export interface PlatformRemixPost {
+  /**
+   * The post is media made elsewhere whose creator allows remixes: the one the server reads as
+   * `remixCapability: 'unsupported'`. "No creation on the row" is not it: a creation post has none
+   * once its creation is deleted, and reads `none`, as a post whose creator switched remixes off
+   * does (review of #1180). A mature post made elsewhere reads `none` too.
+   */
+  madeElsewhere: boolean;
+  bundle: Pick<
+    PostResourceBundleDetail,
+    'status' | 'retiredAt' | 'accessMode' | 'priceUsdCents' | 'viewerCanAccess' | 'viewerIsOwner' | 'lockedPreview'
+  > & {
+    resources: RecipeLinkSource | null;
+    purchasedRevision: { resources: RecipeLinkSource } | null;
+  } | null;
 }
 
 /**
  * The Remix of a post made elsewhere (owner, 2026-12-24; `lib/platform-remix`): its recipe's remix
  * link, which opens the platform that made it. The link is the recipe's, so it is offered as a
  * creation's Remix is where the recipe holds it back: open for whoever has the recipe, and for
- * everyone else locked with the recipe's price, "Remix · Free" or "Remix · 900 credits". A viewer
- * without the recipe is sent no link, only the count of them (`lockedPreview.itemCounts`).
+ * everyone else locked with the recipe's price, "Remix link · Free" or "Remix link · 900 credits".
+ * A viewer without the recipe is sent no link, only which pictures one is for
+ * (`lockedPreview.itemPreviews`), so the Remix is offered on those pictures and no other.
  */
-export function getPlatformRemixOffer(post: {
-  /**
-   * The post is media made elsewhere whose creator allows remixes: the one the server reads as
-   * `remixCapability: 'unsupported'`. "No creation on the row" is not it: a creation post has none
-   * once its creation is deleted, and reads `none`, as a post whose creator switched remixes off
-   * does (review of #1180).
-   */
-  madeElsewhere: boolean;
-  bundle: Pick<
-    PostResourceBundleDetail,
-    'accessMode' | 'priceUsdCents' | 'viewerCanAccess' | 'viewerIsOwner' | 'lockedPreview'
-  > & { resources: Pick<NonNullable<PostResourceBundleDetail['resources']>, 'items'> | null } | null;
+export function getPlatformRemixOffer(post: PlatformRemixPost & {
   /** The picture in view: a remix link for another picture is never the one opened. */
   mediaKey?: string | null;
 }): PlatformRemixOffer {
   const { bundle } = post;
-  const viewerHasIt = Boolean(bundle && (bundle.viewerCanAccess || bundle.viewerIsOwner));
+  // The creator's own recipe is a Remix only while it is one for everyone else: a recipe not yet
+  // out, or one they have withdrawn, gave them a named link on a post that offers none (review of
+  // #1180). Whoever took the recipe keeps theirs, whatever became of it.
+  const offeredToAnyone = Boolean(bundle && bundle.status === 'published' && !bundle.retiredAt);
+  const viewerHasIt = Boolean(bundle && (bundle.viewerIsOwner ? offeredToAnyone : bundle.viewerCanAccess));
   const remix = platformRemixOf({
-    madeElsewhere: post.madeElsewhere,
+    madeElsewhere: post.madeElsewhere && Boolean(bundle && (!bundle.viewerIsOwner || offeredToAnyone)),
     mediaKey: post.mediaKey,
     recipe: bundle
       ? {
           accessMode: bundle.accessMode === 'free' ? 'free' : 'paid',
           viewerHasIt,
-          items: viewerHasIt ? bundle.resources?.items ?? [] : null,
+          items: viewerHasIt ? remixLinkItemsOf(bundle.resources) : null,
+          // A buyer holds the version they bought, which the panel shows them beside the newer one.
+          takenItems: viewerHasIt && !bundle.viewerIsOwner && bundle.purchasedRevision
+            ? remixLinkItemsOf(bundle.purchasedRevision.resources)
+            : null,
+          preview: bundle.lockedPreview?.itemPreviews?.map((item) => ({ type: item.type, scope: item.scope })) ?? null,
           remixLinkCount: bundle.lockedPreview?.itemCounts?.remix_link ?? 0,
         }
       : null,
   });
+  const recipeRemix: PlatformRemixOffer['recipeRemix'] = !bundle
+    ? null
+    : remix?.kind === 'paid-recipe'
+      ? { access: 'paid', priceLabel: formatRecipeCreditPrice(bundle.priceUsdCents) }
+      : remix?.kind === 'free-recipe'
+        ? { access: 'free', priceLabel: 'Free' }
+        : null;
 
-  return {
-    remix,
-    recipeRemix: !bundle
-      ? null
-      : remix?.kind === 'paid-recipe'
-        ? { access: 'paid', priceLabel: formatRecipeCreditPrice(bundle.priceUsdCents) }
-        : remix?.kind === 'free-recipe'
-          ? { access: 'free', priceLabel: 'Free' }
-          : null,
-  };
+  return { remix, recipeRemix, label: platformRemixLabel(remix, recipeRemix?.priceLabel) };
+}
+
+/**
+ * Everything the row's Remix can say on a post made elsewhere, for this viewer: on each of its
+ * pictures, and, before a link is read, the name the button is likely to say (the site of the tool
+ * the post names, `likelyRemixSiteOf`). The row draws its Remix as wide as the longest, so Save,
+ * Comment and Share do not move when a reader's own read of the recipe brings the link, nor when
+ * the picture in view changes (review of #1180: they moved about 109 px, and a press on Save as
+ * the read landed fell on the link out). Empty where the post has no such Remix.
+ */
+export function getPlatformRemixLabels(post: PlatformRemixPost & {
+  /** The post's pictures, by key; none where the page shows one picture or knows none. */
+  mediaKeys: readonly string[];
+  /** The tool the post says it was made with (`sourceTool`). Room is held for its site's name, never words. */
+  madeWith?: string | null;
+}): string[] {
+  const pictures: Array<string | null> = post.mediaKeys.length > 0 ? [...post.mediaKeys] : [null];
+  const said = pictures.flatMap((mediaKey) => {
+    const { label } = getPlatformRemixOffer({ madeElsewhere: post.madeElsewhere, bundle: post.bundle, mediaKey });
+    return label ? [label] : [];
+  });
+  if (said.length === 0) return [];
+  const likelySite = likelyRemixSiteOf(post.madeWith);
+  return [...new Set([...said, ...(likelySite ? [PLATFORM_REMIX_WORDS.on({ site: likelySite })] : [])])];
 }
 
 /** The recipe as the viewer now has it, after the panel or a project's shot took it or read it again. */
