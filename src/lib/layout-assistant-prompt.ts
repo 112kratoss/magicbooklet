@@ -120,7 +120,7 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'ANSWER',
     'Answer with one JSON object and nothing else: {"reply": "...", "ops": [...]}.',
     '- reply: one or two short plain sentences to the creator, in the language they wrote in, saying what you did, or why you did nothing. No markdown, no JSON, no ids.',
-    `- ops: the operations, in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {"op": name, ...its fields}. An empty list when the creator only asks a question, or when what they ask cannot be done here.`,
+    `- ops: the operations, in order, at most ${LAYOUT_LIMITS.opsPerBatch} and at most ${LAYOUT_LIMITS.fightsPerBatch} fights, each {"op": name, ...its fields}. An empty list when the creator only asks a question, or when what they ask cannot be done here.`,
     'Where the form you must answer in has "ops_json" in place of "ops", it is that same list written out as a JSON string: always a JSON array, "[]" for no operations and "[{...}]" for one, never a bare object and never an object around the list.',
     'A batch applies whole or not at all: one refused operation undoes the others. A field that is not listed for an operation is refused, and so is an id that is not in the lists below or in LAYOUT. Send what the request needs and leave what is already right as it is.',
     '',

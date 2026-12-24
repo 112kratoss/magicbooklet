@@ -64,7 +64,7 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { directFight, type FightMark } from './layout-fight';
+import { directFight, fightPace, type FightMark } from './layout-fight';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
@@ -525,13 +525,14 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
   const plan = planFightRoutine(routine);
   if (!plan.ok) {
     if (plan.reason === 'too_many') throw new ApplyError(plan.message, 'hitsPerSecond');
+    if (plan.reason === 'unequal') throw new ApplyError(plan.message, 'entityIds');
     throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
   }
   for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
   return plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
 }
 
-/** Half of how far apart two start, metres; and how far from a hero the others do. */
+/** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
 const FIGHT_HALF_M = 0.6;
 const FIGHT_RING_M = 1.9;
 
@@ -585,17 +586,18 @@ function choreographFight(
   const at = people.map((entity) => entity.transform.position);
   const middle = { x: at.reduce((sum, p) => sum + p.x, 0) / at.length, z: at.reduce((sum, p) => sum + p.z, 0) / at.length };
   const two = people.length === 2;
+  const largest = Math.max(...people.map((entity) => entity.transform.scale));
   const spots = at.map((p, i) => {
     const far = Math.hypot(p.x - middle.x, p.z - middle.z);
     // One who stands on the middle itself has no side of it: they are given one.
     const way = far > 0.05 ? { x: (p.x - middle.x) / far, z: (p.z - middle.z) / far } : { x: Math.cos(i * 2.4), z: Math.sin(i * 2.4) };
-    const out = two ? FIGHT_HALF_M : i === 0 ? 0 : FIGHT_RING_M;
+    const out = (two ? FIGHT_HALF_M : i === 0 ? 0 : FIGHT_RING_M) * largest;
     return { x: middle.x + way.x * out, z: middle.z + way.z * out };
   });
   const away = at.map((p, i) => Math.hypot(p.x - spots[i]!.x, p.z - spots[i]!.z));
   const farthest = Math.max(...away);
   // Three quarters of a run, and a moment to stop in.
-  const startS = farthest <= 1 ? 0 : Math.max(...away.map((far, i) => far / (layoutRunSpeed(people[i]!.assetId) * 0.7))) + 0.3;
+  const startS = farthest <= largest ? 0 : Math.max(...away.map((far, i) => far / (layoutRunSpeed(people[i]!.assetId) * fightPace(people[i]!.transform.scale) * 0.7))) + 0.3;
   if (startS > shot.duration - 1) {
     throw new ApplyError(
       `"${people[away.indexOf(farthest)]!.id}" is too far from the fight (${Math.round(farthest)} m) to reach it before the shot ends at ${shot.duration} s; move it closer or lengthen the shot`,

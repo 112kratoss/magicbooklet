@@ -929,9 +929,14 @@ order by created_at desc;
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **Two pairs in one `perform_fight` are two fights.** Whoever is joined by a beat is one group, and
+  each group keeps to the place it began in. Distances and speeds go with the fighters' scale, so
+  people of any one size can fight; two whose heights differ more than three times are refused once
+  (`beats.0.on`). A batch sets at most four fights (`fights_per_edit` in the overview's limits).
 - **A fight with beats that come too early is refused once, with all of them.** Each is an error of
   its own (`beats.7.atS`) with the time it can come, and the times go together: sent again with
-  every one of them, the fight is taken, because the server tried it. A move has its own time to
+  every one of them, the fight is taken, because the server tried it (where there was more to
+  change than its 60 tries, the first error says that another beat may be refused again). A move has its own time to
   recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the operation's notes give the rule
   in plain numbers, and `layout-fight.test.ts` holds the notes to the code. A fight with more in it
   than a track holds is refused at `beats`, with how many of them fit. One batch sets at most four

@@ -157,6 +157,7 @@ export function layoutCatalogueOverview() {
     },
     limits: {
       operations_per_edit: LAYOUT_LIMITS.opsPerBatch,
+      fights_per_edit: LAYOUT_LIMITS.fightsPerBatch,
       scenes: LAYOUT_LIMITS.scenes,
       shots_per_scene: LAYOUT_LIMITS.shotsPerScene,
       entities_per_scene: LAYOUT_LIMITS.entitiesPerScene,
@@ -185,7 +186,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
   perform_fight: [
     `atS is the moment of contact, not the start of the move. outcome is lands unless you say. Without at a move goes to ${USUAL_PLACES}.`,
-    'Any two beats with the same fighter in them: 0.5 s apart is enough, 0.7 s after one of their own high, side, roundhouse or spinning kicks or low_sweep, or after they staggered, ducked or dodged; 2.2 s after they are knocked_down, which they get up from only for a later beat. The first beat: from 0.5 s. Place them 1 to 2 m apart; one who stands farther runs in first. Beats that come too early are refused, each with a time that works.',
+    'Any two beats with the same fighter in them: 0.5 s apart is enough, 0.7 s after one of their own high, side, roundhouse or spinning kicks or low_sweep, or after they staggered, ducked or dodged; 2.2 s after they are knocked_down, which they get up from only for a later beat. The first beat: from 0.5 s. Place them 1 to 2 m apart; one who stands farther runs in first. Two pairs in one shot fight each in its own place. Beats that come too early are refused, each with a time that works.',
     'It replaces the whole fight of everyone named: to change one beat send them all, as FIGHT in the report lists them, and all of a person\'s beats in one perform_fight.',
   ],
   set_camera: [AIM_NOTE],

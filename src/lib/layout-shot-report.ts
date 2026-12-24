@@ -465,6 +465,8 @@ export function buildLayoutShotReport(
     .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
     .sort((a, b) => a.t - b.t);
   const fighting = new Set(hits.flatMap((hit) => [hit.by, hit.on]));
+  /** A giant in a fight is driven back as far, for its size, as anyone is, and as quickly. */
+  const reels = (entity: Entity): number => (fighting.has(entity.id) ? Math.max(1, entity.transform.scale) : 1);
   // A person and the seat they come to sit or lie on. Their boxes meet on the way to it, before
   // the gait says so, and that is what sitting down is.
   const seatedPairs = new Set<string>();
@@ -539,7 +541,7 @@ export function buildLayoutShotReport(
       if (carried(e)) {
         // Judged as its vehicle is, by the vehicle's own entry.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
-        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor;
+        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
       } else if (!layoutMovesByGait(e.assetId)) {
         const top = topDrivingSpeed(e.assetId);
@@ -569,7 +571,7 @@ export function buildLayoutShotReport(
         }
         if (overlapSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.min(1, (a.transform.scale + b.transform.scale) / 2) : boxesOverlap(ba, bb, 0.85);
+        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, 0.85);
         if (meet) overlapSeen.set(k, t);
       }
     }
@@ -682,7 +684,7 @@ export function buildLayoutShotReport(
       return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
     };
     const by = blowMissesBy(posed(hit.by), posed(hit.on), hit);
-    if (by <= BLOW_REACHES_M) continue;
+    if (by <= BLOW_REACHES_M * posed(hit.on).stand.scale) continue;
     const before = missed.get(`${hit.by}|${hit.on}`);
     if (before) before.more += 1;
     else missed.set(`${hit.by}|${hit.on}`, { hit, by, more: 0 });
@@ -731,6 +733,7 @@ export function buildLayoutShotReport(
     // The engine checks every mark's gait, and its advice is another gait: nothing to tell a car.
     const mover = byId.get(w.entityId);
     if (mover && !layoutMovesByGait(mover.assetId)) continue;
+    if (mover && reels(mover) > 1 && w.verdict.impliedSpeed <= GAITS.run.maxSpeed * assetSpec(mover.assetId).speedScale * reels(mover)) continue;
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',
