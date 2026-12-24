@@ -14,9 +14,9 @@ import { askStudio, studioHandle } from './support/layout-studio-handle';
 
 // The pictures the agent tools answer with are drawn on the server by a rasteriser of ours
 // (src/lib/layout-picture-raster.ts), from the studio's own models. This holds them to the studio:
-// the same layouts in a real browser, frame against frame, and each subject's rectangle against
-// the one the studio draws for that subject alone. In the clip's look, with none of the aids a
-// picture adds (the floor's lines, the thirds, the names).
+// the same layouts in a real browser, frame against frame, and of each subject its rectangle, its
+// colour and how much of it is hidden, against the studio's drawing of that subject alone. In the
+// clip's look, with none of the aids a picture adds (the floor's lines, the thirds, the names).
 //
 // LAYOUT_PICTURE_PROOF_DOCS names a JSON file of more layouts by name, and LAYOUT_PICTURE_PROOF_DIR a
 // folder for the numbers and side-by-side sheets of a build's record.
@@ -25,8 +25,20 @@ const EVIDENCE_DIR = process.env.LAYOUT_PICTURE_PROOF_DIR;
 
 /** A subject's edge may be this many pixels from the studio's: two ways of rounding one line. */
 const EDGE_ERROR_PIXELS = 1.6;
-/** The mean difference of a whole frame, of 255. */
+/**
+ * But for the end of an edge that is nearly level, one pixel thick, which may be this many pixels
+ * from the studio's: it moves a long way along for a fraction of a pixel up or down.
+ */
+const LEVEL_EDGE_PIXELS = 4;
+/** A subject only one of the two sees is this many pixels of the frame at most. */
+const ONE_SIDED_PIXELS = 8;
+/** The mean difference of a whole frame, of 255, and of a subject over what it covers, its edges too. */
 const FRAME_ERROR = 1;
+const SUBJECT_ERROR = 6;
+/** How far the hidden share of a subject may be from the studio's. */
+const HIDDEN_ERROR = 0.03;
+/** Colour and hiding are judged of a subject that covers this many pixels or more. */
+const ENOUGH_PIXELS = 150;
 
 type Size = { width: number; height: number };
 
@@ -48,6 +60,17 @@ const ride = () => made([
   { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 2, z: 4, gait: 'run' }, { time: 4, x: 2, z: -6, gait: 'run' }] },
   { op: 'set_camera_options', shotId: 'sh1', rig: 'handheld' },
   { op: 'set_camera', shotId: 'sh1', mark: { x: 5, y: 1.8, z: 9, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 24 } },
+]);
+
+/** Six people in six poses and colours, one more behind a box and somebody, and one lost behind a wall. */
+const people = () => made([
+  ...([['high-kick', 'man'], ['crawl', 'woman'], ['sit-down', 'child'], ['wave', 'elderly'], ['breakdance-freeze', 'man'], ['bow', 'woman']] as const).flatMap(([presetId, who], index) => [
+    add(`p${index}`, `person.${who}`, (index - 2.5) * 1.3, index % 2 ? -1 : 0, { label: `P${index}`, headingDeg: index * 60, color: ['#d33f49', '#2f6fde', '#2f9e5a', '#e0a100', '#8a3fd1', '#0f9fb0'][index] }),
+    { op: 'apply_motion_preset', shotId: 'sh1', entityIds: [`p${index}`], presetId },
+  ]),
+  add('lost', 'person.man', -0.6, -4.2, { label: 'Lost', color: '#111111' }), add('wall', 'prim.wall', -0.3, -3, { label: 'Wall', color: '#b0703a' }),
+  add('half', 'person.man', 2.2, -4, { label: 'Half', color: '#ff7ad0' }), add('box', 'prim.cube', 2, -3, { label: 'Box', color: '#5a7a20' }),
+  { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.7, z: 9, lookAt: { x: 0, y: 0.9, z: 0 }, focalLengthMm: 32 } },
 ]);
 
 /** Of a studio's PNG, three bytes a pixel. */
@@ -98,6 +121,28 @@ async function studioFrame(page: Page, doc: LayoutDoc, sceneId: string, shotId: 
   return bytesOf(png);
 }
 
+/** The mean difference of two drawings of one subject, over the pixels it covers in the first, and how many those are. */
+function subjectError(alone: Uint8Array, mine: Uint8Array, empty: Uint8Array): { pixels: number; mean: number } {
+  let [pixels, total] = [0, 0];
+  for (let at = 0; at < alone.length; at += 3) {
+    if (!differs(alone, empty, at)) continue;
+    pixels++;
+    for (let channel = 0; channel < 3; channel++) total += Math.abs(alone[at + channel]! - mine[at + channel]!);
+  }
+  return { pixels, mean: pixels ? total / pixels / 3 : 0 };
+}
+
+/** How much of a subject the studio's whole frame does not show: where it is not what the subject alone looks like. */
+function hiddenShare(alone: Uint8Array, whole: Uint8Array, empty: Uint8Array): number {
+  let [pixels, hidden] = [0, 0];
+  for (let at = 0; at < alone.length; at += 3) {
+    if (!differs(alone, empty, at)) continue;
+    pixels++;
+    if (differs(alone, whole, at)) hidden++;
+  }
+  return pixels ? hidden / pixels : 0;
+}
+
 /** The layout with only this entity in its exports, or none. */
 function only(doc: LayoutDoc, id: string | null): LayoutDoc {
   const copy = structuredClone(doc);
@@ -105,8 +150,10 @@ function only(doc: LayoutDoc, id: string | null): LayoutDoc {
   return copy;
 }
 
+const OURS = { people, sample: buildSampleLayout, ride };
+
 test('a picture drawn on the server is the frame the studio draws', async ({ page }) => {
-  const docs: Record<string, LayoutDoc> = { sample: buildSampleLayout(), ride: ride(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
+  const docs: Record<string, LayoutDoc> = { ...Object.fromEntries(Object.entries(OURS).map(([name, make]) => [name, make()])), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
   test.setTimeout(EXTRA_DOCS ? 540_000 : 180_000);
   await page.context().addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   await page.goto('/create-layout?new=sample', { timeout: 0 });
@@ -115,7 +162,10 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
 
   const frames: { name: string; mean: number; subjects: number; edge: number; worst: string }[] = [];
   const edges: number[] = [];
-  const level: string[] = [];
+  const excused: string[] = [];
+  const persons = new Set<string>();
+  const hiding: { name: string; studio: number; ours: number; behind: string }[] = [];
+  let colours = 0;
   const sheet: { studio: Buffer; ours: Buffer; size: Size; name: string }[] = [];
   for (const [name, doc] of Object.entries(docs)) {
     for (const scene of doc.scenes) {
@@ -133,26 +183,37 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
           let worst = '';
           for (const entity of scene.entities) {
             const alone = await studioFrame(page, only(doc, entity.id), scene.id, shot.id, time, size);
+            const mine = new PictureStage(only(doc, entity.id).scenes.find(({ id }) => id === scene.id)!, shot).frameAt(time, size).rgb;
             const wanted = drawnBox(alone, empty, size);
-            const got = ours.subjects.get(entity.id)?.box ?? null;
-            // A sliver one of the two sees and the other does not is no wider than a pixel or two.
-            if (!wanted || !got) {
-              const box = wanted ?? got;
-              if (box) expect(Math.min(box.right - box.left, box.bottom - box.top), `${at} ${entity.id} is in one frame only`).toBeLessThan(2.5 / size.width);
+            const seen = ours.subjects.get(entity.id);
+            const { pixels, mean } = subjectError(alone, mine, empty);
+            if (!wanted || !seen) {
+              const area = Math.max(pixels, subjectError(mine, alone, empty).pixels);
+              expect.soft(area, `${at} ${entity.id} is in one frame only, pixels`).toBeLessThanOrEqual(ONE_SIDED_PIXELS);
+              if (wanted || seen) excused.push(`${at} ${entity.id}: ${area} pixels in one frame only`);
               continue;
             }
+            if (entity.assetId.startsWith('person.')) persons.add(`${name}/${entity.id}`);
             for (const side of ['left', 'top', 'right', 'bottom'] as const) {
-              const error = Math.abs(wanted[side] - got[side]) * (side === 'left' || side === 'right' ? size.width : size.height);
-              if (error > EDGE_ERROR_PIXELS) {
-                const [mine, bare] = [entity.id, null].map((id) => new PictureStage(only(doc, id).scenes.find(({ id: of }) => of === scene.id)!, shot).frameAt(time, size).rgb);
-                const thick = Math.max(thicknessBetween(alone, empty, size, side, wanted[side], got[side]), thicknessBetween(mine!, bare!, size, side, wanted[side], got[side]));
+              const error = Math.abs(wanted[side] - seen.box[side]) * (side === 'left' || side === 'right' ? size.width : size.height);
+              if (error > EDGE_ERROR_PIXELS && error <= LEVEL_EDGE_PIXELS) {
+                const thick = Math.max(...[alone, mine].map((rgb) => thicknessBetween(rgb, empty, size, side, wanted[side], seen.box[side])));
                 if (thick <= 1) {
-                  level.push(`${at} ${entity.id} ${side}: ${error.toFixed(1)} pixels along a level edge one pixel thick`);
+                  excused.push(`${at} ${entity.id} ${side}: ${error.toFixed(1)} pixels along a level edge one pixel thick`);
                   continue;
                 }
               }
               edges.push(error);
               if (error > edge) [edge, worst] = [error, `${entity.id} ${side}`];
+            }
+            if (pixels < ENOUGH_PIXELS) continue;
+            colours++;
+            expect.soft(mean, `${at} ${entity.id}, its colour, of 255`).toBeLessThan(SUBJECT_ERROR);
+            // Not of a set, whose windows and water the two count differently.
+            if (name in OURS && !entity.assetId.startsWith('env.')) {
+              const share = hiddenShare(alone, studio, empty);
+              hiding.push({ name: `${at} ${entity.id}`, studio: share, ours: seen.hidden, behind: seen.hiddenBy[0]?.id ?? '' });
+              expect.soft(Math.abs(share - seen.hidden), `${at} ${entity.id}: hidden ${share.toFixed(2)} in the studio, ${seen.hidden.toFixed(2)} here`).toBeLessThan(HIDDEN_ERROR);
             }
           }
           frames.push({ name: at, mean: total / studio.length, subjects: scene.entities.length, edge, worst });
@@ -161,7 +222,7 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
       }
     }
   }
-  if (EVIDENCE_DIR) await saveEvidence(EVIDENCE_DIR, frames, edges, level, sheet);
+  if (EVIDENCE_DIR) await saveEvidence(EVIDENCE_DIR, frames, edges, [...excused, ...hiding.map((one) => `${one.name}: hidden ${one.studio.toFixed(2)} in the studio, ${one.ours.toFixed(2)} here${one.behind ? `, by ${one.behind}` : ''}`)], sheet);
 
   // The detector is awake: another moment of the same shot is not the same frame, nor its subjects where they were.
   const doc = docs.sample!;
@@ -171,21 +232,30 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
   const late = new PictureStage(scene, shot).frameAt(shot.duration, size).rgb;
   expect(early.reduce((sum, value, index) => sum + Math.abs(value - late[index]!), 0) / early.length).toBeGreaterThan(FRAME_ERROR * 4);
 
-  // Level edges are the odd one, never how a picture gets by.
-  expect(level.length, level.join('\n')).toBeLessThanOrEqual(edges.length / 100);
+  // It had enough to look at: people in poses, in their colours, some of them hidden, one wholly.
+  expect(persons.size).toBeGreaterThanOrEqual(9);
+  expect(edges.length).toBeGreaterThanOrEqual(56);
+  expect(colours).toBeGreaterThanOrEqual(14);
+  const hiddenOf = (id: string) => hiding.find((one) => one.name.startsWith('people/') && one.name.endsWith(` ${id}`));
+  expect(hiddenOf('lost')).toMatchObject({ studio: 1, ours: 1, behind: 'wall' });
+  expect(hiddenOf('half')!.studio).toBeGreaterThan(0.5);
+  expect(hiddenOf('p0')!.studio).toBeLessThan(0.02);
+
+  // What is excused is the odd one, never how a picture gets by.
+  expect(excused.length, excused.join('\n')).toBeLessThanOrEqual(Math.ceil(edges.length / 100));
   for (const frame of frames) {
     expect.soft(frame.mean, `${frame.name}, whole frame`).toBeLessThan(FRAME_ERROR);
     expect.soft(frame.edge, `${frame.name}, ${frame.worst}, pixels`).toBeLessThan(EDGE_ERROR_PIXELS);
   }
 });
 
-async function saveEvidence(folder: string, frames: { name: string; mean: number; subjects: number; edge: number; worst: string }[], edges: number[], level: string[], sheet: { studio: Buffer; ours: Buffer; size: Size; name: string }[]): Promise<void> {
+async function saveEvidence(folder: string, frames: { name: string; mean: number; subjects: number; edge: number; worst: string }[], edges: number[], notes: string[], sheet: { studio: Buffer; ours: Buffer; size: Size; name: string }[]): Promise<void> {
   fs.mkdirSync(folder, { recursive: true });
   const sorted = [...edges].sort((a, b) => a - b);
   fs.writeFileSync(path.join(folder, 'numbers.txt'), [
-    `${frames.length} frames, ${(edges.length + level.length) / 4} subject outlines`,
+    `${frames.length} frames, ${edges.length} edges of subjects`,
     `edge of a subject, pixels off at 640 x 360: median ${sorted[Math.floor(sorted.length / 2)]!.toFixed(2)}, 95 in 100 under ${sorted[Math.floor(sorted.length * 0.95)]!.toFixed(2)}, worst ${sorted.at(-1)!.toFixed(2)}`,
-    ...level,
+    ...notes,
     `whole frame, mean difference of 255: usual ${(frames.reduce((sum, frame) => sum + frame.mean, 0) / frames.length).toFixed(2)}, worst ${Math.max(...frames.map((frame) => frame.mean)).toFixed(2)}`,
     ...frames.map((frame) => `${frame.name.padEnd(30)} mean ${frame.mean.toFixed(2)}  worst edge ${frame.edge.toFixed(2)} px ${frame.worst}`),
   ].join('\n'));
