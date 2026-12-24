@@ -3,27 +3,28 @@ import { MOBILE_CLIENT_HEADERS, isIdentifiedMobileClient } from '@/lib/mobile-cl
 
 /**
  * The server's half of the app's question about a maker that joined late
- * (`LATER_MAKERS` in `ugc-mobile/lib/ai-data-consent.ts`). A phone whose bundle is older than
- * that maker's name would send it a person's prompt and files unasked: 0.2.1 takes no update
- * over the air, and any phone runs its old bundle until it restarts. So the app says which list
- * of makers it asks about, and a run on a maker that is not on it is refused before anything
- * leaves the server. The website asks no such question, and sends neither header.
+ * (`ugc-mobile/lib/ai-data-consent.ts`). The app is told each model's maker, asks a person about
+ * one their answer does not cover, and names it in the header of the run they allowed. A run
+ * without that name is refused before anything leaves the server: a bundle from before the
+ * question (0.2.1 takes no update over the air, and any phone runs its old bundle until it
+ * restarts) would otherwise send a person's prompt and files to a company never named to them.
+ * The website asks no such question and is not held to it.
  */
 
 const makerOf: Partial<Record<string, AiModelMaker>> = AI_MODEL_MAKER_BY_MODEL_ID;
 
-/** The consent version that first named this model's maker, when the apps ask about it alone. */
-function namedSince(modelId: unknown): number | null {
-  const maker = typeof modelId === 'string' ? makerOf[modelId] : undefined;
-  return maker ? MAKERS_THE_APPS_ASK_ABOUT_ALONE.get(maker) ?? null : null;
+/** The maker of a model, for the app to ask about; null for an id this build does not know. */
+export function aiMakerForApps(modelId: unknown): AiModelMaker | null {
+  return (typeof modelId === 'string' && makerOf[modelId]) || null;
 }
 
 /** Whether a run on this model needs the app to have asked about its maker by name. */
 export function appAsksAboutModelAlone(modelId: unknown): boolean {
-  return namedSince(modelId) !== null;
+  const maker = aiMakerForApps(modelId);
+  return maker !== null && MAKERS_THE_APPS_ASK_ABOUT_ALONE.has(maker);
 }
 
-/** A bundle this old knows no such code, and shows the words. */
+/** A bundle from before the question knows no such code, and shows the words. */
 export class AppUpdateNeededForModelError extends Error {
   readonly code = 'APP_UPDATE_NEEDED_FOR_MODEL';
   readonly status = 422;
@@ -34,10 +35,9 @@ export class AppUpdateNeededForModelError extends Error {
   }
 }
 
-/** Refuses an app's new run on a model whose maker that app cannot have named. */
+/** Refuses an app's new run on such a model when the app does not name its maker. */
 export function assertAppNamedModelMaker(request: Request, modelId: unknown): void {
-  const since = namedSince(modelId);
-  if (since === null || !isIdentifiedMobileClient(request.headers)) return;
-  const asksAbout = Number(request.headers.get(MOBILE_CLIENT_HEADERS.aiConsentVersion) ?? '');
-  if (!Number.isInteger(asksAbout) || asksAbout < since) throw new AppUpdateNeededForModelError();
+  if (!isIdentifiedMobileClient(request.headers) || !appAsksAboutModelAlone(modelId)) return;
+  const named = request.headers.get(MOBILE_CLIENT_HEADERS.aiMaker);
+  if (named !== encodeURIComponent(aiMakerForApps(modelId) ?? '')) throw new AppUpdateNeededForModelError();
 }

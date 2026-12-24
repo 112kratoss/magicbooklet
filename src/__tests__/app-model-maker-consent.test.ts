@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
 import {
   AppUpdateNeededForModelError,
+  aiMakerForApps,
   appAsksAboutModelAlone,
   assertAppNamedModelMaker,
 } from '@/lib/app-model-maker-consent';
@@ -12,13 +12,13 @@ import { STUDIO_RECIPES } from '@/lib/studio-recipes';
 import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
 
 /**
- * A phone on a bundle older than Meta and Sand AI in the app's AI-data question (0.2.1, which
- * takes no update over the air, or any phone before it restarts) would send them a person's
+ * A phone on a bundle from before the app asked about a maker by name (0.2.1, which takes no
+ * update over the air, or any phone before it restarts) would send Meta or Sand AI a person's
  * prompt and pictures unasked. The server refuses its new run before anything is held or sent;
  * unified-generation-start-service.test.ts holds where in the start that happens.
  */
-const OLD_APP = { 'x-magicbooklet-client': 'mobile', 'x-magicbooklet-app-version': '0.2.1' };
-const NEW_APP = { ...OLD_APP, 'x-magicbooklet-app-version': '0.2.3', 'x-magicbooklet-ai-consent-version': '5' };
+const APP = { 'x-magicbooklet-client': 'mobile', 'x-magicbooklet-app-version': '0.2.3' };
+const naming = (maker: string) => ({ ...APP, 'x-magicbooklet-ai-maker': encodeURIComponent(maker) });
 
 const check = (headers: Record<string, string>, modelId: string) => () => assertAppNamedModelMaker(
   new Request('http://localhost/api/generations', { method: 'POST', headers }),
@@ -31,30 +31,28 @@ describe('a run from the app on a maker it asks about alone', () => {
     expect(['seedance-2-mini', 'kling-4.5-preview', 'no-such-model', '', null, undefined, 7].some(appAsksAboutModelAlone)).toBe(false);
   });
 
-  it('is refused for a bundle that does not name the maker, and for no other caller or model', () => {
-    for (const modelId of ['muse-video-2.0', 'magi-2']) {
-      expect(check(OLD_APP, modelId), modelId).toThrow(AppUpdateNeededForModelError);
-      expect(check(NEW_APP, modelId), modelId).not.toThrow();
-      expect(check({}, modelId), modelId).not.toThrow();
+  it('runs only when the app names its maker, which it does once the person has allowed it', () => {
+    for (const [modelId, maker] of [['muse-video-2.0', 'Meta'], ['magi-2', 'Sand AI']]) {
+      expect(aiMakerForApps(modelId)).toBe(maker);
+      expect(check(APP, modelId), modelId).toThrow(AppUpdateNeededForModelError);
+      expect(check(naming(maker), modelId), modelId).not.toThrow();
+      // Another company's name, or nothing, is no permission for this one.
+      for (const other of ['ByteDance', maker === 'Meta' ? 'Sand AI' : 'Meta', '']) {
+        expect(check(naming(other), modelId), `${modelId}: ${other}`).toThrow(AppUpdateNeededForModelError);
+      }
     }
-    expect(check(OLD_APP, 'seedance-2-mini')).not.toThrow();
   });
 
-  it('reads an older version, or one it cannot read, as not naming the maker', () => {
-    for (const version of ['4', '0', '', 'five', '5.5', '-5']) {
-      expect(check({ ...NEW_APP, 'x-magicbooklet-ai-consent-version': version }, 'magi-2'), version).toThrow(AppUpdateNeededForModelError);
-    }
-    expect(check({ ...NEW_APP, 'x-magicbooklet-ai-consent-version': '6' }, 'magi-2')).not.toThrow();
+  it('is held to that for no other caller or model', () => {
+    expect(check({}, 'muse-video-2.0')).not.toThrow();
+    expect(check(APP, 'seedance-2-mini')).not.toThrow();
+    expect(aiMakerForApps('no-such-model')).toBeNull();
   });
 
   it('is answered with words an old bundle shows as they are', () => {
     const answer = mapGenerationStartRouteError(new AppUpdateNeededForModelError(), { logEvent: 'x', fallbackMessage: 'x' });
     expect(answer).toMatchObject({ ok: false, status: 422, body: { code: 'APP_UPDATE_NEEDED_FOR_MODEL' } });
     expect(answer.body.error).toMatch(/newest version of the app.*No credits were used/);
-  });
-
-  it('is told the version by every request the app makes', () => {
-    expect(readFileSync('ugc-mobile/lib/auth.tsx', 'utf8')).toContain('aiConsentVersion: AI_DATA_CONSENT_VERSION');
   });
 
   // Their steps start on the server, below that check, and the app asks about no model for them.

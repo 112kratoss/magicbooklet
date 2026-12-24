@@ -415,11 +415,6 @@ export interface MobileClientInfo {
   appVersion: string;
   apiVersion: number;
   catalogSchemaVersion: number;
-  /**
-   * Which list of AI makers this bundle asks about (`AI_DATA_CONSENT_VERSION`). The server
-   * refuses a run whose model's maker joined after it (`src/lib/app-model-maker-consent.ts`).
-   */
-  aiConsentVersion?: number;
 }
 
 export type GenerationModelCatalogFetchResult = {
@@ -880,11 +875,17 @@ function createMobileRequestId(): string {
   return createGenerationIdempotencyKey('mobile');
 }
 
-function generationStartInit(body: unknown, prefix: string, idempotencyKey?: string): RequestInit {
+/**
+ * `aiMaker` is who makes the run's model, sent once the person has allowed sharing with it
+ * (`ai-data-consent.ts`): the server starts no run on a maker that joined late without it
+ * (`src/lib/app-model-maker-consent.ts`).
+ */
+function generationStartInit(body: unknown, prefix: string, idempotencyKey?: string, aiMaker?: string | null): RequestInit {
   return {
     method: 'POST',
     headers: {
       'Idempotency-Key': idempotencyKey ?? createGenerationIdempotencyKey(prefix),
+      ...(aiMaker ? { 'x-magicbooklet-ai-maker': encodeURIComponent(aiMaker) } : {}),
     },
     body: JSON.stringify(body),
   };
@@ -1160,9 +1161,6 @@ export function createApiClient({
         if (!headers.has('x-magicbooklet-api-version')) headers.set('x-magicbooklet-api-version', String(clientInfo.apiVersion));
         if (!headers.has('x-magicbooklet-catalog-schema-version')) {
           headers.set('x-magicbooklet-catalog-schema-version', String(clientInfo.catalogSchemaVersion));
-        }
-        if (clientInfo.aiConsentVersion !== undefined) {
-          headers.set('x-magicbooklet-ai-consent-version', String(clientInfo.aiConsentVersion));
         }
       }
       const requestId = headers.get(REQUEST_ID_HEADER) ?? undefined;
@@ -2178,10 +2176,10 @@ export function createApiClient({
         body: JSON.stringify(body),
         signal,
       }),
-    startPresetRun: (slug: string, body: ReturnType<typeof presetStartBody>, idempotencyKey?: string) =>
+    startPresetRun: (slug: string, body: ReturnType<typeof presetStartBody>, idempotencyKey?: string, aiMaker?: string | null) =>
       request<PresetStartResponse>(
         `/api/presets/${encodeURIComponent(slug)}/runs`,
-        generationStartInit(body, 'preset', idempotencyKey),
+        generationStartInit(body, 'preset', idempotencyKey, aiMaker),
         GENERATION_START_REQUEST_OPTIONS,
       ),
     // Anime Studio (`anime-studio-policy/`, docs/plans/anime-studio-plan-2026-12-21.md): the price of
@@ -2208,10 +2206,10 @@ export function createApiClient({
       request<{ run?: unknown }>(studioPath(`/api/anime-studio/runs/${encodeURIComponent(runId)}/resume`, template), { method: 'POST' }),
     ...(catalogSchemaVersion >= 2
       ? {
-          startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string) =>
+          startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string, aiMaker?: string | null) =>
             request<GenerationStartResponse>(
               '/api/generations',
-              generationStartInit(body, body.kind, idempotencyKey),
+              generationStartInit(body, body.kind, idempotencyKey, aiMaker),
               GENERATION_START_REQUEST_OPTIONS,
             ),
         }

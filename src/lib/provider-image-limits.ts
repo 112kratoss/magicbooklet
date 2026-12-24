@@ -176,7 +176,7 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   // MB" (bytedance/seedance-2:179-196, -2-fast:179-196, -2-mini:179-196, -2-5:184-201).
   // Seedance 1.5 Pro (delisted on Kie's site 2026-10-20; its API still runs it): input_urls
   // "Max File Size: 10MB", from the captured page (docs/model-api-references/bytedance/
-  // seedance-1.5-pro.md:80-84), the last one Kie published. It is the guided first video.
+  // seedance-1.5-pro.md:80-84), the last one Kie published.
   // The field carries a run's reference pictures or its frames.
   'bytedance/seedance-1.5-pro': [limit('input_urls', 'image', 10)],
   'bytedance/seedance-2': SEEDANCE_2_LIMITS,

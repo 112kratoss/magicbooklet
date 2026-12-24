@@ -749,7 +749,7 @@ describe('reference lengths a caller reports', () => {
     expect(run.probeInputDuration).not.toHaveBeenCalled();
   });
 
-  // An app bundle older than Meta in its AI-data question would send Meta a prompt unasked
+  // An app bundle from before the question about one company would send Meta a prompt unasked
   // (app-model-maker-consent.ts).
   it('refuses an old app a new run on Muse before anything is measured or sent, and still answers one already made', async () => {
     const onMuse = {
@@ -771,7 +771,7 @@ describe('reference lengths a caller reports', () => {
     });
     await expect(replayed.outcome).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true });
 
-    for (const headers of [{ ...oldApp, 'x-magicbooklet-ai-consent-version': '5' }, {}]) {
+    for (const headers of [{ ...oldApp, 'x-magicbooklet-ai-maker': 'Meta' }, {}]) {
       const allowed = start({ ...onMuse, headers });
       await expect(allowed.outcome).resolves.toMatchObject({ success: true });
       expect(allowed.startVideo).toHaveBeenCalledTimes(1);

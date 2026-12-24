@@ -264,8 +264,8 @@ describe('the preset routes\' service', () => {
   });
 });
 
-// The app asks someone about Meta and Sand AI at their first run on one of their models, by the
-// model's name (ugc-mobile/lib/ai-data-consent.ts). A preset never tells the app its model.
+// The app asks someone about Meta or Sand AI by name, at their first run on one of their models
+// (ugc-mobile/lib/ai-data-consent.ts). A preset never says its model, so it says the maker.
 describe('a preset on a maker the apps ask about on its own', () => {
   const muse = manifest({
     slug: 'on-muse',
@@ -282,28 +282,19 @@ describe('a preset on a maker the apps ask about on its own', () => {
     versions: [versionRow('v-muse-1', 'p-muse', 1, muse), versionRow('v-omni-1', 'p-omni', 1, omni)],
   };
 
-  it('is offered on the web and not in the apps, whose list keeps the others', async () => {
+  it('tells the apps who that is, and no one else, and names no maker they need not ask about', async () => {
     const { client } = createClient(seed);
-    const slugs = async (platform: CatalogPlatform) => (
-      (await listPresetsForRoute({ client, platform, dependencies: { loadCatalog } })).presets.map((preset) => preset.slug)
+    const makers = async (platform: CatalogPlatform) => (
+      (await listPresetsForRoute({ client, platform, dependencies: { loadCatalog } })).presets.map((preset) => [preset.slug, preset.aiMaker])
     );
-    expect(await slugs('web')).toEqual(['on-muse', 'example-transition']);
-    expect(await slugs('mobile')).toEqual(['example-transition']);
-  });
+    expect(await makers('mobile')).toEqual([['on-muse', 'Meta'], ['example-transition', undefined]]);
+    expect(await makers('web')).toEqual([['on-muse', undefined], ['example-transition', undefined]]);
 
-  it('is refused to an app that opens, quotes or starts it by its address', async () => {
-    const { client } = createClient(seed);
-    const mobile = { platform: 'mobile' as const, userId: 'user-1' };
-    const notOffered = { status: 404, code: 'PRESET_NOT_FOUND' };
-    await expect(getPresetForRoute({ client, slug: 'on-muse', viewer: mobile, requestedVersion: null, dependencies: { loadCatalog } }))
-      .rejects.toMatchObject(notOffered);
-    await expect(quotePresetForRoute({ client, slug: 'on-muse', viewer: mobile, body: { version: 1, inputs: [] }, dependencies: { loadCatalog } }))
-      .rejects.toMatchObject(notOffered);
-    await expect(preparePresetStart({ client, slug: 'on-muse', viewer: mobile, body: { version: 1, inputs: [photo], expectedCostCredits: 48 }, dependencies: { loadCatalog } }))
-      .rejects.toMatchObject(notOffered);
-    // The same start on the web goes ahead.
-    expect(await preparePresetStart({ client, slug: 'on-muse', viewer: { platform: 'web', userId: 'user-1' }, body: { version: 1, inputs: [photo], expectedCostCredits: 48 }, dependencies: { loadCatalog } }))
-      .toMatchObject({ presetVersionId: 'v-muse-1', startBody: { modelId: 'muse-video-2.0' } });
+    const opened = await getPresetForRoute({
+      client, slug: 'on-muse', viewer: { platform: 'mobile', userId: 'user-1' }, requestedVersion: null, dependencies: { loadCatalog },
+    });
+    expect(opened.preset.aiMaker).toBe('Meta');
+    expect(JSON.stringify(opened)).not.toContain('muse-video');
   });
 });
 

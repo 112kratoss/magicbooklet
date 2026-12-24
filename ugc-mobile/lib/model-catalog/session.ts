@@ -44,9 +44,9 @@ const STORAGE_KEY = 'model-catalog:transport-v1';
  * of the stored copy too, so an update that teaches the parser a key raises this, and entries
  * stored under another value are fetched again: an app that read Kling 3.0's
  * `minDurationSeconds` before its parser kept it would otherwise go on without it until the
- * catalog's next revision.
+ * catalog's next revision. 3: each model's `maker` (2026-12-25).
  */
-export const DESCRIPTOR_CACHE_VERSION = 2;
+export const DESCRIPTOR_CACHE_VERSION = 3;
 const BASE = '/api/model-catalog/v1';
 const CACHE_LIMIT = 100;
 

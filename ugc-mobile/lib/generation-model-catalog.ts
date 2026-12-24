@@ -107,6 +107,12 @@ export interface CatalogInputConstraint {
 
 export interface GenerationModelDescriptor {
   id: string;
+  /**
+   * The company that makes it, which receives a run's prompt and files. The server says it, so a
+   * model from a company this build has never heard of is asked about by name, with no app update
+   * (`ai-data-consent.ts`). Absent from an answer kept since before 2026-12-25.
+   */
+  maker?: string;
   kind: GenerationModelKind;
   displayName: string;
   description: string;
@@ -567,6 +573,11 @@ function deriveLegacyInputsFromInputModes(
   };
 }
 
+/** A company's name as a question can carry it: short, on one line, nothing around it. */
+export function isAiMakerName(value: unknown): value is string {
+  return typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} .&'’-]{0,39}$/u.test(value) && value.trim() === value;
+}
+
 function parseModel(
   value: unknown,
   schemaVersion: GenerationModelCatalogSchemaVersion,
@@ -615,6 +626,7 @@ function parseModel(
       outputFormat: capabilities.outputFormat as boolean,
     },
     inputs: inputs ?? deriveLegacyInputsFromInputModes([]),
+    ...(isAiMakerName(value.maker) ? { maker: value.maker } : {}),
   };
 
   if (schemaVersion === 1) return descriptor;

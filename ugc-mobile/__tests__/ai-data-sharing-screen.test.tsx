@@ -130,6 +130,12 @@ describe('AI data sharing screen', () => {
     expect(texts(tree).some((entry) => entry.includes('joined later'))).toBe(false);
   });
 
+  it('names a company allowed on its own that this build does not list', async () => {
+    storage.value = JSON.stringify({ version: AI_DATA_CONSENT_VERSION, grantedAt: '2026-12-26T08:00:00.000Z', also: ['NewCo'] });
+    const tree = await renderScreen();
+    expect(texts(tree).find((entry) => entry.startsWith('You allowed this on '))).toContain('. You also allowed NewCo. If you withdraw,');
+  });
+
   it('withdraws and allows again from the card, saying each time what it covers', async () => {
     storage.value = STORED;
     const tree = await renderScreen();

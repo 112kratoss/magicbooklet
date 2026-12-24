@@ -55,8 +55,9 @@ Meta's API, no "limited-time", "until" or "% off" wording.
   pinned by `muse-magi-mobile-manifest.test.ts`): the apps name Meta from consent version 5
   (`ugc-mobile/lib/ai-data-consent.ts`), `WEB_ONLY_VIDEO_MODEL_IDS` is empty, and the policy says
   "Muse Video". Someone who allowed sharing before that is asked about Meta alone, at their first
-  run on it (`LATER_MAKERS`), and nobody else is asked again (owner, 2026-12-25). The release is
-  published only once that app update is out on both platforms.
+  run on it, and nobody else is asked again (owner, 2026-12-25). The release is published only
+  once that app update is out on both platforms: it is also the one that teaches the app to ask
+  about a company the server names, so a later company's model waits for none.
 - Text, or up to **ten** reference pictures (Kie takes 20) sent as `reference_images`; the start
   rewrites each picture's @name to the `@ImageN` of its place (`src/lib/muse-video-prompt.ts`), so
   the prompt Kie reads names its pictures as Meta's grammar asks. A start frame is refused: a

@@ -2,7 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { appAsksAboutModelAlone } from '@/lib/app-model-maker-consent';
+import { aiMakerForApps, appAsksAboutModelAlone } from '@/lib/app-model-maker-consent';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   GenerationStartIdempotencyError,
@@ -122,12 +122,7 @@ export function presetSamplePrice(
 }
 
 async function catalogFor(platform: CatalogPlatform, dependencies: PresetServiceDependencies) {
-  const snapshot = await loadUnifiedGenerationCatalog(dependencies.loadCatalog ?? loadPublishedGenerationModelCatalog, platform);
-  if (platform !== 'mobile') return snapshot;
-  // A preset's page never says which model it runs, and the apps ask about these makers by the
-  // model's name before a person's files go to them, so a preset on one is not offered there.
-  const models = snapshot.catalog.models.filter((model) => !appAsksAboutModelAlone(model.id));
-  return { ...snapshot, catalog: { ...snapshot.catalog, models } };
+  return loadUnifiedGenerationCatalog(dependencies.loadCatalog ?? loadPublishedGenerationModelCatalog, platform);
 }
 
 function summaryOf(
@@ -136,6 +131,7 @@ function summaryOf(
   version: PresetVersionRecord,
   staged: boolean,
   quoteModel: typeof quoteGenerationModel,
+  platform: CatalogPlatform,
 ) {
   const descriptor = descriptorFor(snapshot, version);
   return presetPublicSummary(version, {
@@ -143,10 +139,13 @@ function summaryOf(
     price: descriptor ? presetSamplePrice(snapshot, version, descriptor, quoteModel) : null,
     publicMediaUrl: (path) => presetPublicMediaUrl(client, path),
     staged,
+    // The page never says which model it runs, but the app has to name such a maker before a
+    // person's files go to it.
+    aiMaker: platform === 'mobile' && appAsksAboutModelAlone(version.modelId) ? aiMakerForApps(version.modelId) : null,
   });
 }
 
-/** `GET /api/presets`: the templates live on the caller's platform, whose model that platform's catalog offers (`catalogFor`). */
+/** `GET /api/presets`: the templates live on the caller's platform, whose model that platform's catalog offers. */
 export async function listPresetsForRoute({
   client,
   platform,
@@ -163,7 +162,7 @@ export async function listPresetsForRoute({
   return {
     presets: versions
       .filter((version) => descriptorFor(snapshot, version) !== null)
-      .map((version) => summaryOf(client, snapshot, version, false, quoteModel)),
+      .map((version) => summaryOf(client, snapshot, version, false, quoteModel, platform)),
   };
 }
 
@@ -185,7 +184,7 @@ export async function getPresetForRoute({
   if (!found) throw notFound();
   const snapshot = await catalogFor(viewer.platform, dependencies);
   if (!descriptorFor(snapshot, found.version) && !found.staged) throw notFound();
-  return { preset: summaryOf(client, snapshot, found.version, found.staged, dependencies.quoteModel ?? quoteGenerationModel) };
+  return { preset: summaryOf(client, snapshot, found.version, found.staged, dependencies.quoteModel ?? quoteGenerationModel, viewer.platform) };
 }
 
 async function presetForRun(

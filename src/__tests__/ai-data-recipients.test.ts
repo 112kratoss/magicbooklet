@@ -67,26 +67,38 @@ describe('who receives a person’s prompts and media', () => {
     expect(policyMakers.size).toBe(AI_MODEL_MAKERS.length);
   });
 
-  it('names exactly the makers the mobile app can send to, in the question it asks first', () => {
-    const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]);
-    expect([...mobileMakers()].sort()).toEqual([...expected].sort());
+  // Every bundle in people's hands puts one question that names these, and an answer from version 4
+  // on holds for them (`OLDEST_ANSWER_THAT_HOLDS`). A company that joined later is not in that answer.
+  const NAMED_BY_EVERY_ANSWER = [
+    'Google', 'OpenAI', 'ByteDance', 'Kuaishou', 'Alibaba', 'MiniMax',
+    'xAI', 'Ideogram', 'Black Forest Labs', 'PixVerse', 'ShengShu', 'Lightricks',
+    'Anthropic',
+  ];
+
+  it('has the apps ask by name about every maker their one question did not name', () => {
+    // A new company's model reaches phones with no app update: the server names it to the app, and
+    // refuses a run that comes without its name. Left off the set, an old bundle would send to it unasked.
+    for (const maker of new Set(mobileModelIds.map((id) => makerOf[id]))) {
+      expect(MAKERS_THE_APPS_ASK_ABOUT_ALONE.has(maker as never), maker).toBe(!NAMED_BY_EVERY_ANSWER.includes(maker));
+    }
+    // Enhancing names no maker, so its writers' makers are ones every answer that holds has named.
+    for (const maker of [...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]) expect(NAMED_BY_EVERY_ANSWER).toContain(maker);
   });
 
-  it('asks about each later maker by exactly its own models, for someone who answered before it joined', () => {
-    // A model of Meta's the app did not recognise would go to Meta without the question; one of
-    // another maker's would put a question about a company that receives nothing.
-    const makers = laterMakers();
-    // The version as well: the server refuses a run for a bundle older than it.
-    expect(new Map(makers.map(({ maker, since }) => [maker, since]))).toEqual(MAKERS_THE_APPS_ASK_ABOUT_ALONE);
+  it('spells each maker as the app does, and names no company in the app that receives nothing', () => {
+    // Another spelling would put a question about a company the person has already allowed.
+    const receiving = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]);
+    for (const maker of mobileMakers()) expect(receiving, maker).toContain(maker);
+    for (const maker of NAMED_BY_EVERY_ANSWER) expect(mobileMakers(), maker).toContain(maker);
+  });
+
+  it('knows its later makers’ models by their ids where the server has not said', () => {
     const version = Number(/export const AI_DATA_CONSENT_VERSION = (\d+);/.exec(readFileSync('ugc-mobile/lib/ai-data-consent.ts', 'utf8'))?.[1]);
+    const makers = laterMakers();
+    expect(makers.map(({ maker }) => maker).sort()).toEqual([...mobileMakers()].filter((maker) => !NAMED_BY_EVERY_ANSWER.includes(maker)).sort());
     for (const { maker, since, modelIds } of makers) {
       expect(since, maker).toBeLessThanOrEqual(version);
       expect(mobileModelIds.filter((id) => modelIds.test(id)), maker).toEqual(mobileModelIds.filter((id) => makerOf[id] === maker));
-      expect(mobileModelIds.some((id) => makerOf[id] === maker), maker).toBe(true);
-    }
-    // Enhancing passes no model, so its writers' makers are ones every answer that holds has named.
-    for (const maker of [...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]) {
-      expect(MAKERS_THE_APPS_ASK_ABOUT_ALONE.has(maker), maker).toBe(false);
     }
   });
 

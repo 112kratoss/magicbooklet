@@ -73,6 +73,11 @@ export interface PresetSummary {
   price: PresetPrice | null;
   /** A staged version shown to one of its testers, not to everyone. */
   staged: boolean;
+  /**
+   * To the apps: who makes the model it runs on, when the app must ask a person about that company
+   * by name first (`lib/ai-data-consent.ts`). The page still never says which model it is.
+   */
+  aiMaker?: string;
 }
 
 /** `GET /api/presets?platform=web|mobile`. */

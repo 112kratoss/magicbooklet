@@ -138,10 +138,13 @@ function finishAnimations() {
 // (`__tests__/ai-data-consent.test.ts`). Here it answers yes unless a case says
 // otherwise, and the cases check that the screen asks before anything is sent.
 const aiDataConsentState = vi.hoisted(() => ({
-  ensure: vi.fn(async (_modelId?: string | null) => true),
+  ensure: vi.fn(async (_maker?: string | null) => true),
 }));
 
 vi.mock('@/lib/ai-data-consent', () => ({
+  aiMakerOfModel: (model: { id: string; maker?: string } | null) => (
+    model?.maker ?? (model?.id.startsWith('muse-') ? 'Meta' : null)
+  ),
   ensureAiDataConsent: aiDataConsentState.ensure,
 }));
 
@@ -933,166 +936,56 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(text).not.toContain('Model updated');
   });
 
+  // Owner, 2026-12-25: which model a new person's first video opens on is changed on the server,
+  // with no app update. It was a model written into the app until then.
   describe('a guided first video', () => {
     const quotedModels = () => authState.api.quoteGenerationModel.mock.calls.map(([request]) => (request as { modelId: string }).modelId);
-
-    it('starts on the starter and quotes it inside the welcome credits, never the default first', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(19);
+    const openGuided = () => {
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
         tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
       });
+      return tree!;
+    };
+
+    it.each(['seedance-2-mini', 'seedance-2'])('opens on the default the published catalog names, %s', async (modelId) => {
+      vi.useFakeTimers();
+      catalogState.catalog = createPublishedDefaultsCatalog({
+        defaults: { image: 'nano-banana-2', video: modelId, motion: 'kling-2.6' },
+      });
+      quoteEchoingSettings(19);
+      openGuided();
       await renderer.act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(collectText(tree!.root)).toContain('Seedance 2 Mini');
-      expect(collectText(tree!.root).some((item) => item.includes('19 credits'))).toBe(true);
+      expect(quotedModels()).toEqual([modelId]);
       vi.useRealTimers();
     });
 
-    it('is the only creator that starts there: an ordinary one keeps the catalog default', async () => {
+    it('keeps words typed before the catalog arrives, on that default', async () => {
       vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(70);
-      renderer.act(() => {
-        renderer.create(<MediaCreationScreen initialTool="video" insideTab />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['kling-3.0-video']);
-    });
-
-    it('waits for the starter details, then starts on them', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
+      catalogState.catalog = null;
       quoteEchoingSettings(19);
-      let tree: renderer.ReactTestRenderer | undefined;
+      const tree = openGuided();
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
+        tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.onChangeText('A lighthouse in a storm');
       });
       expect(quotedModels()).toEqual([]);
 
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
+      catalogState.catalog = createPublishedDefaultsCatalog({
+        defaults: { image: 'nano-banana-2', video: 'seedance-2', motion: 'kling-2.6' },
+      });
       renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
+        tree.update(<MediaCreationScreen initialTool="video" insideTab guided />);
       });
       await renderer.act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(collectText(tree!.root).some((item) => item.includes('19 credits'))).toBe(true);
-      expect(collectText(tree!.root)).not.toContain('This model is no longer available. Your draft is saved; choose another model.');
-    });
-
-    it('takes the default once the catalog says every starter is gone', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
-      quoteEchoingSettings(70);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-      expect(quotedModels()).toEqual([]);
-
-      catalogState.catalog = createTestGenerationModelCatalog();
-      EMPTY_MISSING_IDS.push(seedance2MiniModel.id);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['kling-3.0-video']);
-      expect(collectText(tree!.root)).not.toContain('This model is no longer available. Your draft is saved; choose another model.');
-    });
-
-    it('keeps the starter when a prompt is typed before its details arrive, with no settings notice', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
-      quoteEchoingSettings(19);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      renderer.act(() => {
-        tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.onChangeText('A lighthouse in a storm');
-      });
-
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('A lighthouse in a storm');
-      expect(collectText(tree!.root).some((item) => item.includes('no longer supported'))).toBe(false);
-    });
-
-    it('asks for the starter details only while the guided draft can still take them', () => {
-      catalogState.catalog = createTestGenerationModelCatalog();
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      expect(catalogHookCalls.selectedIds).toContain('seedance-2-mini');
-
-      // Every starter gone from the catalog: the draft settles on the default and lets them go,
-      // which would otherwise keep the creator "unavailable" through any later catalog error.
-      catalogState.catalog = createTestGenerationModelCatalog();
-      EMPTY_MISSING_IDS.push(seedance2MiniModel.id);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      expect(catalogHookCalls.selectedIds).toContain('kling-3.0-video');
-      expect(catalogHookCalls.selectedIds).not.toContain('seedance-2-mini');
-    });
-
-    it('leaves the video draft on the catalog default in a guided image session', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(8);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" insideTab guided />);
-      });
-      const videoTab = tree!.root.findAll((node) => (
-        node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === 'Video' && typeof node.props.onPress === 'function'
-      ))[0];
-      renderer.act(() => {
-        videoTab.props.onPress();
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toContain('kling-3.0-video');
-      expect(quotedModels()).not.toContain('seedance-2-mini');
+      expect(quotedModels()).toEqual(['seedance-2']);
+      expect(tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('A lighthouse in a storm');
+      vi.useRealTimers();
     });
   });
 
@@ -5026,8 +4919,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     });
 
     expect(aiDataConsentState.ensure).toHaveBeenCalledTimes(1);
-    // By its model, so a maker that joined after the person allowed sharing is asked about.
-    expect(aiDataConsentState.ensure).toHaveBeenCalledWith('nano-banana-2');
+    // By who makes its model, so a company the person's answer does not cover is asked about.
+    expect(aiDataConsentState.ensure).toHaveBeenCalledWith(null);
     expect(authState.api.startGeneration).not.toHaveBeenCalled();
     // Not even saved as an attempt: there is no request to check later.
     expect(draftStorage.setItem.mock.calls.map(([key]) => key))
@@ -5052,6 +4945,38 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(authState.api.startGeneration.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       prompt: 'A product shot on linen.',
     }));
+  });
+
+  // Owner, 2026-12-25: a model from a company this build has never heard of runs with no app update.
+  it('asks by the company the server names, and names it on the run', async () => {
+    vi.useFakeTimers();
+    const catalog = createTestGenerationModelCatalog();
+    catalogState.catalog = {
+      ...catalog,
+      models: catalog.models.map((model) => (model.id === 'nano-banana-2' ? { ...model, maker: 'NewCo' } : model)),
+    };
+    authState.api.startGeneration.mockResolvedValue({
+      success: true, predictionId: 'prediction-newco', generationId: 'gen-newco', status: 'processing', remainingCredits: 990,
+    });
+    authState.api.getImageGeneration.mockResolvedValue({ status: 'processing' });
+
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => {
+      tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+    });
+    renderer.act(() => {
+      tree!.root.findAll((node) => String(node.type) === 'textinput')[0].props.onChangeText('A product shot on linen.');
+    });
+    await renderer.act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    await renderer.act(async () => {
+      await findPressableByText(tree!.root, 'Generate \u00b7 8 credits').props.onPress();
+    });
+
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['NewCo']]);
+    expect(authState.api.startGeneration).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'NewCo');
+    vi.useRealTimers();
   });
 
   it('asks before a prompt is enhanced, and leaves the prompt alone when the person declines', async () => {
@@ -5568,8 +5493,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(startGeneration).toHaveBeenCalledTimes(2);
     expect(startGeneration.mock.calls[1]?.[1]).toBe(firstKey);
     expect(startGeneration.mock.calls[1]?.[0]).toEqual(startGeneration.mock.calls[0]?.[0]);
-    // The replay asks by the saved run's model, as the run itself did.
-    expect(aiDataConsentState.ensure.mock.calls).toEqual([['fallback-video-v2'], ['fallback-video-v2']]);
+    // The replay asks by the saved run's maker, as the run itself did.
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([[null], [null]]);
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('unified-video-prediction');
     expect(draftStorage.removeItem).toHaveBeenCalledWith(attemptKey);
     vi.useRealTimers();
@@ -5653,8 +5578,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await findPressableByText(tree!.root, 'Check again').props.onPress();
     });
 
-    expect(aiDataConsentState.ensure.mock.calls).toEqual([['muse-video-2.0']]);
-    expect(startGeneration).toHaveBeenCalledWith(savedRequest, 'video:before-restart');
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['Meta']]);
+    expect(startGeneration).toHaveBeenCalledWith(savedRequest, 'video:before-restart', 'Meta');
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('restored-prediction');
     vi.useRealTimers();
   });

@@ -54,6 +54,15 @@ describe('Muse Video 2.0 and MAGI-2 in the app creator (release muse-magi-mobile
     expect(model.availability).toEqual({ web: true, mobile: true });
   });
 
+  it('keeps who the server says makes a model, and only a name a question can carry', () => {
+    const descriptor = museMagiMobileRelease.entries.find((entry) => entry.modelId === 'magi-2')?.publicDescriptor;
+    const makerRead = (maker: unknown) => parseModelCatalogDetail({ ...descriptor, maker })?.maker;
+    for (const name of ['Sand AI', 'NewCo', '01.AI', 'Moore & Co', 'L’Atelier', '快手']) expect(makerRead(name), name).toBe(name);
+    for (const bad of [undefined, null, 7, '', ' Meta', 'Meta ', 'Two\nlines', 'Meta? Tap Allow', 'x'.repeat(41)]) {
+      expect(makerRead(bad), String(bad)).toBeUndefined();
+    }
+  });
+
   it('runs Muse on a prompt alone at 720p for its default ten seconds, and with pictures', () => {
     const muse = released('muse-video-2.0');
     const draft = openingDraft(muse);

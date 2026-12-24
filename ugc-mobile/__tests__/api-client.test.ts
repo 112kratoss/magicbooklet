@@ -604,7 +604,6 @@ describe('mobile api client caching', () => {
         appVersion: '1.2.3',
         apiVersion: 1,
         catalogSchemaVersion: 1,
-        aiConsentVersion: 5,
       },
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -614,8 +613,6 @@ describe('mobile api client caching', () => {
     const [, init] = fetcher.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
     const headers = init.headers as Headers;
     expect(headers.get('x-magicbooklet-client')).toBe('mobile');
-    // Without it the server starts no run on a maker the app asks about alone.
-    expect(headers.get('x-magicbooklet-ai-consent-version')).toBe('5');
     expect(headers.get('x-magicbooklet-app-version')).toBe('1.2.3');
     expect(headers.get('x-magicbooklet-api-version')).toBe('1');
     expect(headers.get('x-magicbooklet-catalog-schema-version')).toBe('1');
@@ -757,6 +754,24 @@ describe('mobile api client caching', () => {
     });
     const [, init] = fetcher.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
     expect(init.signal?.aborted).toBe(true);
+  });
+
+  // Without it the server starts no run on a maker the app asks about alone (app-model-maker-consent.ts).
+  it('names who makes the model on a run the person allowed, and on nothing else', async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+      clientInfo: { appVersion: '0.2.3', apiVersion: 1, catalogSchemaVersion: 3 },
+    });
+    const body = { kind: 'video', modelId: 'magi-2', catalogRevision: 'catalog-1', settings: {}, prompt: 'A reveal', inputs: [] } as never;
+    await api.startGeneration!(body, 'video:1', 'Sand AI');
+    await api.startPresetRun('on-magi', {} as never, 'preset:1', 'Sand AI');
+    await api.startGeneration!(body, 'video:2');
+
+    const named = fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-magicbooklet-ai-maker'));
+    expect(named).toEqual(['Sand%20AI', 'Sand%20AI', null]);
   });
 
   it('gives a start two minutes before calling it unconfirmed, and every other request the client timeout', async () => {
